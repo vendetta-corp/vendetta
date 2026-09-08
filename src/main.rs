@@ -1,6 +1,7 @@
 mod codex;
 mod config;
 mod hooks;
+mod titles;
 mod tmux;
 mod ui;
 

@@ -19,6 +19,7 @@ pub struct Pane {
     pub active: bool,
     pub pid: u32,
     pub command: String,
+    pub title: String,
     pub cwd: String,
     pub dead: bool,
     pub agents: Vec<Agent>,
@@ -82,6 +83,7 @@ impl Tmux {
             "pane_current_command",
             "pane_current_path",
             "pane_dead",
+            "pane_title",
         ]
         .map(|s| format!("#{{{s}}}"))
         .join("\x1f");
@@ -140,7 +142,7 @@ impl Tmux {
 
 fn parse_pane(line: &str) -> Result<Pane> {
     let p: Vec<_> = line.split('\x1f').collect();
-    if p.len() != 15 {
+    if p.len() != 16 {
         bail!("Invalid tmux pane record");
     }
     Ok(Pane {
@@ -159,6 +161,7 @@ fn parse_pane(line: &str) -> Result<Pane> {
         command: p[12].into(),
         cwd: p[13].into(),
         dead: p[14] == "1",
+        title: p[15].into(),
         agents: vec![],
     })
 }
@@ -184,6 +187,7 @@ mod tests {
             "node",
             "/tmp/a b/it's",
             "0",
+            "Agent title",
         ]
         .join("\x1f");
         let p = parse_pane(&line).unwrap();

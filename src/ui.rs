@@ -153,6 +153,15 @@ fn clean(text: &str) -> String {
         .collect()
 }
 
+fn titles<'a>(agents: impl Iterator<Item = &'a crate::codex::Agent>) -> String {
+    let mut seen = HashSet::new();
+    agents
+        .map(|a| a.title.as_str())
+        .filter(|s| !s.is_empty() && seen.insert(*s))
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
 fn shorten_home(path: &str) -> String {
     std::env::var("HOME")
         .ok()
@@ -237,15 +246,22 @@ impl App {
                 continue;
             }
             let searchable = format!(
-                "{} {} {} {} {} {}",
+                "{} {} {} {} {} {} {}",
                 p.session_name,
                 p.window_name,
                 p.command,
                 p.cwd,
                 p.id,
+                p.title,
                 p.agents
                     .iter()
-                    .map(|a| format!("{} {} {}", a.provider, a.state.label(), a.detail))
+                    .map(|a| format!(
+                        "{} {} {} {}",
+                        a.provider,
+                        a.state.label(),
+                        a.detail,
+                        a.title
+                    ))
                     .collect::<Vec<_>>()
                     .join(" ")
             )
@@ -316,6 +332,7 @@ impl App {
                     .unwrap_or(&window[0]);
                 let p = &self.panes[representative];
                 let key = format!("{}:{}", session, p.window);
+                let title = titles(window.iter().flat_map(|i| &self.panes[*i].agents));
                 rows.push(Row {
                     key: key.clone(),
                     parent: Some(session.clone()),
@@ -324,7 +341,11 @@ impl App {
                     label: format!(
                         "{}: {}{}",
                         p.window_index,
-                        p.window_name,
+                        if title.is_empty() {
+                            &p.window_name
+                        } else {
+                            &title
+                        },
                         if p.window_active { " *" } else { "" }
                     ),
                     members: window.clone(),
@@ -334,6 +355,7 @@ impl App {
                 }
                 for i in window {
                     let p = &self.panes[i];
+                    let title = titles(p.agents.iter());
                     rows.push(Row {
                         key: format!("{key}.{}", p.id),
                         parent: Some(key.clone()),
@@ -344,7 +366,7 @@ impl App {
                             p.index,
                             p.id,
                             if p.active { " *" } else { "" },
-                            p.command
+                            if title.is_empty() { &p.command } else { &title }
                         ),
                         members: vec![i],
                     });
@@ -670,13 +692,11 @@ impl App {
             let pieces = Layout::vertical([Constraint::Length(2), Constraint::Min(1)]).split(inner);
             if let Some(row) = selected {
                 let p = &self.panes[row.pane];
+                let title = titles(p.agents.iter());
                 frame.render_widget(
                     Paragraph::new(clean(&format!(
-                        "{} / {}:{} / pane {}\n{}",
-                        p.session_name,
-                        p.window_index,
-                        p.window_name,
-                        p.index,
+                        "{}\n{}",
+                        if title.is_empty() { &p.title } else { &title },
                         shorten_home(&p.cwd)
                     )))
                     .style(Style::default().fg(BLUE)),
@@ -1069,6 +1089,7 @@ mod tests {
                 active: i % 2 == 0,
                 pid: 100 + i,
                 command: "fish".into(),
+                title: "Terminal title".into(),
                 cwd: "/tmp/project".into(),
                 dead: false,
                 agents: vec![],
@@ -1081,6 +1102,7 @@ mod tests {
         app.panes = panes();
         app.panes[0].agents.push(crate::codex::Agent {
             provider: "codex".into(),
+            title: "Build the dashboard".into(),
             pid: 42,
             session_id: "thread".into(),
             state: State::Input,

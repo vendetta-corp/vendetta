@@ -53,6 +53,7 @@ impl State {
 #[derive(Clone, Debug, Serialize)]
 pub struct Agent {
     pub provider: String,
+    pub title: String,
     pub pid: u32,
     pub session_id: String,
     pub state: State,
@@ -196,6 +197,7 @@ impl Transcript {
 #[derive(Default)]
 pub struct Monitor {
     transcripts: HashMap<PathBuf, Transcript>,
+    titles: HashMap<PathBuf, crate::titles::Titles>,
 }
 
 // ps provides parent links without reading thousands of process environments.
@@ -237,6 +239,12 @@ impl Monitor {
         let processes = processes();
         let by_pid: HashMap<_, _> = panes.iter().enumerate().map(|(i, p)| (p.pid, i)).collect();
         let hooks = crate::hooks::load();
+        let default_index = std::env::var_os("CODEX_HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| {
+                PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".codex")
+            })
+            .join("session_index.jsonl");
         let mut used = Vec::new();
         for (&pid, (_, name)) in &processes {
             let omp_hook = hooks.iter().any(|h| {
@@ -265,6 +273,7 @@ impl Monitor {
                 continue;
             };
             let mut best: Option<(String, Signal)> = None;
+            let mut index_path = default_index.clone();
             if let Ok(fds) = fs::read_dir(format!("/proc/{pid}/fd")) {
                 for fd in fds.flatten() {
                     let Ok(path) = fs::read_link(fd.path()) else {
@@ -280,12 +289,19 @@ impl Monitor {
                     if transcript.read(&path).is_err() {
                         continue;
                     }
-                    used.push(path);
+                    used.push(path.clone());
                     if transcript.root
                         && best
                             .as_ref()
                             .is_none_or(|(_, s)| transcript.signal.updated_ms >= s.updated_ms)
                     {
+                        if let Some(home) = path
+                            .ancestors()
+                            .find(|p| p.file_name().is_some_and(|s| s == "sessions"))
+                            .and_then(|p| p.parent())
+                        {
+                            index_path = home.join("session_index.jsonl");
+                        }
                         best = Some((transcript.session_id.clone(), transcript.signal.clone()));
                     }
                 }
@@ -316,8 +332,19 @@ impl Monitor {
                     "hook"
                 };
             }
+            let title = if provider == "codex" {
+                let titles = self.titles.entry(index_path.clone()).or_default();
+                let _ = titles.refresh(&index_path);
+                titles
+                    .get(&session_id)
+                    .unwrap_or(&panes[index].title)
+                    .to_string()
+            } else {
+                panes[index].title.clone()
+            };
             panes[index].agents.push(Agent {
                 provider: provider.into(),
+                title,
                 pid,
                 session_id,
                 state: signal.state,
