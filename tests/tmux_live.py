@@ -206,12 +206,21 @@ for count in range(900):
         key("+")
         wait_for(lambda: any("ah" in line and "jump-5" in line for line in screen().splitlines()),
                  "live ah target did not render")
+        key("1")
+        wait_for(lambda: any(re.match(r"^│[›\uf0da]\s+1\s", line) for line in screen().splitlines()),
+                 "numeric hint did not select the live row")
+        assert current() == chooser, "numeric hint opened the live target before Enter"
         key("a")
         wait_for(lambda: "a█" in screen(), "a did not start the live jump")
         assert "NEEDS YOU" not in screen().splitlines()[2]
         key("h")
-        wait_for(lambda: current() == jump_target, "direct ah did not jump to its live target")
-        print("PASS direct ah jump on the live server without f or shortcut collisions")
+        wait_for(lambda: any(re.match(r"^│[›\uf0da]\s+ah\s", line) for line in screen().splitlines()),
+                 "ah did not select the live target")
+        assert current() == chooser, "ah opened the live target before Enter"
+        assert "Type the hint" not in screen(), "ah did not return to navigation"
+        key("Enter")
+        wait_for(lambda: current() == jump_target, "Enter did not open the selected live target")
+        print("PASS numeric and ah selection stay in the chooser until Enter on the live server")
 
         # Exercise the installed global Alt+s binding through a real client PTY.
         tmux("switch-client", "-c", client_name, "-t", home)

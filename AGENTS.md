@@ -22,7 +22,8 @@ access is required at runtime.
 - Provider badges and status icons accompany titles. Session rows show one
   status icon per agent in tab/pane order, without provider labels or counts.
 - Every displayed jump hint works directly. Reserve command keys from hint
-  prefixes; subsequent hint letters must not trigger ordinary commands.
+  prefixes; subsequent hint letters must not trigger ordinary commands. Hints
+  select by default and Enter opens; `confirm_jumps = false` opens immediately.
 - Keep README shortcuts and the `?` popup consistent with the key handler.
 - Nerd Font glyphs and Kitty graphics are optional. Preserve per-icon fallbacks
   and release graphics when the chooser closes.

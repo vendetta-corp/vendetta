@@ -456,6 +456,19 @@ impl App {
         self.keep_visible();
     }
 
+    fn activate_hint(&mut self, visible: usize) -> Option<String> {
+        if visible >= self.height {
+            return None;
+        }
+        let selected = self.offset + visible;
+        let row = self.rows.get(selected)?;
+        let target = (!self.config.confirm_jumps).then(|| row.target(&self.panes));
+        self.selected = selected;
+        self.mode = Mode::Normal;
+        self.keep_visible();
+        target
+    }
+
     fn branch(&mut self, open: bool) {
         let Some(row) = self.rows.get(self.selected).cloned() else {
             return;
@@ -851,10 +864,22 @@ impl App {
                 }
             }
         }
+        let hint_action = if self.config.confirm_jumps {
+            "select"
+        } else {
+            "open"
+        };
+        let hint_result = if self.config.confirm_jumps {
+            "Selects the row; Enter opens"
+        } else {
+            "Opens the row immediately"
+        };
         let footer = if !self.error.is_empty() {
             self.error.clone()
         } else {
-            " ↑↓/jk move  ←→ fold  Enter jump  0–9 / aa… jump  / search  c agents  ! waiting  v preview  ? help  q close".into()
+            format!(
+                " ↑↓/jk move  ←→ fold  Enter open  0–9 / aa… {hint_action}  / search  c agents  ! waiting  v preview  ? help  q close"
+            )
         };
         frame.render_widget(
             Paragraph::new(footer)
@@ -863,8 +888,8 @@ impl App {
             layout[3],
         );
         match &self.mode {
-            Mode::Help => self.overlay(frame, "Keys", &format!("↑ ↓ / j k       Move selection\n← → / h l       Collapse / expand; move to parent / child\nEnter            Switch to selected session, tab, or pane\n0–9              Jump to a numbered visible row\naa, ab, …        Type a displayed hint to jump (e.g. a h)\nf + hint         Explicit jump mode\n/                Search names, paths, commands, agent state\nEsc              Leave search / clear search and filters\nc                Cycle all / agents / Codex / omp\n!                Toggle needs-you filter\nTab              Next waiting agent tab or pane\n+ / -            Expand / collapse all\nSpace            Toggle selected branch\nv                Toggle right preview (when width allows)\nAlt + arrows     Scroll terminal preview\nV                Follow preview cursor again\nO / r            Cycle sort / reverse sort\nt / T / Ctrl-t   Tag row / all visible rows / clear tags\nx / X            Close selected / tagged (type yes to confirm)\nR                Rename session, tab, or pane title\nb                Open native tmux chooser for other operations\nPgUp PgDn Home End   Page / first / last\nq / Ctrl-c       Close\n\nMouse: click selects; wheel scrolls tree or preview under pointer.\nEnter jumps into the selected terminal.\n\n{} green: running   {} yellow: waiting   {} red: approval\n{} blue: idle       {} gray: detected, status unknown\n{} purple: Codex    {} teal: pi (omp)\n\nPress ? or Esc to return.", self.icons.get(Icon::Running), self.icons.get(Icon::Input), self.icons.get(Icon::Approval), self.icons.get(Icon::Idle), self.icons.get(Icon::Unknown), self.icons.get(Icon::Codex), self.icons.get(Icon::Pi))),
-            Mode::Jump(input) => self.overlay(frame, "Jump", &format!("Type the hint beside a visible row: {input}█\nEsc cancels")),
+            Mode::Help => self.overlay(frame, "Keys", &format!("↑ ↓ / j k       Move selection\n← → / h l       Collapse / expand; move to parent / child\nEnter            Switch to selected session, tab, or pane\n0–9              {hint_action} a numbered visible row\naa, ab, …        {hint_action} a hinted row (e.g. a h)\nf + hint         Explicit jump mode\n/                Search names, paths, commands, agent state\nEsc              Leave search / clear search and filters\nc                Cycle all / agents / Codex / omp\n!                Toggle needs-you filter\nTab              Next waiting agent tab or pane\n+ / -            Expand / collapse all\nSpace            Toggle selected branch\nv                Toggle right preview (when width allows)\nAlt + arrows     Scroll terminal preview\nV                Follow preview cursor again\nO / r            Cycle sort / reverse sort\nt / T / Ctrl-t   Tag row / all visible rows / clear tags\nx / X            Close selected / tagged (type yes to confirm)\nR                Rename session, tab, or pane title\nb                Open native tmux chooser for other operations\nPgUp PgDn Home End   Page / first / last\nq / Ctrl-c       Close\n\nMouse: click selects; wheel scrolls tree or preview under pointer.\nEnter jumps into the selected terminal.\n\n{} green: running   {} yellow: waiting   {} red: approval\n{} blue: idle       {} gray: detected, status unknown\n{} purple: Codex    {} teal: pi (omp)\n\nPress ? or Esc to return.", self.icons.get(Icon::Running), self.icons.get(Icon::Input), self.icons.get(Icon::Approval), self.icons.get(Icon::Idle), self.icons.get(Icon::Unknown), self.icons.get(Icon::Codex), self.icons.get(Icon::Pi))),
+            Mode::Jump(input) => self.overlay(frame, "Jump", &format!("Type the hint beside a visible row: {input}█\n{hint_result} · Esc cancels")),
             Mode::Rename(input) => self.overlay(frame, "Rename", &format!("{input}█\nEnter saves · Esc cancels")),
             Mode::Kill { targets, typed } => self.overlay(frame, "Close selection", &format!("Close {} selected session(s), tab(s), or pane(s)?\nTheir processes will be terminated.\nType yes and press Enter: {typed}█\nEsc cancels", targets.len())),
             _ => {}
@@ -1075,8 +1100,8 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                             input.push(c);
                             let count = app.height.min(app.rows.len().saturating_sub(app.offset));
                             if let Some(i) = (0..count).find(|i| hint(*i, app.height) == *input) {
-                                if let Some(row) = app.rows.get(app.offset + i) {
-                                    return Ok(Some(row.target(&app.panes)));
+                                if let Some(target) = app.activate_hint(i) {
+                                    return Ok(Some(target));
                                 }
                             } else if !(0..count)
                                 .any(|i| hint(i, app.height).starts_with(input.as_str()))
@@ -1244,8 +1269,8 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                     }
                 }
                 KeyCode::Char(c) if c.is_ascii_digit() => {
-                    if let Some(row) = app.rows.get(app.offset + c.to_digit(10).unwrap() as usize) {
-                        return Ok(Some(row.target(&app.panes)));
+                    if let Some(target) = app.activate_hint(c.to_digit(10).unwrap() as usize) {
+                        return Ok(Some(target));
                     }
                 }
                 KeyCode::Char(c) if c.is_ascii_lowercase() && key.modifiers.is_empty() => {
@@ -1301,6 +1326,32 @@ mod tests {
             })
             .collect()
     }
+    #[test]
+    fn hints_select_with_confirmation_and_open_only_when_disabled() {
+        let mut app = App::new(Config {
+            view: View::All,
+            expand: Expand::Panes,
+            ..Config::default()
+        });
+        app.panes = panes();
+        app.rebuild();
+        app.height = 2;
+        app.offset = 2;
+        app.mode = Mode::Jump("a".into());
+        assert_eq!(app.activate_hint(1), None);
+        assert_eq!(app.selected, 3);
+        assert!(matches!(app.mode, Mode::Normal));
+        assert_eq!(app.rows[app.selected].target(&app.panes), "$1:@0.%1");
+
+        // A digit outside the viewport cannot select an offscreen row.
+        assert_eq!(app.activate_hint(2), None);
+        assert_eq!(app.selected, 3);
+
+        app.config.confirm_jumps = false;
+        assert_eq!(app.activate_hint(0).as_deref(), Some("$1:@0.%0"));
+        assert_eq!(app.selected, 2);
+    }
+
     #[test]
     fn jump_hints_skip_commands_and_stay_unique_on_tall_terminals() {
         assert_eq!(hint(10, 44), "aa");

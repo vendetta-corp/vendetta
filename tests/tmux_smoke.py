@@ -4,6 +4,7 @@ import fcntl
 import os
 from pathlib import Path
 import pty
+import re
 import select
 import shlex
 import struct
@@ -62,9 +63,10 @@ def current():
     return tmux("display-message", "-p", "-c", client_name, "#{session_name}:#{window_name}:#{pane_id}")
 
 
-def start(expanded=True, width=160):
+def start(expanded=True, width=160, confirm_jumps=None):
     global chooser
-    config.write_text(f'view = "all"\nicons = "text"\nexpand = "{"panes" if expanded else "sessions"}"\nsort = "name"\nrefresh_ms = 250\n')
+    confirmation = "" if confirm_jumps is None else f"confirm_jumps = {str(confirm_jumps).lower()}\n"
+    config.write_text(f'view = "all"\nicons = "text"\nexpand = "{"panes" if expanded else "sessions"}"\nsort = "name"\nrefresh_ms = 250\n' + confirmation)
     command = shlex.join([str(BINARY), "--socket", socket, "--client", client_name, "--config", str(config)])
     chooser = tmux("new-window", "-P", "-F", "#{pane_id}", "-t", "chooser-home:", "-n", "chooser", command)
     tmux("switch-client", "-c", client_name, "-t", chooser)
@@ -77,6 +79,19 @@ def find(query):
     text(query)
     key("Enter")
     wait_for(lambda: f"/{query}" in screen(), "search did not update")
+
+
+def selected_hint(label):
+    wait_for(lambda: any(re.match(r"^│›\s+" + re.escape(label) + r"\s", line)
+                         for line in screen().splitlines()), f"hint {label} did not select its row")
+    assert current().endswith(chooser), "hint opened the target before Enter"
+    assert "Type the hint" not in screen(), "completed hint did not leave jump mode"
+
+
+def finish_hint(label, confirm_jumps):
+    if confirm_jumps is not False:
+        selected_hint(label)
+        key("Enter")
 
 
 master, slave = pty.openpty()
@@ -137,31 +152,55 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         wait_for(lambda: current().startswith("beta:"), "session jump selected wrong session")
         print("PASS exact session jump")
 
-        start()
-        key("0")
-        wait_for(lambda: current().startswith("alpha:"), "number shortcut failed")
-        start()
-        key("!")
-        assert "NEEDS YOU" in screen()
-        key("!")
-        assert "NEEDS YOU" not in screen()
-        key("a")
-        assert "NEEDS YOU" not in screen()
-        wait_for(lambda: "Type the hint" in screen() and "a█" in screen(), "a did not start a direct jump")
-        key("a")
-        wait_for(lambda: current().startswith("chooser-home:home:"), "direct aa hint failed")
-        start()
-        key("f")
-        text("aa")
-        wait_for(lambda: current().startswith("chooser-home:home:"), "two-letter hint failed")
-        start()
-        tmux("new-window", "-d", "-t", "chooser-home:", "-n", "hint-one", "sleep 300")
-        hint_target = tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "chooser-home:", "-n", "hint-two", "sleep 300")
-        wait_for(lambda: any("ah" in line and hint_target in line for line in screen().splitlines()), "ah target did not render")
-        key("a")
-        key("h")
-        wait_for(lambda: current().endswith(hint_target), "direct ah hint was intercepted by fold shortcut")
-        print("PASS waiting filter, numeric jumps, direct aa/ah hints, and f-prefixed hints")
+        hint_target = None
+        for confirm_jumps in [None, False]:
+            start(confirm_jumps=confirm_jumps)
+            if hint_target is None:
+                tmux("new-window", "-d", "-t", "chooser-home:", "-n", "hint-one", "sleep 300")
+                hint_target = tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "chooser-home:", "-n", "hint-two", "sleep 300")
+            key("1")
+            if confirm_jumps is not False:
+                selected_hint("1")
+                key("2")
+                selected_hint("2")
+                wait_for(lambda: f"Preview · {first}" in screen(), "numeric selection did not update preview")
+                key("f")
+                key("1")
+            finish_hint("1", confirm_jumps)
+            wait_for(lambda: current().startswith("alpha:editor:"), "number shortcut failed")
+
+            start(confirm_jumps=confirm_jumps)
+            key("!")
+            assert "NEEDS YOU" in screen()
+            key("!")
+            assert "NEEDS YOU" not in screen()
+            key("a")
+            assert "NEEDS YOU" not in screen()
+            wait_for(lambda: "Type the hint" in screen() and "a█" in screen(), "a did not start a direct jump")
+            key("a")
+            finish_hint("aa", confirm_jumps)
+            wait_for(lambda: current().startswith("chooser-home:home:"), "direct aa hint failed")
+
+            start(confirm_jumps=confirm_jumps)
+            key("f")
+            text("aa")
+            finish_hint("aa", confirm_jumps)
+            wait_for(lambda: current().startswith("chooser-home:home:"), "two-letter hint failed")
+
+            start(confirm_jumps=confirm_jumps)
+            wait_for(lambda: any("ah" in line and hint_target in line for line in screen().splitlines()), "ah target did not render")
+            key("a")
+            key("h")
+            if confirm_jumps is not False:
+                selected_hint("ah")
+                key("1")
+                selected_hint("1")
+                key("a")
+                key("h")
+            finish_hint("ah", confirm_jumps)
+            wait_for(lambda: current().endswith(hint_target), "direct ah hint was intercepted by fold shortcut")
+            mode = "default confirmation" if confirm_jumps is None else "immediate opening"
+            print(f"PASS {mode}: numeric, direct aa/ah, and f-prefixed hints")
 
         start(expanded=False, width=80)
         assert "Preview" not in screen() and "▸ alpha" in screen()

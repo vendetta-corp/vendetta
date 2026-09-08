@@ -7,6 +7,7 @@ use std::path::PathBuf;
 pub struct Config {
     pub view: View,
     pub expand: Expand,
+    pub confirm_jumps: bool,
     pub icons: Icons,
     pub large_openai_icon: bool,
     pub large_pi_icon: bool,
@@ -90,6 +91,7 @@ impl Default for Config {
         Self {
             view: View::Agents,
             expand: Expand::Tabs,
+            confirm_jumps: true,
             icons: Icons::Auto,
             large_openai_icon: true,
             large_pi_icon: true,
@@ -131,5 +133,25 @@ impl Config {
             "preview.min_width must be at least 60"
         );
         Ok(config)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn jump_confirmation_defaults_on_and_can_be_disabled() {
+        assert!(Config::default().confirm_jumps);
+        assert!(
+            toml::from_str::<Config>("view = 'all'")
+                .unwrap()
+                .confirm_jumps
+        );
+        assert!(
+            !toml::from_str::<Config>("confirm_jumps = false")
+                .unwrap()
+                .confirm_jumps
+        );
     }
 }

@@ -2,6 +2,8 @@
 view = "agents"
 # Visible depth: sessions, tabs, panes. Left/Right change individual branches.
 expand = "tabs"
+# Jump hints select a row; Enter opens it. Set false to open immediately.
+confirm_jumps = true
 # Icons: auto detects each Nerd Font glyph; nerd or text overrides detection.
 icons = "auto"
 # Draw larger provider badges when the terminal supports graphics.

@@ -49,6 +49,7 @@ Restart omp or use **`/reload`** to load its extension. Running, completed, and 
 ```toml
 view = "agents"   # all, agents, codex, omp
 expand = "tabs"   # sessions, tabs, panes
+confirm_jumps = true # hints select; Enter opens
 icons = "auto"    # auto, nerd, text
 large_openai_icon = true
 large_pi_icon = true
@@ -60,6 +61,8 @@ enabled = true
 min_width = 120   # terminal columns
 width_percent = 40
 ```
+
+`confirm_jumps = true` makes numeric and letter hints move the selection and update the preview. The chooser stays open so you can select another row, expand it, or press Enter to switch to it. Set `confirm_jumps = false` to open the target immediately. This applies to both directly typed hints and `f` hint mode.
 
 `icons = "auto"` checks installed Nerd Fonts for each glyph using fontconfig. If fontconfig or a glyph is missing, that icon uses its fallback. For a remote terminal or different font setup, set `icons = "nerd"` to force glyphs or `icons = "text"` to force fallbacks. Detection runs once when the chooser opens.
 
@@ -80,8 +83,8 @@ Press **`?`** for the shortcut popup; arrows or Page Up/Down scroll it on smalle
 | ↑/↓ or j/k | Move |
 | ←/→ or h/l | Fold/unfold; move to parent/child |
 | Enter | Switch to selected session, tab, or pane |
-| 0–9 | Jump to numbered visible row |
-| aa, ab, … | Type the displayed row hint directly, such as `a h` |
+| 0–9 | Select the numbered visible row; Enter opens it |
+| aa, ab, … | Select a row by its displayed hint, such as `a h`; Enter opens it |
 | f, then row hint | Enter explicit jump mode |
 | / | Search session/tab names, pane IDs, paths, commands, providers, status |
 | Esc | Leave search; clear search and filters |
