@@ -26,7 +26,7 @@ const GLYPHS: [(&str, &str); 15] = [
     ("\u{ec81}", "Codex"), // nf-cod-openai
     ("\u{e22c}", "pi"),    // nf-fae-pi
     ("\u{f04b}", "▶"),     // nf-fa-play
-    ("\u{f173b}", "?"),    // nf-md-message_question_outline
+    ("\u{f128}", "?"),     // nf-fa-question
     ("\u{f0ecd}", "!"),    // nf-md-shield_alert_outline
     ("\u{f04c}", "○"),     // nf-fa-pause
     ("\u{f059}", "◇"),     // nf-fa-circle_question

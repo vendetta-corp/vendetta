@@ -9,7 +9,7 @@ Status is shown on each pane and summarized on its tab and session:
 | Nerd Font icon | Fallback | Color | Meaning |
 | --- | --- | --- | --- |
 | `nf-fa-play` | ▶ | Green | Agent is working |
-| `nf-md-message_question_outline` | ? | Yellow | Answer a question or send the next prompt |
+| `nf-fa-question` | ? | Yellow | Answer a question or send the next prompt |
 | `nf-md-shield_alert_outline` | ! | Red | Tool permission requested |
 | `nf-fa-pause` | ○ | Blue | Ready for the first prompt or interrupted |
 | `nf-fa-circle_question` | ◇ | Gray | Process found; lifecycle state unavailable |
