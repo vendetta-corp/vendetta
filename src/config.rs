@@ -17,6 +17,7 @@ pub struct Config {
     pub preview: Preview,
     pub keys: crate::keys::Keys,
     pub history: History,
+    pub compact: Compact,
 }
 
 #[derive(Clone, Copy, Deserialize, PartialEq)]
@@ -120,6 +121,42 @@ impl Default for History {
     }
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum CompactMode {
+    Auto,
+    Always,
+    Never,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Compact {
+    pub mode: CompactMode,
+    pub width_threshold: u16,
+    pub height_threshold: u16,
+}
+
+impl Default for Compact {
+    fn default() -> Self {
+        Self {
+            mode: CompactMode::Auto,
+            width_threshold: 100,
+            height_threshold: 24,
+        }
+    }
+}
+
+impl Compact {
+    pub fn active(&self, width: u16, height: u16) -> bool {
+        match self.mode {
+            CompactMode::Auto => width < self.width_threshold || height < self.height_threshold,
+            CompactMode::Always => true,
+            CompactMode::Never => false,
+        }
+    }
+}
+
 impl Default for Config {
     fn default() -> Self {
         Self {
@@ -135,6 +172,7 @@ impl Default for Config {
             preview: Preview::default(),
             keys: crate::keys::Keys::default(),
             history: History::default(),
+            compact: Compact::default(),
         }
     }
 }
@@ -177,6 +215,14 @@ impl Config {
             (1..=2000).contains(&config.history.max_entries),
             "history.max_entries must be 1..2000"
         );
+        ensure!(
+            config.compact.width_threshold >= 35,
+            "compact.width_threshold must be at least 35"
+        );
+        ensure!(
+            config.compact.height_threshold >= 8,
+            "compact.height_threshold must be at least 8"
+        );
         Ok(config)
     }
 }
@@ -184,6 +230,33 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compact_defaults_thresholds_and_overrides() {
+        let config: Config = toml::from_str("").unwrap();
+        assert!(config.compact.active(40, 60));
+        assert!(config.compact.active(160, 20));
+        assert!(!config.compact.active(100, 24));
+        let config: Config =
+            toml::from_str("[compact]\nwidth_threshold = 60\nheight_threshold = 12").unwrap();
+        assert!(!config.compact.active(60, 12));
+        assert!(config.compact.active(59, 40));
+        assert!(config.compact.active(160, 11));
+        for (mode, expected) in [("always", true), ("never", false)] {
+            let config: Config = toml::from_str(&format!("[compact]\nmode = '{mode}'")).unwrap();
+            assert_eq!(config.compact.active(40, 12), expected);
+            assert_eq!(config.compact.active(160, 44), expected);
+        }
+        let file = tempfile::NamedTempFile::new().unwrap();
+        for invalid in [
+            "mode = 'maybe'",
+            "width_threshold = 20",
+            "height_threshold = 0",
+        ] {
+            std::fs::write(file.path(), format!("[compact]\n{invalid}")).unwrap();
+            assert!(Config::load(Some(file.path().into())).is_err());
+        }
+    }
 
     #[test]
     fn example_config_and_history_options_are_validated() {

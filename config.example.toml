@@ -15,9 +15,15 @@ refresh_ms = 1000
 # name, activity, or status (approval/input first)
 sort = "activity"
 
+[compact]
+# auto: compact below either threshold; always or never overrides size detection.
+mode = "auto"
+width_threshold = 100
+height_threshold = 24
+
 [preview]
 enabled = true
-# Width in terminal columns; the preview hides automatically below this width.
+# Width in terminal columns; hidden below this width and in compact mode.
 min_width = 120
 width_percent = 40
 

@@ -270,19 +270,21 @@ impl Keys {
             .join("/")
     }
 
-    pub fn help(&self) -> String {
+    pub fn help(&self, compact: bool) -> String {
         DEFAULTS
             .iter()
             .map(|(action, description, _)| {
                 let label = self.label(*action);
-                format!(
-                    "{:<22} {description}",
-                    if label.is_empty() {
-                        "(unbound)"
-                    } else {
-                        &label
-                    }
-                )
+                let label = if label.is_empty() {
+                    "(unbound)"
+                } else {
+                    &label
+                };
+                if compact {
+                    format!("{label}  {description}")
+                } else {
+                    format!("{label:<22} {description}")
+                }
             })
             .collect::<Vec<_>>()
             .join("\n")

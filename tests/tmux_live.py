@@ -237,9 +237,18 @@ for count in range(900):
         key("0")
         assert current() == chooser, "history hint opened before confirmation"
         wait_for(lambda: "ANSI COLOR FIXTURE 界" in screen(), "live history preview did not follow selection")
+        tmux("resize-window", "-t", chooser, "-x", "40", "-y", "24")
+        wait_for(lambda: "Sessions" in screen() and "History" in screen() and "MUXSCOPE" not in screen(), "live compact layout missing")
+        assert "Preview" not in screen() and "/History live fixture" in screen()
+        key("g")
+        key("g")
+        key("0")
+        assert current() == chooser, "compact history hint opened before confirmation"
+        tmux("resize-window", "-t", chooser, "-x", str(width), "-y", str(height))
+        wait_for(lambda: "MUXSCOPE" in screen() and "ANSI COLOR FIXTURE 界" in screen(), "live resize lost history selection or preview")
         key("Enter")
         wait_for(lambda: current() == fixture, "live history opened the wrong pane")
-        print("PASS live history focus, search, jump confirmation, terminal preview, and exact target")
+        print("PASS live history focus, search, jump confirmation, compact resizing, terminal preview, and exact target")
 
         # Keep all direct-jump targets visible for the 18-row alphabet test.
         jump_config = Path(temp) / "jump-config.toml"

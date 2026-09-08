@@ -103,7 +103,7 @@ Review/trust the observer under `/hooks` in Codex, and use `/reload` in running 
 
 `~/.config/muxscope/config.toml` (respects `XDG_CONFIG_HOME`), read when the chooser opens. The installer creates it only if absent; existing config is preserved. Omitted fields use defaults. See [config.example.toml](config.example.toml) for every setting and shortcut, or copy it to a new config file and open it with `muxscope --config /path/to/config.toml`.
 
-TOML settings belong under the table that precedes them. Put the top-level settings first, followed by `[preview]`, `[history]`, and `[keys]`:
+TOML settings belong under the table that precedes them. Put the top-level settings first, followed by `[compact]`, `[preview]`, `[history]`, and `[keys]`:
 
 ```toml
 view = "agents"   # all, agents, codex, omp
@@ -115,6 +115,11 @@ large_openai_icon = true
 large_pi_icon = true
 refresh_ms = 1000
 sort = "activity" # activity, name, status
+
+[compact]
+mode = "auto"    # auto, always, never
+width_threshold = 100
+height_threshold = 24
 
 [preview]
 enabled = true
@@ -144,11 +149,26 @@ For the larger badges in Kitty, enable `set -g allow-passthrough on` in tmux. Mu
 
 The preview uses a terminal emulator to mirror the live pane with its ANSI colors, attributes, Unicode, and cursor. It keeps the source terminal’s dimensions; smaller previews show a scrollable viewport without reflowing the application. It follows the cursor vertically, refreshes four times a second, and never resizes the source pane. Enter jumps into the actual terminal to interact.
 
-The preview appears on the **right**, automatically hides below `min_width`, and returns when the terminal grows. `v` toggles it for the current opening. Expansion keys also affect only the current opening; edit TOML to change defaults. Use `--config path.toml` to choose another config.
+The preview appears on the **right**, automatically hides below `min_width` or while compact mode is active, and returns when the terminal grows. `v` toggles it for the current opening. Expansion keys also affect only the current opening; edit TOML to change defaults. Use `--config path.toml` to choose another config.
+
+## Compact layout
+
+On a phone or small terminal, Muxscope automatically keeps the session tree and history while hiding the dashboard, paths, counts, shortcut footer, timestamps, and terminal preview. Titles, colored provider/status icons, jump hints, tags, and navigation remain. History uses short activity labels and project/tab names. Search appears when used, and errors remain visible. Press `g` to focus history or `?` for shortcuts; these header hints follow your configured bindings.
+
+```toml
+[compact]
+mode = "auto"         # auto, always, never
+width_threshold = 100 # compact below this many columns
+height_threshold = 24 # OR below this many rows
+```
+
+The defaults activate below **100 columns or 24 rows**, using the app's actual terminal size, including the space inside a tmux popup. `always` forces compact mode; `never` keeps the full layout. Thresholds must be at least 35 columns and 8 rows. No config change is needed to get the defaults.
+
+Compact mode supports terminals down to 20 × 6. Both lists keep at least two data rows when space permits; on the shortest screens, a search or error line can leave room for only the focused list, and `g` switches it. `[history]` still controls visibility and the height split. Your view, expansion, selected targets, search, and jump behavior stay intact across resizing. Enlarging the terminal restores the full layout and any enabled preview. Compact mode uses ordinary provider glyphs/text fallbacks to save the columns occupied by large badges.
 
 ## Keys
 
-Press **`?`** for the shortcut popup; arrows or Page Up/Down scroll it on smaller terminals.
+Press **`?`** for the shortcut popup; arrows or Page Up/Down scroll it on smaller terminals; Home/End reach its first/last line.
 
 | Key | Action |
 | --- | --- |
@@ -195,7 +215,7 @@ max_entries = 200   # newest entries retained in the list; 1–2000
 events = ["started", "working", "input", "approval", "completed", "interrupted", "stopped", "error", "detected"]
 ```
 
-Set `enabled = false` for a full-height tree. For a request-only history, use `events = ["input", "approval", "completed", "error"]`. On short terminals, `g` switches the whole list area; the right preview still follows its configured width threshold. The `events` and search filters apply within `max_entries` recent entries.
+Set `enabled = false` for a full-height tree. For a request-only history, use `events = ["input", "approval", "completed", "error"]`. When there is too little height for both lists, `g` switches the whole list area. Compact mode hides the preview; the full layout follows its configured width threshold. The `events` and search filters apply within `max_entries` recent entries.
 
 Codex hooks and the omp extension record lifecycle transitions even while the chooser is closed. Routine tool calls coalesce into working activity. Existing agents also contribute their latest tracked state and changes observed while the chooser runs. Past transitions that were never recorded cannot be reconstructed. The log contains status details and target metadata, without prompt text, question bodies, messages, or tool arguments; questions therefore appear as “asked for input,” and known permission tool names may be shown.
 

@@ -20,6 +20,10 @@ access is required at runtime.
 ## Behavior to preserve
 
 - Defaults show agents and expand sessions to tabs; panes appear on demand.
+- Compact mode defaults to auto below 100 columns or 24 rows. Preserve session
+  names, agent badges/statuses, history, hints, and selection across resizing;
+  hide auxiliary chrome and preview. Keep search/errors and help accessible on
+  phone-sized terminals. Respect compact mode/threshold and history settings.
 - History defaults to the lower half of the tree area. `g` changes focus; hints and
   preview follow the active list. Keep history selection stable on refresh and
   reject closed targets. Never reuse history across tmux server lifetimes.

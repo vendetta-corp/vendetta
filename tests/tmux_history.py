@@ -107,13 +107,16 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         journal = history_dir / "fixture.json"
         journal.write_text(json.dumps(entries))
 
-        def open_history(extra="", width=160, height=44):
+        def open_history(extra="", width=160, height=44, compact=False):
             global chooser
             config.write_text('view = "all"\nicons = "text"\nrefresh_ms = 250\n' + extra)
             command = ["env", "XDG_STATE_HOME=" + str(Path(temp) / "state"), str(BINARY), "--socket", socket, "--client", client_name, "--config", str(config)]
             chooser = tmux("new-window", "-P", "-F", "#{pane_id}", "-t", "chooser-home:", "-n", "chooser", *command)
             tmux("switch-client", "-c", client_name, "-t", chooser)
             tmux("resize-window", "-t", chooser, "-x", str(width), "-y", str(height))
+            if compact:
+                wait_for(lambda: "Sessions" in screen() and "History" in screen() and "question" in screen(), "compact history did not load")
+                return
             wait_for(lambda: "MUXSCOPE" in screen() and (height < 15 or ("Activity history" in screen() and "asked for input" in screen())), "history did not load persisted activity")
 
         def history_selected(position):
@@ -169,7 +172,41 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         key("1")  # Older first/input entry, after the newly inserted interruption.
         wait_for(lambda: current().endswith(first), "remapped history focus / immediate hint failed")
 
-        open_history(width=80, height=12)
+        open_history(width=40, height=24, compact=True)
+        compact_screen = screen()
+        assert "alpha" in compact_screen and "question alpha:0" in compact_screen
+        for auxiliary in ("MUXSCOPE", "Preview", "Projects / tabs / panes", "Activity history", "move", "exec_command"):
+            assert auxiliary not in compact_screen, auxiliary
+        key("g")
+        key("Home")
+        key("2")  # Relative hints select beta's running activity.
+        assert any(re.match(r"^[›]\s+0\s", line) and "beta:" in line for line in screen().splitlines()), screen()
+        assert current().endswith(chooser)
+        key("?")
+        wait_for(lambda: "Move down" in screen(), "compact help missing shortcuts")
+        key("End")
+        wait_for(lambda: "Esc returns." in screen(), "compact help cannot reach its final line")
+        key("Home")
+        wait_for(lambda: "Move down" in screen(), "compact help cannot return to its first line")
+        key("Escape")
+        key("/")
+        text("permission")
+        key("Enter")
+        key("0")
+        wait_for(lambda: "/permission" in screen() and "approval alpha:0" in screen(), "compact search lost its query or activity")
+        print("Phone-sized capture (40 × 24):\n" + screen())
+        tmux("resize-window", "-t", chooser, "-x", "160", "-y", "44")
+        wait_for(lambda: "MUXSCOPE" in screen() and f"Preview · {second}" in screen(), "resize lost selected history target or preview")
+        tmux("resize-window", "-t", chooser, "-x", "40", "-y", "24")
+        wait_for(lambda: "History" in screen() and "MUXSCOPE" not in screen(), "compact layout did not return")
+        key("Enter")
+        wait_for(lambda: current().endswith(second), "compact history opened the wrong pane")
+        open_history('[compact]\nmode = "always"\n', compact=True)
+        assert "MUXSCOPE" not in screen() and "Preview" not in screen()
+        key("q")
+        print("PASS compact startup, history hints, search, scrollable help, resizing, forced mode, and exact pane jump")
+
+        open_history('[compact]\nmode = "never"\n', width=80, height=12)
         key("g")
         wait_for(lambda: "Activity history" in screen() and "Projects / tabs / panes" not in screen(), "short terminal did not switch list areas")
         key("Home")
