@@ -1,5 +1,6 @@
 mod codex;
 mod config;
+mod graphics;
 mod hooks;
 mod icons;
 mod preview;

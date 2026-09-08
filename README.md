@@ -40,6 +40,7 @@ Restart omp or use **`/reload`** to load its extension. Newer omp versions emit 
 view = "agents"   # all, agents, codex, omp
 expand = "tabs"   # sessions, tabs, panes
 icons = "auto"    # auto, nerd, text
+large_openai_icon = true
 refresh_ms = 1000
 sort = "activity" # activity, name, status
 
@@ -50,6 +51,8 @@ width_percent = 40
 ```
 
 `icons = "auto"` checks installed Nerd Fonts for each glyph using fontconfig. If fontconfig or a glyph is missing, that icon uses its fallback. For a remote terminal or different font setup, set `icons = "nerd"` to force glyphs or `icons = "text"` to force fallbacks. Detection runs once when the chooser opens.
+
+`large_openai_icon = true` lets Muxscope draw the OpenAI badge as a graphic occupying two columns and one row. It rasterizes the installed font glyph itself; no terminal font configuration is needed. This currently works with Kitty and tmux passthrough enabled. Other terminals, unavailable graphics, or missing fonts keep the ordinary icon or text fallback. Set it to `false` to use the ordinary glyph everywhere.
 
 The preview uses a terminal emulator to mirror the live pane with its ANSI colors, attributes, Unicode, and cursor. It keeps the source terminal’s dimensions; smaller previews show a scrollable viewport without reflowing the application. It follows the cursor vertically, refreshes four times a second, and never resizes the source pane. Enter jumps into the actual terminal to interact.
 
@@ -99,6 +102,7 @@ cargo clippy --all-targets -- -D warnings
 bun test tests/omp.test.ts     # extension lifecycle checks
 python3 tests/tmux_smoke.py    # isolated tmux server; requires a release build
 python3 tests/tmux_live.py     # installed defaults; temporary client on the current server
+python3 tests/tmux_live.py --kitty # graphics passthrough, popup placement, and cleanup
 ```
 
 Integration contracts: [Codex hooks](https://learn.chatgpt.com/docs/hooks), [omp extensions](https://github.com/can1357/oh-my-pi/blob/main/docs/extensions.md), [tmux commands](https://man.openbsd.org/tmux).

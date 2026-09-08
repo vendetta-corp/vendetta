@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Check the installed chooser on the current tmux server using only owned sessions."""
+import argparse
 import fcntl
 import json
 import os
@@ -13,9 +14,13 @@ import tempfile
 import termios
 import time
 
-BINARY = Path.home() / ".local/bin/muxscope"
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--kitty", action="store_true", help="Check Kitty graphics passthrough and cleanup")
+parser.add_argument("--binary", type=Path, default=Path.home() / ".local/bin/muxscope")
+args = parser.parse_args()
+BINARY = args.binary
 SESSION = f"codex-tui-muxscope-live-{os.getpid()}"
-ENV = {**os.environ, "TERM": "xterm-256color"}
+ENV = {**os.environ, "TERM": "xterm-kitty" if args.kitty else "xterm-256color"}
 ENV.pop("TMUX", None)
 ENV.pop("TMUX_PANE", None)
 SOCKET = subprocess.check_output(["tmux", "display-message", "-p", "#{socket_path}"], text=True).strip()
@@ -101,13 +106,17 @@ with tempfile.TemporaryDirectory(prefix="muxscope-live-") as temp:
         if agents:
             def ready():
                 rows = [line.split("││")[0] for line in screen().splitlines() if "▸" in line or "\ueab6" in line]
-                return rows if any(any(badge in row for badge in ("Codex", "pi", "\uec81", "\ue22c")) for row in rows) else None
+                return rows if any(any(badge in row for badge in ("Codex", "pi", "\uec81", "\ue22c", "\U0010eeee")) for row in rows) else None
             rows = wait_for(ready, "live agent rows missing")
             assert all("└" not in row and "\uea85" not in row for row in rows)
             assert any(agent["title"] and any(agent["title"] in row for row in rows) for agent in agents)
-            assert any(any(badge in row[:24] for badge in ("Codex", "pi", "\uec81", "\ue22c")) for row in rows)
+            assert any(any(badge in row[:24] for badge in ("Codex", "pi", "\uec81", "\ue22c", "\U0010eeee")) for row in rows)
             assert all("WAITING" not in row and "RUNNING" not in row for row in rows)
         print(f"PASS live server: {len(agents)} agents, default tab depth, provider/status badges beside titles")
+
+        if args.kitty:
+            wait_for(lambda: b"U=1,c=2,r=1" in wire and "\U0010eeee" in screen(), "large icon not transmitted and placed")
+            print("PASS app-rendered two-cell OpenAI graphic through tmux")
 
         key("?")
         assert "Alt + arrows" in screen() and "Scroll terminal preview" in screen()
@@ -151,12 +160,17 @@ for count in range(900):
         key("Enter")
         wait_for(lambda: current() == fixture, "live pane navigation failed")
 
+        if args.kitty:
+            wait_for(lambda: b"a=d,d=I" in wire, "image was not released on close")
+
         # Exercise the installed global Alt+s binding through a real client PTY.
         tmux("switch-client", "-c", client_name, "-t", home)
         drain()
         wire.clear()
         raw(b"\x1bs")
         wait_for(lambda: b"MUXSCOPE" in wire, "installed Alt+s popup failed")
+        if args.kitty:
+            wait_for(lambda: b"U=1,c=2,r=1" in wire, "popup swallowed the icon transmission")
         raw(b"\x1b")
         wait_for(lambda: b"ALL" in wire, "popup Escape did not clear the agent filter")
         raw(b"/" + fixture.encode())
