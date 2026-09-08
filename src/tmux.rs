@@ -125,18 +125,13 @@ impl Tmux {
     }
 
     pub fn popup(&self, client: &str, config: Option<&std::path::Path>) -> Result<()> {
-        let quote = |s: &str| format!("'{}'", s.replace('\'', "'\"'\"'"));
         let executable = std::env::current_exe()?;
-        let mut command = format!(
-            "exec {} --socket {} --client {}",
-            quote(&executable.to_string_lossy()),
-            quote(&self.socket.to_string_lossy()),
-            quote(client)
-        );
-        if let Some(path) = config {
-            command.push_str(&format!(" --config {}", quote(&path.to_string_lossy())));
-        }
-        self.call(&[
+        let executable = executable.to_string_lossy();
+        let socket = self.socket.to_string_lossy();
+        let config = config.map(|path| path.to_string_lossy());
+        // Multiple command arguments tell tmux to exec directly, avoiding the
+        // user's default-shell startup scripts and shell argument interpolation.
+        let mut args = vec![
             "display-popup",
             "-c",
             client,
@@ -147,8 +142,17 @@ impl Tmux {
             "95%",
             "-T",
             " Muxscope ",
-            &command,
-        ])?;
+            "--",
+            &executable,
+            "--socket",
+            &socket,
+            "--client",
+            client,
+        ];
+        if let Some(path) = &config {
+            args.extend(["--config", path]);
+        }
+        self.call(&args)?;
         Ok(())
     }
 }

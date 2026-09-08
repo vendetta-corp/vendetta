@@ -278,7 +278,9 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         key("q")
         print("PASS TOML collapsed default, narrow layout, close confirmation cancellation")
 
-        # Exercise the actual Alt+s popup and shell/client quoting, not just the TUI.
+        # Popups must launch directly, without loading the session's shell config.
+        tmux("set-option", "-t", "chooser-home", "default-shell", "/bin/false")
+        # Exercise the actual Alt+s popup and originating client, not just the TUI.
         binding = Path(temp) / "binding.conf"
         binding.write_text((ROOT / "integrations/tmux.conf").read_text().replace(
             '"$HOME/.local/bin/muxscope"', shlex.quote(str(BINARY))).replace("--client", f"--config {shlex.quote(str(config))} --client"))
@@ -307,7 +309,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
             print("POPUP CLIENT:", current())
             print("POPUP OUTPUT:", repr(bytes(wire[-5000:])))
             raise
-        print("PASS actual Alt+s popup and originating-client navigation")
+        print("PASS actual Alt+s popup bypasses default-shell and navigates its originating client")
     finally:
         # This unique server contains only sessions created by this test.
         subprocess.run(["tmux", "-L", SERVER, "kill-server"], env=ENV, capture_output=True)

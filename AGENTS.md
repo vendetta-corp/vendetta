@@ -33,7 +33,8 @@ access is required at runtime.
   and release graphics when the chooser closes.
 - Preview captures terminal output without sending input or resizing the source pane.
 - Navigate with exact tmux IDs and the originating client, including linked windows.
-  Quote shell arguments in popup commands; pass ordinary tmux arguments directly.
+  Pass popup commands as an argument vector to bypass shell startup; pass ordinary
+  tmux arguments directly too.
 - Match status records to both PID and Linux process start time. Quiet output
   alone must not make a running agent idle.
 - Hooks and extensions only observe events. They must not make approval decisions,
