@@ -225,6 +225,13 @@ pub fn ancestor(mut pid: u32, processes: &HashMap<u32, (u32, String)>, name: &st
     None
 }
 
+fn is_omp_worker(command_line: &[u8]) -> bool {
+    command_line
+        .split(|byte| *byte == 0)
+        .nth(1)
+        .is_some_and(|argument| argument.starts_with(b"__omp_worker_"))
+}
+
 impl Monitor {
     pub fn refresh(&mut self, panes: &mut [Pane]) {
         let processes = processes();
@@ -245,6 +252,11 @@ impl Monitor {
                 continue;
             }
             let provider = if name == "codex" { "codex" } else { "omp" };
+            if provider == "omp"
+                && fs::read(format!("/proc/{pid}/cmdline")).is_ok_and(|args| is_omp_worker(&args))
+            {
+                continue;
+            }
             let mut parent = pid;
             let mut pane_index = None;
             for _ in 0..128 {
@@ -368,6 +380,15 @@ pub fn process_start(pid: u32) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn ignores_internal_omp_worker_mode_without_hiding_interactive_agents() {
+        assert!(is_omp_worker(b"/bin/omp\0__omp_worker_mnemopi_embed\0"));
+        assert!(!is_omp_worker(b"omp\0"));
+        assert!(!is_omp_worker(
+            b"omp\0--prompt\0Explain __omp_worker_embed\0"
+        ));
+        assert!(!is_omp_worker(b"/tmp/__omp_worker_test/omp\0"));
+    }
     #[test]
     fn completed_turn_and_interrupt_do_not_stay_running() {
         let mut s = Signal::default();
