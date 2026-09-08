@@ -15,6 +15,7 @@ pub struct Config {
     pub refresh_ms: u64,
     pub sort: Sort,
     pub preview: Preview,
+    pub keys: crate::keys::Keys,
 }
 
 #[derive(Clone, Copy, Deserialize, PartialEq)]
@@ -100,6 +101,7 @@ impl Default for Config {
             refresh_ms: 1000,
             sort: Sort::Activity,
             preview: Preview::default(),
+            keys: crate::keys::Keys::default(),
         }
     }
 }

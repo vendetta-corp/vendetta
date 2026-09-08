@@ -13,7 +13,7 @@ access is required at runtime.
 - `src/titles.rs`: terminal titles and Codex conversation names.
 - `src/icons.rs` and `src/graphics.rs`: glyph fallbacks and optional Kitty graphics.
 - `src/preview.rs`: terminal emulator and viewport scrolling.
-- `src/config.rs` and `config.example.toml`: configuration and defaults.
+- `src/config.rs`, `src/keys.rs`, and `config.example.toml`: configuration, shortcuts, and defaults.
 - `install.sh`: local binary, initial config, and integration installation.
 
 ## Behavior to preserve
@@ -28,7 +28,9 @@ access is required at runtime.
   select by default and Enter opens; `confirm_jumps = false` opens immediately.
 - Relative hints default on: selection is 0, following visible rows are 1, 2, 3,
   wrapping through rows above. Freeze the hint mapping while a hint is being typed.
-- Keep README shortcuts and the `?` popup consistent with the key handler.
+- Route keyboard actions through `src/keys.rs`. Derive help and footer keys from
+  configuration and exclude bound characters from hint prefixes. Keep text input
+  separate from ordinary commands.
 - Nerd Font glyphs and Kitty graphics are optional. Preserve per-icon fallbacks
   and release graphics when the chooser closes.
 - Preview captures terminal output without sending input or resizing the source pane.

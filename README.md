@@ -111,6 +111,63 @@ Tab and Shift+Tab move between project headers in the current filtered list, wra
 
 Mouse wheel scrolls the tree or terminal preview under the pointer; click selects a row. Enter switches to it. Search matches words case-insensitively and keeps matching panes with their ancestor sessions/windows. Jump hints are fixed while hint entry is open. Their first letters skip command keys; once a hint starts, its remaining letters select the target without triggering commands. Esc cancels hint entry. Rename and close targets use tmux IDs, including the originating session for linked windows.
 
+## Custom shortcuts
+
+Every keyboard action can be rebound in `[keys]`. Omitted actions retain their defaults; an empty array disables an action. Bindings replace that action's entire list. Duplicate bindings and invalid names produce a config error when the chooser opens. The footer and `?` popup show your configured keys.
+
+For example, `down = ["Down", "n"]` replaces `j` with `n`. Jump prefixes automatically skip keys assigned to actions. `jump_digits` sets the order of numeric hints (or `""` disables them); `jump_alphabet` controls the letters used for hints. Keep characters unique and leave at least one letter free for hint prefixes. Hints still honor `confirm_jumps` and `relative_jumps`.
+
+Use literal characters (case-sensitive), `Space`, `Enter`, `Esc`, `Tab`, `Backspace`, `Delete`, `Insert`, arrows, `Home`, `End`, `PageUp`, `PageDown`, or `F1`–`F24`. Prefix with `Ctrl+`, `Alt+`, or `Shift+`, such as `Ctrl+y`, `Alt+Up`, or `Shift+Tab`. Actual key delivery depends on your terminal and tmux bindings.
+
+In search and rename fields, printable characters remain text. Configured confirm, cancel, and backspace keys edit those fields; `abort` closes the chooser from every mode. Once a jump starts, subsequent letters complete its hint. Mouse clicks and wheel scrolling are independent of keyboard bindings.
+
+Complete default key configuration:
+
+```toml
+[keys]
+# Omitted actions keep their defaults. [] unbinds an action.
+jump_digits = "0123456789"
+jump_alphabet = "abcdefghijklmnopqrstuvwxyz"
+down = ["Down", "j"]
+up = ["Up", "k"]
+collapse = ["Left", "h"]
+expand = ["Right", "l"]
+confirm = ["Enter"]
+cancel = ["Esc"]
+backspace = ["Backspace"]
+next_project = ["Tab"]
+previous_project = ["Shift+Tab"]
+page_down = ["PageDown"]
+page_up = ["PageUp"]
+first = ["Home", "g"]
+last = ["End", "G"]
+expand_all = ["+", "="]
+collapse_all = ["-"]
+toggle_branch = ["Space"]
+search = ["/"]
+jump = ["f"]
+help = ["?"]
+preview = ["v"]
+preview_up = ["Alt+Up"]
+preview_down = ["Alt+Down"]
+preview_left = ["Alt+Left"]
+preview_right = ["Alt+Right"]
+preview_follow = ["V"]
+cycle_view = ["c"]
+attention = ["!"]
+sort = ["O"]
+reverse = ["r"]
+tag = ["t"]
+tag_all = ["T"]
+clear_tags = ["Ctrl+t"]
+close = ["x"]
+close_tagged = ["X"]
+rename = ["R"]
+native = ["b"]
+quit = ["q"]
+abort = ["Ctrl+c"]
+```
+
 ## Agent state
 
 Linux process ancestry maps agents to tmux panes. A status record is used only while the process is alive and its Linux start time matches, preventing stale PID reuse. Codex hooks receive lifecycle events and write small atomic records in `~/.local/state/muxscope`; they emit no decisions and never block a tool. omp uses its extension API and writes the same records without spawning a command for each event.

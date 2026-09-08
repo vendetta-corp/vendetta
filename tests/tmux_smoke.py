@@ -63,11 +63,11 @@ def current():
     return tmux("display-message", "-p", "-c", client_name, "#{session_name}:#{window_name}:#{pane_id}")
 
 
-def start(expanded=True, width=160, confirm_jumps=None, relative_jumps=False):
+def start(expanded=True, width=160, confirm_jumps=None, relative_jumps=False, keys=""):
     global chooser
     confirmation = "" if confirm_jumps is None else f"confirm_jumps = {str(confirm_jumps).lower()}\n"
     relative = "" if relative_jumps is None else f"relative_jumps = {str(relative_jumps).lower()}\n"
-    config.write_text(f'view = "all"\nicons = "text"\nexpand = "{"panes" if expanded else "sessions"}"\nsort = "name"\nrefresh_ms = 250\n' + confirmation + relative)
+    config.write_text(f'view = "all"\nicons = "text"\nexpand = "{"panes" if expanded else "sessions"}"\nsort = "name"\nrefresh_ms = 250\n' + confirmation + relative + ("\n[keys]\n" + keys if keys else ""))
     command = shlex.join([str(BINARY), "--socket", socket, "--client", client_name, "--config", str(config)])
     chooser = tmux("new-window", "-P", "-F", "#{pane_id}", "-t", "chooser-home:", "-n", "chooser", command)
     tmux("switch-client", "-c", client_name, "-t", chooser)
@@ -265,6 +265,37 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         key("1")
         wait_for(lambda: current().endswith(first), "immediate relative hint opened the wrong pane")
         print("PASS relative hints rebase after 5/1/1, update preview, wrap, and support immediate opening")
+
+        remapped = """down = ['n']
+up = ['p']
+confirm = ['Ctrl+y']
+cancel = ['Ctrl+e']
+search = ['F2']
+help = ['F1']
+jump = ['F3']
+quit = ['Ctrl+q']
+jump_digits = '1234567890'
+"""
+        start(keys=remapped)
+        key("n")
+        selected_hint("2")
+        key("F1")
+        assert "Ctrl+y" in screen() and "F2" in screen()
+        key("Escape")
+        assert "Cycle all / agents / Codex / omp" in screen(), "old cancel key still active"
+        key("C-e")
+        key("F2")
+        text("alpha " + second)
+        key("C-y")
+        key("End")
+        key("C-y")
+        wait_for(lambda: current().endswith(second), "remapped search/confirm opened wrong target")
+        start(keys=remapped)
+        key("F3")
+        key("2")
+        selected_hint("2")
+        key("C-q")
+        print("PASS custom shortcuts, help, search, confirmation, cancellation, and reordered jump digits")
 
         start(expanded=False, width=80)
         assert "Preview" not in screen() and "▸ alpha" in screen()

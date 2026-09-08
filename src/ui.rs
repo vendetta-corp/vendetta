@@ -3,6 +3,7 @@ use crate::{
     config::{Config, Expand, Sort, View},
     graphics::{IconRenderer, LargeIcon},
     icons::{Icon, IconSet},
+    keys::Action,
     preview::{Preview, Scroll},
     tmux::{Pane, Tmux},
 };
@@ -57,27 +58,23 @@ impl Row {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct JumpHints {
     offset: usize,
     count: usize,
     origin: usize,
+    labels: Vec<String>,
 }
 
 impl JumpHints {
-    fn row(self, index: usize) -> Option<usize> {
+    fn row(&self, index: usize) -> Option<usize> {
         (index < self.count).then(|| self.offset + (self.origin + index) % self.count)
     }
 
-    fn label(self, row: usize) -> String {
+    fn label(&self, row: usize) -> String {
         row.checked_sub(self.offset)
             .filter(|visible| *visible < self.count)
-            .map(|visible| {
-                hint(
-                    (visible + self.count - self.origin) % self.count,
-                    self.count,
-                )
-            })
+            .map(|visible| self.labels[(visible + self.count - self.origin) % self.count].clone())
             .unwrap_or_default()
     }
 }
@@ -232,31 +229,6 @@ fn shorten_home(path: &str) -> String {
                 .map(|s| format!("~{s}"))
         })
         .unwrap_or_else(|| path.to_string())
-}
-
-// First letters must remain separate from the normal-mode command keys.
-const HINT_PREFIXES: &[u8] = b"adeimnopsuwyz";
-
-fn hint(index: usize, height: usize) -> String {
-    if index < 10 {
-        index.to_string()
-    } else {
-        let n = index - 10;
-        let mut suffix_len = 1;
-        let mut suffix_capacity = 26;
-        while height.saturating_sub(10) > HINT_PREFIXES.len() * suffix_capacity {
-            suffix_len += 1;
-            suffix_capacity *= 26;
-        }
-        let mut label = vec![b'a'; suffix_len + 1];
-        label[0] = HINT_PREFIXES[n / suffix_capacity];
-        let mut remaining = n % suffix_capacity;
-        for letter in label[1..].iter_mut().rev() {
-            *letter += (remaining % 26) as u8;
-            remaining /= 26;
-        }
-        String::from_utf8(label).expect("ASCII jump hint")
-    }
 }
 
 impl App {
@@ -486,7 +458,7 @@ impl App {
 
     fn jump_hints(&self) -> JumpHints {
         if let Mode::Jump { hints, .. } = &self.mode {
-            return *hints;
+            return hints.clone();
         }
         let count = self.height.min(self.rows.len().saturating_sub(self.offset));
         let origin = if self.config.relative_jumps {
@@ -500,6 +472,9 @@ impl App {
             offset: self.offset,
             count,
             origin,
+            labels: (0..count)
+                .map(|i| self.config.keys.hint(i, count))
+                .collect(),
         }
     }
 
@@ -715,7 +690,7 @@ impl App {
         let search = if matches!(self.mode, Mode::Search) {
             format!(" /{}█", self.query)
         } else if self.query.is_empty() {
-            " / search".into()
+            format!(" {} search", self.config.keys.label(Action::Search))
         } else {
             format!(" /{}", self.query)
         };
@@ -854,8 +829,11 @@ impl App {
         }
         if self.rows.is_empty() {
             frame.render_widget(
-                Paragraph::new(" No matching sessions or panes. Press Esc to clear filters.")
-                    .style(Style::default().fg(MUTED)),
+                Paragraph::new(format!(
+                    " No matching sessions or panes. Press {} to clear filters.",
+                    self.config.keys.label(Action::Cancel)
+                ))
+                .style(Style::default().fg(MUTED)),
                 self.tree_area,
             );
         }
@@ -929,21 +907,34 @@ impl App {
             "open"
         };
         let hint_result = if self.config.confirm_jumps {
-            "Selects the row; Enter opens"
+            "Selects the row; confirm opens"
         } else {
             "Opens the row immediately"
         };
+        let first_hint = self.config.keys.hint(0, self.jump_hints().count.max(2));
+        let next_hint = self.config.keys.hint(1, self.jump_hints().count.max(2));
         let hint_origin = if self.config.relative_jumps {
-            "0 is the selection; 1 is the next visible row"
+            format!("{first_hint} is the selection; {next_hint} is the next visible row")
         } else {
-            "0 is the first visible row"
+            format!("{first_hint} is the first visible row")
         };
         let footer = if !self.error.is_empty() {
             self.error.clone()
         } else {
-            format!(
-                " ↑↓/jk move  Tab project  ←→ fold  Enter open  0–9 / aa… {hint_action}  / search  c agents  ! waiting  v preview  ? help  q close"
-            )
+            [
+                (Action::Down, "move"),
+                (Action::NextProject, "project"),
+                (Action::Confirm, "open"),
+                (Action::Jump, "jump"),
+                (Action::Search, "search"),
+                (Action::Attention, "waiting"),
+                (Action::Help, "help"),
+                (Action::Quit, "close"),
+            ]
+            .into_iter()
+            .map(|(action, label)| format!("{} {label}", self.config.keys.label(action)))
+            .collect::<Vec<_>>()
+            .join("  ")
         };
         frame.render_widget(
             Paragraph::new(footer)
@@ -952,10 +943,12 @@ impl App {
             layout[3],
         );
         match &self.mode {
-            Mode::Help => self.overlay(frame, "Keys", &format!("↑ ↓ / j k       Move selection\n← → / h l       Collapse / expand; move to parent / child\nEnter            Switch to selected session, tab, or pane\n0–9              {hint_action} a numbered visible row\naa, ab, …        {hint_action} a hinted row (e.g. a h)\nf + hint         Explicit jump mode\n/                Search names, paths, commands, agent state\nEsc              Leave search / clear search and filters\nc                Cycle all / agents / Codex / omp\n!                Toggle needs-you filter\nTab / Shift+Tab  Next / previous project (session)\n+ / -            Expand / collapse all\nSpace            Toggle selected branch\nv                Toggle right preview (when width allows)\nAlt + arrows     Scroll terminal preview\nV                Follow preview cursor again\nO / r            Cycle sort / reverse sort\nt / T / Ctrl-t   Tag row / all visible rows / clear tags\nx / X            Close selected / tagged (type yes to confirm)\nR                Rename session, tab, or pane title\nb                Open native tmux chooser for other operations\nPgUp PgDn Home End   Page / first / last\nq / Ctrl-c       Close\n\nMouse: click selects; wheel scrolls tree or preview under pointer.\nEnter jumps into the selected terminal.\n{hint_origin}.\n\n{} green: running   {} yellow: waiting   {} red: approval\n{} blue: idle       {} gray: detected, status unknown\n{} purple: Codex    {} teal: pi (omp)\n\nPress ? or Esc to return.", self.icons.get(Icon::Running), self.icons.get(Icon::Input), self.icons.get(Icon::Approval), self.icons.get(Icon::Idle), self.icons.get(Icon::Unknown), self.icons.get(Icon::Codex), self.icons.get(Icon::Pi))),
-            Mode::Jump { input, .. } => self.overlay(frame, "Jump", &format!("Type the hint beside a visible row: {input}█\n{hint_origin}\n{hint_result} · Esc cancels")),
-            Mode::Rename(input) => self.overlay(frame, "Rename", &format!("{input}█\nEnter saves · Esc cancels")),
-            Mode::Kill { targets, typed } => self.overlay(frame, "Close selection", &format!("Close {} selected session(s), tab(s), or pane(s)?\nTheir processes will be terminated.\nType yes and press Enter: {typed}█\nEsc cancels", targets.len())),
+            Mode::Help => self.overlay(frame, "Keys", &format!("{}\n\nDisplayed hints {hint_action} a row; {} opens it.\n{hint_origin}.\nMouse: click selects; wheel scrolls the list or preview.\n\n{} green: running   {} yellow: waiting   {} red: approval\n{} blue: idle       {} gray: unknown\n{} purple: Codex    {} teal: pi (omp)\n\n{} or {} returns.",
+                self.config.keys.help(), self.config.keys.label(Action::Confirm),
+                self.icons.get(Icon::Running), self.icons.get(Icon::Input), self.icons.get(Icon::Approval), self.icons.get(Icon::Idle), self.icons.get(Icon::Unknown), self.icons.get(Icon::Codex), self.icons.get(Icon::Pi), self.config.keys.label(Action::Help), self.config.keys.label(Action::Cancel))),
+            Mode::Jump { input, .. } => self.overlay(frame, "Jump", &format!("Type the hint beside a visible row: {input}█\n{hint_origin}\n{hint_result} · {} opens · {} cancels", self.config.keys.label(Action::Confirm), self.config.keys.label(Action::Cancel))),
+            Mode::Rename(input) => self.overlay(frame, "Rename", &format!("{input}█\n{} saves · {} cancels", self.config.keys.label(Action::Confirm), self.config.keys.label(Action::Cancel))),
+            Mode::Kill { targets, typed } => self.overlay(frame, "Close selection", &format!("Close {} selected session(s), tab(s), or pane(s)?\nTheir processes will be terminated.\nType yes and press {}: {typed}█\n{} cancels", targets.len(), self.config.keys.label(Action::Confirm), self.config.keys.label(Action::Cancel))),
             _ => {}
         }
     }
@@ -1121,75 +1114,108 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
             if key.kind == KeyEventKind::Release {
                 continue;
             }
-            if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
+            let action = app.config.keys.action(key);
+            if action == Some(Action::Abort) {
                 return Ok(None);
             }
             if matches!(app.mode, Mode::Normal | Mode::Search) {
-                let direction = match key.code {
-                    KeyCode::BackTab => Some(-1),
-                    KeyCode::Tab if key.modifiers.contains(KeyModifiers::SHIFT) => Some(-1),
-                    KeyCode::Tab => Some(1),
+                let direction = match action {
+                    Some(Action::PreviousProject) => Some(-1),
+                    Some(Action::NextProject) => Some(1),
                     _ => None,
                 };
                 if let Some(direction) = direction {
-                    app.move_project(direction);
-                    continue;
+                    // Printable search input remains text, including rebound letters.
+                    if !matches!(app.mode, Mode::Search)
+                        || !matches!(key.code, KeyCode::Char(_))
+                        || key
+                            .modifiers
+                            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+                    {
+                        app.move_project(direction);
+                        continue;
+                    }
                 }
             }
             match &mut app.mode {
                 Mode::Search => {
-                    match key.code {
-                        KeyCode::Esc => {
+                    match action {
+                        Some(Action::Cancel) => {
                             app.query.clear();
                             app.mode = Mode::Normal;
                         }
-                        KeyCode::Enter => app.mode = Mode::Normal,
-                        KeyCode::Backspace => {
+                        Some(Action::Confirm) => app.mode = Mode::Normal,
+                        Some(Action::Backspace) => {
                             app.query.pop();
                         }
-                        KeyCode::Char(c) => app.query.push(c),
-                        KeyCode::Down => app.move_by(1),
-                        KeyCode::Up => app.move_by(-1),
-                        _ => {}
+
+                        Some(Action::Down)
+                            if !matches!(key.code, KeyCode::Char(_))
+                                || key
+                                    .modifiers
+                                    .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+                        {
+                            app.move_by(1)
+                        }
+                        Some(Action::Up)
+                            if !matches!(key.code, KeyCode::Char(_))
+                                || key
+                                    .modifiers
+                                    .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+                        {
+                            app.move_by(-1)
+                        }
+                        _ => {
+                            if let KeyCode::Char(c) = key.code
+                                && !key
+                                    .modifiers
+                                    .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+                            {
+                                app.query.push(c);
+                            }
+                        }
                     }
                     app.rebuild();
                     continue;
                 }
                 Mode::Help => {
-                    match key.code {
-                        KeyCode::Down | KeyCode::Char('j') => {
-                            app.help_scroll = (app.help_scroll + 1).min(30)
+                    match action {
+                        Some(Action::Down) => app.help_scroll = (app.help_scroll + 1).min(60),
+                        Some(Action::Up) => app.help_scroll = app.help_scroll.saturating_sub(1),
+                        Some(Action::PageDown) => app.help_scroll = (app.help_scroll + 10).min(60),
+                        Some(Action::PageUp) => {
+                            app.help_scroll = app.help_scroll.saturating_sub(10)
                         }
-                        KeyCode::Up | KeyCode::Char('k') => {
-                            app.help_scroll = app.help_scroll.saturating_sub(1)
-                        }
-                        KeyCode::PageDown => app.help_scroll = (app.help_scroll + 10).min(30),
-                        KeyCode::PageUp => app.help_scroll = app.help_scroll.saturating_sub(10),
                         _ => {}
                     }
-                    if matches!(
-                        key.code,
-                        KeyCode::Esc | KeyCode::Char('?') | KeyCode::Char('q')
-                    ) {
+                    if matches!(action, Some(Action::Cancel | Action::Help | Action::Quit)) {
                         app.mode = Mode::Normal;
                     }
                     continue;
                 }
                 Mode::Jump { input, hints } => {
-                    match key.code {
-                        KeyCode::Esc => app.mode = Mode::Normal,
-                        KeyCode::Backspace => {
+                    match action {
+                        Some(Action::Cancel) => app.mode = Mode::Normal,
+                        Some(Action::Backspace) => {
                             input.pop();
                         }
-                        KeyCode::Char(c) if c.is_ascii_alphanumeric() => {
+                        _ if matches!(key.code, KeyCode::Char(c) if c.is_ascii_alphanumeric())
+                            && !key
+                                .modifiers
+                                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+                        {
+                            let KeyCode::Char(c) = key.code else {
+                                unreachable!()
+                            };
                             input.push(c);
-                            let count = hints.count;
-                            if let Some(i) = (0..count).find(|i| hint(*i, count) == *input) {
+                            if let Some(i) = hints.labels.iter().position(|label| label == input) {
                                 if let Some(target) = app.activate_hint(i) {
                                     return Ok(Some(target));
                                 }
-                            } else if !(0..count)
-                                .any(|i| hint(i, count).starts_with(input.as_str()))
+                            } else if !hints
+                                .labels
+                                .iter()
+                                .any(|label| label.starts_with(input.as_str()))
                             {
                                 input.clear();
                             }
@@ -1199,13 +1225,12 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                     continue;
                 }
                 Mode::Rename(input) => {
-                    match key.code {
-                        KeyCode::Esc => app.mode = Mode::Normal,
-                        KeyCode::Backspace => {
+                    match action {
+                        Some(Action::Cancel) => app.mode = Mode::Normal,
+                        Some(Action::Backspace) => {
                             input.pop();
                         }
-                        KeyCode::Char(c) => input.push(c),
-                        KeyCode::Enter if !input.trim().is_empty() => {
+                        Some(Action::Confirm) if !input.trim().is_empty() => {
                             if let Some(row) = app.rows.get(app.selected) {
                                 let target = row.target(&app.panes);
                                 let args = match row.kind {
@@ -1225,18 +1250,25 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                             }
                             app.mode = Mode::Normal;
                         }
-                        _ => {}
+                        _ => {
+                            if let KeyCode::Char(c) = key.code
+                                && !key
+                                    .modifiers
+                                    .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+                            {
+                                input.push(c);
+                            }
+                        }
                     }
                     continue;
                 }
                 Mode::Kill { targets, typed } => {
-                    match key.code {
-                        KeyCode::Esc => app.mode = Mode::Normal,
-                        KeyCode::Backspace => {
+                    match action {
+                        Some(Action::Cancel) => app.mode = Mode::Normal,
+                        Some(Action::Backspace) => {
                             typed.pop();
                         }
-                        KeyCode::Char(c) => typed.push(c),
-                        KeyCode::Enter if typed == "yes" => {
+                        Some(Action::Confirm) if typed == "yes" => {
                             for (kind, target) in targets.iter() {
                                 let command = match kind {
                                     Kind::Session => "kill-session",
@@ -1250,73 +1282,70 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                             app.tags.clear();
                             app.mode = Mode::Normal;
                         }
-                        _ => {}
+                        _ => {
+                            if let KeyCode::Char(c) = key.code
+                                && !key
+                                    .modifiers
+                                    .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+                            {
+                                typed.push(c);
+                            }
+                        }
                     }
                     continue;
                 }
                 Mode::Normal => {}
             }
-            if key.modifiers.contains(KeyModifiers::ALT) {
-                match key.code {
-                    KeyCode::Up => app.preview_scroll.shift(-3, 0),
-                    KeyCode::Down => app.preview_scroll.shift(3, 0),
-                    KeyCode::Left => app.preview_scroll.shift(0, -5),
-                    KeyCode::Right => app.preview_scroll.shift(0, 5),
-                    _ => {}
-                }
-                if matches!(
-                    key.code,
-                    KeyCode::Up | KeyCode::Down | KeyCode::Left | KeyCode::Right
-                ) {
-                    continue;
-                }
-            }
-            match key.code {
-                KeyCode::Char('V') => app.preview_scroll = Scroll::default(),
-                KeyCode::Char('q') => return Ok(None),
-                KeyCode::Esc => {
+            match action {
+                Some(Action::PreviewUp) => app.preview_scroll.shift(-3, 0),
+                Some(Action::PreviewDown) => app.preview_scroll.shift(3, 0),
+                Some(Action::PreviewLeft) => app.preview_scroll.shift(0, -5),
+                Some(Action::PreviewRight) => app.preview_scroll.shift(0, 5),
+                Some(Action::PreviewFollow) => app.preview_scroll = Scroll::default(),
+                Some(Action::Quit) => return Ok(None),
+                Some(Action::Cancel) => {
                     app.query.clear();
                     app.agent_filter = View::All;
                     app.attention_only = false;
                     app.rebuild();
                 }
-                KeyCode::Down | KeyCode::Char('j') => app.move_by(1),
-                KeyCode::Up | KeyCode::Char('k') => app.move_by(-1),
-                KeyCode::PageDown => app.move_by(app.height as isize),
-                KeyCode::PageUp => app.move_by(-(app.height as isize)),
-                KeyCode::Home | KeyCode::Char('g') => {
+                Some(Action::Down) => app.move_by(1),
+                Some(Action::Up) => app.move_by(-1),
+                Some(Action::PageDown) => app.move_by(app.height as isize),
+                Some(Action::PageUp) => app.move_by(-(app.height as isize)),
+                Some(Action::First) => {
                     app.selected = 0;
                     app.keep_visible();
                 }
-                KeyCode::End | KeyCode::Char('G') => {
+                Some(Action::Last) => {
                     app.selected = app.rows.len().saturating_sub(1);
                     app.keep_visible();
                 }
-                KeyCode::Left | KeyCode::Char('h') => app.branch(false),
-                KeyCode::Right | KeyCode::Char('l') => app.branch(true),
-                KeyCode::Char(' ') => {
+                Some(Action::Collapse) => app.branch(false),
+                Some(Action::Expand) => app.branch(true),
+                Some(Action::ToggleBranch) => {
                     if let Some(row) = app.rows.get(app.selected) {
                         app.branch(!app.is_expanded(&row.key));
                     }
                 }
-                KeyCode::Char('+') | KeyCode::Char('=') => app.all_branches(true),
-                KeyCode::Char('-') => app.all_branches(false),
-                KeyCode::Char('/') => app.mode = Mode::Search,
-                KeyCode::Char('f') => app.begin_jump(String::new()),
-                KeyCode::Char('?') => {
+                Some(Action::ExpandAll) => app.all_branches(true),
+                Some(Action::CollapseAll) => app.all_branches(false),
+                Some(Action::Search) => app.mode = Mode::Search,
+                Some(Action::Jump) => app.begin_jump(String::new()),
+                Some(Action::Help) => {
                     app.help_scroll = 0;
                     app.mode = Mode::Help;
                 }
-                KeyCode::Char('v') => app.config.preview.enabled = !app.config.preview.enabled,
-                KeyCode::Char('c') => {
+                Some(Action::Preview) => app.config.preview.enabled = !app.config.preview.enabled,
+                Some(Action::CycleView) => {
                     app.agent_filter = app.agent_filter.next();
                     app.rebuild();
                 }
-                KeyCode::Char('!') => {
+                Some(Action::Attention) => {
                     app.attention_only = !app.attention_only;
                     app.rebuild();
                 }
-                KeyCode::Char('O') => {
+                Some(Action::Sort) => {
                     app.config.sort = match app.config.sort {
                         Sort::Activity => Sort::Name,
                         Sort::Name => Sort::Status,
@@ -1324,43 +1353,46 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                     };
                     app.rebuild();
                 }
-                KeyCode::Char('r') => {
+                Some(Action::Reverse) => {
                     app.reverse = !app.reverse;
                     app.rebuild();
                 }
-                KeyCode::Char('t') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                    app.tags.clear()
-                }
-                KeyCode::Char('t') => {
+                Some(Action::ClearTags) => app.tags.clear(),
+                Some(Action::Tag) => {
                     if let Some(row) = app.rows.get(app.selected)
                         && !app.tags.remove(&row.key)
                     {
                         app.tags.insert(row.key.clone());
                     }
                 }
-                KeyCode::Char('T') => {
+                Some(Action::TagAll) => {
                     for row in app.rows.iter().skip(app.offset).take(app.height) {
                         app.tags.insert(row.key.clone());
                     }
                 }
-                KeyCode::Char('x') => app.kill_mode(false),
-                KeyCode::Char('X') => app.kill_mode(true),
-                KeyCode::Char('R') => app.mode = Mode::Rename(String::new()),
-                KeyCode::Char('b') => return Ok(Some("native".into())),
-                KeyCode::Enter => {
+                Some(Action::Close) => app.kill_mode(false),
+                Some(Action::CloseTagged) => app.kill_mode(true),
+                Some(Action::Rename) => app.mode = Mode::Rename(String::new()),
+                Some(Action::Native) => return Ok(Some("native".into())),
+                Some(Action::Confirm) => {
                     if let Some(row) = app.rows.get(app.selected) {
                         return Ok(Some(row.target(&app.panes)));
                     }
                 }
-                KeyCode::Char(c) if c.is_ascii_digit() => {
-                    if let Some(target) = app.activate_hint(c.to_digit(10).unwrap() as usize) {
-                        return Ok(Some(target));
-                    }
-                }
-                KeyCode::Char(c) if c.is_ascii_lowercase() && key.modifiers.is_empty() => {
-                    let count = app.jump_hints().count;
-                    if (10..count).any(|i| hint(i, count).starts_with(c)) {
-                        app.begin_jump(c.to_string());
+                None if !key
+                    .modifiers
+                    .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+                {
+                    if let KeyCode::Char(c) = key.code {
+                        let input = c.to_string();
+                        let hints = app.jump_hints();
+                        if let Some(index) = hints.labels.iter().position(|label| label == &input) {
+                            if let Some(target) = app.activate_hint(index) {
+                                return Ok(Some(target));
+                            }
+                        } else if hints.labels.iter().any(|label| label.starts_with(c)) {
+                            app.begin_jump(input);
+                        }
                     }
                 }
                 _ => {}
@@ -1386,6 +1418,9 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    fn hint(index: usize, count: usize) -> String {
+        crate::keys::Keys::default().hint(index, count)
+    }
     use super::*;
     fn panes() -> Vec<Pane> {
         (0..3)
@@ -1418,6 +1453,7 @@ mod tests {
                     offset: 7,
                     count,
                     origin,
+                    labels: (0..count).map(|i| hint(i, count)).collect(),
                 };
                 assert_eq!(hints.row(count), None);
                 assert_eq!(hints.label(6), "");

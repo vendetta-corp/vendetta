@@ -3,6 +3,7 @@ mod config;
 mod graphics;
 mod hooks;
 mod icons;
+mod keys;
 mod preview;
 mod titles;
 mod tmux;
