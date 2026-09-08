@@ -28,8 +28,11 @@ access is required at runtime.
   hide auxiliary chrome and preview. Keep search/errors and help accessible on
   phone-sized terminals. Respect compact mode/threshold and history settings.
 - History defaults to the lower half of the tree area. `g` changes focus; hints and
-  preview follow the active list. Keep history selection stable on refresh and
-  reject closed targets. Use icons for activity states, without redundant text
+  preview follow the active list. Show only the latest tracked event per agent,
+  newest first; dedupe across linked sessions before limits and filters. Identify
+  agents by server, provider, PID, and process start time. Keep selection on the
+  same agent when its event is replaced, and reject closed targets. Use icons for
+  activity states, without redundant text
   labels. Never reuse history across tmux server lifetimes.
 - Tab and Shift+Tab select the next and previous project headers, wrapping among
   filtered sessions and skipping their tabs and panes. Enter opens the selection.

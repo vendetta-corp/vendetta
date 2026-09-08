@@ -44,6 +44,7 @@ width_percent = 40
 # Show activity below the tree; g switches keyboard focus.
 enabled = true
 height_percent = 50
+# One latest event per agent, newest first; limit distinct agents before filtering.
 max_entries = 200
 # Keep only selected lifecycle activities in the list.
 events = ["started", "working", "input", "approval", "completed", "interrupted", "stopped", "error", "detected"]

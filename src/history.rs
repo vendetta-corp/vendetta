@@ -78,6 +78,16 @@ pub struct Entry {
 }
 
 impl Entry {
+    /// Process identity stays stable across linked sessions and conversation renames.
+    pub fn agent_key(&self) -> (String, String, u32, String) {
+        (
+            self.server.clone(),
+            self.provider.clone(),
+            self.pid,
+            self.process_start.clone(),
+        )
+    }
+
     pub fn matches_pane(&self, pane: &Pane) -> bool {
         pane.id == self.pane && pane.session == self.tmux_session
     }
@@ -290,7 +300,19 @@ pub fn refresh(server: &str, panes: &[Pane], limit: usize) -> Vec<Entry> {
             }
         }
     }
-    entries.sort_by_key(|entry| std::cmp::Reverse(entry.updated_ms));
+    latest_agents(entries, limit)
+}
+
+fn latest_agents(mut entries: Vec<Entry>, limit: usize) -> Vec<Entry> {
+    entries.sort_by(|a, b| {
+        b.updated_ms
+            .cmp(&a.updated_ms)
+            .then_with(|| a.key().cmp(&b.key()))
+    });
+    let mut seen = std::collections::HashSet::new();
+    // Collapse before limiting or filtering: a busy agent gets one row, and an
+    // earlier request cannot reappear when its latest activity is filtered out.
+    entries.retain(|entry| seen.insert(entry.agent_key()));
     entries.truncate(limit);
     entries
 }
@@ -353,5 +375,52 @@ mod tests {
         let loaded = load(dir.path(), &e.server, e.updated_ms);
         assert_eq!(loaded.len(), JOURNAL_LIMIT);
         assert_eq!(loaded[0].updated_ms, e.updated_ms);
+    }
+
+    #[test]
+    fn latest_history_collapses_linked_agents_before_limiting_and_filtering() {
+        let mut question = entry();
+        question.state = State::Input;
+        question.updated_ms = 10;
+        let mut running = question.clone();
+        running.state = State::Running;
+        running.updated_ms = 40;
+        let mut linked = question.clone();
+        linked.tmux_session = "$9".into();
+        linked.session_id.clear();
+        linked.updated_ms = 30;
+        let mut other = question.clone();
+        other.pid += 1; // Separate agents in the same pane stay separate.
+        other.updated_ms = 20;
+        let entries = vec![question, other, linked, running];
+        let latest = latest_agents(entries, 2);
+        assert_eq!(latest.len(), 2);
+        assert_eq!((latest[0].pid, latest[0].updated_ms), (42, 40));
+        assert_eq!(latest[0].activity(), Activity::Working);
+        assert_eq!(latest[0].tmux_session, "$1");
+        assert_eq!(latest[1].pid, 43);
+        assert_eq!(
+            latest.iter().filter(|e| e.activity().attention()).count(),
+            1
+        );
+    }
+
+    #[test]
+    fn latest_history_preserves_process_lifetimes_providers_servers_and_stable_ties() {
+        let first = entry();
+        let mut restarted = first.clone();
+        restarted.process_start = "100".into();
+        let mut provider = first.clone();
+        provider.provider = "omp".into();
+        let mut server = first.clone();
+        server.server = "other,2".into();
+        let entries = vec![first, restarted, provider, server];
+        let latest = latest_agents(entries.clone(), 10);
+        assert_eq!(latest.len(), 4);
+        let reversed = latest_agents(entries.into_iter().rev().collect(), 10);
+        assert_eq!(
+            latest.iter().map(Entry::key).collect::<Vec<_>>(),
+            reversed.iter().map(Entry::key).collect::<Vec<_>>()
+        );
     }
 }

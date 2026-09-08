@@ -243,19 +243,19 @@ Mouse wheel scrolls the tree or terminal preview under the pointer; click select
 
 ## Activity history
 
-Activity appears below the session tree by default, newest first. Rows show colored activity icons beside project/tab titles; activity descriptions remain searchable. Press `g` to switch keyboard focus between the two lists. Only the focused list displays jump hints. Numeric and letter hints, arrows, paging, search, and Enter work in either list; the preview follows its selection. Tab/Shift+Tab skip to another project in either list. Tree-only actions such as rename, tagging, and closing are inactive while history has focus.
+Activity appears below the session tree by default, with one row per agent showing its latest tracked event, newest first. A new event replaces that agent's row and updates its position. Linked panes share one agent row; separate agent processes remain separate. Rows show colored activity icons beside project/tab titles; activity descriptions remain searchable. Press `g` to switch keyboard focus between the two lists. Only the focused list displays jump hints. Numeric and letter hints, arrows, paging, search, and Enter work in either list; the preview follows its selection. Tab/Shift+Tab skip to another project in either list. Tree-only actions such as rename, tagging, and closing are inactive while history has focus.
 
-To return to the most recent agent that wanted something, press `g`, `!`, `Home`, then Enter. `!` filters for questions, permission requests, completed turns, and reported errors. These are historical requests: an agent may have resumed since then. `confirm_jumps` and `relative_jumps` apply to history too. Selecting an older entry stays on that entry when new activity arrives; selection at the top follows the newest activity.
+To return to the most recent agent that wanted something, press `g`, `!`, `Home`, then Enter. `!` filters the latest events for questions, permission requests, completed turns, and reported errors. Once an agent is tracked working again, its older request disappears from this filter. `confirm_jumps` and `relative_jumps` apply to history too. Selecting an older row stays on that agent when its event changes; selection at the top follows the newest activity.
 
 ```toml
 [history]
 enabled = true
 height_percent = 50 # lower half of the tree area; 20–80
-max_entries = 200   # newest entries retained in the list; 1–2000
+max_entries = 200   # newest distinct agents in the list; 1–2000
 events = ["started", "working", "input", "approval", "completed", "interrupted", "stopped", "error", "detected"]
 ```
 
-Set `enabled = false` for a full-height tree. For a request-only history, use `events = ["input", "approval", "completed", "error"]`. When there is too little height for both lists, `g` switches the whole list area. Compact mode hides the preview; the full layout follows its configured width threshold. The `events` and search filters apply within `max_entries` recent entries.
+Set `enabled = false` for a full-height tree. For a request-only history, use `events = ["input", "approval", "completed", "error"]`. When there is too little height for both lists, `g` switches the whole list area. Compact mode hides the preview; the full layout follows its configured width threshold. Deduplication happens before `max_entries`, event filters, and search, so filtering cannot reveal a superseded event.
 
 Codex hooks and the omp extension record lifecycle transitions even while the chooser is closed. Routine tool calls coalesce into working activity. Existing agents also contribute their latest tracked state and changes observed while the chooser runs. Past transitions that were never recorded cannot be reconstructed. The log contains status details and target metadata, without prompt text, question bodies, messages, or tool arguments; questions use the question icon, and known permission tool names may be shown.
 

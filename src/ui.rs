@@ -319,14 +319,14 @@ impl App {
 
     fn update_history(&mut self, entries: Vec<crate::history::Entry>) {
         let key = (self.history_selected > 0)
-            .then(|| self.selected_history().map(|e| e.key()))
+            .then(|| self.selected_history().map(|e| e.agent_key()))
             .flatten();
         self.history = entries;
         self.rebuild_history();
         if let Some(index) = key.and_then(|key| {
             self.history_rows
                 .iter()
-                .position(|i| self.history[*i].key() == key)
+                .position(|i| self.history[*i].agent_key() == key)
         }) {
             self.history_selected = index;
         }
@@ -2001,7 +2001,7 @@ mod tests {
             pane: pane.id.clone(),
             tmux_session: pane.session.clone(),
             provider: "codex".into(),
-            pid: 42,
+            pid: pane.pid,
             process_start: "1".into(),
             session_id: "thread".into(),
             state,
@@ -2155,10 +2155,17 @@ mod tests {
         assert_eq!(app.selected_pane().unwrap().id, "%1");
         assert_eq!(app.selected_target().as_deref(), Some("$1:@0.%1"));
         assert_eq!(app.jump_hints().label(1), "0");
-        let mut new_entries = vec![activity(&app.panes[0], State::Idle, 4)];
-        new_entries.extend(entries);
+        let mut new_entries = entries;
+        new_entries[0] = activity(&app.panes[0], State::Idle, 4);
+        app.update_history(new_entries.clone());
+        assert_eq!(app.history_selected, 1);
+        assert_eq!(app.selected_pane().unwrap().id, "%1");
+        // Replacing the selected agent's event moves its row, preserving its target.
+        new_entries[1] = activity(&app.panes[1], State::Approval, 5);
+        new_entries.swap(0, 1);
         app.update_history(new_entries);
-        assert_eq!(app.history_selected, 2);
+        assert_eq!(app.history_selected, 0);
+        assert_eq!(app.selected_history().unwrap().updated_ms, 5);
         assert_eq!(app.selected_pane().unwrap().id, "%1");
         app.attention_only = true;
         app.rebuild();

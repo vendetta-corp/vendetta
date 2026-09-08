@@ -223,7 +223,9 @@ for count in range(900):
             pane=fixture, tmux_session=tmux("display-message", "-p", "-t", fixture, "#{session_id}"), provider="codex", pid=4242, process_start="1", session_id="history-fixture",
             state="input", detail="Question needs an answer", updated_ms=int(time.time() * 1000),
             title="History live fixture", project=SESSION, tab="fixture")
-        (history_dir / "fixture.json").write_text(json.dumps([history_entry]))
+        older_entry = {**history_entry, "updated_ms": history_entry["updated_ms"] - 1000,
+                       "state": "running", "detail": "Working"}
+        (history_dir / "fixture.json").write_text(json.dumps([older_entry, history_entry]))
         chooser = tmux("new-window", "-P", "-F", "#{pane_id}", "-t", SESSION + ":", "-n", "history-chooser",
                        "env", "XDG_STATE_HOME=" + str(history_state), str(BINARY), "--socket", SOCKET, "--client", client_name)
         tmux("switch-client", "-c", client_name, "-t", chooser)
@@ -234,6 +236,7 @@ for count in range(900):
         key("/")
         tmux("send-keys", "-t", chooser, "-l", "--", "History live fixture")
         key("Enter")
+        wait_for(lambda: re.search(r"Activity history\s+1/1", screen()), "live history did not dedupe the agent's events")
         key("0")
         assert current() == chooser, "history hint opened before confirmation"
         wait_for(lambda: "ANSI COLOR FIXTURE 界" in screen(), "live history preview did not follow selection")

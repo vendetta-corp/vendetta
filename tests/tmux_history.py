@@ -104,6 +104,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
             entries.append(dict(server=server, pane=target, tmux_session=tmux("display-message", "-p", "-t", target, "#{session_id}"), provider="codex", pid=4242,
                 process_start="1", session_id="fixture", state=state, detail=detail,
                 updated_ms=when, title="History task", project="alpha", tab="editor"))
+            entries[-1]['pid'] += len(entries)  # Each pane has its own agent process.
         journal = history_dir / "fixture.json"
         journal.write_text(json.dumps(entries))
 
@@ -115,7 +116,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
             tmux("switch-client", "-c", client_name, "-t", chooser)
             tmux("resize-window", "-t", chooser, "-x", str(width), "-y", str(height))
             if compact:
-                wait_for(lambda: "Sessions" in screen() and "History" in screen() and "? alpha:0" in screen(), "compact history did not load")
+                wait_for(lambda: "Sessions" in screen() and "History" in screen() and "○ alpha:0" in screen(), "compact history did not load")
                 return
             wait_for(lambda: "MUXSCOPE" in screen() and (height < 15 or ("Activity history" in screen() and "History task" in screen())), "history did not load persisted activity")
 
@@ -158,8 +159,20 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         history_selected(2)
         entries.insert(0, {**entries[0], "updated_ms": now + 1000, "state": "idle", "detail": "Interrupted"})
         journal.write_text(json.dumps(entries))
-        history_selected(3)
+        history_selected(2)
         wait_for(lambda: f"Preview · {beta}" in screen(), "new activity moved the selected target")
+        assert "Activity history  2/3" in screen(), 'duplicate events remained in history'
+        # The selected agent itself moves to the top when its newest event replaces its row.
+        entries.insert(0, {**next(entry for entry in entries if entry['pane'] == beta),
+                           "updated_ms": now + 2000, "state": "input", "detail": "Question needs an answer"})
+        journal.write_text(json.dumps(entries))
+        history_selected(1)
+        wait_for(lambda: f"Preview · {beta}" in screen(), "updated event lost the selected agent")
+        assert "Activity history  1/3" in screen()
+        key("!")
+        wait_for(lambda: "Activity history  1/2" in screen(), "needs-you filter revived an older request")
+        assert "○ alpha" not in screen().split('Activity history', 1)[1]
+        key("!")
         key("Home")
         key("a")  # No letter label exists in this small list; remain in normal mode.
         key("/")
@@ -168,21 +181,21 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         wait_for(lambda: "Activity history  1/1" in screen(), "history search did not match the activity")
         key("Escape")
         key("q")
-        print("PASS reopening retains history, new activity preserves selection, and search matches tracked activity")
+        print("PASS one latest event per agent, recency, stable selection after replacement, request filtering, and search")
 
         open_history('confirm_jumps = false\n[keys]\nfocus_history = ["F4"]\n')
         key("F4")
-        key("1")  # Older first/input entry, after the newly inserted interruption.
+        key("1")  # Alpha's latest interruption follows beta's new question.
         wait_for(lambda: current().endswith(first), "remapped history focus / immediate hint failed")
 
         open_history(width=40, height=24, compact=True)
         compact_screen = screen()
-        assert "alpha" in compact_screen and "? alpha:0" in compact_screen
+        assert "alpha" in compact_screen and "○ alpha:0" in compact_screen
         for auxiliary in ("MUXSCOPE", "Preview", "Projects / tabs / panes", "Activity history", "move", "exec_command", "question", "approval", "working", "paused"):
             assert auxiliary not in compact_screen, auxiliary
         key("g")
         key("Home")
-        key("2")  # Relative hints select beta's running activity.
+        key("0")  # Beta's latest question is first after deduplication.
         assert any(re.match(r"^[›]\s+0\s", line) and "beta:" in line for line in screen().splitlines()), screen()
         assert current().endswith(chooser)
         key("?")
