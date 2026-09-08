@@ -95,6 +95,7 @@ cargo test
 cargo clippy --all-targets -- -D warnings
 bun test tests/omp.test.ts     # extension lifecycle checks
 python3 tests/tmux_smoke.py    # isolated tmux server; requires a release build
+python3 tests/tmux_live.py     # installed defaults; temporary client on the current server
 ```
 
 Integration contracts: [Codex hooks](https://learn.chatgpt.com/docs/hooks), [omp extensions](https://github.com/can1357/oh-my-pi/blob/main/docs/extensions.md), [tmux commands](https://man.openbsd.org/tmux).

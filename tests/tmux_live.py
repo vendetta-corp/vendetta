@@ -1,0 +1,189 @@
+#!/usr/bin/env python3
+"""Check the installed chooser on the current tmux server using only owned sessions."""
+import fcntl
+import json
+import os
+from pathlib import Path
+import pty
+import select
+import shlex
+import struct
+import subprocess
+import tempfile
+import termios
+import time
+
+BINARY = Path.home() / ".local/bin/muxscope"
+SESSION = f"codex-tui-muxscope-live-{os.getpid()}"
+ENV = {**os.environ, "TERM": "xterm-256color"}
+ENV.pop("TMUX", None)
+ENV.pop("TMUX_PANE", None)
+SOCKET = subprocess.check_output(["tmux", "display-message", "-p", "#{socket_path}"], text=True).strip()
+wire = bytearray()
+master, slave = pty.openpty()
+client = None
+owned = False
+
+
+def tmux(*args):
+    return subprocess.check_output(["tmux", "-S", SOCKET, *args], env=ENV, text=True).rstrip("\n")
+
+
+def drain():
+    while select.select([master], [], [], 0)[0]:
+        try:
+            wire.extend(os.read(master, 65536))
+        except OSError:
+            break
+
+
+def wait_for(fn, description, timeout=12):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        drain()
+        result = fn()
+        if result:
+            return result
+        time.sleep(0.08)
+    raise AssertionError(description)
+
+
+def screen(ansi=False):
+    return tmux("capture-pane", *(["-e"] if ansi else []), "-p", "-t", chooser)
+
+
+def key(*keys):
+    tmux("send-keys", "-t", chooser, *keys)
+    time.sleep(0.2)
+    drain()
+
+
+def raw(data):
+    os.write(master, data)
+    # Keep consuming terminal output while keys are separated. A blocked PTY
+    # otherwise batches Escape and the next key into a spurious Alt chord.
+    deadline = time.monotonic() + 0.3
+    while time.monotonic() < deadline:
+        drain()
+        time.sleep(0.01)
+
+
+def current():
+    records = tmux("list-clients", "-F", "#{client_name}\x1f#{pane_id}").splitlines()
+    return next((record.split("\x1f")[1] for record in records if record.split("\x1f")[0] == client_name), None)
+
+
+with tempfile.TemporaryDirectory(prefix="muxscope-live-") as temp:
+    try:
+        size = tmux("list-clients", "-F", "#{client_width} #{client_height}").splitlines()
+        width, height = map(int, size[0].split()) if size else (160, 44)
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", height, width, 0, 0))
+        home = tmux("new-session", "-d", "-P", "-F", "#{pane_id}", "-s", SESSION,
+                    "-x", str(width), "-y", str(height), "-n", "home", "sleep 300")
+        owned = True
+
+        def controlling_terminal():
+            os.setsid()
+            fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
+
+        tty = os.ttyname(slave)
+        client = subprocess.Popen(["tmux", "-S", SOCKET, "attach-session", "-t", SESSION],
+                                  stdin=slave, stdout=slave, stderr=slave, env=ENV,
+                                  preexec_fn=controlling_terminal)
+        client_name = wait_for(lambda: next((line for line in tmux("list-clients", "-F", "#{client_name}").splitlines()
+                                             if line == tty), None), "temporary client did not attach")
+        command = shlex.join([str(BINARY), "--socket", SOCKET, "--client", client_name])
+        chooser = tmux("new-window", "-P", "-F", "#{pane_id}", "-t", SESSION + ":", "-n", "chooser", command)
+        tmux("switch-client", "-c", client_name, "-t", chooser)
+        wait_for(lambda: "MUXSCOPE" in screen() and "AGENTS" in screen(), "installed default view did not render")
+        snapshot = json.loads(subprocess.check_output([str(BINARY), "--socket", SOCKET, "snapshot"], text=True))
+        agents = [agent for pane in snapshot for agent in pane["agents"]]
+        if agents:
+            def ready():
+                rows = [line.split("││")[0] for line in screen().splitlines() if "▸" in line]
+                return rows if any("Codex" in row or "omp" in row for row in rows) else None
+            rows = wait_for(ready, "live agent rows missing")
+            assert all("└" not in row for row in rows)
+            assert any(agent["title"] and any(agent["title"] in row for row in rows) for agent in agents)
+            assert any("◈ Codex" in row[:32] or "⌥ omp" in row[:32] for row in rows)
+            assert all("WAITING" not in row and "RUNNING" not in row for row in rows)
+        print(f"PASS live server: {len(agents)} agents, default tab depth, provider/status badges beside titles")
+
+        key("?")
+        assert "Alt + arrows" in screen() and "Scroll terminal preview" in screen()
+        key("Escape")
+
+        fixture_script = Path(temp) / "fixture.py"
+        fixture_script.write_text('''import sys, time
+sys.stdout.write("\\x1b]2;Muxscope live OSC title\\x07\\x1b[?1049h\\x1b[2J\\x1b[?25l")
+for count in range(900):
+    sys.stdout.write("\\x1b[78;1H\\x1b[1;38;2;10;200;30;48;2;17;34;51mANSI COLOR FIXTURE 界   ")
+    sys.stdout.write(f"\\x1b[0m\\x1b[79;1HLIVE FRAME {count:04}\\x1b[80;1H")
+    sys.stdout.flush()
+    time.sleep(0.3)
+''')
+        fixture = tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", SESSION + ":", "-n", "fixture",
+                       shlex.join(["python3", str(fixture_script)]))
+        tmux("resize-window", "-t", fixture, "-x", "200", "-y", "80")
+        wait_for(lambda: tmux("display-message", "-p", "-t", fixture, "#{pane_title}") == "Muxscope live OSC title",
+                 "OSC title did not reach tmux")
+        key("Escape")  # Clear the agent filter to find our non-agent terminal fixture.
+        key("/")
+        tmux("send-keys", "-t", chooser, "-l", "--", fixture)
+        key("Enter")
+        key("End")
+        wait_for(lambda: "ANSI COLOR FIXTURE 界" in screen(), "terminal mirror missing live alternate-screen content")
+        ansi = screen(True)
+        assert "38;2;10;200;30" in ansi and "48;2;17;34;51" in ansi, "preview lost terminal colors"
+        assert "200×80" in screen() and "Muxscope live OSC title" in screen()
+        before = screen()
+        wait_for(lambda: screen() != before, "terminal mirror did not refresh")
+        key("M-Right")
+        assert "200×80 · 6," in screen(), "horizontal preview scrolling failed"
+        key("V")
+        assert "200×80 · 1," in screen() and "↳" in screen()
+        assert tmux("display-message", "-p", "-t", fixture, "#{pane_width}x#{pane_height}") == "200x80"
+        tmux("resize-window", "-t", chooser, "-x", "100", "-y", str(height))
+        wait_for(lambda: "Preview" not in screen(), "preview did not hide on a narrow terminal")
+        tmux("resize-window", "-t", chooser, "-x", str(width), "-y", str(height))
+        wait_for(lambda: "Preview" in screen(), "preview did not return after resize")
+        print("PASS live OSC title, alternate screen, RGB colors, Unicode, refresh, scrolling, responsive preview")
+        key("Enter")
+        wait_for(lambda: current() == fixture, "live pane navigation failed")
+
+        # Exercise the installed global Alt+s binding through a real client PTY.
+        tmux("switch-client", "-c", client_name, "-t", home)
+        drain()
+        wire.clear()
+        raw(b"\x1bs")
+        wait_for(lambda: b"MUXSCOPE" in wire, "installed Alt+s popup failed")
+        raw(b"\x1b")
+        wait_for(lambda: b"ALL" in wire, "popup Escape did not clear the agent filter")
+        raw(b"/" + fixture.encode())
+        raw(b"\r")
+        raw(b"\x1b[F")
+        raw(b"\r")
+        try:
+            wait_for(lambda: current() == fixture, "Alt+s popup did not navigate its originating client")
+        except AssertionError:
+            print("POPUP TARGET", fixture, "ACTUAL", current())
+            replay = Path(temp) / "popup.ansi"
+            replay.write_bytes(wire)
+            replay_pane = tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", SESSION + ":", "-n", "replay", "sh -c " + shlex.quote("cat " + shlex.quote(str(replay)) + "; sleep 10"))
+            time.sleep(0.5)
+            print("POPUP SCREEN", tmux("capture-pane", "-p", "-t", replay_pane, "-S", "0", "-E", "10"))
+            raise
+        print("PASS installed Alt+s binding, search, and exact pane jump on the live server")
+    finally:
+        if client:
+            subprocess.run(["tmux", "-S", SOCKET, "detach-client", "-t", tty], env=ENV, capture_output=True)
+        if owned:
+            subprocess.run(["tmux", "-S", SOCKET, "kill-session", "-t", "=" + SESSION], env=ENV, capture_output=True)
+        if client:
+            try:
+                client.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                client.terminate()
+                client.wait(timeout=5)
+        os.close(master)
+        os.close(slave)
