@@ -86,7 +86,7 @@ struct App {
     mode: Mode,
     help_scroll: u16,
     icons: IconSet,
-    large_icon: Option<LargeIcon>,
+    large_icons: [Option<LargeIcon>; 2],
     config: Config,
     error: String,
     preview: Option<Preview>,
@@ -114,12 +114,20 @@ fn color(state: State) -> Color {
     }
 }
 
-fn summary(row: &Row, panes: &[Pane], icons: &IconSet, large: Option<&LargeIcon>) -> Line<'static> {
+fn summary(
+    row: &Row,
+    panes: &[Pane],
+    icons: &IconSet,
+    large: &[Option<LargeIcon>; 2],
+) -> Line<'static> {
     let mut spans = Vec::new();
-    for (provider, badge, badge_color) in [
+    for ((provider, badge, badge_color), large_icon) in [
         ("codex", icons.get(Icon::Codex), Color::Rgb(203, 166, 247)),
         ("omp", icons.get(Icon::Pi), Color::Rgb(148, 226, 213)),
-    ] {
+    ]
+    .into_iter()
+    .zip(large)
+    {
         let agents: Vec<_> = row
             .members
             .iter()
@@ -129,7 +137,7 @@ fn summary(row: &Row, panes: &[Pane], icons: &IconSet, large: Option<&LargeIcon>
         if agents.is_empty() {
             continue;
         }
-        spans.push(if let Some(icon) = large.filter(|_| provider == "codex") {
+        spans.push(if let Some(icon) = large_icon {
             icon.span()
         } else {
             Span::styled(format!("{badge} "), badge_color)
@@ -215,7 +223,7 @@ impl App {
             mode: Mode::Normal,
             help_scroll: 0,
             icons: IconSet::detect(config.icons),
-            large_icon: None,
+            large_icons: [None, None],
             config,
             error: String::new(),
             preview: None,
@@ -562,7 +570,7 @@ impl App {
                     format!("{} {waiting}  ", self.icons.get(Icon::Input)),
                     YELLOW,
                 ),
-                self.large_icon
+                self.large_icons[0]
                     .as_ref()
                     .map(LargeIcon::span)
                     .unwrap_or_else(|| {
@@ -578,13 +586,18 @@ impl App {
                     ),
                     MUTED,
                 ),
+                self.large_icons[1]
+                    .as_ref()
+                    .map(LargeIcon::span)
+                    .unwrap_or_else(|| {
+                        Span::styled(
+                            format!("{} ", self.icons.get(Icon::Pi)),
+                            Color::Rgb(148, 226, 213),
+                        )
+                    }),
                 Span::styled(
-                    format!(
-                        "{} {}",
-                        self.icons.get(Icon::Pi),
-                        agents.iter().filter(|a| a.provider == "omp").count()
-                    ),
-                    Color::Rgb(148, 226, 213),
+                    format!("{}", agents.iter().filter(|a| a.provider == "omp").count()),
+                    MUTED,
                 ),
             ])),
             layout[0],
@@ -708,8 +721,7 @@ impl App {
                     clean(&row.label),
                     if row.kind == Kind::Session { BLUE } else { FG },
                 );
-                let mut badges =
-                    summary(row, &self.panes, &self.icons, self.large_icon.as_ref()).spans;
+                let mut badges = summary(row, &self.panes, &self.icons, &self.large_icons).spans;
                 let spans = if row.kind == Kind::Session {
                     let mut spans = vec![label, Span::raw("  ")];
                     spans.append(&mut badges);
@@ -888,13 +900,20 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
         }
     });
     let mut app = App::new(config);
-    let large_icon = if app.config.large_openai_icon && app.icons.get(Icon::Codex) != "Codex" {
-        LargeIcon::prepare(&tmux, client.as_deref()).ok()
-    } else {
-        None
-    };
+    let large_icons = [
+        (app.config.large_openai_icon, Icon::Codex, [203, 166, 247]),
+        (app.config.large_pi_icon, Icon::Pi, [148, 226, 213]),
+    ]
+    .map(|(enabled, icon, rgb)| {
+        let glyph = app.icons.get(icon);
+        if enabled && glyph.chars().count() == 1 {
+            LargeIcon::prepare(&tmux, client.as_deref(), glyph.chars().next().unwrap(), rgb).ok()
+        } else {
+            None
+        }
+    });
     let mut terminal = ratatui::init();
-    app.large_icon = large_icon.and_then(|icon| icon.start().ok());
+    app.large_icons = large_icons.map(|icon| icon.and_then(|icon| icon.start().ok()));
     let result = (|| -> Result<Option<String>> {
         execute!(std::io::stdout(), event::EnableMouseCapture)?;
         loop {
@@ -1206,7 +1225,7 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
         }
     })();
     let _ = execute!(std::io::stdout(), event::DisableMouseCapture);
-    app.large_icon.take();
+    app.large_icons = [None, None];
     ratatui::restore();
     if let Some(target) = result? {
         if target == "native" {

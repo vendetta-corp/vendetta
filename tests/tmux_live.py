@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Check the installed chooser on the current tmux server using only owned sessions."""
 import argparse
+import base64
+import re
 import fcntl
 import json
 import os
@@ -115,8 +117,24 @@ with tempfile.TemporaryDirectory(prefix="muxscope-live-") as temp:
         print(f"PASS live server: {len(agents)} agents, default tab depth, provider/status badges beside titles")
 
         if args.kitty:
-            wait_for(lambda: b"U=1,c=2,r=1" in wire and "\U0010eeee" in screen(), "large icon not transmitted and placed")
-            print("PASS app-rendered two-cell OpenAI graphic through tmux")
+            def image_ids():
+                return set(re.findall(rb"a=T,f=32,s=\d+,v=\d+,i=(\d+),U=1,c=2,r=1", wire))
+            wait_for(lambda: len(image_ids()) == 2 and "\U0010eeee" in screen(), "provider graphics not transmitted and placed")
+            uploaded_ids = image_ids()
+            images = {}
+            current_image = None
+            for match in re.finditer(rb"\x1b_G([^;]*);([^\x1b]*)\x1b\\", wire):
+                metadata, chunk = match.groups()
+                identifier = re.search(rb"(?:^|,)i=(\d+)", metadata)
+                if identifier:
+                    current_image = identifier[1]
+                    images[current_image] = bytearray()
+                if current_image in images:
+                    images[current_image].extend(chunk)
+            colors = {tuple(base64.b64decode(data)[:3]) for data in images.values()}
+            assert colors == {(203, 166, 247), (148, 226, 213)}, "provider graphic colors were not preserved"
+            assert all(not a["title"].startswith(("π ", "\ue22c ")) for a in agents if a["provider"] == "omp")
+            print("PASS large OpenAI/pi graphics, distinct image IDs and colors, clean omp titles")
 
         key("?")
         assert "Alt + arrows" in screen() and "Scroll terminal preview" in screen()
@@ -161,7 +179,7 @@ for count in range(900):
         wait_for(lambda: current() == fixture, "live pane navigation failed")
 
         if args.kitty:
-            wait_for(lambda: b"a=d,d=I" in wire, "image was not released on close")
+            wait_for(lambda: uploaded_ids.issubset(set(re.findall(rb"a=d,d=I,i=(\d+)", wire))), "provider images were not released on close")
 
         # Exercise the installed global Alt+s binding through a real client PTY.
         tmux("switch-client", "-c", client_name, "-t", home)
@@ -170,7 +188,7 @@ for count in range(900):
         raw(b"\x1bs")
         wait_for(lambda: b"MUXSCOPE" in wire, "installed Alt+s popup failed")
         if args.kitty:
-            wait_for(lambda: b"U=1,c=2,r=1" in wire, "popup swallowed the icon transmission")
+            wait_for(lambda: len(image_ids()) == 2, "popup swallowed a provider icon transmission")
         raw(b"\x1b")
         wait_for(lambda: b"ALL" in wire, "popup Escape did not clear the agent filter")
         raw(b"/" + fixture.encode())

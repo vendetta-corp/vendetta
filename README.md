@@ -2,7 +2,7 @@
 
 A Rust tmux chooser with live Codex and [omp](https://omp.sh) status. Select sessions, windows (tabs), and individual panes, then press Enter to switch. The default view shows agents, with sessions expanded to tabs. Pane rows are available with Right or `+`.
 
-Tabs show custom terminal titles published through shell escape codes. When Codex publishes only a project name or spinner, its generated conversation name is more useful and is shown instead. Titles stay live and are searchable. omp uses its terminal title.
+Tabs show custom terminal titles published through shell escape codes. When Codex publishes only a project name or spinner, its generated conversation name is more useful and is shown instead. Titles stay live and are searchable. omp uses its terminal title with its duplicate pi prefix and spinner removed.
 
 Status is shown on each pane and summarized on its tab and session:
 
@@ -41,6 +41,7 @@ view = "agents"   # all, agents, codex, omp
 expand = "tabs"   # sessions, tabs, panes
 icons = "auto"    # auto, nerd, text
 large_openai_icon = true
+large_pi_icon = true
 refresh_ms = 1000
 sort = "activity" # activity, name, status
 
@@ -52,7 +53,7 @@ width_percent = 40
 
 `icons = "auto"` checks installed Nerd Fonts for each glyph using fontconfig. If fontconfig or a glyph is missing, that icon uses its fallback. For a remote terminal or different font setup, set `icons = "nerd"` to force glyphs or `icons = "text"` to force fallbacks. Detection runs once when the chooser opens.
 
-`large_openai_icon = true` lets Muxscope draw the OpenAI badge as a graphic occupying two columns and one row. It rasterizes the installed font glyph itself; no terminal font configuration is needed. This currently works with Kitty and tmux passthrough enabled. Other terminals, unavailable graphics, or missing fonts keep the ordinary icon or text fallback. Set it to `false` to use the ordinary glyph everywhere.
+`large_openai_icon = true` and `large_pi_icon = true` let Muxscope draw each provider badge as a graphic occupying two columns and one row. It rasterizes the installed font glyphs itself; no terminal font configuration is needed. This currently works with Kitty and tmux passthrough enabled. Other terminals, unavailable graphics, or missing fonts keep the ordinary icon or text fallback. Set either option to `false` to use that provider’s ordinary glyph everywhere.
 
 The preview uses a terminal emulator to mirror the live pane with its ANSI colors, attributes, Unicode, and cursor. It keeps the source terminal’s dimensions; smaller previews show a scrollable viewport without reflowing the application. It follows the cursor vertically, refreshes four times a second, and never resizes the source pane. Enter jumps into the actual terminal to interact.
 

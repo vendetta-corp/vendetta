@@ -19,7 +19,7 @@ pub struct LargeIcon {
 }
 
 impl LargeIcon {
-    pub fn prepare(tmux: &Tmux, client: Option<&str>) -> Result<Self> {
+    pub fn prepare(tmux: &Tmux, client: Option<&str>, glyph: char, rgb: [u8; 3]) -> Result<Self> {
         let passthrough = std::env::var_os("TMUX").is_some();
         let terminal = if let Some(client) = client {
             tmux.call(&["list-clients", "-F", "#{client_name}\x1f#{client_termname}"])?
@@ -43,26 +43,30 @@ impl LargeIcon {
             );
         }
         let output = Command::new("fc-match")
-            .args(["Symbols Nerd Font:charset=ec81", "-f", "%{file}"])
+            .args([
+                &format!("Symbols Nerd Font:charset={:x}", glyph as u32),
+                "-f",
+                "%{file}",
+            ])
             .output()?;
         ensure!(output.status.success(), "Symbol font unavailable");
         let data = std::fs::read(String::from_utf8(output.stdout)?.trim())?;
         let font = fontdue::Font::from_bytes(data, fontdue::FontSettings::default())
             .map_err(anyhow::Error::msg)?;
         ensure!(
-            font.lookup_glyph_index('\u{ec81}') != 0,
-            "OpenAI glyph unavailable"
+            font.lookup_glyph_index(glyph) != 0,
+            "Provider glyph unavailable"
         );
-        let (metrics, bitmap) = font.rasterize('\u{ec81}', 64.0);
+        let (metrics, bitmap) = font.rasterize(glyph, 64.0);
         ensure!(
             metrics.width > 0 && metrics.height > 0,
-            "Empty OpenAI glyph"
+            "Empty provider glyph"
         );
         // Cropping to the glyph's ink bounds gives the app control over its size,
         // even if the terminal's regular fallback font uses a compact Mono glyph.
         let rgba: Vec<u8> = bitmap
             .into_iter()
-            .flat_map(|alpha| [203, 166, 247, alpha])
+            .flat_map(|alpha| [rgb[0], rgb[1], rgb[2], alpha])
             .collect();
         let id = ((SystemTime::now().duration_since(UNIX_EPOCH)?.subsec_nanos()
             ^ std::process::id())

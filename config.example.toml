@@ -4,8 +4,9 @@ view = "agents"
 expand = "tabs"
 # Icons: auto detects each Nerd Font glyph; nerd or text overrides detection.
 icons = "auto"
-# Draw a larger OpenAI badge when the terminal supports graphics.
+# Draw larger provider badges when the terminal supports graphics.
 large_openai_icon = true
+large_pi_icon = true
 refresh_ms = 1000
 # name, activity, or status (approval/input first)
 sort = "activity"
