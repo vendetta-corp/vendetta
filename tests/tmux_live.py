@@ -191,7 +191,9 @@ for count in range(900):
         wait_for(lambda: "ANSI COLOR FIXTURE 界" in screen(), "terminal mirror missing live alternate-screen content")
         ansi = screen(True)
         assert "38;2;10;200;30" in ansi and "48;2;17;34;51" in ansi, "preview lost terminal colors"
-        assert "200×80" in screen() and "Muxscope live OSC title" in screen()
+        # Pane metadata refreshes separately from the faster terminal capture.
+        wait_for(lambda: "200×80" in screen() and "Muxscope live OSC title" in screen(),
+                 "preview dimensions or title did not refresh")
         before = screen()
         wait_for(lambda: screen() != before, "terminal mirror did not refresh")
         key("M-Right")
