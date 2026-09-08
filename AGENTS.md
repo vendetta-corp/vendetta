@@ -26,6 +26,8 @@ access is required at runtime.
 - Every displayed jump hint works directly. Reserve command keys from hint
   prefixes; subsequent hint letters must not trigger ordinary commands. Hints
   select by default and Enter opens; `confirm_jumps = false` opens immediately.
+- Relative hints default on: selection is 0, following visible rows are 1, 2, 3,
+  wrapping through rows above. Freeze the hint mapping while a hint is being typed.
 - Keep README shortcuts and the `?` popup consistent with the key handler.
 - Nerd Font glyphs and Kitty graphics are optional. Preserve per-icon fallbacks
   and release graphics when the chooser closes.

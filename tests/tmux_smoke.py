@@ -63,10 +63,11 @@ def current():
     return tmux("display-message", "-p", "-c", client_name, "#{session_name}:#{window_name}:#{pane_id}")
 
 
-def start(expanded=True, width=160, confirm_jumps=None):
+def start(expanded=True, width=160, confirm_jumps=None, relative_jumps=False):
     global chooser
     confirmation = "" if confirm_jumps is None else f"confirm_jumps = {str(confirm_jumps).lower()}\n"
-    config.write_text(f'view = "all"\nicons = "text"\nexpand = "{"panes" if expanded else "sessions"}"\nsort = "name"\nrefresh_ms = 250\n' + confirmation)
+    relative = "" if relative_jumps is None else f"relative_jumps = {str(relative_jumps).lower()}\n"
+    config.write_text(f'view = "all"\nicons = "text"\nexpand = "{"panes" if expanded else "sessions"}"\nsort = "name"\nrefresh_ms = 250\n' + confirmation + relative)
     command = shlex.join([str(BINARY), "--socket", socket, "--client", client_name, "--config", str(config)])
     chooser = tmux("new-window", "-P", "-F", "#{pane_id}", "-t", "chooser-home:", "-n", "chooser", command)
     tmux("switch-client", "-c", client_name, "-t", chooser)
@@ -92,6 +93,12 @@ def finish_hint(label, confirm_jumps):
     if confirm_jumps is not False:
         selected_hint(label)
         key("Enter")
+
+
+def selected_position(position):
+    wait_for(lambda: re.search(r"Projects / tabs / panes\s+" + str(position) + r"/", screen().splitlines()[3]),
+             f"selection did not reach row {position}")
+    selected_hint("0")
 
 
 master, slave = pty.openpty()
@@ -230,6 +237,34 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
             wait_for(lambda: current().endswith(hint_target), "direct ah hint was intercepted by fold shortcut")
             mode = "default confirmation" if confirm_jumps is None else "immediate opening"
             print(f"PASS {mode}: numeric, direct aa/ah, and f-prefixed hints")
+
+        start(relative_jumps=None)  # An omitted setting enables relative numbering.
+        key("5")
+        selected_position(6)
+        assert any(re.match(r"^│\s+1\s+▾ beta", line) for line in screen().splitlines())
+        key("1")
+        selected_position(7)
+        key("1")
+        selected_position(8)
+        beta_pane = tmux("display-message", "-p", "-t", "beta:terminal", "#{pane_id}")
+        wait_for(lambda: f"Preview · {beta_pane}" in screen(), "relative selection did not update preview")
+        key("f")
+        key("1")
+        selected_position(9)
+        key("Home")
+        key("a")
+        key("h")
+        selected_position(18)
+        key("1")
+        selected_position(1)  # Wrap from the last visible row to the first.
+        key("q")
+
+        start(relative_jumps=None, confirm_jumps=False)
+        key("Down")
+        selected_position(2)
+        key("1")
+        wait_for(lambda: current().endswith(first), "immediate relative hint opened the wrong pane")
+        print("PASS relative hints rebase after 5/1/1, update preview, wrap, and support immediate opening")
 
         start(expanded=False, width=80)
         assert "Preview" not in screen() and "▸ alpha" in screen()

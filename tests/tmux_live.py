@@ -216,31 +216,46 @@ for count in range(900):
         chooser = tmux("new-window", "-P", "-F", "#{pane_id}", "-t", SESSION + ":", "-n", "chooser", command)
         tmux("switch-client", "-c", client_name, "-t", chooser)
         wait_for(lambda: "MUXSCOPE" in screen(), "direct-jump chooser did not render")
+        jump_panes = []
         for index in range(6):
             jump_target = tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", SESSION + ":",
                                "-n", f"jump-{index}", "sleep 300")
+            jump_panes.append(jump_target)
         key("Escape")
         key("/")
         tmux("send-keys", "-t", chooser, "-l", "--", SESSION)
         key("Enter")
         key("+")
+        key("Home")
         wait_for(lambda: any("ah" in line and "jump-5" in line for line in screen().splitlines()),
                  "live ah target did not render")
+
+        def selected_position(position):
+            wait_for(lambda: re.search(r"Projects / tabs / panes\s+" + str(position) + r"/", screen().splitlines()[3]),
+                     f"live selection did not reach row {position}")
+            assert any(re.match(r"^│[›\uf0da]\s+0\s", line) for line in screen().splitlines()), "selection did not become hint 0"
+            assert current() == chooser, "relative hint opened the target before Enter"
+
+        key("5")
+        selected_position(6)
         key("1")
-        wait_for(lambda: any(re.match(r"^│[›\uf0da]\s+1\s", line) for line in screen().splitlines()),
-                 "numeric hint did not select the live row")
-        assert current() == chooser, "numeric hint opened the live target before Enter"
+        selected_position(7)
+        key("1")
+        selected_position(8)
+        wait_for(lambda: f"Preview · {jump_panes[0]}" in screen(), "relative navigation did not update the live preview")
+        key("Home")
+        key("1")
+        selected_position(2)
+        key("Home")
         key("a")
         wait_for(lambda: "a█" in screen(), "a did not start the live jump")
         assert "NEEDS YOU" not in screen().splitlines()[2]
         key("h")
-        wait_for(lambda: any(re.match(r"^│[›\uf0da]\s+ah\s", line) for line in screen().splitlines()),
-                 "ah did not select the live target")
-        assert current() == chooser, "ah opened the live target before Enter"
+        selected_position(18)
         assert "Type the hint" not in screen(), "ah did not return to navigation"
         key("Enter")
         wait_for(lambda: current() == jump_target, "Enter did not open the selected live target")
-        print("PASS numeric and ah selection stay in the chooser until Enter on the live server")
+        print("PASS relative 5/1/1 and ah hints update selection and preview; Enter opens on the live server")
 
         # Exercise the installed global Alt+s binding through a real client PTY.
         tmux("switch-client", "-c", client_name, "-t", home)

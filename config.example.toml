@@ -4,6 +4,8 @@ view = "agents"
 expand = "tabs"
 # Jump hints select a row; Enter opens it. Set false to open immediately.
 confirm_jumps = true
+# Number hints from the selection: current row 0, following rows 1, 2, 3...
+relative_jumps = true
 # Icons: auto detects each Nerd Font glyph; nerd or text overrides detection.
 icons = "auto"
 # Draw larger provider badges when the terminal supports graphics.

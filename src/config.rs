@@ -8,6 +8,7 @@ pub struct Config {
     pub view: View,
     pub expand: Expand,
     pub confirm_jumps: bool,
+    pub relative_jumps: bool,
     pub icons: Icons,
     pub large_openai_icon: bool,
     pub large_pi_icon: bool,
@@ -92,6 +93,7 @@ impl Default for Config {
             view: View::Agents,
             expand: Expand::Tabs,
             confirm_jumps: true,
+            relative_jumps: true,
             icons: Icons::Auto,
             large_openai_icon: true,
             large_pi_icon: true,
@@ -139,6 +141,17 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn relative_jumps_default_on_and_can_be_disabled() {
+        assert!(Config::default().relative_jumps);
+        assert!(toml::from_str::<Config>("").unwrap().relative_jumps);
+        assert!(
+            !toml::from_str::<Config>("relative_jumps = false")
+                .unwrap()
+                .relative_jumps
+        );
+    }
 
     #[test]
     fn jump_confirmation_defaults_on_and_can_be_disabled() {

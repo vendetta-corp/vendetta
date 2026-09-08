@@ -57,12 +57,40 @@ impl Row {
     }
 }
 
+#[derive(Clone, Copy)]
+struct JumpHints {
+    offset: usize,
+    count: usize,
+    origin: usize,
+}
+
+impl JumpHints {
+    fn row(self, index: usize) -> Option<usize> {
+        (index < self.count).then(|| self.offset + (self.origin + index) % self.count)
+    }
+
+    fn label(self, row: usize) -> String {
+        row.checked_sub(self.offset)
+            .filter(|visible| *visible < self.count)
+            .map(|visible| {
+                hint(
+                    (visible + self.count - self.origin) % self.count,
+                    self.count,
+                )
+            })
+            .unwrap_or_default()
+    }
+}
+
 #[derive(Default)]
 enum Mode {
     #[default]
     Normal,
     Search,
-    Jump(String),
+    Jump {
+        input: String,
+        hints: JumpHints,
+    },
     Help,
     Rename(String),
     Kill {
@@ -456,11 +484,32 @@ impl App {
         self.keep_visible();
     }
 
-    fn activate_hint(&mut self, visible: usize) -> Option<String> {
-        if visible >= self.height {
-            return None;
+    fn jump_hints(&self) -> JumpHints {
+        if let Mode::Jump { hints, .. } = &self.mode {
+            return *hints;
         }
-        let selected = self.offset + visible;
+        let count = self.height.min(self.rows.len().saturating_sub(self.offset));
+        let origin = if self.config.relative_jumps {
+            self.selected
+                .saturating_sub(self.offset)
+                .min(count.saturating_sub(1))
+        } else {
+            0
+        };
+        JumpHints {
+            offset: self.offset,
+            count,
+            origin,
+        }
+    }
+
+    fn begin_jump(&mut self, input: String) {
+        let hints = self.jump_hints();
+        self.mode = Mode::Jump { input, hints };
+    }
+
+    fn activate_hint(&mut self, index: usize) -> Option<String> {
+        let selected = self.jump_hints().row(index)?;
         let row = self.rows.get(selected)?;
         let target = (!self.config.confirm_jumps).then(|| row.target(&self.panes));
         self.selected = selected;
@@ -701,6 +750,7 @@ impl App {
         self.height = self.tree_area.height as usize;
         self.keep_visible();
         frame.render_widget(block, body[0]);
+        let jump_hints = self.jump_hints();
         for (visible, row) in self
             .rows
             .iter()
@@ -735,7 +785,7 @@ impl App {
                 } else {
                     " "
                 },
-                hint(visible, self.height)
+                jump_hints.label(self.offset + visible)
             );
             let available = self
                 .tree_area
@@ -883,6 +933,11 @@ impl App {
         } else {
             "Opens the row immediately"
         };
+        let hint_origin = if self.config.relative_jumps {
+            "0 is the selection; 1 is the next visible row"
+        } else {
+            "0 is the first visible row"
+        };
         let footer = if !self.error.is_empty() {
             self.error.clone()
         } else {
@@ -897,8 +952,8 @@ impl App {
             layout[3],
         );
         match &self.mode {
-            Mode::Help => self.overlay(frame, "Keys", &format!("↑ ↓ / j k       Move selection\n← → / h l       Collapse / expand; move to parent / child\nEnter            Switch to selected session, tab, or pane\n0–9              {hint_action} a numbered visible row\naa, ab, …        {hint_action} a hinted row (e.g. a h)\nf + hint         Explicit jump mode\n/                Search names, paths, commands, agent state\nEsc              Leave search / clear search and filters\nc                Cycle all / agents / Codex / omp\n!                Toggle needs-you filter\nTab / Shift+Tab  Next / previous project (session)\n+ / -            Expand / collapse all\nSpace            Toggle selected branch\nv                Toggle right preview (when width allows)\nAlt + arrows     Scroll terminal preview\nV                Follow preview cursor again\nO / r            Cycle sort / reverse sort\nt / T / Ctrl-t   Tag row / all visible rows / clear tags\nx / X            Close selected / tagged (type yes to confirm)\nR                Rename session, tab, or pane title\nb                Open native tmux chooser for other operations\nPgUp PgDn Home End   Page / first / last\nq / Ctrl-c       Close\n\nMouse: click selects; wheel scrolls tree or preview under pointer.\nEnter jumps into the selected terminal.\n\n{} green: running   {} yellow: waiting   {} red: approval\n{} blue: idle       {} gray: detected, status unknown\n{} purple: Codex    {} teal: pi (omp)\n\nPress ? or Esc to return.", self.icons.get(Icon::Running), self.icons.get(Icon::Input), self.icons.get(Icon::Approval), self.icons.get(Icon::Idle), self.icons.get(Icon::Unknown), self.icons.get(Icon::Codex), self.icons.get(Icon::Pi))),
-            Mode::Jump(input) => self.overlay(frame, "Jump", &format!("Type the hint beside a visible row: {input}█\n{hint_result} · Esc cancels")),
+            Mode::Help => self.overlay(frame, "Keys", &format!("↑ ↓ / j k       Move selection\n← → / h l       Collapse / expand; move to parent / child\nEnter            Switch to selected session, tab, or pane\n0–9              {hint_action} a numbered visible row\naa, ab, …        {hint_action} a hinted row (e.g. a h)\nf + hint         Explicit jump mode\n/                Search names, paths, commands, agent state\nEsc              Leave search / clear search and filters\nc                Cycle all / agents / Codex / omp\n!                Toggle needs-you filter\nTab / Shift+Tab  Next / previous project (session)\n+ / -            Expand / collapse all\nSpace            Toggle selected branch\nv                Toggle right preview (when width allows)\nAlt + arrows     Scroll terminal preview\nV                Follow preview cursor again\nO / r            Cycle sort / reverse sort\nt / T / Ctrl-t   Tag row / all visible rows / clear tags\nx / X            Close selected / tagged (type yes to confirm)\nR                Rename session, tab, or pane title\nb                Open native tmux chooser for other operations\nPgUp PgDn Home End   Page / first / last\nq / Ctrl-c       Close\n\nMouse: click selects; wheel scrolls tree or preview under pointer.\nEnter jumps into the selected terminal.\n{hint_origin}.\n\n{} green: running   {} yellow: waiting   {} red: approval\n{} blue: idle       {} gray: detected, status unknown\n{} purple: Codex    {} teal: pi (omp)\n\nPress ? or Esc to return.", self.icons.get(Icon::Running), self.icons.get(Icon::Input), self.icons.get(Icon::Approval), self.icons.get(Icon::Idle), self.icons.get(Icon::Unknown), self.icons.get(Icon::Codex), self.icons.get(Icon::Pi))),
+            Mode::Jump { input, .. } => self.overlay(frame, "Jump", &format!("Type the hint beside a visible row: {input}█\n{hint_origin}\n{hint_result} · Esc cancels")),
             Mode::Rename(input) => self.overlay(frame, "Rename", &format!("{input}█\nEnter saves · Esc cancels")),
             Mode::Kill { targets, typed } => self.overlay(frame, "Close selection", &format!("Close {} selected session(s), tab(s), or pane(s)?\nTheir processes will be terminated.\nType yes and press Enter: {typed}█\nEsc cancels", targets.len())),
             _ => {}
@@ -978,7 +1033,7 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
         loop {
             if !matches!(
                 app.mode,
-                Mode::Jump(_) | Mode::Kill { .. } | Mode::Rename(_)
+                Mode::Jump { .. } | Mode::Kill { .. } | Mode::Rename(_)
             ) {
                 while let Ok(result) = receiver.try_recv() {
                     match result {
@@ -1111,7 +1166,7 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                     }
                     continue;
                 }
-                Mode::Jump(input) => {
+                Mode::Jump { input, hints } => {
                     match key.code {
                         KeyCode::Esc => app.mode = Mode::Normal,
                         KeyCode::Backspace => {
@@ -1119,13 +1174,13 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                         }
                         KeyCode::Char(c) if c.is_ascii_alphanumeric() => {
                             input.push(c);
-                            let count = app.height.min(app.rows.len().saturating_sub(app.offset));
-                            if let Some(i) = (0..count).find(|i| hint(*i, app.height) == *input) {
+                            let count = hints.count;
+                            if let Some(i) = (0..count).find(|i| hint(*i, count) == *input) {
                                 if let Some(target) = app.activate_hint(i) {
                                     return Ok(Some(target));
                                 }
                             } else if !(0..count)
-                                .any(|i| hint(i, app.height).starts_with(input.as_str()))
+                                .any(|i| hint(i, count).starts_with(input.as_str()))
                             {
                                 input.clear();
                             }
@@ -1238,7 +1293,7 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                 KeyCode::Char('+') | KeyCode::Char('=') => app.all_branches(true),
                 KeyCode::Char('-') => app.all_branches(false),
                 KeyCode::Char('/') => app.mode = Mode::Search,
-                KeyCode::Char('f') => app.mode = Mode::Jump(String::new()),
+                KeyCode::Char('f') => app.begin_jump(String::new()),
                 KeyCode::Char('?') => {
                     app.help_scroll = 0;
                     app.mode = Mode::Help;
@@ -1294,9 +1349,9 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                     }
                 }
                 KeyCode::Char(c) if c.is_ascii_lowercase() && key.modifiers.is_empty() => {
-                    let count = app.height.min(app.rows.len().saturating_sub(app.offset));
-                    if (10..count).any(|i| hint(i, app.height).starts_with(c)) {
-                        app.mode = Mode::Jump(c.to_string());
+                    let count = app.jump_hints().count;
+                    if (10..count).any(|i| hint(i, count).starts_with(c)) {
+                        app.begin_jump(c.to_string());
                     }
                 }
                 _ => {}
@@ -1346,6 +1401,62 @@ mod tests {
             })
             .collect()
     }
+    #[test]
+    fn relative_hint_labels_map_back_to_each_visible_row() {
+        for count in [0_usize, 1, 14, 40, 400] {
+            for origin in [0, count / 2, count.saturating_sub(1)] {
+                let hints = JumpHints {
+                    offset: 7,
+                    count,
+                    origin,
+                };
+                assert_eq!(hints.row(count), None);
+                assert_eq!(hints.label(6), "");
+                assert_eq!(hints.label(7 + count), "");
+                for index in 0..count {
+                    let row = hints.row(index).unwrap();
+                    assert_eq!(hints.label(row), hint(index, count));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn relative_hints_restart_after_selection_and_freeze_during_entry() {
+        let mut app = App::new(Config {
+            view: View::All,
+            expand: Expand::Panes,
+            ..Config::default()
+        });
+        app.panes = panes();
+        app.rebuild();
+        app.height = 6;
+        assert_eq!(app.activate_hint(3), None);
+        assert_eq!(app.selected, 3);
+        assert_eq!(app.jump_hints().label(3), "0");
+        assert_eq!(app.jump_hints().label(4), "1");
+        assert_eq!(app.jump_hints().label(0), "3");
+        app.activate_hint(1);
+        assert_eq!(app.selected, 4);
+        app.activate_hint(1);
+        assert_eq!(app.selected, 5);
+        app.activate_hint(1);
+        assert_eq!(app.selected, 0);
+
+        app.selected = 1;
+        app.begin_jump(String::new());
+        // A viewport resize must not change the targets of an unfinished hint.
+        app.height = 2;
+        app.offset = 2;
+        assert_eq!(app.jump_hints().label(2), "1");
+        assert_eq!(app.jump_hints().row(1), Some(2));
+        app.activate_hint(1);
+        assert_eq!(app.selected, 2);
+        assert!(matches!(app.mode, Mode::Normal));
+        assert_eq!(app.jump_hints().count, 2);
+        assert_eq!(app.jump_hints().label(2), "0");
+    }
+
     #[test]
     fn project_navigation_skips_children_wraps_and_respects_filters() {
         let mut app = App::new(Config {
@@ -1404,13 +1515,14 @@ mod tests {
         let mut app = App::new(Config {
             view: View::All,
             expand: Expand::Panes,
+            relative_jumps: false,
             ..Config::default()
         });
         app.panes = panes();
         app.rebuild();
         app.height = 2;
         app.offset = 2;
-        app.mode = Mode::Jump("a".into());
+        app.begin_jump("a".into());
         assert_eq!(app.activate_hint(1), None);
         assert_eq!(app.selected, 3);
         assert!(matches!(app.mode, Mode::Normal));

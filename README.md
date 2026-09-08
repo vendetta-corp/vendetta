@@ -50,6 +50,7 @@ Restart omp or use **`/reload`** to load its extension. Running, completed, and 
 view = "agents"   # all, agents, codex, omp
 expand = "tabs"   # sessions, tabs, panes
 confirm_jumps = true # hints select; Enter opens
+relative_jumps = true # number hints from the selected row
 icons = "auto"    # auto, nerd, text
 large_openai_icon = true
 large_pi_icon = true
@@ -63,6 +64,8 @@ width_percent = 40
 ```
 
 `confirm_jumps = true` makes numeric and letter hints move the selection and update the preview. The chooser stays open so you can select another row, expand it, or press Enter to switch to it. Set `confirm_jumps = false` to open the target immediately. This applies to both directly typed hints and `f` hint mode.
+
+`relative_jumps = true` restarts hints from the current selection: the selected row is `0`, followed by `1`, `2`, `3`, and then letter hints. Selecting `5`, then `1`, moves five rows forward and then one more. Numbering wraps through the other visible rows after reaching the bottom. Hints update whenever the selection moves and stay fixed while you type a multi-letter hint. Set `relative_jumps = false` to number from the top of the visible list.
 
 `icons = "auto"` checks installed Nerd Fonts for each glyph using fontconfig. If fontconfig or a glyph is missing, that icon uses its fallback. For a remote terminal or different font setup, set `icons = "nerd"` to force glyphs or `icons = "text"` to force fallbacks. Detection runs once when the chooser opens.
 
