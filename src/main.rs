@@ -3,6 +3,7 @@ mod config;
 mod graphics;
 mod history;
 mod hooks;
+mod hud;
 mod icons;
 mod keys;
 mod preview;
@@ -36,6 +37,11 @@ enum Action {
     Popup,
     /// Print a live snapshot as JSON.
     Snapshot,
+    /// Control the persistent top-right agent summary.
+    Hud {
+        #[command(subcommand)]
+        command: hud::Command,
+    },
     /// Record a Codex lifecycle hook from stdin. Always exits successfully.
     Hook,
     /// Merge observer hooks into ~/.codex/hooks.json, preserving other hooks.
@@ -71,6 +77,7 @@ fn main() -> Result<()> {
             println!("{}", serde_json::to_string_pretty(&panes)?);
             Ok(())
         }
+        Some(Action::Hud { command }) => hud::command(tmux, cli.config, command),
         _ => ui::run(tmux, cli.client, config::Config::load(cli.config)?),
     }
 }

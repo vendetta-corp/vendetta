@@ -18,7 +18,7 @@ Providers use purple `nf-cod-openai` and teal `nf-fae-pi`, without text beside t
 
 ## Install
 
-Requires Linux, tmux 3.3+, and a current stable Rust toolchain to build. No daemon or API key is needed. Nerd Fonts and fontconfig are optional; the UI has fallbacks for missing glyphs.
+Requires Linux, tmux 3.3+, and a current stable Rust toolchain to build. The chooser needs no daemon or API key. The optional persistent panel runs a background monitor. Nerd Fonts and fontconfig are optional; the UI has fallbacks for missing glyphs.
 
 ```sh
 git clone https://git.example.com/gngeorgiev/muxscope.git
@@ -103,7 +103,7 @@ Review/trust the observer under `/hooks` in Codex, and use `/reload` in running 
 
 `~/.config/muxscope/config.toml` (respects `XDG_CONFIG_HOME`), read when the chooser opens. The installer creates it only if absent; existing config is preserved. Omitted fields use defaults. See [config.example.toml](config.example.toml) for every setting and shortcut, or copy it to a new config file and open it with `muxscope --config /path/to/config.toml`.
 
-TOML settings belong under the table that precedes them. Put the top-level settings first, followed by `[compact]`, `[preview]`, `[history]`, and `[keys]`:
+TOML settings belong under the table that precedes them. Put the top-level settings first, followed by tables such as `[hud]`, `[compact]`, `[preview]`, `[history]`, and `[keys]`:
 
 ```toml
 view = "agents"   # all, agents, codex, omp
@@ -150,6 +150,38 @@ For the larger badges in Kitty, enable `set -g allow-passthrough on` in tmux. Mu
 The preview uses a terminal emulator to mirror the live pane with its ANSI colors, attributes, Unicode, and cursor. It keeps the source terminal’s dimensions; smaller previews show a scrollable viewport without reflowing the application. It follows the cursor vertically, refreshes four times a second, and never resizes the source pane. Enter jumps into the actual terminal to interact.
 
 The preview appears on the **right**, automatically hides below `min_width` or while compact mode is active, and returns when the terminal grows. `v` toggles it for the current opening. Expansion keys also affect only the current opening; edit TOML to change defaults. Use `--config path.toml` to choose another config.
+
+## Persistent agent summary
+
+`muxscope hud start` shows live agent sessions at the **top right of the tmux status bar**, outside Alt+S. Running agents come first, with each group ordered by its most recent tracked activity. Each entry shows colored provider/status icons and its project/tab title. Linked panes appear once.
+
+```sh
+muxscope hud start
+muxscope hud stop
+muxscope hud toggle
+```
+
+This moves your existing status bar to the top, preserves its contents and plugins, and adds the agent summary on the right. It uses the existing status row, adds no panes, and works while typing, switching projects, or zooming. `hud stop` removes the summary and restores the previous position and length settings. Alt+S still opens the full chooser.
+
+Start automatically by adding this to your tmux config:
+
+```tmux
+run-shell -b '"$HOME/.local/bin/muxscope" hud start'
+```
+
+Repeated starts share one monitor per tmux server. The monitor exits with the server. Settings reload while it runs:
+
+```toml
+[hud]
+enabled = true
+max_agents = 3     # 1–20, across all projects
+entry_width = 32   # columns per agent, 20–120
+min_width = 100
+min_height = 24
+refresh_ms = 1000  # 250–60000
+```
+
+Each client fits as many complete entries as space permits, up to `max_agents`, reserving at least 40 columns for the window list. The summary hides below either size threshold or when there are no agents. It uses ordinary Nerd Font icons with text fallbacks and no activity descriptions. Set `enabled = false` to stop it; change it back and run `hud start` to enable it again.
 
 ## Compact layout
 
@@ -304,10 +336,11 @@ cargo clippy --all-targets --locked -- -D warnings
 bun test tests/omp.test.ts
 cargo build --release --locked
 python3 tests/tmux_smoke.py
+python3 tests/tmux_hud.py
 python3 tests/tmux_history.py
 ```
 
-The smoke and history tests each create and remove an isolated tmux server. History tests cover persistent events, focus, search, relative jumps, previews, short terminals, and closed targets. For testing against a running server, install the current binary and Alt+S binding first:
+The smoke, history, and HUD tests each create and remove an isolated tmux server. HUD tests cover sorting, resizing, focus, zoom, config reload, and status-bar restoration. History tests cover persistent events, focus, search, relative jumps, previews, short terminals, and closed targets. For testing against a running server, install the current binary and Alt+S binding first:
 
 ```sh
 python3 tests/tmux_live.py

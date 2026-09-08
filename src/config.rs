@@ -18,6 +18,7 @@ pub struct Config {
     pub keys: crate::keys::Keys,
     pub history: History,
     pub compact: Compact,
+    pub hud: Hud,
 }
 
 #[derive(Clone, Copy, Deserialize, PartialEq)]
@@ -157,6 +158,30 @@ impl Compact {
     }
 }
 
+#[derive(Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Hud {
+    pub enabled: bool,
+    pub max_agents: usize,
+    pub entry_width: u16,
+    pub min_width: u16,
+    pub min_height: u16,
+    pub refresh_ms: u64,
+}
+
+impl Default for Hud {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            max_agents: 3,
+            entry_width: 32,
+            min_width: 100,
+            min_height: 24,
+            refresh_ms: 1000,
+        }
+    }
+}
+
 impl Default for Config {
     fn default() -> Self {
         Self {
@@ -173,6 +198,7 @@ impl Default for Config {
             keys: crate::keys::Keys::default(),
             history: History::default(),
             compact: Compact::default(),
+            hud: Hud::default(),
         }
     }
 }
@@ -222,6 +248,22 @@ impl Config {
         ensure!(
             config.compact.height_threshold >= 8,
             "compact.height_threshold must be at least 8"
+        );
+        ensure!(
+            (1..=20).contains(&config.hud.max_agents),
+            "hud.max_agents must be 1..20"
+        );
+        ensure!(
+            (20..=120).contains(&config.hud.entry_width),
+            "hud.entry_width must be 20..120"
+        );
+        ensure!(
+            config.hud.min_width >= 24 && config.hud.min_height >= 8,
+            "hud.min_width must be at least 24 and hud.min_height at least 8"
+        );
+        ensure!(
+            (250..=60_000).contains(&config.hud.refresh_ms),
+            "hud.refresh_ms must be 250..60000"
         );
         Ok(config)
     }

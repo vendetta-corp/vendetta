@@ -10,6 +10,7 @@ access is required at runtime.
 - `src/tmux.rs`: discovery, terminal capture, popup launch, and exact target navigation.
 - `src/codex.rs`: process ancestry, agent detection, and transcript fallback.
 - `src/hooks.rs` and `integrations/omp.ts`: observer integrations and status records.
+- `src/hud.rs`: optional persistent agent status summary, running-first recency, and lifecycle.
 - `src/history.rs`: bounded lifecycle journals, deduplication, server identity, and observed fallback.
 - `src/titles.rs`: terminal titles and Codex conversation names.
 - `src/icons.rs` and `src/graphics.rs`: glyph fallbacks and optional Kitty graphics.
@@ -42,6 +43,9 @@ access is required at runtime.
   separate from ordinary commands.
 - Nerd Font glyphs and Kitty graphics are optional. Preserve per-icon fallbacks
   and release graphics when the chooser closes.
+- The optional HUD uses the top-right status bar. Preserve existing status content
+  and plugins, focus, dimensions, and zoom. Running agents sort first, then recency;
+  each client chooses how many entries fit. Restore status options when stopping.
 - Preview captures terminal output without sending input or resizing the source pane.
 - Navigate with exact tmux IDs and the originating client, including linked windows.
   Pass popup commands as an argument vector to bypass shell startup; pass ordinary
@@ -60,7 +64,8 @@ Extension changes use `bun test tests/omp.test.ts`.
 
 For navigation, input handling, or terminal rendering, build with
 `cargo build --release --locked` and run `python3 tests/tmux_smoke.py` and `python3 tests/tmux_history.py`.
-The test uses an isolated server. For a live integration check, install the current
+HUD changes also run `python3 tests/tmux_hud.py`.
+The tests use isolated servers. For a live integration check, install the current
 binary, then run `python3 tests/tmux_live.py`; add `--kitty` for graphics checks.
 The live popup binding launches the installed binary even when the test's
 `--binary` argument points elsewhere.
