@@ -21,6 +21,15 @@ pub enum State {
 }
 
 impl State {
+    pub fn icon(self) -> &'static str {
+        match self {
+            Self::Running => "▶",
+            Self::Input => "?",
+            Self::Approval => "!",
+            Self::Idle => "○",
+            Self::Unknown => "◇",
+        }
+    }
     pub fn label(self) -> &'static str {
         match self {
             Self::Running => "RUNNING",
@@ -43,6 +52,7 @@ impl State {
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Agent {
+    pub provider: String,
     pub pid: u32,
     pub session_id: String,
     pub state: State,
@@ -229,9 +239,13 @@ impl Monitor {
         let hooks = crate::hooks::load();
         let mut used = Vec::new();
         for (&pid, (_, name)) in &processes {
-            if name != "codex" {
+            let omp_hook = hooks.iter().any(|h| {
+                h.pid == pid && h.provider == "omp" && h.process_start == process_start(pid)
+            });
+            if name != "codex" && name != "omp" && !omp_hook {
                 continue;
             }
+            let provider = if name == "codex" { "codex" } else { "omp" };
             let mut parent = pid;
             let mut pane_index = None;
             for _ in 0..128 {
@@ -296,9 +310,14 @@ impl Monitor {
                 signal.state = hook.state;
                 signal.detail = hook.detail.clone();
                 signal.updated_ms = hook.updated_ms;
-                source = "hook";
+                source = if provider == "omp" {
+                    "extension"
+                } else {
+                    "hook"
+                };
             }
             panes[index].agents.push(Agent {
+                provider: provider.into(),
                 pid,
                 session_id,
                 state: signal.state,

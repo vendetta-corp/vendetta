@@ -32,6 +32,8 @@ enum Action {
     Hook,
     /// Merge observer hooks into ~/.codex/hooks.json, preserving other hooks.
     InstallHooks,
+    /// Install the omp lifecycle extension in ~/.omp/agent/extensions/.
+    InstallOmp,
 }
 
 fn main() -> Result<()> {
@@ -44,6 +46,9 @@ fn main() -> Result<()> {
     }
     if matches!(cli.command, Some(Action::InstallHooks)) {
         return hooks::install();
+    }
+    if matches!(cli.command, Some(Action::InstallOmp)) {
+        return hooks::install_omp();
     }
     let tmux = tmux::Tmux::new(cli.socket)?;
     match cli.command {

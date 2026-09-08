@@ -22,6 +22,7 @@ const EVENTS: &[&str] = &[
 
 #[derive(Serialize, Deserialize)]
 pub struct HookState {
+    pub provider: String,
     pub pid: u32,
     pub process_start: String,
     pub session_id: String,
@@ -102,6 +103,7 @@ pub fn record() -> Result<()> {
         return Ok(());
     };
     let record = HookState {
+        provider: "codex".into(),
         pid,
         process_start: process_start(pid),
         session_id: session_id.into(),
@@ -157,6 +159,26 @@ fn merge(value: &mut Value, executable: &str) -> Result<bool> {
         changed = true;
     }
     Ok(changed)
+}
+
+pub fn install_omp() -> Result<()> {
+    let dir = PathBuf::from(std::env::var_os("HOME").context("HOME is not set")?)
+        .join(".omp/agent/extensions");
+    fs::create_dir_all(&dir)?;
+    let path = dir.join("muxscope.ts");
+    if path.exists() && fs::read_to_string(&path)? != include_str!("../integrations/omp.ts") {
+        let backup = dir.join(format!(
+            "muxscope.ts.{}.bak",
+            chrono::Utc::now().timestamp_millis()
+        ));
+        fs::copy(&path, backup)?;
+    }
+    fs::write(&path, include_str!("../integrations/omp.ts"))?;
+    println!(
+        "Installed {}. Restart omp or use /reload to load the extension.",
+        path.display()
+    );
+    Ok(())
 }
 
 pub fn install() -> Result<()> {

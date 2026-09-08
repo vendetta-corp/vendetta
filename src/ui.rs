@@ -77,7 +77,7 @@ struct App {
     expanded: HashMap<String, bool>,
     tags: HashSet<String>,
     query: String,
-    codex_only: bool,
+    agent_filter: u8,
     attention_only: bool,
     reverse: bool,
     mode: Mode,
@@ -105,26 +105,45 @@ fn color(state: State) -> Color {
     }
 }
 
-fn summary(row: &Row, panes: &[Pane]) -> String {
-    let mut counts = [0; 5];
-    for state in states(row, panes) {
-        counts[state.priority() as usize] += 1;
+fn summary(row: &Row, panes: &[Pane]) -> Line<'static> {
+    let mut spans = Vec::new();
+    for (provider, badge, badge_color) in [
+        ("codex", "◈ CODEX", Color::Rgb(203, 166, 247)),
+        ("omp", "⌥ OMP", Color::Rgb(148, 226, 213)),
+    ] {
+        let agents: Vec<_> = row
+            .members
+            .iter()
+            .flat_map(|i| &panes[*i].agents)
+            .filter(|a| a.provider == provider)
+            .collect();
+        if agents.is_empty() {
+            continue;
+        }
+        spans.push(Span::styled(format!("{badge} "), badge_color));
+        for state in [
+            State::Approval,
+            State::Input,
+            State::Running,
+            State::Idle,
+            State::Unknown,
+        ] {
+            let count = agents.iter().filter(|a| a.state == state).count();
+            if count == 0 {
+                continue;
+            }
+            let count = if count > 1 {
+                format!(" {count}")
+            } else {
+                String::new()
+            };
+            spans.push(Span::styled(
+                format!("{} {}{count}  ", state.icon(), state.label()),
+                color(state),
+            ));
+        }
     }
-    [
-        State::Approval,
-        State::Input,
-        State::Running,
-        State::Idle,
-        State::Unknown,
-    ]
-    .iter()
-    .filter_map(|s| match counts[s.priority() as usize] {
-        0 => None,
-        1 => Some(format!("● {}", s.label())),
-        n => Some(format!("● {} {n}", s.label())),
-    })
-    .collect::<Vec<_>>()
-    .join("  ")
+    Line::from(spans)
 }
 
 fn clean(text: &str) -> String {
@@ -168,7 +187,7 @@ impl App {
             expanded: HashMap::new(),
             tags: HashSet::new(),
             query: String::new(),
-            codex_only: false,
+            agent_filter: 0,
             attention_only: false,
             reverse: false,
             mode: Mode::Normal,
@@ -191,7 +210,12 @@ impl App {
         let words: Vec<_> = query.split_whitespace().collect();
         let mut sessions: HashMap<String, Vec<usize>> = HashMap::new();
         for (i, p) in self.panes.iter().enumerate() {
-            if self.codex_only && p.agents.is_empty() {
+            if match self.agent_filter {
+                1 => p.agents.is_empty(),
+                2 => !p.agents.iter().any(|a| a.provider == "codex"),
+                3 => !p.agents.iter().any(|a| a.provider == "omp"),
+                _ => false,
+            } {
                 continue;
             }
             if self.attention_only
@@ -211,7 +235,7 @@ impl App {
                 p.id,
                 p.agents
                     .iter()
-                    .map(|a| format!("codex {} {}", a.state.label(), a.detail))
+                    .map(|a| format!("{} {} {}", a.provider, a.state.label(), a.detail))
                     .collect::<Vec<_>>()
                     .join(" ")
             )
@@ -469,18 +493,28 @@ impl App {
                     " {total_sessions} sessions   {} panes   ",
                     self.panes.len()
                 )),
-                Span::styled(format!("● {running} running  "), GREEN),
-                Span::styled(format!("● {waiting} waiting  "), YELLOW),
-                Span::styled(format!("{} Codex", agents.len()), MUTED),
+                Span::styled(format!("▶ {running} running  "), GREEN),
+                Span::styled(format!("? {waiting} waiting  "), YELLOW),
+                Span::styled(
+                    format!(
+                        "◈ {} Codex  ⌥ {} omp",
+                        agents.iter().filter(|a| a.provider == "codex").count(),
+                        agents.iter().filter(|a| a.provider == "omp").count()
+                    ),
+                    MUTED,
+                ),
             ])),
             layout[0],
         );
         let mode = if self.attention_only {
             "NEEDS YOU"
-        } else if self.codex_only {
-            "CODEX"
         } else {
-            "ALL"
+            match self.agent_filter {
+                1 => "AGENTS",
+                2 => "CODEX",
+                3 => "OMP",
+                _ => "ALL",
+            }
         };
         let sort = match self.config.sort {
             Sort::Name => "name",
@@ -598,12 +632,9 @@ impl App {
             } else if p.dead {
                 "exited".into()
             } else {
-                shorten_home(&p.cwd)
+                clean(&shorten_home(&p.cwd)).into()
             };
-            frame.render_widget(
-                Paragraph::new(clean(&suffix)).style(style.fg(state.map(color).unwrap_or(MUTED))),
-                remaining,
-            );
+            frame.render_widget(Paragraph::new(suffix).style(style.fg(MUTED)), remaining);
         }
         if self.rows.is_empty() {
             frame.render_widget(
@@ -657,7 +688,7 @@ impl App {
         let footer = if !self.error.is_empty() {
             self.error.clone()
         } else {
-            " ↑↓/jk move  ←→ fold  Enter jump  0–9 quick jump  f hints  / search  c Codex  a waiting  v preview  ? help  q close".into()
+            " ↑↓/jk move  ←→ fold  Enter jump  0–9 quick jump  f hints  / search  c agents  a waiting  v preview  ? help  q close".into()
         };
         frame.render_widget(
             Paragraph::new(footer)
@@ -666,7 +697,7 @@ impl App {
             layout[3],
         );
         match &self.mode {
-            Mode::Help => self.overlay(frame, "Keys", "↑ ↓ / j k       Move selection\n← → / h l       Collapse / expand; move to parent / child\nEnter            Switch to selected session, tab, or pane\n0–9              Jump to a numbered visible row\nf + hint         Jump to any visible row (e.g. f a b)\n/                Search names, paths, commands, Codex state\nEsc              Leave search / clear search and filters\nc / a            Toggle Codex-only / needs-you filter\nTab              Next waiting Codex pane\n+ / -            Expand / collapse all\nSpace            Toggle selected branch\nv                Toggle right preview (when width allows)\nO / r            Cycle sort / reverse sort\nt / T / Ctrl-t   Tag row / all visible rows / clear tags\nx / X            Close selected / tagged (type yes to confirm)\nR                Rename session, tab, or pane title\nb                Open native tmux chooser for other operations\nPgUp PgDn Home End   Page / first / last\nq / Ctrl-c       Close\n\nMouse: click to select, wheel to scroll. Enter to jump.\n\nPress ? or Esc to return."),
+            Mode::Help => self.overlay(frame, "Keys", "↑ ↓ / j k       Move selection\n← → / h l       Collapse / expand; move to parent / child\nEnter            Switch to selected session, tab, or pane\n0–9              Jump to a numbered visible row\nf + hint         Jump to any visible row (e.g. f a b)\n/                Search names, paths, commands, agent state\nEsc              Leave search / clear search and filters\nc                Cycle all / agents / Codex / omp\na                Toggle needs-you filter\nTab              Next waiting agent pane\n+ / -            Expand / collapse all\nSpace            Toggle selected branch\nv                Toggle right preview (when width allows)\nO / r            Cycle sort / reverse sort\nt / T / Ctrl-t   Tag row / all visible rows / clear tags\nx / X            Close selected / tagged (type yes to confirm)\nR                Rename session, tab, or pane title\nb                Open native tmux chooser for other operations\nPgUp PgDn Home End   Page / first / last\nq / Ctrl-c       Close\n\nMouse: click to select, wheel to scroll. Enter to jump.\n\n▶ green: running   ? yellow: waiting   ! red: approval\n○ blue: idle       ◇ gray: detected, status unknown\n◈ purple: Codex    ⌥ teal: omp\n\nPress ? or Esc to return."),
             Mode::Jump(input) => self.overlay(frame, "Jump", &format!("Type the hint beside a visible row: {input}█\nEsc cancels")),
             Mode::Rename(input) => self.overlay(frame, "Rename", &format!("{input}█\nEnter saves · Esc cancels")),
             Mode::Kill { targets, typed } => self.overlay(frame, "Close selection", &format!("Close {} selected session(s), tab(s), or pane(s)?\nTheir processes will be terminated.\nType yes and press Enter: {typed}█\nEsc cancels", targets.len())),
@@ -892,7 +923,7 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                 KeyCode::Char('q') => return Ok(None),
                 KeyCode::Esc => {
                     app.query.clear();
-                    app.codex_only = false;
+                    app.agent_filter = 0;
                     app.attention_only = false;
                     app.rebuild();
                 }
@@ -922,7 +953,7 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                 KeyCode::Char('?') => app.mode = Mode::Help,
                 KeyCode::Char('v') => app.config.preview.enabled = !app.config.preview.enabled,
                 KeyCode::Char('c') => {
-                    app.codex_only = !app.codex_only;
+                    app.agent_filter = (app.agent_filter + 1) % 4;
                     app.rebuild();
                 }
                 KeyCode::Char('a') => {

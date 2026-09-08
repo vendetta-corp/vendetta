@@ -1,0 +1,88 @@
+// Muxscope observer. No prompts, messages, or tool arguments are stored.
+import { mkdirSync, readFileSync, renameSync, writeFileSync, unlinkSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
+
+export default function muxscope(pi: ExtensionAPI) {
+  const dir = join(process.env.XDG_STATE_HOME || join(homedir(), ".local/state"), "muxscope");
+  const destination = join(dir, `omp-${process.pid}.json`);
+  const temporary = join(dir, `.omp-${process.pid}.tmp`);
+  let session = "";
+  let active = false;
+  let completed = false;
+  let detail = "Ready for a prompt";
+  const questions = new Set<string>();
+  const approvals = new Set<string>();
+
+  function root(ctx: ExtensionContext): boolean {
+    // Interactive root only: in-process task agents must not overwrite its state.
+    return ctx.hasUI === true && ctx.sessionManager.getSessionId() === session;
+  }
+
+  function publish() {
+    if (!session) return;
+    try {
+      const stat = readFileSync(`/proc/${process.pid}/stat`, "utf8");
+      const process_start = stat.slice(stat.lastIndexOf(")") + 1).trim().split(/\s+/)[19];
+      const state = approvals.size ? "approval" : questions.size ? "input" : active ? "running" : completed ? "input" : "idle";
+      const message = approvals.size ? "Permission requested" : questions.size ? "Question needs an answer" : detail;
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      writeFileSync(temporary, JSON.stringify({ provider: "omp", pid: process.pid, process_start,
+        session_id: session, state, detail: message, updated_ms: Date.now() }), { mode: 0o600 });
+      renameSync(temporary, destination);
+    } catch { /* Observability must never interrupt the agent. */ }
+  }
+
+  function start(ctx: ExtensionContext) {
+    if (ctx.hasUI !== true) return;
+    session = ctx.sessionManager.getSessionId();
+    active = !ctx.isIdle();
+    completed = false;
+    detail = active ? "Working" : "Ready for a prompt";
+    questions.clear(); approvals.clear(); publish();
+  }
+  pi.on("session_start", (_event, ctx) => start(ctx));
+  pi.on("session_switch", (_event, ctx) => start(ctx));
+  pi.on("agent_start", (_event, ctx) => {
+    if (!root(ctx)) return;
+    active = true; completed = false; detail = "Working"; publish();
+  });
+  pi.on("agent_end", (event, ctx) => {
+    if (!root(ctx)) return;
+    active = false; completed = true;
+    questions.clear(); approvals.clear();
+    const last = event.messages.findLast((message) => message.role === "assistant");
+    detail = last?.role === "assistant" && last.stopReason === "error"
+      ? "Agent error · needs attention" : "Turn complete · ready for you";
+    publish();
+  });
+  pi.on("tool_execution_start", (event, ctx) => {
+    if (!root(ctx)) return;
+    if (event.toolName === "ask") questions.add(event.toolCallId);
+    detail = `Tool: ${event.toolName}`; publish();
+  });
+  pi.on("tool_execution_end", (event, ctx) => {
+    if (!root(ctx)) return;
+    questions.delete(event.toolCallId); detail = "Working"; publish();
+  });
+  // These events are emitted by newer omp releases. Earlier releases still expose
+  // agent/tool lifecycle and ask; they cannot report the native approval dialog.
+  pi.on("tool_approval_requested", (event, ctx) => {
+    if (!root(ctx)) return;
+    approvals.add(event.toolCallId); publish();
+  });
+  pi.on("tool_approval_resolved", (event, ctx) => {
+    if (!root(ctx)) return;
+    approvals.delete(event.toolCallId); publish();
+  });
+  pi.on("auto_retry_start", (_event, ctx) => {
+    if (!root(ctx)) return;
+    active = true; detail = "Retrying provider request"; publish();
+  });
+  pi.on("session_shutdown", (_event, ctx) => {
+    if (!root(ctx)) return;
+    try { unlinkSync(destination); } catch { /* Already removed. */ }
+    session = "";
+  });
+}
