@@ -315,6 +315,9 @@ impl Panel {
             }
             self.attempted = Instant::now();
             let mut command = Command::new("kitten");
+            // The owned desktop terminal uses colors for agent states. A CLI
+            // launcher's output preferences must not disable that visual UI.
+            command.env_remove("NO_COLOR");
             command
                 .args([
                     "panel",

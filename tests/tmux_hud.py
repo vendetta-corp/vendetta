@@ -75,7 +75,8 @@ if '--help' in sys.argv:
 with (pathlib.Path(os.environ['MUXSCOPE_TEST_DESKTOP']) / 'kitten.jsonl').open('a') as f:
     f.write(json.dumps({'pid': os.getpid(), 'args': sys.argv[1:],
                        'instance': os.environ.get('HYPRLAND_INSTANCE_SIGNATURE'),
-                       'display': os.environ.get('WAYLAND_DISPLAY')}) + '\\n')
+                       'display': os.environ.get('WAYLAND_DISPLAY'),
+                       'no_color': os.environ.get('NO_COLOR')}) + '\\n')
 if sys.argv[1] == 'panel':
     while True:
         time.sleep(1)
@@ -148,11 +149,12 @@ while True:
         before = tmux('display-message', '-p', '-t', first, '#{pane_width}x#{pane_height}:#{pane_active}')
         tmux('set-option', '-g', '@muxscope-hud-enabled', '1')
         with (temp / 'worker.log').open('w') as log:
-            worker = subprocess.Popen([*command, 'run'], env=ENV, stdout=log, stderr=log)
+            worker = subprocess.Popen([*command, 'run'], env={**ENV, 'NO_COLOR': '1'}, stdout=log, stderr=log)
         wait_for(lambda: len(summary()) == 3 and panels(), 'rectangle missing')
         assert [r['label'].split(' ', 1)[1] for r in summary()] == ['Recent running', 'Older running', 'Newest waiting'], summary()
         assert all(r['provider'] == 'codex' for r in summary())
         args = panels()[0]['args']
+        assert panels()[0]['no_color'] is None, 'Launcher NO_COLOR disabled desktop panel colors'
         assert '--focus-policy=not-allowed' in args and '--exclusive-zone=-1' in args
         assert '--edge=none' in args and '--margin-left=998' in args and '--margin-top=92' in args, args
         assert '--lines=5' in args and '--columns=640px' in args, args
