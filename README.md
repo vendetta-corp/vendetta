@@ -6,13 +6,13 @@ Status is shown on each pane and summarized on its tab and session:
 
 | Icon | Color | Meaning |
 | --- | --- | --- |
-| ▶ RUNNING | Green | Agent is working |
-| ? WAITING | Yellow | Answer a question or send the next prompt after a completed turn |
-| ! APPROVAL | Red | Tool permission requested |
-| ○ IDLE | Blue | Ready for the first prompt or interrupted |
-| ◇ DETECTED | Gray | Process found; lifecycle state unavailable |
+| ▶ | Green | Agent is working |
+| ? | Yellow | Answer a question or send the next prompt after a completed turn |
+| ! | Red | Tool permission requested |
+| ○ | Blue | Ready for the first prompt or interrupted |
+| ◇ | Gray | Process found; lifecycle state unavailable |
 
-Purple `◈ CODEX` and teal `⌥ OMP` badges identify providers. Symbols use normal Unicode; no Nerd Font is required.
+Purple `◈` identifies Codex; teal `⌥` identifies omp. Status and provider indicators use icons only; `?` opens the legend. Symbols use normal Unicode; no Nerd Font is required.
 
 ## Install
 

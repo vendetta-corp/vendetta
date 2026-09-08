@@ -109,8 +109,8 @@ fn color(state: State) -> Color {
 fn summary(row: &Row, panes: &[Pane]) -> Line<'static> {
     let mut spans = Vec::new();
     for (provider, badge, badge_color) in [
-        ("codex", "◈ CODEX", Color::Rgb(203, 166, 247)),
-        ("omp", "⌥ OMP", Color::Rgb(148, 226, 213)),
+        ("codex", "◈", Color::Rgb(203, 166, 247)),
+        ("omp", "⌥", Color::Rgb(148, 226, 213)),
     ] {
         let agents: Vec<_> = row
             .members
@@ -139,7 +139,7 @@ fn summary(row: &Row, panes: &[Pane]) -> Line<'static> {
                 String::new()
             };
             spans.push(Span::styled(
-                format!("{} {}{count}  ", state.icon(), state.label()),
+                format!("{}{count} ", state.icon()),
                 color(state),
             ));
         }
@@ -507,11 +507,11 @@ impl App {
                     " {total_sessions} sessions   {} panes   ",
                     self.panes.len()
                 )),
-                Span::styled(format!("▶ {running} running  "), GREEN),
-                Span::styled(format!("? {waiting} waiting  "), YELLOW),
+                Span::styled(format!("▶ {running}  "), GREEN),
+                Span::styled(format!("? {waiting}  "), YELLOW),
                 Span::styled(
                     format!(
-                        "◈ {} Codex  ⌥ {} omp",
+                        "◈ {}  ⌥ {}",
                         agents.iter().filter(|a| a.provider == "codex").count(),
                         agents.iter().filter(|a| a.provider == "omp").count()
                     ),
@@ -604,7 +604,18 @@ impl App {
                 .tree_area
                 .width
                 .saturating_sub(prefix.chars().count() as u16);
-            let label_width = (available / 2).min(48);
+            let suffix = if state.is_some() {
+                summary(row, &self.panes)
+            } else if p.dead {
+                "exited".into()
+            } else {
+                clean(&shorten_home(&p.cwd)).into()
+            };
+            let label_width = if state.is_some() {
+                available.saturating_sub(suffix.width() as u16 + 1)
+            } else {
+                (available / 2).min(48)
+            };
             let rect = Rect::new(
                 self.tree_area.x,
                 self.tree_area.y + visible as u16,
@@ -636,13 +647,6 @@ impl App {
                 available.saturating_sub(label_width),
                 1,
             );
-            let suffix = if state.is_some() {
-                summary(row, &self.panes)
-            } else if p.dead {
-                "exited".into()
-            } else {
-                clean(&shorten_home(&p.cwd)).into()
-            };
             frame.render_widget(Paragraph::new(suffix).style(style.fg(MUTED)), remaining);
         }
         if self.rows.is_empty() {
@@ -663,24 +667,17 @@ impl App {
                 .title(title);
             let inner = block.inner(body[1]);
             frame.render_widget(block, body[1]);
-            let pieces = Layout::vertical([Constraint::Length(4), Constraint::Min(1)]).split(inner);
+            let pieces = Layout::vertical([Constraint::Length(2), Constraint::Min(1)]).split(inner);
             if let Some(row) = selected {
                 let p = &self.panes[row.pane];
-                let details = p
-                    .agents
-                    .iter()
-                    .map(|a| format!("{} · {} · {}", a.state.label(), a.detail, a.source))
-                    .collect::<Vec<_>>()
-                    .join("\n");
                 frame.render_widget(
                     Paragraph::new(clean(&format!(
-                        "{} / {}:{} / pane {}\n{}\n{}",
+                        "{} / {}:{} / pane {}\n{}",
                         p.session_name,
                         p.window_index,
                         p.window_name,
                         p.index,
-                        shorten_home(&p.cwd),
-                        details
+                        shorten_home(&p.cwd)
                     )))
                     .style(Style::default().fg(BLUE)),
                     pieces[0],
