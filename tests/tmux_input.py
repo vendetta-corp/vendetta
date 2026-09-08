@@ -199,7 +199,10 @@ with open(sys.argv[1], "ab", buffering=0) as log:
         replacement = temp / 'replacement'
         tmux('respawn-pane', '-k', '-t', first, 'python3', str(fixture), str(replacement))
         raw(b'z')
-        wait_for(lambda: 'closed or restarted' in screen(), 'restarted target was not rejected')
+        # A subsequent agent scan may clear the transient error message. The
+        # lasting contract is leaving input mode and never typing in its replacement.
+        wait_for(lambda: f'Preview · {first}' in screen() and 'Terminal ·' not in screen(),
+                 'restarted target did not end terminal interaction')
         wait_for(replacement.exists, 'replacement fixture did not start')
         assert replacement.read_bytes() == b'', 'input reached a replacement process'
         raw(b'q')

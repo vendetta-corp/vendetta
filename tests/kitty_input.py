@@ -31,9 +31,11 @@ def kitty(*command):
                                    text=True, timeout=5).strip()
 
 
-def focused():
-    return [w['id'] for o in json.loads(kitty('ls')) for t in o['tabs']
-            for w in t['windows'] if w['is_focused']]
+def active_windows():
+    # The user can focus another desktop app while this test runs. Check Kitty's
+    # selected tabs/windows, independent of the compositor's keyboard focus.
+    return [w['id'] for o in json.loads(kitty('ls')) for t in o['tabs'] if t['is_active']
+            for w in t['windows'] if w['is_active']]
 
 
 def wait_for(predicate, description):
@@ -45,7 +47,7 @@ def wait_for(predicate, description):
     raise AssertionError(description)
 
 
-before = focused()
+before = active_windows()
 window = popup = client = None
 owned = False
 with tempfile.TemporaryDirectory(prefix='muxscope-kitty-input-') as temporary:
@@ -153,4 +155,4 @@ min_width = 60
         if not args.socket:
             subprocess.run([*prefix, 'kill-server'], env=env,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        assert before == focused(), 'Test changed the focused Kitty window'
+        assert before == active_windows(), 'Test changed the selected Kitty tab/window'
