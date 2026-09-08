@@ -137,11 +137,12 @@ with tempfile.TemporaryDirectory(prefix="muxscope-live-") as temp:
             print("PASS large OpenAI/pi graphics, distinct image IDs and colors, clean omp titles")
 
         key("!")
-        assert "NEEDS YOU" in screen()
+        wait_for(lambda: "NEEDS YOU" in screen().splitlines()[2], "waiting filter did not activate")
         key("!")
-        assert "NEEDS YOU" not in screen()
+        wait_for(lambda: "NEEDS YOU" not in screen().splitlines()[2], "waiting filter did not clear")
         key("a")
-        assert "NEEDS YOU" not in screen()
+        assert "NEEDS YOU" not in screen().splitlines()[2]
+        key("Escape")
         print("PASS waiting filter uses ! without intercepting a")
 
         key("?")
@@ -191,6 +192,27 @@ for count in range(900):
         if args.kitty:
             wait_for(lambda: uploaded_ids.issubset(set(re.findall(rb"a=d,d=I,i=(\d+)", wire))), "provider images were not released on close")
 
+        # Keep all direct-jump targets in this test's session on the live server.
+        chooser = tmux("new-window", "-P", "-F", "#{pane_id}", "-t", SESSION + ":", "-n", "chooser", command)
+        tmux("switch-client", "-c", client_name, "-t", chooser)
+        wait_for(lambda: "MUXSCOPE" in screen(), "direct-jump chooser did not render")
+        for index in range(6):
+            jump_target = tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", SESSION + ":",
+                               "-n", f"jump-{index}", "sleep 300")
+        key("Escape")
+        key("/")
+        tmux("send-keys", "-t", chooser, "-l", "--", SESSION)
+        key("Enter")
+        key("+")
+        wait_for(lambda: any("ah" in line and "jump-5" in line for line in screen().splitlines()),
+                 "live ah target did not render")
+        key("a")
+        wait_for(lambda: "a█" in screen(), "a did not start the live jump")
+        assert "NEEDS YOU" not in screen().splitlines()[2]
+        key("h")
+        wait_for(lambda: current() == jump_target, "direct ah did not jump to its live target")
+        print("PASS direct ah jump on the live server without f or shortcut collisions")
+
         # Exercise the installed global Alt+s binding through a real client PTY.
         tmux("switch-client", "-c", client_name, "-t", home)
         drain()
@@ -218,6 +240,7 @@ for count in range(900):
             print("POPUP SCREEN", tmux("capture-pane", "-p", "-t", replay_pane, "-S", "0", "-E", "10"))
             raise
         print("PASS installed Alt+s binding, search, and exact pane jump on the live server")
+
     finally:
         if client:
             subprocess.run(["tmux", "-S", SOCKET, "detach-client", "-t", tty], env=ENV, capture_output=True)

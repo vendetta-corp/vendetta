@@ -69,7 +69,8 @@ Press **`?`** for the shortcut popup; arrows or Page Up/Down scroll it on smalle
 | ←/→ or h/l | Fold/unfold; move to parent/child |
 | Enter | Switch to selected session, tab, or pane |
 | 0–9 | Jump to numbered visible row |
-| f, then row hint | Jump to any visible row, such as `f a b` |
+| aa, ab, … | Type the displayed row hint directly, such as `a h` |
+| f, then row hint | Enter explicit jump mode |
 | / | Search session/tab names, pane IDs, paths, commands, providers, status |
 | Esc | Leave search; clear search and filters |
 | c | Cycle all → agents → Codex → omp |
@@ -88,7 +89,7 @@ Press **`?`** for the shortcut popup; arrows or Page Up/Down scroll it on smalle
 | Page Up/Down, Home/End | Page, first/last row |
 | q / Ctrl+c | Close |
 
-Mouse wheel scrolls the tree or terminal preview under the pointer; click selects a row. Enter switches to it. Search matches words case-insensitively and keeps matching panes with their ancestor sessions/windows. Jump hints are fixed while hint entry is open. Rename and close targets use tmux IDs, including the originating session for linked windows.
+Mouse wheel scrolls the tree or terminal preview under the pointer; click selects a row. Enter switches to it. Search matches words case-insensitively and keeps matching panes with their ancestor sessions/windows. Jump hints are fixed while hint entry is open. Their first letters skip command keys; once a hint starts, its remaining letters select the target without triggering commands. Esc cancels hint entry. Rename and close targets use tmux IDs, including the originating session for linked windows.
 
 ## Agent state
 

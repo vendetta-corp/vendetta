@@ -206,16 +206,28 @@ fn shorten_home(path: &str) -> String {
         .unwrap_or_else(|| path.to_string())
 }
 
-fn hint(index: usize) -> String {
+// First letters must remain separate from the normal-mode command keys.
+const HINT_PREFIXES: &[u8] = b"adeimnopsuwyz";
+
+fn hint(index: usize, height: usize) -> String {
     if index < 10 {
         index.to_string()
     } else {
         let n = index - 10;
-        format!(
-            "{}{}",
-            (b'a' + (n / 26 % 26) as u8) as char,
-            (b'a' + (n % 26) as u8) as char
-        )
+        let mut suffix_len = 1;
+        let mut suffix_capacity = 26;
+        while height.saturating_sub(10) > HINT_PREFIXES.len() * suffix_capacity {
+            suffix_len += 1;
+            suffix_capacity *= 26;
+        }
+        let mut label = vec![b'a'; suffix_len + 1];
+        label[0] = HINT_PREFIXES[n / suffix_capacity];
+        let mut remaining = n % suffix_capacity;
+        for letter in label[1..].iter_mut().rev() {
+            *letter += (remaining % 26) as u8;
+            remaining /= 26;
+        }
+        String::from_utf8(label).expect("ASCII jump hint")
     }
 }
 
@@ -701,7 +713,7 @@ impl App {
                 } else {
                     " "
                 },
-                hint(visible)
+                hint(visible, self.height)
             );
             let available = self
                 .tree_area
@@ -842,7 +854,7 @@ impl App {
         let footer = if !self.error.is_empty() {
             self.error.clone()
         } else {
-            " ↑↓/jk move  ←→ fold  Enter jump  0–9 quick jump  f hints  / search  c agents  ! waiting  v preview  ? help  q close".into()
+            " ↑↓/jk move  ←→ fold  Enter jump  0–9 / aa… jump  / search  c agents  ! waiting  v preview  ? help  q close".into()
         };
         frame.render_widget(
             Paragraph::new(footer)
@@ -851,7 +863,7 @@ impl App {
             layout[3],
         );
         match &self.mode {
-            Mode::Help => self.overlay(frame, "Keys", &format!("↑ ↓ / j k       Move selection\n← → / h l       Collapse / expand; move to parent / child\nEnter            Switch to selected session, tab, or pane\n0–9              Jump to a numbered visible row\nf + hint         Jump to any visible row (e.g. f a b)\n/                Search names, paths, commands, agent state\nEsc              Leave search / clear search and filters\nc                Cycle all / agents / Codex / omp\n!                Toggle needs-you filter\nTab              Next waiting agent tab or pane\n+ / -            Expand / collapse all\nSpace            Toggle selected branch\nv                Toggle right preview (when width allows)\nAlt + arrows     Scroll terminal preview\nV                Follow preview cursor again\nO / r            Cycle sort / reverse sort\nt / T / Ctrl-t   Tag row / all visible rows / clear tags\nx / X            Close selected / tagged (type yes to confirm)\nR                Rename session, tab, or pane title\nb                Open native tmux chooser for other operations\nPgUp PgDn Home End   Page / first / last\nq / Ctrl-c       Close\n\nMouse: click selects; wheel scrolls tree or preview under pointer.\nEnter jumps into the selected terminal.\n\n{} green: running   {} yellow: waiting   {} red: approval\n{} blue: idle       {} gray: detected, status unknown\n{} purple: Codex    {} teal: pi (omp)\n\nPress ? or Esc to return.", self.icons.get(Icon::Running), self.icons.get(Icon::Input), self.icons.get(Icon::Approval), self.icons.get(Icon::Idle), self.icons.get(Icon::Unknown), self.icons.get(Icon::Codex), self.icons.get(Icon::Pi))),
+            Mode::Help => self.overlay(frame, "Keys", &format!("↑ ↓ / j k       Move selection\n← → / h l       Collapse / expand; move to parent / child\nEnter            Switch to selected session, tab, or pane\n0–9              Jump to a numbered visible row\naa, ab, …        Type a displayed hint to jump (e.g. a h)\nf + hint         Explicit jump mode\n/                Search names, paths, commands, agent state\nEsc              Leave search / clear search and filters\nc                Cycle all / agents / Codex / omp\n!                Toggle needs-you filter\nTab              Next waiting agent tab or pane\n+ / -            Expand / collapse all\nSpace            Toggle selected branch\nv                Toggle right preview (when width allows)\nAlt + arrows     Scroll terminal preview\nV                Follow preview cursor again\nO / r            Cycle sort / reverse sort\nt / T / Ctrl-t   Tag row / all visible rows / clear tags\nx / X            Close selected / tagged (type yes to confirm)\nR                Rename session, tab, or pane title\nb                Open native tmux chooser for other operations\nPgUp PgDn Home End   Page / first / last\nq / Ctrl-c       Close\n\nMouse: click selects; wheel scrolls tree or preview under pointer.\nEnter jumps into the selected terminal.\n\n{} green: running   {} yellow: waiting   {} red: approval\n{} blue: idle       {} gray: detected, status unknown\n{} purple: Codex    {} teal: pi (omp)\n\nPress ? or Esc to return.", self.icons.get(Icon::Running), self.icons.get(Icon::Input), self.icons.get(Icon::Approval), self.icons.get(Icon::Idle), self.icons.get(Icon::Unknown), self.icons.get(Icon::Codex), self.icons.get(Icon::Pi))),
             Mode::Jump(input) => self.overlay(frame, "Jump", &format!("Type the hint beside a visible row: {input}█\nEsc cancels")),
             Mode::Rename(input) => self.overlay(frame, "Rename", &format!("{input}█\nEnter saves · Esc cancels")),
             Mode::Kill { targets, typed } => self.overlay(frame, "Close selection", &format!("Close {} selected session(s), tab(s), or pane(s)?\nTheir processes will be terminated.\nType yes and press Enter: {typed}█\nEsc cancels", targets.len())),
@@ -1061,11 +1073,14 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                         }
                         KeyCode::Char(c) if c.is_ascii_alphanumeric() => {
                             input.push(c);
-                            if let Some(i) = (0..app.height).find(|i| hint(*i) == *input) {
+                            let count = app.height.min(app.rows.len().saturating_sub(app.offset));
+                            if let Some(i) = (0..count).find(|i| hint(*i, app.height) == *input) {
                                 if let Some(row) = app.rows.get(app.offset + i) {
                                     return Ok(Some(row.target(&app.panes)));
                                 }
-                            } else if input.len() >= 2 {
+                            } else if !(0..count)
+                                .any(|i| hint(i, app.height).starts_with(input.as_str()))
+                            {
                                 input.clear();
                             }
                         }
@@ -1233,6 +1248,12 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                         return Ok(Some(row.target(&app.panes)));
                     }
                 }
+                KeyCode::Char(c) if c.is_ascii_lowercase() && key.modifiers.is_empty() => {
+                    let count = app.height.min(app.rows.len().saturating_sub(app.offset));
+                    if (10..count).any(|i| hint(i, app.height).starts_with(c)) {
+                        app.mode = Mode::Jump(c.to_string());
+                    }
+                }
                 _ => {}
             }
         }
@@ -1280,6 +1301,21 @@ mod tests {
             })
             .collect()
     }
+    #[test]
+    fn jump_hints_skip_commands_and_stay_unique_on_tall_terminals() {
+        assert_eq!(hint(10, 44), "aa");
+        assert_eq!(hint(17, 44), "ah");
+        assert_eq!(hint(36, 44), "da");
+        for height in [44, 400, 1000] {
+            let labels: Vec<_> = (0..height).map(|i| hint(i, height)).collect();
+            assert_eq!(labels.iter().collect::<HashSet<_>>().len(), height);
+            for label in &labels[10..] {
+                assert!(!"bcfghjklqrtvx".contains(label.chars().next().unwrap()));
+                assert_eq!(label.len(), labels[10].len());
+            }
+        }
+    }
+
     #[test]
     fn default_view_shows_agent_tabs_and_attention_navigation_works() {
         let mut app = App::new(Config::default());
