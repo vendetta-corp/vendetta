@@ -1,5 +1,6 @@
 # Initial filter: all, agents, codex, omp.
 view = "agents"
+focus = "tree" # tree or history; --focus overrides this for one opening
 # Visible depth: sessions, tabs, panes. Left/Right change individual branches.
 expand = "tabs"
 # Jump hints select a row; Enter opens it. Set false to open immediately.

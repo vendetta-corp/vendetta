@@ -1,6 +1,6 @@
 use crate::{
     codex::{Monitor, State},
-    config::{Config, Expand, Sort, View},
+    config::{Config, Expand, Focus, Sort, View},
     graphics::{IconRenderer, LargeIcon},
     icons::{Icon, IconSet},
     keys::Action,
@@ -94,12 +94,6 @@ enum Mode {
         targets: Vec<(Kind, String)>,
         typed: String,
     },
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Focus {
-    Tree,
-    History,
 }
 
 struct App {
@@ -255,7 +249,11 @@ impl App {
             history_offset: 0,
             history_height: 20,
             history_area: Rect::default(),
-            focus: Focus::Tree,
+            focus: if config.history.enabled {
+                config.focus
+            } else {
+                Focus::Tree
+            },
             rows: vec![],
             selected: 0,
             offset: 0,

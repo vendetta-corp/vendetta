@@ -43,9 +43,10 @@ Install Muxscope on the machine running your tmux server and agents. The popup r
 ```tmux
 # Alt+S opens Muxscope without the tmux prefix.
 bind-key -n M-s run-shell -b '"$HOME/.local/bin/muxscope" --client #{q:client_name} popup'
+bind-key -n M-d run-shell -b '"$HOME/.local/bin/muxscope" --client #{q:client_name} --focus history popup'
 ```
 
-The binding passes the client that pressed the key, so opening a target switches the correct terminal when several clients are attached. Muxscope launches the popup directly without loading your shell startup scripts. Change `M-s` to another tmux key to remap the launcher; `[keys]` in Muxscope controls shortcuts inside the app.
+Alt+S opens with your configured focus; Alt+D opens with history focused. Each binding passes the client that pressed the key, so opening a target switches the correct terminal when several clients are attached. Muxscope launches the popup directly without loading your shell startup scripts. Change `M-s` or `M-d` to remap a launcher; `[keys]` in Muxscope controls shortcuts inside the app.
 
 For a prefix binding instead, use this alternative (`prefix`, then `s`):
 
@@ -107,6 +108,7 @@ TOML settings belong under the table that precedes them. Put the top-level setti
 
 ```toml
 view = "agents"   # all, agents, codex, omp
+focus = "tree"    # tree or history; --focus overrides this per opening
 expand = "tabs"   # sessions, tabs, panes
 confirm_jumps = true # hints select; Enter opens
 relative_jumps = true # number hints from the selected row

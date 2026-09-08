@@ -28,7 +28,9 @@ access is required at runtime.
   hide auxiliary chrome and preview. Keep search/errors and help accessible on
   phone-sized terminals. Respect compact mode/threshold and history settings.
 - History defaults to the lower half of the tree area. `g` changes focus; hints and
-  preview follow the active list. Show only the latest tracked event per agent,
+  preview follow configurable initial `focus` and the `--focus` override. If history
+  is disabled, start on the tree. Popup launchers must pass the override through.
+  Show only the latest tracked event per agent,
   matching the HUD's live agents, running-first order, states, titles, and recency.
   Closed agents follow newest first. Dedupe across linked sessions before limits
   and filters. Identify agents by server, provider, PID, and process start time. Keep selection on the

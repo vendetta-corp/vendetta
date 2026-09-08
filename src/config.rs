@@ -6,6 +6,7 @@ use std::path::PathBuf;
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     pub view: View,
+    pub focus: Focus,
     pub expand: Expand,
     pub confirm_jumps: bool,
     pub relative_jumps: bool,
@@ -19,6 +20,22 @@ pub struct Config {
     pub history: History,
     pub compact: Compact,
     pub hud: Hud,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, clap::ValueEnum)]
+#[serde(rename_all = "lowercase")]
+pub enum Focus {
+    Tree,
+    History,
+}
+
+impl Focus {
+    pub fn argument(self) -> &'static str {
+        match self {
+            Self::Tree => "tree",
+            Self::History => "history",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Deserialize, PartialEq)]
@@ -194,6 +211,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             view: View::Agents,
+            focus: Focus::Tree,
             expand: Expand::Tabs,
             confirm_jumps: true,
             relative_jumps: true,

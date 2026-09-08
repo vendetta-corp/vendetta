@@ -124,7 +124,12 @@ impl Tmux {
         Ok(())
     }
 
-    pub fn popup(&self, client: &str, config: Option<&std::path::Path>) -> Result<()> {
+    pub fn popup(
+        &self,
+        client: &str,
+        config: Option<&std::path::Path>,
+        focus: Option<crate::config::Focus>,
+    ) -> Result<()> {
         let executable = std::env::current_exe()?;
         let executable = executable.to_string_lossy();
         let socket = self.socket.to_string_lossy();
@@ -151,6 +156,9 @@ impl Tmux {
         ];
         if let Some(path) = &config {
             args.extend(["--config", path]);
+        }
+        if let Some(focus) = focus {
+            args.extend(["--focus", focus.argument()]);
         }
         self.call(&args)?;
         Ok(())

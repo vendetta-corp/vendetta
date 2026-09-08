@@ -29,6 +29,9 @@ struct Cli {
     /// Override ~/.config/muxscope/config.toml.
     #[arg(long)]
     config: Option<PathBuf>,
+    /// Initially focus the tree or activity history (overrides TOML).
+    #[arg(long, value_enum, global = true)]
+    focus: Option<config::Focus>,
     #[command(subcommand)]
     command: Option<Action>,
 }
@@ -71,6 +74,7 @@ fn main() -> Result<()> {
         Some(Action::Popup) => tmux.popup(
             cli.client.as_deref().context("popup requires --client")?,
             cli.config.as_deref(),
+            cli.focus,
         ),
         Some(Action::Snapshot) => {
             let mut monitor = codex::Monitor::default();
@@ -80,6 +84,12 @@ fn main() -> Result<()> {
             Ok(())
         }
         Some(Action::Hud { command }) => hud::command(tmux, cli.config, command),
-        _ => ui::run(tmux, cli.client, config::Config::load(cli.config)?),
+        _ => {
+            let mut config = config::Config::load(cli.config)?;
+            if let Some(focus) = cli.focus {
+                config.focus = focus;
+            }
+            ui::run(tmux, cli.client, config)
+        }
     }
 }

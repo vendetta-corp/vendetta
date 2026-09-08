@@ -108,10 +108,12 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         journal = history_dir / "fixture.json"
         journal.write_text(json.dumps(entries))
 
-        def open_history(extra="", width=160, height=44, compact=False):
+        def open_history(extra="", width=160, height=44, compact=False, focus=None):
             global chooser
             config.write_text('view = "all"\nicons = "text"\nrefresh_ms = 250\n' + extra)
             command = ["env", "XDG_STATE_HOME=" + str(Path(temp) / "state"), str(BINARY), "--socket", socket, "--client", client_name, "--config", str(config)]
+            if focus:
+                command.extend(['--focus', focus])
             chooser = tmux("new-window", "-P", "-F", "#{pane_id}", "-t", "chooser-home:", "-n", "chooser", *command)
             tmux("switch-client", "-c", client_name, "-t", chooser)
             tmux("resize-window", "-t", chooser, "-x", str(width), "-y", str(height))
@@ -234,6 +236,12 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         assert current().endswith(chooser)
         key("q")
         print("PASS remapped history key, immediate jumps, short-terminal layout, and closed-target handling")
+        for extra, focus in [('focus = "history"\n', None), ('focus = "tree"\n', 'history')]:
+            open_history(extra, focus=focus)
+            key('1')
+            history_selected(2)
+            key('q')
+        print('PASS configured history focus and CLI override')
     finally:
         # This unique server contains only sessions created by this test.
         subprocess.run(["tmux", "-L", SERVER, "kill-server"], env=ENV, capture_output=True)
