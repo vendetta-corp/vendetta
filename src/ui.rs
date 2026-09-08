@@ -113,8 +113,8 @@ fn color(state: State) -> Color {
 fn summary(row: &Row, panes: &[Pane]) -> Line<'static> {
     let mut spans = Vec::new();
     for (provider, badge, badge_color) in [
-        ("codex", "◈", Color::Rgb(203, 166, 247)),
-        ("omp", "⌥", Color::Rgb(148, 226, 213)),
+        ("codex", "◈ Codex", Color::Rgb(203, 166, 247)),
+        ("omp", "⌥ omp", Color::Rgb(148, 226, 213)),
     ] {
         let agents: Vec<_> = row
             .members
@@ -633,18 +633,12 @@ impl App {
                 .tree_area
                 .width
                 .saturating_sub(prefix.chars().count() as u16);
-            let suffix = if state.is_some() {
-                summary(row, &self.panes)
-            } else if p.dead {
+            let suffix: Line = if p.dead {
                 "exited".into()
             } else {
                 clean(&shorten_home(&p.cwd)).into()
             };
-            let label_width = if state.is_some() {
-                available.saturating_sub(suffix.width() as u16 + 1)
-            } else {
-                (available / 2).min(48)
-            };
+            let label_width = (available / 2).min(48);
             let rect = Rect::new(
                 self.tree_area.x,
                 self.tree_area.y + visible as u16,
@@ -661,6 +655,28 @@ impl App {
                 Paragraph::new(prefix).style(style.fg(if selected { BLUE } else { MUTED })),
                 rect,
             );
+            if state.is_some() {
+                let label = Span::styled(
+                    clean(&row.label),
+                    if row.kind == Kind::Session { BLUE } else { FG },
+                );
+                let mut badges = summary(row, &self.panes).spans;
+                let spans = if row.kind == Kind::Session {
+                    let mut spans = vec![label, Span::raw("  ")];
+                    spans.append(&mut badges);
+                    spans
+                } else {
+                    // Reserve the start of every agent row for provider and state.
+                    // Long titles can truncate; the badges must stay visible.
+                    badges.push(label);
+                    badges
+                };
+                frame.render_widget(
+                    Paragraph::new(Line::from(spans)).style(style),
+                    Rect::new(rect.x + (rect.width - available), rect.y, available, 1),
+                );
+                continue;
+            }
             let label_rect = Rect::new(rect.x + (rect.width - available), rect.y, label_width, 1);
             frame.render_widget(
                 Paragraph::new(clean(&row.label)).style(style.fg(if row.kind == Kind::Session {

@@ -14,7 +14,7 @@ Status is shown on each pane and summarized on its tab and session:
 | ○ | Blue | Ready for the first prompt or interrupted |
 | ◇ | Gray | Process found; lifecycle state unavailable |
 
-Purple `◈` identifies Codex; teal `⌥` identifies omp. Status and provider indicators use icons only; `?` opens the legend. Symbols use normal Unicode; no Nerd Font is required.
+Purple `◈ Codex` and teal `⌥ omp` identify the agent beside its title. Colored status icons stay at the start of each agent row, even when a long title is clipped; `?` opens the legend. Symbols use normal Unicode; no Nerd Font is required.
 
 ## Install
 
