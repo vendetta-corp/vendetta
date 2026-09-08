@@ -842,7 +842,7 @@ impl App {
         let footer = if !self.error.is_empty() {
             self.error.clone()
         } else {
-            " ↑↓/jk move  ←→ fold  Enter jump  0–9 quick jump  f hints  / search  c agents  a waiting  v preview  ? help  q close".into()
+            " ↑↓/jk move  ←→ fold  Enter jump  0–9 quick jump  f hints  / search  c agents  ! waiting  v preview  ? help  q close".into()
         };
         frame.render_widget(
             Paragraph::new(footer)
@@ -851,7 +851,7 @@ impl App {
             layout[3],
         );
         match &self.mode {
-            Mode::Help => self.overlay(frame, "Keys", &format!("↑ ↓ / j k       Move selection\n← → / h l       Collapse / expand; move to parent / child\nEnter            Switch to selected session, tab, or pane\n0–9              Jump to a numbered visible row\nf + hint         Jump to any visible row (e.g. f a b)\n/                Search names, paths, commands, agent state\nEsc              Leave search / clear search and filters\nc                Cycle all / agents / Codex / omp\na                Toggle needs-you filter\nTab              Next waiting agent tab or pane\n+ / -            Expand / collapse all\nSpace            Toggle selected branch\nv                Toggle right preview (when width allows)\nAlt + arrows     Scroll terminal preview\nV                Follow preview cursor again\nO / r            Cycle sort / reverse sort\nt / T / Ctrl-t   Tag row / all visible rows / clear tags\nx / X            Close selected / tagged (type yes to confirm)\nR                Rename session, tab, or pane title\nb                Open native tmux chooser for other operations\nPgUp PgDn Home End   Page / first / last\nq / Ctrl-c       Close\n\nMouse: click selects; wheel scrolls tree or preview under pointer.\nEnter jumps into the selected terminal.\n\n{} green: running   {} yellow: waiting   {} red: approval\n{} blue: idle       {} gray: detected, status unknown\n{} purple: Codex    {} teal: pi (omp)\n\nPress ? or Esc to return.", self.icons.get(Icon::Running), self.icons.get(Icon::Input), self.icons.get(Icon::Approval), self.icons.get(Icon::Idle), self.icons.get(Icon::Unknown), self.icons.get(Icon::Codex), self.icons.get(Icon::Pi))),
+            Mode::Help => self.overlay(frame, "Keys", &format!("↑ ↓ / j k       Move selection\n← → / h l       Collapse / expand; move to parent / child\nEnter            Switch to selected session, tab, or pane\n0–9              Jump to a numbered visible row\nf + hint         Jump to any visible row (e.g. f a b)\n/                Search names, paths, commands, agent state\nEsc              Leave search / clear search and filters\nc                Cycle all / agents / Codex / omp\n!                Toggle needs-you filter\nTab              Next waiting agent tab or pane\n+ / -            Expand / collapse all\nSpace            Toggle selected branch\nv                Toggle right preview (when width allows)\nAlt + arrows     Scroll terminal preview\nV                Follow preview cursor again\nO / r            Cycle sort / reverse sort\nt / T / Ctrl-t   Tag row / all visible rows / clear tags\nx / X            Close selected / tagged (type yes to confirm)\nR                Rename session, tab, or pane title\nb                Open native tmux chooser for other operations\nPgUp PgDn Home End   Page / first / last\nq / Ctrl-c       Close\n\nMouse: click selects; wheel scrolls tree or preview under pointer.\nEnter jumps into the selected terminal.\n\n{} green: running   {} yellow: waiting   {} red: approval\n{} blue: idle       {} gray: detected, status unknown\n{} purple: Codex    {} teal: pi (omp)\n\nPress ? or Esc to return.", self.icons.get(Icon::Running), self.icons.get(Icon::Input), self.icons.get(Icon::Approval), self.icons.get(Icon::Idle), self.icons.get(Icon::Unknown), self.icons.get(Icon::Codex), self.icons.get(Icon::Pi))),
             Mode::Jump(input) => self.overlay(frame, "Jump", &format!("Type the hint beside a visible row: {input}█\nEsc cancels")),
             Mode::Rename(input) => self.overlay(frame, "Rename", &format!("{input}█\nEnter saves · Esc cancels")),
             Mode::Kill { targets, typed } => self.overlay(frame, "Close selection", &format!("Close {} selected session(s), tab(s), or pane(s)?\nTheir processes will be terminated.\nType yes and press Enter: {typed}█\nEsc cancels", targets.len())),
@@ -1187,7 +1187,7 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                     app.agent_filter = app.agent_filter.next();
                     app.rebuild();
                 }
-                KeyCode::Char('a') => {
+                KeyCode::Char('!') => {
                     app.attention_only = !app.attention_only;
                     app.rebuild();
                 }

@@ -73,7 +73,7 @@ Press **`?`** for the shortcut popup; arrows or Page Up/Down scroll it on smalle
 | / | Search session/tab names, pane IDs, paths, commands, providers, status |
 | Esc | Leave search; clear search and filters |
 | c | Cycle all → agents → Codex → omp |
-| a | Filter to agents needing you |
+| ! | Filter to agents needing you |
 | Tab | Next visible waiting agent tab or pane |
 | + / - | Expand/collapse all |
 | Space | Toggle selected branch |

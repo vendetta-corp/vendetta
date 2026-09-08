@@ -136,6 +136,14 @@ with tempfile.TemporaryDirectory(prefix="muxscope-live-") as temp:
             assert all(not a["title"].startswith(("π ", "\ue22c ")) for a in agents if a["provider"] == "omp")
             print("PASS large OpenAI/pi graphics, distinct image IDs and colors, clean omp titles")
 
+        key("!")
+        assert "NEEDS YOU" in screen()
+        key("!")
+        assert "NEEDS YOU" not in screen()
+        key("a")
+        assert "NEEDS YOU" not in screen()
+        print("PASS waiting filter uses ! without intercepting a")
+
         key("?")
         assert "Alt + arrows" in screen() and "Scroll terminal preview" in screen()
         key("Escape")
