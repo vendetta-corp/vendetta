@@ -115,9 +115,9 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
             tmux("switch-client", "-c", client_name, "-t", chooser)
             tmux("resize-window", "-t", chooser, "-x", str(width), "-y", str(height))
             if compact:
-                wait_for(lambda: "Sessions" in screen() and "History" in screen() and "question" in screen(), "compact history did not load")
+                wait_for(lambda: "Sessions" in screen() and "History" in screen() and "? alpha:0" in screen(), "compact history did not load")
                 return
-            wait_for(lambda: "MUXSCOPE" in screen() and (height < 15 or ("Activity history" in screen() and "asked for input" in screen())), "history did not load persisted activity")
+            wait_for(lambda: "MUXSCOPE" in screen() and (height < 15 or ("Activity history" in screen() and "History task" in screen())), "history did not load persisted activity")
 
         def history_selected(position):
             wait_for(lambda: re.search(r"Activity history\s+" + str(position) + r"/", screen()), "wrong history selection")
@@ -125,6 +125,9 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
 
         open_history()
         assert "Projects / tabs / panes" in screen() and "Preview" in screen()
+        assert "History task" in screen() and "exec_command" in screen()
+        for label in ("asked for input", "started working", "requested permission"):
+            assert label not in screen(), label
         key("g")
         key("1")
         history_selected(2)
@@ -174,8 +177,8 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
 
         open_history(width=40, height=24, compact=True)
         compact_screen = screen()
-        assert "alpha" in compact_screen and "question alpha:0" in compact_screen
-        for auxiliary in ("MUXSCOPE", "Preview", "Projects / tabs / panes", "Activity history", "move", "exec_command"):
+        assert "alpha" in compact_screen and "? alpha:0" in compact_screen
+        for auxiliary in ("MUXSCOPE", "Preview", "Projects / tabs / panes", "Activity history", "move", "exec_command", "question", "approval", "working", "paused"):
             assert auxiliary not in compact_screen, auxiliary
         key("g")
         key("Home")
@@ -193,7 +196,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         text("permission")
         key("Enter")
         key("0")
-        wait_for(lambda: "/permission" in screen() and "approval alpha:0" in screen(), "compact search lost its query or activity")
+        wait_for(lambda: "/permission" in screen() and "! alpha:0" in screen(), "compact search lost its query or activity")
         print("Phone-sized capture (40 × 24):\n" + screen())
         tmux("resize-window", "-t", chooser, "-x", "160", "-y", "44")
         wait_for(lambda: "MUXSCOPE" in screen() and f"Preview · {second}" in screen(), "resize lost selected history target or preview")

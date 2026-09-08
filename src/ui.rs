@@ -508,29 +508,12 @@ impl App {
                     color(entry.state),
                 ),
             ];
-            if compact {
-                use crate::history::Activity;
-                let activity = match entry.activity() {
-                    Activity::Started => "started",
-                    Activity::Working => "working",
-                    Activity::Input => "question",
-                    Activity::Approval => "approval",
-                    Activity::Completed => "done",
-                    Activity::Interrupted => "paused",
-                    Activity::Stopped => "ended",
-                    Activity::Error => "error",
-                    Activity::Detected => "seen",
-                };
-                spans.push(Span::styled(format!("{activity} "), MUTED));
-                spans.push(Span::raw(clean(&self.history_label(entry, true))));
-            } else {
+            let mut label = self.history_label(entry, compact);
+            if !compact {
                 spans.push(Span::styled(format!("{age:>3} "), MUTED));
-                spans.push(Span::raw(clean(&format!(
-                    "{} · {}{detail}",
-                    entry.activity().label(),
-                    self.history_label(entry, false)
-                ))));
+                label.push_str(&detail);
             }
+            spans.push(Span::raw(clean(&label)));
             frame.render_widget(Paragraph::new(Line::from(spans)).style(style), rect);
         }
         if self.history_rows.is_empty() {
@@ -2068,7 +2051,7 @@ mod tests {
         let text = rendered(&mut app, 40, 24);
         assert!(text.contains("Sessions") && text.contains("History"));
         assert!(text.contains("Codex ? 0: Build dashboard"), "{text}");
-        assert!(text.contains("question project:0"));
+        assert!(text.contains("? project:0"));
         assert_eq!(app.tree_area.height + app.history_area.height, 22);
         assert_eq!(app.tree_area.width, 40);
         for auxiliary in [

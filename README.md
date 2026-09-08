@@ -153,7 +153,7 @@ The preview appears on the **right**, automatically hides below `min_width` or w
 
 ## Compact layout
 
-On a phone or small terminal, Muxscope automatically keeps the session tree and history while hiding the dashboard, paths, counts, shortcut footer, timestamps, and terminal preview. Titles, colored provider/status icons, jump hints, tags, and navigation remain. History uses short activity labels and project/tab names. Search appears when used, and errors remain visible. Press `g` to focus history or `?` for shortcuts; these header hints follow your configured bindings.
+On a phone or small terminal, Muxscope automatically keeps the session tree and history while hiding the dashboard, paths, counts, shortcut footer, timestamps, and terminal preview. Titles, colored provider/status icons, jump hints, tags, and navigation remain. History shows activity icons beside project/tab names. Search appears when used, and errors remain visible. Press `g` to focus history or `?` for shortcuts; these header hints follow your configured bindings.
 
 ```toml
 [compact]
@@ -203,7 +203,7 @@ Mouse wheel scrolls the tree or terminal preview under the pointer; click select
 
 ## Activity history
 
-Activity appears below the session tree by default, newest first. Press `g` to switch keyboard focus between the two lists. Only the focused list displays jump hints. Numeric and letter hints, arrows, paging, search, and Enter work in either list; the preview follows its selection. Tab/Shift+Tab skip to another project in either list. Tree-only actions such as rename, tagging, and closing are inactive while history has focus.
+Activity appears below the session tree by default, newest first. Rows show colored activity icons beside project/tab titles; activity descriptions remain searchable. Press `g` to switch keyboard focus between the two lists. Only the focused list displays jump hints. Numeric and letter hints, arrows, paging, search, and Enter work in either list; the preview follows its selection. Tab/Shift+Tab skip to another project in either list. Tree-only actions such as rename, tagging, and closing are inactive while history has focus.
 
 To return to the most recent agent that wanted something, press `g`, `!`, `Home`, then Enter. `!` filters for questions, permission requests, completed turns, and reported errors. These are historical requests: an agent may have resumed since then. `confirm_jumps` and `relative_jumps` apply to history too. Selecting an older entry stays on that entry when new activity arrives; selection at the top follows the newest activity.
 
@@ -217,7 +217,7 @@ events = ["started", "working", "input", "approval", "completed", "interrupted",
 
 Set `enabled = false` for a full-height tree. For a request-only history, use `events = ["input", "approval", "completed", "error"]`. When there is too little height for both lists, `g` switches the whole list area. Compact mode hides the preview; the full layout follows its configured width threshold. The `events` and search filters apply within `max_entries` recent entries.
 
-Codex hooks and the omp extension record lifecycle transitions even while the chooser is closed. Routine tool calls coalesce into working activity. Existing agents also contribute their latest tracked state and changes observed while the chooser runs. Past transitions that were never recorded cannot be reconstructed. The log contains status details and target metadata, without prompt text, question bodies, messages, or tool arguments; questions therefore appear as “asked for input,” and known permission tool names may be shown.
+Codex hooks and the omp extension record lifecycle transitions even while the chooser is closed. Routine tool calls coalesce into working activity. Existing agents also contribute their latest tracked state and changes observed while the chooser runs. Past transitions that were never recorded cannot be reconstructed. The log contains status details and target metadata, without prompt text, question bodies, messages, or tool arguments; questions use the question icon, and known permission tool names may be shown.
 
 Journals live in `~/.local/state/muxscope/history` (or `$XDG_STATE_HOME/muxscope/history`). Each writer retains up to 256 transitions, and the chooser reads the latest 256 journals from the last seven days. Disabling the panel hides it; installed observers continue recording. To clear saved history, close the chooser and remove that `history` directory. Entries are isolated by tmux socket, server PID, and Linux process start time. History resolves linked panes in their recorded session. Closed targets are marked `(closed)` and cannot be opened; restarting a server does not redirect old entries to reused pane IDs.
 
