@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, existsSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, existsSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import extension from "../integrations/omp";
@@ -7,18 +7,30 @@ import extension from "../integrations/omp";
 test("omp tracks questions, concurrent approvals, retries, root identity, and shutdown", async () => {
   const dir = mkdtempSync(join(tmpdir(), "muxscope-omp-test-"));
   const previous = process.env.XDG_STATE_HOME;
+  const oldTmux = process.env.TMUX;
+  const oldPane = process.env.TMUX_PANE;
+  process.env.TMUX = `/tmp/test-socket,${process.pid},0`;
+  process.env.TMUX_PANE = "%99";
   process.env.XDG_STATE_HOME = dir;
   const handlers = new Map<string, Function>();
   const api = { on: (event: string, handler: Function) => handlers.set(event, handler) };
   const ctx = { hasUI: true, isIdle: () => true, sessionManager: { getSessionId: () => "root" } };
   const file = join(dir, "muxscope", `omp-${process.pid}.json`);
   const state = () => JSON.parse(readFileSync(file, "utf8"));
+  const history = () => {
+    const historyDir = join(dir, "muxscope", "history");
+    return JSON.parse(readFileSync(join(historyDir, readdirSync(historyDir).find(name => name.endsWith(".json"))!), "utf8"));
+  };
   const emit = async (name: string, event = {}, context = ctx) => handlers.get(name)!(event, context);
   try {
     extension(api as any);
     await emit("session_start"); expect(state().state).toBe("idle");
     expect(state().provider).toBe("omp"); expect(state().process_start).toMatch(/^\d+$/);
     await emit("agent_start"); expect(state().state).toBe("running");
+    expect(history().length).toBe(2);
+    await emit("tool_execution_start", { toolName: "bash", toolCallId: "tool", arguments: "PRIVATE ARGUMENT" });
+    await emit("tool_execution_end", { toolName: "bash", toolCallId: "tool" });
+    expect(history().length).toBe(2);
     await emit("tool_execution_start", { toolName: "ask", toolCallId: "question" });
     expect(state().state).toBe("input");
     await emit("tool_execution_end", { toolName: "bash", toolCallId: "other" });
@@ -38,7 +50,13 @@ test("omp tracks questions, concurrent approvals, retries, root identity, and sh
     await emit("agent_end", { messages: [] }); expect(state().state).toBe("input");
     await emit("auto_retry_start"); expect(state().state).toBe("running");
     await emit("session_shutdown"); expect(existsSync(file)).toBe(false);
+    expect(history().at(-1).detail).toBe("Session ended");
+    expect(history().some((entry: any) => entry.detail === "Question needs an answer")).toBe(true);
+    expect(history().every((entry: any) => entry.server === `/tmp/test-socket,${process.pid},${entry.process_start}` && entry.pane === "%99" && entry.tmux_session === "$0")).toBe(true);
+    expect(JSON.stringify(history())).not.toContain("PRIVATE ARGUMENT");
   } finally {
+    if (oldTmux === undefined) delete process.env.TMUX; else process.env.TMUX = oldTmux;
+    if (oldPane === undefined) delete process.env.TMUX_PANE; else process.env.TMUX_PANE = oldPane;
     if (previous === undefined) delete process.env.XDG_STATE_HOME;
     else process.env.XDG_STATE_HOME = previous;
     rmSync(dir, { recursive: true, force: true });

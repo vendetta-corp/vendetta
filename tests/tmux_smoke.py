@@ -67,7 +67,7 @@ def start(expanded=True, width=160, confirm_jumps=None, relative_jumps=False, ke
     global chooser
     confirmation = "" if confirm_jumps is None else f"confirm_jumps = {str(confirm_jumps).lower()}\n"
     relative = "" if relative_jumps is None else f"relative_jumps = {str(relative_jumps).lower()}\n"
-    config.write_text(f'view = "all"\nicons = "text"\nexpand = "{"panes" if expanded else "sessions"}"\nsort = "name"\nrefresh_ms = 250\n' + confirmation + relative + ("\n[keys]\n" + keys if keys else ""))
+    config.write_text(f'view = "all"\nicons = "text"\nexpand = "{"panes" if expanded else "sessions"}"\nsort = "name"\nrefresh_ms = 250\n' + confirmation + relative + "\n[history]\nenabled = false\n" + ("\n[keys]\n" + keys if keys else ""))
     command = shlex.join([str(BINARY), "--socket", socket, "--client", client_name, "--config", str(config)])
     chooser = tmux("new-window", "-P", "-F", "#{pane_id}", "-t", "chooser-home:", "-n", "chooser", command)
     tmux("switch-client", "-c", client_name, "-t", chooser)

@@ -1,0 +1,190 @@
+#!/usr/bin/env python3
+"""Persistent activity history and navigation on an isolated tmux server."""
+import fcntl
+import os
+from pathlib import Path
+import pty
+import re
+import select
+import shlex
+import struct
+import subprocess
+import tempfile
+import termios
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+BINARY = ROOT / "target/release/muxscope"
+SERVER = f"codex-tui-muxscope-history-{os.getpid()}"
+ENV = {**os.environ, "TERM": "xterm-256color"}
+ENV.pop("TMUX", None)
+wire = bytearray()
+
+
+def tmux(*args):
+    return subprocess.check_output(["tmux", "-L", SERVER, *args], env=ENV, text=True).strip()
+
+
+def wait_for(fn, description, timeout=8):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        drain()
+        result = fn()
+        if result:
+            return result
+        time.sleep(0.06)
+    raise AssertionError(description)
+
+
+def drain():
+    while select.select([master], [], [], 0)[0]:
+        try:
+            wire.extend(os.read(master, 65536))
+        except OSError:
+            break
+
+
+def screen():
+    return tmux("capture-pane", "-p", "-t", chooser)
+
+
+def key(*keys):
+    tmux("send-keys", "-t", chooser, *keys)
+    time.sleep(0.16)  # Separate Escape from following characters (Alt encoding).
+    drain()
+
+
+def text(value):
+    tmux("send-keys", "-t", chooser, "-l", "--", value)
+    time.sleep(0.16)
+
+
+def current():
+    return tmux("display-message", "-p", "-c", client_name, "#{session_name}:#{window_name}:#{pane_id}")
+
+
+master, slave = pty.openpty()
+fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 44, 160, 0, 0))
+client = None
+with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
+    config = Path(temp) / "config.toml"
+    try:
+        tmux("-f", "/dev/null", "new-session", "-d", "-s", "alpha", "-n", "editor", "sleep 300")
+        first = tmux("display-message", "-p", "-t", "alpha:editor", "#{pane_id}")
+        second = tmux("split-window", "-h", "-t", first, "-P", "-F", "#{pane_id}", "sleep 300")
+        tmux("new-window", "-t", "alpha:", "-n", "server", "sleep 300")
+        tmux("new-session", "-d", "-s", "beta", "-n", "terminal", "sleep 300")
+        tmux("new-session", "-d", "-s", "chooser-home", "-n", "home", "sleep 300")
+        socket = tmux("display-message", "-p", "#{socket_path}")
+
+        def controlling_terminal():
+            os.setsid()
+            fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
+
+        client = subprocess.Popen(["tmux", "-L", SERVER, "attach-session", "-t", "chooser-home"],
+                                  stdin=slave, stdout=slave, stderr=slave, env=ENV,
+                                  preexec_fn=controlling_terminal)
+        client_name = wait_for(lambda: tmux("list-clients", "-F", "#{client_name}"), "no test client")
+
+        import json
+        history_dir = Path(temp) / "state" / "muxscope" / "history"
+        history_dir.mkdir(parents=True)
+        ENV["XDG_STATE_HOME"] = str(Path(temp) / "state")
+        server = tmux("display-message", "-p", "#{socket_path},#{pid}")
+        beta = tmux("display-message", "-p", "-t", "beta:terminal", "#{pane_id}")
+        server_stat = Path("/proc/" + server.rsplit(",", 1)[1] + "/stat").read_text()
+        server += "," + server_stat.rsplit(")", 1)[1].split()[19]
+        now = int(time.time() * 1000)
+        entries = []
+        for target, state, detail, when in [
+            (first, "input", "Question needs an answer", now),
+            (beta, "running", "Working", now - 1000),
+            (second, "approval", "Permission: exec_command", now - 2000),
+        ]:
+            entries.append(dict(server=server, pane=target, tmux_session=tmux("display-message", "-p", "-t", target, "#{session_id}"), provider="codex", pid=4242,
+                process_start="1", session_id="fixture", state=state, detail=detail,
+                updated_ms=when, title="History task", project="alpha", tab="editor"))
+        journal = history_dir / "fixture.json"
+        journal.write_text(json.dumps(entries))
+
+        def open_history(extra="", width=160, height=44):
+            global chooser
+            config.write_text('view = "all"\nicons = "text"\nrefresh_ms = 250\n' + extra)
+            command = ["env", "XDG_STATE_HOME=" + str(Path(temp) / "state"), str(BINARY), "--socket", socket, "--client", client_name, "--config", str(config)]
+            chooser = tmux("new-window", "-P", "-F", "#{pane_id}", "-t", "chooser-home:", "-n", "chooser", *command)
+            tmux("switch-client", "-c", client_name, "-t", chooser)
+            tmux("resize-window", "-t", chooser, "-x", str(width), "-y", str(height))
+            wait_for(lambda: "MUXSCOPE" in screen() and (height < 15 or ("Activity history" in screen() and "asked for input" in screen())), "history did not load persisted activity")
+
+        def history_selected(position):
+            wait_for(lambda: re.search(r"Activity history\s+" + str(position) + r"/", screen()), "wrong history selection")
+            assert current().endswith(chooser), "history hint opened before confirmation"
+
+        open_history()
+        assert "Projects / tabs / panes" in screen() and "Preview" in screen()
+        key("g")
+        key("1")
+        history_selected(2)
+        wait_for(lambda: f"Preview · {beta}" in screen(), "history selection did not update preview")
+        key("1")
+        history_selected(3)
+        key("g")
+        key("1")
+        history_selected(3)  # Tree navigation preserves the history selection.
+        key("g")
+        key("Home")
+        key("Tab")
+        history_selected(2)
+        key("BTab")
+        history_selected(1)  # Previous different project is alpha.
+        key("Home")
+        key("!")
+        wait_for(lambda: "Activity history  1/2" in screen(), "needs-you filter kept non-attention history")
+        key("1")
+        history_selected(2)
+        key("Enter")
+        wait_for(lambda: current().endswith(second), "history jump did not open its exact pane")
+        print("PASS history focus, relative hints, previews, project navigation, needs-you filter, and exact pane jump")
+
+        open_history()
+        key("g")
+        key("1")
+        history_selected(2)
+        entries.insert(0, {**entries[0], "updated_ms": now + 1000, "state": "idle", "detail": "Interrupted"})
+        journal.write_text(json.dumps(entries))
+        history_selected(3)
+        wait_for(lambda: f"Preview · {beta}" in screen(), "new activity moved the selected target")
+        key("Home")
+        key("a")  # No letter label exists in this small list; remain in normal mode.
+        key("/")
+        text("permission")
+        key("Enter")
+        wait_for(lambda: "Activity history  1/1" in screen(), "history search did not match the activity")
+        key("Escape")
+        key("q")
+        print("PASS reopening retains history, new activity preserves selection, and search matches tracked activity")
+
+        open_history('confirm_jumps = false\n[keys]\nfocus_history = ["F4"]\n')
+        key("F4")
+        key("1")  # Older first/input entry, after the newly inserted interruption.
+        wait_for(lambda: current().endswith(first), "remapped history focus / immediate hint failed")
+
+        open_history(width=80, height=12)
+        key("g")
+        wait_for(lambda: "Activity history" in screen() and "Projects / tabs / panes" not in screen(), "short terminal did not switch list areas")
+        key("Home")
+        key("End")  # Permission entry for second pane.
+        tmux("kill-pane", "-t", second)
+        wait_for(lambda: "(closed)" in screen(), "closed history target not marked")
+        key("Enter")
+        wait_for(lambda: "That pane has closed" in screen(), "closed history target did not give feedback")
+        assert current().endswith(chooser)
+        key("q")
+        print("PASS remapped history key, immediate jumps, short-terminal layout, and closed-target handling")
+    finally:
+        # This unique server contains only sessions created by this test.
+        subprocess.run(["tmux", "-L", SERVER, "kill-server"], env=ENV, capture_output=True)
+        if client:
+            client.wait(timeout=5)
+        os.close(master)
+        os.close(slave)

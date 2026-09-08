@@ -164,7 +164,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-live-") as temp:
         print("PASS waiting filter uses ! without intercepting a")
 
         key("?")
-        assert "Alt + arrows" in screen() and "Scroll terminal preview" in screen()
+        assert "Alt+Up" in screen() and "Scroll preview up" in screen()
         key("Escape")
 
         fixture_script = Path(temp) / "fixture.py"
@@ -212,7 +212,39 @@ for count in range(900):
         if args.kitty:
             wait_for(lambda: uploaded_ids.issubset(set(re.findall(rb"a=d,d=I,i=(\d+)", wire))), "provider images were not released on close")
 
-        # Keep all direct-jump targets in this test's session on the live server.
+        # History uses only an owned target and a temporary state directory.
+        history_state = Path(temp) / "history-state"
+        history_dir = history_state / "muxscope/history"
+        history_dir.mkdir(parents=True)
+        history_server = tmux("display-message", "-p", "#{socket_path},#{pid}")
+        server_stat = Path("/proc/" + history_server.rsplit(",", 1)[1] + "/stat").read_text()
+        history_server += "," + server_stat.rsplit(")", 1)[1].split()[19]
+        history_entry = dict(server=history_server,
+            pane=fixture, tmux_session=tmux("display-message", "-p", "-t", fixture, "#{session_id}"), provider="codex", pid=4242, process_start="1", session_id="history-fixture",
+            state="input", detail="Question needs an answer", updated_ms=int(time.time() * 1000),
+            title="History live fixture", project=SESSION, tab="fixture")
+        (history_dir / "fixture.json").write_text(json.dumps([history_entry]))
+        chooser = tmux("new-window", "-P", "-F", "#{pane_id}", "-t", SESSION + ":", "-n", "history-chooser",
+                       "env", "XDG_STATE_HOME=" + str(history_state), str(BINARY), "--socket", SOCKET, "--client", client_name)
+        tmux("switch-client", "-c", client_name, "-t", chooser)
+        wait_for(lambda: "Activity history" in screen() and "History live fixture" in screen(), "live history fixture missing")
+        key("g")
+        key("Home")
+        # Other observed agents may be newer; search isolates our recorded request.
+        key("/")
+        tmux("send-keys", "-t", chooser, "-l", "--", "History live fixture")
+        key("Enter")
+        key("0")
+        assert current() == chooser, "history hint opened before confirmation"
+        wait_for(lambda: "ANSI COLOR FIXTURE 界" in screen(), "live history preview did not follow selection")
+        key("Enter")
+        wait_for(lambda: current() == fixture, "live history opened the wrong pane")
+        print("PASS live history focus, search, jump confirmation, terminal preview, and exact target")
+
+        # Keep all direct-jump targets visible for the 18-row alphabet test.
+        jump_config = Path(temp) / "jump-config.toml"
+        jump_config.write_text("[history]\nenabled = false\n")
+        command = shlex.join([str(BINARY), "--socket", SOCKET, "--client", client_name, "--config", str(jump_config)])
         chooser = tmux("new-window", "-P", "-F", "#{pane_id}", "-t", SESSION + ":", "-n", "chooser", command)
         tmux("switch-client", "-c", client_name, "-t", chooser)
         wait_for(lambda: "MUXSCOPE" in screen(), "direct-jump chooser did not render")

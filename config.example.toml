@@ -21,6 +21,14 @@ enabled = true
 min_width = 120
 width_percent = 40
 
+[history]
+# Show activity below the tree; g switches keyboard focus.
+enabled = true
+height_percent = 50
+max_entries = 200
+# Keep only selected lifecycle activities in the list.
+events = ["started", "working", "input", "approval", "completed", "interrupted", "stopped", "error", "detected"]
+
 [keys]
 # Omitted actions keep their defaults. [] unbinds an action.
 jump_digits = "0123456789"
@@ -36,7 +44,8 @@ next_project = ["Tab"]
 previous_project = ["Shift+Tab"]
 page_down = ["PageDown"]
 page_up = ["PageUp"]
-first = ["Home", "g"]
+first = ["Home"]
+focus_history = ["g"]
 last = ["End", "G"]
 expand_all = ["+", "="]
 collapse_all = ["-"]

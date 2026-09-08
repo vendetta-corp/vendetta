@@ -10,6 +10,7 @@ access is required at runtime.
 - `src/tmux.rs`: discovery, terminal capture, popup launch, and exact target navigation.
 - `src/codex.rs`: process ancestry, agent detection, and transcript fallback.
 - `src/hooks.rs` and `integrations/omp.ts`: observer integrations and status records.
+- `src/history.rs`: bounded lifecycle journals, deduplication, server identity, and observed fallback.
 - `src/titles.rs`: terminal titles and Codex conversation names.
 - `src/icons.rs` and `src/graphics.rs`: glyph fallbacks and optional Kitty graphics.
 - `src/preview.rs`: terminal emulator and viewport scrolling.
@@ -19,6 +20,9 @@ access is required at runtime.
 ## Behavior to preserve
 
 - Defaults show agents and expand sessions to tabs; panes appear on demand.
+- History defaults to the lower half of the tree area. `g` changes focus; hints and
+  preview follow the active list. Keep history selection stable on refresh and
+  reject closed targets. Never reuse history across tmux server lifetimes.
 - Tab and Shift+Tab select the next and previous project headers, wrapping among
   filtered sessions and skipping their tabs and panes. Enter opens the selection.
 - Provider badges and status icons accompany titles. Session rows show one
@@ -50,7 +54,7 @@ Run checks relevant to the change. Rust changes use `cargo fmt --check`,
 Extension changes use `bun test tests/omp.test.ts`.
 
 For navigation, input handling, or terminal rendering, build with
-`cargo build --release --locked` and run `python3 tests/tmux_smoke.py`.
+`cargo build --release --locked` and run `python3 tests/tmux_smoke.py` and `python3 tests/tmux_history.py`.
 The test uses an isolated server. For a live integration check, install the current
 binary, then run `python3 tests/tmux_live.py`; add `--kitty` for graphics checks.
 The live popup binding launches the installed binary even when the test's

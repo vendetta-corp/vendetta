@@ -96,8 +96,21 @@ enum Mode {
     },
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Focus {
+    Tree,
+    History,
+}
+
 struct App {
     panes: Vec<Pane>,
+    history: Vec<crate::history::Entry>,
+    history_rows: Vec<usize>,
+    history_selected: usize,
+    history_offset: usize,
+    history_height: usize,
+    history_area: Rect,
+    focus: Focus,
     rows: Vec<Row>,
     selected: usize,
     offset: usize,
@@ -235,6 +248,13 @@ impl App {
     fn new(config: Config) -> Self {
         Self {
             panes: vec![],
+            history: vec![],
+            history_rows: vec![],
+            history_selected: 0,
+            history_offset: 0,
+            history_height: 20,
+            history_area: Rect::default(),
+            focus: Focus::Tree,
             rows: vec![],
             selected: 0,
             offset: 0,
@@ -258,6 +278,234 @@ impl App {
             preview_pane: String::new(),
             preview_time: Instant::now() - Duration::from_secs(10),
             tree_area: Rect::default(),
+        }
+    }
+
+    fn selected_history(&self) -> Option<&crate::history::Entry> {
+        self.history_rows
+            .get(self.history_selected)
+            .map(|i| &self.history[*i])
+    }
+
+    fn selected_pane(&self) -> Option<&Pane> {
+        if self.focus == Focus::History {
+            let entry = self.selected_history()?;
+            self.panes.iter().find(|p| entry.matches_pane(p) && !p.dead)
+        } else {
+            self.rows
+                .get(self.selected)
+                .map(|row| &self.panes[row.pane])
+        }
+    }
+
+    fn selected_target(&self) -> Option<String> {
+        if self.focus == Focus::History {
+            self.selected_pane()
+                .map(|p| format!("{}:{}.{}", p.session, p.window, p.id))
+        } else {
+            self.rows
+                .get(self.selected)
+                .map(|row| row.target(&self.panes))
+        }
+    }
+
+    fn update_history(&mut self, entries: Vec<crate::history::Entry>) {
+        let key = (self.history_selected > 0)
+            .then(|| self.selected_history().map(|e| e.key()))
+            .flatten();
+        self.history = entries;
+        self.rebuild_history();
+        if let Some(index) = key.and_then(|key| {
+            self.history_rows
+                .iter()
+                .position(|i| self.history[*i].key() == key)
+        }) {
+            self.history_selected = index;
+        }
+        self.keep_visible();
+    }
+
+    fn history_label(&self, entry: &crate::history::Entry) -> String {
+        if let Some(pane) = self.panes.iter().find(|p| entry.matches_pane(p)) {
+            let title = pane
+                .agents
+                .iter()
+                .find(|a| a.pid == entry.pid)
+                .map(|a| a.title.as_str())
+                .filter(|title| !title.is_empty())
+                .unwrap_or(if entry.title.is_empty() {
+                    &pane.window_name
+                } else {
+                    &entry.title
+                });
+            format!("{} / {}: {}", pane.session_name, pane.window_index, title)
+        } else if !entry.project.is_empty() {
+            format!(
+                "{} / {} (closed)",
+                entry.project,
+                if entry.title.is_empty() {
+                    &entry.tab
+                } else {
+                    &entry.title
+                }
+            )
+        } else {
+            format!("{} (closed)", entry.pane)
+        }
+    }
+
+    fn rebuild_history(&mut self) {
+        let query = self.query.to_lowercase();
+        self.history_rows = self
+            .history
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| {
+                let activity = entry.activity();
+                if !self.config.history.events.contains(&activity)
+                    || (self.attention_only && !activity.attention())
+                {
+                    return false;
+                }
+                if (self.agent_filter == View::Codex && entry.provider != "codex")
+                    || (self.agent_filter == View::Omp && entry.provider != "omp")
+                {
+                    return false;
+                }
+                let text = format!(
+                    "{} {} {} {} {}",
+                    self.history_label(entry),
+                    entry.pane,
+                    entry.provider,
+                    activity.label(),
+                    entry.detail
+                )
+                .to_lowercase();
+                query.split_whitespace().all(|word| text.contains(word))
+            })
+            .map(|(i, _)| i)
+            .collect();
+        self.history_selected = self
+            .history_selected
+            .min(self.history_rows.len().saturating_sub(1));
+    }
+
+    fn active_position(&self) -> (usize, usize, usize, usize) {
+        if self.focus == Focus::History {
+            (
+                self.history_offset,
+                self.history_height,
+                self.history_rows.len(),
+                self.history_selected,
+            )
+        } else {
+            (self.offset, self.height, self.rows.len(), self.selected)
+        }
+    }
+
+    fn select_position(&mut self, index: usize) {
+        if self.focus == Focus::History {
+            self.history_selected = index.min(self.history_rows.len().saturating_sub(1));
+        } else {
+            self.selected = index.min(self.rows.len().saturating_sub(1));
+        }
+        self.keep_visible();
+    }
+
+    fn draw_history(&mut self, frame: &mut Frame, area: Rect) {
+        let active = self.focus == Focus::History;
+        let block = Block::bordered()
+            .border_style(Style::default().fg(if active { BLUE } else { Color::Rgb(69, 71, 90) }))
+            .title(format!(
+                " Activity history  {}/{} · {} switch ",
+                self.history_selected + usize::from(!self.history_rows.is_empty()),
+                self.history_rows.len(),
+                self.config.keys.label(Action::FocusHistory)
+            ));
+        self.history_area = block.inner(area);
+        self.history_height = self.history_area.height as usize;
+        self.keep_visible();
+        frame.render_widget(block, area);
+        let hints = self.jump_hints();
+        let now = chrono::Utc::now().timestamp_millis();
+        for (visible, index) in self
+            .history_rows
+            .iter()
+            .skip(self.history_offset)
+            .take(self.history_height)
+            .enumerate()
+        {
+            let row = self.history_offset + visible;
+            let entry = &self.history[*index];
+            let selected = active && row == self.history_selected;
+            let style = if selected {
+                Style::default().bg(Color::Rgb(49, 50, 68)).fg(FG).bold()
+            } else {
+                Style::default().fg(FG)
+            };
+            let rect = Rect::new(
+                self.history_area.x,
+                self.history_area.y + visible as u16,
+                self.history_area.width,
+                1,
+            );
+            let seconds = (now - entry.updated_ms).max(0) / 1000;
+            let age = if seconds < 60 {
+                format!("{seconds}s")
+            } else if seconds < 3600 {
+                format!("{}m", seconds / 60)
+            } else if seconds < 86400 {
+                format!("{}h", seconds / 3600)
+            } else {
+                format!("{}d", seconds / 86400)
+            };
+            let detail = if entry.activity() == crate::history::Activity::Approval {
+                entry
+                    .detail
+                    .strip_prefix("Permission: ")
+                    .filter(|s| !s.is_empty())
+                    .map(|tool| format!(" · {tool}"))
+                    .unwrap_or_default()
+            } else {
+                String::new()
+            };
+            let spans = vec![
+                Span::styled(
+                    format!(
+                        "{} {:>2} ",
+                        if selected {
+                            self.icons.get(Icon::Selected)
+                        } else {
+                            " "
+                        },
+                        if active {
+                            hints.label(row)
+                        } else {
+                            String::new()
+                        }
+                    ),
+                    BLUE,
+                ),
+                Span::styled(
+                    format!("{} ", self.icons.state(entry.state)),
+                    color(entry.state),
+                ),
+                Span::styled(format!("{age:>3} "), MUTED),
+                Span::raw(clean(&format!(
+                    "{} · {}{detail}",
+                    entry.activity().label(),
+                    self.history_label(entry)
+                ))),
+            ];
+            frame.render_widget(Paragraph::new(Line::from(spans)).style(style), rect);
+        }
+        if self.history_rows.is_empty() {
+            frame.render_widget(
+                Paragraph::new(" No tracked activity matches. New agent activity appears here.")
+                    .style(Style::default().fg(MUTED))
+                    .wrap(Wrap { trim: true }),
+                self.history_area,
+            );
         }
     }
 
@@ -432,6 +680,7 @@ impl App {
             }
         }
         self.rows = rows;
+        self.rebuild_history();
         self.selected = old
             .and_then(|key| self.rows.iter().position(|r| r.key == key))
             .unwrap_or(self.selected.min(self.rows.len().saturating_sub(1)));
@@ -439,6 +688,16 @@ impl App {
     }
 
     fn keep_visible(&mut self) {
+        let height = self.history_height.max(1);
+        if self.history_selected < self.history_offset {
+            self.history_offset = self.history_selected;
+        }
+        if self.history_selected >= self.history_offset + height {
+            self.history_offset = self.history_selected.saturating_sub(height - 1);
+        }
+        self.history_offset = self
+            .history_offset
+            .min(self.history_rows.len().saturating_sub(height));
         if self.selected < self.offset {
             self.offset = self.selected;
         }
@@ -449,27 +708,23 @@ impl App {
     }
 
     fn move_by(&mut self, delta: isize) {
-        self.selected = self
-            .selected
-            .saturating_add_signed(delta)
-            .min(self.rows.len().saturating_sub(1));
-        self.keep_visible();
+        let (_, _, _, selected) = self.active_position();
+        self.select_position(selected.saturating_add_signed(delta));
     }
 
     fn jump_hints(&self) -> JumpHints {
         if let Mode::Jump { hints, .. } = &self.mode {
             return hints.clone();
         }
-        let count = self.height.min(self.rows.len().saturating_sub(self.offset));
+        let (offset, height, len, selected) = self.active_position();
+        let count = height.min(len.saturating_sub(offset));
         let origin = if self.config.relative_jumps {
-            self.selected
-                .saturating_sub(self.offset)
-                .min(count.saturating_sub(1))
+            selected.saturating_sub(offset).min(count.saturating_sub(1))
         } else {
             0
         };
         JumpHints {
-            offset: self.offset,
+            offset,
             count,
             origin,
             labels: (0..count)
@@ -485,12 +740,17 @@ impl App {
 
     fn activate_hint(&mut self, index: usize) -> Option<String> {
         let selected = self.jump_hints().row(index)?;
-        let row = self.rows.get(selected)?;
-        let target = (!self.config.confirm_jumps).then(|| row.target(&self.panes));
-        self.selected = selected;
+        self.select_position(selected);
         self.mode = Mode::Normal;
-        self.keep_visible();
-        target
+        if self.config.confirm_jumps {
+            None
+        } else {
+            let target = self.selected_target();
+            if target.is_none() && self.focus == Focus::History {
+                self.error = "That pane has closed.".into();
+            }
+            target
+        }
     }
 
     fn branch(&mut self, open: bool) {
@@ -528,6 +788,30 @@ impl App {
     }
 
     fn move_project(&mut self, direction: isize) {
+        if self.focus == Focus::History {
+            let Some(current) = self.selected_history() else {
+                return;
+            };
+            let project = |entry: &crate::history::Entry| {
+                self.panes
+                    .iter()
+                    .find(|p| entry.matches_pane(p))
+                    .map(|p| p.session_name.clone())
+                    .unwrap_or_else(|| entry.project.clone())
+            };
+            let current = project(current);
+            let len = self.history_rows.len();
+            if let Some(index) = (1..len)
+                .map(|step| {
+                    (self.history_selected as isize + direction * step as isize)
+                        .rem_euclid(len as isize) as usize
+                })
+                .find(|i| project(&self.history[self.history_rows[*i]]) != current)
+            {
+                self.select_position(index);
+            }
+            return;
+        }
         let Some(current) = self.rows.get(self.selected) else {
             return;
         };
@@ -713,18 +997,34 @@ impl App {
         } else {
             Layout::horizontal([Constraint::Percentage(100)]).split(layout[2])
         };
+        let (tree_rect, history_rect) = if self.config.history.enabled && body[0].height >= 10 {
+            let halves = Layout::vertical([
+                Constraint::Percentage(100 - self.config.history.height_percent),
+                Constraint::Percentage(self.config.history.height_percent),
+            ])
+            .split(body[0]);
+            (halves[0], Some(halves[1]))
+        } else if self.config.history.enabled && self.focus == Focus::History {
+            (Rect::default(), Some(body[0]))
+        } else {
+            (body[0], None)
+        };
         let block = Block::default()
             .borders(Borders::ALL)
-            .border_style(Style::default().fg(Color::Rgb(69, 71, 90)))
+            .border_style(Style::default().fg(if self.focus == Focus::Tree {
+                BLUE
+            } else {
+                Color::Rgb(69, 71, 90)
+            }))
             .title(format!(
                 " Projects / tabs / panes  {}/{} ",
                 self.selected + usize::from(!self.rows.is_empty()),
                 self.rows.len()
             ));
-        self.tree_area = block.inner(body[0]);
+        self.tree_area = block.inner(tree_rect);
         self.height = self.tree_area.height as usize;
         self.keep_visible();
-        frame.render_widget(block, body[0]);
+        frame.render_widget(block, tree_rect);
         let jump_hints = self.jump_hints();
         for (visible, row) in self
             .rows
@@ -733,7 +1033,7 @@ impl App {
             .take(self.height)
             .enumerate()
         {
-            let selected = self.selected == self.offset + visible;
+            let selected = self.focus == Focus::Tree && self.selected == self.offset + visible;
             let p = &self.panes[row.pane];
             let state = states(row, &self.panes).min_by_key(|s| s.priority());
             let indent = match row.kind {
@@ -760,7 +1060,11 @@ impl App {
                 } else {
                     " "
                 },
-                jump_hints.label(self.offset + visible)
+                if self.focus == Focus::Tree {
+                    jump_hints.label(self.offset + visible)
+                } else {
+                    String::new()
+                }
             );
             let available = self
                 .tree_area
@@ -837,11 +1141,16 @@ impl App {
                 self.tree_area,
             );
         }
+        self.history_area = Rect::default();
+        if let Some(rect) = history_rect {
+            self.draw_history(frame, rect);
+        }
         self.preview_area = Rect::default();
         if preview_visible {
-            let selected = self.rows.get(self.selected);
+            let selected = self.selected_pane().cloned();
             let title = selected
-                .map(|r| format!(" Preview · {} ", self.panes[r.pane].id))
+                .as_ref()
+                .map(|p| format!(" Preview · {} ", p.id))
                 .unwrap_or_else(|| " Preview ".into());
             let block = Block::default()
                 .borders(Borders::ALL)
@@ -850,8 +1159,7 @@ impl App {
             let inner = block.inner(body[1]);
             frame.render_widget(block, body[1]);
             let pieces = Layout::vertical([Constraint::Length(2), Constraint::Min(1)]).split(inner);
-            if let Some(row) = selected {
-                let p = &self.panes[row.pane];
+            if let Some(p) = &selected {
                 let title = titles(p.agents.iter());
                 frame.render_widget(
                     Paragraph::new(clean(&format!(
@@ -922,6 +1230,7 @@ impl App {
             self.error.clone()
         } else {
             [
+                (Action::FocusHistory, "tree/history"),
                 (Action::Down, "move"),
                 (Action::NextProject, "project"),
                 (Action::Confirm, "open"),
@@ -990,14 +1299,26 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
     let refresh = Duration::from_millis(config.refresh_ms);
     let (sender, receiver) = mpsc::sync_channel(1);
     let worker_tmux = tmux.clone();
+    let history_config = config.history.clone();
     std::thread::spawn(move || {
         let mut monitor = Monitor::default();
+        let server = crate::history::server_identity(
+            worker_tmux
+                .call(&["display-message", "-p", "#{socket_path},#{pid}"])
+                .unwrap_or_default()
+                .trim(),
+        );
         loop {
             let result = worker_tmux
                 .panes()
                 .map(|mut panes| {
                     monitor.refresh(&mut panes);
-                    panes
+                    let history = if history_config.enabled && !server.is_empty() {
+                        crate::history::refresh(&server, &panes, history_config.max_entries)
+                    } else {
+                        vec![]
+                    };
+                    (panes, history)
                 })
                 .map_err(|e| e.to_string());
             match sender.try_send(result) {
@@ -1039,8 +1360,9 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
             ) {
                 while let Ok(result) = receiver.try_recv() {
                     match result {
-                        Ok(panes) => {
+                        Ok((panes, history)) => {
                             app.panes = panes;
+                            app.update_history(history);
                             app.rebuild();
                             app.error.clear();
                         }
@@ -1048,29 +1370,27 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                     }
                 }
             }
-            if let Some(row) = app.rows.get(app.selected) {
-                let pane = &app.panes[row.pane].id;
-                if app.config.preview.enabled
-                    && terminal.size()?.width >= app.config.preview.min_width
-                    && (pane != &app.preview_pane
-                        || app.preview_time.elapsed() >= Duration::from_millis(250))
-                {
-                    if pane != &app.preview_pane {
-                        app.preview_scroll = Scroll::default();
-                    }
-                    match tmux.preview(pane) {
-                        Ok(preview) => {
-                            app.preview = Some(preview);
-                            app.preview_error.clear();
-                        }
-                        Err(error) => {
-                            app.preview = None;
-                            app.preview_error = error.to_string();
-                        }
-                    }
-                    app.preview_pane = pane.clone();
-                    app.preview_time = Instant::now();
+            if let Some(pane) = app.selected_pane().map(|p| p.id.clone())
+                && app.config.preview.enabled
+                && terminal.size()?.width >= app.config.preview.min_width
+                && (pane != app.preview_pane
+                    || app.preview_time.elapsed() >= Duration::from_millis(250))
+            {
+                if pane != app.preview_pane {
+                    app.preview_scroll = Scroll::default();
                 }
+                match tmux.preview(&pane) {
+                    Ok(preview) => {
+                        app.preview = Some(preview);
+                        app.preview_error.clear();
+                    }
+                    Err(error) => {
+                        app.preview = None;
+                        app.preview_error = error.to_string();
+                    }
+                }
+                app.preview_pane = pane.clone();
+                app.preview_time = Instant::now();
             }
             terminal.draw(|f| app.draw(f))?;
             if !event::poll(Duration::from_millis(100))? {
@@ -1093,13 +1413,37 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                         MouseEventKind::ScrollRight if over_preview => {
                             app.preview_scroll.shift(0, 5)
                         }
-                        MouseEventKind::ScrollDown => app.move_by(3),
-                        MouseEventKind::ScrollUp => app.move_by(-3),
+                        MouseEventKind::ScrollDown | MouseEventKind::ScrollUp => {
+                            let position = Position::new(mouse.column, mouse.row);
+                            if app.history_area.contains(position) {
+                                app.focus = Focus::History;
+                            } else if app.tree_area.contains(position) {
+                                app.focus = Focus::Tree;
+                            } else {
+                                continue;
+                            }
+                            app.move_by(if mouse.kind == MouseEventKind::ScrollDown {
+                                3
+                            } else {
+                                -3
+                            });
+                        }
+                        MouseEventKind::Down(event::MouseButton::Left)
+                            if app
+                                .history_area
+                                .contains(Position::new(mouse.column, mouse.row)) =>
+                        {
+                            app.focus = Focus::History;
+                            app.select_position(
+                                app.history_offset + (mouse.row - app.history_area.y) as usize,
+                            );
+                        }
                         MouseEventKind::Down(event::MouseButton::Left)
                             if app
                                 .tree_area
                                 .contains(Position::new(mouse.column, mouse.row)) =>
                         {
+                            app.focus = Focus::Tree;
                             app.selected = (app.offset + (mouse.row - app.tree_area.y) as usize)
                                 .min(app.rows.len().saturating_sub(1));
                         }
@@ -1296,7 +1640,36 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                 }
                 Mode::Normal => {}
             }
+            if app.focus == Focus::History
+                && matches!(
+                    action,
+                    Some(
+                        Action::Collapse
+                            | Action::Expand
+                            | Action::ToggleBranch
+                            | Action::ExpandAll
+                            | Action::CollapseAll
+                            | Action::Tag
+                            | Action::TagAll
+                            | Action::ClearTags
+                            | Action::Close
+                            | Action::CloseTagged
+                            | Action::Rename
+                    )
+                )
+            {
+                continue;
+            }
             match action {
+                Some(Action::FocusHistory) => {
+                    if app.config.history.enabled {
+                        app.focus = if app.focus == Focus::Tree {
+                            Focus::History
+                        } else {
+                            Focus::Tree
+                        };
+                    }
+                }
                 Some(Action::PreviewUp) => app.preview_scroll.shift(-3, 0),
                 Some(Action::PreviewDown) => app.preview_scroll.shift(3, 0),
                 Some(Action::PreviewLeft) => app.preview_scroll.shift(0, -5),
@@ -1311,15 +1684,13 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                 }
                 Some(Action::Down) => app.move_by(1),
                 Some(Action::Up) => app.move_by(-1),
-                Some(Action::PageDown) => app.move_by(app.height as isize),
-                Some(Action::PageUp) => app.move_by(-(app.height as isize)),
+                Some(Action::PageDown) => app.move_by(app.active_position().1 as isize),
+                Some(Action::PageUp) => app.move_by(-(app.active_position().1 as isize)),
                 Some(Action::First) => {
-                    app.selected = 0;
-                    app.keep_visible();
+                    app.select_position(0);
                 }
                 Some(Action::Last) => {
-                    app.selected = app.rows.len().saturating_sub(1);
-                    app.keep_visible();
+                    app.select_position(app.active_position().2.saturating_sub(1));
                 }
                 Some(Action::Collapse) => app.branch(false),
                 Some(Action::Expand) => app.branch(true),
@@ -1375,8 +1746,11 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                 Some(Action::Rename) => app.mode = Mode::Rename(String::new()),
                 Some(Action::Native) => return Ok(Some("native".into())),
                 Some(Action::Confirm) => {
-                    if let Some(row) = app.rows.get(app.selected) {
-                        return Ok(Some(row.target(&app.panes)));
+                    if let Some(target) = app.selected_target() {
+                        return Ok(Some(target));
+                    }
+                    if app.focus == Focus::History {
+                        app.error = "That pane has closed.".into();
                     }
                 }
                 None if !key
@@ -1445,6 +1819,110 @@ mod tests {
             })
             .collect()
     }
+    fn activity(pane: &Pane, state: State, time: i64) -> crate::history::Entry {
+        crate::history::Entry {
+            server: "test,1".into(),
+            pane: pane.id.clone(),
+            tmux_session: pane.session.clone(),
+            provider: "codex".into(),
+            pid: 42,
+            process_start: "1".into(),
+            session_id: "thread".into(),
+            state,
+            detail: String::new(),
+            updated_ms: time,
+            title: "Agent task".into(),
+            project: pane.session_name.clone(),
+            tab: pane.window_name.clone(),
+        }
+    }
+
+    #[test]
+    fn history_hints_preview_filtering_and_closed_targets() {
+        let mut app = App::new(Config {
+            view: View::All,
+            icons: crate::config::Icons::Text,
+            ..Config::default()
+        });
+        app.panes = panes();
+        app.rebuild();
+        let entries = vec![
+            activity(&app.panes[0], State::Running, 3),
+            activity(&app.panes[1], State::Input, 2),
+            activity(&app.panes[2], State::Approval, 1),
+        ];
+        app.update_history(entries.clone());
+        app.focus = Focus::History;
+        assert_eq!(app.activate_hint(1), None);
+        assert_eq!(app.selected_pane().unwrap().id, "%1");
+        assert_eq!(app.selected_target().as_deref(), Some("$1:@0.%1"));
+        assert_eq!(app.jump_hints().label(1), "0");
+        let mut new_entries = vec![activity(&app.panes[0], State::Idle, 4)];
+        new_entries.extend(entries);
+        app.update_history(new_entries);
+        assert_eq!(app.history_selected, 2);
+        assert_eq!(app.selected_pane().unwrap().id, "%1");
+        app.attention_only = true;
+        app.rebuild();
+        assert_eq!(app.history_rows.len(), 2);
+        app.select_position(0);
+        assert_eq!(app.selected_pane().unwrap().id, "%1");
+        app.panes.retain(|p| p.id != "%1");
+        assert_eq!(app.selected_target(), None);
+        app.config.confirm_jumps = false;
+        assert_eq!(app.activate_hint(0), None);
+        assert_eq!(app.error, "That pane has closed.");
+        app.query = "not present".into();
+        app.rebuild();
+        assert!(app.history_rows.is_empty());
+    }
+
+    #[test]
+    fn history_targets_the_recorded_session_for_linked_panes() {
+        let mut app = App::new(Config {
+            icons: crate::config::Icons::Text,
+            ..Config::default()
+        });
+        app.panes = panes();
+        let entry = activity(&app.panes[0], State::Input, 1);
+        let mut linked = app.panes[0].clone();
+        linked.session = "$9".into();
+        app.panes.insert(0, linked);
+        app.update_history(vec![entry]);
+        app.focus = Focus::History;
+        assert_eq!(app.selected_target().as_deref(), Some("$1:@0.%0"));
+        app.panes.retain(|p| p.session != "$1");
+        assert!(app.selected_target().is_none());
+    }
+
+    #[test]
+    fn history_layout_is_optional_and_uses_the_lower_half() {
+        use ratatui::{Terminal, backend::TestBackend};
+        let mut app = App::new(Config {
+            view: View::All,
+            icons: crate::config::Icons::Text,
+            ..Config::default()
+        });
+        app.panes = panes();
+        app.rebuild();
+        app.update_history(vec![activity(&app.panes[0], State::Input, 1)]);
+        let mut terminal = Terminal::new(TestBackend::new(160, 44)).unwrap();
+        terminal.draw(|f| app.draw(f)).unwrap();
+        assert!(app.history_area.y > app.tree_area.y);
+        assert_eq!(app.history_area.x, app.tree_area.x);
+        assert!(app.preview_area.x > app.history_area.x);
+        assert!(app.tree_area.height.abs_diff(app.history_area.height) <= 1);
+        app.config.history.enabled = false;
+        terminal.draw(|f| app.draw(f)).unwrap();
+        assert_eq!(app.history_area, Rect::default());
+        app.config.history.enabled = true;
+        app.focus = Focus::History;
+        let mut terminal = Terminal::new(TestBackend::new(80, 12)).unwrap();
+        terminal.draw(|f| app.draw(f)).unwrap();
+        assert!(app.history_area.height > 0);
+        assert_eq!(app.tree_area.height, 0);
+    }
+
     #[test]
     fn relative_hint_labels_map_back_to_each_visible_row() {
         for count in [0_usize, 1, 14, 40, 400] {

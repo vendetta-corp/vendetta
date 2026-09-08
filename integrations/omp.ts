@@ -12,12 +12,43 @@ export default function muxscope(pi: ExtensionAPI) {
   let active = false;
   let completed = false;
   let detail = "Ready for a prompt";
+  let historyLast = "";
   const questions = new Set<string>();
   const approvals = new Set<string>();
 
   function root(ctx: ExtensionContext): boolean {
     // Interactive root only: in-process task agents must not overwrite its state.
     return ctx.hasUI === true && ctx.sessionManager.getSessionId() === session;
+  }
+
+  function journal(signal: { provider: string; pid: number; process_start: string; session_id: string; state: string; detail: string; updated_ms: number }) {
+    const tmux = process.env.TMUX;
+    const pane = process.env.TMUX_PANE;
+    if (!tmux || !pane || !tmux.includes(",")) return;
+    const socketAndPid = tmux.slice(0, tmux.lastIndexOf(","));
+    const serverPid = socketAndPid.slice(socketAndPid.lastIndexOf(",") + 1);
+    if (!/^\d+$/.test(serverPid)) return;
+    const serverStat = readFileSync(`/proc/${serverPid}/stat`, "utf8");
+    const serverStart = serverStat.slice(serverStat.lastIndexOf(")") + 1).trim().split(/\s+/)[19];
+    const server = `${socketAndPid},${serverStart}`;
+    const activity = signal.state === "running" ? "working"
+      : signal.state === "approval" ? "approval"
+      : signal.detail.startsWith("Turn complete") ? "completed"
+      : signal.detail.startsWith("Agent error") ? "error"
+      : signal.state === "input" ? "input"
+      : signal.detail === "Session ended" ? "stopped" : "started";
+    const signature = `${server}:${pane}:${session}:${activity}`;
+    if (signature === historyLast) return;
+    const historyDir = join(dir, "history");
+    const file = join(historyDir, `hook-omp-${process.pid}-${signal.process_start}.json`);
+    const temporary = join(historyDir, `.omp-${process.pid}.tmp`);
+    mkdirSync(historyDir, { recursive: true, mode: 0o700 });
+    let entries: any[] = [];
+    try { const saved = JSON.parse(readFileSync(file, "utf8")); if (Array.isArray(saved)) entries = saved; } catch { /* First event. */ }
+    entries.push({ ...signal, server, pane, tmux_session: "$" + tmux.slice(tmux.lastIndexOf(",") + 1), title: "", project: "", tab: "" });
+    writeFileSync(temporary, JSON.stringify(entries.slice(-256)), { mode: 0o600 });
+    renameSync(temporary, file);
+    historyLast = signature;
   }
 
   function publish() {
@@ -28,9 +59,11 @@ export default function muxscope(pi: ExtensionAPI) {
       const state = approvals.size ? "approval" : questions.size ? "input" : active ? "running" : completed ? "input" : "idle";
       const message = approvals.size ? "Permission requested" : questions.size ? "Question needs an answer" : detail;
       mkdirSync(dir, { recursive: true, mode: 0o700 });
-      writeFileSync(temporary, JSON.stringify({ provider: "omp", pid: process.pid, process_start,
-        session_id: session, state, detail: message, updated_ms: Date.now() }), { mode: 0o600 });
+      const signal = { provider: "omp", pid: process.pid, process_start,
+        session_id: session, state, detail: message, updated_ms: Date.now() };
+      writeFileSync(temporary, JSON.stringify(signal), { mode: 0o600 });
       renameSync(temporary, destination);
+      journal(signal);
     } catch { /* Observability must never interrupt the agent. */ }
   }
 
@@ -82,6 +115,8 @@ export default function muxscope(pi: ExtensionAPI) {
   });
   pi.on("session_shutdown", (_event, ctx) => {
     if (!root(ctx)) return;
+    active = false; completed = false; detail = "Session ended";
+    questions.clear(); approvals.clear(); publish();
     try { unlinkSync(destination); } catch { /* Already removed. */ }
     session = "";
   });

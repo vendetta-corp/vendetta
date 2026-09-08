@@ -31,7 +31,7 @@ pub struct HookState {
     pub updated_ms: i64,
 }
 
-fn directory() -> PathBuf {
+pub fn directory() -> PathBuf {
     std::env::var_os("XDG_STATE_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
@@ -126,6 +126,7 @@ pub fn record() -> Result<()> {
     use std::io::Write;
     file.write_all(&serde_json::to_vec(&record)?)?;
     fs::rename(&temporary, destination)?;
+    crate::history::record_hook(&record)?;
     Ok(())
 }
 

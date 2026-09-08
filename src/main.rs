@@ -1,6 +1,7 @@
 mod codex;
 mod config;
 mod graphics;
+mod history;
 mod hooks;
 mod icons;
 mod keys;

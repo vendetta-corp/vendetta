@@ -16,6 +16,7 @@ pub struct Config {
     pub sort: Sort,
     pub preview: Preview,
     pub keys: crate::keys::Keys,
+    pub history: History,
 }
 
 #[derive(Clone, Copy, Deserialize, PartialEq)]
@@ -88,6 +89,37 @@ impl Default for Preview {
     }
 }
 
+#[derive(Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct History {
+    pub enabled: bool,
+    pub height_percent: u16,
+    pub max_entries: usize,
+    pub events: Vec<crate::history::Activity>,
+}
+
+impl Default for History {
+    fn default() -> Self {
+        use crate::history::Activity::*;
+        Self {
+            enabled: true,
+            height_percent: 50,
+            max_entries: 200,
+            events: vec![
+                Started,
+                Working,
+                Input,
+                Approval,
+                Completed,
+                Interrupted,
+                Stopped,
+                Error,
+                Detected,
+            ],
+        }
+    }
+}
+
 impl Default for Config {
     fn default() -> Self {
         Self {
@@ -102,6 +134,7 @@ impl Default for Config {
             sort: Sort::Activity,
             preview: Preview::default(),
             keys: crate::keys::Keys::default(),
+            history: History::default(),
         }
     }
 }
@@ -136,6 +169,14 @@ impl Config {
             config.preview.min_width >= 60,
             "preview.min_width must be at least 60"
         );
+        ensure!(
+            (20..=80).contains(&config.history.height_percent),
+            "history.height_percent must be 20..80"
+        );
+        ensure!(
+            (1..=2000).contains(&config.history.max_entries),
+            "history.max_entries must be 1..2000"
+        );
         Ok(config)
     }
 }
@@ -143,6 +184,24 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn example_config_and_history_options_are_validated() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(file.path(), include_str!("../config.example.toml")).unwrap();
+        let config = Config::load(Some(file.path().into())).unwrap();
+        assert!(config.history.enabled);
+        assert_eq!(config.history.height_percent, 50);
+        assert_eq!(config.keys.label(crate::keys::Action::FocusHistory), "g");
+        for invalid in [
+            "[history]\nheight_percent = 0",
+            "[history]\nmax_entries = 0",
+            "[history]\nevents = ['typo']",
+        ] {
+            std::fs::write(file.path(), invalid).unwrap();
+            assert!(Config::load(Some(file.path().into())).is_err());
+        }
+    }
 
     #[test]
     fn relative_jumps_default_on_and_can_be_disabled() {
