@@ -1,6 +1,6 @@
 use crate::{
     codex::{Agent, Monitor, State},
-    config::{Config, Hud},
+    config::Config,
     icons::{Icon, IconSet},
     tmux::{Pane, Tmux},
 };
@@ -17,19 +17,25 @@ use std::{
 };
 
 const ENABLED: &str = "@muxscope-hud-enabled";
-const PREFIX: &str = "#{E:@muxscope-hud-line}";
 
 #[derive(clap::Subcommand)]
 pub enum Command {
     /// Start the optional background monitor; repeated starts are harmless.
     Start,
-    /// Stop the monitor and restore the status bar.
+    /// Stop the monitor and close its desktop panel.
     Stop,
     /// Enable or disable the panel.
     Toggle,
     /// Run the monitor in the foreground.
     #[command(hide = true)]
     Run,
+    /// Draw the contents of an owned desktop panel.
+    #[command(hide = true)]
+    View {
+        data: PathBuf,
+        parent: u32,
+        parent_start: String,
+    },
 }
 
 pub fn command(tmux: Tmux, path: Option<PathBuf>, command: Command) -> Result<()> {
@@ -45,6 +51,7 @@ pub fn command(tmux: Tmux, path: Option<PathBuf>, command: Command) -> Result<()
                 config.hud.enabled,
                 "The panel is disabled by hud.enabled in your config"
             );
+            crate::desktop::check()?;
             tmux.call(&["set-option", "-g", ENABLED, "1"])?;
             let mut child = std::process::Command::new(std::env::current_exe()?);
             child.arg("--socket").arg(&tmux.socket);
@@ -67,6 +74,11 @@ pub fn command(tmux: Tmux, path: Option<PathBuf>, command: Command) -> Result<()
             Ok(())
         }
         Command::Run => run(&tmux, path.as_deref()),
+        Command::View {
+            data,
+            parent,
+            parent_start,
+        } => view(&data, parent, &parent_start),
     }
 }
 
@@ -137,116 +149,114 @@ fn clipped(value: &str, width: usize) -> String {
     text
 }
 
-fn render(items: &[Item<'_>], icons: &IconSet, width: u16) -> String {
-    let mut entries = Vec::new();
-    for item in items {
-        let agent = item.agent;
-        let (provider, provider_color) = if agent.provider == "codex" {
-            (Icon::Codex, "#cba6f7")
-        } else {
-            (Icon::Pi, "#94e2d5")
-        };
-        let state_color = match agent.state {
-            State::Running => "#a6e3a1",
-            State::Input => "#f9e2af",
-            State::Approval => "#f38ba8",
-            State::Idle => "#89b4fa",
-            State::Unknown => "#7f849c",
-        };
-        let prefix = format!("{} {} ", icons.get(provider), icons.state(agent.state));
-        let remaining = usize::from(width).saturating_sub(Span::raw(&prefix).width());
-        let title = if agent.title.is_empty() {
-            &item.pane.window_name
-        } else {
-            &agent.title
-        };
-        // The status renderer understands #[styles]. Escape hashes in agent text;
-        // titles are data and must not change styles or start format commands.
-        let label = clipped(
-            &format!(
-                "{}:{} {title}",
-                item.pane.session_name, item.pane.window_index
-            ),
-            remaining,
-        )
-        .replace('#', "##");
-        entries.push(format!("#[push-default]#[fg={provider_color}]{} #[fg={state_color}]{} #[fg=#cdd6f4]{label}#[pop-default]",
-            icons.get(provider), icons.state(agent.state)));
-    }
-    if entries.is_empty() {
-        String::new()
-    } else {
-        format!("{}  ", entries.join("  "))
-    }
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+struct Row {
+    provider: String,
+    state: State,
+    label: String,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
-struct Restore {
-    position: String,
-    length: String,
-    applied_length: String,
+struct Display {
+    rows: Vec<Row>,
+    icons: String,
+    updated_ms: i64,
 }
 
-fn option(tmux: &Tmux, key: &str) -> Result<String> {
-    Ok(tmux
-        .call(&["show-options", "-gqv", key])?
-        .trim_end_matches('\n')
-        .into())
+fn rows(items: &[Item<'_>]) -> Vec<Row> {
+    items
+        .iter()
+        .map(|item| Row {
+            provider: item.agent.provider.clone(),
+            state: item.agent.state,
+            label: clipped(
+                &format!(
+                    "{}:{} {}",
+                    item.pane.session_name,
+                    item.pane.window_index,
+                    if item.agent.title.is_empty() {
+                        &item.pane.window_name
+                    } else {
+                        &item.agent.title
+                    }
+                ),
+                512,
+            ),
+        })
+        .collect()
 }
 
-fn set(tmux: &Tmux, key: &str, value: &str) -> Result<()> {
-    tmux.call(&["set-option", "-g", key, value])?;
-    Ok(())
-}
-
-struct Status<'a> {
-    tmux: &'a Tmux,
-    restore: Restore,
-    record: PathBuf,
-}
-
-impl Status<'_> {
-    fn install(&mut self, config: &Hud) -> Result<()> {
-        let length = self
-            .restore
-            .length
-            .parse::<usize>()
-            .unwrap_or(40)
-            .saturating_add(config.max_agents * (usize::from(config.entry_width) + 2));
-        self.restore.applied_length = length.to_string();
-        // Save before changing options, so a restarted monitor can restore them.
-        let temporary = self.record.with_extension("tmp");
-        fs::write(&temporary, serde_json::to_vec(&self.restore)?)?;
-        fs::rename(temporary, &self.record)?;
-        let right = option(self.tmux, "status-right")?;
-        if !right.contains(PREFIX) {
-            set(self.tmux, "status-right", &format!("{right}{PREFIX}"))?;
-        }
-        set(self.tmux, "status-position", "top")?;
-        set(
-            self.tmux,
-            "status-right-length",
-            &self.restore.applied_length,
-        )
+fn draw(frame: &mut ratatui::Frame, rows: &[Row], icons: &IconSet) {
+    use ratatui::{
+        layout::Rect,
+        style::{Color, Style},
+        text::{Line, Span},
+        widgets::{Block, BorderType, Borders, Paragraph},
+    };
+    let area = frame.area();
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(Color::Rgb(137, 180, 250)))
+        .style(
+            Style::default()
+                .bg(Color::Rgb(30, 30, 46))
+                .fg(Color::Rgb(205, 214, 244)),
+        );
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    for (index, row) in rows.iter().take(inner.height as usize).enumerate() {
+        let (provider, provider_color) = if row.provider == "codex" {
+            (Icon::Codex, Color::Rgb(203, 166, 247))
+        } else {
+            (Icon::Pi, Color::Rgb(148, 226, 213))
+        };
+        let color = match row.state {
+            State::Running => Color::Rgb(166, 227, 161),
+            State::Input => Color::Rgb(249, 226, 175),
+            State::Approval => Color::Rgb(243, 139, 168),
+            State::Idle => Color::Rgb(137, 180, 250),
+            State::Unknown => Color::Rgb(127, 132, 156),
+        };
+        frame.render_widget(
+            Paragraph::new(Line::from(vec![
+                Span::styled(format!("{} ", icons.get(provider)), provider_color),
+                Span::styled(format!("{} ", icons.state(row.state)), color),
+                Span::raw(&row.label),
+            ])),
+            Rect::new(inner.x, inner.y + index as u16, inner.width, 1),
+        );
     }
 }
 
-impl Drop for Status<'_> {
-    fn drop(&mut self) {
-        if let Ok(right) = option(self.tmux, "status-right") {
-            let _ = set(self.tmux, "status-right", &right.replace(PREFIX, ""));
+fn view(path: &Path, parent: u32, parent_start: &str) -> Result<()> {
+    let mut terminal = ratatui::init();
+    let result = (|| -> Result<()> {
+        let mut mode = crate::config::Icons::Auto;
+        let mut icons = IconSet::detect(mode);
+        while crate::codex::process_start(parent) == parent_start {
+            let Ok(raw) = fs::read(path) else {
+                break;
+            };
+            let display: Display = serde_json::from_slice(&raw)?;
+            let next = match display.icons.as_str() {
+                "nerd" => crate::config::Icons::Nerd,
+                "text" => crate::config::Icons::Text,
+                _ => crate::config::Icons::Auto,
+            };
+            if mode != next {
+                mode = next;
+                icons = IconSet::detect(mode);
+            }
+            terminal.draw(|frame| draw(frame, &display.rows, &icons))?;
+            if crossterm::event::poll(Duration::from_millis(200))? {
+                let _ = crossterm::event::read()?;
+            }
         }
-        if option(self.tmux, "status-position").is_ok_and(|value| value == "top") {
-            let _ = set(self.tmux, "status-position", &self.restore.position);
-        }
-        if option(self.tmux, "status-right-length")
-            .is_ok_and(|value| value == self.restore.applied_length)
-        {
-            let _ = set(self.tmux, "status-right-length", &self.restore.length);
-        }
-        let _ = set(self.tmux, "@muxscope-hud-line", "");
-        let _ = fs::remove_file(&self.record);
-    }
+        Ok(())
+    })();
+    ratatui::restore();
+    result
 }
 
 fn run(tmux: &Tmux, path: Option<&Path>) -> Result<()> {
@@ -261,87 +271,50 @@ fn run(tmux: &Tmux, path: Option<&Path>) -> Result<()> {
         Err(std::fs::TryLockError::WouldBlock) => return Ok(()),
         Err(error) => return Err(error.into()),
     }
-    let record = runtime_file(tmux, "restore.json")?;
-    let restore = if record.exists() {
-        serde_json::from_slice(&fs::read(&record)?)?
-    } else {
-        Restore {
-            position: option(tmux, "status-position")?,
-            length: option(tmux, "status-right-length")?,
-            applied_length: String::new(),
-        }
-    };
-    let mut status = Status {
-        tmux,
-        restore,
-        record,
-    };
+    let data = runtime_file(tmux, "display.json")?;
+    let mut desktop = crate::desktop::Panel::new(&data);
     let mut monitor = Monitor::default();
     let mut config = Config::load(path.map(Path::to_path_buf))?;
-    let mut icons = IconSet::detect(config.icons);
-    status.install(&config.hud)?;
-    let mut last_variants = Vec::new();
-    let mut last_format = String::new();
+    let mut refreshed = std::time::Instant::now() - Duration::from_secs(60);
+    let mut displayed = 0;
+    let mut last_error = String::new();
     while enabled(tmux).unwrap_or(false) {
         if let Ok(next) = Config::load(path.map(Path::to_path_buf)) {
-            if next.icons != config.icons {
-                icons = IconSet::detect(next.icons);
-            }
-            if next.hud.entry_width != config.hud.entry_width
-                || next.hud.max_agents != config.hud.max_agents
-            {
-                status.install(&next.hud)?;
-            }
             config = next;
         }
         if !config.hud.enabled {
             break;
         }
-        let mut panes = tmux.panes()?;
-        monitor.refresh(&mut panes);
-        let items = ranked(&panes, config.hud.max_agents);
-        let variants: Vec<_> = (1..=items.len())
-            .map(|count| render(&items[..count], &icons, config.hud.entry_width))
-            .collect();
-        let mut changed = variants != last_variants;
-        if changed {
-            for (index, value) in variants.iter().enumerate() {
-                set(tmux, &format!("@muxscope-hud-{}", index + 1), value)?;
+        if refreshed.elapsed() >= Duration::from_millis(config.hud.refresh_ms) {
+            let mut panes = tmux.panes()?;
+            monitor.refresh(&mut panes);
+            let rows = rows(&ranked(&panes, config.hud.max_agents));
+            displayed = rows.len();
+            let display = Display {
+                rows,
+                icons: match config.icons {
+                    crate::config::Icons::Auto => "auto",
+                    crate::config::Icons::Nerd => "nerd",
+                    crate::config::Icons::Text => "text",
+                }
+                .into(),
+                updated_ms: chrono::Utc::now().timestamp_millis(),
+            };
+            let temporary = data.with_extension("tmp");
+            fs::write(&temporary, serde_json::to_vec(&display)?)?;
+            fs::rename(temporary, &data)?;
+            refreshed = std::time::Instant::now();
+        }
+        if let Err(error) = desktop.update(tmux, &config.hud, displayed) {
+            let message = format!("{error:#}");
+            if message != last_error {
+                eprintln!("muxscope HUD: {message}");
             }
-            last_variants = variants;
+            last_error = message;
+        } else {
+            last_error.clear();
         }
-        let mut format = String::new();
-        // Keep at least 40 columns for the session/window list. Each client
-        // independently chooses how many complete agent summaries fit.
-        for count in 1..=items.len() {
-            let required = 40 + count * (usize::from(config.hud.entry_width) + 2);
-            format = format!(
-                "#{{?#{{>=:#{{client_width}},{required}}},#{{@muxscope-hud-{count}}},{format}}}"
-            );
-        }
-        let format = format!(
-            "#{{?#{{&&:#{{>=:#{{client_width}},{}}},#{{>=:#{{client_height}},{}}}}},{format},}}",
-            config.hud.min_width, config.hud.min_height
-        );
-        if format != last_format {
-            set(tmux, "@muxscope-hud-line", &format)?;
-            last_format = format;
-            changed = true;
-        }
-        // A tmux config reload may replace status-right while the monitor lives.
-        if !option(tmux, "status-right")?.contains(PREFIX) {
-            status.install(&config.hud)?;
-            changed = true;
-        }
-        if changed {
-            for client in tmux
-                .call(&["list-clients", "-F", "#{client_name}"])?
-                .lines()
-            {
-                let _ = tmux.call(&["refresh-client", "-S", "-t", client]);
-            }
-        }
-        std::thread::sleep(Duration::from_millis(config.hud.refresh_ms));
+        std::thread::sleep(Duration::from_millis(200));
     }
     Ok(())
 }
@@ -407,15 +380,22 @@ mod tests {
     }
 
     #[test]
-    fn renders_icons_titles_and_escapes_terminal_and_tmux_control_sequences() {
+    fn rectangular_rows_keep_icons_titles_and_literal_data() {
         let mut panes = vec![pane(1, State::Running, 1)];
-        let text = render(&ranked(&panes, 3), &IconSet::detect(Icons::Text), 32);
-        assert!(text.contains("#a6e3a1]▶") && text.contains("project:1 界 Task"));
-        assert!(!text.contains("RUNNING") && !text.contains("working"));
-        panes[0].agents[0].title = "#[reverse]#(false)".into();
-        let text = render(&ranked(&panes, 3), &IconSet::detect(Icons::Text), 80);
-        assert!(text.contains("##[reverse]##(false)"));
+        panes[0].agents[0].title = "界 #[reverse]\x1b\nTask".into();
+        let rows = rows(&ranked(&panes, 3));
+        assert_eq!(rows[0].label, "project:1 界 #[reverse]Task");
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(48, 3)).unwrap();
+        terminal
+            .draw(|frame| draw(frame, &rows, &IconSet::detect(Icons::Text)))
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        let text: String = buffer.content().iter().map(|cell| cell.symbol()).collect();
+        assert!(text.contains("Codex ▶ project:1"));
+        assert!(text.contains("#[reverse]Task"));
+        assert!(text.contains('╭') && text.contains('╯'));
+        assert_eq!(buffer[(7, 1)].fg, ratatui::style::Color::Rgb(166, 227, 161));
         assert_eq!(clipped("界ab", 3), "界a");
-        assert_eq!(clipped("hello\x1b\n\r\x07", 40), "hello");
     }
 }

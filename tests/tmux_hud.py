@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Persistent agent status summary on an isolated server with real process/hook fixtures."""
+"""Rectangular HUD: real tmux/agent fixtures with an isolated desktop adapter."""
 import fcntl
 import json
 import os
 from pathlib import Path
 import pty
 import select
+import signal
 import struct
 import subprocess
 import tempfile
@@ -17,13 +18,14 @@ SERVER = f'codex-tui-muxscope-hud-{os.getpid()}'
 ENV = {**os.environ, 'TERM': 'xterm-256color'}
 ENV.pop('TMUX', None)
 ENV.pop('TMUX_PANE', None)
+ENV.pop('NO_COLOR', None)
 master, slave = pty.openpty()
 fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 40, 160, 0, 0))
 client = worker = None
 
 
 def tmux(*args):
-    return subprocess.check_output(['tmux', '-L', SERVER, *args], env=ENV, text=True, timeout=5).strip()
+    return subprocess.check_output(['tmux', '-L', SERVER, *args], env=ENV, text=True, timeout=5).rstrip('\n')
 
 
 def drain():
@@ -45,18 +47,41 @@ def wait_for(fn, message, timeout=10):
     raise AssertionError(message)
 
 
-def summary():
-    return tmux('display-message', '-p', '-c', client_name, '#{E:@muxscope-hud-line}')
+def process_start(pid):
+    return Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[19]
 
 
 with tempfile.TemporaryDirectory(prefix='muxscope-hud-') as temporary:
     temp = Path(temporary)
-    ENV['XDG_STATE_HOME'] = str(temp / 'state')
-    ENV['XDG_RUNTIME_DIR'] = str(temp / 'runtime')
+    ENV.update(XDG_STATE_HOME=str(temp / 'state'), XDG_RUNTIME_DIR=str(temp / 'runtime'),
+               MUXSCOPE_TEST_DESKTOP=str(temp), WAYLAND_DISPLAY='test-only', HYPRLAND_INSTANCE_SIGNATURE='test-only')
+    desktop = temp / 'bin'
+    desktop.mkdir()
+    ENV['PATH'] = str(desktop) + os.pathsep + ENV['PATH']
+    (desktop / 'hyprctl').write_text('''#!/usr/bin/env python3
+import os, pathlib, sys
+root = pathlib.Path(os.environ['MUXSCOPE_TEST_DESKTOP'])
+print((root / (sys.argv[-1] + '.json')).read_text())
+''')
+    (desktop / 'kitten').write_text('''#!/usr/bin/env python3
+import json, os, pathlib, sys, time
+if '--help' in sys.argv:
+    sys.exit(0)
+with (pathlib.Path(os.environ['MUXSCOPE_TEST_DESKTOP']) / 'kitten.jsonl').open('a') as f:
+    f.write(json.dumps({'pid': os.getpid(), 'args': sys.argv[1:]}) + '\\n')
+if sys.argv[1] == 'panel':
+    while True:
+        time.sleep(1)
+''')
+    for path in desktop.iterdir():
+        path.chmod(0o755)
+    window = dict(pid=os.getpid(), at=[50, 80], size=[1600, 900], monitor=1, hidden=False)
+    (temp / 'activewindow.json').write_text(json.dumps(window))
+    (temp / 'monitors.json').write_text(json.dumps([dict(id=1, name='TEST-1', x=0, y=0, width=1920, height=1080, scale=1, transform=0)]))
     config = temp / 'config.toml'
     config.write_text('icons = "text"\n[hud]\nrefresh_ms = 250\n')
     fixture = temp / 'agent.py'
-    fixture.write_text('''import ctypes, select, sys, time
+    fixture.write_text('''import ctypes, select, sys
 ctypes.CDLL(None).prctl(15, b"codex", 0, 0, 0)
 print("\\x1b]2;" + sys.argv[1] + "\\x07", flush=True)
 count = 0
@@ -66,21 +91,36 @@ while True:
     count += 1
     print("FRAME " + str(count), flush=True)
 ''')
+
+    def commands(kind):
+        path = temp / 'kitten.jsonl'
+        return [r for line in (path.read_text().splitlines() if path.exists() else [])
+                if (r := json.loads(line))['args'][0] == kind]
+
+    def panels():
+        return [r for r in commands('panel') if Path(f'/proc/{r["pid"]}').exists()]
+
+    def summary():
+        files = list((temp / 'runtime/muxscope/hud').glob('*.display.json'))
+        return json.loads(files[0].read_text())['rows'] if files else []
+
+    def options():
+        return [tmux('show-options', '-gqv', key) for key in ('status-position', 'status-right', 'status-right-length')]
+
     try:
         first = tmux('-f', '/dev/null', 'new-session', '-d', '-s', 'alpha', '-x', '160', '-y', '40', '-P', '-F', '#{pane_id}', 'python3', str(fixture), 'Older running')
         second = tmux('new-window', '-d', '-t', 'alpha:', '-n', 'second', '-P', '-F', '#{pane_id}', 'python3', str(fixture), 'Newest waiting')
         third = tmux('new-window', '-d', '-t', 'alpha:', '-n', 'third', '-P', '-F', '#{pane_id}', 'python3', str(fixture), 'Recent running')
-        extra = tmux('split-window', '-d', '-t', first, '-P', '-F', '#{pane_id}', 'sleep', '300')
+        tmux('split-window', '-d', '-t', first, 'sleep', '300')
         for target in (first, second, third):
-            wait_for(lambda: 'running' in tmux('display-message', '-p', '-t', target, '#{pane_title}').lower() or 'waiting' in tmux('display-message', '-p', '-t', target, '#{pane_title}').lower(), 'fixture did not initialize')
+            wait_for(lambda: any(word in tmux('display-message', '-p', '-t', target, '#{pane_title}').lower() for word in ('running', 'waiting')), 'fixture did not initialize')
         hook_dir = temp / 'state/muxscope'
         hook_dir.mkdir(parents=True)
         now = int(time.time() * 1000)
         records = []
         for target, state, timestamp in [(first, 'running', now - 2000), (second, 'input', now), (third, 'running', now - 1000)]:
             pid = int(tmux('display-message', '-p', '-t', target, '#{pane_pid}'))
-            start = Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[19]
-            record = dict(provider='codex', pid=pid, process_start=start, session_id=f'fixture-{pid}', state=state, detail='', updated_ms=timestamp)
+            record = dict(provider='codex', pid=pid, process_start=process_start(pid), session_id=f'fixture-{pid}', state=state, detail='', updated_ms=timestamp)
             records.append(record)
             (hook_dir / f'{pid}.json').write_text(json.dumps(record))
 
@@ -93,75 +133,95 @@ while True:
         client_name = wait_for(lambda: tmux('list-clients', '-F', '#{client_name}'), 'no client')
         socket = tmux('display-message', '-p', '#{socket_path}')
         command = [str(BINARY), '--socket', socket, '--config', str(config), 'hud']
-        tmux('set-option', '-g', 'status-right', 'KEEP ')
+        tmux('set-option', '-g', 'status-right', 'KEEP #{session_name} ')
         tmux('set-option', '-g', 'status-right-length', '100')
         tmux('set-option', '-g', 'status-position', 'bottom')
+        original_options = options()
         before = tmux('display-message', '-p', '-t', first, '#{pane_width}x#{pane_height}:#{pane_active}')
         tmux('set-option', '-g', '@muxscope-hud-enabled', '1')
         with (temp / 'worker.log').open('w') as log:
             worker = subprocess.Popen([*command, 'run'], env=ENV, stdout=log, stderr=log)
-        wait_for(lambda: 'Newest waiting' in summary(), 'summary missing')
-        text = summary()
-        assert text.index('Recent running') < text.index('Older running') < text.index('Newest waiting'), text
-        assert text.count('Codex') == 3 and '#a6e3a1' in text
-        assert tmux('show-options', '-gqv', 'status-position') == 'top'
-        assert tmux('show-options', '-gqv', 'status-right').startswith('KEEP ')
+        wait_for(lambda: len(summary()) == 3 and panels(), 'rectangle missing')
+        assert [r['label'].split(' ', 1)[1] for r in summary()] == ['Recent running', 'Older running', 'Newest waiting'], summary()
+        assert all(r['provider'] == 'codex' for r in summary())
+        args = panels()[0]['args']
+        assert '--focus-policy=not-allowed' in args and '--exclusive-zone=-1' in args
+        assert '--edge=none' in args and '--margin-left=1158' in args and '--margin-top=92' in args, args
+        assert '--lines=5' in args and '--columns=480px' in args, args
+        assert options() == original_options
         assert before == tmux('display-message', '-p', '-t', first, '#{pane_width}x#{pane_height}:#{pane_active}')
         os.write(master, b'KEYBOARD STILL WORKS\r')
-        wait_for(lambda: 'ECHO KEYBOARD STILL WORKS' in tmux('capture-pane', '-p', '-t', first), 'summary intercepted keyboard input')
+        wait_for(lambda: 'ECHO KEYBOARD STILL WORKS' in tmux('capture-pane', '-p', '-t', first), 'keyboard stopped working')
         subprocess.check_call([*command, 'start'], env=ENV)
         time.sleep(0.4)
-        assert tmux('show-options', '-gqv', 'status-right').count('#{E:@muxscope-hud-line}') == 1
+        assert len(commands('panel')) == 1 and len(panels()) == 1
         assert len(tmux('list-panes', '-a', '-F', '#{pane_id}').splitlines()) == 4
-        print('PASS running-first recency, count, colored icons, top bar, preserved plugins/dimensions/typing, singleton, no extra panes')
+        print('PASS running-first recency, rectangular geometry, singleton, preserved bar/panes/focus/typing')
+
+        # Exercise the real renderer in an owned ordinary pane, independent of desktop availability.
+        data = next((temp / 'runtime/muxscope/hud').glob('*.display.json'))
+        view = tmux('new-window', '-d', '-t', 'alpha:', '-n', 'hud-render-test', '-P', '-F', '#{pane_id}',
+                    str(BINARY), '--socket', socket, 'hud', 'view', str(data), str(os.getpid()), process_start(os.getpid()))
+        tmux('set-window-option', '-t', view, 'remain-on-exit', 'on')
+        tmux('resize-window', '-t', view, '-x', '60', '-y', '6')
+        wait_for(lambda: 'Newest waiting' in tmux('capture-pane', '-p', '-t', view), 'renderer did not show all rows')
+        capture = tmux('capture-pane', '-p', '-t', view)
+        assert capture.splitlines()[0].startswith('╭') and '╯' in capture
+        assert 'Codex ▶ alpha:2 Recent running' in capture, capture
+        ansi = tmux('capture-pane', '-ep', '-t', view)
+        assert '166;227;161' in ansi or '166:227:161' in ansi, repr(ansi)
+        tmux('resize-window', '-t', view, '-x', '24', '-y', '4')
+        wait_for(lambda: tmux('capture-pane', '-p', '-t', view).splitlines()[0] == '╭' + '─' * 22 + '╮', 'renderer did not resize')
+        print('PASS real terminal rectangle, colored state/provider icons, titles, and narrow rendering')
 
         records[0].update(state='approval', updated_ms=now + 1000)
         (hook_dir / f'{records[0]["pid"]}.json').write_text(json.dumps(records[0]))
-        wait_for(lambda: '#f38ba8]!' in summary(), 'hook status did not refresh')
-        text = summary()
-        assert text.index('Recent running') < text.index('Older running') < text.index('Newest waiting')
-        config.write_text('icons = "text"\n[hud]\nmax_agents = 2\nentry_width = 40\nrefresh_ms = 250\n')
-        wait_for(lambda: summary().count('Codex') == 2, 'config did not reload')
-        tmux('switch-client', '-c', client_name, '-t', second)
-        wait_for(lambda: 'Recent running' in summary(), 'summary did not follow window')
+        wait_for(lambda: any(r['state'] == 'approval' for r in summary()), 'hook status did not refresh')
+        config.write_text('icons = "text"\n[hud]\nmax_agents = 2\nwidth_px = 400\nrefresh_ms = 250\n')
+        wait_for(lambda: len(summary()) == 2 and commands('@'), 'config did not reload/reposition')
+        window['at'] = [100, 100]
+        (temp / 'activewindow.json').write_text(json.dumps(window))
+        wait_for(lambda: 'margin-left=1288' in commands('@')[-1]['args'], 'rectangle did not follow terminal')
+        window['pid'] = 0
+        (temp / 'activewindow.json').write_text(json.dumps(window))
+        wait_for(lambda: not panels(), 'rectangle remained over another app')
+        window['pid'] = os.getpid()
+        (temp / 'activewindow.json').write_text(json.dumps(window))
+        wait_for(panels, 'rectangle did not return to terminal')
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 23, 53, 0, 0))
-        os.kill(client.pid, __import__('signal').SIGWINCH)
-        wait_for(lambda: summary() == '', 'summary did not hide on phone')
+        os.kill(client.pid, signal.SIGWINCH)
+        wait_for(lambda: not panels(), 'rectangle did not hide on phone')
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 40, 160, 0, 0))
-        os.kill(client.pid, __import__('signal').SIGWINCH)
-        wait_for(lambda: summary().count('Codex') == 2, 'summary did not return after resize')
-        print('PASS live hook updates, config reload, count/width changes, window following, phone resizing')
+        os.kill(client.pid, signal.SIGWINCH)
+        wait_for(panels, 'rectangle did not return after resize')
+        print('PASS hook/config updates, count/width changes, terminal movement, app switching, phone resizing')
 
-        tmux('switch-client', '-c', client_name, '-t', first)
         tmux('resize-pane', '-Z', '-t', first)
-        config.write_text('icons = "text"\n[hud]\nmax_agents = 3\nentry_width = 32\nrefresh_ms = 250\n')
-        wait_for(lambda: summary().count('Codex') == 3, 'summary did not update during zoom')
+        wait_for(lambda: len(summary()) == 2, 'rectangle did not update during zoom')
         assert tmux('display-message', '-p', '-t', first, '#{window_zoomed_flag}:#{pane_width}x#{pane_height}') == '1:160x39'
         subprocess.check_call([*command, 'stop'], env=ENV)
         worker.wait(timeout=5)
         assert worker.returncode == 0, (temp / 'worker.log').read_text()
-        assert tmux('show-options', '-gqv', 'status-right') == 'KEEP'
-        assert tmux('show-options', '-gqv', 'status-position') == 'bottom'
-        assert tmux('show-options', '-gqv', 'status-right-length') == '100'
+        assert not panels() and not data.exists()
+        wait_for(lambda: tmux('display-message', '-p', '-t', view, '#{pane_dead}') == '1', 'renderer did not exit after cache removal')
+        assert options() == original_options
         assert tmux('display-message', '-p', '-t', first, '#{window_zoomed_flag}') == '1'
         tmux('resize-pane', '-Z', '-t', first)
         assert before == tmux('display-message', '-p', '-t', first, '#{pane_width}x#{pane_height}:#{pane_active}')
-        print('PASS zoom preservation, status option restoration, and clean shutdown')
+        print('PASS zoom preservation, unchanged status options, panel/renderer cleanup')
     except Exception:
         print('Worker exit:', worker.poll() if worker else None)
-        print('Enabled:', tmux('show-options', '-gqv', '@muxscope-hud-enabled'))
-        print('Clients:', tmux('list-clients', '-F', '#{session_id}:#{window_id}:#{window_width}:#{window_height}:#{client_width}:#{client_height}:#{window_zoomed_flag}:#{client_control_mode}'))
-        print('Fixture snapshot:', subprocess.check_output([str(BINARY), '--socket', socket, 'snapshot'], env=ENV, text=True))
         print('Worker log:', (temp / 'worker.log').read_text() if (temp / 'worker.log').exists() else '')
-        print('Status capture:', summary())
-        print('Fixture panes:', tmux('list-panes', '-a', '-F', '#{pane_id}:#{pane_pid}:#{pane_current_command}:#{pane_title}:#{@muxscope-hud}'))
+        print('Display:', summary())
+        print('Panel commands:', commands('panel'))
         raise
     finally:
-        subprocess.run(['tmux', '-L', SERVER, 'set-option', '-g', '@muxscope-hud-enabled', '0'], env=ENV, capture_output=True)
-        subprocess.run(['tmux', '-L', SERVER, 'kill-server'], env=ENV, capture_output=True)
+        subprocess.run(['tmux', '-L', SERVER, 'set-option', '-g', '@muxscope-hud-enabled', '0'], env=ENV, capture_output=True, timeout=5)
         if worker:
             worker.wait(timeout=5)
         if client:
+            subprocess.run(['tmux', '-L', SERVER, 'detach-client', '-t', os.ttyname(slave)], env=ENV, capture_output=True, timeout=5)
             client.wait(timeout=5)
+        subprocess.run(['tmux', '-L', SERVER, 'kill-server'], env=ENV, capture_output=True, timeout=5)
         os.close(master)
         os.close(slave)

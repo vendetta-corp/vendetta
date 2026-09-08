@@ -1,5 +1,6 @@
 mod codex;
 mod config;
+mod desktop;
 mod graphics;
 mod history;
 mod hooks;
@@ -37,7 +38,7 @@ enum Action {
     Popup,
     /// Print a live snapshot as JSON.
     Snapshot,
-    /// Control the persistent top-right agent summary.
+    /// Control the floating top-right agent panel (Kitty/Hyprland).
     Hud {
         #[command(subcommand)]
         command: hud::Command,

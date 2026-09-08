@@ -10,7 +10,8 @@ access is required at runtime.
 - `src/tmux.rs`: discovery, terminal capture, popup launch, and exact target navigation.
 - `src/codex.rs`: process ancestry, agent detection, and transcript fallback.
 - `src/hooks.rs` and `integrations/omp.ts`: observer integrations and status records.
-- `src/hud.rs`: optional persistent agent status summary, running-first recency, and lifecycle.
+- `src/hud.rs`: rectangular agent panel rendering, running-first recency, and lifecycle.
+- `src/desktop.rs`: owned Kitty layer panel, active Hyprland terminal matching, and geometry.
 - `src/history.rs`: bounded lifecycle journals, deduplication, server identity, and observed fallback.
 - `src/titles.rs`: terminal titles and Codex conversation names.
 - `src/icons.rs` and `src/graphics.rs`: glyph fallbacks and optional Kitty graphics.
@@ -43,9 +44,11 @@ access is required at runtime.
   separate from ordinary commands.
 - Nerd Font glyphs and Kitty graphics are optional. Preserve per-icon fallbacks
   and release graphics when the chooser closes.
-- The optional HUD uses the top-right status bar. Preserve existing status content
-  and plugins, focus, dimensions, and zoom. Running agents sort first, then recency;
-  each client chooses how many entries fit. Restore status options when stopping.
+- The optional HUD is a non-focusable Kitty layer panel inside the active local
+  terminal's top-right corner on Hyprland. Never change tmux status options, pane
+  layout, or zoom. Hide on other apps and undersized terminals. Running agents sort
+  first, then recency. Control only the owned panel through its private socket and
+  close it on shutdown. Test desktop panels without changing the user's focus.
 - Preview captures terminal output without sending input or resizing the source pane.
 - Navigate with exact tmux IDs and the originating client, including linked windows.
   Pass popup commands as an argument vector to bypass shell startup; pass ordinary

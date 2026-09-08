@@ -151,9 +151,9 @@ The preview uses a terminal emulator to mirror the live pane with its ANSI color
 
 The preview appears on the **right**, automatically hides below `min_width` or while compact mode is active, and returns when the terminal grows. `v` toggles it for the current opening. Expansion keys also affect only the current opening; edit TOML to change defaults. Use `--config path.toml` to choose another config.
 
-## Persistent agent summary
+## Floating agent panel
 
-`muxscope hud start` shows live agent sessions at the **top right of the tmux status bar**, outside Alt+S. Running agents come first, with each group ordered by its most recent tracked activity. Each entry shows colored provider/status icons and its project/tab title. Linked panes appear once.
+`muxscope hud start` shows a **small rectangular window inside the top-right corner of your active terminal**, outside Alt+S. Running agents come first, with each group ordered by its most recent tracked activity. Each row shows colored provider/status icons and its project/tab title. Linked panes appear once.
 
 ```sh
 muxscope hud start
@@ -161,9 +161,9 @@ muxscope hud stop
 muxscope hud toggle
 ```
 
-This moves your existing status bar to the top, preserves its contents and plugins, and adds the agent summary on the right. It uses the existing status row, adds no panes, and works while typing, switching projects, or zooming. `hud stop` removes the summary and restores the previous position and length settings. Alt+S still opens the full chooser.
+The panel requires a **local Hyprland desktop and Kitty's `kitten panel`** with `--edge=none` and remote panel resizing. It follows the active terminal connected to your tmux server and hides when you switch to another application. It cannot take keyboard focus or reserve desktop space. Your tmux bar, pane layout, and zoom stay unchanged. The panel covers a small portion of terminal output; `hud stop` closes it. Alt+S opens the full chooser as usual.
 
-Start automatically by adding this to your tmux config:
+Start it from your local desktop, or add this to your tmux config when the tmux server inherits `WAYLAND_DISPLAY` and `HYPRLAND_INSTANCE_SIGNATURE`:
 
 ```tmux
 run-shell -b '"$HOME/.local/bin/muxscope" hud start'
@@ -175,13 +175,15 @@ Repeated starts share one monitor per tmux server. The monitor exits with the se
 [hud]
 enabled = true
 max_agents = 3     # 1–20, across all projects
-entry_width = 32   # columns per agent, 20–120
-min_width = 100
-min_height = 24
+width_px = 480    # logical desktop pixels, 160–1600
+font_size = 12.0  # points, 6–36
+margin_px = 12    # inset from the terminal corner, 0–200
+min_width = 100   # hide below this terminal width in columns
+min_height = 24   # hide below this terminal height in rows
 refresh_ms = 1000  # 250–60000
 ```
 
-Each client fits as many complete entries as space permits, up to `max_agents`, reserving at least 40 columns for the window list. The summary hides below either size threshold or when there are no agents. It uses ordinary Nerd Font icons with text fallbacks and no activity descriptions. Set `enabled = false` to stop it; change it back and run `hud start` to enable it again.
+The rectangle grows vertically with the number of agents, up to `max_agents`. It hides below either size threshold, when it cannot fit, or when there are no agents. It uses Nerd Font icons with text fallbacks and no activity descriptions. Settings reload while it runs. Set `enabled = false` to stop it; change it back and run `hud start` to enable it again. Remote terminals and phones can use the full Alt+S chooser; the floating panel appears only on the local desktop.
 
 ## Compact layout
 
@@ -340,7 +342,7 @@ python3 tests/tmux_hud.py
 python3 tests/tmux_history.py
 ```
 
-The smoke, history, and HUD tests each create and remove an isolated tmux server. HUD tests cover sorting, resizing, focus, zoom, config reload, and status-bar restoration. History tests cover persistent events, focus, search, relative jumps, previews, short terminals, and closed targets. For testing against a running server, install the current binary and Alt+S binding first:
+The smoke, history, and HUD tests each create and remove an isolated tmux server. HUD tests use a desktop adapter fixture and real terminal rendering to cover sorting, geometry, app switching, resizing, focus, zoom, config reload, and unchanged status options. History tests cover persistent events, focus, search, relative jumps, previews, short terminals, and closed targets. For testing against a running server, install the current binary and Alt+S binding first:
 
 ```sh
 python3 tests/tmux_live.py

@@ -1,0 +1,341 @@
+use crate::{config::Hud, tmux::Tmux};
+use anyhow::{Context, Result, ensure};
+use serde::Deserialize;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
+    time::{Duration, Instant},
+};
+
+pub fn check() -> Result<()> {
+    ensure!(
+        std::env::var_os("WAYLAND_DISPLAY").is_some()
+            && std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some(),
+        "The rectangular HUD requires a local Hyprland desktop and Kitty's panel kitten"
+    );
+    json::<Vec<Monitor>>(&["-j", "monitors"])?;
+    ensure!(
+        Command::new("kitten")
+            .args(["panel", "--help"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()?
+            .success(),
+        "Kitty's panel kitten is unavailable"
+    );
+    Ok(())
+}
+
+fn json<T: serde::de::DeserializeOwned>(args: &[&str]) -> Result<T> {
+    let output = Command::new("hyprctl")
+        .args(args)
+        .output()
+        .context("Query Hyprland")?;
+    ensure!(output.status.success(), "Hyprland query failed");
+    Ok(serde_json::from_slice(&output.stdout)?)
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Window {
+    pid: u32,
+    at: [i32; 2],
+    size: [i32; 2],
+    monitor: i32,
+    hidden: bool,
+}
+
+#[derive(Deserialize)]
+struct Monitor {
+    id: i32,
+    name: String,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    scale: f64,
+    transform: u8,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Geometry {
+    output: String,
+    left: i32,
+    top: i32,
+    width: i32,
+    lines: usize,
+    font: u32,
+}
+
+impl Geometry {
+    fn settings(&self) -> Vec<String> {
+        vec![
+            format!("margin-left={}", self.left),
+            format!("margin-top={}", self.top),
+            format!("columns={}px", self.width),
+            format!("lines={}", self.lines),
+        ]
+    }
+}
+
+fn geometry(window: &Window, monitor: &Monitor, config: &Hud, rows: usize) -> Option<Geometry> {
+    if rows == 0
+        || window.hidden
+        || window.size[0] <= 0
+        || window.size[1] <= 0
+        || monitor.scale <= 0.0
+    {
+        return None;
+    }
+    let (mw, mh) = if monitor.transform % 2 == 1 {
+        (monitor.height, monitor.width)
+    } else {
+        (monitor.width, monitor.height)
+    };
+    let mw = (f64::from(mw) / monitor.scale).round() as i32;
+    let mh = (f64::from(mh) / monitor.scale).round() as i32;
+    let margin = i32::from(config.margin_px);
+    let width = i32::from(config.width_px)
+        .min(window.size[0] - 2 * margin)
+        .min(mw);
+    // Reserve a conservative amount of vertical room. Let Kitty measure actual
+    // line height: estimating pixel height here clips rows at fractional scaling.
+    let height = ((rows + 2) as f32 * (config.font_size * 2.5).ceil()).ceil() as i32;
+    if width < 160 || height > window.size[1] - 2 * margin || height > mh {
+        return None;
+    }
+    let left = (window.at[0] - monitor.x + window.size[0] - margin - width).clamp(0, mw - width);
+    let top = (window.at[1] - monitor.y + margin).clamp(0, mh - height);
+    Some(Geometry {
+        output: monitor.name.clone(),
+        left,
+        top,
+        width,
+        lines: rows + 2,
+        font: config.font_size.to_bits(),
+    })
+}
+
+fn descendant(mut pid: u32, ancestor: u32) -> bool {
+    if ancestor == 0 {
+        return false;
+    }
+    for _ in 0..64 {
+        if pid == ancestor {
+            return true;
+        }
+        let Ok(stat) = fs::read_to_string(format!("/proc/{pid}/stat")) else {
+            return false;
+        };
+        let parent = stat
+            .rsplit_once(')')
+            .and_then(|(_, tail)| tail.split_whitespace().nth(1))
+            .and_then(|s| s.parse::<u32>().ok());
+        let Some(parent) = parent.filter(|parent| *parent > 0 && *parent != pid) else {
+            return false;
+        };
+        pid = parent;
+    }
+    false
+}
+
+fn desired(tmux: &Tmux, config: &Hud, rows: usize) -> Result<Option<Geometry>> {
+    if rows == 0 {
+        return Ok(None);
+    }
+    let window: Window = json(&["-j", "activewindow"])?;
+    if window.pid == 0 || window.hidden {
+        return Ok(None);
+    }
+    let clients = tmux.call(&[
+        "list-clients",
+        "-F",
+        "#{client_pid}\x1f#{client_width}\x1f#{client_height}",
+    ])?;
+    let local_terminal = clients.lines().any(|line| {
+        let f: Vec<_> = line.split('\x1f').collect();
+        f.len() == 3
+            && f[1].parse::<u16>().unwrap_or(0) >= config.min_width
+            && f[2].parse::<u16>().unwrap_or(0) >= config.min_height
+            && descendant(f[0].parse().unwrap_or(0), window.pid)
+    });
+    if !local_terminal {
+        return Ok(None);
+    }
+    let monitors: Vec<Monitor> = json(&["-j", "monitors"])?;
+    Ok(monitors
+        .iter()
+        .find(|m| m.id == window.monitor)
+        .and_then(|m| geometry(&window, m, config, rows)))
+}
+
+pub struct Panel {
+    child: Option<Child>,
+    geometry: Option<Geometry>,
+    data: PathBuf,
+    socket: PathBuf,
+    attempted: Instant,
+}
+
+impl Panel {
+    pub fn new(data: &Path) -> Self {
+        Self {
+            child: None,
+            geometry: None,
+            data: data.into(),
+            socket: data.with_extension("kitty.sock"),
+            attempted: Instant::now() - Duration::from_secs(60),
+        }
+    }
+
+    fn close(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        self.geometry = None;
+        let _ = fs::remove_file(&self.socket);
+    }
+
+    pub fn update(&mut self, tmux: &Tmux, config: &Hud, rows: usize) -> Result<()> {
+        let desired = match desired(tmux, config, rows) {
+            Ok(value) => value,
+            Err(error) => {
+                self.close();
+                return Err(error);
+            }
+        };
+        let Some(geometry) = desired else {
+            self.close();
+            return Ok(());
+        };
+        if self
+            .child
+            .as_mut()
+            .is_some_and(|child| child.try_wait().is_ok_and(|exit| exit.is_some()))
+        {
+            self.close();
+        }
+        if self
+            .geometry
+            .as_ref()
+            .is_some_and(|old| old.output != geometry.output || old.font != geometry.font)
+        {
+            self.close();
+        }
+        if self.child.is_none() {
+            if self.attempted.elapsed() < Duration::from_secs(1) {
+                return Ok(());
+            }
+            self.attempted = Instant::now();
+            let mut command = Command::new("kitten");
+            command
+                .args([
+                    "panel",
+                    "--edge=none",
+                    "--layer=overlay",
+                    "--focus-policy=not-allowed",
+                    "--exclusive-zone=-1",
+                    "--app-id=muxscope-hud",
+                    "--config=NONE",
+                ])
+                .arg(format!("--output-name={}", geometry.output))
+                .arg(format!("--listen-on=unix:{}", self.socket.display()))
+                .args([
+                    "-o",
+                    "allow_remote_control=socket-only",
+                    "-o",
+                    "background=#1e1e2e",
+                    "-o",
+                    "foreground=#cdd6f4",
+                    "-o",
+                    "window_padding_width=0",
+                ])
+                .arg("-o")
+                .arg(format!("font_size={}", config.font_size));
+            for setting in geometry.settings() {
+                command.arg(format!("--{setting}"));
+            }
+            command
+                .arg(std::env::current_exe()?)
+                .arg("--socket")
+                .arg(&tmux.socket)
+                .args(["hud", "view"])
+                .arg(&self.data)
+                .arg(std::process::id().to_string())
+                .arg(crate::codex::process_start(std::process::id()))
+                .stdin(Stdio::null())
+                .stdout(Stdio::null());
+            self.child = Some(command.spawn().context("Open rectangular Kitty panel")?);
+            self.geometry = Some(geometry);
+        } else if self.geometry.as_ref() != Some(&geometry) {
+            let output = Command::new("kitten")
+                .arg("@")
+                .arg("--to")
+                .arg(format!("unix:{}", self.socket.display()))
+                .args(["resize-os-window", "--action=os-panel", "--incremental"])
+                .args(geometry.settings())
+                .output()?;
+            if !output.status.success() {
+                self.close();
+                anyhow::bail!("Could not reposition the owned Kitty panel");
+            }
+            self.geometry = Some(geometry);
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Panel {
+    fn drop(&mut self) {
+        self.close();
+        let _ = fs::remove_file(&self.data);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn rectangle_is_inside_the_terminal_on_scaled_and_offset_monitors() {
+        let monitor = Monitor {
+            id: 1,
+            name: "DP-1".into(),
+            x: 2560,
+            y: 162,
+            width: 5120,
+            height: 2160,
+            scale: 1.25,
+            transform: 0,
+        };
+        let window = Window {
+            pid: 1,
+            at: [2600, 200],
+            size: [1600, 1000],
+            monitor: 1,
+            hidden: false,
+        };
+        let config = Hud::default();
+        let rect = geometry(&window, &monitor, &config, 3).unwrap();
+        assert_eq!(rect.left, 1148);
+        assert_eq!(rect.top, 50);
+        assert_eq!(rect.width, 480);
+        assert_eq!(rect.lines, 5);
+        assert!(
+            geometry(
+                &Window {
+                    size: [100, 100],
+                    ..window
+                },
+                &monitor,
+                &config,
+                3
+            )
+            .is_none()
+        );
+        assert!(geometry(&Window::default(), &monitor, &config, 0).is_none());
+        assert!(descendant(std::process::id(), std::process::id()));
+        assert!(!descendant(std::process::id(), 0));
+    }
+}

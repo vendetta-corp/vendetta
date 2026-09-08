@@ -163,7 +163,9 @@ impl Compact {
 pub struct Hud {
     pub enabled: bool,
     pub max_agents: usize,
-    pub entry_width: u16,
+    pub width_px: u16,
+    pub font_size: f32,
+    pub margin_px: u16,
     pub min_width: u16,
     pub min_height: u16,
     pub refresh_ms: u64,
@@ -174,7 +176,9 @@ impl Default for Hud {
         Self {
             enabled: true,
             max_agents: 3,
-            entry_width: 32,
+            width_px: 480,
+            font_size: 12.0,
+            margin_px: 12,
             min_width: 100,
             min_height: 24,
             refresh_ms: 1000,
@@ -254,9 +258,14 @@ impl Config {
             "hud.max_agents must be 1..20"
         );
         ensure!(
-            (20..=120).contains(&config.hud.entry_width),
-            "hud.entry_width must be 20..120"
+            (160..=1600).contains(&config.hud.width_px),
+            "hud.width_px must be 160..1600"
         );
+        ensure!(
+            config.hud.font_size.is_finite() && (6.0..=36.0).contains(&config.hud.font_size),
+            "hud.font_size must be 6..36"
+        );
+        ensure!(config.hud.margin_px <= 200, "hud.margin_px must be 0..200");
         ensure!(
             config.hud.min_width >= 24 && config.hud.min_height >= 8,
             "hud.min_width must be at least 24 and hud.min_height at least 8"

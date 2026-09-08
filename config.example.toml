@@ -16,10 +16,12 @@ refresh_ms = 1000
 sort = "activity"
 
 [hud]
-# Optional persistent top-right summary: muxscope hud start.
+# Optional top-right rectangle on Kitty/Hyprland: muxscope hud start.
 enabled = true
 max_agents = 3
-entry_width = 32
+width_px = 480
+font_size = 12.0
+margin_px = 12
 min_width = 100
 min_height = 24
 refresh_ms = 1000
