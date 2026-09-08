@@ -61,6 +61,9 @@ access is required at runtime.
   close it on shutdown. Test desktop panels without changing the user's focus.
   Inherit Kitty's configured font and size unless overridden in `[hud]`. Keep
   the panel's own tab bar hidden and its remote-control socket private.
+  Resolve stale Hyprland instance/display variables on startup and pass the live
+  connection to HUD subprocesses. Preserve shell/tmux environments; do not guess
+  between multiple desktops without a matching signature or display.
 - Preview is read-only until explicitly entered with the configured shortcut.
   Then forward keys and bracketed paste only to the pinned pane/process; Ctrl+C
   belongs to that terminal. The configured entry key toggles back to navigation;

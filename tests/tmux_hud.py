@@ -63,6 +63,9 @@ with tempfile.TemporaryDirectory(prefix='muxscope-hud-') as temporary:
     (desktop / 'hyprctl').write_text('''#!/usr/bin/env python3
 import os, pathlib, sys
 root = pathlib.Path(os.environ['MUXSCOPE_TEST_DESKTOP'])
+if sys.argv[-1] != 'instances' and os.environ.get('HYPRLAND_INSTANCE_SIGNATURE') != 'test-only':
+    print('Cannot connect to stale Hyprland socket', file=sys.stderr)
+    sys.exit(1)
 print((root / (sys.argv[-1] + '.json')).read_text())
 ''')
     (desktop / 'kitten').write_text('''#!/usr/bin/env python3
@@ -70,7 +73,9 @@ import json, os, pathlib, sys, time
 if '--help' in sys.argv:
     sys.exit(0)
 with (pathlib.Path(os.environ['MUXSCOPE_TEST_DESKTOP']) / 'kitten.jsonl').open('a') as f:
-    f.write(json.dumps({'pid': os.getpid(), 'args': sys.argv[1:]}) + '\\n')
+    f.write(json.dumps({'pid': os.getpid(), 'args': sys.argv[1:],
+                       'instance': os.environ.get('HYPRLAND_INSTANCE_SIGNATURE'),
+                       'display': os.environ.get('WAYLAND_DISPLAY')}) + '\\n')
 if sys.argv[1] == 'panel':
     while True:
         time.sleep(1)
@@ -80,6 +85,7 @@ if sys.argv[1] == 'panel':
     window = dict(pid=os.getpid(), at=[50, 80], size=[1600, 900], monitor=1, hidden=False)
     (temp / 'activewindow.json').write_text(json.dumps(window))
     (temp / 'monitors.json').write_text(json.dumps([dict(id=1, name='TEST-1', x=0, y=0, width=1920, height=1080, scale=1, transform=0)]))
+    (temp / 'instances.json').write_text(json.dumps([dict(instance='test-only', wl_socket='test-only')]))
     config = temp / 'config.toml'
     config.write_text('icons = "text"\n[hud]\nrefresh_ms = 250\n')
     fixture = temp / 'agent.py'
@@ -157,6 +163,8 @@ while True:
         os.write(master, b'KEYBOARD STILL WORKS\r')
         wait_for(lambda: 'ECHO KEYBOARD STILL WORKS' in tmux('capture-pane', '-p', '-t', first), 'keyboard stopped working')
         subprocess.check_call([*command, 'start'], env=ENV)
+        stale = {**ENV, 'HYPRLAND_INSTANCE_SIGNATURE': 'old-compositor', 'WAYLAND_DISPLAY': 'old-display'}
+        subprocess.check_call([*command, 'start'], env=stale)
         time.sleep(0.4)
         assert len(commands('panel')) == 1 and len(panels()) == 1
         assert len(tmux('list-panes', '-a', '-F', '#{pane_id}').splitlines()) == 4
@@ -279,6 +287,12 @@ while True:
         tmux('resize-pane', '-Z', '-t', first)
         assert before == tmux('display-message', '-p', '-t', first, '#{pane_width}x#{pane_height}:#{pane_active}')
         print('PASS zoom preservation, unchanged status options, panel/renderer cleanup')
+        subprocess.check_call([*command, 'start'], env=stale)
+        wait_for(panels, 'stale shell environment did not start a panel')
+        assert all(panel['instance'] == panel['display'] == 'test-only' for panel in panels())
+        subprocess.check_call([*command, 'stop'], env=stale)
+        wait_for(lambda: not panels() and not data.exists(), 'recovered panel did not stop')
+        print('PASS stale compositor signature/display recovery reaches the worker and panel')
     except Exception:
         print('Worker exit:', worker.poll() if worker else None)
         print('Worker log:', (temp / 'worker.log').read_text() if (temp / 'worker.log').exists() else '')

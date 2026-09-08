@@ -178,6 +178,11 @@ are in `integrations/tmux.conf` and `integrations/kitty.conf`.
 
 `muxscope hud start` shows a **small rectangular window inside the top-right corner of your active terminal**, outside Alt+S. Running agents come first, with each group ordered by its most recent tracked activity. Each row shows colored provider/status icons and its project/tab title. Linked panes appear once.
 
+Starting the HUD detects the current Hyprland instance, including from tmux shells
+that still have environment variables from before a desktop restart. With multiple
+desktops, it uses the matching instance or Wayland display; ambiguous selections
+require `HYPRLAND_INSTANCE_SIGNATURE` to identify the intended desktop.
+
 ```sh
 muxscope hud start
 muxscope hud stop

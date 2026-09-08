@@ -50,9 +50,10 @@ pub fn command(tmux: Tmux, path: Option<PathBuf>, command: Command) -> Result<()
                 config.hud.enabled,
                 "The panel is disabled by hud.enabled in your config"
             );
-            crate::desktop::check()?;
+            let desktop = crate::desktop::check()?;
             tmux.call(&["set-option", "-g", ENABLED, "1"])?;
             let mut child = std::process::Command::new(std::env::current_exe()?);
+            desktop.apply(&mut child);
             child.arg("--socket").arg(&tmux.socket);
             if let Some(path) = path {
                 child.arg("--config").arg(path);
