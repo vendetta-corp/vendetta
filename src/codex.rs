@@ -2,7 +2,7 @@ use crate::tmux::Pane;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs::{self, File},
     io::{BufRead, BufReader, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
@@ -51,6 +51,35 @@ pub struct Agent {
     pub detail: String,
     pub updated_ms: i64,
     pub source: String,
+}
+
+pub struct RankedAgent<'a> {
+    pub pane: &'a Pane,
+    pub agent: &'a Agent,
+}
+
+/// The HUD and history share one live list, including linked-pane selection.
+pub fn ranked_agents(panes: &[Pane], count: usize) -> Vec<RankedAgent<'_>> {
+    let mut items: Vec<_> = panes
+        .iter()
+        .filter(|pane| !pane.dead)
+        .flat_map(|pane| {
+            pane.agents
+                .iter()
+                .map(move |agent| RankedAgent { pane, agent })
+        })
+        .collect();
+    items.sort_by(|a, b| {
+        (a.agent.state != State::Running)
+            .cmp(&(b.agent.state != State::Running))
+            .then_with(|| b.agent.updated_ms.cmp(&a.agent.updated_ms))
+            .then_with(|| a.agent.pid.cmp(&b.agent.pid))
+            .then_with(|| a.pane.session.cmp(&b.pane.session))
+    });
+    let mut seen = HashSet::new();
+    items.retain(|item| seen.insert((item.agent.provider.as_str(), item.agent.pid)));
+    items.truncate(count);
+    items
 }
 
 #[derive(Clone, Debug, Default)]

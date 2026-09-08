@@ -1,4 +1,8 @@
-use crate::{codex::State, hooks::HookState, tmux::Pane};
+use crate::{
+    codex::{State, ranked_agents},
+    hooks::HookState,
+    tmux::Pane,
+};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -267,11 +271,33 @@ pub fn refresh(server: &str, panes: &[Pane], limit: usize) -> Vec<Entry> {
     let dir = directory();
     let now = chrono::Utc::now().timestamp_millis();
     let mut entries = load(&dir, server, now);
+    let live = live_entries(server, panes);
     // Existing agents without the new hooks still contribute observed changes.
     // Never invent activity during intervals when neither hooks nor the chooser ran.
-    for pane in panes {
-        for agent in &pane.agents {
-            let entry = Entry {
+    for current in &live {
+        let mut entry = current.clone();
+        if entry.updated_ms == 0 {
+            entry.updated_ms = now;
+        }
+        if let Some(last) = entries.iter().find(|last| last.same_agent(&entry))
+            && (last.activity() == entry.activity() || last.updated_ms > entry.updated_ms)
+        {
+            continue;
+        }
+        if append(&dir, "observed", &entry).unwrap_or(false) {
+            entries.push(entry);
+        }
+    }
+    display_entries(live, entries, limit)
+}
+
+fn live_entries(server: &str, panes: &[Pane]) -> Vec<Entry> {
+    ranked_agents(panes, usize::MAX)
+        .into_iter()
+        .map(|item| {
+            let pane = item.pane;
+            let agent = item.agent;
+            Entry {
                 server: server.into(),
                 pane: pane.id.clone(),
                 tmux_session: pane.session.clone(),
@@ -281,26 +307,26 @@ pub fn refresh(server: &str, panes: &[Pane], limit: usize) -> Vec<Entry> {
                 session_id: agent.session_id.clone(),
                 state: agent.state,
                 detail: agent.detail.clone(),
-                updated_ms: if agent.updated_ms > 0 {
-                    agent.updated_ms
-                } else {
-                    now
-                },
+                updated_ms: agent.updated_ms,
                 title: agent.title.clone(),
                 project: pane.session_name.clone(),
                 tab: format!("{}: {}", pane.window_index, pane.window_name),
-            };
-            if let Some(last) = entries.iter().find(|last| last.same_agent(&entry))
-                && (last.activity() == entry.activity() || last.updated_ms > entry.updated_ms)
-            {
-                continue;
             }
-            if append(&dir, "observed", &entry).unwrap_or(false) {
-                entries.push(entry);
-            }
-        }
-    }
-    latest_agents(entries, limit)
+        })
+        .collect()
+}
+
+fn display_entries(mut live: Vec<Entry>, recorded: Vec<Entry>, limit: usize) -> Vec<Entry> {
+    // Coalesced journals keep transitions; live rows use the HUD's current state,
+    // timestamp, title, and linked target even when no new transition was written.
+    let keys: std::collections::HashSet<_> = live.iter().map(Entry::agent_key).collect();
+    live.extend(
+        latest_agents(recorded, usize::MAX)
+            .into_iter()
+            .filter(|entry| !keys.contains(&entry.agent_key())),
+    );
+    live.truncate(limit);
+    live
 }
 
 fn latest_agents(mut entries: Vec<Entry>, limit: usize) -> Vec<Entry> {
@@ -422,5 +448,43 @@ mod tests {
             latest.iter().map(Entry::key).collect::<Vec<_>>(),
             reversed.iter().map(Entry::key).collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    fn live_rows_replace_stale_journals_before_limits_and_keep_closed_agents_afterward() {
+        let mut running = entry();
+        running.updated_ms = 100;
+        let mut waiting = running.clone();
+        waiting.pid += 1;
+        waiting.state = State::Input;
+        waiting.detail = "Question needs an answer".into();
+        waiting.updated_ms = 400;
+        let live = vec![running.clone(), waiting.clone()];
+        let mut stale = waiting.clone();
+        stale.state = State::Running;
+        stale.updated_ms = 300;
+        stale.tmux_session = "$9".into();
+        stale.title = "Old title".into();
+        let mut closed = running.clone();
+        closed.process_start = "previous process lifetime".into();
+        closed.updated_ms = 500;
+        let recorded = vec![stale, closed.clone()];
+        let limited = display_entries(live.clone(), recorded.clone(), 2);
+        assert_eq!(
+            limited
+                .iter()
+                .map(|e| (e.pid, e.state, e.updated_ms))
+                .collect::<Vec<_>>(),
+            [(42, State::Running, 100), (43, State::Input, 400)]
+        );
+        assert_eq!(limited[1].title, waiting.title);
+        assert_eq!(limited[1].tmux_session, waiting.tmux_session);
+        assert_eq!(
+            limited.iter().filter(|e| e.activity().attention()).count(),
+            1
+        );
+        let all = display_entries(live, recorded, 10);
+        assert_eq!(all.len(), 3);
+        assert_eq!(all[2].agent_key(), closed.agent_key());
     }
 }

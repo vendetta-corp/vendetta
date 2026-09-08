@@ -1,13 +1,12 @@
 use crate::{
-    codex::{Agent, Monitor, State},
+    codex::{Monitor, RankedAgent, State, ranked_agents},
     config::Config,
     icons::{Icon, IconSet},
-    tmux::{Pane, Tmux},
+    tmux::Tmux,
 };
 use anyhow::{Context, Result, ensure};
 use ratatui::text::Span;
 use std::{
-    collections::HashSet,
     fs::{self, File, OpenOptions},
     hash::{Hash, Hasher},
     os::unix::{fs::DirBuilderExt, process::CommandExt},
@@ -110,31 +109,6 @@ pub(crate) fn runtime_file(tmux: &Tmux, extension: &str) -> Result<PathBuf> {
     Ok(dir.join(format!("{:016x}.{extension}", hash.finish())))
 }
 
-struct Item<'a> {
-    pane: &'a Pane,
-    agent: &'a Agent,
-}
-
-fn ranked(panes: &[Pane], count: usize) -> Vec<Item<'_>> {
-    let mut items: Vec<_> = panes
-        .iter()
-        .filter(|pane| !pane.dead)
-        .flat_map(|pane| pane.agents.iter().map(move |agent| Item { pane, agent }))
-        .collect();
-    items.sort_by(|a, b| {
-        (a.agent.state != State::Running)
-            .cmp(&(b.agent.state != State::Running))
-            .then_with(|| b.agent.updated_ms.cmp(&a.agent.updated_ms))
-            .then_with(|| a.agent.pid.cmp(&b.agent.pid))
-            .then_with(|| a.pane.session.cmp(&b.pane.session))
-    });
-    // A linked pane can appear in several sessions; show its process once.
-    let mut seen = HashSet::new();
-    items.retain(|item| seen.insert((item.agent.provider.as_str(), item.agent.pid)));
-    items.truncate(count);
-    items
-}
-
 fn clipped(value: &str, width: usize) -> String {
     let mut text = String::new();
     let mut used = 0;
@@ -163,7 +137,7 @@ struct Display {
     updated_ms: i64,
 }
 
-fn rows(items: &[Item<'_>]) -> Vec<Row> {
+fn rows(items: &[RankedAgent<'_>]) -> Vec<Row> {
     items
         .iter()
         .map(|item| Row {
@@ -288,7 +262,7 @@ fn run(tmux: &Tmux, path: Option<&Path>) -> Result<()> {
         if refreshed.elapsed() >= Duration::from_millis(config.hud.refresh_ms) {
             let mut panes = tmux.panes()?;
             monitor.refresh(&mut panes);
-            let rows = rows(&ranked(&panes, config.hud.max_agents));
+            let rows = rows(&ranked_agents(&panes, config.hud.max_agents));
             displayed = rows.len();
             let display = Display {
                 rows,
@@ -322,7 +296,7 @@ fn run(tmux: &Tmux, path: Option<&Path>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::Icons;
+    use crate::{codex::Agent, config::Icons, tmux::Pane};
 
     fn pane(pid: u32, state: State, updated_ms: i64) -> Pane {
         Pane {
@@ -370,20 +344,20 @@ mod tests {
         dead.dead = true;
         panes.push(dead);
         assert_eq!(
-            ranked(&panes, 3)
+            ranked_agents(&panes, 3)
                 .iter()
                 .map(|item| item.agent.pid)
                 .collect::<Vec<_>>(),
             [3, 2, 1]
         );
-        assert_eq!(ranked(&panes, 20).len(), 4);
+        assert_eq!(ranked_agents(&panes, 20).len(), 4);
     }
 
     #[test]
     fn rectangular_rows_keep_icons_titles_and_literal_data() {
         let mut panes = vec![pane(1, State::Running, 1)];
         panes[0].agents[0].title = "界 #[reverse]\x1b\nTask".into();
-        let rows = rows(&ranked(&panes, 3));
+        let rows = rows(&ranked_agents(&panes, 3));
         assert_eq!(rows[0].label, "project:1 界 #[reverse]Task");
         let mut terminal =
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(48, 3)).unwrap();

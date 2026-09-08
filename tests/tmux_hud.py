@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import pty
+import re
 import select
 import signal
 import struct
@@ -180,6 +181,31 @@ while True:
         chooser = tmux('new-window', '-d', '-t', 'alpha:', '-n', 'chooser-test', '-P', '-F', '#{pane_id}',
                        str(BINARY), '--socket', socket, '--client', client_name, '--config', str(config))
         wait_for(lambda: 'MUXSCOPE' in tmux('capture-pane', '-p', '-t', chooser), 'chooser did not render')
+
+        def history_rows():
+            capture = tmux('capture-pane', '-p', '-t', chooser)
+            history = capture.split('Activity history', 1)[-1]
+            matches = re.findall(r'([▶?!○·])\s+\S+\s+alpha / (\d+): ([^│]+)', history)
+            return [(icon, f'alpha:{tab} {title.strip()}') for icon, tab, title in matches]
+
+        def matches_hud():
+            icons = {'running': '▶', 'input': '?', 'approval': '!', 'idle': '○', 'unknown': '·'}
+            return history_rows() == [(icons[row['state']], row['label']) for row in summary()]
+
+        wait_for(matches_hud, 'history and HUD disagree on running-first order, states, or titles')
+        # Same-state activity is coalesced in the journal, but must still update
+        # recency in both views. Keep selection on the agent as its row moves.
+        tmux('send-keys', '-t', chooser, 'g', '1')
+        wait_for(lambda: 'Activity history  2/3' in tmux('capture-pane', '-p', '-t', chooser), 'history hint did not select the second running agent')
+        records[0].update(updated_ms=now + 500)
+        (hook_dir / f'{records[0]["pid"]}.json').write_text(json.dumps(records[0]))
+        wait_for(lambda: summary()[0]['label'].endswith('Older running') and matches_hud(), 'same-state recency diverged between history and HUD')
+        wait_for(lambda: 'Activity history  1/3' in tmux('capture-pane', '-p', '-t', chooser), 'reordering lost the selected agent')
+        records[0].update(state='input', updated_ms=now + 750)
+        (hook_dir / f'{records[0]["pid"]}.json').write_text(json.dumps(records[0]))
+        wait_for(lambda: summary()[0]['label'].endswith('Recent running') and matches_hud(), 'completed agent kept running priority in history')
+        print('PASS history matches HUD order, live states, titles, same-state recency, and stable selection')
+
         assert panels(), 'a chooser on an inactive tab hid the panel'
         tmux('switch-client', '-c', client_name, '-t', chooser)
         wait_for(lambda: not panels(), 'visible chooser pane did not hide the panel')

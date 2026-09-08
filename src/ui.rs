@@ -467,7 +467,9 @@ impl App {
                 1,
             );
             let seconds = (now - entry.updated_ms).max(0) / 1000;
-            let age = if seconds < 60 {
+            let age = if entry.updated_ms <= 0 {
+                String::new()
+            } else if seconds < 60 {
                 format!("{seconds}s")
             } else if seconds < 3600 {
                 format!("{}m", seconds / 60)

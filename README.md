@@ -243,15 +243,15 @@ Mouse wheel scrolls the tree or terminal preview under the pointer; click select
 
 ## Activity history
 
-Activity appears below the session tree by default, with one row per agent showing its latest tracked event, newest first. A new event replaces that agent's row and updates its position. Linked panes share one agent row; separate agent processes remain separate. Rows show colored activity icons beside project/tab titles; activity descriptions remain searchable. Press `g` to switch keyboard focus between the two lists. Only the focused list displays jump hints. Numeric and letter hints, arrows, paging, search, and Enter work in either list; the preview follows its selection. Tab/Shift+Tab skip to another project in either list. Tree-only actions such as rename, tagging, and closing are inactive while history has focus.
+Activity appears below the session tree by default, with one row per agent. Live agents use the same order, states, titles, and recency as the HUD: running first, then most recent within each group. Closed agents follow, newest first. A new event replaces that agent's row and updates its position. Linked panes share one agent row; separate agent processes remain separate. Rows show colored activity icons beside project/tab titles; activity descriptions remain searchable. Press `g` to switch keyboard focus between the two lists. Only the focused list displays jump hints. Numeric and letter hints, arrows, paging, search, and Enter work in either list; the preview follows its selection. Tab/Shift+Tab skip to another project in either list. Tree-only actions such as rename, tagging, and closing are inactive while history has focus.
 
-To return to the most recent agent that wanted something, press `g`, `!`, `Home`, then Enter. `!` filters the latest events for questions, permission requests, completed turns, and reported errors. Once an agent is tracked working again, its older request disappears from this filter. `confirm_jumps` and `relative_jumps` apply to history too. Selecting an older row stays on that agent when its event changes; selection at the top follows the newest activity.
+To return to the most recent agent that wanted something, press `g`, `!`, `Home`, then Enter. `!` filters the latest events for questions, permission requests, completed turns, and reported errors. Once an agent is tracked working again, its older request disappears from this filter. `confirm_jumps` and `relative_jumps` apply to history too. Selecting an older row stays on that agent when its event changes; selection at the top follows the highest-ranked agent.
 
 ```toml
 [history]
 enabled = true
 height_percent = 50 # lower half of the tree area; 20–80
-max_entries = 200   # newest distinct agents in the list; 1–2000
+max_entries = 200   # distinct agents in display order; 1–2000
 events = ["started", "working", "input", "approval", "completed", "interrupted", "stopped", "error", "detected"]
 ```
 
@@ -259,7 +259,7 @@ Set `enabled = false` for a full-height tree. For a request-only history, use `e
 
 Codex hooks and the omp extension record lifecycle transitions even while the chooser is closed. Routine tool calls coalesce into working activity. Existing agents also contribute their latest tracked state and changes observed while the chooser runs. Past transitions that were never recorded cannot be reconstructed. The log contains status details and target metadata, without prompt text, question bodies, messages, or tool arguments; questions use the question icon, and known permission tool names may be shown.
 
-Journals live in `~/.local/state/muxscope/history` (or `$XDG_STATE_HOME/muxscope/history`). Each writer retains up to 256 transitions, and the chooser reads the latest 256 journals from the last seven days. Disabling the panel hides it; installed observers continue recording. To clear saved history, close the chooser and remove that `history` directory. Entries are isolated by tmux socket, server PID, and Linux process start time. History resolves linked panes in their recorded session. Closed targets are marked `(closed)` and cannot be opened; restarting a server does not redirect old entries to reused pane IDs.
+Journals live in `~/.local/state/muxscope/history` (or `$XDG_STATE_HOME/muxscope/history`). Each writer retains up to 256 transitions, and the chooser reads the latest 256 journals from the last seven days. Disabling the panel hides it; installed observers continue recording. To clear saved history, close the chooser and remove that `history` directory. Entries are isolated by tmux socket, server PID, and Linux process start time. Live linked panes use the same session as the HUD; archived entries retain their recorded session. Closed targets are marked `(closed)` and cannot be opened; restarting a server does not redirect old entries to reused pane IDs.
 
 After installing an updated binary, Codex hooks use it on their next event. Run `muxscope install-omp` and `/reload` in existing omp sessions to load the history observer.
 

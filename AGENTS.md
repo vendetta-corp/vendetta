@@ -8,7 +8,7 @@ access is required at runtime.
 
 - `src/ui.rs`: tree, selection, search, jump hints, commands, help, and rendering.
 - `src/tmux.rs`: discovery, terminal capture, popup launch, and exact target navigation.
-- `src/codex.rs`: process ancestry, agent detection, and transcript fallback.
+- `src/codex.rs`: process ancestry, agent detection, transcript fallback, and shared live ranking.
 - `src/hooks.rs` and `integrations/omp.ts`: observer integrations and status records.
 - `src/hud.rs`: rectangular agent panel rendering, running-first recency, and lifecycle.
 - `src/desktop.rs`: owned Kitty layer panel, active Hyprland terminal matching, and geometry.
@@ -29,8 +29,9 @@ access is required at runtime.
   phone-sized terminals. Respect compact mode/threshold and history settings.
 - History defaults to the lower half of the tree area. `g` changes focus; hints and
   preview follow the active list. Show only the latest tracked event per agent,
-  newest first; dedupe across linked sessions before limits and filters. Identify
-  agents by server, provider, PID, and process start time. Keep selection on the
+  matching the HUD's live agents, running-first order, states, titles, and recency.
+  Closed agents follow newest first. Dedupe across linked sessions before limits
+  and filters. Identify agents by server, provider, PID, and process start time. Keep selection on the
   same agent when its event is replaced, and reject closed targets. Use icons for
   activity states, without redundant text
   labels. Never reuse history across tmux server lifetimes.
