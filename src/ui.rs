@@ -1515,6 +1515,7 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
     } else {
         [None, None]
     };
+    let chooser = crate::visibility::Chooser::new(&tmux, client.as_deref()).ok();
     let mut terminal = ratatui::init();
     app.large_icons = large_icons.map(|icon| icon.and_then(|icon| icon.start().ok()));
     let result = (|| -> Result<Option<String>> {
@@ -1950,6 +1951,7 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
     let _ = execute!(std::io::stdout(), event::DisableMouseCapture);
     app.large_icons = [None, None];
     ratatui::restore();
+    drop(chooser);
     if let Some(target) = result? {
         if target == "native" {
             tmux.call(&["choose-tree", "-NZ"])?;

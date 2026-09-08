@@ -12,6 +12,7 @@ access is required at runtime.
 - `src/hooks.rs` and `integrations/omp.ts`: observer integrations and status records.
 - `src/hud.rs`: rectangular agent panel rendering, running-first recency, and lifecycle.
 - `src/desktop.rs`: owned Kitty layer panel, active Hyprland terminal matching, and geometry.
+- `src/visibility.rs`: chooser lifetime records and visibility per client/window.
 - `src/history.rs`: bounded lifecycle journals, deduplication, server identity, and observed fallback.
 - `src/titles.rs`: terminal titles and Codex conversation names.
 - `src/icons.rs` and `src/graphics.rs`: glyph fallbacks and optional Kitty graphics.
@@ -46,7 +47,9 @@ access is required at runtime.
   and release graphics when the chooser closes.
 - The optional HUD is a non-focusable Kitty layer panel inside the active local
   terminal's top-right corner on Hyprland. Never change tmux status options, pane
-  layout, or zoom. Hide on other apps and undersized terminals. Running agents sort
+  layout, or zoom. Hide on other apps, undersized terminals, and while the full
+  chooser is visible on that client. Inactive chooser tabs and other clients must
+  not hide the panel. Ignore stale chooser records after crashes. Running agents sort
   first, then recency. Control only the owned panel through its private socket and
   close it on shutdown. Test desktop panels without changing the user's focus.
 - Preview captures terminal output without sending input or resizing the source pane.

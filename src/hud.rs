@@ -86,7 +86,7 @@ fn enabled(tmux: &Tmux) -> Result<bool> {
     Ok(tmux.call(&["show-options", "-gqv", ENABLED])?.trim() == "1")
 }
 
-fn runtime_file(tmux: &Tmux, extension: &str) -> Result<PathBuf> {
+pub(crate) fn runtime_file(tmux: &Tmux, extension: &str) -> Result<PathBuf> {
     let base = std::env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| {

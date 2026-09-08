@@ -140,7 +140,7 @@ fn descendant(mut pid: u32, ancestor: u32) -> bool {
     false
 }
 
-fn desired(tmux: &Tmux, config: &Hud, rows: usize) -> Result<Option<Geometry>> {
+fn desired(tmux: &Tmux, config: &Hud, rows: usize, choosers: &Path) -> Result<Option<Geometry>> {
     if rows == 0 {
         return Ok(None);
     }
@@ -151,16 +151,20 @@ fn desired(tmux: &Tmux, config: &Hud, rows: usize) -> Result<Option<Geometry>> {
     let clients = tmux.call(&[
         "list-clients",
         "-F",
-        "#{client_pid}\x1f#{client_width}\x1f#{client_height}",
+        "#{client_pid}\x1f#{client_width}\x1f#{client_height}\x1f#{client_name}\x1f#{window_id}",
     ])?;
-    let local_terminal = clients.lines().any(|line| {
-        let f: Vec<_> = line.split('\x1f').collect();
-        f.len() == 3
-            && f[1].parse::<u16>().unwrap_or(0) >= config.min_width
-            && f[2].parse::<u16>().unwrap_or(0) >= config.min_height
-            && descendant(f[0].parse().unwrap_or(0), window.pid)
-    });
-    if !local_terminal {
+    let local_clients: Vec<_> = clients
+        .lines()
+        .map(|line| line.split('\x1f').collect::<Vec<_>>())
+        .filter(|f| {
+            f.len() == 5
+                && f[1].parse::<u16>().unwrap_or(0) >= config.min_width
+                && f[2].parse::<u16>().unwrap_or(0) >= config.min_height
+                && descendant(f[0].parse().unwrap_or(0), window.pid)
+        })
+        .map(|f| (f[3], f[4]))
+        .collect();
+    if local_clients.is_empty() || crate::visibility::visible(tmux, choosers, &local_clients)? {
         return Ok(None);
     }
     let monitors: Vec<Monitor> = json(&["-j", "monitors"])?;
@@ -199,7 +203,7 @@ impl Panel {
     }
 
     pub fn update(&mut self, tmux: &Tmux, config: &Hud, rows: usize) -> Result<()> {
-        let desired = match desired(tmux, config, rows) {
+        let desired = match desired(tmux, config, rows, &self.data.with_extension("choosers")) {
             Ok(value) => value,
             Err(error) => {
                 self.close();

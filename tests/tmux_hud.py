@@ -22,6 +22,7 @@ ENV.pop('NO_COLOR', None)
 master, slave = pty.openpty()
 fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 40, 160, 0, 0))
 client = worker = None
+popups = []
 
 
 def tmux(*args):
@@ -174,6 +175,43 @@ while True:
         wait_for(lambda: tmux('capture-pane', '-p', '-t', view).splitlines()[0] == '╭' + '─' * 22 + '╮', 'renderer did not resize')
         print('PASS real terminal rectangle, colored state/provider icons, titles, and narrow rendering')
 
+        chooser = tmux('new-window', '-d', '-t', 'alpha:', '-n', 'chooser-test', '-P', '-F', '#{pane_id}',
+                       str(BINARY), '--socket', socket, '--client', client_name, '--config', str(config))
+        wait_for(lambda: 'MUXSCOPE' in tmux('capture-pane', '-p', '-t', chooser), 'chooser did not render')
+        assert panels(), 'a chooser on an inactive tab hid the panel'
+        tmux('switch-client', '-c', client_name, '-t', chooser)
+        wait_for(lambda: not panels(), 'visible chooser pane did not hide the panel')
+        tmux('switch-client', '-c', client_name, '-t', first)
+        wait_for(panels, 'leaving the chooser tab did not restore the panel')
+        tmux('send-keys', '-t', chooser, 'q')
+
+        registry = data.with_suffix('.choosers')
+        wait_for(lambda: not list(registry.glob('*.json')), 'chooser registration did not clean up')
+        for killed in (False, True):
+            popup = subprocess.Popen([str(BINARY), '--socket', socket, '--client', client_name,
+                                      '--config', str(config), 'popup'], env=ENV, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            popups.append(popup)
+            record = wait_for(lambda: next(iter(registry.glob('*.json')), None), 'popup did not register')
+            wait_for(lambda: not panels(), 'Alt+S chooser popup did not hide panel')
+            if killed:
+                os.kill(json.loads(record.read_text())['pid'], signal.SIGKILL)
+            else:
+                os.write(master, b'q')
+            wait_for(lambda: popup.poll() is not None, 'popup did not close')
+            wait_for(panels, 'closing popup did not restore panel')
+            wait_for(lambda: not record.exists(), 'closed or killed popup left stale registration')
+
+        foreign = registry / 'foreign.json'
+        record = dict(pid=os.getpid(), start=process_start(os.getpid()), tty='/dev/unused-fixture', client='remote-fixture')
+        foreign.write_text(json.dumps(record))
+        time.sleep(0.5)
+        assert panels(), 'a popup on another client hid the local panel'
+        record.update(start='wrong-process-start', client=client_name)
+        foreign.write_text(json.dumps(record))
+        wait_for(lambda: not foreign.exists(), 'PID reuse was not rejected')
+        assert panels()
+        print('PASS chooser pane visibility, Alt+S popup hide/restore, abnormal exits, other-client isolation, PID reuse')
+
         records[0].update(state='approval', updated_ms=now + 1000)
         (hook_dir / f'{records[0]["pid"]}.json').write_text(json.dumps(records[0]))
         wait_for(lambda: any(r['state'] == 'approval' for r in summary()), 'hook status did not refresh')
@@ -223,5 +261,7 @@ while True:
             subprocess.run(['tmux', '-L', SERVER, 'detach-client', '-t', os.ttyname(slave)], env=ENV, capture_output=True, timeout=5)
             client.wait(timeout=5)
         subprocess.run(['tmux', '-L', SERVER, 'kill-server'], env=ENV, capture_output=True, timeout=5)
+        for popup in popups:
+            popup.wait(timeout=5)
         os.close(master)
         os.close(slave)

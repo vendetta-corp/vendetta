@@ -163,6 +163,8 @@ muxscope hud toggle
 
 The panel requires a **local Hyprland desktop and Kitty's `kitten panel`** with `--edge=none` and remote panel resizing. It follows the active terminal connected to your tmux server and hides when you switch to another application. It cannot take keyboard focus or reserve desktop space. Your tmux bar, pane layout, and zoom stay unchanged. The panel covers a small portion of terminal output; `hud stop` closes it. Alt+S opens the full chooser as usual.
 
+The panel hides automatically while the full Muxscope chooser is visible, including the Alt+S popup, and returns when you close it or switch away. Opening the chooser on another client, such as your phone, does not hide the local panel.
+
 Start it from your local desktop, or add this to your tmux config when the tmux server inherits `WAYLAND_DISPLAY` and `HYPRLAND_INSTANCE_SIGNATURE`:
 
 ```tmux

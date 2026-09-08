@@ -11,6 +11,7 @@ mod preview;
 mod titles;
 mod tmux;
 mod ui;
+mod visibility;
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
