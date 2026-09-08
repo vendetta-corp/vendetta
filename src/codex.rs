@@ -4,7 +4,7 @@ use serde_json::Value;
 use std::{
     collections::HashMap,
     fs::{self, File},
-    io::{Read, Seek, SeekFrom},
+    io::{BufRead, BufReader, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
     process::Command,
 };
@@ -145,11 +145,9 @@ impl Transcript {
         if self.offset == 0 || len < self.offset {
             *self = Self::default();
             // Read metadata separately even if the tail starts mid-turn.
-            let mut header = vec![0; 16384];
-            let n = file.read(&mut header)?;
-            if let Some(line) = header[..n].split(|b| *b == b'\n').next()
-                && let Ok(value) = serde_json::from_slice::<Value>(line)
-            {
+            let mut header = Vec::new();
+            BufReader::new((&mut file).take(2 * 1024 * 1024)).read_until(b'\n', &mut header)?;
+            if let Ok(value) = serde_json::from_slice::<Value>(&header) {
                 self.session_id = value["payload"]["id"].as_str().unwrap_or_default().into();
                 self.root = value["payload"]["source"]
                     .as_str()
@@ -350,6 +348,23 @@ mod tests {
         s.event(&json!({"type":"response_item","payload":{"type":"function_call_output","call_id":"q"}}));
         assert_eq!(s.state, State::Running);
     }
+    #[test]
+    fn large_session_metadata_still_identifies_root_thread() {
+        use std::io::Write;
+        let mut file = tempfile::NamedTempFile::new().unwrap();
+        writeln!(file, "{}", json!({"type":"session_meta","payload":{"id":"root","source":"cli","base_instructions":"x".repeat(25000)}})).unwrap();
+        writeln!(
+            file,
+            "{}",
+            json!({"type":"event_msg","payload":{"type":"task_complete"}})
+        )
+        .unwrap();
+        let mut transcript = Transcript::default();
+        transcript.read(file.path()).unwrap();
+        assert!(transcript.root);
+        assert_eq!(transcript.signal.state, State::Input);
+    }
+
     #[test]
     fn partial_json_is_read_on_next_refresh() {
         use std::io::Write;
