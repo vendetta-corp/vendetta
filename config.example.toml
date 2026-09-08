@@ -1,0 +1,11 @@
+# Start every session and window expanded. Left/Right change individual branches.
+expanded = true
+refresh_ms = 1000
+# name, activity, or status (approval/input first)
+sort = "activity"
+
+[preview]
+enabled = true
+# Width in terminal columns; the preview hides automatically below this width.
+min_width = 120
+width_percent = 40

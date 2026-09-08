@@ -1,0 +1,1080 @@
+use crate::{
+    codex::{Monitor, State},
+    config::{Config, Sort},
+    tmux::{Pane, Tmux},
+};
+use anyhow::Result;
+use crossterm::{
+    event::{self, Event, KeyCode, KeyEventKind, KeyModifiers, MouseEventKind},
+    execute,
+};
+use ratatui::{
+    prelude::*,
+    widgets::{Block, Borders, Clear, Paragraph, Wrap},
+};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::mpsc,
+    time::{Duration, Instant},
+};
+
+const BG: Color = Color::Rgb(24, 24, 37);
+const FG: Color = Color::Rgb(205, 214, 244);
+const MUTED: Color = Color::Rgb(127, 132, 156);
+const BLUE: Color = Color::Rgb(137, 180, 250);
+const GREEN: Color = Color::Rgb(166, 227, 161);
+const YELLOW: Color = Color::Rgb(249, 226, 175);
+const RED: Color = Color::Rgb(243, 139, 168);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Session,
+    Window,
+    Pane,
+}
+
+#[derive(Clone)]
+struct Row {
+    key: String,
+    parent: Option<String>,
+    kind: Kind,
+    pane: usize,
+    members: Vec<usize>,
+    label: String,
+}
+
+impl Row {
+    fn target(&self, panes: &[Pane]) -> String {
+        let p = &panes[self.pane];
+        match self.kind {
+            Kind::Session => p.session.clone(),
+            Kind::Window => format!("{}:{}", p.session, p.window),
+            Kind::Pane => format!("{}:{}.{}", p.session, p.window, p.id),
+        }
+    }
+}
+
+#[derive(Default)]
+enum Mode {
+    #[default]
+    Normal,
+    Search,
+    Jump(String),
+    Help,
+    Rename(String),
+    Kill {
+        targets: Vec<(Kind, String)>,
+        typed: String,
+    },
+}
+
+struct App {
+    panes: Vec<Pane>,
+    rows: Vec<Row>,
+    selected: usize,
+    offset: usize,
+    height: usize,
+    expanded: HashMap<String, bool>,
+    tags: HashSet<String>,
+    query: String,
+    codex_only: bool,
+    attention_only: bool,
+    reverse: bool,
+    mode: Mode,
+    config: Config,
+    error: String,
+    preview: String,
+    preview_pane: String,
+    preview_time: Instant,
+    tree_area: Rect,
+}
+
+fn states<'a>(row: &'a Row, panes: &'a [Pane]) -> impl Iterator<Item = State> + 'a {
+    row.members
+        .iter()
+        .flat_map(|i| panes[*i].agents.iter().map(|a| a.state))
+}
+
+fn color(state: State) -> Color {
+    match state {
+        State::Running => GREEN,
+        State::Input => YELLOW,
+        State::Approval => RED,
+        State::Idle => BLUE,
+        State::Unknown => MUTED,
+    }
+}
+
+fn summary(row: &Row, panes: &[Pane]) -> String {
+    let mut counts = [0; 5];
+    for state in states(row, panes) {
+        counts[state.priority() as usize] += 1;
+    }
+    [
+        State::Approval,
+        State::Input,
+        State::Running,
+        State::Idle,
+        State::Unknown,
+    ]
+    .iter()
+    .filter_map(|s| match counts[s.priority() as usize] {
+        0 => None,
+        1 => Some(format!("● {}", s.label())),
+        n => Some(format!("● {} {n}", s.label())),
+    })
+    .collect::<Vec<_>>()
+    .join("  ")
+}
+
+fn clean(text: &str) -> String {
+    text.chars()
+        .filter(|c| !c.is_control() || *c == '\n' || *c == '\t')
+        .collect()
+}
+
+fn shorten_home(path: &str) -> String {
+    std::env::var("HOME")
+        .ok()
+        .and_then(|h| {
+            path.strip_prefix(&h)
+                .filter(|s| s.is_empty() || s.starts_with('/'))
+                .map(|s| format!("~{s}"))
+        })
+        .unwrap_or_else(|| path.to_string())
+}
+
+fn hint(index: usize) -> String {
+    if index < 10 {
+        index.to_string()
+    } else {
+        let n = index - 10;
+        format!(
+            "{}{}",
+            (b'a' + (n / 26 % 26) as u8) as char,
+            (b'a' + (n % 26) as u8) as char
+        )
+    }
+}
+
+impl App {
+    fn new(config: Config) -> Self {
+        Self {
+            panes: vec![],
+            rows: vec![],
+            selected: 0,
+            offset: 0,
+            height: 20,
+            expanded: HashMap::new(),
+            tags: HashSet::new(),
+            query: String::new(),
+            codex_only: false,
+            attention_only: false,
+            reverse: false,
+            mode: Mode::Normal,
+            config,
+            error: String::new(),
+            preview: String::new(),
+            preview_pane: String::new(),
+            preview_time: Instant::now() - Duration::from_secs(10),
+            tree_area: Rect::default(),
+        }
+    }
+
+    fn is_expanded(&self, key: &str) -> bool {
+        !self.query.is_empty() || *self.expanded.get(key).unwrap_or(&self.config.expanded)
+    }
+
+    fn rebuild(&mut self) {
+        let old = self.rows.get(self.selected).map(|r| r.key.clone());
+        let query = self.query.to_lowercase();
+        let words: Vec<_> = query.split_whitespace().collect();
+        let mut sessions: HashMap<String, Vec<usize>> = HashMap::new();
+        for (i, p) in self.panes.iter().enumerate() {
+            if self.codex_only && p.agents.is_empty() {
+                continue;
+            }
+            if self.attention_only
+                && !p
+                    .agents
+                    .iter()
+                    .any(|a| matches!(a.state, State::Input | State::Approval))
+            {
+                continue;
+            }
+            let searchable = format!(
+                "{} {} {} {} {} {}",
+                p.session_name,
+                p.window_name,
+                p.command,
+                p.cwd,
+                p.id,
+                p.agents
+                    .iter()
+                    .map(|a| format!("codex {} {}", a.state.label(), a.detail))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            )
+            .to_lowercase();
+            if !words.iter().all(|q| searchable.contains(q)) {
+                continue;
+            }
+            sessions.entry(p.session.clone()).or_default().push(i);
+        }
+        let mut sessions: Vec<_> = sessions.into_iter().collect();
+        sessions.sort_by(|(_, a), (_, b)| {
+            let pa = &self.panes[a[0]];
+            let pb = &self.panes[b[0]];
+            let order = match self.config.sort {
+                Sort::Name => pa
+                    .session_name
+                    .to_lowercase()
+                    .cmp(&pb.session_name.to_lowercase()),
+                Sort::Activity => pb.activity.cmp(&pa.activity),
+                Sort::Status => {
+                    let rank = |members: &[usize]| {
+                        members
+                            .iter()
+                            .flat_map(|i| self.panes[*i].agents.iter())
+                            .map(|a| a.state.priority())
+                            .min()
+                            .unwrap_or(5)
+                    };
+                    rank(a).cmp(&rank(b))
+                }
+            }
+            .then_with(|| pa.session_name.cmp(&pb.session_name));
+            if self.reverse { order.reverse() } else { order }
+        });
+        let mut rows = Vec::new();
+        for (session, mut members) in sessions {
+            members.sort_by_key(|i| (self.panes[*i].window_index, self.panes[*i].index));
+            let representative = *members
+                .iter()
+                .find(|i| self.panes[**i].window_active && self.panes[**i].active)
+                .unwrap_or(&members[0]);
+            rows.push(Row {
+                key: session.clone(),
+                parent: None,
+                kind: Kind::Session,
+                pane: representative,
+                label: self.panes[representative].session_name.clone(),
+                members: members.clone(),
+            });
+            if !self.is_expanded(&session) {
+                continue;
+            }
+            let mut windows: Vec<Vec<usize>> = Vec::new();
+            for i in members {
+                if windows
+                    .last()
+                    .is_some_and(|w| self.panes[w[0]].window == self.panes[i].window)
+                {
+                    windows.last_mut().unwrap().push(i);
+                } else {
+                    windows.push(vec![i]);
+                }
+            }
+            for window in windows {
+                let representative = *window
+                    .iter()
+                    .find(|i| self.panes[**i].active)
+                    .unwrap_or(&window[0]);
+                let p = &self.panes[representative];
+                let key = format!("{}:{}", session, p.window);
+                rows.push(Row {
+                    key: key.clone(),
+                    parent: Some(session.clone()),
+                    kind: Kind::Window,
+                    pane: representative,
+                    label: format!(
+                        "{}: {}{}",
+                        p.window_index,
+                        p.window_name,
+                        if p.window_active { " *" } else { "" }
+                    ),
+                    members: window.clone(),
+                });
+                if !self.is_expanded(&key) {
+                    continue;
+                }
+                for i in window {
+                    let p = &self.panes[i];
+                    rows.push(Row {
+                        key: format!("{key}.{}", p.id),
+                        parent: Some(key.clone()),
+                        kind: Kind::Pane,
+                        pane: i,
+                        label: format!(
+                            "{} {}{}  {}",
+                            p.index,
+                            p.id,
+                            if p.active { " *" } else { "" },
+                            p.command
+                        ),
+                        members: vec![i],
+                    });
+                }
+            }
+        }
+        self.rows = rows;
+        self.selected = old
+            .and_then(|key| self.rows.iter().position(|r| r.key == key))
+            .unwrap_or(self.selected.min(self.rows.len().saturating_sub(1)));
+        self.keep_visible();
+    }
+
+    fn keep_visible(&mut self) {
+        if self.selected < self.offset {
+            self.offset = self.selected;
+        }
+        if self.selected >= self.offset + self.height {
+            self.offset = self.selected.saturating_sub(self.height.saturating_sub(1));
+        }
+        self.offset = self.offset.min(self.rows.len().saturating_sub(self.height));
+    }
+
+    fn move_by(&mut self, delta: isize) {
+        self.selected = self
+            .selected
+            .saturating_add_signed(delta)
+            .min(self.rows.len().saturating_sub(1));
+        self.keep_visible();
+    }
+
+    fn branch(&mut self, open: bool) {
+        let Some(row) = self.rows.get(self.selected).cloned() else {
+            return;
+        };
+        if open && row.kind != Kind::Pane {
+            if self.is_expanded(&row.key) {
+                self.move_by(1);
+            } else {
+                self.expanded.insert(row.key, true);
+                self.rebuild();
+            }
+        } else if !open {
+            if row.kind != Kind::Pane && self.is_expanded(&row.key) {
+                self.expanded.insert(row.key, false);
+                self.rebuild();
+            } else if let Some(parent) = row.parent
+                && let Some(i) = self.rows.iter().position(|r| r.key == parent)
+            {
+                self.selected = i;
+                self.keep_visible();
+            }
+        }
+    }
+
+    fn all_branches(&mut self, open: bool) {
+        self.config.expanded = open;
+        self.expanded.clear();
+        self.rebuild();
+    }
+
+    fn next_attention(&mut self) {
+        for step in 1..=self.rows.len() {
+            let i = (self.selected + step) % self.rows.len();
+            if self.rows[i].kind == Kind::Pane
+                && states(&self.rows[i], &self.panes)
+                    .any(|s| matches!(s, State::Input | State::Approval))
+            {
+                self.selected = i;
+                self.keep_visible();
+                break;
+            }
+        }
+    }
+
+    fn kill_mode(&mut self, tagged: bool) {
+        let chosen: Vec<_> = self
+            .rows
+            .iter()
+            .enumerate()
+            .filter(|(i, r)| {
+                if tagged {
+                    self.tags.contains(&r.key)
+                } else {
+                    *i == self.selected
+                }
+            })
+            .map(|(_, r)| r)
+            .collect();
+        let targets = chosen
+            .iter()
+            .filter(|r| {
+                !chosen.iter().any(|parent| {
+                    parent.key != r.key
+                        && r.key.starts_with(&format!(
+                            "{}{}",
+                            parent.key,
+                            if parent.kind == Kind::Session {
+                                ":"
+                            } else {
+                                "."
+                            }
+                        ))
+                })
+            })
+            .map(|r| (r.kind, r.target(&self.panes)))
+            .collect::<Vec<_>>();
+        if !targets.is_empty() {
+            self.mode = Mode::Kill {
+                targets,
+                typed: String::new(),
+            };
+        }
+    }
+
+    fn draw(&mut self, frame: &mut Frame) {
+        let area = frame.area();
+        frame.render_widget(Block::default().style(Style::default().bg(BG).fg(FG)), area);
+        if area.width < 35 || area.height < 8 {
+            frame.render_widget(
+                Paragraph::new("Muxscope · enlarge terminal to at least 35 × 8")
+                    .wrap(Wrap { trim: true }),
+                area,
+            );
+            return;
+        }
+        let layout = Layout::vertical([
+            Constraint::Length(2),
+            Constraint::Length(1),
+            Constraint::Min(1),
+            Constraint::Length(2),
+        ])
+        .split(area);
+        let mut unique = HashSet::new();
+        let agents: Vec<_> = self
+            .panes
+            .iter()
+            .flat_map(|p| &p.agents)
+            .filter(|a| unique.insert(a.pid))
+            .collect();
+        let total_sessions = self
+            .panes
+            .iter()
+            .map(|p| &p.session)
+            .collect::<HashSet<_>>()
+            .len();
+        let waiting = agents
+            .iter()
+            .filter(|a| matches!(a.state, State::Input | State::Approval))
+            .count();
+        let running = agents.iter().filter(|a| a.state == State::Running).count();
+        frame.render_widget(
+            Paragraph::new(Line::from(vec![
+                Span::styled(" MUXSCOPE ", Style::default().fg(BLUE).bold()),
+                Span::raw(format!(
+                    " {total_sessions} sessions   {} panes   ",
+                    self.panes.len()
+                )),
+                Span::styled(format!("● {running} running  "), GREEN),
+                Span::styled(format!("● {waiting} waiting  "), YELLOW),
+                Span::styled(format!("{} Codex", agents.len()), MUTED),
+            ])),
+            layout[0],
+        );
+        let mode = if self.attention_only {
+            "NEEDS YOU"
+        } else if self.codex_only {
+            "CODEX"
+        } else {
+            "ALL"
+        };
+        let sort = match self.config.sort {
+            Sort::Name => "name",
+            Sort::Activity => "activity",
+            Sort::Status => "status",
+        };
+        let search = if matches!(self.mode, Mode::Search) {
+            format!(" /{}█", self.query)
+        } else if self.query.is_empty() {
+            " / search".into()
+        } else {
+            format!(" /{}", self.query)
+        };
+        frame.render_widget(
+            Paragraph::new(format!(
+                " {mode}  ·  {sort}{}  ·{search}",
+                if self.reverse { " ↓" } else { "" }
+            ))
+            .style(Style::default().fg(MUTED)),
+            layout[1],
+        );
+        let preview_visible =
+            self.config.preview.enabled && area.width >= self.config.preview.min_width;
+        let body = if preview_visible {
+            Layout::horizontal([
+                Constraint::Percentage(100 - self.config.preview.width_percent),
+                Constraint::Percentage(self.config.preview.width_percent),
+            ])
+            .split(layout[2])
+        } else {
+            Layout::horizontal([Constraint::Percentage(100)]).split(layout[2])
+        };
+        let block = Block::default()
+            .borders(Borders::ALL)
+            .border_style(Style::default().fg(Color::Rgb(69, 71, 90)))
+            .title(format!(
+                " Projects / tabs / panes  {}/{} ",
+                self.selected + usize::from(!self.rows.is_empty()),
+                self.rows.len()
+            ));
+        self.tree_area = block.inner(body[0]);
+        self.height = self.tree_area.height as usize;
+        self.keep_visible();
+        frame.render_widget(block, body[0]);
+        for (visible, row) in self
+            .rows
+            .iter()
+            .skip(self.offset)
+            .take(self.height)
+            .enumerate()
+        {
+            let selected = self.selected == self.offset + visible;
+            let p = &self.panes[row.pane];
+            let state = states(row, &self.panes).min_by_key(|s| s.priority());
+            let indent = match row.kind {
+                Kind::Session => "",
+                Kind::Window => "  ",
+                Kind::Pane => "    ",
+            };
+            let arrow = if row.kind == Kind::Pane {
+                "└"
+            } else if self.is_expanded(&row.key) {
+                "▾"
+            } else {
+                "▸"
+            };
+            let tag = if self.tags.contains(&row.key) {
+                "◆"
+            } else {
+                " "
+            };
+            let prefix = format!(
+                "{} {:>2} {tag} {indent}{arrow} ",
+                if selected { "›" } else { " " },
+                hint(visible)
+            );
+            let available = self
+                .tree_area
+                .width
+                .saturating_sub(prefix.chars().count() as u16);
+            let label_width = (available / 2).min(48);
+            let rect = Rect::new(
+                self.tree_area.x,
+                self.tree_area.y + visible as u16,
+                self.tree_area.width,
+                1,
+            );
+            let style = if selected {
+                Style::default().bg(Color::Rgb(49, 50, 68)).fg(FG).bold()
+            } else {
+                Style::default().fg(FG)
+            };
+            frame.render_widget(Block::default().style(style), rect);
+            frame.render_widget(
+                Paragraph::new(prefix).style(style.fg(if selected { BLUE } else { MUTED })),
+                rect,
+            );
+            let label_rect = Rect::new(rect.x + (rect.width - available), rect.y, label_width, 1);
+            frame.render_widget(
+                Paragraph::new(clean(&row.label)).style(style.fg(if row.kind == Kind::Session {
+                    BLUE
+                } else {
+                    FG
+                })),
+                label_rect,
+            );
+            let remaining = Rect::new(
+                label_rect.right(),
+                rect.y,
+                available.saturating_sub(label_width),
+                1,
+            );
+            let suffix = if state.is_some() {
+                summary(row, &self.panes)
+            } else if p.dead {
+                "exited".into()
+            } else {
+                shorten_home(&p.cwd)
+            };
+            frame.render_widget(
+                Paragraph::new(clean(&suffix)).style(style.fg(state.map(color).unwrap_or(MUTED))),
+                remaining,
+            );
+        }
+        if self.rows.is_empty() {
+            frame.render_widget(
+                Paragraph::new(" No matching sessions or panes. Press Esc to clear filters.")
+                    .style(Style::default().fg(MUTED)),
+                self.tree_area,
+            );
+        }
+        if preview_visible {
+            let selected = self.rows.get(self.selected);
+            let title = selected
+                .map(|r| format!(" Preview · {} ", self.panes[r.pane].id))
+                .unwrap_or_else(|| " Preview ".into());
+            let block = Block::default()
+                .borders(Borders::ALL)
+                .border_style(Style::default().fg(Color::Rgb(69, 71, 90)))
+                .title(title);
+            let inner = block.inner(body[1]);
+            frame.render_widget(block, body[1]);
+            let pieces = Layout::vertical([Constraint::Length(4), Constraint::Min(1)]).split(inner);
+            if let Some(row) = selected {
+                let p = &self.panes[row.pane];
+                let details = p
+                    .agents
+                    .iter()
+                    .map(|a| format!("{} · {} · {}", a.state.label(), a.detail, a.source))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                frame.render_widget(
+                    Paragraph::new(clean(&format!(
+                        "{} / {}:{} / pane {}\n{}\n{}",
+                        p.session_name,
+                        p.window_index,
+                        p.window_name,
+                        p.index,
+                        shorten_home(&p.cwd),
+                        details
+                    )))
+                    .style(Style::default().fg(BLUE)),
+                    pieces[0],
+                );
+            }
+            let preview = clean(&self.preview);
+            let lines: Vec<_> = preview.lines().collect();
+            let tail = lines[lines.len().saturating_sub(pieces[1].height as usize)..].join("\n");
+            frame.render_widget(
+                Paragraph::new(tail).style(Style::default().fg(FG)),
+                pieces[1],
+            );
+        }
+        let footer = if !self.error.is_empty() {
+            self.error.clone()
+        } else {
+            " ↑↓/jk move  ←→ fold  Enter jump  0–9 quick jump  f hints  / search  c Codex  a waiting  v preview  ? help  q close".into()
+        };
+        frame.render_widget(
+            Paragraph::new(footer)
+                .style(Style::default().fg(if self.error.is_empty() { MUTED } else { RED }))
+                .wrap(Wrap { trim: true }),
+            layout[3],
+        );
+        match &self.mode {
+            Mode::Help => self.overlay(frame, "Keys", "↑ ↓ / j k       Move selection\n← → / h l       Collapse / expand; move to parent / child\nEnter            Switch to selected session, tab, or pane\n0–9              Jump to a numbered visible row\nf + hint         Jump to any visible row (e.g. f a b)\n/                Search names, paths, commands, Codex state\nEsc              Leave search / clear search and filters\nc / a            Toggle Codex-only / needs-you filter\nTab              Next waiting Codex pane\n+ / -            Expand / collapse all\nSpace            Toggle selected branch\nv                Toggle right preview (when width allows)\nO / r            Cycle sort / reverse sort\nt / T / Ctrl-t   Tag row / all visible rows / clear tags\nx / X            Close selected / tagged (type yes to confirm)\nR                Rename session, tab, or pane title\nb                Open native tmux chooser for other operations\nPgUp PgDn Home End   Page / first / last\nq / Ctrl-c       Close\n\nMouse: click to select, wheel to scroll. Enter to jump.\n\nPress ? or Esc to return."),
+            Mode::Jump(input) => self.overlay(frame, "Jump", &format!("Type the hint beside a visible row: {input}█\nEsc cancels")),
+            Mode::Rename(input) => self.overlay(frame, "Rename", &format!("{input}█\nEnter saves · Esc cancels")),
+            Mode::Kill { targets, typed } => self.overlay(frame, "Close selection", &format!("Close {} selected session(s), tab(s), or pane(s)?\nTheir processes will be terminated.\nType yes and press Enter: {typed}█\nEsc cancels", targets.len())),
+            _ => {}
+        }
+    }
+
+    fn overlay(&self, frame: &mut Frame, title: &str, content: &str) {
+        let area = frame.area();
+        let w = area.width.saturating_sub(4).min(78);
+        let h = (content.lines().count() as u16 + 2).min(area.height.saturating_sub(2));
+        let rect = Rect::new(
+            area.x + (area.width - w) / 2,
+            area.y + (area.height - h) / 2,
+            w,
+            h,
+        );
+        frame.render_widget(Clear, rect);
+        frame.render_widget(
+            Paragraph::new(content)
+                .block(
+                    Block::bordered()
+                        .title(title)
+                        .border_style(Style::default().fg(BLUE)),
+                )
+                .style(Style::default().fg(FG).bg(BG))
+                .wrap(Wrap { trim: false }),
+            rect,
+        );
+    }
+}
+
+pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
+    let refresh = Duration::from_millis(config.refresh_ms);
+    let (sender, receiver) = mpsc::sync_channel(1);
+    let worker_tmux = tmux.clone();
+    std::thread::spawn(move || {
+        let mut monitor = Monitor::default();
+        loop {
+            let result = worker_tmux
+                .panes()
+                .map(|mut panes| {
+                    monitor.refresh(&mut panes);
+                    panes
+                })
+                .map_err(|e| e.to_string());
+            match sender.try_send(result) {
+                Err(mpsc::TrySendError::Disconnected(_)) => break,
+                _ => std::thread::sleep(refresh),
+            }
+        }
+    });
+    let mut app = App::new(config);
+    let mut terminal = ratatui::init();
+    let result = (|| -> Result<Option<String>> {
+        execute!(std::io::stdout(), event::EnableMouseCapture)?;
+        loop {
+            if !matches!(
+                app.mode,
+                Mode::Jump(_) | Mode::Kill { .. } | Mode::Rename(_)
+            ) {
+                while let Ok(result) = receiver.try_recv() {
+                    match result {
+                        Ok(panes) => {
+                            app.panes = panes;
+                            app.rebuild();
+                            app.error.clear();
+                        }
+                        Err(error) => app.error = error,
+                    }
+                }
+            }
+            if let Some(row) = app.rows.get(app.selected) {
+                let pane = &app.panes[row.pane].id;
+                if app.config.preview.enabled
+                    && terminal.size()?.width >= app.config.preview.min_width
+                    && (pane != &app.preview_pane || app.preview_time.elapsed() >= refresh)
+                {
+                    app.preview = tmux.preview(pane).unwrap_or_else(|e| e.to_string());
+                    app.preview_pane = pane.clone();
+                    app.preview_time = Instant::now();
+                }
+            }
+            terminal.draw(|f| app.draw(f))?;
+            if !event::poll(Duration::from_millis(100))? {
+                continue;
+            }
+            let event = event::read()?;
+            if let Event::Mouse(mouse) = event {
+                if matches!(app.mode, Mode::Normal) {
+                    match mouse.kind {
+                        MouseEventKind::ScrollDown => app.move_by(3),
+                        MouseEventKind::ScrollUp => app.move_by(-3),
+                        MouseEventKind::Down(event::MouseButton::Left)
+                            if app
+                                .tree_area
+                                .contains(Position::new(mouse.column, mouse.row)) =>
+                        {
+                            app.selected = (app.offset + (mouse.row - app.tree_area.y) as usize)
+                                .min(app.rows.len().saturating_sub(1));
+                        }
+                        _ => {}
+                    }
+                }
+                continue;
+            }
+            let Event::Key(key) = event else {
+                continue;
+            };
+            if key.kind == KeyEventKind::Release {
+                continue;
+            }
+            if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
+                return Ok(None);
+            }
+            match &mut app.mode {
+                Mode::Search => {
+                    match key.code {
+                        KeyCode::Esc => {
+                            app.query.clear();
+                            app.mode = Mode::Normal;
+                        }
+                        KeyCode::Enter => app.mode = Mode::Normal,
+                        KeyCode::Backspace => {
+                            app.query.pop();
+                        }
+                        KeyCode::Char(c) => app.query.push(c),
+                        KeyCode::Down => app.move_by(1),
+                        KeyCode::Up => app.move_by(-1),
+                        _ => {}
+                    }
+                    app.rebuild();
+                    continue;
+                }
+                Mode::Help => {
+                    if matches!(
+                        key.code,
+                        KeyCode::Esc | KeyCode::Char('?') | KeyCode::Char('q')
+                    ) {
+                        app.mode = Mode::Normal;
+                    }
+                    continue;
+                }
+                Mode::Jump(input) => {
+                    match key.code {
+                        KeyCode::Esc => app.mode = Mode::Normal,
+                        KeyCode::Backspace => {
+                            input.pop();
+                        }
+                        KeyCode::Char(c) if c.is_ascii_alphanumeric() => {
+                            input.push(c);
+                            if let Some(i) = (0..app.height).find(|i| hint(*i) == *input) {
+                                if let Some(row) = app.rows.get(app.offset + i) {
+                                    return Ok(Some(row.target(&app.panes)));
+                                }
+                            } else if input.len() >= 2 {
+                                input.clear();
+                            }
+                        }
+                        _ => {}
+                    }
+                    continue;
+                }
+                Mode::Rename(input) => {
+                    match key.code {
+                        KeyCode::Esc => app.mode = Mode::Normal,
+                        KeyCode::Backspace => {
+                            input.pop();
+                        }
+                        KeyCode::Char(c) => input.push(c),
+                        KeyCode::Enter if !input.trim().is_empty() => {
+                            if let Some(row) = app.rows.get(app.selected) {
+                                let target = row.target(&app.panes);
+                                let args = match row.kind {
+                                    Kind::Session => {
+                                        vec!["rename-session", "-t", &target, "--", input.as_str()]
+                                    }
+                                    Kind::Window => {
+                                        vec!["rename-window", "-t", &target, "--", input.as_str()]
+                                    }
+                                    Kind::Pane => {
+                                        vec!["select-pane", "-t", &target, "-T", input.as_str()]
+                                    }
+                                };
+                                if let Err(e) = tmux.call(&args) {
+                                    app.error = e.to_string();
+                                }
+                            }
+                            app.mode = Mode::Normal;
+                        }
+                        _ => {}
+                    }
+                    continue;
+                }
+                Mode::Kill { targets, typed } => {
+                    match key.code {
+                        KeyCode::Esc => app.mode = Mode::Normal,
+                        KeyCode::Backspace => {
+                            typed.pop();
+                        }
+                        KeyCode::Char(c) => typed.push(c),
+                        KeyCode::Enter if typed == "yes" => {
+                            for (kind, target) in targets.iter() {
+                                let command = match kind {
+                                    Kind::Session => "kill-session",
+                                    Kind::Window => "kill-window",
+                                    Kind::Pane => "kill-pane",
+                                };
+                                if let Err(e) = tmux.call(&[command, "-t", target]) {
+                                    app.error = e.to_string();
+                                }
+                            }
+                            app.tags.clear();
+                            app.mode = Mode::Normal;
+                        }
+                        _ => {}
+                    }
+                    continue;
+                }
+                Mode::Normal => {}
+            }
+            match key.code {
+                KeyCode::Char('q') => return Ok(None),
+                KeyCode::Esc => {
+                    app.query.clear();
+                    app.codex_only = false;
+                    app.attention_only = false;
+                    app.rebuild();
+                }
+                KeyCode::Down | KeyCode::Char('j') => app.move_by(1),
+                KeyCode::Up | KeyCode::Char('k') => app.move_by(-1),
+                KeyCode::PageDown => app.move_by(app.height as isize),
+                KeyCode::PageUp => app.move_by(-(app.height as isize)),
+                KeyCode::Home | KeyCode::Char('g') => {
+                    app.selected = 0;
+                    app.keep_visible();
+                }
+                KeyCode::End | KeyCode::Char('G') => {
+                    app.selected = app.rows.len().saturating_sub(1);
+                    app.keep_visible();
+                }
+                KeyCode::Left | KeyCode::Char('h') => app.branch(false),
+                KeyCode::Right | KeyCode::Char('l') => app.branch(true),
+                KeyCode::Char(' ') => {
+                    if let Some(row) = app.rows.get(app.selected) {
+                        app.branch(!app.is_expanded(&row.key));
+                    }
+                }
+                KeyCode::Char('+') | KeyCode::Char('=') => app.all_branches(true),
+                KeyCode::Char('-') => app.all_branches(false),
+                KeyCode::Char('/') => app.mode = Mode::Search,
+                KeyCode::Char('f') => app.mode = Mode::Jump(String::new()),
+                KeyCode::Char('?') => app.mode = Mode::Help,
+                KeyCode::Char('v') => app.config.preview.enabled = !app.config.preview.enabled,
+                KeyCode::Char('c') => {
+                    app.codex_only = !app.codex_only;
+                    app.rebuild();
+                }
+                KeyCode::Char('a') => {
+                    app.attention_only = !app.attention_only;
+                    app.rebuild();
+                }
+                KeyCode::Tab => app.next_attention(),
+                KeyCode::Char('O') => {
+                    app.config.sort = match app.config.sort {
+                        Sort::Activity => Sort::Name,
+                        Sort::Name => Sort::Status,
+                        Sort::Status => Sort::Activity,
+                    };
+                    app.rebuild();
+                }
+                KeyCode::Char('r') => {
+                    app.reverse = !app.reverse;
+                    app.rebuild();
+                }
+                KeyCode::Char('t') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                    app.tags.clear()
+                }
+                KeyCode::Char('t') => {
+                    if let Some(row) = app.rows.get(app.selected)
+                        && !app.tags.remove(&row.key)
+                    {
+                        app.tags.insert(row.key.clone());
+                    }
+                }
+                KeyCode::Char('T') => {
+                    for row in app.rows.iter().skip(app.offset).take(app.height) {
+                        app.tags.insert(row.key.clone());
+                    }
+                }
+                KeyCode::Char('x') => app.kill_mode(false),
+                KeyCode::Char('X') => app.kill_mode(true),
+                KeyCode::Char('R') => app.mode = Mode::Rename(String::new()),
+                KeyCode::Char('b') => return Ok(Some("native".into())),
+                KeyCode::Enter => {
+                    if let Some(row) = app.rows.get(app.selected) {
+                        return Ok(Some(row.target(&app.panes)));
+                    }
+                }
+                KeyCode::Char(c) if c.is_ascii_digit() => {
+                    if let Some(row) = app.rows.get(app.offset + c.to_digit(10).unwrap() as usize) {
+                        return Ok(Some(row.target(&app.panes)));
+                    }
+                }
+                _ => {}
+            }
+        }
+    })();
+    let _ = execute!(std::io::stdout(), event::DisableMouseCapture);
+    ratatui::restore();
+    if let Some(target) = result? {
+        if target == "native" {
+            tmux.call(&["choose-tree", "-NZ"])?;
+        } else if client.is_none() && std::env::var_os("TMUX").is_none() {
+            tmux.command()
+                .args(["attach-session", "-t", &target])
+                .status()?;
+        } else {
+            tmux.jump(client.as_deref(), &target)?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn panes() -> Vec<Pane> {
+        (0..3)
+            .map(|i| Pane {
+                session: "$1".into(),
+                session_name: "project".into(),
+                attached: true,
+                activity: 1,
+                window: format!("@{}", i / 2),
+                window_index: i / 2,
+                window_name: format!("tab {}", i / 2),
+                window_active: i == 0,
+                id: format!("%{i}"),
+                index: i % 2,
+                active: i % 2 == 0,
+                pid: 100 + i,
+                command: "fish".into(),
+                cwd: "/tmp/project".into(),
+                dead: false,
+                agents: vec![],
+            })
+            .collect()
+    }
+    #[test]
+    fn expanded_tree_includes_every_session_window_and_pane() {
+        let mut app = App::new(Config::default());
+        app.panes = panes();
+        app.rebuild();
+        assert_eq!(app.rows.len(), 6);
+        assert_eq!(app.rows[3].target(&app.panes), "$1:@0.%1");
+        app.all_branches(false);
+        assert_eq!(app.rows.len(), 1);
+        app.branch(true);
+        assert_eq!(app.rows.len(), 3);
+    }
+    #[test]
+    fn searching_opens_ancestors_and_keeps_the_matching_pane() {
+        let mut app = App::new(Config {
+            expanded: false,
+            ..Config::default()
+        });
+        app.panes = panes();
+        app.query = "%1".into();
+        app.rebuild();
+        assert_eq!(app.rows.len(), 3);
+        assert_eq!(app.rows[2].target(&app.panes), "$1:@0.%1");
+    }
+    #[test]
+    fn selection_survives_refresh_and_linked_windows_are_unique() {
+        let mut app = App::new(Config::default());
+        app.panes = panes();
+        app.rebuild();
+        app.selected = 3;
+        let selected = app.rows[3].key.clone();
+        app.panes.reverse();
+        app.rebuild();
+        assert_eq!(app.rows[app.selected].key, selected);
+        let mut linked = app.panes[0].clone();
+        linked.session = "$2".into();
+        linked.session_name = "linked".into();
+        app.panes.push(linked);
+        app.rebuild();
+        let keys: HashSet<_> = app.rows.iter().map(|r| &r.key).collect();
+        assert_eq!(keys.len(), app.rows.len());
+    }
+    #[test]
+    fn render_handles_small_and_wide_terminals() {
+        use ratatui::{Terminal, backend::TestBackend};
+        let mut app = App::new(Config::default());
+        app.panes = panes();
+        app.rebuild();
+        for (w, h) in [(20, 5), (80, 24), (160, 40)] {
+            let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
+            terminal.draw(|f| app.draw(f)).unwrap();
+            let text = terminal
+                .backend()
+                .buffer()
+                .content()
+                .iter()
+                .map(|c| c.symbol())
+                .collect::<String>();
+            assert_eq!(text.contains("Preview"), w >= 120);
+        }
+    }
+}

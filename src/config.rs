@@ -1,0 +1,83 @@
+use anyhow::{Context, Result, ensure};
+use serde::Deserialize;
+use std::path::PathBuf;
+
+#[derive(Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Config {
+    pub expanded: bool,
+    pub refresh_ms: u64,
+    pub sort: Sort,
+    pub preview: Preview,
+}
+
+#[derive(Clone, Copy, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum Sort {
+    Name,
+    Activity,
+    Status,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Preview {
+    pub enabled: bool,
+    pub min_width: u16,
+    pub width_percent: u16,
+}
+
+impl Default for Preview {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            min_width: 120,
+            width_percent: 40,
+        }
+    }
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            expanded: true,
+            refresh_ms: 1000,
+            sort: Sort::Activity,
+            preview: Preview::default(),
+        }
+    }
+}
+
+impl Config {
+    pub fn load(path: Option<PathBuf>) -> Result<Self> {
+        let explicit = path.is_some();
+        let path = path.unwrap_or_else(|| {
+            std::env::var_os("XDG_CONFIG_HOME")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| {
+                    PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config")
+                })
+                .join("muxscope/config.toml")
+        });
+        if !explicit && !path.exists() {
+            return Ok(Self::default());
+        }
+        let raw =
+            std::fs::read_to_string(&path).with_context(|| format!("Read {}", path.display()))?;
+        let config: Self =
+            toml::from_str(&raw).with_context(|| format!("Parse {}", path.display()))?;
+        ensure!(
+            (250..=60_000).contains(&config.refresh_ms),
+            "refresh_ms must be 250..60000"
+        );
+        ensure!(
+            (20..=65).contains(&config.preview.width_percent),
+            "preview.width_percent must be 20..65"
+        );
+        ensure!(
+            config.preview.min_width >= 60,
+            "preview.min_width must be at least 60"
+        );
+        Ok(config)
+    }
+}
