@@ -48,6 +48,8 @@ min_width = 120   # terminal columns
 width_percent = 40
 ```
 
+The preview uses a terminal emulator to mirror the live pane with its ANSI colors, attributes, Unicode, and cursor. It keeps the source terminal’s dimensions; smaller previews show a scrollable viewport without reflowing the application. It follows the cursor vertically, refreshes four times a second, and never resizes the source pane. Enter jumps into the actual terminal to interact.
+
 The preview appears on the **right**, automatically hides below `min_width`, and returns when the terminal grows. `v` toggles it for the current opening. Expansion keys also affect only the current opening; edit TOML to change defaults. Use `--config path.toml` to choose another config.
 
 ## Keys
@@ -69,6 +71,8 @@ Press **`?`** for the shortcut popup; arrows or Page Up/Down scroll it on smalle
 | + / - | Expand/collapse all |
 | Space | Toggle selected branch |
 | v | Toggle right preview |
+| Alt + arrows | Scroll terminal preview vertically / horizontally |
+| V | Resume following the preview cursor |
 | O / r | Cycle sort / reverse sort |
 | t / T / Ctrl+t | Tag selected / visible rows / clear tags |
 | x / X | Close selected / tagged, after typing `yes` |
@@ -77,7 +81,7 @@ Press **`?`** for the shortcut popup; arrows or Page Up/Down scroll it on smalle
 | Page Up/Down, Home/End | Page, first/last row |
 | q / Ctrl+c | Close |
 
-Mouse wheel scrolls; click selects a row. Enter switches to it. Search matches words case-insensitively and keeps matching panes with their ancestor sessions/windows. Jump hints are fixed while hint entry is open. Rename and close targets use tmux IDs, including the originating session for linked windows.
+Mouse wheel scrolls the tree or terminal preview under the pointer; click selects a row. Enter switches to it. Search matches words case-insensitively and keeps matching panes with their ancestor sessions/windows. Jump hints are fixed while hint entry is open. Rename and close targets use tmux IDs, including the originating session for linked windows.
 
 ## Agent state
 

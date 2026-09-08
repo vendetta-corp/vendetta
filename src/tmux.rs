@@ -91,14 +91,27 @@ impl Tmux {
         raw.lines().map(parse_pane).collect()
     }
 
-    pub fn preview(&self, pane: &str) -> Result<String> {
-        let tty = self.call(&["display-message", "-p", "-t", pane, "#{pane_tty}"])?;
+    pub fn preview(&self, pane: &str) -> Result<crate::preview::Preview> {
+        let metadata = self.call(&["display-message", "-p", "-t", pane,
+            "#{pane_width}\x1f#{pane_height}\x1f#{cursor_x}\x1f#{cursor_y}\x1f#{cursor_flag}\x1f#{pane_tty}"])?;
+        let fields: Vec<_> = metadata.trim_end().split('\x1f').collect();
+        anyhow::ensure!(fields.len() == 6, "Invalid tmux preview metadata");
         if std::fs::read_link("/proc/self/fd/0")
-            .is_ok_and(|path| path.to_string_lossy() == tty.trim())
+            .is_ok_and(|path| path.to_string_lossy() == fields[5])
         {
-            return Ok("This pane is running Muxscope.\nSelect another session, tab, or pane to preview it.".into());
+            bail!(
+                "This pane is running Muxscope.\nSelect another session, tab, or pane to preview it."
+            );
         }
-        self.call(&["capture-pane", "-p", "-t", pane, "-S", "-100"])
+        let text = self.call(&["capture-pane", "-e", "-N", "-p", "-t", pane])?;
+        Ok(crate::preview::Preview::new(
+            &text,
+            fields[0].parse()?,
+            fields[1].parse()?,
+            fields[2].parse()?,
+            fields[3].parse()?,
+            fields[4] == "1",
+        ))
     }
 
     pub fn jump(&self, client: Option<&str>, target: &str) -> Result<()> {
