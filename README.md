@@ -18,19 +18,29 @@ Providers use purple `nf-cod-openai` and teal `nf-fae-pi`, without text beside t
 
 ## Install
 
-Requires Linux, tmux 3.2+, and Rust. No daemon or API key is needed.
+Requires Linux, tmux 3.2+, and a current stable Rust toolchain to build. No daemon or API key is needed. Nerd Fonts and fontconfig are optional; the UI has fallbacks for missing glyphs.
 
 ```sh
+git clone https://git.example.com/gngeorgiev/muxscope.git
+cd muxscope
 bash install.sh
 ```
 
 This builds `~/.local/bin/muxscope`, creates the TOML config if absent, merges Codex hooks, and installs the omp extension. Existing integrations are preserved; replaced hook/extension files are backed up.
 
-Add the line in [integrations/tmux.conf](integrations/tmux.conf) to your tmux configuration and source it. **Alt+S** opens the chooser. `muxscope` also works directly, attaching your terminal if launched outside tmux. Use `--socket /path/to/socket` for another server.
+Add this binding to your tmux configuration:
+
+```tmux
+bind-key -n M-s run-shell -b '"$HOME/.local/bin/muxscope" --client #{q:client_name} popup'
+```
+
+Run `tmux source-file integrations/tmux.conf` from this checkout to load the binding into your current server. **Alt+S** opens the chooser. `muxscope` also works directly, attaching your terminal if launched outside tmux. Put `~/.local/bin` on your shell's `PATH` to run it by name. Use `--socket /path/to/socket` for another server.
+
+For a binary-only installation, use `cargo build --release --locked` and copy `target/release/muxscope` into your `PATH`. The app uses built-in defaults when no config exists. You can install each integration separately with `muxscope install-hooks` and `muxscope install-omp`.
 
 Open **`/hooks` in Codex** to review and trust the new Muxscope hooks. Codex skips new hook definitions until they are trusted. Existing running Codex sessions appear immediately through process and transcript discovery.
 
-Restart omp or use **`/reload`** to load its extension. Newer omp versions emit native approval-request events; the installed 15.10.4 release provides running, completed, and `ask` question events, but lacks those native approval events. The extension observes them on releases that emit them. On 15.10.4, `--no-extensions` also prevents this observer from loading.
+Restart omp or use **`/reload`** to load its extension. Running, completed, and `ask` question states come from lifecycle events. Native permission dialogs require an omp release that emits `tool_approval_requested` and `tool_approval_resolved`. When extensions are disabled, Muxscope can still detect the process but cannot receive its lifecycle events.
 
 ## Configuration
 
@@ -54,6 +64,8 @@ width_percent = 40
 `icons = "auto"` checks installed Nerd Fonts for each glyph using fontconfig. If fontconfig or a glyph is missing, that icon uses its fallback. For a remote terminal or different font setup, set `icons = "nerd"` to force glyphs or `icons = "text"` to force fallbacks. Detection runs once when the chooser opens.
 
 `large_openai_icon = true` and `large_pi_icon = true` let Muxscope draw each provider badge as a graphic occupying two columns and one row. It rasterizes the installed font glyphs itself; no terminal font configuration is needed. This currently works with Kitty and tmux passthrough enabled. Other terminals, unavailable graphics, or missing fonts keep the ordinary icon or text fallback. Set either option to `false` to use that provider’s ordinary glyph everywhere.
+
+For the larger badges in Kitty, enable `set -g allow-passthrough on` in tmux. Muxscope checks this setting without changing it.
 
 The preview uses a terminal emulator to mirror the live pane with its ANSI colors, attributes, Unicode, and cursor. It keeps the source terminal’s dimensions; smaller previews show a scrollable viewport without reflowing the application. It follows the cursor vertically, refreshes four times a second, and never resizes the source pane. Enter jumps into the actual terminal to interact.
 
@@ -97,14 +109,38 @@ Linux process ancestry maps agents to tmux panes. A status record is used only w
 
 Codex's active rollout files provide a fallback for existing sessions. This transcript format is not a stable API; `source` in `muxscope snapshot` distinguishes hooks, extensions, transcripts, and process-only detection. Running agents never become idle merely because they have been quiet. Transcript discovery and hooks do not store conversation text in Muxscope's state; preview reads the selected tmux pane locally.
 
+## Diagnostics
+
+`muxscope snapshot` prints the current server as JSON, including agent titles, states, and the source of each status. Add `--socket /path/to/socket` to inspect another server.
+
+If a process has an unknown status, check that its Codex hooks are trusted or its omp extension is loaded. If a title looks wrong, compare the snapshot with `tmux list-panes -a -F '#{pane_id} #{pane_title}'`. Font detection runs on the machine running Muxscope; use the `icons` config setting when that differs from the machine rendering your terminal.
+
+## Development
+
+Rust builds the application. Python 3 and tmux run the terminal integration tests; Bun runs the omp extension test. See [AGENTS.md](AGENTS.md) for the source map and change guidelines.
+
 ```sh
-muxscope snapshot              # JSON view of the current server
-cargo test
-cargo clippy --all-targets -- -D warnings
-bun test tests/omp.test.ts     # extension lifecycle checks
-python3 tests/tmux_smoke.py    # isolated tmux server; requires a release build
-python3 tests/tmux_live.py     # installed defaults; temporary client on the current server
-python3 tests/tmux_live.py --kitty # graphics passthrough, popup placement, and cleanup
+cargo fmt --check
+cargo test --locked
+cargo clippy --all-targets --locked -- -D warnings
+bun test tests/omp.test.ts
+cargo build --release --locked
+python3 tests/tmux_smoke.py
 ```
 
+The smoke test creates and removes its own isolated tmux server. For testing against a running server, install the current binary and Alt+S binding first:
+
+```sh
+python3 tests/tmux_live.py
+python3 tests/tmux_live.py --kitty
+```
+
+The live test creates a temporary session and a separate client on your server. It checks the installed defaults, titles, preview, direct jump hints, and Alt+S popup navigation. `--kitty` additionally checks graphics transmission and cleanup; it requires the graphics configuration described above.
+
 Integration contracts: [Codex hooks](https://learn.chatgpt.com/docs/hooks), [omp extensions](https://github.com/can1357/oh-my-pi/blob/main/docs/extensions.md), [tmux commands](https://man.openbsd.org/tmux).
+
+## License
+
+[AGPL-3.0](LICENSE). Running a modified Muxscope as a network service means
+publishing its source under the same license. For a commercial license without
+that requirement, contact the author.

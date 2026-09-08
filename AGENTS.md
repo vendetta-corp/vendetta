@@ -1,0 +1,62 @@
+# Working on Muxscope
+
+Muxscope is a Linux Rust TUI for navigating tmux sessions, windows, and panes
+with live Codex and omp status. Keep it local: no service, credentials, or network
+access is required at runtime.
+
+## Source map
+
+- `src/ui.rs`: tree, selection, search, jump hints, commands, help, and rendering.
+- `src/tmux.rs`: discovery, terminal capture, popup launch, and exact target navigation.
+- `src/codex.rs`: process ancestry, agent detection, and transcript fallback.
+- `src/hooks.rs` and `integrations/omp.ts`: observer integrations and status records.
+- `src/titles.rs`: terminal titles and Codex conversation names.
+- `src/icons.rs` and `src/graphics.rs`: glyph fallbacks and optional Kitty graphics.
+- `src/preview.rs`: terminal emulator and viewport scrolling.
+- `src/config.rs` and `config.example.toml`: configuration and defaults.
+- `install.sh`: local binary, initial config, and integration installation.
+
+## Behavior to preserve
+
+- Defaults show agents and expand sessions to tabs; panes appear on demand.
+- Provider badges and status icons accompany titles. Session rows show one
+  status icon per agent in tab/pane order, without provider labels or counts.
+- Every displayed jump hint works directly. Reserve command keys from hint
+  prefixes; subsequent hint letters must not trigger ordinary commands.
+- Keep README shortcuts and the `?` popup consistent with the key handler.
+- Nerd Font glyphs and Kitty graphics are optional. Preserve per-icon fallbacks
+  and release graphics when the chooser closes.
+- Preview captures terminal output without sending input or resizing the source pane.
+- Navigate with exact tmux IDs and the originating client, including linked windows.
+  Quote shell arguments in popup commands; pass ordinary tmux arguments directly.
+- Match status records to both PID and Linux process start time. Quiet output
+  alone must not make a running agent idle.
+- Hooks and extensions only observe events. They must not make approval decisions,
+  block the agent on errors, or store prompts, messages, or tool arguments.
+- Preserve other hooks, extensions, and existing config when installing.
+
+## Validation
+
+Run checks relevant to the change. Rust changes use `cargo fmt --check`,
+`cargo test --locked`, and `cargo clippy --all-targets --locked -- -D warnings`.
+Extension changes use `bun test tests/omp.test.ts`.
+
+For navigation, input handling, or terminal rendering, build with
+`cargo build --release --locked` and run `python3 tests/tmux_smoke.py`.
+The test uses an isolated server. For a live integration check, install the current
+binary, then run `python3 tests/tmux_live.py`; add `--kitty` for graphics checks.
+The live popup binding launches the installed binary even when the test's
+`--binary` argument points elsewhere.
+
+Live tests must use their own sessions and clients, preserve user sessions, and
+detach their client before removing the owned session. Wait for rendered state
+instead of assuming a fixed delay. Raw terminal output can contain partial redraws;
+assert navigation results or rendered screen state. Keep captured transcripts and
+credentials out of the repository. Never repurpose `HOME` or `CODEX_HOME` in tests.
+
+## Changes and commits
+
+Keep changes focused and preserve unrelated user edits. Commit each meaningful
+change before starting the next independent change. Update the README and example
+config when public behavior or defaults change. Do not add compatibility shims or
+migrations unless requested.

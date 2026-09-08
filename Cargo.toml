@@ -2,7 +2,8 @@
 name = "muxscope"
 version = "0.1.0"
 edition = "2024"
-description = "An expanded tmux chooser with live Codex activity"
+description = "A tmux chooser with live Codex and omp agent status"
+repository = "https://git.example.com/gngeorgiev/muxscope"
 license = "AGPL-3.0-only"
 
 [dependencies]
