@@ -63,7 +63,8 @@ access is required at runtime.
   the panel's own tab bar hidden and its remote-control socket private.
 - Preview is read-only until explicitly entered with the configured shortcut.
   Then forward keys and bracketed paste only to the pinned pane/process; Ctrl+C
-  belongs to that terminal. The configured return key stays local. Preserve list
+  belongs to that terminal. The configured entry key toggles back to navigation;
+  it and the additional return key stay local. Preserve list
   selection, reject closed/restarted targets, clean up temporary paste buffers,
   and never resize the source. Compact interaction uses the full content area.
   Keep its configurable frame rate independent of agent scanning; don't add input

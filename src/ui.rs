@@ -290,6 +290,15 @@ impl App {
                 && !self.config.compact.active(width, height))
     }
 
+    fn preview_return_keys(&self) -> String {
+        [Action::PreviewEnter, Action::PreviewExit]
+            .map(|action| self.config.keys.label(action))
+            .into_iter()
+            .filter(|keys| !keys.is_empty())
+            .collect::<Vec<_>>()
+            .join("/")
+    }
+
     fn selected_history(&self) -> Option<&crate::history::Entry> {
         self.history_rows
             .get(self.history_selected)
@@ -1318,7 +1327,7 @@ impl App {
                         format!(
                             " Terminal · {} · {} return ",
                             p.id,
-                            self.config.keys.label(Action::PreviewExit)
+                            self.preview_return_keys()
                         )
                     } else {
                         format!(" Preview · {} ", p.id)
@@ -1412,7 +1421,7 @@ impl App {
         } else if self.interaction.is_some() {
             format!(
                 "Typing in terminal · {} returns to navigation",
-                self.config.keys.label(Action::PreviewExit)
+                self.preview_return_keys()
             )
         } else {
             [
@@ -1629,7 +1638,10 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                 let result = match &event {
                     Event::Key(key) if key.kind == KeyEventKind::Release => continue,
                     Event::Key(key)
-                        if app.config.keys.action(*key) == Some(Action::PreviewExit) =>
+                        if matches!(
+                            app.config.keys.action(*key),
+                            Some(Action::PreviewEnter | Action::PreviewExit)
+                        ) =>
                     {
                         app.interaction = None;
                         continue;

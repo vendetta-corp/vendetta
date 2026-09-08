@@ -112,6 +112,11 @@ min_width = 60
         wait_for(lambda: f'Terminal · {pane}' in screen(),
                  'Kitty Shift+Enter did not enter the preview (it may have become ordinary Enter)')
         assert received.read_bytes() == b'', 'Entering preview sent input'
+        key('shift+enter')
+        wait_for(lambda: f'Preview · {pane}' in screen(), 'Shift+Enter did not toggle back to navigation')
+        assert received.read_bytes() == b'', 'Toggle shortcut reached the terminal'
+        key('shift+enter')
+        wait_for(lambda: f'Terminal · {pane}' in screen(), 'Shift+Enter did not reenter the terminal')
         kitty('send-text', '--match', 'id:' + window, 'quick operation')
         key('ctrl+c')
         key('up')

@@ -36,7 +36,7 @@ actions! {
     Jump: "Enter explicit jump mode" => ["f"],
     Help: "Show shortcuts / return" => ["?"],
     Preview: "Toggle right preview" => ["v"],
-    PreviewEnter: "Type in the preview terminal" => ["Shift+Enter"],
+    PreviewEnter: "Toggle preview terminal focus" => ["Shift+Enter"],
     PreviewExit: "Return from terminal to navigation" => ["Alt+q"],
     PreviewUp: "Scroll preview up" => ["Alt+Up"],
     PreviewDown: "Scroll preview down" => ["Alt+Down"],

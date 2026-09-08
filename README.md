@@ -154,7 +154,7 @@ The preview uses a terminal emulator to mirror the live pane with its ANSI color
 
 The preview appears on the **right**, automatically hides below `min_width` or while compact mode is active, and returns when the terminal grows. `v` toggles it for the current opening. Expansion keys also affect only the current opening; edit TOML to change defaults. Use `--config path.toml` to choose another config.
 
-Press **Shift+Enter** to type in the preview while keeping Muxscope open. Its green border and return-key hint show when input is active. Ordinary keys, arrows, Ctrl+C, and bracketed paste go to that terminal; **Alt+Q** returns to navigation with your selection preserved. History updates cannot redirect typing, and a closed or restarted pane ends interaction. On compact screens, the terminal temporarily fills the content area. The mouse wheel still scrolls the preview viewport.
+Press **Shift+Enter** to toggle between typing in the preview and navigating Muxscope. Its green border and return-key hint show when input is active. Ordinary keys, arrows, Ctrl+C, and bracketed paste go to that terminal; **Alt+Q** also returns to navigation with your selection preserved. History updates cannot redirect typing, and a closed or restarted pane ends interaction. On compact screens, the terminal temporarily fills the content area. The mouse wheel still scrolls the preview viewport.
 
 Remap `preview_enter` and `preview_exit` under `[keys]`; keep at least one exit shortcut. For Shift+Enter in tmux, add:
 
@@ -235,7 +235,7 @@ Press **`?`** for the shortcut popup; arrows or Page Up/Down scroll it on smalle
 | ↑/↓ or j/k | Move |
 | ←/→ or h/l | Fold/unfold; move to parent/child |
 | Enter | Switch to selected session, tab, or pane |
-| Shift+Enter / Alt+Q | Enter preview terminal / return to navigation |
+| Shift+Enter / Alt+Q | Toggle preview terminal focus / return to navigation |
 | 0–9 | Select the numbered visible row; Enter opens it |
 | aa, ab, … | Select a row by its displayed hint, such as `a h`; Enter opens it |
 | f, then row hint | Enter explicit jump mode |
