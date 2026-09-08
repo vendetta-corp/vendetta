@@ -1,7 +1,7 @@
 use crate::{
     codex::{Monitor, State},
     config::{Config, Expand, Sort, View},
-    graphics::LargeIcon,
+    graphics::{IconRenderer, LargeIcon},
     icons::{Icon, IconSet},
     preview::{Preview, Scroll},
     tmux::{Pane, Tmux},
@@ -1014,18 +1014,27 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
         }
     });
     let mut app = App::new(config);
-    let large_icons = [
+    let requested_icons = [
         (app.config.large_openai_icon, Icon::Codex, [203, 166, 247]),
         (app.config.large_pi_icon, Icon::Pi, [148, 226, 213]),
     ]
     .map(|(enabled, icon, rgb)| {
         let glyph = app.icons.get(icon);
         if enabled && glyph.chars().count() == 1 {
-            LargeIcon::prepare(&tmux, client.as_deref(), glyph.chars().next().unwrap(), rgb).ok()
+            Some((glyph.chars().next().unwrap(), rgb))
         } else {
             None
         }
     });
+    let large_icons = if requested_icons.iter().any(Option::is_some) {
+        let mut renderer = IconRenderer::new(&tmux, client.as_deref()).ok();
+        requested_icons.map(|request| {
+            let (glyph, rgb) = request?;
+            renderer.as_mut()?.prepare(glyph, rgb).ok()
+        })
+    } else {
+        [None, None]
+    };
     let mut terminal = ratatui::init();
     app.large_icons = large_icons.map(|icon| icon.and_then(|icon| icon.start().ok()));
     let result = (|| -> Result<Option<String>> {

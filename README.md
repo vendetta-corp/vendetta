@@ -67,7 +67,7 @@ width_percent = 40
 
 `relative_jumps = true` restarts hints from the current selection: the selected row is `0`, followed by `1`, `2`, `3`, and then letter hints. Selecting `5`, then `1`, moves five rows forward and then one more. Numbering wraps through the other visible rows after reaching the bottom. Hints update whenever the selection moves and stay fixed while you type a multi-letter hint. Set `relative_jumps = false` to number from the top of the visible list.
 
-`icons = "auto"` checks installed Nerd Fonts for each glyph using fontconfig. If fontconfig or a glyph is missing, that icon uses its fallback. For a remote terminal or different font setup, set `icons = "nerd"` to force glyphs or `icons = "text"` to force fallbacks. Detection runs once when the chooser opens.
+`icons = "auto"` checks installed Nerd Fonts for each glyph using one fontconfig inventory per launch. If fontconfig or a glyph is missing, that icon uses its fallback. For a remote terminal or different font setup, set `icons = "nerd"` to force glyphs or `icons = "text"` to force fallbacks.
 
 `large_openai_icon = true` and `large_pi_icon = true` let Muxscope draw each provider badge as a graphic occupying two columns and one row. It rasterizes the installed font glyphs itself; no terminal font configuration is needed. This currently works with Kitty and tmux passthrough enabled. Other terminals, unavailable graphics, or missing fonts keep the ordinary icon or text fallback. Set either option to `false` to use that provider’s ordinary glyph everywhere.
 

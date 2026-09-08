@@ -1,5 +1,5 @@
 use crate::{codex::State, config::Icons};
-use std::process::Command;
+use std::{collections::HashSet, process::Command};
 
 #[derive(Clone, Copy)]
 #[repr(usize)]
@@ -46,20 +46,20 @@ pub struct IconSet {
 
 impl IconSet {
     pub fn detect(mode: Icons) -> Self {
-        Self::resolve(mode, |glyph| {
-            let code = glyph.chars().next().unwrap() as u32;
-            // Check exact coverage: older Nerd Fonts may lack newer icons.
-            // Missing fontconfig or a failed query gives a readable fallback.
+        // One inventory preserves per-glyph coverage without starting fontconfig
+        // separately for every icon. Explicit modes never query local fonts.
+        let available = if matches!(mode, Icons::Auto) {
             Command::new("fc-list")
-                .args([&format!(":charset={code:x}"), "-f", "%{family}\n"])
+                .args(["-f", "%{family}\t%{charset}\n"])
                 .output()
-                .is_ok_and(|output| {
-                    output.status.success()
-                        && String::from_utf8_lossy(&output.stdout)
-                            .lines()
-                            .any(|family| family.to_ascii_lowercase().contains("nerd font"))
-                })
-        })
+                .ok()
+                .filter(|output| output.status.success())
+                .map(|output| nerd_font_coverage(&String::from_utf8_lossy(&output.stdout)))
+                .unwrap_or_default()
+        } else {
+            HashSet::new()
+        };
+        Self::resolve(mode, |glyph| available.contains(glyph))
     }
 
     fn resolve(mode: Icons, available: impl Fn(&str) -> bool) -> Self {
@@ -88,9 +88,54 @@ impl IconSet {
     }
 }
 
+fn nerd_font_coverage(inventory: &str) -> HashSet<&'static str> {
+    let mut available = HashSet::new();
+    for line in inventory.lines() {
+        let Some((family, charset)) = line.split_once('\t') else {
+            continue;
+        };
+        if !family.to_ascii_lowercase().contains("nerd font") {
+            continue;
+        }
+        for range in charset.split_ascii_whitespace() {
+            let (start, end) = range.split_once('-').unwrap_or((range, range));
+            let (Ok(start), Ok(end)) =
+                (u32::from_str_radix(start, 16), u32::from_str_radix(end, 16))
+            else {
+                continue;
+            };
+            for (glyph, _) in GLYPHS {
+                if (start..=end).contains(&(glyph.chars().next().unwrap() as u32)) {
+                    available.insert(glyph);
+                }
+            }
+        }
+    }
+    available
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn font_inventory_checks_ranges_and_combines_only_nerd_font_coverage() {
+        let inventory = "Generic Font\tec81 f128\n\
+            Older Nerd Font\te200-e2a9 f04b-f04c\n\
+            Symbols NERD FONT,Symbols NF\tf0ecd\n\
+            Broken Nerd Font\tnot-hex ec81- eab6-eab4 100000000\n";
+        let available = nerd_font_coverage(inventory);
+        let icons = IconSet::resolve(Icons::Auto, |glyph| available.contains(glyph));
+        assert_eq!(icons.get(Icon::Codex), "Codex");
+        assert_eq!(icons.get(Icon::Pi), "\u{e22c}");
+        assert_eq!(icons.state(State::Running), "\u{f04b}");
+        assert_eq!(icons.state(State::Idle), "\u{f04c}");
+        assert_eq!(icons.state(State::Approval), "\u{f0ecd}");
+        assert_eq!(icons.state(State::Input), "?");
+        assert_eq!(icons.get(Icon::Collapsed), "▸");
+        assert!(nerd_font_coverage("").is_empty());
+        assert!(nerd_font_coverage("malformed output").is_empty());
+    }
 
     #[test]
     fn automatic_fallback_is_independent_for_each_glyph() {

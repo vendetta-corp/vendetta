@@ -2,6 +2,7 @@ use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use ratatui::{style::Color, text::Span};
 use std::{
+    collections::{HashMap, hash_map::Entry},
     io::Write,
     process::Command,
     time::{SystemTime, UNIX_EPOCH},
@@ -18,8 +19,14 @@ pub struct LargeIcon {
     active: bool,
 }
 
-impl LargeIcon {
-    pub fn prepare(tmux: &Tmux, client: Option<&str>, glyph: char, rgb: [u8; 3]) -> Result<Self> {
+// Shared only during startup; providers usually resolve to the same font file.
+pub struct IconRenderer {
+    passthrough: bool,
+    fonts: HashMap<String, fontdue::Font>,
+}
+
+impl IconRenderer {
+    pub fn new(tmux: &Tmux, client: Option<&str>) -> Result<Self> {
         let passthrough = std::env::var_os("TMUX").is_some();
         let terminal = if let Some(client) = client {
             tmux.call(&["list-clients", "-F", "#{client_name}\x1f#{client_termname}"])?
@@ -42,6 +49,13 @@ impl LargeIcon {
                 "tmux passthrough unavailable"
             );
         }
+        Ok(Self {
+            passthrough,
+            fonts: HashMap::new(),
+        })
+    }
+
+    pub fn prepare(&mut self, glyph: char, rgb: [u8; 3]) -> Result<LargeIcon> {
         let output = Command::new("fc-match")
             .args([
                 &format!("Symbols Nerd Font:charset={:x}", glyph as u32),
@@ -50,9 +64,22 @@ impl LargeIcon {
             ])
             .output()?;
         ensure!(output.status.success(), "Symbol font unavailable");
-        let data = std::fs::read(String::from_utf8(output.stdout)?.trim())?;
-        let font = fontdue::Font::from_bytes(data, fontdue::FontSettings::default())
-            .map_err(anyhow::Error::msg)?;
+        let path = String::from_utf8(output.stdout)?.trim().to_owned();
+        let font = match self.fonts.entry(path) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => {
+                let data = std::fs::read(entry.key())?;
+                let font = fontdue::Font::from_bytes(data, fontdue::FontSettings::default())
+                    .map_err(anyhow::Error::msg)?;
+                entry.insert(font)
+            }
+        };
+        LargeIcon::render(font, glyph, rgb, self.passthrough)
+    }
+}
+
+impl LargeIcon {
+    fn render(font: &fontdue::Font, glyph: char, rgb: [u8; 3], passthrough: bool) -> Result<Self> {
         ensure!(
             font.lookup_glyph_index(glyph) != 0,
             "Provider glyph unavailable"
