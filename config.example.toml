@@ -19,7 +19,7 @@ sort = "activity"
 # Optional top-right rectangle on Kitty/Hyprland: muxscope hud start.
 enabled = true
 max_agents = 5
-width_px = 480
+width_px = 640
 # Omit font settings to inherit Kitty's configured font and size.
 # font_family = "Source Code Pro SemiBold"
 # font_size = 14.0

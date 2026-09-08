@@ -179,7 +179,7 @@ Repeated starts share one monitor per tmux server. The monitor exits with the se
 [hud]
 enabled = true
 max_agents = 5     # 1–20, across all projects
-width_px = 480    # logical desktop pixels, 160–1600
+width_px = 640    # logical desktop pixels, 160–1600
 # Font and size inherit Kitty's configuration unless overridden:
 # font_family = "Source Code Pro SemiBold"
 # font_size = 14.0 # points, 6–36

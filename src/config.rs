@@ -177,7 +177,7 @@ impl Default for Hud {
         Self {
             enabled: true,
             max_agents: 5,
-            width_px: 480,
+            width_px: 640,
             font_size: None,
             font_family: None,
             margin_px: 12,

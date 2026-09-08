@@ -344,9 +344,9 @@ mod tests {
         };
         let config = Hud::default();
         let rect = geometry(&window, &monitor, &config, 3, 40).unwrap();
-        assert_eq!(rect.left, 1148);
+        assert_eq!(rect.left, 988);
         assert_eq!(rect.top, 50);
-        assert_eq!(rect.width, 480);
+        assert_eq!(rect.width, 640);
         assert_eq!(rect.lines, 5);
         assert!(
             geometry(

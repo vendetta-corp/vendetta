@@ -147,8 +147,8 @@ while True:
         assert all(r['provider'] == 'codex' for r in summary())
         args = panels()[0]['args']
         assert '--focus-policy=not-allowed' in args and '--exclusive-zone=-1' in args
-        assert '--edge=none' in args and '--margin-left=1158' in args and '--margin-top=92' in args, args
-        assert '--lines=5' in args and '--columns=480px' in args, args
+        assert '--edge=none' in args and '--margin-left=998' in args and '--margin-top=92' in args, args
+        assert '--lines=5' in args and '--columns=640px' in args, args
         assert '--config=NONE' not in args and 'tab_bar_style=hidden' in args, args
         assert not any(arg.startswith(('font_size=', 'font_family=')) for arg in args), args
         assert options() == original_options
