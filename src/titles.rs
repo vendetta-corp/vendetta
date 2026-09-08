@@ -18,6 +18,28 @@ struct Entry {
     thread_name: String,
 }
 
+pub fn choose(terminal: &str, conversation: Option<&str>, project: &str, cwd: &str) -> String {
+    let terminal = terminal
+        .trim_start_matches(|c: char| c.is_whitespace() || ('\u{2800}'..='\u{28ff}').contains(&c))
+        .trim();
+    let directory = Path::new(cwd)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default();
+    let generic = terminal.is_empty()
+        || [project, directory, "codex", "omp"]
+            .iter()
+            .any(|name| terminal.eq_ignore_ascii_case(name));
+    if generic {
+        conversation
+            .filter(|s| !s.is_empty())
+            .unwrap_or(terminal)
+            .into()
+    } else {
+        terminal.into()
+    }
+}
+
 impl Titles {
     pub fn refresh(&mut self, path: &Path) -> std::io::Result<()> {
         let mut file = File::open(path)?;
@@ -61,6 +83,31 @@ impl Titles {
 mod tests {
     use super::*;
     use std::io::Write;
+    #[test]
+    fn prefers_custom_osc_titles_but_uses_conversation_name_for_project_spinners() {
+        assert_eq!(
+            choose(
+                "⠏ project",
+                Some("Fix authentication"),
+                "project",
+                "/work/project"
+            ),
+            "Fix authentication"
+        );
+        assert_eq!(
+            choose(
+                "Deploying staging",
+                Some("Fix authentication"),
+                "project",
+                "/work/project"
+            ),
+            "Deploying staging"
+        );
+        assert_eq!(
+            choose("⠏ project", None, "project", "/work/project"),
+            "project"
+        );
+    }
     #[test]
     fn follows_automatic_names_and_renames_without_consuming_partial_entries() {
         let mut file = tempfile::NamedTempFile::new().unwrap();

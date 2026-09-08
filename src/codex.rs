@@ -335,10 +335,12 @@ impl Monitor {
             let title = if provider == "codex" {
                 let titles = self.titles.entry(index_path.clone()).or_default();
                 let _ = titles.refresh(&index_path);
-                titles
-                    .get(&session_id)
-                    .unwrap_or(&panes[index].title)
-                    .to_string()
+                crate::titles::choose(
+                    &panes[index].title,
+                    titles.get(&session_id),
+                    &panes[index].session_name,
+                    &panes[index].cwd,
+                )
             } else {
                 panes[index].title.clone()
             };

@@ -2,7 +2,7 @@
 
 A Rust tmux chooser with live Codex and [omp](https://omp.sh) status. Select sessions, windows (tabs), and individual panes, then press Enter to switch. The default view shows agents, with sessions expanded to tabs. Pane rows are available with Right or `+`.
 
-Tabs show the generated Codex conversation name (from its session index), with live terminal titles as a fallback. Names update after a rename and are searchable. omp uses its terminal title.
+Tabs show custom terminal titles published through shell escape codes. When Codex publishes only a project name or spinner, its generated conversation name is more useful and is shown instead. Titles stay live and are searchable. omp uses its terminal title.
 
 Status is shown on each pane and summarized on its tab and session:
 
