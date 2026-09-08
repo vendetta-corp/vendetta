@@ -90,6 +90,12 @@ impl Tmux {
     }
 
     pub fn preview(&self, pane: &str) -> Result<String> {
+        let tty = self.call(&["display-message", "-p", "-t", pane, "#{pane_tty}"])?;
+        if std::fs::read_link("/proc/self/fd/0")
+            .is_ok_and(|path| path.to_string_lossy() == tty.trim())
+        {
+            return Ok("This pane is running Muxscope.\nSelect another session, tab, or pane to preview it.".into());
+        }
         self.call(&["capture-pane", "-p", "-t", pane, "-S", "-100"])
     }
 
@@ -100,6 +106,31 @@ impl Tmux {
         }
         args.extend(["-t", target]);
         self.call(&args)?;
+        Ok(())
+    }
+
+    pub fn popup(&self, client: &str) -> Result<()> {
+        let quote = |s: &str| format!("'{}'", s.replace('\'', "'\"'\"'"));
+        let executable = std::env::current_exe()?;
+        let command = format!(
+            "exec {} --socket {} --client {}",
+            quote(&executable.to_string_lossy()),
+            quote(&self.socket.to_string_lossy()),
+            quote(client)
+        );
+        self.call(&[
+            "display-popup",
+            "-c",
+            client,
+            "-E",
+            "-w",
+            "95%",
+            "-h",
+            "95%",
+            "-T",
+            " Muxscope ",
+            &command,
+        ])?;
         Ok(())
     }
 }

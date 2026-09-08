@@ -4,7 +4,7 @@ mod hooks;
 mod tmux;
 mod ui;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 
@@ -26,6 +26,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Action {
+    /// Open a popup on the explicit originating tmux client.
+    Popup,
     /// Print a live snapshot as JSON.
     Snapshot,
     /// Record a Codex lifecycle hook from stdin. Always exits successfully.
@@ -52,6 +54,9 @@ fn main() -> Result<()> {
     }
     let tmux = tmux::Tmux::new(cli.socket)?;
     match cli.command {
+        Some(Action::Popup) => {
+            tmux.popup(cli.client.as_deref().context("popup requires --client")?)
+        }
         Some(Action::Snapshot) => {
             let mut monitor = codex::Monitor::default();
             let mut panes = tmux.panes()?;

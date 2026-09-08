@@ -81,6 +81,7 @@ struct App {
     attention_only: bool,
     reverse: bool,
     mode: Mode,
+    help_scroll: u16,
     config: Config,
     error: String,
     preview: String,
@@ -191,6 +192,7 @@ impl App {
             attention_only: false,
             reverse: false,
             mode: Mode::Normal,
+            help_scroll: 0,
             config,
             error: String::new(),
             preview: String::new(),
@@ -718,6 +720,14 @@ impl App {
         frame.render_widget(Clear, rect);
         frame.render_widget(
             Paragraph::new(content)
+                .scroll((
+                    if matches!(self.mode, Mode::Help) {
+                        self.help_scroll
+                    } else {
+                        0
+                    },
+                    0,
+                ))
                 .block(
                     Block::bordered()
                         .title(title)
@@ -833,6 +843,17 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                     continue;
                 }
                 Mode::Help => {
+                    match key.code {
+                        KeyCode::Down | KeyCode::Char('j') => {
+                            app.help_scroll = (app.help_scroll + 1).min(30)
+                        }
+                        KeyCode::Up | KeyCode::Char('k') => {
+                            app.help_scroll = app.help_scroll.saturating_sub(1)
+                        }
+                        KeyCode::PageDown => app.help_scroll = (app.help_scroll + 10).min(30),
+                        KeyCode::PageUp => app.help_scroll = app.help_scroll.saturating_sub(10),
+                        _ => {}
+                    }
                     if matches!(
                         key.code,
                         KeyCode::Esc | KeyCode::Char('?') | KeyCode::Char('q')
@@ -950,7 +971,10 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                 KeyCode::Char('-') => app.all_branches(false),
                 KeyCode::Char('/') => app.mode = Mode::Search,
                 KeyCode::Char('f') => app.mode = Mode::Jump(String::new()),
-                KeyCode::Char('?') => app.mode = Mode::Help,
+                KeyCode::Char('?') => {
+                    app.help_scroll = 0;
+                    app.mode = Mode::Help;
+                }
                 KeyCode::Char('v') => app.config.preview.enabled = !app.config.preview.enabled,
                 KeyCode::Char('c') => {
                     app.agent_filter = (app.agent_filter + 1) % 4;
