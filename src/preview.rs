@@ -37,12 +37,15 @@ impl Preview {
     pub fn viewport(&self, scroll: &mut Scroll, area: Rect) -> Viewport<'_> {
         let (height, width) = self.size();
         if scroll.follow {
-            scroll.row = self
-                .parser
-                .screen()
-                .cursor_position()
-                .0
-                .saturating_sub(area.height.saturating_sub(1));
+            let cursor = self.parser.screen().cursor_position().0;
+            let bottom = height.saturating_sub(area.height);
+            // Input prompts can have borders, hints, or status rows beneath the
+            // cursor. Keep those rows when the cursor fits in the bottom view.
+            scroll.row = if cursor >= bottom {
+                bottom
+            } else {
+                cursor.saturating_sub(area.height.saturating_sub(1))
+            };
             scroll.col = 0;
         }
         scroll.row = scroll.row.min(height.saturating_sub(area.height));
@@ -163,5 +166,20 @@ mod tests {
         assert_eq!(view.cell(0, 0).unwrap().contents(), "2");
         assert_eq!(view.cell(1, 2).unwrap().contents(), "e");
         assert_eq!(preview.size(), (3, 6));
+    }
+
+    #[test]
+    fn following_keeps_footer_rows_below_the_cursor_visible() {
+        let text = "row 0\nrow 1\nrow 2\nrow 3\ninput\nfooter\n";
+        let preview = Preview::new(text, 8, 6, 0, 4, true);
+        let mut scroll = Scroll::default();
+        let view = preview.viewport(&mut scroll, Rect::new(0, 0, 8, 3));
+        assert_eq!(view.cell(2, 0).unwrap().contents(), "f");
+        assert_eq!(view.cursor_position(), (1, 0));
+
+        let preview = Preview::new(text, 8, 6, 0, 1, true);
+        let view = preview.viewport(&mut scroll, Rect::new(0, 0, 8, 3));
+        assert_eq!(view.cell(0, 0).unwrap().contents(), "r");
+        assert_eq!(view.cursor_position(), (1, 0));
     }
 }
