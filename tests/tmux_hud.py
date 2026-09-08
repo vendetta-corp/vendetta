@@ -149,6 +149,8 @@ while True:
         assert '--focus-policy=not-allowed' in args and '--exclusive-zone=-1' in args
         assert '--edge=none' in args and '--margin-left=1158' in args and '--margin-top=92' in args, args
         assert '--lines=5' in args and '--columns=480px' in args, args
+        assert '--config=NONE' not in args and 'tab_bar_style=hidden' in args, args
+        assert not any(arg.startswith(('font_size=', 'font_family=')) for arg in args), args
         assert options() == original_options
         assert before == tmux('display-message', '-p', '-t', first, '#{pane_width}x#{pane_height}:#{pane_active}')
         os.write(master, b'KEYBOARD STILL WORKS\r')
@@ -220,6 +222,10 @@ while True:
         window['at'] = [100, 100]
         (temp / 'activewindow.json').write_text(json.dumps(window))
         wait_for(lambda: 'margin-left=1288' in commands('@')[-1]['args'], 'rectangle did not follow terminal')
+        config.write_text('icons = "text"\n[hud]\nmax_agents = 2\nwidth_px = 400\nfont_size = 16\nfont_family = "DejaVu Sans Mono"\nrefresh_ms = 250\n')
+        wait_for(lambda: any('font_size=16' in panel['args'] and 'font_family=DejaVu Sans Mono' in panel['args'] for panel in panels()), 'font overrides did not reload')
+        config.write_text('icons = "text"\n[hud]\nmax_agents = 2\nwidth_px = 400\nrefresh_ms = 250\n')
+        wait_for(lambda: any(not any(arg.startswith(('font_size=', 'font_family=')) for arg in panel['args']) for panel in panels()), 'Kitty font inheritance did not return')
         window['pid'] = 0
         (temp / 'activewindow.json').write_text(json.dumps(window))
         wait_for(lambda: not panels(), 'rectangle remained over another app')
@@ -232,7 +238,7 @@ while True:
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 40, 160, 0, 0))
         os.kill(client.pid, signal.SIGWINCH)
         wait_for(panels, 'rectangle did not return after resize')
-        print('PASS hook/config updates, count/width changes, terminal movement, app switching, phone resizing')
+        print('PASS hook/config updates, font inheritance/overrides, count/width changes, terminal movement, app switching, phone resizing')
 
         tmux('resize-pane', '-Z', '-t', first)
         wait_for(lambda: len(summary()) == 2, 'rectangle did not update during zoom')

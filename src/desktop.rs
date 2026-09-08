@@ -65,7 +65,7 @@ struct Geometry {
     top: i32,
     width: i32,
     lines: usize,
-    font: u32,
+    font: (Option<u32>, Option<String>),
 }
 
 impl Geometry {
@@ -79,7 +79,13 @@ impl Geometry {
     }
 }
 
-fn geometry(window: &Window, monitor: &Monitor, config: &Hud, rows: usize) -> Option<Geometry> {
+fn geometry(
+    window: &Window,
+    monitor: &Monitor,
+    config: &Hud,
+    rows: usize,
+    terminal_rows: u16,
+) -> Option<Geometry> {
     if rows == 0
         || window.hidden
         || window.size[0] <= 0
@@ -101,7 +107,11 @@ fn geometry(window: &Window, monitor: &Monitor, config: &Hud, rows: usize) -> Op
         .min(mw);
     // Reserve a conservative amount of vertical room. Let Kitty measure actual
     // line height: estimating pixel height here clips rows at fractional scaling.
-    let height = ((rows + 2) as f32 * (config.font_size * 2.5).ceil()).ceil() as i32;
+    let line_height = config.font_size.map_or_else(
+        || window.size[1] as f32 / f32::from(terminal_rows.max(1)),
+        |size| size * 2.5,
+    );
+    let height = ((rows + 2) as f32 * line_height.ceil()).ceil() as i32;
     if width < 160 || height > window.size[1] - 2 * margin || height > mh {
         return None;
     }
@@ -113,7 +123,10 @@ fn geometry(window: &Window, monitor: &Monitor, config: &Hud, rows: usize) -> Op
         top,
         width,
         lines: rows + 2,
-        font: config.font_size.to_bits(),
+        font: (
+            config.font_size.map(f32::to_bits),
+            config.font_family.clone(),
+        ),
     })
 }
 
@@ -162,16 +175,20 @@ fn desired(tmux: &Tmux, config: &Hud, rows: usize, choosers: &Path) -> Result<Op
                 && f[2].parse::<u16>().unwrap_or(0) >= config.min_height
                 && descendant(f[0].parse().unwrap_or(0), window.pid)
         })
-        .map(|f| (f[3], f[4]))
+        .map(|f| (f[3], f[4], f[2].parse::<u16>().unwrap_or(1)))
         .collect();
-    if local_clients.is_empty() || crate::visibility::visible(tmux, choosers, &local_clients)? {
+    let visible_clients: Vec<_> = local_clients
+        .iter()
+        .map(|(name, window, _)| (*name, *window))
+        .collect();
+    if local_clients.is_empty() || crate::visibility::visible(tmux, choosers, &visible_clients)? {
         return Ok(None);
     }
     let monitors: Vec<Monitor> = json(&["-j", "monitors"])?;
     Ok(monitors
         .iter()
         .find(|m| m.id == window.monitor)
-        .and_then(|m| geometry(&window, m, config, rows)))
+        .and_then(|m| geometry(&window, m, config, rows, local_clients[0].2)))
 }
 
 pub struct Panel {
@@ -242,7 +259,6 @@ impl Panel {
                     "--focus-policy=not-allowed",
                     "--exclusive-zone=-1",
                     "--app-id=muxscope-hud",
-                    "--config=NONE",
                 ])
                 .arg(format!("--output-name={}", geometry.output))
                 .arg(format!("--listen-on=unix:{}", self.socket.display()))
@@ -255,9 +271,15 @@ impl Panel {
                     "foreground=#cdd6f4",
                     "-o",
                     "window_padding_width=0",
-                ])
-                .arg("-o")
-                .arg(format!("font_size={}", config.font_size));
+                    "-o",
+                    "tab_bar_style=hidden",
+                ]);
+            if let Some(size) = config.font_size {
+                command.arg("-o").arg(format!("font_size={size}"));
+            }
+            if let Some(family) = &config.font_family {
+                command.arg("-o").arg(format!("font_family={family}"));
+            }
             for setting in geometry.settings() {
                 command.arg(format!("--{setting}"));
             }
@@ -321,7 +343,7 @@ mod tests {
             hidden: false,
         };
         let config = Hud::default();
-        let rect = geometry(&window, &monitor, &config, 3).unwrap();
+        let rect = geometry(&window, &monitor, &config, 3, 40).unwrap();
         assert_eq!(rect.left, 1148);
         assert_eq!(rect.top, 50);
         assert_eq!(rect.width, 480);
@@ -334,11 +356,12 @@ mod tests {
                 },
                 &monitor,
                 &config,
-                3
+                3,
+                40
             )
             .is_none()
         );
-        assert!(geometry(&Window::default(), &monitor, &config, 0).is_none());
+        assert!(geometry(&Window::default(), &monitor, &config, 0, 40).is_none());
         assert!(descendant(std::process::id(), std::process::id()));
         assert!(!descendant(std::process::id(), 0));
     }

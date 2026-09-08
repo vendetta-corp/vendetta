@@ -163,6 +163,8 @@ muxscope hud toggle
 
 The panel requires a **local Hyprland desktop and Kitty's `kitten panel`** with `--edge=none` and remote panel resizing. It follows the active terminal connected to your tmux server and hides when you switch to another application. It cannot take keyboard focus or reserve desktop space. Your tmux bar, pane layout, and zoom stay unchanged. The panel covers a small portion of terminal output; `hud stop` closes it. Alt+S opens the full chooser as usual.
 
+The panel loads your configured Kitty font and size, including settings from included files, when it opens. Omit `hud.font_family` and `hud.font_size` to inherit them, or set either for a panel-specific override.
+
 The panel hides automatically while the full Muxscope chooser is visible, including the Alt+S popup, and returns when you close it or switch away. Opening the chooser on another client, such as your phone, does not hide the local panel.
 
 Start it from your local desktop, or add this to your tmux config when the tmux server inherits `WAYLAND_DISPLAY` and `HYPRLAND_INSTANCE_SIGNATURE`:
@@ -178,7 +180,9 @@ Repeated starts share one monitor per tmux server. The monitor exits with the se
 enabled = true
 max_agents = 5     # 1–20, across all projects
 width_px = 480    # logical desktop pixels, 160–1600
-font_size = 12.0  # points, 6–36
+# Font and size inherit Kitty's configuration unless overridden:
+# font_family = "Source Code Pro SemiBold"
+# font_size = 14.0 # points, 6–36
 margin_px = 12    # inset from the terminal corner, 0–200
 min_width = 100   # hide below this terminal width in columns
 min_height = 24   # hide below this terminal height in rows

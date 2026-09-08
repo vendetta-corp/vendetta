@@ -164,7 +164,8 @@ pub struct Hud {
     pub enabled: bool,
     pub max_agents: usize,
     pub width_px: u16,
-    pub font_size: f32,
+    pub font_size: Option<f32>,
+    pub font_family: Option<String>,
     pub margin_px: u16,
     pub min_width: u16,
     pub min_height: u16,
@@ -177,7 +178,8 @@ impl Default for Hud {
             enabled: true,
             max_agents: 5,
             width_px: 480,
-            font_size: 12.0,
+            font_size: None,
+            font_family: None,
             margin_px: 12,
             min_width: 100,
             min_height: 24,
@@ -262,8 +264,19 @@ impl Config {
             "hud.width_px must be 160..1600"
         );
         ensure!(
-            config.hud.font_size.is_finite() && (6.0..=36.0).contains(&config.hud.font_size),
+            config
+                .hud
+                .font_size
+                .is_none_or(|size| size.is_finite() && (6.0..=36.0).contains(&size)),
             "hud.font_size must be 6..36"
+        );
+        ensure!(
+            config
+                .hud
+                .font_family
+                .as_ref()
+                .is_none_or(|font| !font.trim().is_empty()),
+            "hud.font_family must not be empty"
         );
         ensure!(config.hud.margin_px <= 200, "hud.margin_px must be 0..200");
         ensure!(

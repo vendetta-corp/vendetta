@@ -20,7 +20,9 @@ sort = "activity"
 enabled = true
 max_agents = 5
 width_px = 480
-font_size = 12.0
+# Omit font settings to inherit Kitty's configured font and size.
+# font_family = "Source Code Pro SemiBold"
+# font_size = 14.0
 margin_px = 12
 min_width = 100
 min_height = 24

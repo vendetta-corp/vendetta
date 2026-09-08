@@ -52,6 +52,8 @@ access is required at runtime.
   not hide the panel. Ignore stale chooser records after crashes. Running agents sort
   first, then recency. Control only the owned panel through its private socket and
   close it on shutdown. Test desktop panels without changing the user's focus.
+  Inherit Kitty's configured font and size unless overridden in `[hud]`. Keep
+  the panel's own tab bar hidden and its remote-control socket private.
 - Preview captures terminal output without sending input or resizing the source pane.
 - Navigate with exact tmux IDs and the originating client, including linked windows.
   Pass popup commands as an argument vector to bypass shell startup; pass ordinary
