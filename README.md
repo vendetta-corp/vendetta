@@ -162,9 +162,14 @@ Remap `preview_enter` and `preview_exit` under `[keys]`; keep at least one exit 
 set -s extended-keys on
 set -s extended-keys-format csi-u
 set -as terminal-features ',xterm-kitty:extkeys'
+# Ask Kitty for distinct modified keys, and reset them when tmux detaches.
+set -as terminal-overrides ',xterm-kitty:Eneks=\E[=1u:Dseks=\E[=0u'
 ```
 
-These settings allow apps to request distinct modified keys. They are also in `integrations/tmux.conf`.
+These settings allow apps to request distinct modified keys. Kitty needs the
+override because it uses its own keyboard protocol. They are also in
+`integrations/tmux.conf`. After reloading tmux config, detach and reattach existing
+clients so their terminal capabilities are refreshed.
 
 ## Floating agent panel
 

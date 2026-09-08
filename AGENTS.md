@@ -90,6 +90,10 @@ Preview changes also run `python3 tests/tmux_preview.py`; use `--socket` for an
 owned-session animation check on the live server and `--fps` to check overrides.
 Input changes run `python3 tests/tmux_input.py`, also with `--socket` on the live
 server after installing its documented extended-key settings. Never type into user panes.
+Keyboard protocol or terminal setup changes also run `python3 tests/kitty_input.py
+--to unix:/path/to/kitty.sock`, adding `--socket` for the live tmux server. This
+uses Kitty's real key encoder in an owned background tab; injecting encoded bytes
+into a PTY does not verify that a terminal can produce those keys.
 HUD changes also run `python3 tests/tmux_hud.py`.
 The tests use isolated servers. For a live integration check, install the current
 binary, then run `python3 tests/tmux_live.py`; add `--kitty` for graphics checks.
