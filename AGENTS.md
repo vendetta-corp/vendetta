@@ -59,6 +59,8 @@ access is required at runtime.
   Inherit Kitty's configured font and size unless overridden in `[hud]`. Keep
   the panel's own tab bar hidden and its remote-control socket private.
 - Preview captures terminal output without sending input or resizing the source pane.
+  Keep its configurable frame rate independent of agent scanning; don't add input
+  polling or capture time to the frame interval. Pause capture when hidden or in help.
 - Navigate with exact tmux IDs and the originating client, including linked windows.
   Pass popup commands as an argument vector to bypass shell startup; pass ordinary
   tmux arguments directly too.
@@ -76,6 +78,8 @@ Extension changes use `bun test tests/omp.test.ts`.
 
 For navigation, input handling, or terminal rendering, build with
 `cargo build --release --locked` and run `python3 tests/tmux_smoke.py` and `python3 tests/tmux_history.py`.
+Preview changes also run `python3 tests/tmux_preview.py`; use `--socket` for an
+owned-session animation check on the live server and `--fps` to check overrides.
 HUD changes also run `python3 tests/tmux_hud.py`.
 The tests use isolated servers. For a live integration check, install the current
 binary, then run `python3 tests/tmux_live.py`; add `--kitty` for graphics checks.

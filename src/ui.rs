@@ -1465,6 +1465,7 @@ impl App {
 
 pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
     let refresh = Duration::from_millis(config.refresh_ms);
+    let preview_interval = Duration::from_secs_f64(1.0 / f64::from(config.preview.fps));
     let (sender, receiver) = mpsc::sync_channel(1);
     let worker_tmux = tmux.clone();
     let history_config = config.history.clone();
@@ -1540,11 +1541,16 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                 }
             }
             let size = terminal.size()?;
+            let preview_visible = app.preview_visible(size.width, size.height)
+                && app.selected_pane().is_some()
+                && !matches!(app.mode, Mode::Help);
             if let Some(pane) = app.selected_pane().map(|p| p.id.clone())
-                && app.preview_visible(size.width, size.height)
-                && (pane != app.preview_pane
-                    || app.preview_time.elapsed() >= Duration::from_millis(250))
+                && preview_visible
+                && (pane != app.preview_pane || app.preview_time.elapsed() >= preview_interval)
             {
+                // Schedule from capture start so capture/render time doesn't
+                // accumulate on top of the frame interval.
+                app.preview_time = Instant::now();
                 if pane != app.preview_pane {
                     app.preview_scroll = Scroll::default();
                 }
@@ -1559,10 +1565,16 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                     }
                 }
                 app.preview_pane = pane.clone();
-                app.preview_time = Instant::now();
             }
             terminal.draw(|f| app.draw(f))?;
-            if !event::poll(Duration::from_millis(100))? {
+            let wait = if preview_visible {
+                preview_interval
+                    .saturating_sub(app.preview_time.elapsed())
+                    .min(Duration::from_millis(100))
+            } else {
+                Duration::from_millis(100)
+            };
+            if !event::poll(wait)? {
                 continue;
             }
             let event = event::read()?;

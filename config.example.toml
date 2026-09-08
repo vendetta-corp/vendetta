@@ -36,6 +36,7 @@ height_threshold = 24
 
 [preview]
 enabled = true
+fps = 30 # 1–60; independent of agent refresh_ms
 # Width in terminal columns; hidden below this width and in compact mode.
 min_width = 120
 width_percent = 40

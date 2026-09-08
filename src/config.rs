@@ -79,6 +79,7 @@ pub struct Preview {
     pub enabled: bool,
     pub min_width: u16,
     pub width_percent: u16,
+    pub fps: u16,
 }
 
 impl Default for Preview {
@@ -87,6 +88,7 @@ impl Default for Preview {
             enabled: true,
             min_width: 120,
             width_percent: 40,
+            fps: 30,
         }
     }
 }
@@ -240,6 +242,10 @@ impl Config {
             "preview.min_width must be at least 60"
         );
         ensure!(
+            (1..=60).contains(&config.preview.fps),
+            "preview.fps must be 1..60"
+        );
+        ensure!(
             (20..=80).contains(&config.history.height_percent),
             "history.height_percent must be 20..80"
         );
@@ -330,10 +336,13 @@ mod tests {
         assert!(config.history.enabled);
         assert_eq!(config.history.height_percent, 50);
         assert_eq!(config.keys.label(crate::keys::Action::FocusHistory), "g");
+        assert_eq!(config.preview.fps, 30);
         for invalid in [
             "[history]\nheight_percent = 0",
             "[history]\nmax_entries = 0",
             "[history]\nevents = ['typo']",
+            "[preview]\nfps = 0",
+            "[preview]\nfps = 61",
         ] {
             std::fs::write(file.path(), invalid).unwrap();
             assert!(Config::load(Some(file.path().into())).is_err());
