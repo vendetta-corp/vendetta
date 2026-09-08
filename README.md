@@ -161,15 +161,18 @@ Remap `preview_enter` and `preview_exit` under `[keys]`; keep at least one exit 
 ```tmux
 set -s extended-keys on
 set -s extended-keys-format csi-u
-set -as terminal-features ',xterm-kitty:extkeys'
-# Ask Kitty for distinct modified keys, and reset them when tmux detaches.
-set -as terminal-overrides ',xterm-kitty:Eneks=\E[=1u:Dseks=\E[=0u'
 ```
 
-These settings allow apps to request distinct modified keys. Kitty needs the
-override because it uses its own keyboard protocol. They are also in
-`integrations/tmux.conf`. After reloading tmux config, detach and reattach existing
-clients so their terminal capabilities are refreshed.
+In Kitty, also add this to `kitty.conf` and reload its configuration:
+
+```kitty
+map shift+enter send_text normal,application \x1b[13;2u
+```
+
+This mapping preserves Shift+Enter through tmux while keeping arrow keys,
+Num Lock, and Alt+Shift shortcuts in their ordinary encoding. Programs using
+Kitty's native keyboard protocol retain their own handling. Copyable settings
+are in `integrations/tmux.conf` and `integrations/kitty.conf`.
 
 ## Floating agent panel
 

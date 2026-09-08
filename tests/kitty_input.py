@@ -50,6 +50,7 @@ def wait_for(predicate, description):
 before = active_windows()
 window = popup = client = None
 owned = False
+other_session = None
 with tempfile.TemporaryDirectory(prefix='muxscope-kitty-input-') as temporary:
     temp = Path(temporary)
     try:
@@ -63,11 +64,12 @@ with open(sys.argv[1], "ab", buffering=0) as log:
 ''')
         config = temp / 'config.toml'
         config.write_text('''view = "all"
+focus = "history"
 icons = "text"
 large_openai_icon = false
 large_pi_icon = false
 [history]
-enabled = false
+enabled = true
 [compact]
 mode = "never"
 [preview]
@@ -80,6 +82,30 @@ min_width = 60
         owned = True
         socket = tmux('display-message', '-p', '-t', pane, '#{socket_path}')
         session = tmux('display-message', '-p', '-t', pane, '#{session_id}')
+        second_log = temp / 'second'
+        second = tmux('new-window', '-d', '-t', session + ':', '-n', 'second-fixture',
+                      '-P', '-F', '#{pane_id}', 'python3', str(fixture), str(second_log))
+        state = temp / 'state'
+        journal = state / 'muxscope/history'
+        journal.mkdir(parents=True)
+
+        def process_start(pid):
+            return Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[19]
+
+        server = tmux('display-message', '-p', '#{socket_path},#{pid}')
+        server += ',' + process_start(server.rsplit(',', 1)[1])
+        now = int(time.time() * 1000)
+        entries = []
+        for i, target in enumerate([pane, second]):
+            pid = int(tmux('display-message', '-p', '-t', target, '#{pane_pid}'))
+            entries.append(dict(server=server, pane=target, tmux_session=session, provider='codex',
+                                pid=pid, process_start=process_start(pid), session_id='fixture',
+                                state='input', detail='', updated_ms=now-i*1000,
+                                title=f'Input fixture {i}', project=name, tab=str(i)))
+        (journal / 'fixture.json').write_text(json.dumps(entries))
+        tmux('set-environment', '-t', session, 'XDG_STATE_HOME', str(state))
+        if not args.socket:
+            tmux('bind-key', '-n', 'M-S', 'switch-client', '-l')
         # A background tab preserves the user's active window and its keyboard modes.
         window = kitty('launch', '--type=tab', '--keep-focus', '--tab-title=Muxscope input test',
                        'env', '-u', 'TMUX', '-u', 'TMUX_PANE', 'tmux', '-S', socket,
@@ -100,7 +126,8 @@ min_width = 60
             return kitty('get-text', '--match', 'id:' + window)
 
         def key(*keys):
-            kitty('send-key', '--match', 'id:' + window, *keys)
+            for value in keys:
+                kitty('kitten', '--match', 'id:' + window, str(root / 'tests/kitty_key.py'), value)
 
         wait_for(lambda: 'MUXSCOPE' in screen(), 'Popup did not open')
         # On the live server, filter out all user projects before entering a terminal.
@@ -108,20 +135,29 @@ min_width = 60
         kitty('send-text', '--match', 'id:' + window, name)
         key('enter')
         wait_for(lambda: 'PREVIEW INPUT FIXTURE' in screen(), 'Fixture preview did not appear')
+        for down, up in [('num_lock+down', 'num_lock+up'), ('caps_lock+down', 'caps_lock+up'), ('j', 'k')]:
+            key(down)
+            wait_for(lambda: f'Preview · {second}' in screen(), f'{down} did not navigate history')
+            key(up)
+            wait_for(lambda: f'Preview · {pane}' in screen(), f'{up} did not navigate history')
+        assert received.read_bytes() == second_log.read_bytes() == b'', 'History keys reached a terminal'
+        print('PASS Kitty history arrows with Num Lock and Caps Lock match j/k; no terminal input')
         key('shift+enter')
         wait_for(lambda: f'Terminal · {pane}' in screen(),
                  'Kitty Shift+Enter did not enter the preview (it may have become ordinary Enter)')
         assert received.read_bytes() == b'', 'Entering preview sent input'
-        key('shift+enter')
-        wait_for(lambda: f'Preview · {pane}' in screen(), 'Shift+Enter did not toggle back to navigation')
+        key('num_lock+shift+enter')
+        wait_for(lambda: f'Preview · {pane}' in screen(), 'Shift+Enter with Num Lock did not toggle back to navigation')
         assert received.read_bytes() == b'', 'Toggle shortcut reached the terminal'
         key('shift+enter')
         wait_for(lambda: f'Terminal · {pane}' in screen(), 'Shift+Enter did not reenter the terminal')
         kitty('send-text', '--match', 'id:' + window, 'quick operation')
         key('ctrl+c')
         key('up')
+        key('num_lock+down')
+        key('caps_lock+down')
         key('enter')
-        expected = b'quick operation\x03\x1bOA\r'
+        expected = b'quick operation\x03\x1bOA\x1bOB\x1bOB\r'
         wait_for(lambda: received.read_bytes() == expected, 'Typing or control keys were lost')
         key('alt+q')
         wait_for(lambda: f'Preview · {pane}' in screen(), 'Alt+Q did not return to navigation')
@@ -132,14 +168,24 @@ min_width = 60
         wait_for(lambda: popup.poll() is not None, 'Ordinary Enter did not open the selected target')
         assert received.read_bytes() == expected, 'Opening the selection sent input'
         print('PASS Kitty key encoder → tmux → popup: Shift+Enter, typing, Ctrl+C, arrows, Alt+Q, ordinary Enter')
+        other_session = name + '-other'
+        other = tmux('new-session', '-d', '-s', other_session, '-P', '-F', '#{session_id}', 'sleep', '300')
+        tmux('switch-client', '-c', client, '-t', other)
+        key('alt+shift+s')
+        wait_for(lambda: clients().get(client) == session, 'Alt+Shift+S did not return to the last session')
+        key('num_lock+alt+shift+s')
+        wait_for(lambda: clients().get(client) == other, 'Alt+Shift+S with Num Lock did not return')
+        key('alt+shift+s')
+        wait_for(lambda: clients().get(client) == session, 'Repeated Alt+Shift+S did not return')
+        print('PASS Kitty Alt+Shift+S retains the existing last-session binding')
         # The terminal outside tmux must recover its ordinary keyboard mode.
         detached = temp / 'detached'
         tmux('detach-client', '-t', client, '-E',
              'exec ' + shlex.join(['python3', str(fixture), str(detached)]))
         client = None
         wait_for(detached.exists, 'Client did not detach into the input fixture')
-        key('shift+enter')
-        wait_for(lambda: detached.read_bytes() == b'\r', 'Keyboard mode leaked after tmux detached')
+        key('num_lock+down')
+        wait_for(lambda: detached.read_bytes() == b'\x1bOB', 'Keyboard mode leaked after tmux detached')
         print('PASS Kitty keyboard mode restored after tmux detach')
     finally:
         if client:
@@ -156,6 +202,9 @@ min_width = 60
                 popup.wait(timeout=3)
         if owned:
             subprocess.run([*prefix, 'kill-session', '-t', name], env=env,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if other_session:
+            subprocess.run([*prefix, 'kill-session', '-t', other_session], env=env,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         if not args.socket:
             subprocess.run([*prefix, 'kill-server'], env=env,
