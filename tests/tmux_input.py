@@ -1,0 +1,219 @@
+#!/usr/bin/env python3
+"""Exercise preview input through an owned tmux client and harmless raw terminals."""
+import argparse
+import fcntl
+import json
+import os
+from pathlib import Path
+import pty
+import select
+import struct
+import subprocess
+import tempfile
+import termios
+import time
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--socket')
+args = parser.parse_args()
+binary = Path(__file__).resolve().parents[1] / 'target/release/muxscope'
+name = f'codex-tui-input-{os.getpid()}'
+env = {**os.environ, 'TERM': 'xterm-256color'}
+env.pop('TMUX', None)
+env.pop('TMUX_PANE', None)
+prefix = ['tmux', '-S', args.socket] if args.socket else ['tmux', '-L', name]
+master, slave = pty.openpty()
+fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 48, 180, 0, 0))
+client = None
+owned = False
+wire = bytearray()
+popup = None
+
+
+def tmux(*command):
+    return subprocess.check_output([*prefix, *command], env=env, text=True, timeout=5).rstrip('\n')
+
+
+def drain():
+    while select.select([master], [], [], 0)[0]:
+        try:
+            wire.extend(os.read(master, 65536))
+        except OSError:
+            break
+
+
+def screen():
+    drain()
+    return tmux('capture-pane', '-p', '-t', chooser)
+
+
+def wait_for(predicate, message):
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        drain()
+        if predicate():
+            return
+        time.sleep(.02)
+    if 'chooser' in globals():
+        if popup and popup.poll() is None:
+            print('Fixture input:', received.read_bytes(), 'other:', other.read_bytes())
+        else:
+            print(screen())
+            print('Key mode:', tmux('display-message', '-p', '-t', chooser, '#{pane_key_mode}'))
+    raise AssertionError(message)
+
+
+def raw(data):
+    os.write(master, data)
+    until = time.monotonic() + .15
+    while time.monotonic() < until:
+        drain()
+        time.sleep(.005)
+
+
+def start(pid):
+    return Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[19]
+
+
+with tempfile.TemporaryDirectory(prefix='muxscope-input-') as temporary:
+    temp = Path(temporary)
+    try:
+        fixture = temp / 'raw.py'
+        fixture.write_text('''import os, sys, tty
+tty.setraw(0)
+os.write(1, b"\\x1b[2J\\x1b[?1h\\x1b[?2004h\\x1b[HPREVIEW INPUT FIXTURE")
+with open(sys.argv[1], "ab", buffering=0) as log:
+    while True:
+        data = os.read(0, 4096)
+        if not data: break
+        log.write(data)
+''')
+        received = temp / 'received'
+        other = temp / 'other'
+        startup = [] if args.socket else ['-f', '/dev/null']
+        first = tmux(*startup, 'new-session', '-d', '-s', name, '-n', 'first', '-x', '180', '-y', '48',
+                     '-P', '-F', '#{pane_id}', 'python3', str(fixture), str(received))
+        owned = True
+        second = tmux('new-window', '-d', '-t', name + ':', '-n', 'second', '-P', '-F', '#{pane_id}',
+                      'python3', str(fixture), str(other))
+        if not args.socket:
+            tmux('set-option', '-s', 'extended-keys', 'on')
+            tmux('set-option', '-s', 'extended-keys-format', 'csi-u')
+        assert tmux('show-option', '-sv', 'extended-keys') != 'off', 'Enable extended-keys for Shift+Enter'
+        assert tmux('show-option', '-sv', 'extended-keys-format') == 'csi-u', 'Use extended-keys-format csi-u'
+        socket = tmux('display-message', '-p', '-t', first, '#{socket_path}')
+        server = tmux('display-message', '-p', '#{socket_path},#{pid}')
+        server += ',' + start(server.rsplit(',', 1)[1])
+        state = temp / 'state'
+        history = state / 'muxscope/history'
+        history.mkdir(parents=True)
+        now = int(time.time() * 1000)
+        entries = []
+        for i, pane in enumerate([first, second]):
+            pid = int(tmux('display-message', '-p', '-t', pane, '#{pane_pid}'))
+            entries.append(dict(server=server, pane=pane, tmux_session=tmux('display-message', '-p', '-t', pane, '#{session_id}'),
+                                provider='codex', pid=pid, process_start=start(pid), session_id='fixture', state='input',
+                                detail='Question needs an answer', updated_ms=now-i*1000, title='Input ' + ('first' if i == 0 else 'second'), project=name, tab=str(i)))
+        journal = history / 'fixture.json'
+        journal.write_text(json.dumps(entries))
+        config = temp / 'config.toml'
+
+        def controlling_terminal():
+            os.setsid()
+            fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
+
+        client = subprocess.Popen([*prefix, '-T', 'extkeys', 'attach-session', '-t', name], env=env,
+                                  stdin=slave, stdout=slave, stderr=slave, preexec_fn=controlling_terminal)
+        client_name = os.ttyname(slave)
+        wait_for(lambda: client_name in tmux('list-clients', '-F', '#{client_name}'), 'no test client')
+
+        def open_chooser(extra=''):
+            global chooser
+            config.write_text('view = "all"\nfocus = "history"\nicons = "text"\nrefresh_ms = 250\n' + extra)
+            chooser = tmux('new-window', '-t', name + ':', '-P', '-F', '#{pane_id}', 'env', f'XDG_STATE_HOME={state}',
+                           str(binary), '--socket', socket, '--client', client_name, '--config', str(config))
+            wait_for(lambda: 'Activity history' in screen(), 'history did not render')
+            raw(b'/' + name.encode() + b'\r')
+            wait_for(lambda: 'PREVIEW INPUT FIXTURE' in screen(), 'fixture not selected')
+
+        open_chooser()
+        original = tmux('display-message', '-p', '-t', first, '#{pane_width}x#{pane_height}:#{pane_pid}')
+        raw(b'\x1b[13;2u')
+        wait_for(lambda: f'Terminal · {first}' in screen(), 'Shift+Enter did not enter preview')
+        assert received.read_bytes() == b'', 'Entering preview sent input'
+        text = 'q!gv123; $(literal) 界'.encode()
+        raw(text)
+        wait_for(lambda: received.read_bytes() == text, 'literal text did not reach the terminal')
+        # Reordering the selected history row cannot redirect input.
+        entries[1]['updated_ms'] = now + 1000
+        journal.write_text(json.dumps(entries))
+        wait_for(lambda: screen().find('Input second') < screen().find('Input first'), 'fixture history did not reorder')
+        raw(b'\x03\x1b[D\r\t\x7f')
+        expected = text + b'\x03\x1bOD\r\t\x7f'
+        wait_for(lambda: received.read_bytes() == expected, 'control/navigation keys were intercepted or misencoded')
+        pasted = 'multiline\ntext; $(literal) 界'.encode()
+        raw(b'\x1b[200~' + pasted + b'\x1b[201~')
+        expected += b'\x1b[200~' + pasted + b'\x1b[201~'
+        wait_for(lambda: received.read_bytes() == expected, 'bracketed paste was not preserved')
+        assert other.read_bytes() == b'', 'typing was redirected to another pane'
+        assert original == tmux('display-message', '-p', '-t', first, '#{pane_width}x#{pane_height}:#{pane_pid}')
+        assert 'muxscope-input-' not in tmux('list-buffers', '-F', '#{buffer_name}'), 'temporary paste buffer leaked'
+        raw(b'\x1bq')
+        wait_for(lambda: f'Terminal · {first}' not in screen(), 'Alt+Q did not return')
+        assert f'Preview · {first}' in screen(), 'return lost the selected terminal'
+        assert received.read_bytes() == expected, 'exit shortcut reached the terminal'
+        raw(b'q')
+        print('PASS Shift+Enter, literal Unicode, Ctrl+C, application cursor keys, paste, pinned target, Alt+Q, source dimensions')
+
+        wire.clear()
+        tmux('set-environment', '-t', name, 'XDG_STATE_HOME', str(state))
+        popup = subprocess.Popen([str(binary), '--socket', socket, '--client', client_name,
+                                  '--config', str(config), '--focus', 'history', 'popup'],
+                                 env={**env, 'XDG_STATE_HOME': str(state)}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        wait_for(lambda: b'Activity history' in wire, 'popup did not open')
+        raw(b'/' + name.encode() + b' Input first\r')
+        wait_for(lambda: b'PREVIEW INPUT FIXTURE' in wire, 'popup did not preview the fixture')
+        raw(b'\x1b[13;2u')
+        wait_for(lambda: b'Terminal' in wire, 'Shift+Enter was lost inside popup')
+        raw(b'popup input')
+        expected += b'popup input'
+        wait_for(lambda: received.read_bytes() == expected, 'popup typing missed its target')
+        raw(b'\x1bq')
+        raw(b'q')
+        wait_for(lambda: popup.poll() is not None, 'Alt+Q did not leave popup input mode')
+        assert received.read_bytes() == expected, 'popup return/quit keys reached the target'
+        print('PASS Shift+Enter and Alt+Q through an actual tmux popup')
+
+        entries[0]['updated_ms'] = now + 2000
+        journal.write_text(json.dumps(entries))
+        open_chooser('[keys]\npreview_enter = ["F4"]\npreview_exit = ["Ctrl+x"]\n')
+        tmux('send-keys', '-t', chooser, 'F4')
+        wait_for(lambda: f'Terminal · {first}' in screen(), 'remapped enter did not work')
+        tmux('resize-window', '-t', chooser, '-x', '40', '-y', '18')
+        wait_for(lambda: 'Terminal ·' in screen() and 'PREVIEW INPUT FIXTURE' in screen() and 'Sessions' not in screen(), 'compact interaction did not show the terminal')
+        raw(b'\x18')
+        wait_for(lambda: 'History' in screen() and 'Terminal ·' not in screen(), 'remapped exit did not restore compact lists')
+        tmux('resize-window', '-t', chooser, '-x', '180', '-y', '48')
+        tmux('send-keys', '-t', chooser, 'F4')
+        wait_for(lambda: f'Terminal · {first}' in screen(), 'second entry failed')
+        replacement = temp / 'replacement'
+        tmux('respawn-pane', '-k', '-t', first, 'python3', str(fixture), str(replacement))
+        raw(b'z')
+        wait_for(lambda: 'closed or restarted' in screen(), 'restarted target was not rejected')
+        wait_for(replacement.exists, 'replacement fixture did not start')
+        assert replacement.read_bytes() == b'', 'input reached a replacement process'
+        raw(b'q')
+        print('PASS configurable shortcuts, compact interaction/return, and respawn rejection')
+    finally:
+        if popup and popup.poll() is None:
+            popup.terminate()
+            popup.wait(timeout=5)
+        if client:
+            subprocess.run([*prefix, 'detach-client', '-t', os.ttyname(slave)], env=env, capture_output=True)
+            client.wait(timeout=5)
+        if owned:
+            subprocess.run([*prefix, 'kill-session', '-t', name], env=env, capture_output=True)
+        if not args.socket:
+            subprocess.run([*prefix, 'kill-server'], env=env, capture_output=True)
+        os.close(master)
+        os.close(slave)

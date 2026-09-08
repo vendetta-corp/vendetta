@@ -6,6 +6,7 @@ mod history;
 mod hooks;
 mod hud;
 mod icons;
+mod input;
 mod keys;
 mod preview;
 mod titles;

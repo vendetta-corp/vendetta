@@ -17,6 +17,7 @@ access is required at runtime.
 - `src/titles.rs`: terminal titles and Codex conversation names.
 - `src/icons.rs` and `src/graphics.rs`: glyph fallbacks and optional Kitty graphics.
 - `src/preview.rs`: terminal emulator and viewport scrolling.
+- `src/input.rs`: explicitly entered terminal input, pinned targets, and paste cleanup.
 - `src/config.rs`, `src/keys.rs`, and `config.example.toml`: configuration, shortcuts, and defaults.
 - `install.sh`: local binary, initial config, and integration installation.
 
@@ -60,9 +61,14 @@ access is required at runtime.
   close it on shutdown. Test desktop panels without changing the user's focus.
   Inherit Kitty's configured font and size unless overridden in `[hud]`. Keep
   the panel's own tab bar hidden and its remote-control socket private.
-- Preview captures terminal output without sending input or resizing the source pane.
+- Preview is read-only until explicitly entered with the configured shortcut.
+  Then forward keys and bracketed paste only to the pinned pane/process; Ctrl+C
+  belongs to that terminal. The configured return key stays local. Preserve list
+  selection, reject closed/restarted targets, clean up temporary paste buffers,
+  and never resize the source. Compact interaction uses the full content area.
   Keep its configurable frame rate independent of agent scanning; don't add input
   polling or capture time to the frame interval. Pause capture when hidden or in help.
+  Keep prompt/footer rows beneath the cursor visible when following near the bottom.
 - Navigate with exact tmux IDs and the originating client, including linked windows.
   Pass popup commands as an argument vector to bypass shell startup; pass ordinary
   tmux arguments directly too.
@@ -82,6 +88,8 @@ For navigation, input handling, or terminal rendering, build with
 `cargo build --release --locked` and run `python3 tests/tmux_smoke.py` and `python3 tests/tmux_history.py`.
 Preview changes also run `python3 tests/tmux_preview.py`; use `--socket` for an
 owned-session animation check on the live server and `--fps` to check overrides.
+Input changes run `python3 tests/tmux_input.py`, also with `--socket` on the live
+server after installing its documented extended-key settings. Never type into user panes.
 HUD changes also run `python3 tests/tmux_hud.py`.
 The tests use isolated servers. For a live integration check, install the current
 binary, then run `python3 tests/tmux_live.py`; add `--kitty` for graphics checks.

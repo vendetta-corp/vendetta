@@ -123,6 +123,7 @@ struct App {
     config: Config,
     error: String,
     preview: Option<Preview>,
+    interaction: Option<crate::input::Target>,
     preview_error: String,
     preview_scroll: Scroll,
     preview_area: Rect,
@@ -272,6 +273,7 @@ impl App {
             config,
             error: String::new(),
             preview: None,
+            interaction: None,
             preview_error: String::new(),
             preview_scroll: Scroll::default(),
             preview_area: Rect::default(),
@@ -282,9 +284,10 @@ impl App {
     }
 
     fn preview_visible(&self, width: u16, height: u16) -> bool {
-        self.config.preview.enabled
-            && width >= self.config.preview.min_width
-            && !self.config.compact.active(width, height)
+        self.interaction.is_some()
+            || (self.config.preview.enabled
+                && width >= self.config.preview.min_width
+                && !self.config.compact.active(width, height))
     }
 
     fn selected_history(&self) -> Option<&crate::history::Entry> {
@@ -294,6 +297,9 @@ impl App {
     }
 
     fn selected_pane(&self) -> Option<&Pane> {
+        if let Some(target) = &self.interaction {
+            return self.panes.iter().find(|p| target.matches(p));
+        }
         if self.focus == Focus::History {
             let entry = self.selected_history()?;
             self.panes.iter().find(|p| entry.matches_pane(p) && !p.dead)
@@ -316,7 +322,7 @@ impl App {
     }
 
     fn update_history(&mut self, entries: Vec<crate::history::Entry>) {
-        let key = (self.history_selected > 0)
+        let key = (self.history_selected > 0 || self.interaction.is_some())
             .then(|| self.selected_history().map(|e| e.agent_key()))
             .flatten();
         self.history = entries;
@@ -423,7 +429,7 @@ impl App {
     }
 
     fn draw_history(&mut self, frame: &mut Frame, area: Rect, compact: bool) {
-        let active = self.focus == Focus::History;
+        let active = self.focus == Focus::History && self.interaction.is_none();
         let block = Block::default()
             .borders(if compact { Borders::TOP } else { Borders::ALL })
             .border_style(Style::default().fg(if active { BLUE } else { Color::Rgb(69, 71, 90) }))
@@ -1036,7 +1042,9 @@ impl App {
             layout[1],
         );
         let preview_visible = self.preview_visible(area.width, area.height);
-        let body = if preview_visible {
+        let body = if compact && self.interaction.is_some() {
+            Layout::horizontal([Constraint::Length(0), Constraint::Min(1)]).split(layout[2])
+        } else if preview_visible {
             Layout::horizontal([
                 Constraint::Percentage(100 - self.config.preview.width_percent),
                 Constraint::Percentage(self.config.preview.width_percent),
@@ -1071,11 +1079,13 @@ impl App {
             };
         let mut block = Block::default()
             .borders(if compact { Borders::TOP } else { Borders::ALL })
-            .border_style(Style::default().fg(if self.focus == Focus::Tree {
-                BLUE
-            } else {
-                Color::Rgb(69, 71, 90)
-            }))
+            .border_style(Style::default().fg(
+                if self.focus == Focus::Tree && self.interaction.is_none() {
+                    BLUE
+                } else {
+                    Color::Rgb(69, 71, 90)
+                },
+            ))
             .title(if compact {
                 format!(
                     " Sessions{} ",
@@ -1122,7 +1132,9 @@ impl App {
             .take(self.height)
             .enumerate()
         {
-            let selected = self.focus == Focus::Tree && self.selected == self.offset + visible;
+            let selected = self.focus == Focus::Tree
+                && self.interaction.is_none()
+                && self.selected == self.offset + visible;
             let p = &self.panes[row.pane];
             let state = states(row, &self.panes).min_by_key(|s| s.priority());
             let indent = match (row.kind, compact) {
@@ -1144,7 +1156,7 @@ impl App {
             } else {
                 " "
             };
-            let hint = if self.focus == Focus::Tree {
+            let hint = if self.focus == Focus::Tree && self.interaction.is_none() {
                 jump_hints.label(self.offset + visible)
             } else {
                 String::new()
@@ -1171,7 +1183,7 @@ impl App {
                     } else {
                         " "
                     },
-                    if self.focus == Focus::Tree {
+                    if self.focus == Focus::Tree && self.interaction.is_none() {
                         jump_hints.label(self.offset + visible)
                     } else {
                         String::new()
@@ -1301,15 +1313,33 @@ impl App {
             let selected = self.selected_pane().cloned();
             let title = selected
                 .as_ref()
-                .map(|p| format!(" Preview · {} ", p.id))
+                .map(|p| {
+                    if self.interaction.is_some() {
+                        format!(
+                            " Terminal · {} · {} return ",
+                            p.id,
+                            self.config.keys.label(Action::PreviewExit)
+                        )
+                    } else {
+                        format!(" Preview · {} ", p.id)
+                    }
+                })
                 .unwrap_or_else(|| " Preview ".into());
             let block = Block::default()
                 .borders(Borders::ALL)
-                .border_style(Style::default().fg(Color::Rgb(69, 71, 90)))
+                .border_style(Style::default().fg(if self.interaction.is_some() {
+                    GREEN
+                } else {
+                    Color::Rgb(69, 71, 90)
+                }))
                 .title(title);
             let inner = block.inner(body[1]);
             frame.render_widget(block, body[1]);
-            let pieces = Layout::vertical([Constraint::Length(2), Constraint::Min(1)]).split(inner);
+            let pieces = Layout::vertical([
+                Constraint::Length(if compact { 0 } else { 2 }),
+                Constraint::Min(1),
+            ])
+            .split(inner);
             if let Some(p) = &selected {
                 let title = titles(p.agents.iter());
                 frame.render_widget(
@@ -1379,12 +1409,18 @@ impl App {
         };
         let footer = if !self.error.is_empty() {
             self.error.clone()
+        } else if self.interaction.is_some() {
+            format!(
+                "Typing in terminal · {} returns to navigation",
+                self.config.keys.label(Action::PreviewExit)
+            )
         } else {
             [
                 (Action::FocusHistory, "tree/history"),
                 (Action::Down, "move"),
                 (Action::NextProject, "project"),
                 (Action::Confirm, "open"),
+                (Action::PreviewEnter, "type"),
                 (Action::Jump, "jump"),
                 (Action::Search, "search"),
                 (Action::Attention, "waiting"),
@@ -1520,7 +1556,12 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
     let mut terminal = ratatui::init();
     app.large_icons = large_icons.map(|icon| icon.and_then(|icon| icon.start().ok()));
     let result = (|| -> Result<Option<String>> {
-        execute!(std::io::stdout(), event::EnableMouseCapture)?;
+        execute!(
+            std::io::stdout(),
+            event::EnableMouseCapture,
+            event::EnableBracketedPaste,
+            crossterm::style::Print("\x1b[>4;2m")
+        )?;
         loop {
             if !matches!(
                 app.mode,
@@ -1537,6 +1578,10 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                         Err(error) => app.error = error,
                     }
                 }
+            }
+            if app.interaction.is_some() && app.selected_pane().is_none() {
+                app.interaction = None;
+                app.error = "The preview pane closed or restarted.".into();
             }
             let size = terminal.size()?;
             let preview_visible = app.preview_visible(size.width, size.height)
@@ -1565,6 +1610,10 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                 app.preview_pane = pane.clone();
             }
             terminal.draw(|f| app.draw(f))?;
+            if app.interaction.is_some() && app.preview_area.is_empty() {
+                app.interaction = None;
+                app.error = "Preview is hidden; returned to navigation.".into();
+            }
             let wait = if preview_visible {
                 preview_interval
                     .saturating_sub(app.preview_time.elapsed())
@@ -1576,6 +1625,46 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                 continue;
             }
             let event = event::read()?;
+            if let Some(target) = &app.interaction {
+                let result = match &event {
+                    Event::Key(key) if key.kind == KeyEventKind::Release => continue,
+                    Event::Key(key)
+                        if app.config.keys.action(*key) == Some(Action::PreviewExit) =>
+                    {
+                        app.interaction = None;
+                        continue;
+                    }
+                    Event::Key(key) => target.key(&tmux, *key),
+                    Event::Paste(text) => target.paste(&tmux, text),
+                    Event::Mouse(mouse)
+                        if app
+                            .preview_area
+                            .contains(Position::new(mouse.column, mouse.row)) =>
+                    {
+                        match mouse.kind {
+                            MouseEventKind::ScrollUp => app.preview_scroll.shift(-3, 0),
+                            MouseEventKind::ScrollDown => app.preview_scroll.shift(3, 0),
+                            _ => {}
+                        }
+                        continue;
+                    }
+                    _ => continue,
+                };
+                if let Err(error) = result {
+                    app.interaction = None;
+                    app.error = error.to_string();
+                }
+                continue;
+            }
+            if let Event::Paste(text) = &event {
+                if matches!(app.mode, Mode::Search) {
+                    app.query.push_str(text);
+                    app.rebuild();
+                } else if let Mode::Rename(name) = &mut app.mode {
+                    name.push_str(text);
+                }
+                continue;
+            }
             if let Event::Mouse(mouse) = event {
                 if matches!(app.mode, Mode::Normal) {
                     let over_preview = app
@@ -1848,6 +1937,26 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                 continue;
             }
             match action {
+                Some(Action::PreviewEnter) => {
+                    if let Some(pane) = app.selected_pane().cloned() {
+                        match tmux.preview(&pane.id).and_then(|preview| {
+                            crate::input::Target::new(&pane).map(|target| (target, preview))
+                        }) {
+                            Ok((target, preview)) => {
+                                app.interaction = Some(target);
+                                app.preview = Some(preview);
+                                app.preview_pane = pane.id;
+                                app.preview_scroll = Scroll::default();
+                                app.preview_error.clear();
+                                app.error.clear();
+                            }
+                            Err(error) => app.error = error.to_string(),
+                        }
+                    } else {
+                        app.error = "Select a live pane to enter its terminal.".into();
+                    }
+                }
+                Some(Action::PreviewExit) => {}
                 Some(Action::FocusHistory) => {
                     if app.config.history.enabled {
                         app.focus = if app.focus == Focus::Tree {
@@ -1960,7 +2069,12 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
             }
         }
     })();
-    let _ = execute!(std::io::stdout(), event::DisableMouseCapture);
+    let _ = execute!(
+        std::io::stdout(),
+        event::DisableMouseCapture,
+        event::DisableBracketedPaste,
+        crossterm::style::Print("\x1b[>4;0m")
+    );
     app.large_icons = [None, None];
     ratatui::restore();
     drop(chooser);

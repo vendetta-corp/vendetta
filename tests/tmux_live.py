@@ -329,6 +329,21 @@ for count in range(900):
             raise
         print("PASS installed Alt+s binding, search, and exact pane jump on the live server")
 
+        tmux("switch-client", "-c", client_name, "-t", home)
+        drain()
+        wire.clear()
+        raw(b"\x1bd")
+        wait_for(lambda: b"MUXSCOPE" in wire and b"Activity history" in wire, "installed Alt+d popup failed")
+        raw(b"g")  # History starts focused; switch to the tree for our non-agent fixture.
+        raw(b"\x1b")
+        raw(b"/" + fixture.encode())
+        raw(b"\r")
+        wait_for(lambda: b"ANSI COLOR FIXTURE" in wire, "Alt+d did not start with history focus")
+        raw(b"\x1b[F")
+        raw(b"\r")
+        wait_for(lambda: current() == fixture, "Alt+d popup did not navigate its originating client")
+        print("PASS installed Alt+d binding, initial history focus, and return to tree navigation")
+
     finally:
         if client:
             subprocess.run(["tmux", "-S", SOCKET, "detach-client", "-t", tty], env=ENV, capture_output=True)

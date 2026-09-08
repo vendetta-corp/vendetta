@@ -150,9 +150,21 @@ Changes take effect the next time you open the chooser. Invalid fields, duplicat
 
 For the larger badges in Kitty, enable `set -g allow-passthrough on` in tmux. Muxscope checks this setting without changing it.
 
-The preview uses a terminal emulator to mirror the live pane with its ANSI colors, attributes, Unicode, and cursor. It keeps the source terminal’s dimensions; smaller previews show a scrollable viewport without reflowing the application. It follows the cursor vertically, keeping the bottom border and status rows visible when the cursor is near the bottom. It targets 30 frames per second for smooth animations. Set `fps = 60` under `[preview]` for faster refresh or lower it to reduce CPU use (1–60). This is independent of the agent `refresh_ms`; capture pauses while the preview is hidden or help is open. It never resizes the source pane. Enter jumps into the actual terminal to interact.
+The preview uses a terminal emulator to mirror the live pane with its ANSI colors, attributes, Unicode, and cursor. It keeps the source terminal’s dimensions; smaller previews show a scrollable viewport without reflowing the application. It follows the cursor vertically, keeping the bottom border and status rows visible when the cursor is near the bottom. It targets 30 frames per second for smooth animations. Set `fps = 60` under `[preview]` for faster refresh or lower it to reduce CPU use (1–60). This is independent of the agent `refresh_ms`; capture pauses while the preview is hidden or help is open. It never resizes the source pane. Enter switches tmux to the selected target.
 
 The preview appears on the **right**, automatically hides below `min_width` or while compact mode is active, and returns when the terminal grows. `v` toggles it for the current opening. Expansion keys also affect only the current opening; edit TOML to change defaults. Use `--config path.toml` to choose another config.
+
+Press **Shift+Enter** to type in the preview while keeping Muxscope open. Its green border and return-key hint show when input is active. Ordinary keys, arrows, Ctrl+C, and bracketed paste go to that terminal; **Alt+Q** returns to navigation with your selection preserved. History updates cannot redirect typing, and a closed or restarted pane ends interaction. On compact screens, the terminal temporarily fills the content area. The mouse wheel still scrolls the preview viewport.
+
+Remap `preview_enter` and `preview_exit` under `[keys]`; keep at least one exit shortcut. For Shift+Enter in tmux, add:
+
+```tmux
+set -s extended-keys on
+set -s extended-keys-format csi-u
+set -as terminal-features ',xterm-kitty:extkeys'
+```
+
+These settings allow apps to request distinct modified keys. They are also in `integrations/tmux.conf`.
 
 ## Floating agent panel
 
@@ -218,6 +230,7 @@ Press **`?`** for the shortcut popup; arrows or Page Up/Down scroll it on smalle
 | ↑/↓ or j/k | Move |
 | ←/→ or h/l | Fold/unfold; move to parent/child |
 | Enter | Switch to selected session, tab, or pane |
+| Shift+Enter / Alt+Q | Enter preview terminal / return to navigation |
 | 0–9 | Select the numbered visible row; Enter opens it |
 | aa, ab, … | Select a row by its displayed hint, such as `a h`; Enter opens it |
 | f, then row hint | Enter explicit jump mode |
@@ -304,6 +317,8 @@ search = ["/"]
 jump = ["f"]
 help = ["?"]
 preview = ["v"]
+preview_enter = ["Shift+Enter"]
+preview_exit = ["Alt+q"]
 preview_up = ["Alt+Up"]
 preview_down = ["Alt+Down"]
 preview_left = ["Alt+Left"]

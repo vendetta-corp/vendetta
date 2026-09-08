@@ -36,6 +36,8 @@ actions! {
     Jump: "Enter explicit jump mode" => ["f"],
     Help: "Show shortcuts / return" => ["?"],
     Preview: "Toggle right preview" => ["v"],
+    PreviewEnter: "Type in the preview terminal" => ["Shift+Enter"],
+    PreviewExit: "Return from terminal to navigation" => ["Alt+q"],
     PreviewUp: "Scroll preview up" => ["Alt+Up"],
     PreviewDown: "Scroll preview down" => ["Alt+Down"],
     PreviewLeft: "Scroll preview left" => ["Alt+Left"],
@@ -197,6 +199,10 @@ impl<'de> Deserialize<'de> for Keys {
 
 impl Keys {
     fn validate(&mut self) -> Result<()> {
+        ensure!(
+            !self.bindings[&Action::PreviewExit].is_empty(),
+            "keys.preview_exit needs at least one shortcut"
+        );
         let mut seen = std::collections::HashMap::new();
         for (action, values) in &self.bindings {
             for (label, binding) in values {
@@ -359,6 +365,14 @@ mod tests {
         );
         assert_eq!(
             keys.action(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::ALT)),
+            Some(Action::PreviewExit)
+        );
+        assert_eq!(
+            keys.action(KeyEvent::new(KeyCode::Enter, KeyModifiers::SHIFT)),
+            Some(Action::PreviewEnter)
+        );
+        assert_eq!(
+            keys.action(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::CONTROL)),
             None
         );
     }
