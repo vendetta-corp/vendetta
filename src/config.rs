@@ -5,7 +5,8 @@ use std::path::PathBuf;
 #[derive(Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
-    pub expanded: bool,
+    pub view: View,
+    pub expand: Expand,
     pub refresh_ms: u64,
     pub sort: Sort,
     pub preview: Preview,
@@ -17,6 +18,42 @@ pub enum Sort {
     Name,
     Activity,
     Status,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum View {
+    All,
+    Agents,
+    Codex,
+    Omp,
+}
+
+impl View {
+    pub fn next(self) -> Self {
+        match self {
+            Self::All => Self::Agents,
+            Self::Agents => Self::Codex,
+            Self::Codex => Self::Omp,
+            Self::Omp => Self::All,
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::All => "ALL",
+            Self::Agents => "AGENTS",
+            Self::Codex => "CODEX",
+            Self::Omp => "OMP",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Expand {
+    Sessions,
+    Tabs,
+    Panes,
 }
 
 #[derive(Clone, Deserialize)]
@@ -40,7 +77,8 @@ impl Default for Preview {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            expanded: true,
+            view: View::Agents,
+            expand: Expand::Tabs,
             refresh_ms: 1000,
             sort: Sort::Activity,
             preview: Preview::default(),

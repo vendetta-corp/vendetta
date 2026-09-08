@@ -54,9 +54,10 @@ fn main() -> Result<()> {
     }
     let tmux = tmux::Tmux::new(cli.socket)?;
     match cli.command {
-        Some(Action::Popup) => {
-            tmux.popup(cli.client.as_deref().context("popup requires --client")?)
-        }
+        Some(Action::Popup) => tmux.popup(
+            cli.client.as_deref().context("popup requires --client")?,
+            cli.config.as_deref(),
+        ),
         Some(Action::Snapshot) => {
             let mut monitor = codex::Monitor::default();
             let mut panes = tmux.panes()?;

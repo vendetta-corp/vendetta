@@ -109,15 +109,18 @@ impl Tmux {
         Ok(())
     }
 
-    pub fn popup(&self, client: &str) -> Result<()> {
+    pub fn popup(&self, client: &str, config: Option<&std::path::Path>) -> Result<()> {
         let quote = |s: &str| format!("'{}'", s.replace('\'', "'\"'\"'"));
         let executable = std::env::current_exe()?;
-        let command = format!(
+        let mut command = format!(
             "exec {} --socket {} --client {}",
             quote(&executable.to_string_lossy()),
             quote(&self.socket.to_string_lossy()),
             quote(client)
         );
+        if let Some(path) = config {
+            command.push_str(&format!(" --config {}", quote(&path.to_string_lossy())));
+        }
         self.call(&[
             "display-popup",
             "-c",

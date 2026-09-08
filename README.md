@@ -1,6 +1,6 @@
 # Muxscope
 
-A Rust tmux chooser with live Codex and [omp](https://omp.sh) status. Select sessions, windows (tabs), and individual panes, then press Enter to switch. The tree starts fully expanded by default.
+A Rust tmux chooser with live Codex and [omp](https://omp.sh) status. Select sessions, windows (tabs), and individual panes, then press Enter to switch. The default view shows agents, with sessions expanded to tabs. Pane rows are available with Right or `+`.
 
 Status is shown on each pane and summarized on its tab and session:
 
@@ -35,7 +35,8 @@ Restart omp or use **`/reload`** to load its extension. Newer omp versions emit 
 `~/.config/muxscope/config.toml` (respects `XDG_CONFIG_HOME`), read when the chooser opens:
 
 ```toml
-expanded = true
+view = "agents"   # all, agents, codex, omp
+expand = "tabs"   # sessions, tabs, panes
 refresh_ms = 1000
 sort = "activity" # activity, name, status
 
@@ -62,7 +63,7 @@ Press **`?`** for the shortcut popup; arrows or Page Up/Down scroll it on smalle
 | Esc | Leave search; clear search and filters |
 | c | Cycle all → agents → Codex → omp |
 | a | Filter to agents needing you |
-| Tab | Next visible waiting agent pane |
+| Tab | Next visible waiting agent tab or pane |
 | + / - | Expand/collapse all |
 | Space | Toggle selected branch |
 | v | Toggle right preview |

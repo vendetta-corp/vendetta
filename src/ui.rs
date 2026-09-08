@@ -1,6 +1,6 @@
 use crate::{
     codex::{Monitor, State},
-    config::{Config, Sort},
+    config::{Config, Expand, Sort, View},
     tmux::{Pane, Tmux},
 };
 use anyhow::Result;
@@ -77,7 +77,7 @@ struct App {
     expanded: HashMap<String, bool>,
     tags: HashSet<String>,
     query: String,
-    agent_filter: u8,
+    agent_filter: View,
     attention_only: bool,
     reverse: bool,
     mode: Mode,
@@ -188,7 +188,7 @@ impl App {
             expanded: HashMap::new(),
             tags: HashSet::new(),
             query: String::new(),
-            agent_filter: 0,
+            agent_filter: config.view,
             attention_only: false,
             reverse: false,
             mode: Mode::Normal,
@@ -203,7 +203,15 @@ impl App {
     }
 
     fn is_expanded(&self, key: &str) -> bool {
-        !self.query.is_empty() || *self.expanded.get(key).unwrap_or(&self.config.expanded)
+        let session = !key.contains(':');
+        if !self.query.is_empty() && (session || self.query.contains('%')) {
+            return true;
+        }
+        *self.expanded.get(key).unwrap_or(&match self.config.expand {
+            Expand::Sessions => false,
+            Expand::Tabs => session,
+            Expand::Panes => true,
+        })
     }
 
     fn rebuild(&mut self) {
@@ -213,10 +221,10 @@ impl App {
         let mut sessions: HashMap<String, Vec<usize>> = HashMap::new();
         for (i, p) in self.panes.iter().enumerate() {
             if match self.agent_filter {
-                1 => p.agents.is_empty(),
-                2 => !p.agents.iter().any(|a| a.provider == "codex"),
-                3 => !p.agents.iter().any(|a| a.provider == "omp"),
-                _ => false,
+                View::Agents => p.agents.is_empty(),
+                View::Codex => !p.agents.iter().any(|a| a.provider == "codex"),
+                View::Omp => !p.agents.iter().any(|a| a.provider == "omp"),
+                View::All => false,
             } {
                 continue;
             }
@@ -393,7 +401,11 @@ impl App {
     }
 
     fn all_branches(&mut self, open: bool) {
-        self.config.expanded = open;
+        self.config.expand = if open {
+            Expand::Panes
+        } else {
+            Expand::Sessions
+        };
         self.expanded.clear();
         self.rebuild();
     }
@@ -401,7 +413,7 @@ impl App {
     fn next_attention(&mut self) {
         for step in 1..=self.rows.len() {
             let i = (self.selected + step) % self.rows.len();
-            if self.rows[i].kind == Kind::Pane
+            if (self.rows[i].kind == Kind::Pane || !self.is_expanded(&self.rows[i].key))
                 && states(&self.rows[i], &self.panes)
                     .any(|s| matches!(s, State::Input | State::Approval))
             {
@@ -511,12 +523,7 @@ impl App {
         let mode = if self.attention_only {
             "NEEDS YOU"
         } else {
-            match self.agent_filter {
-                1 => "AGENTS",
-                2 => "CODEX",
-                3 => "OMP",
-                _ => "ALL",
-            }
+            self.agent_filter.label()
         };
         let sort = match self.config.sort {
             Sort::Name => "name",
@@ -944,7 +951,7 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                 KeyCode::Char('q') => return Ok(None),
                 KeyCode::Esc => {
                     app.query.clear();
-                    app.agent_filter = 0;
+                    app.agent_filter = View::All;
                     app.attention_only = false;
                     app.rebuild();
                 }
@@ -977,7 +984,7 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                 }
                 KeyCode::Char('v') => app.config.preview.enabled = !app.config.preview.enabled,
                 KeyCode::Char('c') => {
-                    app.agent_filter = (app.agent_filter + 1) % 4;
+                    app.agent_filter = app.agent_filter.next();
                     app.rebuild();
                 }
                 KeyCode::Char('a') => {
@@ -1072,8 +1079,35 @@ mod tests {
             .collect()
     }
     #[test]
-    fn expanded_tree_includes_every_session_window_and_pane() {
+    fn default_view_shows_agent_tabs_and_attention_navigation_works() {
         let mut app = App::new(Config::default());
+        app.panes = panes();
+        app.panes[0].agents.push(crate::codex::Agent {
+            provider: "codex".into(),
+            pid: 42,
+            session_id: "thread".into(),
+            state: State::Input,
+            detail: String::new(),
+            updated_ms: 0,
+            source: "hook".into(),
+        });
+        app.rebuild();
+        assert_eq!(app.rows.len(), 2);
+        assert!(app.rows.iter().all(|r| r.kind != Kind::Pane));
+        app.next_attention();
+        assert!(app.rows[app.selected].kind == Kind::Window);
+        app.branch(true);
+        assert_eq!(app.rows.len(), 3);
+        assert!(app.rows[2].kind == Kind::Pane);
+    }
+
+    #[test]
+    fn expanded_tree_includes_every_session_window_and_pane() {
+        let mut app = App::new(Config {
+            view: View::All,
+            expand: Expand::Panes,
+            ..Config::default()
+        });
         app.panes = panes();
         app.rebuild();
         assert_eq!(app.rows.len(), 6);
@@ -1086,7 +1120,8 @@ mod tests {
     #[test]
     fn searching_opens_ancestors_and_keeps_the_matching_pane() {
         let mut app = App::new(Config {
-            expanded: false,
+            view: View::All,
+            expand: Expand::Sessions,
             ..Config::default()
         });
         app.panes = panes();
@@ -1097,7 +1132,11 @@ mod tests {
     }
     #[test]
     fn selection_survives_refresh_and_linked_windows_are_unique() {
-        let mut app = App::new(Config::default());
+        let mut app = App::new(Config {
+            view: View::All,
+            expand: Expand::Panes,
+            ..Config::default()
+        });
         app.panes = panes();
         app.rebuild();
         app.selected = 3;
@@ -1116,7 +1155,11 @@ mod tests {
     #[test]
     fn render_handles_small_and_wide_terminals() {
         use ratatui::{Terminal, backend::TestBackend};
-        let mut app = App::new(Config::default());
+        let mut app = App::new(Config {
+            view: View::All,
+            expand: Expand::Panes,
+            ..Config::default()
+        });
         app.panes = panes();
         app.rebuild();
         for (w, h) in [(20, 5), (80, 24), (160, 40)] {

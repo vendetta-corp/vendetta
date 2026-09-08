@@ -1,5 +1,7 @@
-# Start every session and window expanded. Left/Right change individual branches.
-expanded = true
+# Initial filter: all, agents, codex, omp.
+view = "agents"
+# Visible depth: sessions, tabs, panes. Left/Right change individual branches.
+expand = "tabs"
 refresh_ms = 1000
 # name, activity, or status (approval/input first)
 sort = "activity"
