@@ -175,7 +175,7 @@ impl Default for Hud {
     fn default() -> Self {
         Self {
             enabled: true,
-            max_agents: 3,
+            max_agents: 5,
             width_px: 480,
             font_size: 12.0,
             margin_px: 12,

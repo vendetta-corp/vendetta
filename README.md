@@ -174,7 +174,7 @@ Repeated starts share one monitor per tmux server. The monitor exits with the se
 ```toml
 [hud]
 enabled = true
-max_agents = 3     # 1–20, across all projects
+max_agents = 5     # 1–20, across all projects
 width_px = 480    # logical desktop pixels, 160–1600
 font_size = 12.0  # points, 6–36
 margin_px = 12    # inset from the terminal corner, 0–200
