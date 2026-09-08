@@ -330,10 +330,17 @@ impl App {
         }
     }
 
-    fn update_history(&mut self, entries: Vec<crate::history::Entry>) {
-        let key = (self.history_selected > 0 || self.interaction.is_some())
-            .then(|| self.selected_history().map(|e| e.agent_key()))
-            .flatten();
+    fn update_history(&mut self, mut entries: Vec<crate::history::Entry>) {
+        let key = self.selected_history().map(|e| e.agent_key());
+        let order: HashMap<_, _> = self
+            .history
+            .iter()
+            .enumerate()
+            .map(|(index, entry)| (entry.agent_key(), index))
+            .collect();
+        // Preserve this chooser's row order while refreshing live data. Stable
+        // sorting appends new agents in the order supplied by the latest scan.
+        entries.sort_by_key(|entry| order.get(&entry.agent_key()).copied().unwrap_or(usize::MAX));
         self.history = entries;
         self.rebuild_history();
         if let Some(index) = key.and_then(|key| {
@@ -2298,11 +2305,11 @@ mod tests {
         app.update_history(new_entries.clone());
         assert_eq!(app.history_selected, 1);
         assert_eq!(app.selected_pane().unwrap().id, "%1");
-        // Replacing the selected agent's event moves its row, preserving its target.
+        // Replacing the selected agent's event keeps its row and target.
         new_entries[1] = activity(&app.panes[1], State::Approval, 5);
         new_entries.swap(0, 1);
         app.update_history(new_entries);
-        assert_eq!(app.history_selected, 0);
+        assert_eq!(app.history_selected, 1);
         assert_eq!(app.selected_history().unwrap().updated_ms, 5);
         assert_eq!(app.selected_pane().unwrap().id, "%1");
         app.attention_only = true;
@@ -2318,6 +2325,47 @@ mod tests {
         app.query = "not present".into();
         app.rebuild();
         assert!(app.history_rows.is_empty());
+    }
+
+    #[test]
+    fn history_order_stays_fixed_until_the_chooser_is_reopened() {
+        let mut app = App::new(Config::default());
+        app.panes = panes();
+        app.focus = Focus::History;
+        let first = activity(&app.panes[0], State::Running, 3);
+        let mut second = activity(&app.panes[1], State::Input, 2);
+        let third = activity(&app.panes[2], State::Running, 4);
+        app.update_history(vec![first.clone(), second.clone()]);
+        assert_eq!(app.selected_history().unwrap().pid, first.pid);
+        second.state = State::Running;
+        second.title = "Updated task".into();
+        let incoming = vec![third.clone(), second.clone(), first.clone()];
+        app.update_history(incoming.clone());
+        assert_eq!(
+            app.history.iter().map(|e| e.pid).collect::<Vec<_>>(),
+            vec![first.pid, second.pid, third.pid]
+        );
+        assert_eq!(app.selected_history().unwrap().pid, first.pid);
+        assert_eq!(app.history[1].state, State::Running);
+        assert_eq!(app.history[1].title, "Updated task");
+        // Focus, search, and another turn must not reset the opening's order.
+        app.focus = Focus::Tree;
+        app.query = "Updated".into();
+        app.rebuild_history();
+        second.state = State::Input;
+        app.update_history(vec![second, third, first]);
+        app.query.clear();
+        app.rebuild_history();
+        assert_eq!(
+            app.history.iter().map(|e| e.pid).collect::<Vec<_>>(),
+            vec![100, 101, 102]
+        );
+        let mut reopened = App::new(Config::default());
+        reopened.update_history(incoming);
+        assert_eq!(
+            reopened.history.iter().map(|e| e.pid).collect::<Vec<_>>(),
+            vec![102, 101, 100]
+        );
     }
 
     #[test]

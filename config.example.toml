@@ -46,7 +46,7 @@ width_percent = 40
 # Show activity below the tree; g switches keyboard focus.
 enabled = true
 height_percent = 50
-# Match the HUD: live agents running first, then recency; closed agents follow.
+# Start in HUD order; keep history order while open, with new agents appended.
 # One row per agent; limit distinct agents before filtering.
 max_entries = 200
 # Keep only selected lifecycle activities in the list.

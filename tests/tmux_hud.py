@@ -203,18 +203,25 @@ while True:
             return history_rows() == [(icons[row['state']], row['label']) for row in summary()]
 
         wait_for(matches_hud, 'history and HUD disagree on running-first order, states, or titles')
+        initial_order = [label for _, label in history_rows()]
+
+        def fixed_history():
+            icons = {'running': '▶', 'input': '?', 'approval': '!', 'idle': '○', 'unknown': '·'}
+            return ([label for _, label in history_rows()] == initial_order and
+                    sorted(history_rows()) == sorted((icons[row['state']], row['label']) for row in summary()))
+
         # Same-state activity is coalesced in the journal, but must still update
-        # recency in both views. Keep selection on the agent as its row moves.
+        # the HUD's order. The open chooser keeps its history rows and selection.
         tmux('send-keys', '-t', chooser, 'g', '1')
         wait_for(lambda: 'Activity history  2/3' in tmux('capture-pane', '-p', '-t', chooser), 'history hint did not select the second running agent')
         records[0].update(updated_ms=now + 500)
         (hook_dir / f'{records[0]["pid"]}.json').write_text(json.dumps(records[0]))
-        wait_for(lambda: summary()[0]['label'].endswith('Older running') and matches_hud(), 'same-state recency diverged between history and HUD')
-        wait_for(lambda: 'Activity history  1/3' in tmux('capture-pane', '-p', '-t', chooser), 'reordering lost the selected agent')
+        wait_for(lambda: summary()[0]['label'].endswith('Older running') and fixed_history(), 'HUD did not reorder independently of history')
+        wait_for(lambda: 'Activity history  2/3' in tmux('capture-pane', '-p', '-t', chooser), 'new activity moved the selected history row')
         records[0].update(state='input', updated_ms=now + 750)
         (hook_dir / f'{records[0]["pid"]}.json').write_text(json.dumps(records[0]))
-        wait_for(lambda: summary()[0]['label'].endswith('Recent running') and matches_hud(), 'completed agent kept running priority in history')
-        print('PASS history matches HUD order, live states, titles, same-state recency, and stable selection')
+        wait_for(lambda: summary()[0]['label'].endswith('Recent running') and fixed_history(), 'turn change moved history or left stale status')
+        print('PASS fixed chooser history order and selection, live statuses, independently reordered HUD')
 
         assert panels(), 'a chooser on an inactive tab hid the panel'
         tmux('switch-client', '-c', client_name, '-t', chooser)

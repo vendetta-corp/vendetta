@@ -164,15 +164,15 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         history_selected(2)
         wait_for(lambda: f"Preview · {beta}" in screen(), "new activity moved the selected target")
         assert "Activity history  2/3" in screen(), 'duplicate events remained in history'
-        # The selected agent itself moves to the top when its newest event replaces its row.
+        # A newer turn updates the selected row without moving it to the top.
         entries.insert(0, {**next(entry for entry in entries if entry['pane'] == beta),
                            "updated_ms": now + 2000, "state": "input", "detail": "Question needs an answer"})
         journal.write_text(json.dumps(entries))
-        history_selected(1)
+        history_selected(2)
         wait_for(lambda: f"Preview · {beta}" in screen(), "updated event lost the selected agent")
-        assert "Activity history  1/3" in screen()
+        assert "Activity history  2/3" in screen()
         key("!")
-        wait_for(lambda: "Activity history  1/2" in screen(), "needs-you filter revived an older request")
+        wait_for(lambda: re.search(r"Activity history\s+\d/2", screen()), "needs-you filter revived an older request")
         assert "○ alpha" not in screen().split('Activity history', 1)[1]
         key("!")
         key("Home")
@@ -183,7 +183,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         wait_for(lambda: "Activity history  1/1" in screen(), "history search did not match the activity")
         key("Escape")
         key("q")
-        print("PASS one latest event per agent, recency, stable selection after replacement, request filtering, and search")
+        print("PASS one latest event per agent, fixed order and selection across turns, request filtering, and search")
 
         open_history('confirm_jumps = false\n[keys]\nfocus_history = ["F4"]\n')
         key("F4")

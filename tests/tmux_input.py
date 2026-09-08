@@ -144,10 +144,12 @@ with open(sys.argv[1], "ab", buffering=0) as log:
         text = 'q!gv123; $(literal) 界'.encode()
         raw(text)
         wait_for(lambda: received.read_bytes() == text, 'literal text did not reach the terminal')
-        # Reordering the selected history row cannot redirect input.
+        # A newer turn updates history without reordering it or redirecting input.
         entries[1]['updated_ms'] = now + 1000
+        entries[1]['title'] = 'Input second updated'
         journal.write_text(json.dumps(entries))
-        wait_for(lambda: screen().find('Input second') < screen().find('Input first'), 'fixture history did not reorder')
+        wait_for(lambda: 'Input second updated' in screen(), 'fixture history did not refresh')
+        assert screen().find('Input first') < screen().find('Input second updated'), 'history reordered during input'
         raw(b'\x03\x1b[D\r\t\x7f')
         expected = text + b'\x03\x1bOD\r\t\x7f'
         wait_for(lambda: received.read_bytes() == expected, 'control/navigation keys were intercepted or misencoded')
