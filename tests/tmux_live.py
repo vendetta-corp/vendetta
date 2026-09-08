@@ -116,6 +116,24 @@ with tempfile.TemporaryDirectory(prefix="muxscope-live-") as temp:
             assert all("WAITING" not in row and "RUNNING" not in row for row in rows)
         print(f"PASS live server: {len(agents)} agents, default tab depth, provider/status badges beside titles")
 
+        if len({pane["session"] for pane in snapshot if pane["agents"]}) > 1:
+            def selected_project():
+                for line in screen().splitlines():
+                    match = re.match(r"^│[›\uf0da]\s+[0-9a-z]+ {3}[▾▸\ueab4\ueab6] (.*?) {2,}", line)
+                    if match:
+                        return match[1]
+                return None
+
+            key("Home")
+            first_project = wait_for(selected_project, "first live project was not selected")
+            key("Tab")
+            wait_for(lambda: selected_project() not in (None, first_project), "Tab did not select the next live project")
+            assert current() == chooser, "Tab opened a project instead of selecting it"
+            key("BTab")
+            wait_for(lambda: selected_project() == first_project, "Shift+Tab did not return to the previous project")
+            assert current() == chooser, "Shift+Tab opened a project instead of selecting it"
+            print("PASS Tab/Shift+Tab select project headers on the live server")
+
         if args.kitty:
             def image_ids():
                 return set(re.findall(rb"a=T,f=32,s=\d+,v=\d+,i=(\d+),U=1,c=2,r=1", wire))

@@ -119,6 +119,27 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
 
         start()
         assert "Preview" in screen() and first in screen() and second in screen()
+        key("3")
+        selected_hint("3")
+        key("Tab")
+        selected_hint("6")  # beta, skipping alpha's remaining tab and pane.
+        key("Tab")
+        selected_hint("9")  # chooser-home.
+        key("Tab")
+        selected_hint("0")  # Wrap to alpha.
+        key("BTab")
+        selected_hint("9")
+        key("3")
+        key("BTab")
+        selected_hint("9")  # Reverse from a pane skips its own project header.
+        key("/")
+        text("alpha")
+        key("Tab")
+        selected_hint("0")  # The only filtered project, while still searching.
+        key("Enter")
+        key("Escape")
+        key("Home")
+        print("PASS Tab/Shift+Tab skip project children, wrap, and respect search")
         key("?")
         assert "Cycle all / agents / Codex / omp" in screen() and "Close selected / tagged" in screen()
         key("Escape")
@@ -129,6 +150,11 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         assert "Preview" in screen()
         key("-")
         assert " └ " not in screen().split("Preview")[0] and "▸ alpha" in screen()
+        key("Home")
+        key("Tab")
+        selected_hint("1")
+        key("BTab")
+        selected_hint("0")
         key("+")
         assert first in screen() and second in screen()
         find(second)
@@ -155,6 +181,9 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         hint_target = None
         for confirm_jumps in [None, False]:
             start(confirm_jumps=confirm_jumps)
+            key("Home")
+            key("Tab")
+            selected_hint("6")  # Project navigation never opens, in either mode.
             if hint_target is None:
                 tmux("new-window", "-d", "-t", "chooser-home:", "-n", "hint-one", "sleep 300")
                 hint_target = tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "chooser-home:", "-n", "hint-two", "sleep 300")

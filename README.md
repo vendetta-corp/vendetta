@@ -90,7 +90,7 @@ Press **`?`** for the shortcut popup; arrows or Page Up/Down scroll it on smalle
 | Esc | Leave search; clear search and filters |
 | c | Cycle all → agents → Codex → omp |
 | ! | Filter to agents needing you |
-| Tab | Next visible waiting agent tab or pane |
+| Tab / Shift+Tab | Select the next / previous project (session) |
 | + / - | Expand/collapse all |
 | Space | Toggle selected branch |
 | v | Toggle right preview |
@@ -103,6 +103,8 @@ Press **`?`** for the shortcut popup; arrows or Page Up/Down scroll it on smalle
 | b | Open native tmux chooser for its remaining operations |
 | Page Up/Down, Home/End | Page, first/last row |
 | q / Ctrl+c | Close |
+
+Tab and Shift+Tab move between project headers in the current filtered list, wrapping at either end. They skip tabs and panes, keep the chooser open, and work while searching. Enter opens the selected project.
 
 Mouse wheel scrolls the tree or terminal preview under the pointer; click selects a row. Enter switches to it. Search matches words case-insensitively and keeps matching panes with their ancestor sessions/windows. Jump hints are fixed while hint entry is open. Their first letters skip command keys; once a hint starts, its remaining letters select the target without triggering commands. Esc cancels hint entry. Rename and close targets use tmux IDs, including the originating session for linked windows.
 

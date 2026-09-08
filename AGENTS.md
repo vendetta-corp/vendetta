@@ -19,6 +19,8 @@ access is required at runtime.
 ## Behavior to preserve
 
 - Defaults show agents and expand sessions to tabs; panes appear on demand.
+- Tab and Shift+Tab select the next and previous project headers, wrapping among
+  filtered sessions and skipping their tabs and panes. Enter opens the selection.
 - Provider badges and status icons accompany titles. Session rows show one
   status icon per agent in tab/pane order, without provider labels or counts.
 - Every displayed jump hint works directly. Reserve command keys from hint

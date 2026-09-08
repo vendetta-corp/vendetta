@@ -503,18 +503,27 @@ impl App {
         self.rebuild();
     }
 
-    fn next_attention(&mut self) {
-        for step in 1..=self.rows.len() {
-            let i = (self.selected + step) % self.rows.len();
-            if (self.rows[i].kind == Kind::Pane || !self.is_expanded(&self.rows[i].key))
-                && states(&self.rows[i], &self.panes)
-                    .any(|s| matches!(s, State::Input | State::Approval))
-            {
-                self.selected = i;
-                self.keep_visible();
-                break;
-            }
-        }
+    fn move_project(&mut self, direction: isize) {
+        let Some(current) = self.rows.get(self.selected) else {
+            return;
+        };
+        let session = &self.panes[current.pane].session;
+        let projects: Vec<_> = self
+            .rows
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| row.kind == Kind::Session)
+            .map(|(i, _)| i)
+            .collect();
+        let Some(position) = projects
+            .iter()
+            .position(|i| &self.panes[self.rows[*i].pane].session == session)
+        else {
+            return;
+        };
+        let next = (position as isize + direction).rem_euclid(projects.len() as isize);
+        self.selected = projects[next as usize];
+        self.keep_visible();
     }
 
     fn kill_mode(&mut self, tagged: bool) {
@@ -878,7 +887,7 @@ impl App {
             self.error.clone()
         } else {
             format!(
-                " ↑↓/jk move  ←→ fold  Enter open  0–9 / aa… {hint_action}  / search  c agents  ! waiting  v preview  ? help  q close"
+                " ↑↓/jk move  Tab project  ←→ fold  Enter open  0–9 / aa… {hint_action}  / search  c agents  ! waiting  v preview  ? help  q close"
             )
         };
         frame.render_widget(
@@ -888,7 +897,7 @@ impl App {
             layout[3],
         );
         match &self.mode {
-            Mode::Help => self.overlay(frame, "Keys", &format!("↑ ↓ / j k       Move selection\n← → / h l       Collapse / expand; move to parent / child\nEnter            Switch to selected session, tab, or pane\n0–9              {hint_action} a numbered visible row\naa, ab, …        {hint_action} a hinted row (e.g. a h)\nf + hint         Explicit jump mode\n/                Search names, paths, commands, agent state\nEsc              Leave search / clear search and filters\nc                Cycle all / agents / Codex / omp\n!                Toggle needs-you filter\nTab              Next waiting agent tab or pane\n+ / -            Expand / collapse all\nSpace            Toggle selected branch\nv                Toggle right preview (when width allows)\nAlt + arrows     Scroll terminal preview\nV                Follow preview cursor again\nO / r            Cycle sort / reverse sort\nt / T / Ctrl-t   Tag row / all visible rows / clear tags\nx / X            Close selected / tagged (type yes to confirm)\nR                Rename session, tab, or pane title\nb                Open native tmux chooser for other operations\nPgUp PgDn Home End   Page / first / last\nq / Ctrl-c       Close\n\nMouse: click selects; wheel scrolls tree or preview under pointer.\nEnter jumps into the selected terminal.\n\n{} green: running   {} yellow: waiting   {} red: approval\n{} blue: idle       {} gray: detected, status unknown\n{} purple: Codex    {} teal: pi (omp)\n\nPress ? or Esc to return.", self.icons.get(Icon::Running), self.icons.get(Icon::Input), self.icons.get(Icon::Approval), self.icons.get(Icon::Idle), self.icons.get(Icon::Unknown), self.icons.get(Icon::Codex), self.icons.get(Icon::Pi))),
+            Mode::Help => self.overlay(frame, "Keys", &format!("↑ ↓ / j k       Move selection\n← → / h l       Collapse / expand; move to parent / child\nEnter            Switch to selected session, tab, or pane\n0–9              {hint_action} a numbered visible row\naa, ab, …        {hint_action} a hinted row (e.g. a h)\nf + hint         Explicit jump mode\n/                Search names, paths, commands, agent state\nEsc              Leave search / clear search and filters\nc                Cycle all / agents / Codex / omp\n!                Toggle needs-you filter\nTab / Shift+Tab  Next / previous project (session)\n+ / -            Expand / collapse all\nSpace            Toggle selected branch\nv                Toggle right preview (when width allows)\nAlt + arrows     Scroll terminal preview\nV                Follow preview cursor again\nO / r            Cycle sort / reverse sort\nt / T / Ctrl-t   Tag row / all visible rows / clear tags\nx / X            Close selected / tagged (type yes to confirm)\nR                Rename session, tab, or pane title\nb                Open native tmux chooser for other operations\nPgUp PgDn Home End   Page / first / last\nq / Ctrl-c       Close\n\nMouse: click selects; wheel scrolls tree or preview under pointer.\nEnter jumps into the selected terminal.\n\n{} green: running   {} yellow: waiting   {} red: approval\n{} blue: idle       {} gray: detected, status unknown\n{} purple: Codex    {} teal: pi (omp)\n\nPress ? or Esc to return.", self.icons.get(Icon::Running), self.icons.get(Icon::Input), self.icons.get(Icon::Approval), self.icons.get(Icon::Idle), self.icons.get(Icon::Unknown), self.icons.get(Icon::Codex), self.icons.get(Icon::Pi))),
             Mode::Jump(input) => self.overlay(frame, "Jump", &format!("Type the hint beside a visible row: {input}█\n{hint_result} · Esc cancels")),
             Mode::Rename(input) => self.overlay(frame, "Rename", &format!("{input}█\nEnter saves · Esc cancels")),
             Mode::Kill { targets, typed } => self.overlay(frame, "Close selection", &format!("Close {} selected session(s), tab(s), or pane(s)?\nTheir processes will be terminated.\nType yes and press Enter: {typed}█\nEsc cancels", targets.len())),
@@ -1050,6 +1059,18 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
             }
             if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
                 return Ok(None);
+            }
+            if matches!(app.mode, Mode::Normal | Mode::Search) {
+                let direction = match key.code {
+                    KeyCode::BackTab => Some(-1),
+                    KeyCode::Tab if key.modifiers.contains(KeyModifiers::SHIFT) => Some(-1),
+                    KeyCode::Tab => Some(1),
+                    _ => None,
+                };
+                if let Some(direction) = direction {
+                    app.move_project(direction);
+                    continue;
+                }
             }
             match &mut app.mode {
                 Mode::Search => {
@@ -1231,7 +1252,6 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                     app.attention_only = !app.attention_only;
                     app.rebuild();
                 }
-                KeyCode::Tab => app.next_attention(),
                 KeyCode::Char('O') => {
                     app.config.sort = match app.config.sort {
                         Sort::Activity => Sort::Name,
@@ -1327,6 +1347,59 @@ mod tests {
             .collect()
     }
     #[test]
+    fn project_navigation_skips_children_wraps_and_respects_filters() {
+        let mut app = App::new(Config {
+            view: View::All,
+            expand: Expand::Panes,
+            sort: Sort::Name,
+            ..Config::default()
+        });
+        app.panes = panes();
+        for (i, name) in ["alpha", "beta", "gamma"].into_iter().enumerate() {
+            app.panes[i].session = format!("${i}");
+            app.panes[i].session_name = name.into();
+            app.panes[i].window = format!("@{i}");
+        }
+        app.rebuild();
+        app.height = 2;
+        app.selected = 2; // A pane inside alpha.
+        app.move_project(1);
+        assert_eq!(app.selected, 3);
+        assert_eq!(app.rows[app.selected].label, "beta");
+        assert!((app.offset..app.offset + app.height).contains(&app.selected));
+
+        app.selected = 5; // A pane inside beta; reverse skips beta's own header.
+        app.move_project(-1);
+        assert_eq!(app.selected, 0);
+        app.move_project(-1);
+        assert_eq!(app.rows[app.selected].label, "gamma");
+        app.move_project(1);
+        assert_eq!(app.selected, 0);
+
+        app.query = "beta".into();
+        app.rebuild();
+        app.selected = 2;
+        app.move_project(1);
+        assert_eq!(app.selected, 0);
+        assert_eq!(app.rows[app.selected].label, "beta");
+        app.move_project(-1);
+        assert_eq!(app.selected, 0);
+
+        app.query.clear();
+        app.all_branches(false);
+        app.selected = 0;
+        app.move_project(1);
+        assert_eq!(app.rows[app.selected].label, "beta");
+
+        app.query = "no matching project".into();
+        app.rebuild();
+        app.move_project(1);
+        app.move_project(-1);
+        assert!(app.rows.is_empty());
+        assert_eq!(app.selected, 0);
+    }
+
+    #[test]
     fn hints_select_with_confirmation_and_open_only_when_disabled() {
         let mut app = App::new(Config {
             view: View::All,
@@ -1368,7 +1441,7 @@ mod tests {
     }
 
     #[test]
-    fn default_view_shows_agent_tabs_and_attention_navigation_works() {
+    fn default_view_shows_agent_tabs_and_allows_expanding_panes() {
         let mut app = App::new(Config::default());
         app.panes = panes();
         app.panes[0].agents.push(crate::codex::Agent {
@@ -1384,7 +1457,7 @@ mod tests {
         app.rebuild();
         assert_eq!(app.rows.len(), 2);
         assert!(app.rows.iter().all(|r| r.kind != Kind::Pane));
-        app.next_attention();
+        app.move_by(1);
         assert!(app.rows[app.selected].kind == Kind::Window);
         app.branch(true);
         assert_eq!(app.rows.len(), 3);
