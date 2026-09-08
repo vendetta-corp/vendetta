@@ -120,6 +120,19 @@ fn summary(
     icons: &IconSet,
     large: &[Option<LargeIcon>; 2],
 ) -> Line<'static> {
+    if row.kind == Kind::Session {
+        // Members follow tab/pane order. Keep multiple agents in a pane stable
+        // across process-table refreshes instead of grouping by provider/state.
+        let mut spans = Vec::new();
+        for &index in &row.members {
+            let mut agents: Vec<_> = panes[index].agents.iter().collect();
+            agents.sort_by_key(|agent| agent.pid);
+            spans.extend(agents.into_iter().map(|agent| {
+                Span::styled(format!("{} ", icons.state(agent.state)), color(agent.state))
+            }));
+        }
+        return Line::from(spans);
+    }
     let mut spans = Vec::new();
     for ((provider, badge, badge_color), large_icon) in [
         ("codex", icons.get(Icon::Codex), Color::Rgb(203, 166, 247)),
@@ -1289,6 +1302,48 @@ mod tests {
         app.branch(true);
         assert_eq!(app.rows.len(), 3);
         assert!(app.rows[2].kind == Kind::Pane);
+    }
+
+    #[test]
+    fn session_shows_each_status_in_tab_pane_and_process_order() {
+        let mut app = App::new(Config {
+            icons: crate::config::Icons::Text,
+            ..Config::default()
+        });
+        app.panes = panes();
+        for (pane, pid, provider, state) in [
+            (0, 30, "omp", State::Input),
+            (0, 20, "codex", State::Running),
+            (1, 40, "codex", State::Input),
+            (2, 50, "omp", State::Input),
+        ] {
+            app.panes[pane].agents.push(crate::codex::Agent {
+                provider: provider.into(),
+                title: "Task".into(),
+                pid,
+                session_id: pid.to_string(),
+                state,
+                detail: String::new(),
+                updated_ms: 0,
+                source: "hook".into(),
+            });
+        }
+        app.panes.reverse();
+        app.rebuild();
+        let line = summary(&app.rows[0], &app.panes, &app.icons, &app.large_icons);
+        assert_eq!(line.to_string(), "▶ ? ? ? ");
+        assert_eq!(line.spans[0].style.fg, Some(GREEN));
+        assert!(
+            line.spans[1..]
+                .iter()
+                .all(|span| span.style.fg == Some(YELLOW))
+        );
+        // Tabs still identify their agents beside the title.
+        assert!(
+            summary(&app.rows[1], &app.panes, &app.icons, &app.large_icons)
+                .to_string()
+                .contains("Codex")
+        );
     }
 
     #[test]

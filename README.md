@@ -4,7 +4,7 @@ A Rust tmux chooser with live Codex and [omp](https://omp.sh) status. Select ses
 
 Tabs show custom terminal titles published through shell escape codes. When Codex publishes only a project name or spinner, its generated conversation name is more useful and is shown instead. Titles stay live and are searchable. omp uses its terminal title with its duplicate pi prefix and spinner removed.
 
-Status is shown on each pane and summarized on its tab and session:
+Session rows show one colored status icon per agent, in tab/pane order, with no provider badges or counts: `? ? ?` means three agents waiting. Within a pane, agents follow process-ID order. Tabs and panes show provider badges beside their titles.
 
 | Nerd Font icon | Fallback | Color | Meaning |
 | --- | --- | --- | --- |
