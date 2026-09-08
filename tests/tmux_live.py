@@ -100,12 +100,12 @@ with tempfile.TemporaryDirectory(prefix="muxscope-live-") as temp:
         agents = [agent for pane in snapshot for agent in pane["agents"]]
         if agents:
             def ready():
-                rows = [line.split("││")[0] for line in screen().splitlines() if "▸" in line]
-                return rows if any("Codex" in row or "omp" in row for row in rows) else None
+                rows = [line.split("││")[0] for line in screen().splitlines() if "▸" in line or "\ueab6" in line]
+                return rows if any(any(badge in row for badge in ("Codex", "pi", "\uec81", "\ue22c")) for row in rows) else None
             rows = wait_for(ready, "live agent rows missing")
-            assert all("└" not in row for row in rows)
+            assert all("└" not in row and "\uea85" not in row for row in rows)
             assert any(agent["title"] and any(agent["title"] in row for row in rows) for agent in agents)
-            assert any("◈ Codex" in row[:32] or "⌥ omp" in row[:32] for row in rows)
+            assert any(any(badge in row[:24] for badge in ("Codex", "pi", "\uec81", "\ue22c")) for row in rows)
             assert all("WAITING" not in row and "RUNNING" not in row for row in rows)
         print(f"PASS live server: {len(agents)} agents, default tab depth, provider/status badges beside titles")
 
@@ -141,7 +141,7 @@ for count in range(900):
         key("M-Right")
         assert "200×80 · 6," in screen(), "horizontal preview scrolling failed"
         key("V")
-        assert "200×80 · 1," in screen() and "↳" in screen()
+        assert "200×80 · 1," in screen() and any(icon in screen() for icon in ("↳", "\U000f01a4"))
         assert tmux("display-message", "-p", "-t", fixture, "#{pane_width}x#{pane_height}") == "200x80"
         tmux("resize-window", "-t", chooser, "-x", "100", "-y", str(height))
         wait_for(lambda: "Preview" not in screen(), "preview did not hide on a narrow terminal")

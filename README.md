@@ -6,15 +6,15 @@ Tabs show custom terminal titles published through shell escape codes. When Code
 
 Status is shown on each pane and summarized on its tab and session:
 
-| Icon | Color | Meaning |
-| --- | --- | --- |
-| ▶ | Green | Agent is working |
-| ? | Yellow | Answer a question or send the next prompt after a completed turn |
-| ! | Red | Tool permission requested |
-| ○ | Blue | Ready for the first prompt or interrupted |
-| ◇ | Gray | Process found; lifecycle state unavailable |
+| Nerd Font icon | Fallback | Color | Meaning |
+| --- | --- | --- | --- |
+| `nf-fa-play` | ▶ | Green | Agent is working |
+| `nf-md-message_question_outline` | ? | Yellow | Answer a question or send the next prompt |
+| `nf-md-shield_alert_outline` | ! | Red | Tool permission requested |
+| `nf-fa-pause` | ○ | Blue | Ready for the first prompt or interrupted |
+| `nf-fa-circle_question` | ◇ | Gray | Process found; lifecycle state unavailable |
 
-Purple `◈ Codex` and teal `⌥ omp` identify the agent beside its title. Colored status icons stay at the start of each agent row, even when a long title is clipped; `?` opens the legend. Symbols use normal Unicode; no Nerd Font is required.
+Providers use purple `nf-cod-openai` and teal `nf-fae-pi`, without text beside the icons. If a glyph is unavailable, its label falls back to `Codex` or `pi`. Colored status icons stay beside the title, even when a long title is clipped. Tree controls, selection, tags, active tabs, and preview indicators also use Nerd Font glyphs with individual Unicode fallbacks. `?` opens the current icon legend.
 
 ## Install
 
@@ -39,6 +39,7 @@ Restart omp or use **`/reload`** to load its extension. Newer omp versions emit 
 ```toml
 view = "agents"   # all, agents, codex, omp
 expand = "tabs"   # sessions, tabs, panes
+icons = "auto"    # auto, nerd, text
 refresh_ms = 1000
 sort = "activity" # activity, name, status
 
@@ -47,6 +48,8 @@ enabled = true
 min_width = 120   # terminal columns
 width_percent = 40
 ```
+
+`icons = "auto"` checks installed Nerd Fonts for each glyph using fontconfig. If fontconfig or a glyph is missing, that icon uses its fallback. For a remote terminal or different font setup, set `icons = "nerd"` to force glyphs or `icons = "text"` to force fallbacks. Detection runs once when the chooser opens.
 
 The preview uses a terminal emulator to mirror the live pane with its ANSI colors, attributes, Unicode, and cursor. It keeps the source terminal’s dimensions; smaller previews show a scrollable viewport without reflowing the application. It follows the cursor vertically, refreshes four times a second, and never resizes the source pane. Enter jumps into the actual terminal to interact.
 

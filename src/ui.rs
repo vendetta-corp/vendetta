@@ -1,6 +1,7 @@
 use crate::{
     codex::{Monitor, State},
     config::{Config, Expand, Sort, View},
+    icons::{Icon, IconSet},
     preview::{Preview, Scroll},
     tmux::{Pane, Tmux},
 };
@@ -83,6 +84,7 @@ struct App {
     reverse: bool,
     mode: Mode,
     help_scroll: u16,
+    icons: IconSet,
     config: Config,
     error: String,
     preview: Option<Preview>,
@@ -110,11 +112,11 @@ fn color(state: State) -> Color {
     }
 }
 
-fn summary(row: &Row, panes: &[Pane]) -> Line<'static> {
+fn summary(row: &Row, panes: &[Pane], icons: &IconSet) -> Line<'static> {
     let mut spans = Vec::new();
     for (provider, badge, badge_color) in [
-        ("codex", "◈ Codex", Color::Rgb(203, 166, 247)),
-        ("omp", "⌥ omp", Color::Rgb(148, 226, 213)),
+        ("codex", icons.get(Icon::Codex), Color::Rgb(203, 166, 247)),
+        ("omp", icons.get(Icon::Pi), Color::Rgb(148, 226, 213)),
     ] {
         let agents: Vec<_> = row
             .members
@@ -143,7 +145,7 @@ fn summary(row: &Row, panes: &[Pane]) -> Line<'static> {
                 String::new()
             };
             spans.push(Span::styled(
-                format!("{}{count} ", state.icon()),
+                format!("{}{count} ", icons.state(state)),
                 color(state),
             ));
         }
@@ -206,6 +208,7 @@ impl App {
             reverse: false,
             mode: Mode::Normal,
             help_scroll: 0,
+            icons: IconSet::detect(config.icons),
             config,
             error: String::new(),
             preview: None,
@@ -353,7 +356,11 @@ impl App {
                         } else {
                             &title
                         },
-                        if p.window_active { " *" } else { "" }
+                        if p.window_active {
+                            format!(" {}", self.icons.get(Icon::Active))
+                        } else {
+                            String::new()
+                        }
                     ),
                     members: window.clone(),
                 });
@@ -372,7 +379,11 @@ impl App {
                             "{} {}{}  {}",
                             p.index,
                             p.id,
-                            if p.active { " *" } else { "" },
+                            if p.active {
+                                format!(" {}", self.icons.get(Icon::Active))
+                            } else {
+                                String::new()
+                            },
                             if title.is_empty() { &p.command } else { &title }
                         ),
                         members: vec![i],
@@ -536,12 +547,20 @@ impl App {
                     " {total_sessions} sessions   {} panes   ",
                     self.panes.len()
                 )),
-                Span::styled(format!("▶ {running}  "), GREEN),
-                Span::styled(format!("? {waiting}  "), YELLOW),
+                Span::styled(
+                    format!("{} {running}  ", self.icons.get(Icon::Running)),
+                    GREEN,
+                ),
+                Span::styled(
+                    format!("{} {waiting}  ", self.icons.get(Icon::Input)),
+                    YELLOW,
+                ),
                 Span::styled(
                     format!(
-                        "◈ {}  ⌥ {}",
+                        "{} {}  {} {}",
+                        self.icons.get(Icon::Codex),
                         agents.iter().filter(|a| a.provider == "codex").count(),
+                        self.icons.get(Icon::Pi),
                         agents.iter().filter(|a| a.provider == "omp").count()
                     ),
                     MUTED,
@@ -552,7 +571,11 @@ impl App {
         let mode = if self.attention_only {
             "NEEDS YOU"
         } else {
-            self.agent_filter.label()
+            match self.agent_filter {
+                View::Codex => self.icons.get(Icon::Codex),
+                View::Omp => self.icons.get(Icon::Pi),
+                other => other.label(),
+            }
         };
         let sort = match self.config.sort {
             Sort::Name => "name",
@@ -613,20 +636,24 @@ impl App {
                 Kind::Pane => "    ",
             };
             let arrow = if row.kind == Kind::Pane {
-                "└"
+                self.icons.get(Icon::Pane)
             } else if self.is_expanded(&row.key) {
-                "▾"
+                self.icons.get(Icon::Expanded)
             } else {
-                "▸"
+                self.icons.get(Icon::Collapsed)
             };
             let tag = if self.tags.contains(&row.key) {
-                "◆"
+                self.icons.get(Icon::Tagged)
             } else {
                 " "
             };
             let prefix = format!(
                 "{} {:>2} {tag} {indent}{arrow} ",
-                if selected { "›" } else { " " },
+                if selected {
+                    self.icons.get(Icon::Selected)
+                } else {
+                    " "
+                },
                 hint(visible)
             );
             let available = self
@@ -660,7 +687,7 @@ impl App {
                     clean(&row.label),
                     if row.kind == Kind::Session { BLUE } else { FG },
                 );
-                let mut badges = summary(row, &self.panes).spans;
+                let mut badges = summary(row, &self.panes, &self.icons).spans;
                 let spans = if row.kind == Kind::Session {
                     let mut spans = vec![label, Span::raw("  ")];
                     spans.append(&mut badges);
@@ -742,9 +769,9 @@ impl App {
                         self.preview_scroll.col + 1,
                         self.preview_scroll.row + 1,
                         if self.preview_scroll.follow {
-                            "↳"
+                            self.icons.get(Icon::Follow)
                         } else {
-                            "↔"
+                            self.icons.get(Icon::Pan)
                         }
                     );
                     frame.render_widget(
@@ -777,7 +804,7 @@ impl App {
             layout[3],
         );
         match &self.mode {
-            Mode::Help => self.overlay(frame, "Keys", "↑ ↓ / j k       Move selection\n← → / h l       Collapse / expand; move to parent / child\nEnter            Switch to selected session, tab, or pane\n0–9              Jump to a numbered visible row\nf + hint         Jump to any visible row (e.g. f a b)\n/                Search names, paths, commands, agent state\nEsc              Leave search / clear search and filters\nc                Cycle all / agents / Codex / omp\na                Toggle needs-you filter\nTab              Next waiting agent tab or pane\n+ / -            Expand / collapse all\nSpace            Toggle selected branch\nv                Toggle right preview (when width allows)\nAlt + arrows     Scroll terminal preview\nV                Follow preview cursor again\nO / r            Cycle sort / reverse sort\nt / T / Ctrl-t   Tag row / all visible rows / clear tags\nx / X            Close selected / tagged (type yes to confirm)\nR                Rename session, tab, or pane title\nb                Open native tmux chooser for other operations\nPgUp PgDn Home End   Page / first / last\nq / Ctrl-c       Close\n\nMouse: click selects; wheel scrolls tree or preview under pointer.\nEnter jumps into the selected terminal.\n\n▶ green: running   ? yellow: waiting   ! red: approval\n○ blue: idle       ◇ gray: detected, status unknown\n◈ purple: Codex    ⌥ teal: omp\n\nPress ? or Esc to return."),
+            Mode::Help => self.overlay(frame, "Keys", &format!("↑ ↓ / j k       Move selection\n← → / h l       Collapse / expand; move to parent / child\nEnter            Switch to selected session, tab, or pane\n0–9              Jump to a numbered visible row\nf + hint         Jump to any visible row (e.g. f a b)\n/                Search names, paths, commands, agent state\nEsc              Leave search / clear search and filters\nc                Cycle all / agents / Codex / omp\na                Toggle needs-you filter\nTab              Next waiting agent tab or pane\n+ / -            Expand / collapse all\nSpace            Toggle selected branch\nv                Toggle right preview (when width allows)\nAlt + arrows     Scroll terminal preview\nV                Follow preview cursor again\nO / r            Cycle sort / reverse sort\nt / T / Ctrl-t   Tag row / all visible rows / clear tags\nx / X            Close selected / tagged (type yes to confirm)\nR                Rename session, tab, or pane title\nb                Open native tmux chooser for other operations\nPgUp PgDn Home End   Page / first / last\nq / Ctrl-c       Close\n\nMouse: click selects; wheel scrolls tree or preview under pointer.\nEnter jumps into the selected terminal.\n\n{} green: running   {} yellow: waiting   {} red: approval\n{} blue: idle       {} gray: detected, status unknown\n{} purple: Codex    {} teal: pi (omp)\n\nPress ? or Esc to return.", self.icons.get(Icon::Running), self.icons.get(Icon::Input), self.icons.get(Icon::Approval), self.icons.get(Icon::Idle), self.icons.get(Icon::Unknown), self.icons.get(Icon::Codex), self.icons.get(Icon::Pi))),
             Mode::Jump(input) => self.overlay(frame, "Jump", &format!("Type the hint beside a visible row: {input}█\nEsc cancels")),
             Mode::Rename(input) => self.overlay(frame, "Rename", &format!("{input}█\nEnter saves · Esc cancels")),
             Mode::Kill { targets, typed } => self.overlay(frame, "Close selection", &format!("Close {} selected session(s), tab(s), or pane(s)?\nTheir processes will be terminated.\nType yes and press Enter: {typed}█\nEsc cancels", targets.len())),

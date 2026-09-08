@@ -21,15 +21,6 @@ pub enum State {
 }
 
 impl State {
-    pub fn icon(self) -> &'static str {
-        match self {
-            Self::Running => "▶",
-            Self::Input => "?",
-            Self::Approval => "!",
-            Self::Idle => "○",
-            Self::Unknown => "◇",
-        }
-    }
     pub fn label(self) -> &'static str {
         match self {
             Self::Running => "RUNNING",

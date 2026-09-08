@@ -64,7 +64,7 @@ def current():
 
 def start(expanded=True, width=160):
     global chooser
-    config.write_text(f'view = "all"\nexpand = "{"panes" if expanded else "sessions"}"\nsort = "name"\nrefresh_ms = 250\n')
+    config.write_text(f'view = "all"\nicons = "text"\nexpand = "{"panes" if expanded else "sessions"}"\nsort = "name"\nrefresh_ms = 250\n')
     command = shlex.join([str(BINARY), "--socket", socket, "--client", client_name, "--config", str(config)])
     chooser = tmux("new-window", "-P", "-F", "#{pane_id}", "-t", "chooser-home:", "-n", "chooser", command)
     tmux("switch-client", "-c", client_name, "-t", chooser)

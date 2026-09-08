@@ -2,6 +2,8 @@
 view = "agents"
 # Visible depth: sessions, tabs, panes. Left/Right change individual branches.
 expand = "tabs"
+# Icons: auto detects each Nerd Font glyph; nerd or text overrides detection.
+icons = "auto"
 refresh_ms = 1000
 # name, activity, or status (approval/input first)
 sort = "activity"

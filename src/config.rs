@@ -7,6 +7,7 @@ use std::path::PathBuf;
 pub struct Config {
     pub view: View,
     pub expand: Expand,
+    pub icons: Icons,
     pub refresh_ms: u64,
     pub sort: Sort,
     pub preview: Preview,
@@ -56,6 +57,14 @@ pub enum Expand {
     Panes,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Icons {
+    Auto,
+    Nerd,
+    Text,
+}
+
 #[derive(Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Preview {
@@ -79,6 +88,7 @@ impl Default for Config {
         Self {
             view: View::Agents,
             expand: Expand::Tabs,
+            icons: Icons::Auto,
             refresh_ms: 1000,
             sort: Sort::Activity,
             preview: Preview::default(),
