@@ -1,6 +1,6 @@
 # Muxscope
 
-A Rust tmux chooser with live Codex and [omp](https://omp.sh) status. Select sessions, windows (tabs), and individual panes, then press Enter to switch. The default view shows agents, with sessions expanded to tabs. Pane rows are available with Right or `+`.
+A Rust tmux chooser with live Codex and [omp](https://omp.sh) status, persistent activity history, and configurable keyboard shortcuts. Select sessions, windows (tabs), and individual panes, then press Enter to switch. The default view shows agents, with sessions expanded to tabs. Pane rows are available with Right or `+`.
 
 Tabs show custom terminal titles published through shell escape codes. When Codex publishes only a project name or spinner, its generated conversation name is more useful and is shown instead. Titles stay live and are searchable. omp uses its terminal title with its duplicate pi prefix and spinner removed.
 
@@ -18,7 +18,7 @@ Providers use purple `nf-cod-openai` and teal `nf-fae-pi`, without text beside t
 
 ## Install
 
-Requires Linux, tmux 3.2+, and a current stable Rust toolchain to build. No daemon or API key is needed. Nerd Fonts and fontconfig are optional; the UI has fallbacks for missing glyphs.
+Requires Linux, tmux 3.3+, and a current stable Rust toolchain to build. No daemon or API key is needed. Nerd Fonts and fontconfig are optional; the UI has fallbacks for missing glyphs.
 
 ```sh
 git clone https://git.example.com/gngeorgiev/muxscope.git
@@ -28,13 +28,7 @@ bash install.sh
 
 This builds `~/.local/bin/muxscope`, creates the TOML config if absent, merges Codex hooks, and installs the omp extension. Existing integrations are preserved; replaced hook/extension files are backed up.
 
-Add this binding to your tmux configuration:
-
-```tmux
-bind-key -n M-s run-shell -b '"$HOME/.local/bin/muxscope" --client #{q:client_name} popup'
-```
-
-Run `tmux source-file integrations/tmux.conf` from this checkout to load the binding into your current server. **Alt+S** opens the chooser. `muxscope` also works directly, attaching your terminal if launched outside tmux. Put `~/.local/bin` on your shell's `PATH` to run it by name. Use `--socket /path/to/socket` for another server.
+Follow the [tmux setup](#tmux-setup) below to bind Alt+S. `muxscope` also works directly, attaching your terminal if launched outside tmux. Put `~/.local/bin` on your shell's `PATH` to run it by name. Use `--socket /path/to/socket` for another server.
 
 For a binary-only installation, use `cargo build --release --locked` and copy `target/release/muxscope` into your `PATH`. The app uses built-in defaults when no config exists. You can install each integration separately with `muxscope install-hooks` and `muxscope install-omp`.
 
@@ -42,9 +36,74 @@ Open **`/hooks` in Codex** to review and trust the new Muxscope hooks. Codex ski
 
 Restart omp or use **`/reload`** to load its extension. Running, completed, and `ask` question states come from lifecycle events. Native permission dialogs require an omp release that emits `tool_approval_requested` and `tool_approval_resolved`. When extensions are disabled, Muxscope can still detect the process but cannot receive its lifecycle events.
 
+## tmux setup
+
+Install Muxscope on the machine running your tmux server and agents. The popup requires tmux 3.3 or newer; this setup is tested with tmux 3.7c. Add the following to `~/.tmux.conf` (or your existing `~/.config/tmux/tmux.conf`):
+
+```tmux
+# Alt+S opens Muxscope without the tmux prefix.
+bind-key -n M-s run-shell -b '"$HOME/.local/bin/muxscope" --client #{q:client_name} popup'
+```
+
+The binding passes the client that pressed the key, so opening a target switches the correct terminal when several clients are attached. Muxscope launches the popup directly without loading your shell startup scripts. Change `M-s` to another tmux key to remap the launcher; `[keys]` in Muxscope controls shortcuts inside the app.
+
+For a prefix binding instead, use this alternative (`prefix`, then `s`):
+
+```tmux
+bind-key s run-shell -b '"$HOME/.local/bin/muxscope" --client #{q:client_name} popup'
+```
+
+Reload the file you edited:
+
+```sh
+tmux source-file ~/.tmux.conf
+# If you use the XDG location instead:
+# tmux source-file ~/.config/tmux/tmux.conf
+```
+
+To try Alt+S immediately without editing your config, run `tmux source-file integrations/tmux.conf` from this checkout. Look for `M-s` in `tmux list-keys -T root` to see which command currently owns Alt+S. A later binding from another config or plugin can replace it. Your terminal must also send Alt+S through to tmux.
+
+For large OpenAI/pi badges in Kitty, add:
+
+```tmux
+set -g allow-passthrough on
+```
+
+The ordinary Nerd Font/text fallbacks work without passthrough. For terminal colors, use a tmux terminfo entry that is installed on the host (`infocmp tmux-256color` checks it):
+
+```tmux
+set -g default-terminal "tmux-256color"
+# If Kitty's true-color support is not detected automatically:
+set -as terminal-features ',xterm-kitty:RGB'
+```
+
+`default-terminal` applies to newly created panes. Do not manually export an outer terminal's `TERM` inside tmux. Muxscope reads OSC pane titles and does not require automatic window renaming. Preview reads terminal output; selecting a history entry or row never sends input to the source pane.
+
+Optional keyboard settings:
+
+```tmux
+# Shorten the delay distinguishing Escape from Alt/function-key sequences.
+set -sg escape-time 10
+# Allow extended modified keys when the terminal/application requests them.
+set -s extended-keys on
+```
+
+Keep a longer `escape-time` if key sequences arrive slowly over a remote connection. Some terminals encode Ctrl+I as Tab, Ctrl+M as Enter, and Ctrl+[ as Esc; those combinations cannot be independently remapped unless distinct key codes reach the app. Normal letters, function keys, and the default shortcuts work without extended-key configuration.
+
+Agent observers are separate from tmux configuration:
+
+```sh
+muxscope install-hooks
+muxscope install-omp
+```
+
+Review/trust the observer under `/hooks` in Codex, and use `/reload` in running omp sessions. New Codex events use the installed binary immediately. The chooser can display currently tracked agent state before observer reloads, while complete activity between chooser openings requires the observers. No background Muxscope daemon is needed.
+
 ## Configuration
 
-`~/.config/muxscope/config.toml` (respects `XDG_CONFIG_HOME`), read when the chooser opens:
+`~/.config/muxscope/config.toml` (respects `XDG_CONFIG_HOME`), read when the chooser opens. The installer creates it only if absent; existing config is preserved. Omitted fields use defaults. See [config.example.toml](config.example.toml) for every setting and shortcut, or copy it to a new config file and open it with `muxscope --config /path/to/config.toml`.
+
+TOML settings belong under the table that precedes them. Put the top-level settings first, followed by `[preview]`, `[history]`, and `[keys]`:
 
 ```toml
 view = "agents"   # all, agents, codex, omp
@@ -61,7 +120,17 @@ sort = "activity" # activity, name, status
 enabled = true
 min_width = 120   # terminal columns
 width_percent = 40
+
+[history]
+enabled = true
+height_percent = 50
+max_entries = 200
+
+[keys]
+focus_history = ["g"]
 ```
+
+Changes take effect the next time you open the chooser. Invalid fields, duplicate shortcut bindings, and out-of-range values report a configuration error.
 
 `confirm_jumps = true` makes numeric and letter hints move the selection and update the preview. The chooser stays open so you can select another row, expand it, or press Enter to switch to it. Set `confirm_jumps = false` to open the target immediately. This applies to both directly typed hints and `f` hint mode.
 
@@ -215,16 +284,17 @@ cargo clippy --all-targets --locked -- -D warnings
 bun test tests/omp.test.ts
 cargo build --release --locked
 python3 tests/tmux_smoke.py
+python3 tests/tmux_history.py
 ```
 
-The smoke test creates and removes its own isolated tmux server. For testing against a running server, install the current binary and Alt+S binding first:
+The smoke and history tests each create and remove an isolated tmux server. History tests cover persistent events, focus, search, relative jumps, previews, short terminals, and closed targets. For testing against a running server, install the current binary and Alt+S binding first:
 
 ```sh
 python3 tests/tmux_live.py
 python3 tests/tmux_live.py --kitty
 ```
 
-The live test creates a temporary session and a separate client on your server. It checks the installed defaults, titles, preview, direct jump hints, and Alt+S popup navigation. `--kitty` additionally checks graphics transmission and cleanup; it requires the graphics configuration described above.
+The live test creates a temporary session and a separate client on your server. It checks the installed defaults, titles, preview, activity history, direct jump hints, and Alt+S popup navigation. `--kitty` additionally checks graphics transmission and cleanup; it requires the graphics configuration described above.
 
 Integration contracts: [Codex hooks](https://learn.chatgpt.com/docs/hooks), [omp extensions](https://github.com/can1357/oh-my-pi/blob/main/docs/extensions.md), [tmux commands](https://man.openbsd.org/tmux).
 
