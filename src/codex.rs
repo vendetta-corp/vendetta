@@ -333,7 +333,7 @@ impl Monitor {
                     &panes[index].cwd,
                 )
             } else {
-                panes[index].title.clone()
+                crate::titles::omp(&panes[index].title)
             };
             panes[index].agents.push(Agent {
                 provider: provider.into(),

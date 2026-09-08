@@ -40,6 +40,20 @@ pub fn choose(terminal: &str, conversation: Option<&str>, project: &str, cwd: &s
     }
 }
 
+// omp prefixes its OSC title with branding and a live spinner. The chooser
+// already supplies the provider and lifecycle state beside the title.
+pub fn omp(terminal: &str) -> String {
+    let title = terminal.trim();
+    let title = title
+        .strip_prefix("π ")
+        .or_else(|| title.strip_prefix("\u{e22c} "))
+        .unwrap_or(title);
+    title
+        .trim_start_matches(|c: char| c.is_whitespace() || ('\u{2800}'..='\u{28ff}').contains(&c))
+        .trim()
+        .to_owned()
+}
+
 impl Titles {
     pub fn refresh(&mut self, path: &Path) -> std::io::Result<()> {
         let mut file = File::open(path)?;
@@ -83,6 +97,13 @@ impl Titles {
 mod tests {
     use super::*;
     use std::io::Write;
+    #[test]
+    fn removes_omp_branding_and_spinner_but_preserves_title_content() {
+        assert_eq!(omp("π ⠸ acme-art.shop"), "acme-art.shop");
+        assert_eq!(omp("π acme-art.shop"), "acme-art.shop");
+        assert_eq!(omp("\u{e22c} ⠋ Fix π calculation"), "Fix π calculation");
+        assert_eq!(omp("Fix π calculation"), "Fix π calculation");
+    }
     #[test]
     fn prefers_custom_osc_titles_but_uses_conversation_name_for_project_spinners() {
         assert_eq!(
