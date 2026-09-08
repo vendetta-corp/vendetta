@@ -166,6 +166,8 @@ for count in range(900):
         key("/")
         tmux("send-keys", "-t", chooser, "-l", "--", fixture)
         key("Enter")
+        wait_for(lambda: any(fixture in line and any(icon in line for icon in ("└", "\uea85"))
+                             for line in screen().splitlines()), "fixture pane row missing")
         key("End")
         wait_for(lambda: "ANSI COLOR FIXTURE 界" in screen(), "terminal mirror missing live alternate-screen content")
         ansi = screen(True)
@@ -198,9 +200,11 @@ for count in range(900):
         if args.kitty:
             wait_for(lambda: len(image_ids()) == 2, "popup swallowed a provider icon transmission")
         raw(b"\x1b")
-        wait_for(lambda: b"ALL" in wire, "popup Escape did not clear the agent filter")
+        # tmux can redraw only "LL" over "AGENTS", so raw bytes need not contain
+        # "ALL". Navigating to the non-agent fixture below verifies filter clearing.
         raw(b"/" + fixture.encode())
         raw(b"\r")
+        wait_for(lambda: b"ANSI COLOR FIXTURE" in wire, "popup fixture preview missing")
         raw(b"\x1b[F")
         raw(b"\r")
         try:
