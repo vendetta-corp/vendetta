@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import time
@@ -26,6 +27,33 @@ def wait_for(fn, message):
             return value
         time.sleep(.08)
     raise AssertionError(message)
+
+
+def title_colors(ansi, title):
+    foreground = background = None
+    for part in re.split(r'(\x1b\[[0-9;:]*m)', ansi):
+        if part.startswith('\x1b['):
+            codes = [int(code or 0) for code in part[2:-1].replace(':', ';').split(';')]
+            index = 0
+            while index < len(codes):
+                code = codes[index]
+                if code == 0:
+                    foreground = background = None
+                elif code in (38, 48) and codes[index + 1:index + 2] == [2]:
+                    color = tuple(codes[index + 2:index + 5])
+                    if code == 38:
+                        foreground = color
+                    else:
+                        background = color
+                    index += 4
+                elif code == 39:
+                    foreground = None
+                elif code == 49:
+                    background = None
+                index += 1
+        elif title in part:
+            return foreground, background
+    raise AssertionError(f'Title missing from ANSI capture: {title}')
 
 
 with tempfile.TemporaryDirectory(prefix='muxscope-tabs-') as temporary:
@@ -99,6 +127,25 @@ while True:
         assert label(first).count('First task') == 1
         subprocess.check_call([*command, 'start'], env=ENV)
         print('PASS Codex/pi titles, colors, ordinary fallback, linked windows, names/layouts, no desktop dependency')
+
+        # A theme changes the foreground between the tab number and its text.
+        # fg=default can restore the dark number color, especially on inactive tabs.
+        styled = '#[fg=#11111b,bg=#9399b2]#I#[fg=#cdd6f4,bg=#313244] #{?@muxscope-tab-label,#{@muxscope-tab-label},#W}'
+        current = styled.replace('#313244', '#45475a')
+        tmux('set-option', '-g', 'window-status-format', styled)
+        tmux('set-option', '-g', 'window-status-current-format', current)
+        for selected in (first, second, ordinary):
+            tmux('select-window', '-t', selected)
+            wait_for(lambda: title_colors(screen(True), 'First task')[1] ==
+                     ((69, 71, 90) if selected == first else (49, 50, 68)), 'theme did not redraw')
+            for target, name in ((first, 'First task'), (second, 'Second task')):
+                colors = title_colors(screen(True), name)
+                expected = ((205, 214, 244), (69, 71, 90) if selected == target else (49, 50, 68))
+                assert colors == expected, (name, selected, colors, expected)
+        tmux('select-window', '-t', first)
+        tmux('set-option', '-g', 'window-status-format', fmt)
+        tmux('set-option', '-g', 'window-status-current-format', fmt)
+        print('PASS light active/inactive titles with distinct theme backgrounds after tab switching')
 
         record(first, 'approval', 'codex')
         tmux('select-pane', '-t', first, '-T', 'Renamed task')

@@ -75,8 +75,10 @@ access is required at runtime.
   desktop. Publish only the owned per-window `@muxscope-tab-label`; preserve names,
   automatic renaming, layouts, bindings, and theme formats. Clear labels when
   agents exit or monitoring stops. Dedupe linked panes; show multiple agents in
-  pane order. Keep title text literal and restore the theme foreground after
-  colored icons. Use the existing monitor, titles, and per-glyph font fallbacks.
+  pane order. Keep title text literal and set Muxscope's text foreground explicitly
+  after colored icons; preserve the theme's active/inactive backgrounds. tmux's
+  default foreground can be a tab-number or separator color. Use the existing
+  monitor, titles, and per-glyph font fallbacks.
 - Preview is read-only until explicitly entered with the configured shortcut.
   Then forward keys and bracketed paste only to the pinned pane/process; Ctrl+C
   belongs to that terminal. The configured entry key toggles back to navigation;

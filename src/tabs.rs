@@ -118,8 +118,11 @@ fn labels(panes: &[Pane], icons: &IconSet, width: usize) -> HashMap<String, Stri
                     } else {
                         &agent.title
                     };
+                    // Theme formats change their default foreground while drawing
+                    // tab numbers/separators. Use Muxscope's text color explicitly;
+                    // leave the theme's current/inactive background untouched.
                     Some(format!(
-                        "#[fg={provider_color}]{} #[fg={color}]{} #[fg=default]{}",
+                        "#[fg={provider_color}]{} #[fg={color}]{} #[fg=#cdd6f4]{}",
                         icons.get(provider),
                         icons.state(agent.state),
                         title(name, width)
