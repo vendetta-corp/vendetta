@@ -20,6 +20,7 @@ pub struct Config {
     pub history: History,
     pub compact: Compact,
     pub hud: Hud,
+    pub tabs: Tabs,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, clap::ValueEnum)]
@@ -207,6 +208,22 @@ impl Default for Hud {
     }
 }
 
+#[derive(Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Tabs {
+    pub refresh_ms: u64,
+    pub title_width: u16,
+}
+
+impl Default for Tabs {
+    fn default() -> Self {
+        Self {
+            refresh_ms: 1000,
+            title_width: 42,
+        }
+    }
+}
+
 impl Default for Config {
     fn default() -> Self {
         Self {
@@ -225,6 +242,7 @@ impl Default for Config {
             history: History::default(),
             compact: Compact::default(),
             hud: Hud::default(),
+            tabs: Tabs::default(),
         }
     }
 }
@@ -310,6 +328,14 @@ impl Config {
         ensure!(
             (250..=60_000).contains(&config.hud.refresh_ms),
             "hud.refresh_ms must be 250..60000"
+        );
+        ensure!(
+            (250..=60_000).contains(&config.tabs.refresh_ms),
+            "tabs.refresh_ms must be 250..60000"
+        );
+        ensure!(
+            (8..=200).contains(&config.tabs.title_width),
+            "tabs.title_width must be 8..200"
         );
         Ok(config)
     }

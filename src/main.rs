@@ -9,6 +9,7 @@ mod icons;
 mod input;
 mod keys;
 mod preview;
+mod tabs;
 mod titles;
 mod tmux;
 mod ui;
@@ -48,6 +49,11 @@ enum Action {
         #[command(subcommand)]
         command: hud::Command,
     },
+    /// Supply live agent labels for tmux's tab bar.
+    Tabs {
+        #[command(subcommand)]
+        command: tabs::Command,
+    },
     /// Record a Codex lifecycle hook from stdin. Always exits successfully.
     Hook,
     /// Merge observer hooks into ~/.codex/hooks.json, preserving other hooks.
@@ -85,6 +91,7 @@ fn main() -> Result<()> {
             Ok(())
         }
         Some(Action::Hud { command }) => hud::command(tmux, cli.config, command),
+        Some(Action::Tabs { command }) => tabs::command(tmux, cli.config, command),
         _ => {
             let mut config = config::Config::load(cli.config)?;
             if let Some(focus) = cli.focus {

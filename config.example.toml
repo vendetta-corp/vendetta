@@ -16,6 +16,11 @@ refresh_ms = 1000
 # name, activity, or status (approval/input first)
 sort = "activity"
 
+[tabs]
+# Optional tmux tab labels: muxscope tabs start (see integrations/tmux-tabs.conf).
+refresh_ms = 1000
+title_width = 42 # maximum columns per agent title, 8–200; icons stay visible
+
 [hud]
 # Optional top-right rectangle on Kitty/Hyprland: muxscope hud start.
 enabled = true

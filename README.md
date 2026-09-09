@@ -220,6 +220,34 @@ refresh_ms = 1000  # 250–60000
 
 The rectangle grows vertically with the number of agents, up to `max_agents`. It hides below either size threshold, when it cannot fit, or when there are no agents. It uses Nerd Font icons with text fallbacks and no activity descriptions. Settings reload while it runs. Set `enabled = false` to stop it; change it back and run `hud start` to enable it again. Remote terminals and phones can use the full Alt+S chooser; the floating panel appears only on the local desktop.
 
+## Agent titles in tmux tabs
+
+`muxscope tabs start` supplies tmux tab labels using the same Codex/omp detection, titles, and colored status icons as Muxscope. It runs independently of the desktop HUD, including over SSH. Each agent contributes its provider icon, status icon, and title; multiple agents in a tab appear in pane order. Nerd Font icons follow the global `icons` setting. Titles update while the chooser is closed.
+
+Add this to `tmux.conf` for a basic tab bar, or source [integrations/tmux-tabs.conf](integrations/tmux-tabs.conf):
+
+```tmux
+run-shell -b '"$HOME/.local/bin/muxscope" tabs start'
+set -g window-status-format '#I #{?@muxscope-tab-label,#{@muxscope-tab-label},#W}'
+set -g window-status-current-format '#I #{?@muxscope-tab-label,#{@muxscope-tab-label},#W}'
+```
+
+For Catppuccin, keep its styling and set these **before loading the theme** instead of replacing the window-status formats:
+
+```tmux
+set -g @catppuccin_window_text ' #{?@muxscope-tab-label,#{@muxscope-tab-label},#{=/42/...:#{window_name} #{b:pane_current_path}}}'
+set -g @catppuccin_window_current_text ' #{?@muxscope-tab-label,#{@muxscope-tab-label},#{=/42/...:#{window_name} #{b:pane_current_path}}}'
+run-shell -b '"$HOME/.local/bin/muxscope" tabs start'
+```
+
+Tabs without agents use the fallback after the last comma. Window names and automatic renaming remain available as usual. Use `#{@muxscope-tab-label}` directly, without `E:` re-expansion, so title text stays literal. `muxscope tabs stop` clears the labels; repeated starts keep one monitor per tmux server.
+
+```toml
+[tabs]
+refresh_ms = 1000 # 250–60000; reloads while running
+title_width = 42  # 8–200 columns per title, excluding icons
+```
+
 ## Compact layout
 
 On a phone or small terminal, Muxscope automatically keeps the session tree and history while hiding the dashboard, paths, counts, shortcut footer, timestamps, and terminal preview. Titles, colored provider/status icons, jump hints, tags, and navigation remain. History shows activity icons beside project/tab names. Search appears when used, and errors remain visible. Press `g` to focus history or `?` for shortcuts; these header hints follow your configured bindings.
@@ -377,6 +405,7 @@ bun test tests/omp.test.ts
 cargo build --release --locked
 python3 tests/tmux_smoke.py
 python3 tests/tmux_hud.py
+python3 tests/tmux_tabs.py
 python3 tests/tmux_history.py
 ```
 

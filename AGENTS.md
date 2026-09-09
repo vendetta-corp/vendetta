@@ -11,6 +11,7 @@ access is required at runtime.
 - `src/codex.rs`: process ancestry, agent detection, transcript fallback, and shared live ranking.
 - `src/hooks.rs` and `integrations/omp.ts`: observer integrations and status records.
 - `src/hud.rs`: rectangular agent panel rendering, running-first recency, and lifecycle.
+- `src/tabs.rs`: optional tmux tab labels using the shared agent monitor.
 - `src/desktop.rs`: owned Kitty layer panel, active Hyprland terminal matching, and geometry.
 - `src/visibility.rs`: chooser lifetime records and visibility per client/window.
 - `src/history.rs`: bounded lifecycle journals, deduplication, server identity, and observed fallback.
@@ -70,6 +71,12 @@ access is required at runtime.
   Resolve stale Hyprland instance/display variables on startup and pass the live
   connection to HUD subprocesses. Preserve shell/tmux environments; do not guess
   between multiple desktops without a matching signature or display.
+- Tab labels are opt-in through `muxscope tabs start`, independent of the HUD or
+  desktop. Publish only the owned per-window `@muxscope-tab-label`; preserve names,
+  automatic renaming, layouts, bindings, and theme formats. Clear labels when
+  agents exit or monitoring stops. Dedupe linked panes; show multiple agents in
+  pane order. Keep title text literal and restore the theme foreground after
+  colored icons. Use the existing monitor, titles, and per-glyph font fallbacks.
 - Preview is read-only until explicitly entered with the configured shortcut.
   Then forward keys and bracketed paste only to the pinned pane/process; Ctrl+C
   belongs to that terminal. The configured entry key toggles back to navigation;
@@ -106,6 +113,8 @@ uses Kitty's configured mappings and key encoder in an owned background tab,
 including Num Lock/Caps Lock arrows and Alt+Shift+S. Load `integrations/kitty.conf`
 first. Injecting encoded bytes alone does not verify the terminal's key handling.
 HUD changes also run `python3 tests/tmux_hud.py`.
+Tab label changes also run `python3 tests/tmux_tabs.py`, which checks the rendered
+status bar on isolated servers without requiring a desktop.
 The tests use isolated servers. For a live integration check, install the current
 binary, then run `python3 tests/tmux_live.py`; add `--kitty` for graphics checks.
 The live popup binding launches the installed binary even when the test's

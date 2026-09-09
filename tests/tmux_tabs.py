@@ -1,0 +1,143 @@
+#!/usr/bin/env python3
+"""Live tab labels on isolated tmux servers, including the rendered status bar."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import time
+
+BINARY = Path(__file__).resolve().parents[1] / 'target/release/muxscope'
+SERVER = f'muxscope-tabs-{os.getpid()}'
+OUTER = SERVER + '-capture'
+ENV = {**os.environ, 'TERM': 'xterm-256color'}
+for key in ('TMUX', 'TMUX_PANE', 'NO_COLOR', 'WAYLAND_DISPLAY', 'HYPRLAND_INSTANCE_SIGNATURE'):
+    ENV.pop(key, None)
+
+
+def tmux(*args, server=SERVER):
+    return subprocess.check_output(['tmux', '-L', server, *args], env=ENV, text=True, timeout=5).rstrip('\n')
+
+
+def wait_for(fn, message):
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        if value := fn():
+            return value
+        time.sleep(.08)
+    raise AssertionError(message)
+
+
+with tempfile.TemporaryDirectory(prefix='muxscope-tabs-') as temporary:
+    temp = Path(temporary)
+    ENV.update(XDG_STATE_HOME=str(temp / 'state'), XDG_RUNTIME_DIR=str(temp / 'runtime'))
+    config = temp / 'config.toml'
+    config.write_text('icons = "text"\n[tabs]\nrefresh_ms = 250\ntitle_width = 100\n')
+    fixture = temp / 'agent.py'
+    fixture.write_text('''import ctypes, pathlib, sys, time
+ctypes.CDLL(None).prctl(15, sys.argv[1].encode(), 0, 0, 0)
+print("\\x1b]2;" + sys.argv[2] + "\\x07", flush=True)
+last = sys.argv[2]
+while True:
+    if len(sys.argv) > 3 and pathlib.Path(sys.argv[3]).exists():
+        title = pathlib.Path(sys.argv[3]).read_text()
+        if title != last:
+            print("\\x1b]2;" + title + "\\x07", flush=True)
+            last = title
+    time.sleep(.05)
+''')
+    command = None
+    try:
+        first = tmux('-f', '/dev/null', 'new-session', '-d', '-s', 'alpha', '-x', '200', '-y', '35',
+                     '-n', 'Original', '-P', '-F', '#{pane_id}', 'python3', str(fixture), 'codex', 'First task', str(temp / 'title.txt'))
+        second = tmux('new-window', '-d', '-t', 'alpha:', '-n', 'Second', '-P', '-F', '#{pane_id}',
+                      'python3', str(fixture), 'omp', 'π Second task')
+        ordinary = tmux('new-window', '-d', '-t', 'alpha:', '-n', 'Shell tab', '-P', '-F', '#{pane_id}', 'sleep', '300')
+        tmux('new-session', '-d', '-s', 'linked', '-n', 'Linked shell', 'sleep', '300')
+        tmux('link-window', '-s', first, '-t', 'linked:5')
+        hook_dir = temp / 'state/muxscope'
+        hook_dir.mkdir(parents=True)
+
+        def record(pane, state, provider):
+            pid = int(tmux('display-message', '-p', '-t', pane, '#{pane_pid}'))
+            start = Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[19]
+            entry = dict(provider=provider, pid=pid, process_start=start, session_id=f'fixture-{pid}',
+                         state=state, detail='', updated_ms=int(time.time() * 1000))
+            path = hook_dir / f'{pid}.json'
+            scratch = path.with_suffix('.tmp')
+            scratch.write_text(json.dumps(entry))
+            scratch.replace(path)
+
+        record(first, 'running', 'codex')
+        record(second, 'input', 'omp')
+        wait_for(lambda: tmux('display-message', '-p', '-t', first, '#{pane_title}') == 'First task', 'OSC title missing')
+        fmt = '#I #{?@muxscope-tab-label,#{@muxscope-tab-label},#W}'
+        tmux('set-option', '-g', 'window-status-format', fmt)
+        tmux('set-option', '-g', 'window-status-current-format', fmt)
+        tmux('set-option', '-g', 'status-left', '')
+        tmux('set-option', '-g', 'status-right', '')
+        tmux('set-option', '-g', 'status-interval', '60')
+        capture = tmux('-f', '/dev/null', 'new-session', '-d', '-x', '200', '-y', '35', '-P', '-F', '#{pane_id}',
+                       'tmux', '-L', SERVER, 'attach-session', '-t', 'alpha', server=OUTER)
+
+        def screen(ansi=False):
+            return tmux('capture-pane', '-ep' if ansi else '-p', '-t', capture, server=OUTER)
+
+        def label(target):
+            return tmux('display-message', '-p', '-t', target, '#{@muxscope-tab-label}')
+
+        socket = tmux('display-message', '-p', '#{socket_path}')
+        command = [str(BINARY), '--socket', socket, '--config', str(config), 'tabs']
+        wait_for(lambda: 'Original' in screen() and 'Shell tab' in screen(), 'status bar did not attach')
+        before = tmux('list-windows', '-a', '-F', '#{window_id}:#{window_name}:#{automatic-rename}:#{window_layout}')
+        subprocess.check_call([*command, 'start'], env=ENV)
+        wait_for(lambda: 'Codex ▶ First task' in screen() and 'pi ? Second task' in screen(), 'agent labels did not render')
+        assert 'Shell tab' in screen() and label(ordinary) == ''
+        assert '166;227;161' in screen(True) or '166:227:161' in screen(True), screen(True)
+        assert before == tmux('list-windows', '-a', '-F', '#{window_id}:#{window_name}:#{automatic-rename}:#{window_layout}')
+        assert label('linked:5') == label(first)
+        assert label(first).count('First task') == 1
+        subprocess.check_call([*command, 'start'], env=ENV)
+        print('PASS Codex/pi titles, colors, ordinary fallback, linked windows, names/layouts, no desktop dependency')
+
+        record(first, 'approval', 'codex')
+        tmux('select-pane', '-t', first, '-T', 'Renamed task')
+        wait_for(lambda: 'Codex ! Renamed task' in screen(), 'status/title did not refresh without waiting for status-interval')
+        assert '243;139;168' in screen(True) or '243:139:168' in screen(True)
+        dangerous = 'Literal #[fg=red] #{session_name} #(touch ' + str(temp / 'injected') + ')'
+        (temp / 'title.txt').write_text(dangerous)
+        wait_for(lambda: 'Literal #[fg=red] #{session_name}' in screen(), 'title was interpreted as tmux formatting')
+        assert not (temp / 'injected').exists()
+        print('PASS live status/title changes and literal tmux metacharacters')
+
+        extra = tmux('split-window', '-d', '-t', second, '-P', '-F', '#{pane_id}',
+                     'python3', str(fixture), 'codex', 'Another task')
+        record(extra, 'running', 'codex')
+        wait_for(lambda: 'Second task' in label(second) and 'Another task' in label(second), 'split-pane agent missing')
+        assert label(second).index('Second task') < label(second).index('Another task')
+        tmux('kill-pane', '-t', extra)
+        wait_for(lambda: 'Another task' not in label(second), 'closed pane left stale agent')
+        tmux('respawn-pane', '-k', '-t', second, 'sleep', '300')
+        wait_for(lambda: label(second) == '', 'exited agent did not restore ordinary label')
+        config.write_text('icons = "nerd"\n[tabs]\nrefresh_ms = 250\ntitle_width = 8\n')
+        wait_for(lambda: '\uec81' in label(first) and 'Literal…' in label(first), 'config width/icons did not reload')
+        print('PASS multiple agents, pane closure/respawn, configurable truncation and Nerd Font icons')
+
+        subprocess.check_call([*command, 'stop'], env=ENV)
+        wait_for(lambda: label(first) == '' and 'Original' in screen(), 'stop did not clear labels')
+        assert tmux('show-options', '-gqv', 'window-status-format') == fmt
+        subprocess.check_call([*command, 'start'], env=ENV)
+        wait_for(lambda: '\uec81' in label(first), 'restart failed')
+        subprocess.check_call([*command, 'stop'], env=ENV)
+        wait_for(lambda: label(first) == '', 'restarted monitor did not stop')
+        print('PASS repeated start, stop cleanup, restart, preserved status formats')
+    except Exception:
+        print('Rendered status:', screen().splitlines()[-1])
+        print('Published label:', label(first))
+        raise
+    finally:
+        if command:
+            subprocess.run([*command, 'stop'], env=ENV, capture_output=True, timeout=5)
+        subprocess.run(['tmux', '-L', SERVER, 'detach-client', '-a'], env=ENV, capture_output=True, timeout=5)
+        for server in (OUTER, SERVER):
+            subprocess.run(['tmux', '-L', server, 'kill-server'], env=ENV, capture_output=True, timeout=5)
