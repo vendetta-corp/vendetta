@@ -2,9 +2,7 @@
 
 A Rust tmux chooser with live Codex and [omp](https://omp.sh) status, persistent activity history, and configurable keyboard shortcuts. Select sessions, windows (tabs), and individual panes, then press Enter to switch. The default view shows agents, with sessions expanded to tabs. Pane rows are available with Right or `+`.
 
-![Muxscope chooser showing fictional projects, live agent statuses, activity history, and a terminal preview](docs/images/chooser.png)
-
-*Demo sessions with fictional project names, task titles, and terminal content.*
+![Muxscope chooser with project navigation, live agent statuses, activity history, and a terminal preview](docs/images/chooser.png)
 
 Tabs show custom terminal titles published through shell escape codes. When Codex publishes only a project name or spinner, its generated conversation name is more useful and is shown instead. Titles stay live and are searchable. omp uses its terminal title with its duplicate pi prefix and spinner removed.
 
@@ -182,9 +180,7 @@ are in `integrations/tmux.conf` and `integrations/kitty.conf`.
 
 `muxscope hud start` shows a **small rectangular window inside the top-right corner of your active terminal**, outside Alt+S. Running agents come first, with each group ordered by its most recent tracked activity. Each row shows colored provider/status icons and its project/tab title. Linked panes appear once.
 
-![Muxscope HUD showing five fictional Codex and omp agents, with running agents first](docs/images/hud.png)
-
-*HUD close-up using the same fictional demo sessions as the chooser above.*
+![Terminal with the floating agent HUD in the top-right and agent-labeled tmux tabs along the bottom](docs/images/hud-tabs.png)
 
 The desktop panel keeps its status colors even when launched from a shell with `NO_COLOR` set.
 
@@ -232,6 +228,8 @@ The rectangle grows vertically with the number of agents, up to `max_agents`. It
 ## Agent titles in tmux tabs
 
 `muxscope tabs start` supplies tmux tab labels using the same Codex/omp detection, titles, and colored status icons as Muxscope. It runs independently of the desktop HUD, including over SSH. Each agent contributes its provider icon, status icon, and title; multiple agents in a tab appear in pane order. Nerd Font icons follow the global `icons` setting. Titles update while the chooser is closed.
+
+![tmux tab bar with Codex and omp task titles and colored running, waiting, and approval icons](docs/images/tmux-tabs.png)
 
 Add this to `tmux.conf` for a basic tab bar, or source [integrations/tmux-tabs.conf](integrations/tmux-tabs.conf):
 
