@@ -177,10 +177,17 @@ fn run(tmux: &Tmux, path: Option<PathBuf>) -> Result<()> {
         let mut icons = IconSet::detect(mode);
         let mut monitor = Monitor::default();
         let mut refreshed = Instant::now() - Duration::from_secs(60);
-        while tmux
-            .call(&["show-options", "-gqv", ENABLED])
-            .is_ok_and(|v| v.trim() == "1")
-        {
+        let mut checked = Instant::now() - Duration::from_secs(60);
+        loop {
+            if checked.elapsed() >= Duration::from_secs(1) {
+                if !tmux
+                    .call(&["show-options", "-gqv", ENABLED])
+                    .is_ok_and(|v| v.trim() == "1")
+                {
+                    break;
+                }
+                checked = Instant::now();
+            }
             if refreshed.elapsed() >= Duration::from_millis(config.tabs.refresh_ms) {
                 if let Ok(next) = Config::load(path.clone()) {
                     config = next;

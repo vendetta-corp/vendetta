@@ -124,7 +124,7 @@ fn clipped(value: &str, width: usize) -> String {
     text
 }
 
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 struct Row {
     provider: String,
     state: State,
@@ -205,21 +205,28 @@ fn view(path: &Path, parent: u32, parent_start: &str) -> Result<()> {
     let result = (|| -> Result<()> {
         let mut mode = crate::config::Icons::Auto;
         let mut icons = IconSet::detect(mode);
+        let mut previous = Vec::new();
+        let mut size = None;
         while crate::codex::process_start(parent) == parent_start {
             let Ok(raw) = fs::read(path) else {
                 break;
             };
-            let display: Display = serde_json::from_slice(&raw)?;
-            let next = match display.icons.as_str() {
-                "nerd" => crate::config::Icons::Nerd,
-                "text" => crate::config::Icons::Text,
-                _ => crate::config::Icons::Auto,
-            };
-            if mode != next {
-                mode = next;
-                icons = IconSet::detect(mode);
+            let next_size = terminal.size()?;
+            if raw != previous || size != Some(next_size) {
+                let display: Display = serde_json::from_slice(&raw)?;
+                let next = match display.icons.as_str() {
+                    "nerd" => crate::config::Icons::Nerd,
+                    "text" => crate::config::Icons::Text,
+                    _ => crate::config::Icons::Auto,
+                };
+                if mode != next {
+                    mode = next;
+                    icons = IconSet::detect(mode);
+                }
+                terminal.draw(|frame| draw(frame, &display.rows, &icons))?;
+                previous = raw;
+                size = Some(next_size);
             }
-            terminal.draw(|frame| draw(frame, &display.rows, &icons))?;
             if crossterm::event::poll(Duration::from_millis(200))? {
                 let _ = crossterm::event::read()?;
             }
@@ -249,14 +256,29 @@ fn run(tmux: &Tmux, path: Option<&Path>) -> Result<()> {
     let mut refreshed = std::time::Instant::now() - Duration::from_secs(60);
     let mut displayed = 0;
     let mut last_error = String::new();
-    while enabled(tmux).unwrap_or(false) {
-        if let Ok(next) = Config::load(path.map(Path::to_path_buf)) {
-            config = next;
+    let mut controlled = std::time::Instant::now() - Duration::from_secs(60);
+    let mut published: Option<(Vec<Row>, String)> = None;
+    let mut visible = true;
+    loop {
+        if controlled.elapsed() >= Duration::from_secs(1) {
+            if !enabled(tmux).unwrap_or(false) {
+                break;
+            }
+            if let Ok(next) = Config::load(path.map(Path::to_path_buf)) {
+                config = next;
+            }
+            if !config.hud.enabled {
+                break;
+            }
+            controlled = std::time::Instant::now();
         }
-        if !config.hud.enabled {
-            break;
-        }
-        if refreshed.elapsed() >= Duration::from_millis(config.hud.refresh_ms) {
+        let scan_interval = Duration::from_millis(config.hud.refresh_ms);
+        let scan_interval = if visible {
+            scan_interval
+        } else {
+            scan_interval.max(Duration::from_secs(5))
+        };
+        if refreshed.elapsed() >= scan_interval {
             let mut panes = tmux.panes()?;
             monitor.refresh(&mut panes);
             let rows = rows(&ranked_agents(&panes, config.hud.max_agents));
@@ -271,19 +293,33 @@ fn run(tmux: &Tmux, path: Option<&Path>) -> Result<()> {
                 .into(),
                 updated_ms: chrono::Utc::now().timestamp_millis(),
             };
-            let temporary = data.with_extension("tmp");
-            fs::write(&temporary, serde_json::to_vec(&display)?)?;
-            fs::rename(temporary, &data)?;
+            if published
+                .as_ref()
+                .is_none_or(|(rows, icons)| rows != &display.rows || icons != &display.icons)
+            {
+                let temporary = data.with_extension("tmp");
+                fs::write(&temporary, serde_json::to_vec(&display)?)?;
+                fs::rename(temporary, &data)?;
+                published = Some((display.rows, display.icons));
+            }
             refreshed = std::time::Instant::now();
         }
-        if let Err(error) = desktop.update(tmux, &config.hud, displayed) {
-            let message = format!("{error:#}");
-            if message != last_error {
-                eprintln!("muxscope HUD: {message}");
+        match desktop.update(tmux, &config.hud, displayed) {
+            Ok(next_visible) => {
+                if next_visible && !visible {
+                    refreshed = std::time::Instant::now() - Duration::from_secs(60);
+                }
+                visible = next_visible;
+                last_error.clear();
             }
-            last_error = message;
-        } else {
-            last_error.clear();
+            Err(error) => {
+                visible = false;
+                let message = format!("{error:#}");
+                if message != last_error {
+                    eprintln!("muxscope HUD: {message}");
+                }
+                last_error = message;
+            }
         }
         std::thread::sleep(Duration::from_millis(200));
     }

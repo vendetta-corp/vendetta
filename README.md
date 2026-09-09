@@ -235,6 +235,8 @@ refresh_ms = 1000  # 250–60000
 
 The rectangle grows vertically with the number of agents, up to `max_agents`. It hides below either size threshold, when it cannot fit, or when there are no agents. It uses Nerd Font icons with text fallbacks and no activity descriptions. Settings reload while it runs. Set `enabled = false` to stop it; change it back and run `hud start` to enable it again. Remote terminals and phones can use the full Alt+S chooser; the floating panel appears only on the local desktop.
 
+The HUD checks visibility every 200 ms, caches monitor geometry for one second, and reloads configuration once per second. Hidden panels scan agents no more often than every five seconds and request a fresh scan when visible again. Unchanged rows are not republished or redrawn. HUD and tab-monitor stop requests are checked once per second.
+
 ## Agent titles in tmux tabs
 
 `muxscope tabs start` supplies tmux tab labels using the same provider detection, titles, and colored status icons as Muxscope. It runs independently of the desktop HUD, including over SSH. Each agent contributes its provider icon, status icon, and title; multiple agents in a tab appear in pane order. Nerd Font icons follow the global `icons` setting. Titles update while the chooser is closed.

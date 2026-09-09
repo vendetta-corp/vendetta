@@ -217,7 +217,13 @@ fn descendant(mut pid: u32, ancestor: u32) -> bool {
     false
 }
 
-fn desired(tmux: &Tmux, config: &Hud, rows: usize, choosers: &Path) -> Result<Option<Geometry>> {
+fn desired(
+    tmux: &Tmux,
+    config: &Hud,
+    rows: usize,
+    choosers: &Path,
+    monitors: &mut Option<(Instant, Vec<Monitor>)>,
+) -> Result<Option<Geometry>> {
     if rows == 0 {
         return Ok(None);
     }
@@ -248,7 +254,13 @@ fn desired(tmux: &Tmux, config: &Hud, rows: usize, choosers: &Path) -> Result<Op
     if local_clients.is_empty() || crate::visibility::visible(tmux, choosers, &visible_clients)? {
         return Ok(None);
     }
-    let monitors: Vec<Monitor> = json(&["-j", "monitors"])?;
+    if monitors
+        .as_ref()
+        .is_none_or(|(updated, _)| updated.elapsed() >= Duration::from_secs(1))
+    {
+        *monitors = Some((Instant::now(), json(&["-j", "monitors"])?));
+    }
+    let monitors = &monitors.as_ref().expect("monitor cache initialized").1;
     Ok(monitors
         .iter()
         .find(|m| m.id == window.monitor)
@@ -261,6 +273,7 @@ pub struct Panel {
     data: PathBuf,
     socket: PathBuf,
     attempted: Instant,
+    monitors: Option<(Instant, Vec<Monitor>)>,
 }
 
 impl Panel {
@@ -271,6 +284,7 @@ impl Panel {
             data: data.into(),
             socket: data.with_extension("kitty.sock"),
             attempted: Instant::now() - Duration::from_secs(60),
+            monitors: None,
         }
     }
 
@@ -283,8 +297,14 @@ impl Panel {
         let _ = fs::remove_file(&self.socket);
     }
 
-    pub fn update(&mut self, tmux: &Tmux, config: &Hud, rows: usize) -> Result<()> {
-        let desired = match desired(tmux, config, rows, &self.data.with_extension("choosers")) {
+    pub fn update(&mut self, tmux: &Tmux, config: &Hud, rows: usize) -> Result<bool> {
+        let desired = match desired(
+            tmux,
+            config,
+            rows,
+            &self.data.with_extension("choosers"),
+            &mut self.monitors,
+        ) {
             Ok(value) => value,
             Err(error) => {
                 self.close();
@@ -293,7 +313,7 @@ impl Panel {
         };
         let Some(geometry) = desired else {
             self.close();
-            return Ok(());
+            return Ok(false);
         };
         if self
             .child
@@ -311,7 +331,7 @@ impl Panel {
         }
         if self.child.is_none() {
             if self.attempted.elapsed() < Duration::from_secs(1) {
-                return Ok(());
+                return Ok(true);
             }
             self.attempted = Instant::now();
             let mut command = Command::new("kitten");
@@ -379,7 +399,7 @@ impl Panel {
             }
             self.geometry = Some(geometry);
         }
-        Ok(())
+        Ok(true)
     }
 }
 

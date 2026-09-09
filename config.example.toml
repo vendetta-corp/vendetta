@@ -32,6 +32,7 @@ width_px = 640
 margin_px = 12
 min_width = 100
 min_height = 24
+# Visible scan interval; hidden panels scan at most once every five seconds.
 refresh_ms = 1000
 
 [compact]
