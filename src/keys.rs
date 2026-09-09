@@ -43,7 +43,7 @@ actions! {
     PreviewLeft: "Scroll preview left" => ["Alt+Left"],
     PreviewRight: "Scroll preview right" => ["Alt+Right"],
     PreviewFollow: "Follow preview cursor" => ["V"],
-    CycleView: "Cycle all / agents / Codex / omp" => ["c"],
+    CycleView: "Cycle all / agents / Codex / omp / Claude / OpenCode / Gemini / Aider" => ["c"],
     Attention: "Toggle needs-you filter" => ["!"],
     Sort: "Cycle sort" => ["O"],
     Reverse: "Reverse sort" => ["r"],

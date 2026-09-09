@@ -1,4 +1,4 @@
-# Initial filter: all, agents, codex, omp.
+# Initial filter: all, agents, codex, omp, claude, opencode, gemini, aider.
 view = "agents"
 focus = "tree" # tree or history; --focus overrides this for one opening
 # Visible depth: sessions, tabs, panes. Left/Right change individual branches.

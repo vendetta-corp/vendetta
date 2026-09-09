@@ -1,7 +1,7 @@
 use crate::{
     codex::{Monitor, RankedAgent, State, ranked_agents},
     config::Config,
-    icons::{Icon, IconSet},
+    icons::IconSet,
     tmux::Tmux,
 };
 use anyhow::{Context, Result, ensure};
@@ -181,11 +181,7 @@ fn draw(frame: &mut ratatui::Frame, rows: &[Row], icons: &IconSet) {
     let inner = block.inner(area);
     frame.render_widget(block, area);
     for (index, row) in rows.iter().take(inner.height as usize).enumerate() {
-        let (provider, provider_color) = if row.provider == "codex" {
-            (Icon::Codex, Color::Rgb(203, 166, 247))
-        } else {
-            (Icon::Pi, Color::Rgb(148, 226, 213))
-        };
+        let (provider, provider_color) = icons.provider(&row.provider);
         let color = match row.state {
             State::Running => Color::Rgb(166, 227, 161),
             State::Input => Color::Rgb(249, 226, 175),
@@ -195,7 +191,7 @@ fn draw(frame: &mut ratatui::Frame, rows: &[Row], icons: &IconSet) {
         };
         frame.render_widget(
             Paragraph::new(Line::from(vec![
-                Span::styled(format!("{} ", icons.get(provider)), provider_color),
+                Span::styled(format!("{provider} "), provider_color),
                 Span::styled(format!("{} ", icons.state(row.state)), color),
                 Span::raw(&row.label),
             ])),

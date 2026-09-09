@@ -54,6 +54,10 @@ pub enum View {
     Agents,
     Codex,
     Omp,
+    Claude,
+    OpenCode,
+    Gemini,
+    Aider,
 }
 
 impl View {
@@ -62,7 +66,11 @@ impl View {
             Self::All => Self::Agents,
             Self::Agents => Self::Codex,
             Self::Codex => Self::Omp,
-            Self::Omp => Self::All,
+            Self::Omp => Self::Claude,
+            Self::Claude => Self::OpenCode,
+            Self::OpenCode => Self::Gemini,
+            Self::Gemini => Self::Aider,
+            Self::Aider => Self::All,
         }
     }
     pub fn label(self) -> &'static str {
@@ -71,7 +79,27 @@ impl View {
             Self::Agents => "AGENTS",
             Self::Codex => "CODEX",
             Self::Omp => "OMP",
+            Self::Claude => "CLAUDE",
+            Self::OpenCode => "OPENCODE",
+            Self::Gemini => "GEMINI",
+            Self::Aider => "AIDER",
         }
+    }
+
+    pub fn provider(self) -> Option<&'static str> {
+        match self {
+            Self::All | Self::Agents => None,
+            Self::Codex => Some("codex"),
+            Self::Omp => Some("omp"),
+            Self::Claude => Some("claude"),
+            Self::OpenCode => Some("opencode"),
+            Self::Gemini => Some("gemini"),
+            Self::Aider => Some("aider"),
+        }
+    }
+
+    pub fn matches_provider(self, provider: &str) -> bool {
+        self.provider().is_none_or(|selected| selected == provider)
     }
 }
 

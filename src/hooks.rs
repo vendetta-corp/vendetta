@@ -1,4 +1,4 @@
-use crate::codex::{State, ancestor, process_start, processes};
+use crate::codex::{State, ancestor, process_provider, process_start, processes};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -19,6 +19,34 @@ const EVENTS: &[&str] = &[
     "Interrupt",
     "SessionEnd",
 ];
+
+const CLAUDE_EVENTS: &[&str] = &[
+    "SessionStart",
+    "UserPromptSubmit",
+    "PreToolUse",
+    "PostToolUse",
+    "PostToolUseFailure",
+    "PermissionRequest",
+    "Notification",
+    "Stop",
+    "StopFailure",
+    "SessionEnd",
+];
+
+#[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum Provider {
+    Codex,
+    Claude,
+}
+
+impl Provider {
+    fn id(self) -> &'static str {
+        match self {
+            Self::Codex => "codex",
+            Self::Claude => "claude",
+        }
+    }
+}
 
 #[derive(Serialize, Deserialize)]
 pub struct HookState {
@@ -52,7 +80,25 @@ pub fn load() -> Vec<HookState> {
         .collect()
 }
 
-fn transition(event: &str, value: &Value) -> Option<(State, String)> {
+fn transition(
+    provider: Provider,
+    event: &str,
+    value: &Value,
+    codex_thread: Option<&str>,
+) -> Option<(State, String)> {
+    match provider {
+        Provider::Codex
+            if codex_thread.is_some_and(|thread| value["session_id"].as_str() != Some(thread)) =>
+        {
+            return None;
+        }
+        // Subagent tools share the root session_id but must never replace its state.
+        Provider::Claude if value.get("agent_id").is_some_and(|id| !id.is_null()) => {
+            return None;
+        }
+        Provider::Claude => return claude_transition(event, value),
+        Provider::Codex => {}
+    }
     let tool = value["tool_name"].as_str().unwrap_or_default();
     match event {
         "SessionStart" => Some((State::Idle, "Ready for a prompt".into())),
@@ -74,7 +120,61 @@ fn transition(event: &str, value: &Value) -> Option<(State, String)> {
     }
 }
 
-pub fn record() -> Result<()> {
+fn claude_transition(event: &str, value: &Value) -> Option<(State, String)> {
+    let (state, detail) = match event {
+        "SessionStart" => (State::Idle, "Ready for a prompt"),
+        "UserPromptSubmit" => (State::Running, "Working"),
+        "PreToolUse" if value["tool_name"] == "AskUserQuestion" => {
+            (State::Input, "Question needs an answer")
+        }
+        "PreToolUse" => (State::Running, "Using a tool"),
+        "PostToolUse" => (State::Running, "Tool complete"),
+        "PostToolUseFailure" if value["is_interrupt"] == true => (State::Idle, "Interrupted"),
+        "PostToolUseFailure" => (State::Running, "Tool failed · continuing"),
+        "PermissionRequest" => (State::Approval, "Permission needed"),
+        "Notification" => match value["notification_type"].as_str()? {
+            "permission_prompt" => (State::Approval, "Permission needed"),
+            "idle_prompt" => (State::Input, "Ready for you"),
+            "elicitation_dialog" | "elicitation_url_dialog" => {
+                (State::Input, "Question needs an answer")
+            }
+            _ => return None,
+        },
+        "Stop" => (State::Input, "Turn complete · ready for you"),
+        "StopFailure" => (State::Input, "Agent error · needs attention"),
+        "SessionEnd" => (State::Idle, "Session ended"),
+        _ => return None,
+    };
+    Some((state, detail.into()))
+}
+
+fn hook_ancestor(
+    mut pid: u32,
+    tree: &std::collections::HashMap<u32, (u32, String)>,
+    provider: Provider,
+) -> Option<u32> {
+    if provider == Provider::Codex {
+        return ancestor(pid, tree, "codex");
+    }
+    for _ in 0..128 {
+        let (parent, name) = tree.get(&pid)?;
+        let command_line = if matches!(name.as_str(), "node" | "nodejs" | "bun" | "MainThread") {
+            fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        if process_provider(name, &command_line) == Some(provider.id()) {
+            return Some(pid);
+        }
+        if *parent == pid {
+            break;
+        }
+        pid = *parent;
+    }
+    None
+}
+
+pub fn record(provider: Provider) -> Result<()> {
     let mut raw = Vec::new();
     std::io::stdin()
         .take(8 * 1024 * 1024 + 1)
@@ -89,23 +189,28 @@ pub fn record() -> Result<()> {
                 .all(|c| c.is_ascii_alphanumeric() || c == '-'),
         "Invalid session_id"
     );
-    // Agent tools inherit the root thread id; don't attribute a different thread's events to it.
-    if std::env::var("CODEX_THREAD_ID").is_ok_and(|id| id != session_id) {
-        return Ok(());
-    }
+    let codex_thread = if provider == Provider::Codex {
+        std::env::var("CODEX_THREAD_ID").ok()
+    } else {
+        None
+    };
     let Some((state, detail)) = transition(
+        provider,
         value["hook_event_name"].as_str().unwrap_or_default(),
         &value,
+        codex_thread.as_deref(),
     ) else {
         return Ok(());
     };
-    let Some(pid) = ancestor(std::process::id(), &processes(), "codex") else {
+    let Some(pid) = hook_ancestor(std::process::id(), &processes(), provider) else {
         return Ok(());
     };
+    let start = process_start(pid);
+    ensure!(!start.is_empty(), "Missing process start time");
     let record = HookState {
-        provider: "codex".into(),
+        provider: provider.id().into(),
         pid,
-        process_start: process_start(pid),
+        process_start: start,
         session_id: session_id.into(),
         state,
         detail,
@@ -130,18 +235,26 @@ pub fn record() -> Result<()> {
     Ok(())
 }
 
-fn merge(value: &mut Value, executable: &str) -> Result<bool> {
+fn merge(value: &mut Value, executable: &str, provider: Provider) -> Result<bool> {
     let root = value
         .as_object_mut()
-        .context("hooks.json must be an object")?;
+        .context("Hook settings must be an object")?;
     let hooks = root
         .entry("hooks")
         .or_insert_with(|| json!({}))
         .as_object_mut()
         .context("hooks must be an object")?;
-    let command = format!("'{}' hook", executable.replace('\'', "'\"'\"'"));
+    let executable = executable.replace('\'', "'\"'\"'");
+    let (events, command) = match provider {
+        Provider::Codex => (EVENTS, format!("'{executable}' hook")),
+        // A missing or failing observer must not affect Claude's permission flow.
+        Provider::Claude => (
+            CLAUDE_EVENTS,
+            format!("'{executable}' hook --provider claude >/dev/null 2>&1 || true"),
+        ),
+    };
     let mut changed = false;
-    for event in EVENTS {
+    for event in events {
         let groups = hooks
             .entry(*event)
             .or_insert_with(|| json!([]))
@@ -182,14 +295,50 @@ pub fn install_omp() -> Result<()> {
     Ok(())
 }
 
-pub fn install() -> Result<()> {
-    let codex_home = std::env::var_os("CODEX_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".codex")
-        });
-    let path = codex_home.join("hooks.json");
-    fs::create_dir_all(&codex_home)?;
+pub fn install_opencode() -> Result<()> {
+    let dir = if let Some(path) = std::env::var_os("OPENCODE_CONFIG_DIR") {
+        PathBuf::from(path)
+    } else if let Some(path) = std::env::var_os("XDG_CONFIG_HOME") {
+        PathBuf::from(path).join("opencode")
+    } else {
+        PathBuf::from(std::env::var_os("HOME").context("HOME is not set")?).join(".config/opencode")
+    }
+    .join("plugins");
+    fs::create_dir_all(&dir)?;
+    let path = dir.join("muxscope.ts");
+    let source = include_str!("../integrations/opencode.ts");
+    if path.exists() {
+        if fs::read_to_string(&path)? == source {
+            println!("Muxscope OpenCode plugin is already installed.");
+            return Ok(());
+        }
+        let backup = dir.join(format!(
+            "muxscope.ts.{}.bak",
+            chrono::Utc::now().timestamp_millis()
+        ));
+        fs::copy(&path, backup)?;
+    }
+    fs::write(&path, source)?;
+    println!(
+        "Installed {}. Restart OpenCode to load the observer plugin.",
+        path.display()
+    );
+    Ok(())
+}
+
+pub fn install(provider: Provider) -> Result<()> {
+    let (variable, default_dir, filename) = match provider {
+        Provider::Codex => ("CODEX_HOME", ".codex", "hooks.json"),
+        Provider::Claude => ("CLAUDE_CONFIG_DIR", ".claude", "settings.json"),
+    };
+    let dir = match std::env::var_os(variable) {
+        Some(path) => PathBuf::from(path),
+        None => {
+            PathBuf::from(std::env::var_os("HOME").context("HOME is not set")?).join(default_dir)
+        }
+    };
+    let path = dir.join(filename);
+    fs::create_dir_all(&dir)?;
     let previous = if path.exists() {
         Some(fs::read(&path)?)
     } else {
@@ -201,19 +350,25 @@ pub fn install() -> Result<()> {
         .transpose()?
         .unwrap_or(json!({}));
     let exe = std::env::current_exe()?;
-    if !merge(&mut value, &exe.to_string_lossy())? {
+    if !merge(&mut value, &exe.to_string_lossy(), provider)? {
         println!("Muxscope hooks are already installed.");
         return Ok(());
     }
     if let Some(raw) = previous {
-        let backup = codex_home.join(format!(
-            "hooks.json.muxscope-{}.bak",
+        let backup = dir.join(format!(
+            "{filename}.muxscope-{}.bak",
             chrono::Utc::now().timestamp_millis()
         ));
-        fs::write(&backup, raw)?;
+        use std::io::Write;
+        fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&backup)?
+            .write_all(&raw)?;
         println!("Backup: {}", backup.display());
     }
-    let tmp = codex_home.join(format!(".hooks.muxscope-{}.tmp", std::process::id()));
+    let tmp = dir.join(format!(".hooks.muxscope-{}.tmp", std::process::id()));
     let mut file = fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -222,10 +377,15 @@ pub fn install() -> Result<()> {
     use std::io::Write;
     writeln!(file, "{}", serde_json::to_string_pretty(&value)?)?;
     fs::rename(tmp, &path)?;
-    println!(
-        "Installed observer hooks in {}.\nOpen /hooks in Codex to review and trust the new muxscope hooks.\nAlready-running sessions are detected through their live processes and transcripts.",
-        path.display()
-    );
+    println!("Installed observer hooks in {}.", path.display());
+    match provider {
+        Provider::Codex => println!(
+            "Open /hooks in Codex to review and trust the new muxscope hooks.\nAlready-running sessions are detected through their live processes and transcripts."
+        ),
+        Provider::Claude => println!(
+            "Restart Claude Code or review /hooks to load the observer hooks. Managed settings or disableAllHooks may prevent user hooks from running."
+        ),
+    }
     Ok(())
 }
 
@@ -237,23 +397,223 @@ mod tests {
         let existing =
             json!({"matcher":"Bash","hooks":[{"command":"existing-observer","type":"command"}]});
         let mut value = json!({"description":"mine","hooks":{"PreToolUse":[existing.clone()]}});
-        assert!(merge(&mut value, "/tmp/it's here/muxscope").unwrap());
+        assert!(merge(&mut value, "/tmp/it's here/muxscope", Provider::Codex).unwrap());
         assert_eq!(value["hooks"]["PreToolUse"][0], existing);
         assert_eq!(value["description"], "mine");
-        assert!(!merge(&mut value, "/tmp/it's here/muxscope").unwrap());
+        assert!(!merge(&mut value, "/tmp/it's here/muxscope", Provider::Codex).unwrap());
     }
     #[test]
     fn approval_and_question_have_distinct_states() {
         assert_eq!(
-            transition("PermissionRequest", &json!({})).unwrap().0,
+            transition(Provider::Codex, "PermissionRequest", &json!({}), None)
+                .unwrap()
+                .0,
             State::Approval
         );
         assert_eq!(
-            transition("PreToolUse", &json!({"tool_name":"request_user_input"}))
+            transition(
+                Provider::Codex,
+                "PreToolUse",
+                &json!({"tool_name":"request_user_input"}),
+                None
+            )
+            .unwrap()
+            .0,
+            State::Input
+        );
+        assert_eq!(
+            transition(Provider::Codex, "Stop", &json!({}), None)
                 .unwrap()
                 .0,
             State::Input
         );
-        assert_eq!(transition("Stop", &json!({})).unwrap().0, State::Input);
+    }
+
+    #[test]
+    fn claude_merge_preserves_settings_and_other_observers() {
+        let existing = json!({
+            "matcher": "Bash",
+            "hooks": [{"type": "command", "command": "check-permission"}]
+        });
+        let mut value = json!({
+            "permissions": {"deny": ["Read(.env)"]},
+            "disableAllHooks": true,
+            "hooks": {"PreToolUse": [existing.clone()], "UnrelatedEvent": []}
+        });
+        assert!(merge(&mut value, "/tmp/it's here/muxscope", Provider::Claude).unwrap());
+        assert_eq!(value["hooks"]["PreToolUse"][0], existing);
+        assert_eq!(value["permissions"], json!({"deny": ["Read(.env)"]}));
+        assert_eq!(value["disableAllHooks"], true);
+        assert_eq!(value["hooks"]["UnrelatedEvent"], json!([]));
+        let installed = value.clone();
+        assert!(!merge(&mut value, "/tmp/it's here/muxscope", Provider::Claude).unwrap());
+        assert_eq!(value, installed);
+    }
+
+    #[test]
+    fn claude_root_events_ignore_codex_thread_but_reject_subagents() {
+        let root = json!({"session_id": "claude-root", "tool_name": "Bash"});
+        assert_eq!(
+            transition(Provider::Claude, "PreToolUse", &root, Some("codex-parent"))
+                .unwrap()
+                .0,
+            State::Running
+        );
+        let child = json!({"session_id": "claude-root", "agent_id": "child"});
+        for event in CLAUDE_EVENTS {
+            assert!(transition(Provider::Claude, event, &child, None).is_none());
+        }
+        assert!(transition(Provider::Codex, "Stop", &root, Some("codex-parent")).is_none());
+        assert_eq!(
+            transition(Provider::Codex, "Stop", &root, Some("claude-root"))
+                .unwrap()
+                .0,
+            State::Input
+        );
+    }
+
+    #[test]
+    fn provider_ancestry_stays_on_the_matching_branch() {
+        let tree = std::collections::HashMap::from([
+            (10, (1, "codex".into())),
+            (20, (10, "claude".into())),
+            (30, (20, "sh".into())),
+            (40, (30, "muxscope".into())),
+            (50, (10, "claude".into())),
+        ]);
+        assert_eq!(hook_ancestor(40, &tree, Provider::Claude), Some(20));
+        assert_eq!(hook_ancestor(40, &tree, Provider::Codex), Some(10));
+        assert_eq!(hook_ancestor(10, &tree, Provider::Claude), None);
+    }
+
+    #[test]
+    fn claude_lifecycle_uses_event_fields_without_persisting_content() {
+        let question = json!({
+            "tool_name": "AskUserQuestion",
+            "tool_input": {"questions": ["private question"]},
+            "message": "private message",
+            "last_assistant_message": "private answer",
+            "error": "private error"
+        });
+        assert_eq!(
+            transition(Provider::Claude, "PreToolUse", &question, None)
+                .unwrap()
+                .0,
+            State::Input
+        );
+        assert_eq!(
+            transition(Provider::Claude, "PermissionRequest", &question, None)
+                .unwrap()
+                .0,
+            State::Approval
+        );
+        assert_eq!(
+            transition(Provider::Claude, "PostToolUse", &question, None)
+                .unwrap()
+                .0,
+            State::Running
+        );
+        assert_eq!(
+            transition(Provider::Claude, "PostToolUseFailure", &question, None)
+                .unwrap()
+                .0,
+            State::Running
+        );
+        assert_eq!(
+            transition(
+                Provider::Claude,
+                "PostToolUseFailure",
+                &json!({"is_interrupt":true}),
+                None
+            )
+            .unwrap()
+            .0,
+            State::Idle
+        );
+        assert_eq!(
+            transition(Provider::Claude, "StopFailure", &question, None)
+                .unwrap()
+                .0,
+            State::Input
+        );
+        assert_eq!(
+            transition(Provider::Claude, "Stop", &question, None)
+                .unwrap()
+                .0,
+            State::Input
+        );
+        for event in CLAUDE_EVENTS {
+            if let Some((_, detail)) = transition(Provider::Claude, event, &question, None) {
+                assert!(!detail.contains("private"));
+            }
+        }
+        // Arguments and message text must not masquerade as lifecycle signals.
+        assert_eq!(
+            transition(
+                Provider::Claude,
+                "PreToolUse",
+                &json!({
+                    "tool_name":"Bash", "tool_input":{"command":"AskUserQuestion"},
+                    "message":"permission_prompt"
+                }),
+                None
+            )
+            .unwrap()
+            .0,
+            State::Running
+        );
+        assert!(
+            transition(
+                Provider::Claude,
+                "Notification",
+                &json!({"message":"permission_prompt"}),
+                None
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn claude_notifications_distinguish_permission_and_input() {
+        assert_eq!(
+            transition(
+                Provider::Claude,
+                "Notification",
+                &json!({"notification_type":"permission_prompt"}),
+                None
+            )
+            .unwrap()
+            .0,
+            State::Approval
+        );
+        for notification in [
+            "idle_prompt",
+            "elicitation_dialog",
+            "elicitation_url_dialog",
+        ] {
+            assert_eq!(
+                transition(
+                    Provider::Claude,
+                    "Notification",
+                    &json!({"notification_type":notification}),
+                    None
+                )
+                .unwrap()
+                .0,
+                State::Input
+            );
+        }
+        // Background-agent completion must not mark the parent turn complete.
+        for notification in ["agent_completed", "auth_success", "unknown"] {
+            assert!(
+                transition(
+                    Provider::Claude,
+                    "Notification",
+                    &json!({"notification_type":notification}),
+                    None
+                )
+                .is_none()
+            );
+        }
     }
 }

@@ -54,27 +54,38 @@ enum Action {
         #[command(subcommand)]
         command: tabs::Command,
     },
-    /// Record a Codex lifecycle hook from stdin. Always exits successfully.
-    Hook,
+    /// Record a lifecycle hook from stdin. Silent and always exits successfully.
+    Hook {
+        #[arg(long, value_enum, default_value = "codex")]
+        provider: hooks::Provider,
+    },
     /// Merge observer hooks into ~/.codex/hooks.json, preserving other hooks.
     InstallHooks,
     /// Install the omp lifecycle extension in ~/.omp/agent/extensions/.
     InstallOmp,
+    /// Merge observer hooks into Claude Code's settings.json, preserving settings.
+    InstallClaude,
+    /// Install the OpenCode observer in its config directory's plugins/.
+    InstallOpencode,
 }
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
-    if matches!(cli.command, Some(Action::Hook)) {
-        if let Err(error) = hooks::record() {
-            eprintln!("muxscope hook: {error:#}");
-        }
+    if let Some(Action::Hook { provider }) = &cli.command {
+        let _ = hooks::record(*provider);
         return Ok(());
     }
     if matches!(cli.command, Some(Action::InstallHooks)) {
-        return hooks::install();
+        return hooks::install(hooks::Provider::Codex);
     }
     if matches!(cli.command, Some(Action::InstallOmp)) {
         return hooks::install_omp();
+    }
+    if matches!(cli.command, Some(Action::InstallClaude)) {
+        return hooks::install(hooks::Provider::Claude);
+    }
+    if matches!(cli.command, Some(Action::InstallOpencode)) {
+        return hooks::install_opencode();
     }
     let tmux = tmux::Tmux::new(cli.socket)?;
     match cli.command {

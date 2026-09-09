@@ -44,6 +44,8 @@ Claude Code: `muxscope install-claude` merges observer hooks into `~/.claude/set
 
 OpenCode: `muxscope install-opencode` installs `muxscope.ts` under `~/.config/opencode/plugins/` (respecting `XDG_CONFIG_HOME` and `OPENCODE_CONFIG_DIR`). Restart OpenCode to load it. The plugin observes local root-session status, questions, permissions, errors, and completion. Normal local TUI sessions run the plugin in the same process. With `opencode attach`, the plugin belongs to the server, not the attaching terminal; remote activity cannot be attributed to that local pane and remains process-only there.
 
+OpenCode's server plugin API does not report ordinary per-client session navigation. Status follows the latest root-session activation (or explicit API session selection); passive updates from older sessions do not replace it.
+
 Gemini CLI and Aider require no observer installation. Native process names and known Node/Python entry points are detected, but their activity remains **detected/unknown** rather than guessing running, idle, or approval states. Their terminal titles, badges, navigation, filters, and observed history work like the other providers.
 
 ## tmux setup

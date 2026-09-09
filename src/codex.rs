@@ -261,6 +261,56 @@ fn is_omp_worker(command_line: &[u8]) -> bool {
         .is_some_and(|argument| argument.starts_with(b"__omp_worker_"))
 }
 
+fn named_provider(name: &str) -> Option<&'static str> {
+    match name {
+        "codex" => Some("codex"),
+        "omp" => Some("omp"),
+        "claude" => Some("claude"),
+        "opencode" => Some("opencode"),
+        "gemini" => Some("gemini"),
+        "aider" => Some("aider"),
+        _ => None,
+    }
+}
+
+fn is_runtime(name: &str) -> bool {
+    matches!(name, "node" | "nodejs" | "bun" | "MainThread")
+        || name == "python"
+        || name.strip_prefix("python").is_some_and(|version| {
+            !version.is_empty() && version.chars().all(|c| c.is_ascii_digit() || c == '.')
+        })
+}
+
+/// Match executable identities, never agent names buried in prompts or shell arguments.
+pub fn process_provider(name: &str, command_line: &[u8]) -> Option<&'static str> {
+    if let Some(provider) = named_provider(name) {
+        return Some(provider);
+    }
+    if !is_runtime(name) {
+        return None;
+    }
+    let mut args = command_line.split(|byte| *byte == 0);
+    args.next()?;
+    let script = std::str::from_utf8(args.next()?).ok()?;
+    if name.starts_with("python") {
+        return if (script == "-m" && args.next() == Some(b"aider".as_slice()))
+            || Path::new(script).file_name().is_some_and(|s| s == "aider")
+        {
+            Some("aider")
+        } else {
+            None
+        };
+    }
+    let path = Path::new(script);
+    match path.file_name()?.to_str()? {
+        "claude" => Some("claude"),
+        "gemini" => Some("gemini"),
+        "cli.js" if script.ends_with("/@anthropic-ai/claude-code/cli.js") => Some("claude"),
+        "index.js" if script.ends_with("/@google/gemini-cli/dist/index.js") => Some("gemini"),
+        _ => None,
+    }
+}
+
 impl Monitor {
     pub fn refresh(&mut self, panes: &mut [Pane]) {
         let processes = processes();
@@ -274,15 +324,9 @@ impl Monitor {
             .join("session_index.jsonl");
         let mut used = Vec::new();
         for (&pid, (_, name)) in &processes {
-            let omp_hook = hooks.iter().any(|h| {
-                h.pid == pid && h.provider == "omp" && h.process_start == process_start(pid)
-            });
-            if name != "codex" && name != "omp" && !omp_hook {
-                continue;
-            }
-            let provider = if name == "codex" { "codex" } else { "omp" };
-            if provider == "omp"
-                && fs::read(format!("/proc/{pid}/cmdline")).is_ok_and(|args| is_omp_worker(&args))
+            if named_provider(name).is_none()
+                && !is_runtime(name)
+                && !hooks.iter().any(|hook| hook.pid == pid)
             {
                 continue;
             }
@@ -304,9 +348,38 @@ impl Monitor {
             let Some(index) = pane_index else {
                 continue;
             };
+            let start = process_start(pid);
+            if start.is_empty() {
+                continue;
+            }
+            let command_line = if is_runtime(name) || name == "omp" {
+                fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default()
+            } else {
+                Vec::new()
+            };
+            let detected = process_provider(name, &command_line);
+            let hook = hooks
+                .iter()
+                .filter(|hook| {
+                    hook.pid == pid
+                        && hook.process_start == start
+                        && named_provider(&hook.provider).is_some()
+                        && detected.is_none_or(|provider| hook.provider == provider)
+                })
+                .max_by_key(|hook| hook.updated_ms);
+            let Some(provider) =
+                detected.or_else(|| hook.and_then(|hook| named_provider(&hook.provider)))
+            else {
+                continue;
+            };
+            if provider == "omp" && is_omp_worker(&command_line) {
+                continue;
+            }
             let mut best: Option<(String, Signal)> = None;
             let mut index_path = default_index.clone();
-            if let Ok(fds) = fs::read_dir(format!("/proc/{pid}/fd")) {
+            if provider == "codex"
+                && let Ok(fds) = fs::read_dir(format!("/proc/{pid}/fd"))
+            {
                 for fd in fds.flatten() {
                     let Ok(path) = fs::read_link(fd.path()) else {
                         continue;
@@ -344,24 +417,19 @@ impl Monitor {
             } else {
                 "process"
             };
-            if let Some(hook) = hooks
-                .iter()
-                .filter(|h| {
-                    h.pid == pid
-                        && h.process_start == process_start(pid)
-                        && (session_id.is_empty() || session_id == h.session_id)
-                })
-                .max_by_key(|h| h.updated_ms)
-                && hook.updated_ms > signal.updated_ms
+            if let Some(hook) = hook.filter(|hook| {
+                hook.provider == provider
+                    && (session_id.is_empty() || session_id == hook.session_id)
+            }) && hook.updated_ms > signal.updated_ms
             {
                 session_id = hook.session_id.clone();
                 signal.state = hook.state;
                 signal.detail = hook.detail.clone();
                 signal.updated_ms = hook.updated_ms;
-                source = if provider == "omp" {
-                    "extension"
-                } else {
-                    "hook"
+                source = match provider {
+                    "omp" => "extension",
+                    "opencode" => "plugin",
+                    _ => "hook",
                 };
             }
             let title = if provider == "codex" {
@@ -373,8 +441,10 @@ impl Monitor {
                     &panes[index].session_name,
                     &panes[index].cwd,
                 )
-            } else {
+            } else if provider == "omp" {
                 crate::titles::omp(&panes[index].title)
+            } else {
+                panes[index].title.trim().to_owned()
             };
             panes[index].agents.push(Agent {
                 provider: provider.into(),
@@ -417,6 +487,40 @@ mod tests {
             b"omp\0--prompt\0Explain __omp_worker_embed\0"
         ));
         assert!(!is_omp_worker(b"/tmp/__omp_worker_test/omp\0"));
+    }
+    #[test]
+    fn runtime_detection_uses_entry_points_not_prompt_contents() {
+        assert_eq!(
+            process_provider(
+                "node",
+                b"node\0/usr/lib/node_modules/@anthropic-ai/claude-code/cli.js\0"
+            ),
+            Some("claude")
+        );
+        assert_eq!(
+            process_provider(
+                "node",
+                b"node\0/usr/lib/node_modules/@google/gemini-cli/dist/index.js\0"
+            ),
+            Some("gemini")
+        );
+        assert_eq!(
+            process_provider("python3.13", b"python3\0-m\0aider\0"),
+            Some("aider")
+        );
+        assert_eq!(
+            process_provider("python3", b"python3\0/home/me/.local/bin/aider\0"),
+            Some("aider")
+        );
+        for (name, args) in [
+            ("node", b"node\0/tmp/tool.js\0claude\0".as_slice()),
+            ("node", b"node\0-e\0require('gemini')\0".as_slice()),
+            ("bash", b"bash\0-c\0claude\0".as_slice()),
+            ("python3", b"python3\0-c\0aider\0".as_slice()),
+            ("node", b"node\0/tmp/claude-code/cli.js\0".as_slice()),
+        ] {
+            assert_eq!(process_provider(name, args), None);
+        }
     }
     #[test]
     fn completed_turn_and_interrupt_do_not_stay_running() {

@@ -1,7 +1,7 @@
 use crate::{
     codex::{Monitor, State},
     config::Config,
-    icons::{Icon, IconSet},
+    icons::IconSet,
     tmux::{Pane, Tmux},
 };
 use anyhow::{Context, Result};
@@ -101,11 +101,7 @@ fn labels(panes: &[Pane], icons: &IconSet, width: usize) -> HashMap<String, Stri
                     if !seen.insert((&agent.provider, agent.pid)) {
                         return None;
                     }
-                    let (provider, provider_color) = if agent.provider == "codex" {
-                        (Icon::Codex, "#cba6f7")
-                    } else {
-                        (Icon::Pi, "#94e2d5")
-                    };
+                    let (provider, provider_color) = icons.provider(&agent.provider);
                     let color = match agent.state {
                         State::Running => "#a6e3a1",
                         State::Input => "#f9e2af",
@@ -123,7 +119,7 @@ fn labels(panes: &[Pane], icons: &IconSet, width: usize) -> HashMap<String, Stri
                     // leave the theme's current/inactive background untouched.
                     Some(format!(
                         "#[fg={provider_color}]{} #[fg={color}]{} #[fg=#cdd6f4]{}",
-                        icons.get(provider),
+                        provider,
                         icons.state(agent.state),
                         title(name, width)
                     ))

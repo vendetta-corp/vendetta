@@ -1,4 +1,5 @@
 use crate::{codex::State, config::Icons};
+use ratatui::style::Color;
 use std::{collections::HashSet, process::Command};
 
 #[derive(Clone, Copy)]
@@ -6,6 +7,10 @@ use std::{collections::HashSet, process::Command};
 pub enum Icon {
     Codex,
     Pi,
+    Claude,
+    OpenCode,
+    Gemini,
+    Aider,
     Running,
     Input,
     Approval,
@@ -22,23 +27,29 @@ pub enum Icon {
 }
 
 // Nerd Fonts glyphnames.json. Keep the order aligned with Icon above.
-const GLYPHS: [(&str, &str); 15] = [
-    ("\u{ec81}", "Codex"), // nf-cod-openai
-    ("\u{e22c}", "pi"),    // nf-fae-pi
-    ("\u{f04b}", "▶"),     // nf-fa-play
-    ("\u{f128}", "?"),     // nf-fa-question
-    ("\u{f0ecd}", "!"),    // nf-md-shield_alert_outline
-    ("\u{f04c}", "○"),     // nf-fa-pause
-    ("\u{f059}", "◇"),     // nf-fa-circle_question
-    ("\u{eab4}", "▾"),     // nf-cod-chevron_down
-    ("\u{eab6}", "▸"),     // nf-cod-chevron_right
-    ("\u{ea85}", "└"),     // nf-cod-terminal
-    ("\u{f0da}", "›"),     // nf-fa-caret_right
-    ("\u{f02b}", "◆"),     // nf-fa-tag
-    ("\u{f01a4}", "↳"),    // nf-md-crosshairs_gps
-    ("\u{f0bb4}", "↔"),    // nf-md-pan
-    ("\u{f069}", "*"),     // nf-fa-asterisk
+const GLYPHS: [(&str, &str); 19] = [
+    ("\u{ec81}", "Codex"),    // nf-cod-openai
+    ("\u{e22c}", "pi"),       // nf-fae-pi
+    ("\u{f185}", "Claude"),   // nf-fa-sun_o
+    ("\u{f121}", "OpenCode"), // nf-fa-code
+    ("\u{f005}", "Gemini"),   // nf-fa-star
+    ("\u{f0ad}", "Aider"),    // nf-fa-wrench
+    ("\u{f04b}", "▶"),        // nf-fa-play
+    ("\u{f128}", "?"),        // nf-fa-question
+    ("\u{f0ecd}", "!"),       // nf-md-shield_alert_outline
+    ("\u{f04c}", "○"),        // nf-fa-pause
+    ("\u{f059}", "◇"),        // nf-fa-circle_question
+    ("\u{eab4}", "▾"),        // nf-cod-chevron_down
+    ("\u{eab6}", "▸"),        // nf-cod-chevron_right
+    ("\u{ea85}", "└"),        // nf-cod-terminal
+    ("\u{f0da}", "›"),        // nf-fa-caret_right
+    ("\u{f02b}", "◆"),        // nf-fa-tag
+    ("\u{f01a4}", "↳"),       // nf-md-crosshairs_gps
+    ("\u{f0bb4}", "↔"),       // nf-md-pan
+    ("\u{f069}", "*"),        // nf-fa-asterisk
 ];
+
+pub const PROVIDERS: [&str; 6] = ["codex", "omp", "claude", "opencode", "gemini", "aider"];
 
 pub struct IconSet {
     labels: [&'static str; GLYPHS.len()],
@@ -75,6 +86,19 @@ impl IconSet {
 
     pub fn get(&self, icon: Icon) -> &'static str {
         self.labels[icon as usize]
+    }
+
+    pub fn provider(&self, provider: &str) -> (&'static str, Color) {
+        let (icon, color) = match provider {
+            "codex" => (Icon::Codex, Color::Rgb(203, 166, 247)),
+            "omp" => (Icon::Pi, Color::Rgb(148, 226, 213)),
+            "claude" => (Icon::Claude, Color::Rgb(250, 179, 135)),
+            "opencode" => (Icon::OpenCode, Color::Rgb(205, 214, 244)),
+            "gemini" => (Icon::Gemini, Color::Rgb(137, 180, 250)),
+            "aider" => (Icon::Aider, Color::Rgb(166, 227, 161)),
+            _ => return ("Agent", Color::Rgb(127, 132, 156)),
+        };
+        (self.get(icon), color)
     }
 
     pub fn state(&self, state: State) -> &'static str {
@@ -139,13 +163,21 @@ mod tests {
 
     #[test]
     fn automatic_fallback_is_independent_for_each_glyph() {
-        let icons = IconSet::resolve(Icons::Auto, |glyph| glyph == "\u{e22c}");
+        let icons = IconSet::resolve(Icons::Auto, |glyph| {
+            matches!(glyph, "\u{e22c}" | "\u{f121}")
+        });
         assert_eq!(icons.get(Icon::Codex), "Codex");
         assert_eq!(icons.get(Icon::Pi), "\u{e22c}");
         assert_eq!(icons.state(State::Running), "▶");
+        assert_eq!(icons.provider("claude").0, "Claude");
+        assert_eq!(icons.provider("opencode").0, "\u{f121}");
+        assert_eq!(icons.provider("gemini").0, "Gemini");
+        assert_eq!(icons.provider("aider").0, "Aider");
         let icons = IconSet::resolve(Icons::Auto, |_| false);
         assert_eq!(icons.get(Icon::Pi), "pi");
         assert_eq!(icons.get(Icon::Collapsed), "▸");
+        assert_eq!(icons.provider("opencode").0, "OpenCode");
+        assert_eq!(icons.provider("unrecognized").0, "Agent");
     }
 
     #[test]

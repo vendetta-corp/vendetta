@@ -2,7 +2,7 @@ use crate::{
     codex::{Monitor, State},
     config::{Config, Expand, Focus, Sort, View},
     graphics::{IconRenderer, LargeIcon},
-    icons::{Icon, IconSet},
+    icons::{Icon, IconSet, PROVIDERS},
     keys::Action,
     preview::{Preview, Scroll},
     tmux::{Pane, Tmux},
@@ -148,6 +148,18 @@ fn color(state: State) -> Color {
     }
 }
 
+fn provider_span(provider: &str, icons: &IconSet, large: &[Option<LargeIcon>; 2]) -> Span<'static> {
+    let large_icon = match provider {
+        "codex" => large[0].as_ref(),
+        "omp" => large[1].as_ref(),
+        _ => None,
+    };
+    large_icon.map(LargeIcon::span).unwrap_or_else(|| {
+        let (badge, color) = icons.provider(provider);
+        Span::styled(format!("{badge} "), color)
+    })
+}
+
 fn summary(
     row: &Row,
     panes: &[Pane],
@@ -168,27 +180,23 @@ fn summary(
         return Line::from(spans);
     }
     let mut spans = Vec::new();
-    for ((provider, badge, badge_color), large_icon) in [
-        ("codex", icons.get(Icon::Codex), Color::Rgb(203, 166, 247)),
-        ("omp", icons.get(Icon::Pi), Color::Rgb(148, 226, 213)),
-    ]
-    .into_iter()
-    .zip(large)
-    {
+    for provider in PROVIDERS.into_iter().chain([""]) {
         let agents: Vec<_> = row
             .members
             .iter()
             .flat_map(|i| &panes[*i].agents)
-            .filter(|a| a.provider == provider)
+            .filter(|a| {
+                if provider.is_empty() {
+                    !PROVIDERS.contains(&a.provider.as_str())
+                } else {
+                    a.provider == provider
+                }
+            })
             .collect();
         if agents.is_empty() {
             continue;
         }
-        spans.push(if let Some(icon) = large_icon {
-            icon.span()
-        } else {
-            Span::styled(format!("{badge} "), badge_color)
-        });
+        spans.push(provider_span(provider, icons, large));
         for state in [
             State::Approval,
             State::Input,
@@ -399,9 +407,7 @@ impl App {
                 {
                     return false;
                 }
-                if (self.agent_filter == View::Codex && entry.provider != "codex")
-                    || (self.agent_filter == View::Omp && entry.provider != "omp")
-                {
+                if !self.agent_filter.matches_provider(&entry.provider) {
                     return false;
                 }
                 let text = format!(
@@ -570,12 +576,12 @@ impl App {
         let words: Vec<_> = query.split_whitespace().collect();
         let mut sessions: HashMap<String, Vec<usize>> = HashMap::new();
         for (i, p) in self.panes.iter().enumerate() {
-            if match self.agent_filter {
-                View::Agents => p.agents.is_empty(),
-                View::Codex => !p.agents.iter().any(|a| a.provider == "codex"),
-                View::Omp => !p.agents.iter().any(|a| a.provider == "omp"),
-                View::All => false,
-            } {
+            if self.agent_filter != View::All
+                && !p
+                    .agents
+                    .iter()
+                    .any(|a| self.agent_filter.matches_provider(&a.provider))
+            {
                 continue;
             }
             if self.attention_only
@@ -968,61 +974,48 @@ impl App {
             .filter(|a| matches!(a.state, State::Input | State::Approval))
             .count();
         let running = agents.iter().filter(|a| a.state == State::Running).count();
-        frame.render_widget(
-            Paragraph::new(Line::from(vec![
-                Span::styled(" MUXSCOPE ", Style::default().fg(BLUE).bold()),
-                Span::raw(format!(
-                    " {total_sessions} sessions   {} panes   ",
-                    self.panes.len()
-                )),
-                Span::styled(
-                    format!("{} {running}  ", self.icons.get(Icon::Running)),
-                    GREEN,
-                ),
-                Span::styled(
-                    format!("{} {waiting}  ", self.icons.get(Icon::Input)),
-                    YELLOW,
-                ),
-                self.large_icons[0]
-                    .as_ref()
-                    .map(LargeIcon::span)
-                    .unwrap_or_else(|| {
-                        Span::styled(
-                            format!("{} ", self.icons.get(Icon::Codex)),
-                            Color::Rgb(203, 166, 247),
-                        )
-                    }),
-                Span::styled(
-                    format!(
-                        "{}  ",
-                        agents.iter().filter(|a| a.provider == "codex").count()
-                    ),
-                    MUTED,
-                ),
-                self.large_icons[1]
-                    .as_ref()
-                    .map(LargeIcon::span)
-                    .unwrap_or_else(|| {
-                        Span::styled(
-                            format!("{} ", self.icons.get(Icon::Pi)),
-                            Color::Rgb(148, 226, 213),
-                        )
-                    }),
-                Span::styled(
-                    format!("{}", agents.iter().filter(|a| a.provider == "omp").count()),
-                    MUTED,
-                ),
-            ])),
-            layout[0],
-        );
+        let mut header = vec![
+            Span::styled(" MUXSCOPE ", Style::default().fg(BLUE).bold()),
+            Span::raw(format!(
+                " {total_sessions} sessions   {} panes   ",
+                self.panes.len()
+            )),
+            Span::styled(
+                format!("{} {running}  ", self.icons.get(Icon::Running)),
+                GREEN,
+            ),
+            Span::styled(
+                format!("{} {waiting}  ", self.icons.get(Icon::Input)),
+                YELLOW,
+            ),
+        ];
+        for provider in PROVIDERS.into_iter().chain([""]) {
+            let count = agents
+                .iter()
+                .filter(|agent| {
+                    if provider.is_empty() {
+                        !PROVIDERS.contains(&agent.provider.as_str())
+                    } else {
+                        agent.provider == provider
+                    }
+                })
+                .count();
+            // Keep the original counters; additional providers occupy space only
+            // while present so ordinary two-provider layouts remain compact.
+            if count == 0 && provider != "codex" && provider != "omp" {
+                continue;
+            }
+            header.push(provider_span(provider, &self.icons, &self.large_icons));
+            header.push(Span::styled(format!("{count}  "), MUTED));
+        }
+        frame.render_widget(Paragraph::new(Line::from(header)), layout[0]);
         let mode = if self.attention_only {
             "NEEDS YOU"
         } else {
-            match self.agent_filter {
-                View::Codex => self.icons.get(Icon::Codex),
-                View::Omp => self.icons.get(Icon::Pi),
-                other => other.label(),
-            }
+            self.agent_filter
+                .provider()
+                .map(|provider| self.icons.provider(provider).0)
+                .unwrap_or_else(|| self.agent_filter.label())
         };
         let sort = match self.config.sort {
             Sort::Name => "name",
@@ -1111,8 +1104,9 @@ impl App {
                         match self.agent_filter {
                             View::All => String::new(),
                             View::Agents => " · agents".into(),
-                            View::Codex => format!(" {}", self.icons.get(Icon::Codex)),
-                            View::Omp => format!(" {}", self.icons.get(Icon::Pi)),
+                            provider => {
+                                format!(" {}", self.icons.provider(provider.provider().unwrap()).0)
+                            }
                         }
                     }
                 )
@@ -1455,9 +1449,9 @@ impl App {
             layout[3],
         );
         match &self.mode {
-            Mode::Help => self.overlay(frame, "Keys", &format!("{}\n\nDisplayed hints {hint_action} a row; {} opens it.\n{hint_origin}.\nMouse: click selects; wheel scrolls the list or preview.\n\n{} green: running   {} yellow: waiting   {} red: approval\n{} blue: idle       {} gray: unknown\n{} purple: Codex    {} teal: pi (omp)\n\n{} or {} returns.",
+            Mode::Help => self.overlay(frame, "Keys", &format!("{}\n\nDisplayed hints {hint_action} a row; {} opens it.\n{hint_origin}.\nMouse: click selects; wheel scrolls the list or preview.\n\n{} green: running   {} yellow: waiting   {} red: approval\n{} blue: idle       {} gray: unknown\n{} purple: Codex    {} teal: pi (omp)\n{} peach: Claude    {} white: OpenCode\n{} blue: Gemini     {} green: Aider\n\n{} or {} returns.",
                 self.config.keys.help(compact), self.config.keys.label(Action::Confirm),
-                self.icons.get(Icon::Running), self.icons.get(Icon::Input), self.icons.get(Icon::Approval), self.icons.get(Icon::Idle), self.icons.get(Icon::Unknown), self.icons.get(Icon::Codex), self.icons.get(Icon::Pi), self.config.keys.label(Action::Help), self.config.keys.label(Action::Cancel))),
+                self.icons.get(Icon::Running), self.icons.get(Icon::Input), self.icons.get(Icon::Approval), self.icons.get(Icon::Idle), self.icons.get(Icon::Unknown), self.icons.provider("codex").0, self.icons.provider("omp").0, self.icons.provider("claude").0, self.icons.provider("opencode").0, self.icons.provider("gemini").0, self.icons.provider("aider").0, self.config.keys.label(Action::Help), self.config.keys.label(Action::Cancel))),
             Mode::Jump { input, .. } => self.overlay(frame, "Jump", &format!("Type the hint beside a visible row: {input}█\n{hint_origin}\n{hint_result} · {} opens · {} cancels", self.config.keys.label(Action::Confirm), self.config.keys.label(Action::Cancel))),
             Mode::Rename(input) => self.overlay(frame, "Rename", &format!("{input}█\n{} saves · {} cancels", self.config.keys.label(Action::Confirm), self.config.keys.label(Action::Cancel))),
             Mode::Kill { targets, typed } => self.overlay(frame, "Close selection", &format!("Close {} selected session(s), tab(s), or pane(s)?\nTheir processes will be terminated.\nType yes and press {}: {typed}█\n{} cancels", targets.len(), self.config.keys.label(Action::Confirm), self.config.keys.label(Action::Cancel))),
@@ -2170,6 +2164,76 @@ mod tests {
             .map(|line| line.iter().map(|cell| cell.symbol()).collect::<String>())
             .collect::<Vec<_>>()
             .join("\n")
+    }
+
+    #[test]
+    fn provider_view_cycle_filters_tree_and_history_consistently() {
+        let mut app = App::new(Config {
+            view: View::All,
+            expand: Expand::Panes,
+            icons: crate::config::Icons::Text,
+            ..Config::default()
+        });
+        let base = panes().remove(0);
+        for (index, provider) in PROVIDERS.into_iter().enumerate() {
+            let mut pane = base.clone();
+            pane.id = format!("%{index}");
+            pane.index = index as u32;
+            pane.pid = 100 + index as u32;
+            pane.agents.push(crate::codex::Agent {
+                provider: provider.into(),
+                title: format!("{provider} task"),
+                pid: pane.pid,
+                session_id: provider.into(),
+                state: State::Input,
+                detail: String::new(),
+                updated_ms: 1,
+                source: "hook".into(),
+            });
+            let mut entry = activity(&pane, State::Input, 1);
+            entry.provider = provider.into();
+            app.history.push(entry);
+            app.panes.push(pane);
+        }
+        let mut terminal = base;
+        terminal.id = "%6".into();
+        terminal.index = 6;
+        app.panes.push(terminal);
+        for (view, expected) in [
+            ("all", vec![0, 1, 2, 3, 4, 5, 6]),
+            ("agents", vec![0, 1, 2, 3, 4, 5]),
+            ("codex", vec![0]),
+            ("omp", vec![1]),
+            ("claude", vec![2]),
+            ("opencode", vec![3]),
+            ("gemini", vec![4]),
+            ("aider", vec![5]),
+        ] {
+            let config: Config = toml::from_str(&format!("view = '{view}'")).unwrap();
+            assert_eq!(app.agent_filter, config.view);
+            app.rebuild();
+            let visible_panes: Vec<_> = app
+                .rows
+                .iter()
+                .filter(|row| row.kind == Kind::Pane)
+                .map(|row| app.panes[row.pane].id.as_str())
+                .collect();
+            let expected_panes: Vec<_> = expected.iter().map(|i| format!("%{i}")).collect();
+            assert_eq!(visible_panes, expected_panes, "{view}");
+            let visible_history: Vec<_> = app
+                .history_rows
+                .iter()
+                .map(|index| app.history[*index].pane.as_str())
+                .collect();
+            let expected_history: Vec<_> = expected
+                .iter()
+                .filter(|i| **i < 6)
+                .map(|i| format!("%{i}"))
+                .collect();
+            assert_eq!(visible_history, expected_history, "{view}");
+            app.agent_filter = app.agent_filter.next();
+        }
+        assert_eq!(app.agent_filter, View::All);
     }
 
     #[test]

@@ -11,4 +11,6 @@ if [ ! -e "$config_path" ]; then
 fi
 "$HOME/.local/bin/muxscope" install-hooks
 "$HOME/.local/bin/muxscope" install-omp
+"$HOME/.local/bin/muxscope" install-claude
+"$HOME/.local/bin/muxscope" install-opencode
 printf 'Installed muxscope. Add the binding from %s/integrations/tmux.conf to your tmux config.\n' "$project_dir"
