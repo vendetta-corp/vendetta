@@ -323,6 +323,7 @@ impl Monitor {
             })
             .join("session_index.jsonl");
         let mut used = Vec::new();
+        let mut used_indexes = HashSet::new();
         for (&pid, (_, name)) in &processes {
             if named_provider(name).is_none() && !is_runtime(name) && !hooks.contains_key(&pid) {
                 continue;
@@ -433,7 +434,9 @@ impl Monitor {
             }
             let title = if provider == "codex" {
                 let titles = self.titles.entry(index_path.clone()).or_default();
-                let _ = titles.refresh(&index_path);
+                if used_indexes.insert(index_path.clone()) {
+                    let _ = titles.refresh(&index_path);
+                }
                 crate::titles::choose(
                     &panes[index].title,
                     titles.get(&session_id),
@@ -457,6 +460,7 @@ impl Monitor {
             });
         }
         self.transcripts.retain(|path, _| used.contains(path));
+        self.titles.retain(|path, _| used_indexes.contains(path));
     }
 }
 
