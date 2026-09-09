@@ -7,6 +7,7 @@ from pathlib import Path
 import pty
 import re
 import select
+import shutil
 import signal
 import struct
 import subprocess
@@ -148,8 +149,10 @@ while True:
         original_options = options()
         before = tmux('display-message', '-p', '-t', first, '#{pane_width}x#{pane_height}:#{pane_active}')
         tmux('set-option', '-g', '@muxscope-hud-enabled', '1')
+        worker_binary = temp / 'muxscope'
+        shutil.copy2(BINARY, worker_binary)
         with (temp / 'worker.log').open('w') as log:
-            worker = subprocess.Popen([*command, 'run'], env={**ENV, 'NO_COLOR': '1'}, stdout=log, stderr=log)
+            worker = subprocess.Popen([str(worker_binary), *command[1:], 'run'], env={**ENV, 'NO_COLOR': '1'}, stdout=log, stderr=log)
         wait_for(lambda: len(summary()) == 3 and panels(), 'rectangle missing')
         assert [r['label'].split(' ', 1)[1] for r in summary()] == ['Recent running', 'Older running', 'Newest waiting'], summary()
         assert all(r['provider'] == 'codex' for r in summary())
@@ -172,10 +175,28 @@ while True:
         assert len(tmux('list-panes', '-a', '-F', '#{pane_id}').splitlines()) == 4
         print('PASS running-first recency, rectangular geometry, singleton, preserved bar/panes/focus/typing')
 
+        # Replacing the installed binary must not break a long-lived worker's
+        # next panel launch. Exercise the exact executable passed to Kitty.
+        replacement = temp / 'muxscope.new'
+        shutil.copy2(BINARY, replacement)
+        replacement.replace(worker_binary)
+        assert os.readlink(f'/proc/{worker.pid}/exe').endswith(' (deleted)')
+        window['pid'] = 0
+        (temp / 'activewindow.json').write_text(json.dumps(window))
+        wait_for(lambda: not panels(), 'panel did not hide before executable replacement check')
+        window['pid'] = os.getpid()
+        (temp / 'activewindow.json').write_text(json.dumps(window))
+        wait_for(panels, 'panel did not return after executable replacement')
+        panel_args = panels()[0]['args']
+        renderer = panel_args[panel_args.index('--socket') - 1]
+        subprocess.check_output([renderer, '--version'], env=ENV, text=True, timeout=5)
+        assert worker.poll() is None
+        print('PASS panel relaunch after atomic executable replacement')
+
         # Exercise the real renderer in an owned ordinary pane, independent of desktop availability.
         data = next((temp / 'runtime/muxscope/hud').glob('*.display.json'))
         view = tmux('new-window', '-d', '-t', 'alpha:', '-n', 'hud-render-test', '-P', '-F', '#{pane_id}',
-                    str(BINARY), '--socket', socket, 'hud', 'view', str(data), str(os.getpid()), process_start(os.getpid()))
+                    renderer, '--socket', socket, 'hud', 'view', str(data), str(os.getpid()), process_start(os.getpid()))
         tmux('set-window-option', '-t', view, 'remain-on-exit', 'on')
         tmux('resize-window', '-t', view, '-x', '60', '-y', '6')
         wait_for(lambda: 'Newest waiting' in tmux('capture-pane', '-p', '-t', view), 'renderer did not show all rows')

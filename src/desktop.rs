@@ -350,8 +350,11 @@ impl Panel {
             for setting in geometry.settings() {
                 command.arg(format!("--{setting}"));
             }
+            // Keep launching this worker's executable after an atomic install
+            // unlinks it. current_exe() then returns a non-executable "(deleted)"
+            // path; the PID-qualified proc link remains valid for its lifetime.
             command
-                .arg(std::env::current_exe()?)
+                .arg(format!("/proc/{}/exe", std::process::id()))
                 .arg("--socket")
                 .arg(&tmux.socket)
                 .args(["hud", "view"])
