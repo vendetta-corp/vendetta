@@ -1,12 +1,10 @@
 # Muxscope
 
-A Rust tmux chooser with live Codex and [omp](https://omp.sh) status, persistent activity history, and configurable keyboard shortcuts. Select sessions, windows (tabs), and individual panes, then press Enter to switch. The default view shows agents, with sessions expanded to tabs. Pane rows are available with Right or `+`.
+A Rust tmux chooser with live Codex, [omp](https://omp.sh), Claude Code, and OpenCode status, plus Gemini CLI and Aider process detection. Includes persistent activity history and configurable keyboard shortcuts. Select sessions, windows (tabs), and individual panes, then press Enter to switch. The default view shows agents, with sessions expanded to tabs. Pane rows are available with Right or `+`.
 
 ![Muxscope chooser with project navigation, live agent statuses, activity history, and a terminal preview](docs/images/chooser.png)
 
 ![Terminal with the floating agent HUD in the top-right and agent-labeled tmux tabs along the bottom](docs/images/hud-tabs.png)
-
-![tmux tab bar with Codex and omp task titles and colored running, waiting, and approval icons](docs/images/tmux-tabs.png)
 
 Tabs show custom terminal titles published through shell escape codes. When Codex publishes only a project name or spinner, its generated conversation name is more useful and is shown instead. Titles stay live and are searchable. omp uses its terminal title with its duplicate pi prefix and spinner removed.
 
@@ -20,7 +18,7 @@ Session rows show one colored status icon per agent, in tab/pane order, with no 
 | `nf-fa-pause` | ○ | Blue | Ready for the first prompt or interrupted |
 | `nf-fa-circle_question` | ◇ | Gray | Process found; lifecycle state unavailable |
 
-Providers use purple `nf-cod-openai` and teal `nf-fae-pi`, without text beside the icons. If a glyph is unavailable, its label falls back to `Codex` or `pi`. Colored status icons stay beside the title, even when a long title is clipped. Tree controls, selection, tags, active tabs, and preview indicators also use Nerd Font glyphs with individual Unicode fallbacks. `?` opens the current icon legend.
+Providers have distinct colored badges: purple OpenAI for Codex, teal pi for omp, peach sun for Claude Code, white code for OpenCode, blue star for Gemini CLI, and green wrench for Aider. Missing glyphs fall back individually to `Codex`, `pi`, `Claude`, `OpenCode`, `Gemini`, or `Aider`. Colored status icons stay beside the title, even when a long title is clipped. Tree controls, selection, tags, active tabs, and preview indicators also use Nerd Font glyphs with individual Unicode fallbacks. `?` opens the current icon legend.
 
 ## Install
 
@@ -32,15 +30,21 @@ cd muxscope
 bash install.sh
 ```
 
-This builds `~/.local/bin/muxscope`, creates the TOML config if absent, merges Codex hooks, and installs the omp extension. Existing integrations are preserved; replaced hook/extension files are backed up.
+This builds `~/.local/bin/muxscope`, creates the TOML config if absent, merges Codex and Claude Code hooks, and installs the omp extension and OpenCode plugin. Existing integrations and settings are preserved; replaced hook/extension files are backed up.
 
 Follow the [tmux setup](#tmux-setup) below to bind Alt+S. `muxscope` also works directly, attaching your terminal if launched outside tmux. Put `~/.local/bin` on your shell's `PATH` to run it by name. Use `--socket /path/to/socket` for another server.
 
-For a binary-only installation, use `cargo build --release --locked` and copy `target/release/muxscope` into your `PATH`. The app uses built-in defaults when no config exists. You can install each integration separately with `muxscope install-hooks` and `muxscope install-omp`.
+For a binary-only installation, use `cargo build --release --locked` and copy `target/release/muxscope` into your `PATH`. The app uses built-in defaults when no config exists. Install observers separately with `muxscope install-hooks`, `muxscope install-omp`, `muxscope install-claude`, and `muxscope install-opencode`.
 
 Open **`/hooks` in Codex** to review and trust the new Muxscope hooks. Codex skips new hook definitions until they are trusted. Existing running Codex sessions appear immediately through process and transcript discovery.
 
 Restart omp or use **`/reload`** to load its extension. Running, completed, and `ask` question states come from lifecycle events. Native permission dialogs require an omp release that emits `tool_approval_requested` and `tool_approval_resolved`. When extensions are disabled, Muxscope can still detect the process but cannot receive its lifecycle events.
+
+Claude Code: `muxscope install-claude` merges observer hooks into `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR/settings.json`). Start a new Claude Code session and review the hooks through `/hooks`; Muxscope does not bypass trust or approval controls. Hooks observe prompts starting, tool execution, questions, permission requests, turn completion, and session lifecycle. Subagent events do not overwrite the root session's status.
+
+OpenCode: `muxscope install-opencode` installs `muxscope.ts` under `~/.config/opencode/plugins/` (respecting `XDG_CONFIG_HOME` and `OPENCODE_CONFIG_DIR`). Restart OpenCode to load it. The plugin observes local root-session status, questions, permissions, errors, and completion. Normal local TUI sessions run the plugin in the same process. With `opencode attach`, the plugin belongs to the server, not the attaching terminal; remote activity cannot be attributed to that local pane and remains process-only there.
+
+Gemini CLI and Aider require no observer installation. Native process names and known Node/Python entry points are detected, but their activity remains **detected/unknown** rather than guessing running, idle, or approval states. Their terminal titles, badges, navigation, filters, and observed history work like the other providers.
 
 ## tmux setup
 
@@ -102,9 +106,11 @@ Agent observers are separate from tmux configuration:
 ```sh
 muxscope install-hooks
 muxscope install-omp
+muxscope install-claude
+muxscope install-opencode
 ```
 
-Review/trust the observer under `/hooks` in Codex, and use `/reload` in running omp sessions. New Codex events use the installed binary immediately. The chooser can display currently tracked agent state before observer reloads, while complete activity between chooser openings requires the observers. No background Muxscope daemon is needed.
+Review/trust the observers under `/hooks` in Codex and Claude Code, use `/reload` in running omp sessions, and restart OpenCode after installing its plugin. Hook commands use the installed binary immediately. The chooser can display currently tracked agent state before observer reloads, while complete activity between chooser openings requires the observers. No background Muxscope daemon is needed.
 
 ## Configuration
 
@@ -113,7 +119,7 @@ Review/trust the observer under `/hooks` in Codex, and use `/reload` in running 
 TOML settings belong under the table that precedes them. Put the top-level settings first, followed by tables such as `[hud]`, `[compact]`, `[preview]`, `[history]`, and `[keys]`:
 
 ```toml
-view = "agents"   # all, agents, codex, omp
+view = "agents"   # all, agents, codex, omp, claude, opencode, gemini, aider
 focus = "tree"    # tree or history; --focus overrides this per opening
 expand = "tabs"   # sessions, tabs, panes
 confirm_jumps = true # hints select; Enter opens
@@ -229,7 +235,7 @@ The rectangle grows vertically with the number of agents, up to `max_agents`. It
 
 ## Agent titles in tmux tabs
 
-`muxscope tabs start` supplies tmux tab labels using the same Codex/omp detection, titles, and colored status icons as Muxscope. It runs independently of the desktop HUD, including over SSH. Each agent contributes its provider icon, status icon, and title; multiple agents in a tab appear in pane order. Nerd Font icons follow the global `icons` setting. Titles update while the chooser is closed.
+`muxscope tabs start` supplies tmux tab labels using the same provider detection, titles, and colored status icons as Muxscope. It runs independently of the desktop HUD, including over SSH. Each agent contributes its provider icon, status icon, and title; multiple agents in a tab appear in pane order. Nerd Font icons follow the global `icons` setting. Titles update while the chooser is closed.
 
 Add this to `tmux.conf` for a basic tab bar, or source [integrations/tmux-tabs.conf](integrations/tmux-tabs.conf):
 
@@ -285,7 +291,7 @@ Press **`?`** for the shortcut popup; arrows or Page Up/Down scroll it on smalle
 | f, then row hint | Enter explicit jump mode |
 | / | Search session/tab names, pane IDs, paths, commands, providers, status |
 | Esc | Leave search; clear search and filters |
-| c | Cycle all → agents → Codex → omp |
+| c | Cycle all → agents → Codex → omp → Claude → OpenCode → Gemini → Aider |
 | ! | Filter to agents needing you |
 | g | Switch keyboard focus between the tree and activity history |
 | Tab / Shift+Tab | Select the next / previous project (session) |
@@ -322,11 +328,11 @@ events = ["started", "working", "input", "approval", "completed", "interrupted",
 
 Set `enabled = false` for a full-height tree. For a request-only history, use `events = ["input", "approval", "completed", "error"]`. When there is too little height for both lists, `g` switches the whole list area. Compact mode hides the preview; the full layout follows its configured width threshold. Deduplication happens before `max_entries`, event filters, and search, so filtering cannot reveal a superseded event.
 
-Codex hooks and the omp extension record lifecycle transitions even while the chooser is closed. Routine tool calls coalesce into working activity. Existing agents also contribute their latest tracked state and changes observed while the chooser runs. Past transitions that were never recorded cannot be reconstructed. The log contains status details and target metadata, without prompt text, question bodies, messages, or tool arguments; questions use the question icon, and known permission tool names may be shown.
+Codex and Claude Code hooks, the omp extension, and the OpenCode plugin record lifecycle transitions even while the chooser is closed. Routine tool calls coalesce into working activity. Existing agents also contribute their latest tracked state and changes observed while the chooser runs. Past transitions that were never recorded cannot be reconstructed. The log contains status details and target metadata, without prompt text, question bodies, messages, or tool arguments; questions use the question icon, and known permission tool names may be shown.
 
 Journals live in `~/.local/state/muxscope/history` (or `$XDG_STATE_HOME/muxscope/history`). Each writer retains up to 256 transitions, and the chooser reads the latest 256 journals from the last seven days. Disabling the panel hides it; installed observers continue recording. To clear saved history, close the chooser and remove that `history` directory. Entries are isolated by tmux socket, server PID, and Linux process start time. Live linked panes use the same session as the HUD; archived entries retain their recorded session. Closed targets are marked `(closed)` and cannot be opened; restarting a server does not redirect old entries to reused pane IDs.
 
-After installing an updated binary, Codex hooks use it on their next event. Run `muxscope install-omp` and `/reload` in existing omp sessions to load the history observer.
+After installing an updated binary, Codex and Claude Code hooks use it on their next event. Run `muxscope install-omp` and `/reload` in existing omp sessions, or `muxscope install-opencode` and restart OpenCode, to update their observers.
 
 ## Custom shortcuts
 
@@ -390,30 +396,31 @@ abort = ["Ctrl+c"]
 
 ## Agent state
 
-Linux process ancestry maps agents to tmux panes. A status record is used only while the process is alive and its Linux start time matches, preventing stale PID reuse. Codex hooks receive lifecycle events and write small atomic records in `~/.local/state/muxscope`; they emit no decisions and never block a tool. omp uses its extension API and writes the same records without spawning a command for each event.
+Linux process ancestry maps agents to tmux panes. A status record is used only while the process is alive and its provider and Linux start time match, preventing stale PID reuse or cross-provider state leakage. Codex and Claude Code hooks receive lifecycle events and write small atomic records in `~/.local/state/muxscope`; they emit no decisions and never block a tool. omp and OpenCode write the same records through in-process observers without spawning a command for each event.
 
-Codex's active rollout files provide a fallback for existing sessions. This transcript format is not a stable API; `source` in `muxscope snapshot` distinguishes hooks, extensions, transcripts, and process-only detection. Running agents never become idle merely because they have been quiet. Transcript discovery and hooks do not store conversation text in Muxscope's state; preview reads the selected tmux pane locally.
+Codex's active rollout files provide a fallback for existing sessions. This transcript format is not a stable API; `source` in `muxscope snapshot` distinguishes `hook`, `extension`, `plugin`, `transcript`, and `process` detection. Running agents never become idle merely because they have been quiet. Transcript discovery and observers do not store conversation text in Muxscope's state; preview reads the selected tmux pane locally.
 
 ## Diagnostics
 
 `muxscope snapshot` prints the current server as JSON, including agent titles, states, and the source of each status. Add `--socket /path/to/socket` to inspect another server.
 
-If a process has an unknown status, check that its Codex hooks are trusted or its omp extension is loaded. If a title looks wrong, compare the snapshot with `tmux list-panes -a -F '#{pane_id} #{pane_title}'`. Font detection runs on the machine running Muxscope; use the `icons` config setting when that differs from the machine rendering your terminal.
+If a process has an unknown status, check that its Codex/Claude Code hooks are trusted or its omp extension/OpenCode plugin is loaded. Unknown status is expected for Gemini CLI and Aider. If a title looks wrong, compare the snapshot with `tmux list-panes -a -F '#{pane_id} #{pane_title}'`. Font detection runs on the machine running Muxscope; use the `icons` config setting when that differs from the machine rendering your terminal.
 
 ## Development
 
-Rust builds the application. Python 3 and tmux run the terminal integration tests; Bun runs the omp extension test. See [AGENTS.md](AGENTS.md) for the source map and change guidelines.
+Rust builds the application. Python 3 and tmux run the terminal integration tests; Node runs the provider entry-point fixture, and Bun runs the omp extension and OpenCode plugin tests. See [AGENTS.md](AGENTS.md) for the source map and change guidelines.
 
 ```sh
 cargo fmt --check
 cargo test --locked
 cargo clippy --all-targets --locked -- -D warnings
-bun test tests/omp.test.ts
+bun test tests/omp.test.ts tests/opencode.test.ts
 cargo build --release --locked
 python3 tests/tmux_smoke.py
 python3 tests/tmux_hud.py
 python3 tests/tmux_tabs.py
 python3 tests/tmux_history.py
+python3 tests/tmux_providers.py
 ```
 
 The smoke, history, and HUD tests each create and remove an isolated tmux server. HUD tests use a desktop adapter fixture and real terminal rendering to cover sorting, geometry, app switching, resizing, focus, zoom, config reload, and unchanged status options. History tests cover persistent events, focus, search, relative jumps, previews, short terminals, and closed targets. For testing against a running server, install the current binary and Alt+S binding first:
@@ -425,7 +432,7 @@ python3 tests/tmux_live.py --kitty
 
 The live test creates a temporary session and a separate client on your server. It checks the installed defaults, titles, preview, activity history, direct jump hints, and Alt+S popup navigation. `--kitty` additionally checks graphics transmission and cleanup; it requires the graphics configuration described above.
 
-Integration contracts: [Codex hooks](https://learn.chatgpt.com/docs/hooks), [omp extensions](https://github.com/can1357/oh-my-pi/blob/main/docs/extensions.md), [tmux commands](https://man.openbsd.org/tmux).
+Integration contracts: [Codex hooks](https://learn.chatgpt.com/docs/hooks), [omp extensions](https://github.com/can1357/oh-my-pi/blob/main/docs/extensions.md), [Claude Code hooks](https://code.claude.com/docs/en/hooks), [OpenCode plugins](https://opencode.ai/docs/plugins/), [tmux commands](https://man.openbsd.org/tmux).
 
 ## License
 
