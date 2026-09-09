@@ -3,6 +3,7 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
+    collections::HashMap,
     fs,
     io::Read,
     os::unix::fs::{DirBuilderExt, OpenOptionsExt},
@@ -68,16 +69,37 @@ pub fn directory() -> PathBuf {
         .join("muxscope")
 }
 
-pub fn load() -> Vec<HookState> {
-    let Ok(entries) = fs::read_dir(directory()) else {
-        return vec![];
+pub fn load() -> HashMap<u32, Vec<HookState>> {
+    load_from(&directory())
+}
+
+fn load_from(dir: &std::path::Path) -> HashMap<u32, Vec<HookState>> {
+    let mut hooks: HashMap<u32, Vec<HookState>> = HashMap::new();
+    let Ok(entries) = fs::read_dir(dir) else {
+        return hooks;
     };
-    entries
-        .flatten()
-        .filter(|p| p.path().extension().is_some_and(|s| s == "json"))
-        .filter_map(|p| fs::read(p.path()).ok())
-        .filter_map(|raw| serde_json::from_slice(&raw).ok())
-        .collect()
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.extension().is_some_and(|s| s == "json") {
+            continue;
+        }
+        let Ok(raw) = fs::read(&path) else {
+            continue;
+        };
+        let Ok(hook) = serde_json::from_slice::<HookState>(&raw) else {
+            continue;
+        };
+        // Only absence proves death: permissions and transient read failures
+        // must never remove the last known status of a live agent.
+        if fs::metadata(format!("/proc/{}", hook.pid))
+            .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+        {
+            let _ = fs::remove_file(path);
+            continue;
+        }
+        hooks.entry(hook.pid).or_default().push(hook);
+    }
+    hooks
 }
 
 fn transition(
@@ -392,6 +414,36 @@ pub fn install(provider: Provider) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn loading_reclaims_dead_records_but_preserves_live_and_unknown_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let live = HookState {
+            provider: "codex".into(),
+            pid: std::process::id(),
+            process_start: process_start(std::process::id()),
+            session_id: "fixture".into(),
+            state: State::Idle,
+            detail: String::new(),
+            updated_ms: 0,
+        };
+        let live_path = dir.path().join("live.json");
+        fs::write(&live_path, serde_json::to_vec(&live).unwrap()).unwrap();
+        let dead_path = dir.path().join("dead.json");
+        let dead = HookState {
+            pid: u32::MAX,
+            ..live
+        };
+        fs::write(&dead_path, serde_json::to_vec(&dead).unwrap()).unwrap();
+        let unknown = dir.path().join("unknown.json");
+        fs::write(&unknown, b"{}").unwrap();
+        let hooks = load_from(dir.path());
+        assert_eq!(hooks[&std::process::id()][0].session_id, "fixture");
+        assert!(!hooks.contains_key(&u32::MAX));
+        assert!(!dead_path.exists());
+        assert!(live_path.exists());
+        assert!(unknown.exists());
+    }
+
     #[test]
     fn merge_preserves_existing_hooks_and_is_idempotent() {
         let existing =

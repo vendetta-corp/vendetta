@@ -324,10 +324,7 @@ impl Monitor {
             .join("session_index.jsonl");
         let mut used = Vec::new();
         for (&pid, (_, name)) in &processes {
-            if named_provider(name).is_none()
-                && !is_runtime(name)
-                && !hooks.iter().any(|hook| hook.pid == pid)
-            {
+            if named_provider(name).is_none() && !is_runtime(name) && !hooks.contains_key(&pid) {
                 continue;
             }
             let mut parent = pid;
@@ -359,7 +356,9 @@ impl Monitor {
             };
             let detected = process_provider(name, &command_line);
             let hook = hooks
-                .iter()
+                .get(&pid)
+                .into_iter()
+                .flatten()
                 .filter(|hook| {
                     hook.pid == pid
                         && hook.process_start == start
