@@ -2,6 +2,10 @@
 
 A Rust tmux chooser with live Codex and [omp](https://omp.sh) status, persistent activity history, and configurable keyboard shortcuts. Select sessions, windows (tabs), and individual panes, then press Enter to switch. The default view shows agents, with sessions expanded to tabs. Pane rows are available with Right or `+`.
 
+![Muxscope chooser showing fictional projects, live agent statuses, activity history, and a terminal preview](docs/images/chooser.png)
+
+*Demo sessions with fictional project names, task titles, and terminal content.*
+
 Tabs show custom terminal titles published through shell escape codes. When Codex publishes only a project name or spinner, its generated conversation name is more useful and is shown instead. Titles stay live and are searchable. omp uses its terminal title with its duplicate pi prefix and spinner removed.
 
 Session rows show one colored status icon per agent, in tab/pane order, with no provider badges or counts: `? ? ?` means three agents waiting. Within a pane, agents follow process-ID order. Tabs and panes show provider badges beside their titles.
@@ -177,6 +181,11 @@ are in `integrations/tmux.conf` and `integrations/kitty.conf`.
 ## Floating agent panel
 
 `muxscope hud start` shows a **small rectangular window inside the top-right corner of your active terminal**, outside Alt+S. Running agents come first, with each group ordered by its most recent tracked activity. Each row shows colored provider/status icons and its project/tab title. Linked panes appear once.
+
+![Muxscope HUD showing five fictional Codex and omp agents, with running agents first](docs/images/hud.png)
+
+*HUD close-up using the same fictional demo sessions as the chooser above.*
+
 The desktop panel keeps its status colors even when launched from a shell with `NO_COLOR` set.
 
 Starting the HUD detects the current Hyprland instance, including from tmux shells
