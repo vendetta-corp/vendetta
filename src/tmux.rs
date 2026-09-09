@@ -92,9 +92,15 @@ impl Tmux {
     }
 
     pub fn preview(&self, pane: &str) -> Result<crate::preview::Preview> {
-        let metadata = self.call(&["display-message", "-p", "-t", pane,
-            "#{pane_width}\x1f#{pane_height}\x1f#{cursor_x}\x1f#{cursor_y}\x1f#{cursor_flag}\x1f#{pane_tty}"])?;
-        let fields: Vec<_> = metadata.trim_end().split('\x1f').collect();
+        // One tmux command queue keeps metadata and screen capture together and
+        // avoids a second process launch on every preview frame.
+        let capture = self.call(&["display-message", "-p", "-t", pane,
+            "#{pane_width}\x1f#{pane_height}\x1f#{cursor_x}\x1f#{cursor_y}\x1f#{cursor_flag}\x1f#{pane_tty}",
+            ";", "capture-pane", "-e", "-N", "-p", "-t", pane])?;
+        let (metadata, text) = capture
+            .split_once('\n')
+            .context("Missing tmux preview metadata")?;
+        let fields: Vec<_> = metadata.split('\x1f').collect();
         anyhow::ensure!(fields.len() == 6, "Invalid tmux preview metadata");
         if std::fs::read_link("/proc/self/fd/0")
             .is_ok_and(|path| path.to_string_lossy() == fields[5])
@@ -103,9 +109,8 @@ impl Tmux {
                 "This pane is running Muxscope.\nSelect another session, tab, or pane to preview it."
             );
         }
-        let text = self.call(&["capture-pane", "-e", "-N", "-p", "-t", pane])?;
         Ok(crate::preview::Preview::new(
-            &text,
+            text,
             fields[0].parse()?,
             fields[1].parse()?,
             fields[2].parse()?,
