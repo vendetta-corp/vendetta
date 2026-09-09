@@ -37,8 +37,9 @@ access is required at runtime.
   HUD's running-first order, then keep history order for the chooser's lifetime
   regardless of keyboard focus. Refresh entries in place and append new agents;
   reopening picks up the current ranking. The HUD continues reordering live.
-  Closed agents follow newest first. Dedupe across linked sessions before limits
-  and filters. Identify agents by server, provider, PID, and process start time. Keep selection on the
+  Remove exited agents even when their pane survives as a shell; archived journals
+  never resurrect targets. Keep live idle/waiting agents. Dedupe across linked sessions
+  before limits and filters. Identify agents by server, provider, PID, and process start time. Keep selection on the
   same agent when its event is replaced, and reject closed targets. Use icons for
   activity states, without redundant text
   labels. Never reuse history across tmux server lifetimes.

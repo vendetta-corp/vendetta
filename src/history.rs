@@ -346,8 +346,8 @@ fn load(dir: &Path, server: &str, now: i64) -> Vec<Entry> {
 pub fn refresh(server: &str, panes: &[Pane], limit: usize) -> Vec<Entry> {
     let dir = directory();
     let now = chrono::Utc::now().timestamp_millis();
-    let mut entries = load(&dir, server, now);
-    let live = live_entries(server, panes);
+    let entries = load(&dir, server, now);
+    let mut live = live_entries(server, panes);
     // Existing agents without the new hooks still contribute observed changes.
     // Never invent activity during intervals when neither hooks nor the chooser ran.
     for current in &live {
@@ -360,11 +360,12 @@ pub fn refresh(server: &str, panes: &[Pane], limit: usize) -> Vec<Entry> {
         {
             continue;
         }
-        if append(&dir, "observed", &entry).unwrap_or(false) {
-            entries.push(entry);
-        }
+        let _ = append(&dir, "observed", &entry);
     }
-    display_entries(live, entries, limit)
+    // Journals retain transitions, not navigable targets. Only the monitor's
+    // current process lifetimes belong in history, just as in the HUD.
+    live.truncate(limit);
+    live
 }
 
 fn live_entries(server: &str, panes: &[Pane]) -> Vec<Entry> {
@@ -390,33 +391,6 @@ fn live_entries(server: &str, panes: &[Pane]) -> Vec<Entry> {
             }
         })
         .collect()
-}
-
-fn display_entries(mut live: Vec<Entry>, recorded: Vec<Entry>, limit: usize) -> Vec<Entry> {
-    // Coalesced journals keep transitions; live rows use the HUD's current state,
-    // timestamp, title, and linked target even when no new transition was written.
-    let keys: std::collections::HashSet<_> = live.iter().map(Entry::agent_key).collect();
-    live.extend(
-        latest_agents(recorded, usize::MAX)
-            .into_iter()
-            .filter(|entry| !keys.contains(&entry.agent_key())),
-    );
-    live.truncate(limit);
-    live
-}
-
-fn latest_agents(mut entries: Vec<Entry>, limit: usize) -> Vec<Entry> {
-    entries.sort_by(|a, b| {
-        b.updated_ms
-            .cmp(&a.updated_ms)
-            .then_with(|| a.key().cmp(&b.key()))
-    });
-    let mut seen = std::collections::HashSet::new();
-    // Collapse before limiting or filtering: a busy agent gets one row, and an
-    // earlier request cannot reappear when its latest activity is filtered out.
-    entries.retain(|entry| seen.insert(entry.agent_key()));
-    entries.truncate(limit);
-    entries
 }
 
 #[cfg(test)]
@@ -521,90 +495,5 @@ mod tests {
         let loaded = load(dir.path(), &e.server, e.updated_ms);
         assert_eq!(loaded.len(), JOURNAL_LIMIT);
         assert_eq!(loaded[0].updated_ms, e.updated_ms);
-    }
-
-    #[test]
-    fn latest_history_collapses_linked_agents_before_limiting_and_filtering() {
-        let mut question = entry();
-        question.state = State::Input;
-        question.updated_ms = 10;
-        let mut running = question.clone();
-        running.state = State::Running;
-        running.updated_ms = 40;
-        let mut linked = question.clone();
-        linked.tmux_session = "$9".into();
-        linked.session_id.clear();
-        linked.updated_ms = 30;
-        let mut other = question.clone();
-        other.pid += 1; // Separate agents in the same pane stay separate.
-        other.updated_ms = 20;
-        let entries = vec![question, other, linked, running];
-        let latest = latest_agents(entries, 2);
-        assert_eq!(latest.len(), 2);
-        assert_eq!((latest[0].pid, latest[0].updated_ms), (42, 40));
-        assert_eq!(latest[0].activity(), Activity::Working);
-        assert_eq!(latest[0].tmux_session, "$1");
-        assert_eq!(latest[1].pid, 43);
-        assert_eq!(
-            latest.iter().filter(|e| e.activity().attention()).count(),
-            1
-        );
-    }
-
-    #[test]
-    fn latest_history_preserves_process_lifetimes_providers_servers_and_stable_ties() {
-        let first = entry();
-        let mut restarted = first.clone();
-        restarted.process_start = "100".into();
-        let mut provider = first.clone();
-        provider.provider = "omp".into();
-        let mut server = first.clone();
-        server.server = "other,2".into();
-        let entries = vec![first, restarted, provider, server];
-        let latest = latest_agents(entries.clone(), 10);
-        assert_eq!(latest.len(), 4);
-        let reversed = latest_agents(entries.into_iter().rev().collect(), 10);
-        assert_eq!(
-            latest.iter().map(Entry::key).collect::<Vec<_>>(),
-            reversed.iter().map(Entry::key).collect::<Vec<_>>()
-        );
-    }
-
-    #[test]
-    fn live_rows_replace_stale_journals_before_limits_and_keep_closed_agents_afterward() {
-        let mut running = entry();
-        running.updated_ms = 100;
-        let mut waiting = running.clone();
-        waiting.pid += 1;
-        waiting.state = State::Input;
-        waiting.detail = "Question needs an answer".into();
-        waiting.updated_ms = 400;
-        let live = vec![running.clone(), waiting.clone()];
-        let mut stale = waiting.clone();
-        stale.state = State::Running;
-        stale.updated_ms = 300;
-        stale.tmux_session = "$9".into();
-        stale.title = "Old title".into();
-        let mut closed = running.clone();
-        closed.process_start = "previous process lifetime".into();
-        closed.updated_ms = 500;
-        let recorded = vec![stale, closed.clone()];
-        let limited = display_entries(live.clone(), recorded.clone(), 2);
-        assert_eq!(
-            limited
-                .iter()
-                .map(|e| (e.pid, e.state, e.updated_ms))
-                .collect::<Vec<_>>(),
-            [(42, State::Running, 100), (43, State::Input, 400)]
-        );
-        assert_eq!(limited[1].title, waiting.title);
-        assert_eq!(limited[1].tmux_session, waiting.tmux_session);
-        assert_eq!(
-            limited.iter().filter(|e| e.activity().attention()).count(),
-            1
-        );
-        let all = display_entries(live, recorded, 10);
-        assert_eq!(all.len(), 3);
-        assert_eq!(all[2].agent_key(), closed.agent_key());
     }
 }

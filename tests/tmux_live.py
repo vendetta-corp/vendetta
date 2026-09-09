@@ -219,10 +219,14 @@ for count in range(900):
         history_server = tmux("display-message", "-p", "#{socket_path},#{pid}")
         server_stat = Path("/proc/" + history_server.rsplit(",", 1)[1] + "/stat").read_text()
         history_server += "," + server_stat.rsplit(")", 1)[1].split()[19]
+        history_pid = int(tmux("display-message", "-p", "-t", fixture, "#{pane_pid}"))
+        history_start = Path(f"/proc/{history_pid}/stat").read_text().rsplit(")", 1)[1].split()[19]
+        tmux("select-pane", "-t", fixture, "-T", "History live fixture")
         history_entry = dict(server=history_server,
-            pane=fixture, tmux_session=tmux("display-message", "-p", "-t", fixture, "#{session_id}"), provider="codex", pid=4242, process_start="1", session_id="history-fixture",
+            pane=fixture, tmux_session=tmux("display-message", "-p", "-t", fixture, "#{session_id}"), provider="codex", pid=history_pid, process_start=history_start, session_id="history-fixture",
             state="input", detail="Question needs an answer", updated_ms=int(time.time() * 1000),
             title="History live fixture", project=SESSION, tab="fixture")
+        (history_dir.parent / f"{history_pid}.json").write_text(json.dumps(history_entry))
         older_entry = {**history_entry, "updated_ms": history_entry["updated_ms"] - 1000,
                        "state": "running", "detail": "Working"}
         (history_dir / "fixture.json").write_text(json.dumps([older_entry, history_entry]))

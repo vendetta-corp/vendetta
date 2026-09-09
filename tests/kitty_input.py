@@ -102,6 +102,8 @@ min_width = 60
                                 pid=pid, process_start=process_start(pid), session_id='fixture',
                                 state='input', detail='', updated_ms=now-i*1000,
                                 title=f'Input fixture {i}', project=name, tab=str(i)))
+            (journal.parent / f'{pid}.json').write_text(json.dumps(entries[-1]))
+            tmux('select-pane', '-t', target, '-T', entries[-1]['title'])
         (journal / 'fixture.json').write_text(json.dumps(entries))
         tmux('set-environment', '-t', session, 'XDG_STATE_HOME', str(state))
         if not args.socket:

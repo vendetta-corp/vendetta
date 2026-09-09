@@ -98,13 +98,27 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         entries = []
         for target, state, detail, when in [
             (first, "input", "Question needs an answer", now),
-            (beta, "running", "Working", now - 1000),
+            (beta, "idle", "Interrupted", now - 1000),
             (second, "approval", "Permission: exec_command", now - 2000),
         ]:
-            entries.append(dict(server=server, pane=target, tmux_session=tmux("display-message", "-p", "-t", target, "#{session_id}"), provider="codex", pid=4242,
-                process_start="1", session_id="fixture", state=state, detail=detail,
+            pid = int(tmux("display-message", "-p", "-t", target, "#{pane_pid}"))
+            start = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[19]
+            tmux("select-pane", "-t", target, "-T", "History task")
+            entries.append(dict(server=server, pane=target, tmux_session=tmux("display-message", "-p", "-t", target, "#{session_id}"), provider="codex", pid=pid,
+                process_start=start, session_id="fixture", state=state, detail=detail,
                 updated_ms=when, title="History task", project="alpha", tab="editor"))
-            entries[-1]['pid'] += len(entries)  # Each pane has its own agent process.
+
+        def update_agent(entry):
+            (history_dir.parent / f'{entry["pid"]}.json').write_text(json.dumps(entry))
+
+        for entry in entries:
+            update_agent(entry)
+        # Journals must not resurrect exited agents, reused PIDs, or closed panes.
+        entries.extend([
+            {**entries[0], "pid": 42424242, "title": "Stale exited agent"},
+            {**entries[0], "process_start": "previous lifetime", "title": "Stale reused PID"},
+            {**entries[0], "pid": 42424243, "pane": "%99999", "title": "Stale closed pane"},
+        ])
         journal = history_dir / "fixture.json"
         journal.write_text(json.dumps(entries))
 
@@ -129,6 +143,8 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         open_history()
         assert "Projects / tabs / panes" in screen() and "Preview" in screen()
         assert "History task" in screen() and "exec_command" in screen()
+        assert "Stale" not in screen(), "history resurrected agents absent from the live monitor"
+        assert "Activity history  1/3" in screen(), screen()
         for label in ("asked for input", "started working", "requested permission"):
             assert label not in screen(), label
         key("g")
@@ -160,6 +176,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         key("1")
         history_selected(2)
         entries.insert(0, {**entries[0], "updated_ms": now + 1000, "state": "idle", "detail": "Interrupted"})
+        update_agent(entries[0])
         journal.write_text(json.dumps(entries))
         history_selected(2)
         wait_for(lambda: f"Preview · {beta}" in screen(), "new activity moved the selected target")
@@ -167,6 +184,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         # A newer turn updates the selected row without moving it to the top.
         entries.insert(0, {**next(entry for entry in entries if entry['pane'] == beta),
                            "updated_ms": now + 2000, "state": "input", "detail": "Question needs an answer"})
+        update_agent(entries[0])
         journal.write_text(json.dumps(entries))
         history_selected(2)
         wait_for(lambda: f"Preview · {beta}" in screen(), "updated event lost the selected agent")
@@ -229,13 +247,12 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         wait_for(lambda: "Activity history" in screen() and "Projects / tabs / panes" not in screen(), "short terminal did not switch list areas")
         key("Home")
         key("End")  # Permission entry for second pane.
+        tmux("respawn-pane", "-k", "-t", second, "sleep 300")
+        wait_for(lambda: re.search(r"Activity history\s+\d/2", screen()), "exited agent remained in history")
+        assert "(closed)" not in screen() and "Stale" not in screen()
         tmux("kill-pane", "-t", second)
-        wait_for(lambda: "(closed)" in screen(), "closed history target not marked")
-        key("Enter")
-        wait_for(lambda: "That pane has closed" in screen(), "closed history target did not give feedback")
-        assert current().endswith(chooser)
         key("q")
-        print("PASS remapped history key, immediate jumps, short-terminal layout, and closed-target handling")
+        print("PASS remapped history key, immediate jumps, short-terminal layout, and exited-agent removal")
         for extra, focus in [('focus = "history"\n', None), ('focus = "tree"\n', 'history')]:
             open_history(extra, focus=focus)
             key('1')

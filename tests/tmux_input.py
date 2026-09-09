@@ -107,6 +107,11 @@ with open(sys.argv[1], "ab", buffering=0) as log:
         state = temp / 'state'
         history = state / 'muxscope/history'
         history.mkdir(parents=True)
+
+        def update_agent(entry):
+            (history.parent / f'{entry["pid"]}.json').write_text(json.dumps(entry))
+            tmux('select-pane', '-t', entry['pane'], '-T', entry['title'])
+
         now = int(time.time() * 1000)
         entries = []
         for i, pane in enumerate([first, second]):
@@ -114,6 +119,7 @@ with open(sys.argv[1], "ab", buffering=0) as log:
             entries.append(dict(server=server, pane=pane, tmux_session=tmux('display-message', '-p', '-t', pane, '#{session_id}'),
                                 provider='codex', pid=pid, process_start=start(pid), session_id='fixture', state='input',
                                 detail='Question needs an answer', updated_ms=now-i*1000, title='Input ' + ('first' if i == 0 else 'second'), project=name, tab=str(i)))
+            update_agent(entries[-1])
         journal = history / 'fixture.json'
         journal.write_text(json.dumps(entries))
         config = temp / 'config.toml'
@@ -147,6 +153,7 @@ with open(sys.argv[1], "ab", buffering=0) as log:
         # A newer turn updates history without reordering it or redirecting input.
         entries[1]['updated_ms'] = now + 1000
         entries[1]['title'] = 'Input second updated'
+        update_agent(entries[1])
         journal.write_text(json.dumps(entries))
         wait_for(lambda: 'Input second updated' in screen(), 'fixture history did not refresh')
         assert screen().find('Input first') < screen().find('Input second updated'), 'history reordered during input'
@@ -187,6 +194,7 @@ with open(sys.argv[1], "ab", buffering=0) as log:
         print('PASS Shift+Enter and Alt+Q through an actual tmux popup')
 
         entries[0]['updated_ms'] = now + 2000
+        update_agent(entries[0])
         journal.write_text(json.dumps(entries))
         open_chooser('[keys]\npreview_enter = ["F4"]\npreview_exit = ["Ctrl+x"]\n')
         tmux('send-keys', '-t', chooser, 'F4')
@@ -207,7 +215,7 @@ with open(sys.argv[1], "ab", buffering=0) as log:
         raw(b'z')
         # A subsequent agent scan may clear the transient error message. The
         # lasting contract is leaving input mode and never typing in its replacement.
-        wait_for(lambda: f'Preview · {first}' in screen() and 'Terminal ·' not in screen(),
+        wait_for(lambda: f'Preview · {second}' in screen() and 'Terminal ·' not in screen(),
                  'restarted target did not end terminal interaction')
         wait_for(replacement.exists, 'replacement fixture did not start')
         assert replacement.read_bytes() == b'', 'input reached a replacement process'
