@@ -185,6 +185,12 @@ fn append(dir: &Path, source: &str, entry: &Entry) -> Result<bool> {
         .recursive(true)
         .mode(0o700)
         .create(dir)?;
+    // Coordinate expiry with writers, including writers waiting on a journal
+    // lock. Lock the directory inode so cleanup cannot split a lock namespace.
+    let directory_lock = fs::File::open(dir)?;
+    if directory_lock.try_lock_shared().is_err() {
+        return Ok(false);
+    }
     let name = format!(
         "{source}-{}-{}-{}",
         entry.provider, entry.pid, entry.process_start
@@ -232,21 +238,91 @@ fn append(dir: &Path, source: &str, entry: &Entry) -> Result<bool> {
     fs::rename(&temporary, destination)?;
     Ok(true)
 }
+fn expired(modified: std::time::SystemTime) -> bool {
+    modified
+        .elapsed()
+        .is_ok_and(|age| age.as_millis() >= MAX_AGE_MS as u128)
+}
+
+fn reclaim(path: &Path) {
+    let Some(stem) = path.file_stem().and_then(|name| name.to_str()) else {
+        return;
+    };
+    if !stem.starts_with("hook-") && !stem.starts_with("observed-") {
+        return;
+    }
+    let mut identity = stem.rsplitn(3, '-');
+    let Some(start) = identity.next().filter(|start| start.parse::<u64>().is_ok()) else {
+        return;
+    };
+    let Some(pid) = identity.next().and_then(|pid| pid.parse::<u32>().ok()) else {
+        return;
+    };
+    let current = crate::codex::process_start(pid);
+    let dead = if current.is_empty() {
+        fs::metadata(format!("/proc/{pid}"))
+            .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+    } else {
+        current != start
+    };
+    if !dead {
+        return;
+    }
+    if path.extension().is_some_and(|ext| ext == "lock") {
+        match fs::metadata(path.with_extension("json")) {
+            Ok(metadata) if metadata.modified().is_ok_and(expired) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            _ => return,
+        }
+        // Never unlink a journal lock while a writer holds it.
+        let Ok(lock) = fs::OpenOptions::new().write(true).open(path) else {
+            return;
+        };
+        if lock.try_lock().is_ok() {
+            let _ = fs::remove_file(path);
+        }
+    } else {
+        let lock_path = path.with_extension("lock");
+        if lock_path.exists() {
+            let Ok(lock) = fs::OpenOptions::new().write(true).open(lock_path) else {
+                return;
+            };
+            if lock.try_lock().is_err() {
+                return;
+            }
+            let _ = fs::remove_file(path);
+        } else {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
 
 fn load(dir: &Path, server: &str, now: i64) -> Vec<Entry> {
     let Ok(files) = fs::read_dir(dir) else {
         return vec![];
     };
+    let cleanup_lock = fs::File::open(dir)
+        .ok()
+        .filter(|lock| lock.try_lock().is_ok());
     let mut files: Vec<_> = files
         .flatten()
-        .filter(|file| file.path().extension().is_some_and(|ext| ext == "json"))
-        .filter_map(|file| Some((file.metadata().ok()?.modified().ok()?, file.path())))
-        .filter(|(modified, _)| {
-            modified
-                .elapsed()
-                .is_ok_and(|age| age.as_millis() < MAX_AGE_MS as u128)
+        .filter_map(|file| {
+            let path = file.path();
+            let extension = path.extension()?;
+            if extension != "json" && extension != "lock" {
+                return None;
+            }
+            let modified = file.metadata().ok()?.modified().ok()?;
+            if expired(modified) {
+                if cleanup_lock.is_some() {
+                    reclaim(&path);
+                }
+                return None;
+            }
+            (extension == "json").then_some((modified, path))
         })
         .collect();
+    drop(cleanup_lock);
     files.sort_by_key(|a| std::cmp::Reverse(a.0));
     let mut entries: Vec<_> = files
         .into_iter()
@@ -346,6 +422,50 @@ fn latest_agents(mut entries: Vec<Entry>, limit: usize) -> Vec<Entry> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn expiry_preserves_live_recent_and_locked_journals() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = std::time::SystemTime::now()
+            - std::time::Duration::from_millis(MAX_AGE_MS as u64 + 60_000);
+        let write = |name: &str, aged: bool| {
+            let path = dir.path().join(name);
+            fs::write(&path, b"[]").unwrap();
+            if aged {
+                fs::File::options()
+                    .write(true)
+                    .open(&path)
+                    .unwrap()
+                    .set_modified(old)
+                    .unwrap();
+            }
+            path
+        };
+        let expired = write("hook-codex-4294967295-1.json", true);
+        let expired_lock = write("hook-codex-4294967295-1.lock", true);
+        let recent = write("hook-codex-4294967295-2.json", false);
+        let recent_lock = write("hook-codex-4294967295-2.lock", true);
+        let held = write("hook-codex-4294967295-3.json", true);
+        let held_lock = write("hook-codex-4294967295-3.lock", true);
+        let lock = fs::OpenOptions::new().write(true).open(&held_lock).unwrap();
+        lock.try_lock().unwrap();
+        let pid = std::process::id();
+        let live = write(
+            &format!("hook-codex-{pid}-{}.json", crate::codex::process_start(pid)),
+            true,
+        );
+        let unknown = write("unrelated.json", true);
+        load(dir.path(), "fixture", chrono::Utc::now().timestamp_millis());
+        assert!(!expired.exists());
+        assert!(!expired_lock.exists());
+        for path in [&recent, &recent_lock, &held, &held_lock, &live, &unknown] {
+            assert!(path.exists(), "removed {}", path.display());
+        }
+        drop(lock);
+        load(dir.path(), "fixture", chrono::Utc::now().timestamp_millis());
+        assert!(!held.exists());
+        assert!(!held_lock.exists());
+    }
+
     fn entry() -> Entry {
         Entry {
             server: "/tmp/socket,123".into(),

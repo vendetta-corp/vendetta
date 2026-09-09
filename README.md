@@ -336,6 +336,8 @@ Codex and Claude Code hooks, the omp extension, and the OpenCode plugin record l
 
 Journals live in `~/.local/state/muxscope/history` (or `$XDG_STATE_HOME/muxscope/history`). Each writer retains up to 256 transitions, and the chooser reads the latest 256 journals from the last seven days. Disabling the panel hides it; installed observers continue recording. To clear saved history, close the chooser and remove that `history` directory. Entries are isolated by tmux socket, server PID, and Linux process start time. Live linked panes use the same session as the HUD; archived entries retain their recorded session. Closed targets are marked `(closed)` and cannot be opened; restarting a server does not redirect old entries to reused pane IDs.
 
+Chooser scans reclaim journals and unused lock files older than seven days after their owning process exits. Live-process journals, recent data, and held locks are preserved; unknown files are left alone. Observer writes never wait for expiry work.
+
 After installing an updated binary, Codex and Claude Code hooks use it on their next event. Run `muxscope install-omp` and `/reload` in existing omp sessions, or `muxscope install-opencode` and restart OpenCode, to update their observers.
 
 ## Custom shortcuts
