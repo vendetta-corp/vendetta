@@ -3,7 +3,7 @@ use crate::{
     hooks::HookState,
     tmux::Pane,
 };
-use anyhow::Result;
+use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
@@ -73,6 +73,12 @@ pub struct Entry {
     pub pid: u32,
     pub process_start: String,
     pub session_id: String,
+    #[serde(default)]
+    pub cwd: String,
+    #[serde(default)]
+    pub session_file: String,
+    #[serde(skip)]
+    pub exited: bool,
     pub state: State,
     pub detail: String,
     pub updated_ms: i64,
@@ -93,39 +99,63 @@ impl Entry {
     }
 
     pub fn matches_pane(&self, pane: &Pane) -> bool {
-        pane.id == self.pane && pane.session == self.tmux_session
+        !self.exited
+            && !pane.dead
+            && pane.id == self.pane
+            && pane.session == self.tmux_session
+            && pane.agents.iter().any(|agent| {
+                agent.pid == self.pid
+                    && agent.provider == self.provider
+                    && (self.session_id.is_empty() || agent.session_id == self.session_id)
+            })
     }
     pub fn activity(&self) -> Activity {
         Activity::of(self.state, &self.detail)
     }
-    fn identity(&self) -> String {
-        format!(
-            "{}:{}:{}:{}:{}:{}:{}",
-            self.server,
-            self.tmux_session,
-            self.pane,
-            self.provider,
-            self.pid,
-            self.process_start,
-            self.session_id
-        )
-    }
-    pub fn key(&self) -> String {
-        format!(
-            "{}:{}:{:?}",
-            self.identity(),
-            self.updated_ms,
-            self.activity()
-        )
-    }
-    fn same_agent(&self, other: &Self) -> bool {
+    fn same_process(&self, other: &Self) -> bool {
         self.server == other.server
-            && self.pane == other.pane
-            && self.tmux_session == other.tmux_session
             && self.provider == other.provider
             && self.pid == other.pid
             && self.process_start == other.process_start
-            && self.session_id == other.session_id
+    }
+    fn same_agent(&self, other: &Self) -> bool {
+        self.same_process(other) && self.session_id == other.session_id
+    }
+    fn same_conversation(&self, other: &Self) -> bool {
+        self.server == other.server
+            && self.provider == other.provider
+            && ((!self.session_id.is_empty() && self.session_id == other.session_id)
+                || (!self.session_file.is_empty() && self.session_file == other.session_file))
+    }
+    fn fill_metadata(&mut self, saved: &Self) {
+        if !self.session_id.is_empty()
+            && !saved.session_id.is_empty()
+            && self.session_id != saved.session_id
+        {
+            return;
+        }
+        for (field, value) in [
+            (&mut self.session_id, &saved.session_id),
+            (&mut self.title, &saved.title),
+            (&mut self.project, &saved.project),
+            (&mut self.tab, &saved.tab),
+            (&mut self.cwd, &saved.cwd),
+            (&mut self.session_file, &saved.session_file),
+        ] {
+            if field.is_empty() {
+                field.clone_from(value);
+            }
+        }
+    }
+    // A filtered or temporarily unreadable process is not an exited session.
+    pub fn process_exited(&self) -> bool {
+        let current = crate::codex::process_start(self.pid);
+        if current.is_empty() {
+            fs::metadata(format!("/proc/{}", self.pid))
+                .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+        } else {
+            !self.process_start.is_empty() && current != self.process_start
+        }
     }
 }
 
@@ -167,6 +197,11 @@ pub fn record_hook(signal: &HookState) -> Result<()> {
         pid: signal.pid,
         process_start: signal.process_start.clone(),
         session_id: signal.session_id.clone(),
+        cwd: std::env::current_dir()
+            .map(|path| path.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+        session_file: String::new(),
+        exited: false,
         state: signal.state,
         detail: signal.detail.clone(),
         updated_ms: signal.updated_ms,
@@ -175,6 +210,111 @@ pub fn record_hook(signal: &HookState) -> Result<()> {
         tab: String::new(),
     };
     append(&directory(), "hook", &entry)?;
+    Ok(())
+}
+
+#[derive(Serialize, Deserialize)]
+struct Deleted {
+    agent: (String, String, u32, String),
+    deleted_ms: i64,
+}
+
+fn deleted(dir: &Path) -> Result<Vec<Deleted>> {
+    let raw = match fs::read(dir.join("deleted.json")) {
+        Ok(raw) => raw,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
+        Err(error) => return Err(error.into()),
+    };
+    Ok(serde_json::from_slice(&raw)?)
+}
+
+fn save(dir: &Path, name: &str, value: &impl Serialize) -> Result<()> {
+    let temporary = dir.join(format!(".{name}-{}.tmp", std::process::id()));
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&temporary)?;
+    file.write_all(&serde_json::to_vec(value)?)?;
+    file.sync_all()?;
+    fs::rename(&temporary, dir.join(format!("{name}.json")))?;
+    Ok(())
+}
+
+pub fn delete(entry: &Entry) -> Result<()> {
+    delete_from(&directory(), entry)
+}
+
+fn delete_from(dir: &Path, entry: &Entry) -> Result<()> {
+    ensure!(
+        entry.exited && entry.process_exited(),
+        "Only exited history can be deleted"
+    );
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)?;
+    // Writers hold the same directory inode shared; persist the tombstone before
+    // removing any records so stale scans and delayed hooks cannot resurrect them.
+    let lock = fs::File::open(dir)?;
+    lock.lock()?;
+    ensure!(entry.process_exited(), "This agent is still running");
+    let now = chrono::Utc::now().timestamp_millis();
+    let mut removed = deleted(dir)?;
+    removed.retain(|item| item.deleted_ms >= now - MAX_AGE_MS);
+    let mut identities: std::collections::HashSet<_> =
+        removed.iter().map(|item| item.agent.clone()).collect();
+    if identities.insert(entry.agent_key()) {
+        removed.push(Deleted {
+            agent: entry.agent_key(),
+            deleted_ms: now,
+        });
+    }
+    let mut journals = Vec::new();
+    for file in fs::read_dir(dir)?.flatten() {
+        let path = file.path();
+        if path.extension().is_none_or(|extension| extension != "json")
+            || file.file_name() == "deleted.json"
+        {
+            continue;
+        }
+        let Some(mut entries) = fs::read(&path)
+            .ok()
+            .and_then(|raw| serde_json::from_slice::<Vec<Entry>>(&raw).ok())
+        else {
+            continue;
+        };
+        let before = entries.len();
+        entries.retain(|saved| {
+            if saved.same_process(entry)
+                || (saved.same_conversation(entry) && saved.process_exited())
+            {
+                if identities.insert(saved.agent_key()) {
+                    removed.push(Deleted {
+                        agent: saved.agent_key(),
+                        deleted_ms: now,
+                    });
+                }
+                false
+            } else {
+                true
+            }
+        });
+        if entries.len() != before {
+            journals.push((path, entries));
+        }
+    }
+    save(dir, "deleted", &removed)?;
+    lock.sync_all()?;
+    for (path, entries) in journals {
+        let Some(name) = path.file_stem().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        // Keep journal lock files: a delayed writer may already hold that inode.
+        save(dir, name, &entries)?;
+    }
+    lock.sync_all()?;
     Ok(())
 }
 
@@ -189,6 +329,14 @@ fn append(dir: &Path, source: &str, entry: &Entry) -> Result<bool> {
     // lock. Lock the directory inode so cleanup cannot split a lock namespace.
     let directory_lock = fs::File::open(dir)?;
     if directory_lock.try_lock_shared().is_err() {
+        return Ok(false);
+    }
+    let key = entry.agent_key();
+    let cutoff = chrono::Utc::now().timestamp_millis() - MAX_AGE_MS;
+    if deleted(dir)?
+        .iter()
+        .any(|removed| removed.deleted_ms >= cutoff && removed.agent == key)
+    {
         return Ok(false);
     }
     let name = format!(
@@ -217,25 +365,34 @@ fn append(dir: &Path, source: &str, entry: &Entry) -> Result<bool> {
         .ok()
         .and_then(|raw| serde_json::from_slice::<Vec<Entry>>(&raw).ok())
         .unwrap_or_default();
-    if entries
-        .last()
-        .is_some_and(|last| last.same_agent(entry) && last.activity() == entry.activity())
-    {
-        return Ok(false);
+    let mut entry = entry.clone();
+    if let Some(last) = entries.last_mut() {
+        if last.same_process(&entry) {
+            entry.fill_metadata(last);
+        }
+        if last.same_agent(&entry) && last.activity() == entry.activity() {
+            if last.title == entry.title
+                && last.project == entry.project
+                && last.tab == entry.tab
+                && last.cwd == entry.cwd
+                && last.session_file == entry.session_file
+            {
+                return Ok(false);
+            }
+            // Metadata changes should not manufacture a new activity timestamp.
+            entry.updated_ms = last.updated_ms;
+            entry.state = last.state;
+            entry.detail.clone_from(&last.detail);
+            *last = entry;
+            save(dir, &name, &entries)?;
+            return Ok(true);
+        }
     }
-    entries.push(entry.clone());
+    entries.push(entry);
     if entries.len() > JOURNAL_LIMIT {
         entries.drain(..entries.len() - JOURNAL_LIMIT);
     }
-    let temporary = dir.join(format!(".{name}-{}.tmp", std::process::id()));
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(&temporary)?;
-    file.write_all(&serde_json::to_vec(&entries)?)?;
-    fs::rename(&temporary, destination)?;
+    save(dir, &name, &entries)?;
     Ok(true)
 }
 fn expired(modified: std::time::SystemTime) -> bool {
@@ -304,10 +461,25 @@ fn load(dir: &Path, server: &str, now: i64) -> Vec<Entry> {
     let cleanup_lock = fs::File::open(dir)
         .ok()
         .filter(|lock| lock.try_lock().is_ok());
+    // Read tombstones independently of the bounded journal list, and compact
+    // them under the cleanup lock so seven-day retention also bounds metadata.
+    let Ok(mut removed) = deleted(dir) else {
+        return vec![];
+    };
+    let before = removed.len();
+    removed.retain(|entry| entry.deleted_ms >= now - MAX_AGE_MS);
+    if cleanup_lock.is_some() && removed.len() != before {
+        let _ = save(dir, "deleted", &removed);
+    }
+    let removed: std::collections::HashSet<_> =
+        removed.into_iter().map(|entry| entry.agent).collect();
     let mut files: Vec<_> = files
         .flatten()
         .filter_map(|file| {
             let path = file.path();
+            if file.file_name() == "deleted.json" {
+                return None;
+            }
             let extension = path.extension()?;
             if extension != "json" && extension != "lock" {
                 return None;
@@ -331,39 +503,113 @@ fn load(dir: &Path, server: &str, now: i64) -> Vec<Entry> {
         .filter_map(|raw| serde_json::from_slice::<Vec<Entry>>(&raw).ok())
         .flat_map(|entries| entries.into_iter().rev())
         .filter(|entry| entry.server == server && entry.updated_ms >= now - MAX_AGE_MS)
+        .filter(|entry| !removed.contains(&entry.agent_key()))
         .collect();
     entries.sort_by_key(|entry| std::cmp::Reverse(entry.updated_ms));
-    let mut seen = std::collections::HashSet::new();
-    let mut last_activity = std::collections::HashMap::new();
-    entries.retain(|entry| {
-        let agent = entry.identity();
-        seen.insert(entry.key())
-            && last_activity.insert(agent, entry.activity()) != Some(entry.activity())
-    });
     entries
 }
 
 pub fn refresh(server: &str, panes: &[Pane], limit: usize) -> Vec<Entry> {
     let dir = directory();
     let now = chrono::Utc::now().timestamp_millis();
-    let entries = load(&dir, server, now);
-    let mut live = live_entries(server, panes);
-    // Existing agents without the new hooks still contribute observed changes.
-    // Never invent activity during intervals when neither hooks nor the chooser ran.
-    for current in &live {
-        let mut entry = current.clone();
-        if entry.updated_ms == 0 {
-            entry.updated_ms = now;
+    refresh_from(&dir, server, panes, limit, now)
+}
+
+fn refresh_from(dir: &Path, server: &str, panes: &[Pane], limit: usize, now: i64) -> Vec<Entry> {
+    let mut saved: Vec<Entry> = Vec::new();
+    let mut positions = std::collections::HashMap::new();
+    for entry in load(dir, server, now) {
+        let position = *positions.entry(entry.agent_key()).or_insert(saved.len());
+        if let Some(latest) = saved.get_mut(position) {
+            latest.fill_metadata(&entry);
+        } else {
+            saved.push(entry);
         }
-        if let Some(last) = entries.iter().find(|last| last.same_agent(&entry))
-            && (last.activity() == entry.activity() || last.updated_ms > entry.updated_ms)
+    }
+    let mut conversation_positions = std::collections::HashMap::new();
+    let mut file_positions = std::collections::HashMap::new();
+    for position in 0..saved.len() {
+        let entry = &saved[position];
+        let conversation = (entry.provider.clone(), entry.session_id.clone());
+        let file = (entry.provider.clone(), entry.session_file.clone());
+        let previous: Option<usize> = conversation_positions
+            .get(&conversation)
+            .or_else(|| file_positions.get(&file))
+            .copied();
+        if let Some(previous) = previous {
+            let (earlier, later) = saved.split_at_mut(position);
+            earlier[previous].fill_metadata(&later[0]);
+        }
+        let latest = previous.unwrap_or(position);
+        if !conversation.1.is_empty() {
+            conversation_positions.insert(conversation, latest);
+        }
+        if !file.1.is_empty() {
+            file_positions.insert(file, latest);
+        }
+    }
+    let mut live = live_entries(server, panes);
+    let mut processes = std::collections::HashSet::new();
+    let mut conversations = std::collections::HashSet::new();
+    let mut session_files = std::collections::HashSet::new();
+    // Current monitor state/ranking wins; journal metadata fills missing resume
+    // context without reviving an older activity or reordering live agents.
+    for entry in &mut live {
+        let key = entry.agent_key();
+        if let Some(&position) = positions.get(&key) {
+            entry.fill_metadata(&saved[position]);
+        }
+        if let Some(&position) = conversation_positions
+            .get(&(entry.provider.clone(), entry.session_id.clone()))
+            .or_else(|| file_positions.get(&(entry.provider.clone(), entry.session_file.clone())))
+        {
+            entry.fill_metadata(&saved[position]);
+        }
+        processes.insert(key);
+        if !entry.session_id.is_empty() {
+            conversations.insert((entry.provider.clone(), entry.session_id.clone()));
+        }
+        if !entry.session_file.is_empty() {
+            session_files.insert((entry.provider.clone(), entry.session_file.clone()));
+        }
+        let mut observation = entry.clone();
+        if observation.updated_ms == 0 {
+            observation.updated_ms = now;
+        }
+        let _ = append(dir, "observed", &observation);
+    }
+    let exited: Vec<_> = saved.iter().map(Entry::process_exited).collect();
+    // A monitored-out live process also suppresses its older conversation.
+    for (entry, &exited) in saved.iter().zip(&exited) {
+        if !exited {
+            if !entry.session_id.is_empty() {
+                conversations.insert((entry.provider.clone(), entry.session_id.clone()));
+            }
+            if !entry.session_file.is_empty() {
+                session_files.insert((entry.provider.clone(), entry.session_file.clone()));
+            }
+        }
+    }
+    for (mut entry, exited) in saved.into_iter().zip(exited) {
+        if processes.contains(&entry.agent_key()) || !exited {
+            continue;
+        }
+        if (!entry.session_id.is_empty()
+            && conversations.contains(&(entry.provider.clone(), entry.session_id.clone())))
+            || (!entry.session_file.is_empty()
+                && session_files.contains(&(entry.provider.clone(), entry.session_file.clone())))
         {
             continue;
         }
-        let _ = append(&dir, "observed", &entry);
+        if !entry.session_id.is_empty() {
+            conversations.insert((entry.provider.clone(), entry.session_id.clone()));
+        }
+        if !entry.session_file.is_empty() {
+            session_files.insert((entry.provider.clone(), entry.session_file.clone()));
+        }
+        entry.exited = true;
+        live.push(entry);
     }
-    // Journals retain transitions, not navigable targets. Only the monitor's
-    // current process lifetimes belong in history, just as in the HUD.
     live.truncate(limit);
     live
 }
@@ -382,6 +628,11 @@ fn live_entries(server: &str, panes: &[Pane]) -> Vec<Entry> {
                 pid: agent.pid,
                 process_start: crate::codex::process_start(agent.pid),
                 session_id: agent.session_id.clone(),
+                cwd: fs::read_link(format!("/proc/{}/cwd", agent.pid))
+                    .map(|path| path.to_string_lossy().into_owned())
+                    .unwrap_or_else(|_| pane.cwd.clone()),
+                session_file: String::new(),
+                exited: false,
                 state: agent.state,
                 detail: agent.detail.clone(),
                 updated_ms: agent.updated_ms,
@@ -446,9 +697,12 @@ mod tests {
             pane: "%4".into(),
             tmux_session: "$1".into(),
             provider: "codex".into(),
-            pid: 42,
+            pid: u32::MAX,
             process_start: "99".into(),
             session_id: "thread".into(),
+            cwd: String::new(),
+            session_file: String::new(),
+            exited: false,
             state: State::Running,
             detail: "Working".into(),
             updated_ms: chrono::Utc::now().timestamp_millis(),
@@ -495,5 +749,105 @@ mod tests {
         let loaded = load(dir.path(), &e.server, e.updated_ms);
         assert_eq!(loaded.len(), JOURNAL_LIMIT);
         assert_eq!(loaded[0].updated_ms, e.updated_ms);
+    }
+
+    #[test]
+    fn sparse_hook_metadata_survives_process_and_conversation_deduplication() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut original = entry();
+        original.cwd = dir.path().to_string_lossy().into_owned();
+        original.session_file = dir
+            .path()
+            .join("conversation.jsonl")
+            .to_string_lossy()
+            .into_owned();
+        append(dir.path(), "observed", &original).unwrap();
+        let mut resumed = original.clone();
+        resumed.pid -= 1;
+        resumed.process_start = "100".into();
+        resumed.updated_ms += 1;
+        resumed.cwd.clear();
+        resumed.session_file.clear();
+        resumed.title.clear();
+        resumed.project.clear();
+        resumed.tab.clear();
+        resumed.state = State::Input;
+        resumed.detail = "Turn complete · ready for you".into();
+        append(dir.path(), "hook", &resumed).unwrap();
+        // A linked pane observation must not create a second archived row.
+        let mut linked = original.clone();
+        linked.pane = "%8".into();
+        linked.tmux_session = "$2".into();
+        append(dir.path(), "hook", &linked).unwrap();
+        for _ in 0..2 {
+            let entries = refresh_from(dir.path(), &original.server, &[], 10, resumed.updated_ms);
+            assert_eq!(entries.len(), 1);
+            let archived = &entries[0];
+            assert!(archived.exited);
+            assert_eq!(archived.pid, resumed.pid);
+            assert_eq!(archived.activity(), Activity::Completed);
+            assert_eq!(archived.title, original.title);
+            assert_eq!(archived.cwd, original.cwd);
+            assert_eq!(archived.session_file, original.session_file);
+        }
+    }
+
+    #[test]
+    fn live_filtered_processes_are_not_archived_but_reused_pids_are() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut current = entry();
+        current.pid = std::process::id();
+        current.process_start = crate::codex::process_start(current.pid);
+        append(dir.path(), "hook", &current).unwrap();
+        assert!(refresh_from(dir.path(), &current.server, &[], 10, current.updated_ms).is_empty());
+        let mut previous = current.clone();
+        previous.process_start = "0".into();
+        previous.session_id = "previous-conversation".into();
+        append(dir.path(), "observed", &previous).unwrap();
+        let entries = refresh_from(dir.path(), &current.server, &[], 10, current.updated_ms);
+        assert_eq!(entries.len(), 1);
+        assert!(entries[0].exited);
+        assert_eq!(entries[0].session_id, previous.session_id);
+        current.exited = true;
+        assert!(delete_from(dir.path(), &current).is_err());
+        assert!(!current.process_exited());
+    }
+
+    #[test]
+    fn deletion_tombstones_prevent_late_writers_and_older_process_resurrection() {
+        let dir = tempfile::tempdir().unwrap();
+        let transcript = dir.path().join("conversation.jsonl");
+        fs::write(&transcript, b"private conversation").unwrap();
+        let mut previous = entry();
+        previous.session_file = transcript.to_string_lossy().into_owned();
+        append(dir.path(), "observed", &previous).unwrap();
+        let mut latest = previous.clone();
+        latest.pid -= 1;
+        latest.process_start = "100".into();
+        latest.updated_ms += 1;
+        append(dir.path(), "hook", &latest).unwrap();
+        let archived = refresh_from(dir.path(), &latest.server, &[], 10, latest.updated_ms);
+        delete_from(dir.path(), &archived[0]).unwrap();
+        assert!(!append(dir.path(), "observed", &latest).unwrap());
+        assert!(!append(dir.path(), "hook", &previous).unwrap());
+        // The omp extension can finish its atomic rename after Rust deletion.
+        fs::write(
+            dir.path().join("delayed.json"),
+            serde_json::to_vec(&[latest.clone(), previous]).unwrap(),
+        )
+        .unwrap();
+        assert!(refresh_from(dir.path(), &latest.server, &[], 10, latest.updated_ms).is_empty());
+        assert_eq!(fs::read(&transcript).unwrap(), b"private conversation");
+        // A genuinely new process is not permanently banned from this conversation.
+        latest.pid -= 1;
+        latest.process_start = "101".into();
+        latest.updated_ms += 1;
+        assert!(append(dir.path(), "hook", &latest).unwrap());
+        let entries = refresh_from(dir.path(), &latest.server, &[], 10, latest.updated_ms);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].pid, latest.pid);
+        let next_week = latest.updated_ms + MAX_AGE_MS + 1;
+        assert!(load(dir.path(), &latest.server, next_week).is_empty());
+        assert!(deleted(dir.path()).unwrap().is_empty());
     }
 }

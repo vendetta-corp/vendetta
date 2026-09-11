@@ -150,6 +150,7 @@ max_entries = 200
 
 [keys]
 focus_history = ["g"]
+restore_history = ["s"]
 ```
 
 Changes take effect the next time you open the chooser. Invalid fields, duplicate shortcut bindings, and out-of-range values report a configuration error.
@@ -298,6 +299,8 @@ Press **`?`** for the shortcut popup; arrows or Page Up/Down scroll it on smalle
 | c | Cycle all → agents → Codex → omp → Claude → OpenCode → Gemini → Aider |
 | ! | Filter to agents needing you |
 | g | Switch keyboard focus between the tree and activity history |
+| s | Restore the selected exited agent session from history |
+| x (history) | Remove the selected exited history entry; keep its conversation files |
 | Tab / Shift+Tab | Select the next / previous project (session) |
 | + / - | Expand/collapse all |
 | Space | Toggle selected branch |
@@ -318,9 +321,13 @@ Mouse wheel scrolls the tree or terminal preview under the pointer; click select
 
 ## Activity history
 
-Activity appears below the session tree by default, with one row per currently detected agent. On opening, agents use the HUD's order: running first, then most recent within each group. Exited agents disappear, even when their pane remains open as a shell; old journals never add closed or restarted agents back to the list. Live idle and waiting agents remain visible. **History keeps that order while Muxscope stays open**, including when focus is on the tree. New turns update statuses and titles in place; newly discovered agents append at the end. Reopening picks up the latest order. The HUD continues reordering live. Linked panes share one agent row; separate agent processes remain separate. Rows show colored activity icons beside project/tab titles; activity descriptions remain searchable. Press `g` to switch keyboard focus between the two lists. Only the focused list displays jump hints. Numeric and letter hints, arrows, paging, search, and Enter work in either list; the preview follows its selection. Tab/Shift+Tab skip to another project in either list. Tree-only actions such as rename, tagging, and closing are inactive while history has focus.
+Activity appears below the session tree by default. On opening, live agents use the HUD's order: running first, then most recent within each group. Recorded exited conversations follow, newest first, marked **(exited)**. Live idle and waiting agents remain visible. **History keeps that order while Muxscope stays open**, including when focus is on the tree. New turns update statuses and titles in place; newly discovered agents append at the end. Reopening picks up the latest order. The HUD remains live-only and continues reordering. Linked panes share one agent row, and a resumed conversation replaces its archived process. Rows retain their last recorded activity icon, with activity descriptions searchable. Press `g` to switch keyboard focus between the lists. Numeric and letter hints, arrows, paging, and search work in either list; Tab/Shift+Tab skip to another project. Enter and preview only target live agents, never an exited agent's surviving shell. Tree-only rename, tagging, and closing actions remain inactive in history.
 
 To find agents that wanted something, press `g`, then `!`, and use jump hints or arrows to select a row before Enter. `!` filters the latest events for questions, permission requests, completed turns, and reported errors. Once an agent is tracked working again, its older request disappears from this filter. `confirm_jumps` and `relative_jumps` apply to history too. Selection stays on the same agent when its event changes, including at the top of the list.
+
+With an exited row selected, press **`s`** to resume its exact recorded conversation. Muxscope opens a new window in the original tmux session, or creates a new session if the original has closed, then switches only the originating client. It never types into or replaces a surviving pane. Native resume supports Codex, omp, Claude Code, and OpenCode. Restoration needs a recorded session ID, an existing working directory, and the provider executable in `PATH`; omp uses its saved session file when available. Entries without usable restore metadata remain visible but report an error instead of guessing a conversation or directory. This includes older journals recorded before working-directory metadata was available. Gemini CLI and Aider process-only entries cannot be resumed from history.
+
+Press **`x`** to remove an exited entry from Muxscope history. Deletion persists across chooser openings and does not remove conversation files or terminate processes. Live entries cannot be deleted this way. Configure restoration with `restore_history` under `[keys]`. History deletion shares the `close` binding with tree closing: in the tree, `x` still requires typing `yes` before terminating anything.
 
 ```toml
 [history]
@@ -334,7 +341,7 @@ Set `enabled = false` for a full-height tree. For a request-only history, use `e
 
 Codex and Claude Code hooks, the omp extension, and the OpenCode plugin record lifecycle transitions even while the chooser is closed. Routine tool calls coalesce into working activity. Existing agents also contribute their latest tracked state and changes observed while the chooser runs. Past transitions that were never recorded cannot be reconstructed. The log contains status details and target metadata, without prompt text, question bodies, messages, or tool arguments; questions use the question icon, and known permission tool names may be shown.
 
-Journals live in `~/.local/state/muxscope/history` (or `$XDG_STATE_HOME/muxscope/history`). Each writer retains up to 256 transitions, and the chooser reads the latest 256 journals from the last seven days to coalesce observed transitions. Disabling the panel hides it; installed observers continue recording. To clear saved history, close the chooser and remove that `history` directory. Entries are isolated by tmux socket, server PID, and Linux process start time. Linked panes use the same session as the HUD. Journals are retained on disk after agents exit, but only currently detected agents appear in the chooser; restarting a server does not redirect old entries to reused pane IDs.
+Journals live in `~/.local/state/muxscope/history` (or `$XDG_STATE_HOME/muxscope/history`). Each writer retains up to 256 transitions, and the chooser reads the latest 256 journals from the last seven days. Disabling the panel hides it; installed observers continue recording. To clear all saved history, close the chooser and remove that `history` directory. Entries are isolated by tmux socket, server PID, and Linux process start time: restarting a server never redirects old history to reused pane or session IDs. Exited entries remain available within that server lifetime and retention window. Minimal deletion records suppress late observer writes and expire after seven days.
 
 Chooser scans reclaim journals and unused lock files older than seven days after their owning process exits. Live-process journals, recent data, and held locks are preserved; unknown files are left alone. Observer writes never wait for expiry work.
 
@@ -370,6 +377,7 @@ page_down = ["PageDown"]
 page_up = ["PageUp"]
 first = ["Home"]
 focus_history = ["g"]
+restore_history = ["s"]
 last = ["End", "G"]
 expand_all = ["+", "="]
 collapse_all = ["-"]
@@ -429,7 +437,7 @@ python3 tests/tmux_history.py
 python3 tests/tmux_providers.py
 ```
 
-The smoke, history, and HUD tests each create and remove an isolated tmux server. HUD tests use a desktop adapter fixture and real terminal rendering to cover sorting, geometry, app switching, resizing, focus, zoom, config reload, and unchanged status options. History tests cover live events, stale-journal exclusion, process exits with surviving panes, focus, search, relative jumps, previews, and short terminals. For testing against a running server, install the current binary and Alt+S binding first:
+The smoke, history, and HUD tests each create and remove an isolated tmux server. HUD tests use a desktop adapter fixture and real terminal rendering to cover sorting, geometry, app switching, resizing, focus, zoom, config reload, and unchanged status options. History tests cover live and exited entries, reused PIDs and surviving shells, focus, search, relative jumps, previews, short terminals, durable history deletion, native resume argument vectors and working directories, and repeated restore cycles. Provider launch fixtures are local and never contact a model service. For testing against a running server, install the current binary and Alt+S binding first:
 
 ```sh
 python3 tests/tmux_live.py

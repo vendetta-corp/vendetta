@@ -32,13 +32,19 @@ access is required at runtime.
 - History defaults to the lower half of the tree area. `g` changes focus; hints and
   preview follow configurable initial `focus` and the `--focus` override. If history
   is disabled, start on the tree. Popup launchers must pass the override through.
-  Show only the latest tracked event per agent,
-  matching the HUD's live agents, states, titles, and recency. Initialize in the
-  HUD's running-first order, then keep history order for the chooser's lifetime
-  regardless of keyboard focus. Refresh entries in place and append new agents;
-  reopening picks up the current ranking. The HUD continues reordering live.
-  Remove exited agents even when their pane survives as a shell; archived journals
-  never resurrect targets. Keep live idle/waiting agents. Dedupe across linked sessions
+  Show the latest tracked event per live agent, matching the HUD's states, titles,
+  and recency, followed by recorded exited conversations. Initialize live agents
+  in HUD running-first order and exited entries newest-first, then keep history
+  order for the chooser's lifetime regardless of keyboard focus. Refresh entries
+  in place and append new agents; reopening picks up the current ranking. The HUD
+  remains live-only and continues reordering. Mark archives as exited and never
+  preview or navigate their surviving shell. `s` restores the exact recorded
+  conversation in a new window in the original session, or a new session when it
+  has closed. Require usable provider/session/cwd metadata; never guess a session.
+  `x` deletes exited history only, preserving conversation files and processes;
+  the tree keeps its existing close confirmation. Persist deletion across refresh
+  and reopen. A restored conversation replaces its archived process. Keep live
+  idle/waiting agents. Dedupe across linked sessions
   before limits and filters. Identify agents by server, provider, PID, and process start time. Keep selection on the
   same agent when its event is replaced, and reject closed targets. Use icons for
   activity states, without redundant text

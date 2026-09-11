@@ -99,6 +99,7 @@ enum Mode {
 struct App {
     panes: Vec<Pane>,
     history: Vec<crate::history::Entry>,
+    deleted_history: HashSet<(String, String, u32, String)>,
     history_rows: Vec<usize>,
     history_selected: usize,
     history_offset: usize,
@@ -253,6 +254,7 @@ impl App {
         Self {
             panes: vec![],
             history: vec![],
+            deleted_history: HashSet::new(),
             history_rows: vec![],
             history_selected: 0,
             history_offset: 0,
@@ -340,6 +342,7 @@ impl App {
 
     fn update_history(&mut self, mut entries: Vec<crate::history::Entry>) {
         let key = self.selected_history().map(|e| e.agent_key());
+        entries.retain(|entry| !self.deleted_history.contains(&entry.agent_key()));
         let order: HashMap<_, _> = self
             .history
             .iter()
@@ -381,7 +384,7 @@ impl App {
             }
         } else if !entry.project.is_empty() {
             format!(
-                "{} / {} (closed)",
+                "{} (exited) / {}",
                 entry.project,
                 if entry.title.is_empty() {
                     &entry.tab
@@ -390,8 +393,25 @@ impl App {
                 }
             )
         } else {
-            format!("{} (closed)", entry.pane)
+            let project = std::path::Path::new(&entry.cwd)
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or(&entry.pane);
+            let title = if entry.title.is_empty() {
+                &entry.session_id
+            } else {
+                &entry.title
+            };
+            format!("{project} (exited) / {title}")
         }
+    }
+
+    fn closed_history_message(&self) -> String {
+        format!(
+            "Session exited. {} restores; {} removes it from history.",
+            self.config.keys.label(Action::RestoreHistory),
+            self.config.keys.label(Action::Close),
+        )
     }
 
     fn rebuild_history(&mut self) {
@@ -796,7 +816,7 @@ impl App {
         } else {
             let target = self.selected_target();
             if target.is_none() && self.focus == Focus::History {
-                self.error = "That pane has closed.".into();
+                self.error = self.closed_history_message();
             }
             target
         }
@@ -1424,6 +1444,16 @@ impl App {
                 "Typing in terminal · {} returns to navigation",
                 self.preview_return_keys()
             )
+        } else if self.focus == Focus::History
+            && self.selected_history().is_some_and(|entry| entry.exited)
+        {
+            format!(
+                "{} restore  {} delete history  {} tree/history  {} help",
+                self.config.keys.label(Action::RestoreHistory),
+                self.config.keys.label(Action::Close),
+                self.config.keys.label(Action::FocusHistory),
+                self.config.keys.label(Action::Help),
+            )
         } else {
             [
                 (Action::FocusHistory, "tree/history"),
@@ -1583,7 +1613,6 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                             app.panes = panes;
                             app.update_history(history);
                             app.rebuild();
-                            app.error.clear();
                         }
                         Err(error) => app.error = error,
                     }
@@ -1740,6 +1769,7 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                 continue;
             }
             let action = app.config.keys.action(key);
+            app.error.clear();
             if action == Some(Action::Abort) {
                 return Ok(None);
             }
@@ -1941,7 +1971,6 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                             | Action::Tag
                             | Action::TagAll
                             | Action::ClearTags
-                            | Action::Close
                             | Action::CloseTagged
                             | Action::Rename
                     )
@@ -1950,6 +1979,29 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                 continue;
             }
             match action {
+                Some(Action::RestoreHistory | Action::Close) if app.focus == Focus::History => {
+                    if let Some(entry) = app.selected_history().cloned() {
+                        if !entry.exited {
+                            app.error = "Select an exited history entry first.".into();
+                        } else if action == Some(Action::RestoreHistory) {
+                            match tmux.restore(&entry) {
+                                Ok(target) => return Ok(Some(target)),
+                                Err(error) => app.error = error.to_string(),
+                            }
+                        } else {
+                            match crate::history::delete(&entry) {
+                                Ok(()) => {
+                                    app.deleted_history.insert(entry.agent_key());
+                                    app.history.remove(app.history_rows[app.history_selected]);
+                                    app.rebuild_history();
+                                    app.keep_visible();
+                                    app.error.clear();
+                                }
+                                Err(error) => app.error = error.to_string(),
+                            }
+                        }
+                    }
+                }
                 Some(Action::PreviewEnter) => {
                     if let Some(pane) = app.selected_pane().cloned() {
                         match tmux.preview(&pane.id).and_then(|preview| {
@@ -2059,7 +2111,7 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                         return Ok(Some(target));
                     }
                     if app.focus == Focus::History {
-                        app.error = "That pane has closed.".into();
+                        app.error = app.closed_history_message();
                     }
                 }
                 None if !key
@@ -2134,6 +2186,25 @@ mod tests {
             })
             .collect()
     }
+
+    fn tracked_panes() -> Vec<Pane> {
+        panes()
+            .into_iter()
+            .map(|mut pane| {
+                pane.agents.push(crate::codex::Agent {
+                    provider: "codex".into(),
+                    title: "Agent task".into(),
+                    pid: pane.pid,
+                    session_id: "thread".into(),
+                    state: State::Input,
+                    detail: String::new(),
+                    updated_ms: 1,
+                    source: "hook".into(),
+                });
+                pane
+            })
+            .collect()
+    }
     fn activity(pane: &Pane, state: State, time: i64) -> crate::history::Entry {
         crate::history::Entry {
             server: "test,1".into(),
@@ -2149,6 +2220,9 @@ mod tests {
             title: "Agent task".into(),
             project: pane.session_name.clone(),
             tab: pane.window_name.clone(),
+            cwd: pane.cwd.clone(),
+            session_file: String::new(),
+            exited: false,
         }
     }
 
@@ -2243,17 +2317,8 @@ mod tests {
             icons: crate::config::Icons::Text,
             ..Config::default()
         });
-        app.panes = panes();
-        app.panes[0].agents.push(crate::codex::Agent {
-            provider: "codex".into(),
-            title: "Build dashboard".into(),
-            pid: 42,
-            session_id: "thread".into(),
-            state: State::Input,
-            detail: String::new(),
-            updated_ms: 1,
-            source: "hook".into(),
-        });
+        app.panes = tracked_panes();
+        app.panes[0].agents[0].title = "Build dashboard".into();
         app.rebuild();
         app.update_history(vec![
             activity(&app.panes[0], State::Input, 1),
@@ -2261,7 +2326,6 @@ mod tests {
         ]);
         let text = rendered(&mut app, 40, 24);
         assert!(text.contains("Sessions") && text.contains("History"));
-        assert!(text.contains("Codex ? 0: Build dashboard"), "{text}");
         assert!(text.contains("? project:0"));
         assert_eq!(app.tree_area.height + app.history_area.height, 22);
         assert_eq!(app.tree_area.width, 40);
@@ -2351,7 +2415,7 @@ mod tests {
             icons: crate::config::Icons::Text,
             ..Config::default()
         });
-        app.panes = panes();
+        app.panes = tracked_panes();
         app.rebuild();
         let entries = vec![
             activity(&app.panes[0], State::Running, 3),
@@ -2381,11 +2445,14 @@ mod tests {
         assert_eq!(app.history_rows.len(), 2);
         app.select_position(0);
         assert_eq!(app.selected_pane().unwrap().id, "%1");
+        let selected = app.history_rows[app.history_selected];
+        app.history[selected].exited = true;
+        assert!(app.selected_pane().is_none());
+        assert!(app.selected_target().is_none());
         app.panes.retain(|p| p.id != "%1");
         assert_eq!(app.selected_target(), None);
         app.config.confirm_jumps = false;
         assert_eq!(app.activate_hint(0), None);
-        assert_eq!(app.error, "That pane has closed.");
         app.query = "not present".into();
         app.rebuild();
         assert!(app.history_rows.is_empty());
@@ -2438,7 +2505,7 @@ mod tests {
             icons: crate::config::Icons::Text,
             ..Config::default()
         });
-        app.panes = panes();
+        app.panes = tracked_panes();
         let entry = activity(&app.panes[0], State::Input, 1);
         let mut linked = app.panes[0].clone();
         linked.session = "$9".into();

@@ -90,7 +90,7 @@ const muxscope: Plugin = async ({ client }) => {
       const saved = JSON.parse(readFileSync(file, "utf8"));
       if (Array.isArray(saved)) entries = saved.slice(-255);
     } catch { /* First event or damaged history. */ }
-    entries.push({ ...signal, ...tmuxIdentity, title: "", project: "", tab: "" });
+    entries.push({ ...signal, ...tmuxIdentity, title: "", project: "", tab: "", cwd: process.cwd() });
     atomic(file, entries);
     historyLast = signature;
   }

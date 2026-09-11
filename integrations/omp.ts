@@ -9,6 +9,8 @@ export default function muxscope(pi: ExtensionAPI) {
   const destination = join(dir, `omp-${process.pid}.json`);
   const temporary = join(dir, `.omp-${process.pid}.tmp`);
   let session = "";
+  let cwd = "";
+  let sessionFile = "";
   let active = false;
   let completed = false;
   let detail = "Ready for a prompt";
@@ -45,7 +47,7 @@ export default function muxscope(pi: ExtensionAPI) {
     mkdirSync(historyDir, { recursive: true, mode: 0o700 });
     let entries: any[] = [];
     try { const saved = JSON.parse(readFileSync(file, "utf8")); if (Array.isArray(saved)) entries = saved; } catch { /* First event. */ }
-    entries.push({ ...signal, server, pane, tmux_session: "$" + tmux.slice(tmux.lastIndexOf(",") + 1), title: "", project: "", tab: "" });
+    entries.push({ ...signal, server, pane, tmux_session: "$" + tmux.slice(tmux.lastIndexOf(",") + 1), title: "", project: "", tab: "", cwd, session_file: sessionFile });
     writeFileSync(temporary, JSON.stringify(entries.slice(-256)), { mode: 0o600 });
     renameSync(temporary, file);
     historyLast = signature;
@@ -70,6 +72,8 @@ export default function muxscope(pi: ExtensionAPI) {
   function start(ctx: ExtensionContext) {
     if (ctx.hasUI !== true) return;
     session = ctx.sessionManager.getSessionId();
+    cwd = ctx.cwd;
+    sessionFile = ctx.sessionManager.getSessionFile() ?? "";
     active = !ctx.isIdle();
     completed = false;
     detail = active ? "Working" : "Ready for a prompt";

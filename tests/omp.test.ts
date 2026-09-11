@@ -14,7 +14,9 @@ test("omp tracks questions, concurrent approvals, retries, root identity, and sh
   process.env.XDG_STATE_HOME = dir;
   const handlers = new Map<string, Function>();
   const api = { on: (event: string, handler: Function) => handlers.set(event, handler) };
-  const ctx = { hasUI: true, isIdle: () => true, sessionManager: { getSessionId: () => "root" } };
+  const ctx = { hasUI: true, cwd: dir, isIdle: () => true, sessionManager: {
+    getSessionId: () => "root", getSessionFile: () => join(dir, "root.jsonl"),
+  } };
   const file = join(dir, "muxscope", `omp-${process.pid}.json`);
   const state = () => JSON.parse(readFileSync(file, "utf8"));
   const history = () => {

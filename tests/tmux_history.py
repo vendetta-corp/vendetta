@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Persistent activity history and navigation on an isolated tmux server."""
+"""Persistent live/exited history, navigation, restore and delete on an owned server."""
 import fcntl
+import json
 import os
 from pathlib import Path
 import pty
@@ -9,6 +10,7 @@ import select
 import shlex
 import struct
 import subprocess
+import sys
 import tempfile
 import termios
 import time
@@ -33,7 +35,7 @@ def wait_for(fn, description, timeout=8):
         if result:
             return result
         time.sleep(0.06)
-    raise AssertionError(description)
+    raise AssertionError(f"{description}\n{screen()}")
 
 
 def drain():
@@ -66,8 +68,30 @@ def current():
 master, slave = pty.openpty()
 fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 44, 160, 0, 0))
 client = None
+client_name = None
 with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
     config = Path(temp) / "config.toml"
+    # Native resume commands are observed locally; never contact real providers.
+    fake_bin = Path(temp) / "bin"
+    fake_bin.mkdir()
+    launch_log = Path(temp) / "launches.jsonl"
+    fake_provider = fake_bin / "provider"
+    fake_provider.write_text(
+        f"#!{sys.executable}\n"
+        "import json, os, signal, sys\n"
+        f"with open({str(launch_log)!r}, 'a') as log:\n"
+        "    log.write(json.dumps(dict(provider=os.path.basename(sys.argv[0]), "
+        "argv=sys.argv[1:], cwd=os.getcwd(), pid=os.getpid(), "
+        "pane=os.environ['TMUX_PANE'])) + '\\n')\n"
+        "while True:\n"
+        "    signal.pause()\n"
+    )
+    fake_provider.chmod(0o755)
+    for provider in ("codex", "omp", "claude", "opencode"):
+        (fake_bin / provider).symlink_to(fake_provider)
+    ENV["PATH"] = str(fake_bin) + os.pathsep + ENV["PATH"]
+    workdir = Path(temp) / "project with spaces #{pane_id}"
+    workdir.mkdir()
     try:
         tmux("-f", "/dev/null", "new-session", "-d", "-s", "alpha", "-n", "editor", "sleep 300")
         first = tmux("display-message", "-p", "-t", "alpha:editor", "#{pane_id}")
@@ -86,7 +110,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
                                   preexec_fn=controlling_terminal)
         client_name = wait_for(lambda: tmux("list-clients", "-F", "#{client_name}"), "no test client")
 
-        import json
+        # Do not alter HOME or provider session directories.
         history_dir = Path(temp) / "state" / "muxscope" / "history"
         history_dir.mkdir(parents=True)
         ENV["XDG_STATE_HOME"] = str(Path(temp) / "state")
@@ -105,20 +129,16 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
             start = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[19]
             tmux("select-pane", "-t", target, "-T", "History task")
             entries.append(dict(server=server, pane=target, tmux_session=tmux("display-message", "-p", "-t", target, "#{session_id}"), provider="codex", pid=pid,
-                process_start=start, session_id="fixture", state=state, detail=detail,
-                updated_ms=when, title="History task", project="alpha", tab="editor"))
+                process_start=start, session_id=f"fixture-{target.lstrip('%')}", state=state, detail=detail,
+                updated_ms=when, title="History task", project="alpha", tab="editor",
+                cwd=str(workdir), session_file=""))
 
         def update_agent(entry):
             (history_dir.parent / f'{entry["pid"]}.json').write_text(json.dumps(entry))
 
         for entry in entries:
             update_agent(entry)
-        # Journals must not resurrect exited agents, reused PIDs, or closed panes.
-        entries.extend([
-            {**entries[0], "pid": 42424242, "title": "Stale exited agent"},
-            {**entries[0], "process_start": "previous lifetime", "title": "Stale reused PID"},
-            {**entries[0], "pid": 42424243, "pane": "%99999", "title": "Stale closed pane"},
-        ])
+        # Add exited fixtures later so existing navigation/filter counts stay exact.
         journal = history_dir / "fixture.json"
         journal.write_text(json.dumps(entries))
 
@@ -143,7 +163,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         open_history()
         assert "Projects / tabs / panes" in screen() and "Preview" in screen()
         assert "History task" in screen() and "exec_command" in screen()
-        assert "Stale" not in screen(), "history resurrected agents absent from the live monitor"
+        assert "(exited)" not in screen(), "live fixtures were archived"
         assert "Activity history  1/3" in screen(), screen()
         for label in ("asked for input", "started working", "requested permission"):
             assert label not in screen(), label
@@ -248,19 +268,230 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         key("Home")
         key("End")  # Permission entry for second pane.
         tmux("respawn-pane", "-k", "-t", second, "sleep 300")
-        wait_for(lambda: re.search(r"Activity history\s+\d/2", screen()), "exited agent remained in history")
-        assert "(closed)" not in screen() and "Stale" not in screen()
+        wait_for(lambda: "(exited)" in screen() and re.search(r"Activity history\s+\d/3", screen()),
+                 "exited agent was not retained")
+        assert f"Preview · {second}" not in screen(), "exited row previewed its replacement shell"
+        before = current()
+        key("Enter")
+        assert current() == before, "Enter navigated to the replacement process"
         tmux("kill-pane", "-t", second)
         key("q")
-        print("PASS remapped history key, immediate jumps, short-terminal layout, and exited-agent removal")
+        print("PASS remapped history key, immediate jumps, short-terminal layout, and retained exited agent")
         for extra, focus in [('focus = "history"\n', None), ('focus = "tree"\n', 'history')]:
             open_history(extra, focus=focus)
             key('1')
             history_selected(2)
             key('q')
         print('PASS configured history focus and CLI override')
+
+        # A stale pane/PID is archive metadata, not permission to open that shell.
+        archive_base = {**entries[0], "state": "idle", "detail": "Interrupted",
+                        "updated_ms": now + 3000}
+        archives = [
+            {**archive_base, "pid": 42424242, "session_id": "archive-exited",
+             "title": "Archived exited agent"},
+            {**archive_base, "process_start": "previous lifetime", "session_id": "archive-reused",
+             "title": "Archived reused PID"},
+            {**archive_base, "pid": 42424243, "pane": "%99999", "session_id": "archive-closed",
+             "title": "Archived closed pane"},
+        ]
+        entries.extend(archives)
+        journal.write_text(json.dumps(entries))
+
+        def search_history(query):
+            key("Escape")
+            key("/")
+            text(query)
+            key("Enter")
+            wait_for(lambda: "Activity history  1/1" in screen() and query in screen(),
+                     f"could not select unique history row {query!r}")
+
+        def launches():
+            if not launch_log.exists():
+                return []
+            return [json.loads(line) for line in launch_log.read_text().splitlines()]
+
+        def pane_ids():
+            return set(tmux("list-panes", "-a", "-F", "#{pane_id}").splitlines())
+
+        open_history('focus = "history"\n')
+        wait_for(lambda: "Activity history  1/6" in screen(), "exited fixtures were discarded or duplicated")
+        # Even a newer archived event must not displace the first running agent.
+        wait_for(lambda: f"Preview · {beta}" in screen(), "archives were ordered ahead of live history")
+        for archived in archives:
+            search_history(archived["title"])
+            wait_for(lambda: "(exited)" in screen(), "archive lacks exited label")
+            assert "Preview · %" not in screen(), "archive previewed a reused/closed pane"
+            before = current()
+            key("Enter")
+            assert current() == before, "exited Enter opened a shell"
+        key("q")
+        print("PASS retained stale PID/closed-pane rows, running-first order, no preview or Enter navigation")
+
+        # Delete only metadata, even when the historical PID is currently reused.
+        conversation_file = workdir / "retained-conversation.jsonl"
+        conversation_file.write_text("owned conversation sentinel\n")
+        deleted = archives[1]
+        deleted["session_file"] = str(conversation_file)
+        journal.write_text(json.dumps(entries))
+        open_history('focus = "history"\n')
+        search_history(deleted["title"])
+        panes_before = pane_ids()
+        reused_pid = deleted["pid"]
+        key("x")
+        wait_for(lambda: "Activity history  0/0" in screen(), "x did not remove archived metadata")
+        assert pane_ids() == panes_before, "history deletion closed a pane"
+        os.kill(reused_pid, 0)
+        assert conversation_file.read_text() == "owned conversation sentinel\n"
+        key("q")
+        open_history('focus = "history"\n')
+        key("/")
+        text(deleted["title"])
+        key("Enter")
+        wait_for(lambda: "Activity history  0/0" in screen(), "deleted archive resurrected on reopen")
+        key("q")
+        print("PASS default x, durable tombstone, live process and conversation-file preservation")
+
+        open_history('focus = "history"\n[keys]\nrestore_history = ["F5"]\nclose = ["F6"]\n')
+        search_history(archives[0]["title"])
+        key("x")
+        assert "Activity history  1/1" in screen(), "remapping left default x enabled"
+        key("F6")
+        wait_for(lambda: "Activity history  0/0" in screen(), "remapped history deletion failed")
+        key("q")
+
+        # Live history cannot be deleted/restored; tree x keeps its confirmation.
+        open_history('focus = "history"\n')
+        key("Home")
+        live_before = current()
+        count_before = re.search(r"Activity history\s+\d/(\d+)", screen()).group(1)
+        panes_before = pane_ids()
+        key("x")
+        key("s")
+        assert current() == live_before and pane_ids() == panes_before
+        assert re.search(r"Activity history\s+\d/" + count_before, screen())
+        assert launches() == [], "restore launched a currently running conversation"
+        key("g")
+        key("s")
+        key("x")
+        assert current() == live_before and pane_ids() == panes_before
+        wait_for(lambda: "Type yes" in screen(), "tree x lost its close confirmation")
+        key("Escape")
+        key("q")
+        print("PASS configurable x, live history guards, and preserved tree close confirmation")
+
+        # Invalid metadata must produce a visible error without any provider launch.
+        rejected = [
+            ("Missing resume identity", {"session_id": ""}),
+            ("Missing working directory", {"cwd": ""}),
+            ("Missing directory on disk", {"cwd": str(workdir / "does-not-exist")}),
+            ("Unsafe resume identity", {"session_id": "--latest"}),
+            ("Unknown resume provider", {"provider": "unknown"}),
+        ]
+        for index, (title, override) in enumerate(rejected):
+            invalid = {**archive_base, "pid": 42424300 + index, "pane": "%99998",
+                       "session_id": f"invalid-{index}", "title": title, **override}
+            (history_dir / f"invalid-{index}.json").write_text(json.dumps([invalid]))
+            open_history('focus = "history"\n')
+            search_history(title)
+            panes_before = pane_ids()
+            footer_before = screen().splitlines()[-1]
+            key("s")
+            wait_for(lambda: screen().splitlines()[-1] != footer_before,
+                     f"restore rejection had no visible error for {title}")
+            assert current().endswith(chooser) and pane_ids() == panes_before
+            assert launches() == [], f"invalid restore launched {title}"
+            key("x")
+            wait_for(lambda: "Activity history  0/0" in screen(), "invalid archive could not be deleted")
+            key("q")
+        print("PASS missing/unsafe resume metadata and unknown provider errors without launch")
+
+        # Argument vectors and cwd are verified at the provider process boundary.
+        # A transcript filename with spaces and shell metacharacters stays one argv.
+        transcript = workdir / "omp session ; literal.jsonl"
+        transcript.write_text("owned omp sentinel\n")
+        restore_cases = [
+            ("codex", "codex-exact-identity", "", ["resume", "codex-exact-identity"], False, False),
+            ("omp", "omp-file-identity", str(transcript), ["--resume", str(transcript)], False, True),
+            ("omp", "omp-fallback-identity", "", ["--resume", "omp-fallback-identity"], False, False),
+            ("claude", "claude-exact-identity", "", ["--resume", "claude-exact-identity"], True, False),
+            ("opencode", "opencode-exact-identity", "", ["--session", "opencode-exact-identity"], False, False),
+        ]
+        for index, (provider, identity, session_file, expected_argv, close_original, remapped) in enumerate(restore_cases):
+            name = f"restore-origin-{index}"
+            original = tmux("new-session", "-d", "-P", "-F", "#{session_id}", "-s", name, "sleep 300")
+            original_pane = tmux("display-message", "-p", "-t", original, "#{pane_id}")
+            title = f"RestoreCase{index}Task"
+            archived = {**archive_base, "provider": provider, "pid": 42424400 + index,
+                        "pane": original_pane, "tmux_session": original, "project": name,
+                        "title": title, "session_id": identity, "session_file": session_file}
+            (history_dir / f"restore-{index}.json").write_text(json.dumps([archived]))
+            if close_original:
+                tmux("kill-session", "-t", original)
+                # Same name, different session: restore must not attach to the impostor.
+                impostor = tmux("new-session", "-d", "-P", "-F", "#{session_id}", "-s", name, "sleep 300")
+            extra = 'focus = "history"\n'
+            if remapped:
+                extra += '[keys]\nrestore_history = ["F5"]\nclose = ["F6"]\n'
+            open_history(extra)
+            search_history(title)
+            assert "(exited)" in screen()
+            panes_before = pane_ids()
+            if remapped:
+                key("s")
+                assert len(launches()) == index, "remapping left default restore enabled"
+                assert current().endswith(chooser)
+            key("F5" if remapped else "s")
+            launch = wait_for(lambda: launches()[index] if len(launches()) > index else None,
+                              f"{provider} restore did not launch")
+            assert launch["provider"] == provider and launch["argv"] == expected_argv, launch
+            assert launch["cwd"] == str(workdir), launch
+            assert launch["pane"] not in panes_before, "restore reused an existing shell pane"
+            wait_for(lambda: current().endswith(launch["pane"]), "restore did not navigate to the launched pane")
+            destination = tmux("display-message", "-p", "-t", launch["pane"], "#{session_id}")
+            if close_original:
+                assert destination not in (original, impostor), "restore used an unrelated/recreated-name session"
+            else:
+                assert destination == original, "restore did not create a window in its surviving original session"
+                assert original_pane in pane_ids(), "restore replaced the original window"
+            os.kill(launch["pid"], 0)
+            tmux("select-pane", "-t", launch["pane"], "-T", title)
+
+            # Hook metadata may be sparse after restore. The same conversation
+            # must have one live row, rather than the old PID plus the new PID.
+            live = {**archived, "pid": launch["pid"], "pane": launch["pane"],
+                    "tmux_session": destination, "updated_ms": now + 10000 + index,
+                    "process_start": Path(f'/proc/{launch["pid"]}/stat').read_text().rsplit(")", 1)[1].split()[19],
+                    "cwd": "", "session_file": ""}
+            update_agent(live)
+            open_history('focus = "history"\n')
+            search_history(title)
+            wait_for(lambda: "(exited)" not in screen() and f'Preview · {launch["pane"]}' in screen(),
+                     "restored conversation did not replace its archived process")
+            key("q")
+        assert transcript.read_text() == "owned omp sentinel\n"
+        print("PASS all native resume argv/cwd, remapped restore, surviving-session window, recreated-session isolation, and conversation dedupe")
+
+        # Re-exiting a restored process must retain metadata absent from its hook.
+        prior_omp = launches()[1]
+        tmux("kill-pane", "-t", prior_omp["pane"])
+        open_history('focus = "history"\n')
+        search_history("RestoreCase1Task")
+        wait_for(lambda: "(exited)" in screen(), "restored process did not return to exited history")
+        key("s")
+        relaunched = wait_for(lambda: launches()[5] if len(launches()) > 5 else None,
+                              "sparse hook lost the saved omp resume metadata")
+        assert relaunched["provider"] == "omp"
+        assert relaunched["argv"] == ["--resume", str(transcript)], relaunched
+        assert relaunched["cwd"] == str(workdir), relaunched
+        wait_for(lambda: current().endswith(relaunched["pane"]), "second restore did not navigate")
+        assert transcript.read_text() == "owned omp sentinel\n"
+        print("PASS saved session filename and cwd survive sparse hooks and another exit/restore")
     finally:
-        # This unique server contains only sessions created by this test.
+        # Detach the owned client before terminating only this unique test server.
+        if client and client.poll() is None and client_name:
+            subprocess.run(["tmux", "-L", SERVER, "detach-client", "-t", client_name],
+                           env=ENV, capture_output=True)
         subprocess.run(["tmux", "-L", SERVER, "kill-server"], env=ENV, capture_output=True)
         if client:
             client.wait(timeout=5)

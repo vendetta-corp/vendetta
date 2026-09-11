@@ -52,8 +52,9 @@ width_percent = 40
 # Show activity below the tree; g switches keyboard focus.
 enabled = true
 height_percent = 50
-# Start in HUD order; keep history order while open, with new agents appended.
-# One row per live agent; exited agents disappear. Limit before filtering.
+# Start with live agents in HUD order, then recorded exited conversations.
+# Keep order while open; s restores, x removes exited history only.
+# Limit before filtering; exited entries retain their last recorded activity.
 max_entries = 200
 # Keep only selected lifecycle activities in the list.
 events = ["started", "working", "input", "approval", "completed", "interrupted", "stopped", "error", "detected"]
@@ -75,6 +76,7 @@ page_down = ["PageDown"]
 page_up = ["PageUp"]
 first = ["Home"]
 focus_history = ["g"]
+restore_history = ["s"]
 last = ["End", "G"]
 expand_all = ["+", "="]
 collapse_all = ["-"]

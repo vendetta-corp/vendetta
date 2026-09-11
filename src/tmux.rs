@@ -1,6 +1,10 @@
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use serde::Serialize;
-use std::{path::PathBuf, process::Command};
+use std::{
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 use crate::codex::Agent;
 
@@ -129,6 +133,58 @@ impl Tmux {
         Ok(())
     }
 
+    pub fn restore(&self, entry: &crate::history::Entry) -> Result<String> {
+        let resume = resume_arguments(entry)?;
+        let executable = provider_executable(&entry.provider, Path::new(&entry.cwd))?;
+        let server = self.call(&["display-message", "-p", "#{socket_path},#{pid}"])?;
+        ensure!(
+            crate::history::server_identity(server.trim()) == entry.server,
+            "This history belongs to a different tmux server lifetime"
+        );
+        ensure!(
+            exact_id(&entry.tmux_session, '$'),
+            "This history has no valid original tmux session"
+        );
+        let sessions = self.call(&["list-sessions", "-F", "#{session_id}"])?;
+        let original_exists = sessions
+            .lines()
+            .any(|session| session == entry.tmux_session);
+        let original = format!("{}:", entry.tmux_session);
+        // tmux expands formats in -c; escape literal # characters in the path.
+        let cwd = entry.cwd.replace('#', "##");
+        let executable = executable.to_string_lossy();
+        let mut args = vec![
+            if original_exists {
+                "new-window"
+            } else {
+                "new-session"
+            },
+            "-d",
+            "-P",
+            "-F",
+            "#{session_id}:#{window_id}.#{pane_id}",
+            "-c",
+            &cwd,
+        ];
+        if original_exists {
+            args.extend(["-t", &original]);
+        }
+        // Multiple command arguments force direct exec, never a shell string.
+        args.extend(["--", &executable]);
+        args.extend(resume);
+        let target = self.call(&args)?.trim().to_owned();
+        ensure!(
+            target.split_once(':').is_some_and(|(session, rest)| {
+                exact_id(session, '$')
+                    && rest
+                        .split_once('.')
+                        .is_some_and(|(window, pane)| exact_id(window, '@') && exact_id(pane, '%'))
+            }),
+            "tmux returned an invalid restored target"
+        );
+        Ok(target)
+    }
+
     pub fn popup(
         &self,
         client: &str,
@@ -168,6 +224,71 @@ impl Tmux {
         self.call(&args)?;
         Ok(())
     }
+}
+
+fn exact_id(value: &str, prefix: char) -> bool {
+    value
+        .strip_prefix(prefix)
+        .is_some_and(|id| !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit()))
+}
+
+fn resume_arguments(entry: &crate::history::Entry) -> Result<Vec<&str>> {
+    ensure!(entry.exited, "Only exited history can be restored");
+    ensure!(entry.process_exited(), "This agent is still running");
+    ensure!(
+        matches!(
+            entry.provider.as_str(),
+            "codex" | "omp" | "claude" | "opencode"
+        ),
+        "Cannot restore unknown provider: {}",
+        entry.provider
+    );
+    let id = &entry.session_id;
+    ensure!(
+        id.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
+            && id
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"-_.:".contains(&byte)),
+        "This history has no safe session ID to resume"
+    );
+    ensure!(
+        !entry.cwd.is_empty()
+            && Path::new(&entry.cwd).is_absolute()
+            && !entry.cwd.chars().any(char::is_control)
+            && Path::new(&entry.cwd).is_dir(),
+        "The saved working directory is missing or unavailable: {}",
+        entry.cwd
+    );
+    let args = match entry.provider.as_str() {
+        "codex" => vec!["resume", id],
+        "omp" if !entry.session_file.is_empty() => {
+            ensure!(
+                Path::new(&entry.session_file).is_absolute()
+                    && !entry.session_file.chars().any(char::is_control)
+                    && Path::new(&entry.session_file).is_file(),
+                "The saved omp session file is missing or unavailable"
+            );
+            vec!["--resume", &entry.session_file]
+        }
+        "omp" | "claude" => vec!["--resume", id],
+        "opencode" => vec!["--session", id],
+        _ => unreachable!(),
+    };
+    Ok(args)
+}
+
+fn provider_executable(provider: &str, cwd: &Path) -> Result<PathBuf> {
+    if let Some(path) = std::env::var_os("PATH") {
+        for directory in std::env::split_paths(&path) {
+            let candidate = cwd.join(directory).join(provider);
+            if candidate.metadata().is_ok_and(|metadata| {
+                metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
+            }) {
+                return Ok(candidate);
+            }
+        }
+    }
+    bail!("The {provider} executable is not available in PATH")
 }
 
 fn parse_pane(line: &str) -> Result<Pane> {
@@ -223,5 +344,114 @@ mod tests {
         let p = parse_pane(&line).unwrap();
         assert_eq!(p.window_name, "a: 'tab'");
         assert_eq!(p.cwd, "/tmp/a b/it's");
+    }
+
+    fn exited_entry(cwd: &Path) -> crate::history::Entry {
+        crate::history::Entry {
+            server: "fixture".into(),
+            pane: "%1".into(),
+            tmux_session: "$1".into(),
+            provider: "codex".into(),
+            pid: u32::MAX,
+            process_start: "1".into(),
+            session_id: "thread-123".into(),
+            cwd: cwd.to_string_lossy().into_owned(),
+            session_file: String::new(),
+            exited: true,
+            state: crate::codex::State::Idle,
+            detail: String::new(),
+            updated_ms: 0,
+            title: String::new(),
+            project: String::new(),
+            tab: String::new(),
+        }
+    }
+
+    #[test]
+    fn unsafe_resume_values_are_rejected_before_contacting_tmux() {
+        let dir = tempfile::tempdir().unwrap();
+        let tmux = Tmux {
+            socket: dir.path().join("absent.sock"),
+        };
+        let mut entry = exited_entry(dir.path());
+        for id in [
+            "",
+            "--last",
+            ";",
+            "thread;new-session",
+            "thread\nother",
+            "/tmp/thread",
+        ] {
+            entry.session_id = id.into();
+            let error = tmux.restore(&entry).unwrap_err().to_string();
+            assert!(error.contains("session ID"), "{id:?}: {error}");
+        }
+        entry.session_id = "thread-123".into();
+        entry.cwd = dir.path().join("missing").to_string_lossy().into_owned();
+        assert!(
+            tmux.restore(&entry)
+                .unwrap_err()
+                .to_string()
+                .contains("working directory")
+        );
+        entry.cwd = dir.path().to_string_lossy().into_owned();
+        entry.provider = "unknown".into();
+        assert!(
+            tmux.restore(&entry)
+                .unwrap_err()
+                .to_string()
+                .contains("unknown provider")
+        );
+        assert!(!tmux.socket.exists());
+    }
+
+    #[test]
+    fn stale_exited_flag_cannot_resume_a_live_process() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut entry = exited_entry(dir.path());
+        entry.pid = std::process::id();
+        entry.process_start = crate::codex::process_start(entry.pid);
+        assert!(
+            resume_arguments(&entry)
+                .unwrap_err()
+                .to_string()
+                .contains("still running")
+        );
+        // An old lifetime of this PID remains eligible, not the current process.
+        entry.process_start = "0".into();
+        assert_eq!(resume_arguments(&entry).unwrap(), ["resume", "thread-123"]);
+        entry.exited = false;
+        assert!(
+            resume_arguments(&entry)
+                .unwrap_err()
+                .to_string()
+                .contains("Only exited")
+        );
+    }
+
+    #[test]
+    fn omp_uses_the_exact_saved_file_and_never_falls_back_from_a_missing_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let session = dir.path().join("literal ; 'session'.jsonl");
+        std::fs::write(&session, b"").unwrap();
+        let mut entry = exited_entry(dir.path());
+        entry.provider = "omp".into();
+        entry.session_file = session.to_string_lossy().into_owned();
+        assert_eq!(
+            resume_arguments(&entry).unwrap(),
+            ["--resume", &entry.session_file]
+        );
+        std::fs::remove_file(&session).unwrap();
+        assert!(
+            resume_arguments(&entry)
+                .unwrap_err()
+                .to_string()
+                .contains("session file")
+        );
+        entry.session_file.clear();
+        assert_eq!(
+            resume_arguments(&entry).unwrap(),
+            ["--resume", "thread-123"]
+        );
     }
 }
