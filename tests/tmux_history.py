@@ -20,6 +20,8 @@ BINARY = ROOT / "target/release/muxscope"
 SERVER = f"codex-tui-muxscope-history-{os.getpid()}"
 ENV = {**os.environ, "TERM": "xterm-256color"}
 ENV.pop("TMUX", None)
+# This scenario verifies gray archive rendering even under a colorless CI runner.
+ENV.pop("NO_COLOR", None)
 wire = bytearray()
 
 
@@ -118,6 +120,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         beta = tmux("display-message", "-p", "-t", "beta:terminal", "#{pane_id}")
         server_stat = Path("/proc/" + server.rsplit(",", 1)[1] + "/stat").read_text()
         server += "," + server_stat.rsplit(")", 1)[1].split()[19]
+        server += "," + Path("/proc/sys/kernel/random/boot_id").read_text().strip()
         now = int(time.time() * 1000)
         entries = []
         for target, state, detail, when in [
@@ -487,6 +490,128 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         wait_for(lambda: current().endswith(relaunched["pane"]), "second restore did not navigate")
         assert transcript.read_text() == "owned omp sentinel\n"
         print("PASS saved session filename and cwd survive sparse hooks and another exit/restore")
+
+        # Restart the actual owned server, not just the chooser. Its session IDs
+        # are reused by unrelated sessions; only the socket namespace survives.
+        restart_archive = {**archive_base, "pid": 42424500, "tmux_session": "$0",
+                           "project": "restart-project", "tab": "1: previous-agent",
+                           "pane": "%0", "session_id": "restart-exact-conversation",
+                           "title": "RestartArchiveTask", "updated_ms": now + 20000}
+        (history_dir / "restart.json").write_text(json.dumps([restart_archive]))
+        tmux("detach-client", "-t", client_name)
+        client.wait(timeout=5)
+        client_name = None
+        tmux("kill-server")
+        wait_for(lambda: subprocess.run(["tmux", "-L", SERVER, "list-sessions"],
+                                       env=ENV, capture_output=True).returncode != 0,
+                 "old server still accepts clients")
+        tmux("-f", "/dev/null", "new-session", "-d", "-s", "unrelated", "sleep", "300")
+        tmux("new-session", "-d", "-s", "chooser-home", "sleep", "300")
+        unrelated_pane = tmux("display-message", "-p", "-t", "unrelated:", "#{pane_id}")
+        unrelated_pid = tmux("display-message", "-p", "-t", unrelated_pane, "#{pane_pid}")
+        client = subprocess.Popen(["tmux", "-L", SERVER, "attach-session", "-t", "chooser-home"],
+                                  stdin=slave, stdout=slave, stderr=slave, env=ENV,
+                                  preexec_fn=controlling_terminal)
+        client_name = wait_for(lambda: tmux("list-clients", "-F", "#{client_name}"), "no restarted test client")
+        open_history('focus = "history"\n')
+        search_history("RestartArchiveTask")
+        assert "(exited)" in screen(), "restart archive vanished"
+        assert "Preview · %" not in screen(), "restarted IDs previewed an unrelated pane"
+        key("g")
+        key("Home")
+        key("Down")
+        wait_for(lambda: any("›" in line and "RestartArchiveTask" in line
+                             for line in screen().split("Activity history", 1)[0].splitlines()),
+                 "archive missing at original project/window in tree")
+        assert "1:" in screen().split("Activity history", 1)[0], screen()
+        before = current()
+        key("Enter")
+        assert current() == before, "tree archive navigated to reused live IDs"
+        key("s")
+        restarted = wait_for(lambda: launches()[6] if len(launches()) > 6 else None,
+                             "tree restore after server restart did not launch")
+        assert restarted["argv"] == ["resume", "restart-exact-conversation"], restarted
+        assert restarted["cwd"] == str(workdir), restarted
+        wait_for(lambda: current().endswith(restarted["pane"]), "tree restore did not navigate")
+        assert tmux("display-message", "-p", "-t", restarted["pane"], "#{session_name}") == "restart-project"
+        assert tmux("display-message", "-p", "-t", unrelated_pane, "#{pane_pid}") == unrelated_pid, \
+            "restore replaced the process in an unrelated reused session ID"
+        assert tmux("display-message", "-p", "-t", unrelated_pane, "#{session_name}") == "unrelated"
+        print("PASS actual server restart, archived tree placement, stale-ID isolation, and exact tree restore")
+
+        # An ordinary shell leaves the historical location visible; a real new
+        # process hides it in the tree but must not hide its history entry.
+        occupied = tmux("new-session", "-d", "-P", "-F", "#{session_id}",
+                        "-s", "shell-project", "sh")
+        shell_pane = tmux("new-window", "-d", "-P", "-F", "#{pane_id}",
+                          "-t", occupied + ":1", "sh")
+        shell_archive = {**restart_archive, "pid": 42424501, "session_id": "shell-archive-exact",
+                         "project": "shell-project", "tab": "1: old-agent",
+                         "title": "ShellArchiveTask"}
+        (history_dir / "shell.json").write_text(json.dumps([shell_archive]))
+        open_history('focus = "history"\n')
+        search_history("ShellArchiveTask")
+        wait_for(lambda: "1: ShellArchiveTask" in screen().split("Activity history", 1)[0],
+                 "shell-only location did not show its archive")
+        key("g")
+        key("Home")
+        key("Down")
+        assert "Preview · %" not in screen(), "archive previewed the surviving shell"
+        escaped = tmux("capture-pane", "-p", "-e", "-t", chooser)
+        assert any("1: ShellArchiveTask" in line and "38;2;127;132;156" in line
+                   for line in escaped.split("Activity history", 1)[0].splitlines()), repr(escaped)
+        tmux("respawn-pane", "-k", "-t", shell_pane, "sleep", "300")
+        wait_for(lambda: tmux("display-message", "-p", "-t", shell_pane, "#{pane_current_command}") == "sleep",
+                 "direct replacement process did not start")
+        wait_for(lambda: "1: ShellArchiveTask" not in screen().split("Activity history", 1)[0],
+                 "new non-shell process failed to take precedence")
+        assert "ShellArchiveTask" in screen().split("Activity history", 1)[1], "occupied archive lost from history"
+        key("q")
+        tmux("respawn-pane", "-k", "-t", shell_pane, "sh")
+        open_history('focus = "tree"\n')
+        key("/")
+        text("ShellArchiveTask")
+        key("Enter")
+        wait_for(lambda: "1: ShellArchiveTask" in screen().split("Activity history", 1)[0], "shell archive did not return")
+        key("Home")
+        key("Down")
+        panes_before = pane_ids()
+        key("x")
+        wait_for(lambda: "Activity history  0/0" in screen()
+                 and not any("ShellArchiveTask" in line and "1:" in line for line in screen().splitlines()),
+                 "tree x did not delete archive")
+        assert pane_ids() == panes_before and shell_pane in pane_ids(), "tree archive deletion killed shell"
+        key("q")
+        open_history('focus = "history"\n')
+        key("/")
+        text("ShellArchiveTask")
+        key("Enter")
+        wait_for(lambda: "Activity history  0/0" in screen(), "tree deletion was not durable")
+        key("q")
+        print("PASS gray shell-only archive, occupied-process precedence, history fallback and safe durable tree deletion")
+
+        # Older journals omitted cwd. Recover only the exact session header,
+        # then prove the provider receives that file and directory.
+        recovery_root = Path(temp) / "provider-data"
+        recovery_id = f"recovery-fixture-{os.getpid()}"
+        recovery_file = recovery_root / "omp" / "sessions" / "owned-project" / f"2026-09-13_{recovery_id}.jsonl"
+        recovery_file.parent.mkdir(parents=True)
+        recovery_file.write_text(json.dumps({"type": "session", "id": recovery_id, "cwd": str(workdir)}) + "\n")
+        tmux("set-environment", "-g", "XDG_DATA_HOME", str(recovery_root))
+        recoverable = {**restart_archive, "provider": "omp", "pid": 42424502,
+                       "session_id": recovery_id, "cwd": "", "session_file": "",
+                       "title": "RecoverMetadataTask", "project": "recovery-project"}
+        (history_dir / "recovery.json").write_text(json.dumps([recoverable]))
+        open_history('focus = "history"\n')
+        search_history("RecoverMetadataTask")
+        launch_count = len(launches())
+        key("s")
+        recovered = wait_for(lambda: launches()[launch_count] if len(launches()) > launch_count else None,
+                             "old cwd-less archive failed exact metadata recovery")
+        assert recovered["provider"] == "omp" and recovered["argv"] == ["--resume", str(recovery_file)], recovered
+        assert recovered["cwd"] == str(workdir), recovered
+        wait_for(lambda: current().endswith(recovered["pane"]), "recovered archive failed navigation")
+        print("PASS legacy cwd-less archive restores using exact provider header metadata")
     finally:
         # Detach the owned client before terminating only this unique test server.
         if client and client.poll() is None and client_name:

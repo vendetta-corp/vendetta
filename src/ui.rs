@@ -42,19 +42,20 @@ struct Row {
     key: String,
     parent: Option<String>,
     kind: Kind,
-    pane: usize,
+    pane: Option<usize>,
+    archive: Option<usize>,
     members: Vec<usize>,
     label: String,
 }
 
 impl Row {
-    fn target(&self, panes: &[Pane]) -> String {
-        let p = &panes[self.pane];
-        match self.kind {
+    fn target(&self, panes: &[Pane]) -> Option<String> {
+        let p = panes.get(self.pane?)?;
+        Some(match self.kind {
             Kind::Session => p.session.clone(),
             Kind::Window => format!("{}:{}", p.session, p.window),
             Kind::Pane => format!("{}:{}.{}", p.session, p.window, p.id),
-        }
+        })
     }
 }
 
@@ -98,6 +99,7 @@ enum Mode {
 
 struct App {
     panes: Vec<Pane>,
+    server: String,
     history: Vec<crate::history::Entry>,
     deleted_history: HashSet<(String, String, u32, String)>,
     history_rows: Vec<usize>,
@@ -253,6 +255,7 @@ impl App {
     fn new(config: Config) -> Self {
         Self {
             panes: vec![],
+            server: String::new(),
             history: vec![],
             deleted_history: HashSet::new(),
             history_rows: vec![],
@@ -315,6 +318,24 @@ impl App {
             .map(|i| &self.history[*i])
     }
 
+    fn selected_entry(&self) -> Option<&crate::history::Entry> {
+        if self.focus == Focus::History {
+            self.selected_history()
+        } else {
+            self.rows
+                .get(self.selected)
+                .and_then(|row| row.archive)
+                .and_then(|index| self.history.get(index))
+        }
+    }
+
+    fn remove_history(&mut self, entry: &crate::history::Entry) {
+        let key = entry.agent_key();
+        self.deleted_history.insert(key.clone());
+        self.history.retain(|entry| entry.agent_key() != key);
+        self.rebuild();
+    }
+
     fn selected_pane(&self) -> Option<&Pane> {
         if let Some(target) = &self.interaction {
             return self.panes.iter().find(|p| target.matches(p));
@@ -325,7 +346,8 @@ impl App {
         } else {
             self.rows
                 .get(self.selected)
-                .map(|row| &self.panes[row.pane])
+                .and_then(|row| row.pane)
+                .and_then(|index| self.panes.get(index))
         }
     }
 
@@ -336,7 +358,7 @@ impl App {
         } else {
             self.rows
                 .get(self.selected)
-                .map(|row| row.target(&self.panes))
+                .and_then(|row| row.target(&self.panes))
         }
     }
 
@@ -353,7 +375,7 @@ impl App {
         // sorting appends new agents in the order supplied by the latest scan.
         entries.sort_by_key(|entry| order.get(&entry.agent_key()).copied().unwrap_or(usize::MAX));
         self.history = entries;
-        self.rebuild_history();
+        self.rebuild();
         if let Some(index) = key.and_then(|key| {
             self.history_rows
                 .iter()
@@ -594,8 +616,83 @@ impl App {
         let old = self.rows.get(self.selected).map(|r| r.key.clone());
         let query = self.query.to_lowercase();
         let words: Vec<_> = query.split_whitespace().collect();
+        // Archives describe locations by name/index, never by live tmux IDs.
+        // Check occupancy before applying filters: a hidden process still owns its tab.
+        let mut archives: HashMap<String, Vec<(u32, usize)>> = HashMap::new();
+        for (i, entry) in self.history.iter().enumerate() {
+            if !entry.exited
+                || entry.project.is_empty()
+                || !crate::history::same_server(&entry.server, &self.server)
+                || !self.agent_filter.matches_provider(&entry.provider)
+                || (self.attention_only && !entry.activity().attention())
+            {
+                continue;
+            }
+            let Some(index) = entry
+                .tab
+                .split_once(':')
+                .and_then(|(index, _)| index.parse::<u32>().ok())
+            else {
+                continue;
+            };
+            let project_panes = self
+                .panes
+                .iter()
+                .filter(|pane| pane.session_name == entry.project);
+            let occupied = project_panes.clone().any(|pane| {
+                pane.window_index == index
+                    && !pane.dead
+                    && (!pane.agents.is_empty()
+                        || !matches!(
+                            pane.command
+                                .rsplit('/')
+                                .next()
+                                .unwrap_or(&pane.command)
+                                .trim_start_matches('-'),
+                            "sh" | "bash"
+                                | "dash"
+                                | "zsh"
+                                | "fish"
+                                | "ksh"
+                                | "mksh"
+                                | "tcsh"
+                                | "csh"
+                                | "nu"
+                        ))
+            });
+            if occupied {
+                continue;
+            }
+            let searchable = format!(
+                "{} {} {} {} {} {} {} {}",
+                entry.project,
+                entry.tab,
+                entry.title,
+                entry.provider,
+                entry.cwd,
+                entry.pane,
+                entry.detail,
+                entry.activity().label()
+            )
+            .to_lowercase();
+            if !words.iter().all(|word| searchable.contains(word)) {
+                continue;
+            }
+            let session = project_panes
+                .clone()
+                .next()
+                .map(|pane| pane.session.clone())
+                .unwrap_or_else(|| format!("archive-{}", entry.project));
+            archives.entry(session).or_default().push((index, i));
+        }
         let mut sessions: HashMap<String, Vec<usize>> = HashMap::new();
         for (i, p) in self.panes.iter().enumerate() {
+            if archives
+                .get(&p.session)
+                .is_some_and(|entries| entries.iter().any(|(index, _)| *index == p.window_index))
+            {
+                continue;
+            }
             if self.agent_filter != View::All
                 && !p
                     .agents
@@ -638,16 +735,30 @@ impl App {
             }
             sessions.entry(p.session.clone()).or_default().push(i);
         }
+        for session in archives.keys() {
+            sessions.entry(session.clone()).or_default();
+        }
+        let session_name = |session: &str, members: &[usize]| {
+            members
+                .first()
+                .map(|i| self.panes[*i].session_name.as_str())
+                .unwrap_or_else(|| self.history[archives[session][0].1].project.as_str())
+        };
         let mut sessions: Vec<_> = sessions.into_iter().collect();
-        sessions.sort_by(|(_, a), (_, b)| {
-            let pa = &self.panes[a[0]];
-            let pb = &self.panes[b[0]];
+        sessions.sort_by(|(sa, a), (sb, b)| {
+            let name_a = session_name(sa, a);
+            let name_b = session_name(sb, b);
             let order = match self.config.sort {
-                Sort::Name => pa
-                    .session_name
-                    .to_lowercase()
-                    .cmp(&pb.session_name.to_lowercase()),
-                Sort::Activity => pb.activity.cmp(&pa.activity),
+                Sort::Name => name_a.to_lowercase().cmp(&name_b.to_lowercase()),
+                Sort::Activity => {
+                    let activity = |members: &[usize]| {
+                        members
+                            .first()
+                            .map(|i| self.panes[*i].activity)
+                            .unwrap_or(0)
+                    };
+                    activity(b).cmp(&activity(a))
+                }
                 Sort::Status => {
                     let rank = |members: &[usize]| {
                         members
@@ -660,43 +771,69 @@ impl App {
                     rank(a).cmp(&rank(b))
                 }
             }
-            .then_with(|| pa.session_name.cmp(&pb.session_name));
+            .then_with(|| name_a.cmp(name_b));
             if self.reverse { order.reverse() } else { order }
         });
         let mut rows = Vec::new();
         for (session, mut members) in sessions {
             members.sort_by_key(|i| (self.panes[*i].window_index, self.panes[*i].index));
-            let representative = *members
+            let representative = members
                 .iter()
                 .find(|i| self.panes[**i].window_active && self.panes[**i].active)
-                .unwrap_or(&members[0]);
+                .or_else(|| members.first())
+                .copied();
             rows.push(Row {
                 key: session.clone(),
                 parent: None,
                 kind: Kind::Session,
                 pane: representative,
-                label: self.panes[representative].session_name.clone(),
+                archive: None,
+                label: session_name(&session, &members).to_owned(),
                 members: members.clone(),
             });
             if !self.is_expanded(&session) {
                 continue;
             }
-            let mut windows: Vec<Vec<usize>> = Vec::new();
+            let mut windows: std::collections::BTreeMap<u32, Vec<usize>> =
+                std::collections::BTreeMap::new();
             for i in members {
-                if windows
-                    .last()
-                    .is_some_and(|w| self.panes[w[0]].window == self.panes[i].window)
-                {
-                    windows.last_mut().unwrap().push(i);
-                } else {
-                    windows.push(vec![i]);
+                windows
+                    .entry(self.panes[i].window_index)
+                    .or_default()
+                    .push(i);
+            }
+            if let Some(entries) = archives.get(&session) {
+                for (index, _) in entries {
+                    windows.entry(*index).or_default();
                 }
             }
-            for window in windows {
-                let representative = *window
+            for (index, window) in windows {
+                if let Some(entries) = archives.get(&session) {
+                    for (_, archive) in entries.iter().filter(|(location, _)| *location == index) {
+                        let entry = &self.history[*archive];
+                        rows.push(Row {
+                            key: format!("archive:{:?}", entry.agent_key()),
+                            parent: Some(session.clone()),
+                            kind: Kind::Window,
+                            pane: None,
+                            archive: Some(*archive),
+                            members: vec![],
+                            label: if entry.title.is_empty() {
+                                entry.tab.clone()
+                            } else {
+                                format!("{index}: {}", entry.title)
+                            },
+                        });
+                    }
+                }
+                let Some(representative) = window
                     .iter()
                     .find(|i| self.panes[**i].active)
-                    .unwrap_or(&window[0]);
+                    .or_else(|| window.first())
+                    .copied()
+                else {
+                    continue;
+                };
                 let p = &self.panes[representative];
                 let key = format!("{}:{}", session, p.window);
                 let title = titles(window.iter().flat_map(|i| &self.panes[*i].agents));
@@ -704,7 +841,8 @@ impl App {
                     key: key.clone(),
                     parent: Some(session.clone()),
                     kind: Kind::Window,
-                    pane: representative,
+                    pane: Some(representative),
+                    archive: None,
                     label: format!(
                         "{}: {}{}",
                         p.window_index,
@@ -731,7 +869,8 @@ impl App {
                         key: format!("{key}.{}", p.id),
                         parent: Some(key.clone()),
                         kind: Kind::Pane,
-                        pane: i,
+                        pane: Some(i),
+                        archive: None,
                         label: format!(
                             "{} {}{}  {}",
                             p.index,
@@ -815,7 +954,7 @@ impl App {
             None
         } else {
             let target = self.selected_target();
-            if target.is_none() && self.focus == Focus::History {
+            if target.is_none() && self.selected_entry().is_some() {
                 self.error = self.closed_history_message();
             }
             target
@@ -826,7 +965,7 @@ impl App {
         let Some(row) = self.rows.get(self.selected).cloned() else {
             return;
         };
-        if open && row.kind != Kind::Pane {
+        if open && row.kind != Kind::Pane && row.archive.is_none() {
             if self.is_expanded(&row.key) {
                 self.move_by(1);
             } else {
@@ -834,7 +973,7 @@ impl App {
                 self.rebuild();
             }
         } else if !open {
-            if row.kind != Kind::Pane && self.is_expanded(&row.key) {
+            if row.kind != Kind::Pane && row.archive.is_none() && self.is_expanded(&row.key) {
                 self.expanded.insert(row.key, false);
                 self.rebuild();
             } else if let Some(parent) = row.parent
@@ -884,7 +1023,13 @@ impl App {
         let Some(current) = self.rows.get(self.selected) else {
             return;
         };
-        let session = &self.panes[current.pane].session;
+        let mut session = current;
+        while let Some(parent) = &session.parent {
+            let Some(row) = self.rows.iter().find(|row| &row.key == parent) else {
+                return;
+            };
+            session = row;
+        }
         let projects: Vec<_> = self
             .rows
             .iter()
@@ -894,7 +1039,7 @@ impl App {
             .collect();
         let Some(position) = projects
             .iter()
-            .position(|i| &self.panes[self.rows[*i].pane].session == session)
+            .position(|i| self.rows[*i].key == session.key)
         else {
             return;
         };
@@ -933,7 +1078,7 @@ impl App {
                         ))
                 })
             })
-            .map(|r| (r.kind, r.target(&self.panes)))
+            .filter_map(|r| r.target(&self.panes).map(|target| (r.kind, target)))
             .collect::<Vec<_>>();
         if !targets.is_empty() {
             self.mode = Mode::Kill {
@@ -1144,7 +1289,15 @@ impl App {
             } else {
                 String::new()
             };
-            let shortcuts = format!(" {focus} {help} ");
+            let shortcuts = if self.selected_entry().is_some_and(|entry| entry.exited) {
+                format!(
+                    " {} restore {} delete {help} ",
+                    self.config.keys.label(Action::RestoreHistory),
+                    self.config.keys.label(Action::Close),
+                )
+            } else {
+                format!(" {focus} {help} ")
+            };
             // Don't let lengthy user bindings displace the list title on a phone.
             if Span::raw(&shortcuts).width() + 20 <= tree_rect.width as usize {
                 block = block.title_top(Line::from(shortcuts).right_aligned());
@@ -1165,7 +1318,7 @@ impl App {
             let selected = self.focus == Focus::Tree
                 && self.interaction.is_none()
                 && self.selected == self.offset + visible;
-            let p = &self.panes[row.pane];
+            let p = row.pane.and_then(|index| self.panes.get(index));
             let state = states(row, &self.panes).min_by_key(|s| s.priority());
             let indent = match (row.kind, compact) {
                 (Kind::Session, _) => "",
@@ -1174,7 +1327,7 @@ impl App {
                 (Kind::Window, false) => "  ",
                 (Kind::Pane, false) => "    ",
             };
-            let arrow = if row.kind == Kind::Pane {
+            let arrow = if row.kind == Kind::Pane || row.archive.is_some() {
                 self.icons.get(Icon::Pane)
             } else if self.is_expanded(&row.key) {
                 self.icons.get(Icon::Expanded)
@@ -1224,17 +1377,17 @@ impl App {
                 .tree_area
                 .width
                 .saturating_sub(prefix.chars().count() as u16);
-            let suffix: Line = if p.dead {
-                "exited".into()
-            } else {
-                clean(&shorten_home(&p.cwd)).into()
+            let suffix: Line = match p {
+                Some(p) if !p.dead => clean(&shorten_home(&p.cwd)).into(),
+                _ => "exited".into(),
             };
             let label_width = if compact {
                 available
             } else {
                 (available / 2).min(48)
             };
-            let label = if compact && row.kind == Kind::Window && p.window_active {
+            let label = if compact && row.kind == Kind::Window && p.is_some_and(|p| p.window_active)
+            {
                 row.label
                     .strip_suffix(&format!(" {}", self.icons.get(Icon::Active)))
                     .unwrap_or(&row.label)
@@ -1257,6 +1410,15 @@ impl App {
                 Paragraph::new(prefix).style(style.fg(if selected { BLUE } else { MUTED })),
                 rect,
             );
+            if let Some(archive) = row.archive {
+                let (provider, _) = self.icons.provider(&self.history[archive].provider);
+                frame.render_widget(
+                    Paragraph::new(format!("{provider} {} (exited)", clean(label)))
+                        .style(style.fg(MUTED)),
+                    Rect::new(rect.x + (rect.width - available), rect.y, available, 1),
+                );
+                continue;
+            }
             if state.is_some() {
                 let label = Span::styled(
                     clean(label),
@@ -1305,7 +1467,9 @@ impl App {
             }
             let label_rect = Rect::new(rect.x + (rect.width - available), rect.y, label_width, 1);
             frame.render_widget(
-                Paragraph::new(clean(label)).style(style.fg(if row.kind == Kind::Session {
+                Paragraph::new(clean(label)).style(style.fg(if p.is_none() {
+                    MUTED
+                } else if row.kind == Kind::Session {
                     BLUE
                 } else {
                     FG
@@ -1444,9 +1608,7 @@ impl App {
                 "Typing in terminal · {} returns to navigation",
                 self.preview_return_keys()
             )
-        } else if self.focus == Focus::History
-            && self.selected_history().is_some_and(|entry| entry.exited)
-        {
+        } else if self.selected_entry().is_some_and(|entry| entry.exited) {
             format!(
                 "{} restore  {} delete history  {} tree/history  {} help",
                 self.config.keys.label(Action::RestoreHistory),
@@ -1545,23 +1707,29 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
     let history_config = config.history.clone();
     std::thread::spawn(move || {
         let mut monitor = Monitor::default();
-        let server = crate::history::server_identity(
-            worker_tmux
-                .call(&["display-message", "-p", "#{socket_path},#{pid}"])
-                .unwrap_or_default()
-                .trim(),
-        );
         loop {
+            let server = crate::history::server_identity(
+                worker_tmux
+                    .call(&["display-message", "-p", "#{socket_path},#{pid}"])
+                    .unwrap_or_default()
+                    .trim(),
+            );
             let result = worker_tmux
                 .panes()
-                .map(|mut panes| {
+                .and_then(|mut panes| {
+                    let current = crate::history::server_identity(
+                        worker_tmux
+                            .call(&["display-message", "-p", "#{socket_path},#{pid}"])?
+                            .trim(),
+                    );
+                    anyhow::ensure!(
+                        !server.is_empty() && server == current,
+                        "The tmux server changed while refreshing; waiting for a fresh snapshot."
+                    );
                     monitor.refresh(&mut panes);
-                    let history = if history_config.enabled && !server.is_empty() {
-                        crate::history::refresh(&server, &panes, history_config.max_entries)
-                    } else {
-                        vec![]
-                    };
-                    (panes, history)
+                    let history =
+                        crate::history::refresh(&server, &panes, history_config.max_entries);
+                    Ok((panes, history, server))
                 })
                 .map_err(|e| e.to_string());
             match sender.try_send(result) {
@@ -1609,10 +1777,10 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
             ) {
                 while let Ok(result) = receiver.try_recv() {
                     match result {
-                        Ok((panes, history)) => {
+                        Ok((panes, history, server)) => {
+                            app.server = server;
                             app.panes = panes;
                             app.update_history(history);
-                            app.rebuild();
                         }
                         Err(error) => app.error = error,
                     }
@@ -1894,8 +2062,9 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                             input.pop();
                         }
                         Some(Action::Confirm) if !input.trim().is_empty() => {
-                            if let Some(row) = app.rows.get(app.selected) {
-                                let target = row.target(&app.panes);
+                            if let Some(row) = app.rows.get(app.selected)
+                                && let Some(target) = row.target(&app.panes)
+                            {
                                 let args = match row.kind {
                                     Kind::Session => {
                                         vec!["rename-session", "-t", &target, "--", input.as_str()]
@@ -1979,8 +2148,10 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                 continue;
             }
             match action {
-                Some(Action::RestoreHistory | Action::Close) if app.focus == Focus::History => {
-                    if let Some(entry) = app.selected_history().cloned() {
+                Some(Action::RestoreHistory | Action::Close)
+                    if app.focus == Focus::History || app.selected_entry().is_some() =>
+                {
+                    if let Some(entry) = app.selected_entry().cloned() {
                         if !entry.exited {
                             app.error = "Select an exited history entry first.".into();
                         } else if action == Some(Action::RestoreHistory) {
@@ -1991,10 +2162,7 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                         } else {
                             match crate::history::delete(&entry) {
                                 Ok(()) => {
-                                    app.deleted_history.insert(entry.agent_key());
-                                    app.history.remove(app.history_rows[app.history_selected]);
-                                    app.rebuild_history();
-                                    app.keep_visible();
+                                    app.remove_history(&entry);
                                     app.error.clear();
                                 }
                                 Err(error) => app.error = error.to_string(),
@@ -2092,6 +2260,7 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                 Some(Action::ClearTags) => app.tags.clear(),
                 Some(Action::Tag) => {
                     if let Some(row) = app.rows.get(app.selected)
+                        && row.pane.is_some()
                         && !app.tags.remove(&row.key)
                     {
                         app.tags.insert(row.key.clone());
@@ -2099,18 +2268,22 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                 }
                 Some(Action::TagAll) => {
                     for row in app.rows.iter().skip(app.offset).take(app.height) {
-                        app.tags.insert(row.key.clone());
+                        if row.pane.is_some() {
+                            app.tags.insert(row.key.clone());
+                        }
                     }
                 }
                 Some(Action::Close) => app.kill_mode(false),
                 Some(Action::CloseTagged) => app.kill_mode(true),
-                Some(Action::Rename) => app.mode = Mode::Rename(String::new()),
+                Some(Action::Rename) if app.selected_target().is_some() => {
+                    app.mode = Mode::Rename(String::new());
+                }
                 Some(Action::Native) => return Ok(Some("native".into())),
                 Some(Action::Confirm) => {
                     if let Some(target) = app.selected_target() {
                         return Ok(Some(target));
                     }
-                    if app.focus == Focus::History {
+                    if app.selected_entry().is_some() {
                         app.error = app.closed_history_message();
                     }
                 }
@@ -2226,6 +2399,196 @@ mod tests {
         }
     }
 
+    fn archived(pane: &Pane) -> crate::history::Entry {
+        let mut entry = activity(pane, State::Input, 10);
+        entry.server = "/tmp/muxscope-test,100,1000".into();
+        entry.tab = format!("{}: {}", pane.window_index, pane.window_name);
+        entry.exited = true;
+        entry
+    }
+
+    #[test]
+    fn archives_replace_shell_tabs_without_becoming_live_targets() {
+        let mut app = App::new(Config {
+            view: View::All,
+            expand: Expand::Panes,
+            confirm_jumps: false,
+            relative_jumps: false,
+            ..Config::default()
+        });
+        app.server = "/tmp/muxscope-test,200,2000".into();
+        app.panes = panes();
+        let entry = archived(&app.panes[0]);
+        app.update_history(vec![entry.clone()]);
+        app.selected = app
+            .rows
+            .iter()
+            .position(|row| row.archive.is_some())
+            .unwrap();
+        assert_eq!(app.rows[app.selected].label, "0: Agent task");
+        assert!(app.selected_pane().is_none());
+        assert!(app.selected_target().is_none());
+        assert_eq!(app.selected_entry().unwrap().agent_key(), entry.agent_key());
+        assert!(app.activate_hint(app.selected).is_none());
+        app.kill_mode(false);
+        assert!(matches!(app.mode, Mode::Normal));
+        app.tags.insert(app.rows[app.selected].key.clone());
+        app.kill_mode(true);
+        assert!(matches!(app.mode, Mode::Normal));
+        assert!(!app.rows.iter().any(|row| {
+            row.pane.is_some_and(|i| app.panes[i].window_index == 0) && row.kind != Kind::Session
+        }));
+        let live = app
+            .rows
+            .iter()
+            .position(|row| row.kind == Kind::Window && row.archive.is_none())
+            .unwrap();
+        app.selected = live;
+        assert_eq!(app.selected_target().as_deref(), Some("$1:@1"));
+
+        // A real process owns the entire tab, even when a search hides it.
+        app.panes[1].command = "sleep".into();
+        app.query = entry.title.clone();
+        app.rebuild();
+        assert!(!app.rows.iter().any(|row| row.archive.is_some()));
+        assert_eq!(app.history.len(), 1);
+        app.focus = Focus::History;
+        assert_eq!(app.selected_entry().unwrap().agent_key(), entry.agent_key());
+        assert!(app.selected_target().is_none());
+        app.panes[1].dead = true;
+        app.rebuild();
+        assert!(app.rows.iter().any(|row| row.archive.is_some()));
+    }
+
+    #[test]
+    fn archive_locations_survive_closed_projects_and_reused_tmux_ids() {
+        let mut app = App::new(Config::default());
+        app.server = "/tmp/muxscope-test,200,2000".into();
+        let mut entry = archived(&panes()[0]);
+        entry.tab = "7: editor".into();
+        app.update_history(vec![entry.clone()]);
+        assert_eq!(
+            app.rows
+                .iter()
+                .map(|row| row.label.as_str())
+                .collect::<Vec<_>>(),
+            ["project", "7: Agent task"]
+        );
+        assert!(app.rows.iter().all(|row| row.target(&app.panes).is_none()));
+        app.selected = 1;
+        let key = app.rows[app.selected].key.clone();
+        let mut unrelated = tracked_panes().remove(0);
+        unrelated.session_name = "different-project".into();
+        app.panes.push(unrelated);
+        app.rebuild();
+        assert_eq!(app.rows[app.selected].key, key);
+        assert!(app.selected_pane().is_none());
+        app.move_project(1);
+        assert_eq!(app.rows[app.selected].label, "different-project");
+
+        // Restoring a project's name changes its live IDs, not archive selection.
+        app.panes[0].session_name = entry.project.clone();
+        app.panes[0].session = "$99".into();
+        app.selected = app.rows.iter().position(|row| row.key == key).unwrap();
+        app.rebuild();
+        assert_eq!(app.rows[app.selected].key, key);
+        assert_eq!(app.rows[app.selected].parent.as_deref(), Some("$99"));
+    }
+
+    #[test]
+    fn archive_refresh_and_deletion_preserve_other_conversations() {
+        let mut app = App::new(Config::default());
+        app.server = "/tmp/muxscope-test,200,2000".into();
+        let first = archived(&panes()[0]);
+        let mut second = archived(&panes()[2]);
+        second.title = "Another task".into();
+        second.session_id = "another-thread".into();
+        app.update_history(vec![first.clone(), second.clone()]);
+        app.selected = app
+            .rows
+            .iter()
+            .position(|row| row.label == "1: Another task")
+            .unwrap();
+        app.update_history(vec![second.clone(), first.clone()]);
+        assert_eq!(
+            app.selected_entry().unwrap().agent_key(),
+            second.agent_key()
+        );
+        app.remove_history(&first);
+        assert_eq!(
+            app.selected_entry().unwrap().agent_key(),
+            second.agent_key()
+        );
+        assert_eq!(app.history.len(), 1);
+        app.update_history(vec![first, second.clone()]);
+        assert_eq!(app.history.len(), 1);
+        assert_eq!(
+            app.selected_entry().unwrap().agent_key(),
+            second.agent_key()
+        );
+    }
+
+    #[test]
+    fn archive_tree_uses_provider_search_and_namespace_filters_not_history_visibility() {
+        let mut app = App::new(Config::default());
+        app.server = "/tmp/muxscope-test,200,2000".into();
+        app.config.history.enabled = false;
+        app.config.history.events.clear();
+        let entry = archived(&panes()[0]);
+        let mut foreign = entry.clone();
+        foreign.server = "/tmp/other-socket,100,1000".into();
+        foreign.title = "Foreign archive".into();
+        let mut unlocated = entry.clone();
+        unlocated.pid += 10;
+        unlocated.tab = "editor".into();
+        unlocated.title = "No recorded index".into();
+        app.update_history(vec![entry, foreign, unlocated]);
+        assert_eq!(
+            app.rows.iter().filter(|row| row.archive.is_some()).count(),
+            1
+        );
+        app.agent_filter = View::Omp;
+        app.rebuild();
+        assert!(app.rows.is_empty());
+        app.agent_filter = View::Codex;
+        app.query = "agent task project".into();
+        app.rebuild();
+        assert_eq!(app.rows[1].label, "0: Agent task");
+        app.query = "missing".into();
+        app.rebuild();
+        assert!(app.rows.is_empty());
+    }
+
+    #[test]
+    fn archive_rows_render_muted_with_restore_guidance_in_compact_and_full_views() {
+        let mut app = App::new(Config {
+            icons: crate::config::Icons::Text,
+            ..Config::default()
+        });
+        app.server = "/tmp/muxscope-test,200,2000".into();
+        app.config.history.enabled = false;
+        app.update_history(vec![archived(&panes()[0])]);
+        app.selected = 1;
+        for (width, height) in [(80, 24), (160, 40)] {
+            let mut terminal =
+                ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
+            terminal.draw(|frame| app.draw(frame)).unwrap();
+            let buffer = terminal.backend().buffer();
+            let row = app.tree_area.y + 1;
+            let text: String = (app.tree_area.x..app.tree_area.right())
+                .map(|x| buffer[(x, row)].symbol())
+                .collect();
+            let start = text.find("0: Agent task (exited)").unwrap();
+            assert_eq!(buffer[(app.tree_area.x + start as u16, row)].fg, MUTED);
+            let provider = text.find(app.icons.provider("codex").0).unwrap();
+            assert!(provider < start);
+            assert_eq!(buffer[(app.tree_area.x + provider as u16, row)].fg, MUTED);
+            let text: String = buffer.content().iter().map(|cell| cell.symbol()).collect();
+            assert!(text.contains("s restore"));
+            assert!(!text.contains("Preview · %"));
+        }
+    }
+
     fn rendered(app: &mut App, width: u16, height: u16) -> String {
         let mut terminal =
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
@@ -2290,7 +2653,7 @@ mod tests {
                 .rows
                 .iter()
                 .filter(|row| row.kind == Kind::Pane)
-                .map(|row| app.panes[row.pane].id.as_str())
+                .map(|row| app.panes[row.pane.unwrap()].id.as_str())
                 .collect();
             let expected_panes: Vec<_> = expected.iter().map(|i| format!("%{i}")).collect();
             assert_eq!(visible_panes, expected_panes, "{view}");
@@ -2672,7 +3035,10 @@ mod tests {
         assert_eq!(app.activate_hint(1), None);
         assert_eq!(app.selected, 3);
         assert!(matches!(app.mode, Mode::Normal));
-        assert_eq!(app.rows[app.selected].target(&app.panes), "$1:@0.%1");
+        assert_eq!(
+            app.rows[app.selected].target(&app.panes).as_deref(),
+            Some("$1:@0.%1")
+        );
 
         // A digit outside the viewport cannot select an offscreen row.
         assert_eq!(app.activate_hint(2), None);
@@ -2774,7 +3140,7 @@ mod tests {
         app.panes = panes();
         app.rebuild();
         assert_eq!(app.rows.len(), 6);
-        assert_eq!(app.rows[3].target(&app.panes), "$1:@0.%1");
+        assert_eq!(app.rows[3].target(&app.panes).as_deref(), Some("$1:@0.%1"));
         app.all_branches(false);
         assert_eq!(app.rows.len(), 1);
         app.branch(true);
@@ -2791,7 +3157,7 @@ mod tests {
         app.query = "%1".into();
         app.rebuild();
         assert_eq!(app.rows.len(), 3);
-        assert_eq!(app.rows[2].target(&app.panes), "$1:@0.%1");
+        assert_eq!(app.rows[2].target(&app.panes).as_deref(), Some("$1:@0.%1"));
     }
     #[test]
     fn selection_survives_refresh_and_linked_windows_are_unique() {

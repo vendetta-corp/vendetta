@@ -54,7 +54,8 @@ test("omp tracks questions, concurrent approvals, retries, root identity, and sh
     await emit("session_shutdown"); expect(existsSync(file)).toBe(false);
     expect(history().at(-1).detail).toBe("Session ended");
     expect(history().some((entry: any) => entry.detail === "Question needs an answer")).toBe(true);
-    expect(history().every((entry: any) => entry.server === `/tmp/test-socket,${process.pid},${entry.process_start}` && entry.pane === "%99" && entry.tmux_session === "$0")).toBe(true);
+    const boot = readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
+    expect(history().every((entry: { server: string; process_start: string; pane: string; tmux_session: string }) => entry.server === `/tmp/test-socket,${process.pid},${entry.process_start},${boot}` && entry.pane === "%99" && entry.tmux_session === "$0")).toBe(true);
     expect(JSON.stringify(history())).not.toContain("PRIVATE ARGUMENT");
   } finally {
     if (oldTmux === undefined) delete process.env.TMUX; else process.env.TMUX = oldTmux;

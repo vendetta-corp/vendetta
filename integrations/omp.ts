@@ -2,6 +2,7 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync, unlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { execFileSync } from "node:child_process";
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 
 export default function muxscope(pi: ExtensionAPI) {
@@ -32,7 +33,9 @@ export default function muxscope(pi: ExtensionAPI) {
     if (!/^\d+$/.test(serverPid)) return;
     const serverStat = readFileSync(`/proc/${serverPid}/stat`, "utf8");
     const serverStart = serverStat.slice(serverStat.lastIndexOf(")") + 1).trim().split(/\s+/)[19];
-    const server = `${socketAndPid},${serverStart}`;
+    const boot = readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
+    if (!serverStart || !boot) return;
+    const server = `${socketAndPid},${serverStart},${boot}`;
     const activity = signal.state === "running" ? "working"
       : signal.state === "approval" ? "approval"
       : signal.detail.startsWith("Turn complete") ? "completed"
@@ -42,12 +45,23 @@ export default function muxscope(pi: ExtensionAPI) {
     const signature = `${server}:${pane}:${session}:${activity}`;
     if (signature === historyLast) return;
     const historyDir = join(dir, "history");
+    let project = "", tab = "";
+    const tmuxSession = "$" + tmux.slice(tmux.lastIndexOf(",") + 1);
+    try {
+      const socket = socketAndPid.slice(0, socketAndPid.lastIndexOf(","));
+      const location = execFileSync("tmux", ["-S", socket, "display-message", "-p",
+        "-t", `${tmuxSession}:${pane}`, "#{session_id}\t#{session_name}\t#{window_index}: #{window_name}"],
+        { encoding: "utf8", timeout: 250, stdio: ["ignore", "pipe", "ignore"] }).trimEnd().split("\t");
+      if (location[0] === tmuxSession) {
+        project = location[1] ?? ""; tab = location[2] ?? "";
+      }
+    } catch { /* A closed pane must not prevent journaling its final event. */ }
     const file = join(historyDir, `hook-omp-${process.pid}-${signal.process_start}.json`);
     const temporary = join(historyDir, `.omp-${process.pid}.tmp`);
     mkdirSync(historyDir, { recursive: true, mode: 0o700 });
     let entries: any[] = [];
     try { const saved = JSON.parse(readFileSync(file, "utf8")); if (Array.isArray(saved)) entries = saved; } catch { /* First event. */ }
-    entries.push({ ...signal, server, pane, tmux_session: "$" + tmux.slice(tmux.lastIndexOf(",") + 1), title: "", project: "", tab: "", cwd, session_file: sessionFile });
+    entries.push({ ...signal, server, pane, tmux_session: tmuxSession, title: "", project, tab, cwd, session_file: sessionFile });
     writeFileSync(temporary, JSON.stringify(entries.slice(-256)), { mode: 0o600 });
     renameSync(temporary, file);
     historyLast = signature;

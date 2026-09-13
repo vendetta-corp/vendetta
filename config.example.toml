@@ -49,12 +49,13 @@ min_width = 120
 width_percent = 40
 
 [history]
-# Show activity below the tree; g switches keyboard focus.
+# Show activity below the tree; g switches focus. Gray tree archives remain if hidden.
 enabled = true
 height_percent = 50
 # Start with live agents in HUD order, then recorded exited conversations.
-# Keep order while open; s restores, x removes exited history only.
+# Keep order while open; s restores and x removes archives in either view.
 # Limit before filtering; exited entries retain their last recorded activity.
+# Archives survive restarts on the same tmux socket, within seven-day retention.
 max_entries = 200
 # Keep only selected lifecycle activities in the list.
 events = ["started", "working", "input", "approval", "completed", "interrupted", "stopped", "error", "detected"]

@@ -219,6 +219,7 @@ for count in range(900):
         history_server = tmux("display-message", "-p", "#{socket_path},#{pid}")
         server_stat = Path("/proc/" + history_server.rsplit(",", 1)[1] + "/stat").read_text()
         history_server += "," + server_stat.rsplit(")", 1)[1].split()[19]
+        history_server += "," + Path("/proc/sys/kernel/random/boot_id").read_text().strip()
         history_pid = int(tmux("display-message", "-p", "-t", fixture, "#{pane_pid}"))
         history_start = Path(f"/proc/{history_pid}/stat").read_text().rsplit(")", 1)[1].split()[19]
         tmux("select-pane", "-t", fixture, "-T", "History live fixture")

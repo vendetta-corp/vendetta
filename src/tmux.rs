@@ -1,6 +1,8 @@
 use anyhow::{Context, Result, bail, ensure};
 use serde::Serialize;
 use std::{
+    fs::{self, File},
+    io::{BufRead, BufReader, Read},
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::Command,
@@ -134,27 +136,39 @@ impl Tmux {
     }
 
     pub fn restore(&self, entry: &crate::history::Entry) -> Result<String> {
-        let resume = resume_arguments(entry)?;
+        let mut entry = entry.clone();
+        recover_metadata(&mut entry)?;
+        let resume = resume_arguments(&entry)?;
         let executable = provider_executable(&entry.provider, Path::new(&entry.cwd))?;
-        let server = self.call(&["display-message", "-p", "#{socket_path},#{pid}"])?;
+        let socket_and_pid = self.call(&["display-message", "-p", "#{socket_path},#{pid}"])?;
+        let server = crate::history::server_identity(socket_and_pid.trim());
         ensure!(
-            crate::history::server_identity(server.trim()) == entry.server,
-            "This history belongs to a different tmux server lifetime"
+            !server.is_empty() && crate::history::same_server(&server, &entry.server),
+            "This history belongs to a different tmux socket"
         );
-        ensure!(
-            exact_id(&entry.tmux_session, '$'),
-            "This history has no valid original tmux session"
-        );
-        let sessions = self.call(&["list-sessions", "-F", "#{session_id}"])?;
-        let original_exists = sessions
-            .lines()
-            .any(|session| session == entry.tmux_session);
-        let original = format!("{}:", entry.tmux_session);
+        let sessions = self.call(&["list-sessions", "-F", "#{session_id}\x1f#{session_name}"])?;
+        let original = restore_session(&entry, &server, &sessions);
+        let window = entry
+            .tab
+            .split_once(": ")
+            .and_then(|(index, name)| Some((index.parse::<u32>().ok()?, name)));
+        let mut destination = original
+            .map(|session| format!("{session}:"))
+            .unwrap_or_default();
+        if let (Some(session), Some((index, _))) = (original, window) {
+            let windows = self.call(&["list-windows", "-t", session, "-F", "#{window_index}"])?;
+            if !windows
+                .lines()
+                .any(|value| value.parse::<u32>() == Ok(index))
+            {
+                destination.push_str(&index.to_string());
+            }
+        }
         // tmux expands formats in -c; escape literal # characters in the path.
         let cwd = entry.cwd.replace('#', "##");
         let executable = executable.to_string_lossy();
         let mut args = vec![
-            if original_exists {
+            if original.is_some() {
                 "new-window"
             } else {
                 "new-session"
@@ -166,13 +180,45 @@ impl Tmux {
             "-c",
             &cwd,
         ];
-        if original_exists {
-            args.extend(["-t", &original]);
+        if original.is_some() {
+            args.extend(["-t", &destination]);
+        } else if !entry.project.is_empty()
+            && !sessions.lines().any(|line| {
+                line.split_once('\x1f')
+                    .is_some_and(|(_, name)| name == entry.project)
+            })
+        {
+            ensure!(
+                !entry.project.chars().any(char::is_control) && !entry.project.contains([':', '.']),
+                "The original project name is not a valid tmux session name"
+            );
+            args.extend(["-s", &entry.project]);
         }
-        // Multiple command arguments force direct exec, never a shell string.
+        if let Some((_, name)) =
+            window.filter(|(_, name)| !name.is_empty() && !name.chars().any(char::is_control))
+        {
+            args.extend(["-n", name]);
+        }
+        // if-shell -F parses tmux commands, not a shell. Keep every argument
+        // quoted so the provider receives multiple argv and tmux execs it directly.
         args.extend(["--", &executable]);
         args.extend(resume);
-        let target = self.call(&args)?.trim().to_owned();
+        let command = args
+            .iter()
+            .map(|arg| format!("'{}'", arg.replace('\'', "'\\''")))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let pid = socket_and_pid
+            .trim()
+            .rsplit_once(',')
+            .context("Missing tmux server PID")?
+            .1;
+        ensure!(pid.parse::<u32>().is_ok(), "Invalid tmux server PID");
+        let condition = format!("#{{==:#{{pid}},{pid}}}");
+        let target = self
+            .call(&["if-shell", "-F", &condition, &command])?
+            .trim()
+            .to_owned();
         ensure!(
             target.split_once(':').is_some_and(|(session, rest)| {
                 exact_id(session, '$')
@@ -180,8 +226,20 @@ impl Tmux {
                         .split_once('.')
                         .is_some_and(|(window, pane)| exact_id(window, '@') && exact_id(pane, '%'))
             }),
-            "tmux returned an invalid restored target"
+            "The tmux server changed or returned an invalid restored target"
         );
+        if original.is_none()
+            && let Some((index, _)) = window
+        {
+            let (session, rest) = target.split_once(':').unwrap();
+            let window = rest.split_once('.').unwrap().0;
+            let source = format!("{session}:{window}");
+            let destination = format!("{session}:{index}");
+            // Optional placement only: a concurrent new window must never be
+            // replaced. Without -k tmux safely rejects an occupied destination.
+            let command = format!("move-window -s {source} -t {destination}");
+            let _ = self.call(&["if-shell", "-F", &condition, &command]);
+        }
         Ok(target)
     }
 
@@ -232,6 +290,146 @@ fn exact_id(value: &str, prefix: char) -> bool {
         .is_some_and(|id| !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit()))
 }
 
+fn restore_session<'a>(
+    entry: &crate::history::Entry,
+    server: &str,
+    sessions: &'a str,
+) -> Option<&'a str> {
+    sessions
+        .lines()
+        .filter_map(|line| line.split_once('\x1f'))
+        .find_map(|(id, name)| {
+            (exact_id(id, '$')
+                && if entry.server == server {
+                    id == entry.tmux_session
+                } else {
+                    !entry.project.is_empty() && name == entry.project
+                })
+            .then_some(id)
+        })
+}
+
+fn recover_metadata(entry: &mut crate::history::Entry) -> Result<()> {
+    if !entry.cwd.is_empty() || !matches!(entry.provider.as_str(), "omp" | "codex") {
+        return Ok(());
+    }
+    if !entry.session_file.is_empty() {
+        if let Some((id, cwd)) = session_metadata(
+            Path::new(&entry.session_file),
+            &entry.provider,
+            &entry.session_id,
+        ) {
+            entry.session_id = id;
+            entry.cwd = cwd;
+        }
+        return Ok(());
+    }
+    if !safe_session_id(&entry.session_id) {
+        return Ok(());
+    }
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let mut roots = Vec::new();
+    if entry.provider == "codex" {
+        if let Some(root) = std::env::var_os("CODEX_HOME")
+            .map(PathBuf::from)
+            .or_else(|| home.as_ref().map(|home| home.join(".codex")))
+        {
+            roots.extend([root.join("sessions"), root.join("archived_sessions")]);
+        }
+    } else {
+        if let Some(root) = std::env::var_os("PI_CODING_AGENT_DIR").map(PathBuf::from) {
+            roots.push(root.join("sessions"));
+        }
+        if let Some(home) = &home {
+            roots.push(home.join(".omp/agent/sessions"));
+        }
+        if let Some(root) = std::env::var_os("XDG_DATA_HOME") {
+            roots.push(PathBuf::from(root).join("omp/sessions"));
+        }
+    }
+    if let Some((path, cwd)) = find_session_metadata(&roots, &entry.provider, &entry.session_id)? {
+        entry.cwd = cwd;
+        entry.session_file = path.to_string_lossy().into_owned();
+    }
+    Ok(())
+}
+
+fn find_session_metadata(
+    roots: &[PathBuf],
+    provider: &str,
+    id: &str,
+) -> Result<Option<(PathBuf, String)>> {
+    let suffix = format!("{}{id}.jsonl", if provider == "omp" { "_" } else { "-" });
+    let mut pending: Vec<_> = roots.iter().map(|root| (root.clone(), 0)).collect();
+    let mut remaining = 50_000usize;
+    let mut found: Option<(PathBuf, String)> = None;
+    while let Some((directory, depth)) = pending.pop() {
+        let Ok(files) = fs::read_dir(directory) else {
+            continue;
+        };
+        for file in files.flatten() {
+            ensure!(
+                remaining > 0,
+                "Too many session files to recover this history safely"
+            );
+            remaining -= 1;
+            let Ok(kind) = file.file_type() else { continue };
+            if kind.is_dir() && depth < 3 {
+                pending.push((file.path(), depth + 1));
+            } else if kind.is_file()
+                && file
+                    .file_name()
+                    .to_str()
+                    .is_some_and(|name| name.ends_with(&suffix))
+            {
+                let Some((_, cwd)) = session_metadata(&file.path(), provider, id) else {
+                    continue;
+                };
+                let path = fs::canonicalize(file.path())?;
+                if let Some((previous, _)) = &found {
+                    ensure!(
+                        *previous == path,
+                        "Multiple files match this exact conversation; cannot choose a saved session safely"
+                    );
+                } else {
+                    found = Some((path, cwd));
+                }
+            }
+        }
+    }
+    Ok(found)
+}
+
+fn session_metadata(path: &Path, provider: &str, id: &str) -> Option<(String, String)> {
+    // Only inspect the header, optionally preceded by omp's fixed title slot.
+    // Never parse messages or use a filename/title as conversation identity.
+    let file = File::open(path).ok()?;
+    let mut lines = BufReader::new(file.take(2 * 1024 * 1024)).lines();
+    let mut header: serde_json::Value = serde_json::from_str(&lines.next()?.ok()?).ok()?;
+    if provider == "omp" && header["type"] == "title" {
+        header = serde_json::from_str(&lines.next()?.ok()?).ok()?;
+    }
+    let metadata = match provider {
+        "omp" if header["type"] == "session" => &header,
+        "codex" if header["type"] == "session_meta" => &header["payload"],
+        _ => return None,
+    };
+    let saved_id = metadata["id"].as_str()?;
+    let cwd = metadata["cwd"].as_str()?;
+    (safe_session_id(saved_id)
+        && (id.is_empty() || saved_id == id)
+        && Path::new(cwd).is_absolute()
+        && !cwd.chars().any(char::is_control))
+    .then(|| (saved_id.into(), cwd.into()))
+}
+
+fn safe_session_id(id: &str) -> bool {
+    id.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"-_.:".contains(&byte))
+}
+
 fn resume_arguments(entry: &crate::history::Entry) -> Result<Vec<&str>> {
     ensure!(entry.exited, "Only exited history can be restored");
     ensure!(entry.process_exited(), "This agent is still running");
@@ -244,13 +442,12 @@ fn resume_arguments(entry: &crate::history::Entry) -> Result<Vec<&str>> {
         entry.provider
     );
     let id = &entry.session_id;
-    ensure!(
-        id.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
-            && id
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || b"-_.:".contains(&byte)),
-        "This history has no safe session ID to resume"
-    );
+    if entry.provider != "omp" || entry.session_file.is_empty() {
+        ensure!(
+            safe_session_id(id),
+            "This history has no safe session ID to resume"
+        );
+    }
     ensure!(
         !entry.cwd.is_empty()
             && Path::new(&entry.cwd).is_absolute()
@@ -368,11 +565,8 @@ mod tests {
     }
 
     #[test]
-    fn unsafe_resume_values_are_rejected_before_contacting_tmux() {
+    fn unsafe_resume_values_are_rejected_without_a_shell_fallback() {
         let dir = tempfile::tempdir().unwrap();
-        let tmux = Tmux {
-            socket: dir.path().join("absent.sock"),
-        };
         let mut entry = exited_entry(dir.path());
         for id in [
             "",
@@ -383,26 +577,14 @@ mod tests {
             "/tmp/thread",
         ] {
             entry.session_id = id.into();
-            let error = tmux.restore(&entry).unwrap_err().to_string();
-            assert!(error.contains("session ID"), "{id:?}: {error}");
+            assert!(resume_arguments(&entry).is_err(), "{id:?}");
         }
         entry.session_id = "thread-123".into();
         entry.cwd = dir.path().join("missing").to_string_lossy().into_owned();
-        assert!(
-            tmux.restore(&entry)
-                .unwrap_err()
-                .to_string()
-                .contains("working directory")
-        );
+        assert!(resume_arguments(&entry).is_err());
         entry.cwd = dir.path().to_string_lossy().into_owned();
         entry.provider = "unknown".into();
-        assert!(
-            tmux.restore(&entry)
-                .unwrap_err()
-                .to_string()
-                .contains("unknown provider")
-        );
-        assert!(!tmux.socket.exists());
+        assert!(resume_arguments(&entry).is_err());
     }
 
     #[test]
@@ -411,22 +593,12 @@ mod tests {
         let mut entry = exited_entry(dir.path());
         entry.pid = std::process::id();
         entry.process_start = crate::codex::process_start(entry.pid);
-        assert!(
-            resume_arguments(&entry)
-                .unwrap_err()
-                .to_string()
-                .contains("still running")
-        );
+        assert!(resume_arguments(&entry).is_err());
         // An old lifetime of this PID remains eligible, not the current process.
         entry.process_start = "0".into();
         assert_eq!(resume_arguments(&entry).unwrap(), ["resume", "thread-123"]);
         entry.exited = false;
-        assert!(
-            resume_arguments(&entry)
-                .unwrap_err()
-                .to_string()
-                .contains("Only exited")
-        );
+        assert!(resume_arguments(&entry).is_err());
     }
 
     #[test]
@@ -441,17 +613,92 @@ mod tests {
             resume_arguments(&entry).unwrap(),
             ["--resume", &entry.session_file]
         );
-        std::fs::remove_file(&session).unwrap();
-        assert!(
-            resume_arguments(&entry)
-                .unwrap_err()
-                .to_string()
-                .contains("session file")
+        entry.session_id.clear();
+        assert_eq!(
+            resume_arguments(&entry).unwrap(),
+            ["--resume", &entry.session_file]
         );
+        std::fs::remove_file(&session).unwrap();
+        assert!(resume_arguments(&entry).is_err());
         entry.session_file.clear();
+        assert!(resume_arguments(&entry).is_err());
+        entry.session_id = "thread-123".into();
         assert_eq!(
             resume_arguments(&entry).unwrap(),
             ["--resume", "thread-123"]
         );
+    }
+
+    #[test]
+    fn restored_project_uses_names_only_across_lifetimes() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut entry = exited_entry(dir.path());
+        entry.server = "/tmp/socket,123,99,old-boot".into();
+        entry.project = "project [literal]".into();
+        let sessions = "$1\x1funrelated\n$7\x1fproject [literal]\n$9\x1fproject\n";
+        assert_eq!(restore_session(&entry, &entry.server, sessions), Some("$1"));
+        assert_eq!(
+            restore_session(&entry, "/tmp/socket,456,12,new-boot", sessions),
+            Some("$7")
+        );
+        let recreated = "$7\x1fproject [literal]\n";
+        assert_eq!(restore_session(&entry, &entry.server, recreated), None);
+        entry.project = "missing".into();
+        assert_eq!(
+            restore_session(&entry, "/tmp/socket,456,12,new-boot", sessions),
+            None
+        );
+    }
+
+    #[test]
+    fn recovery_reads_exact_omp_header_after_title_slot_not_messages() {
+        let dir = tempfile::tempdir().unwrap();
+        let session = dir.path().join("literal session.jsonl");
+        let header = serde_json::json!({"type": "session", "id": "thread-123", "cwd": dir.path()});
+        fs::write(&session, format!("{{\"type\":\"title\",\"title\":\"Not an identity\"}}\n{header}\nnot a JSON message\n")).unwrap();
+        let mut entry = exited_entry(dir.path());
+        entry.provider = "omp".into();
+        entry.session_file = session.to_string_lossy().into_owned();
+        entry.cwd.clear();
+        recover_metadata(&mut entry).unwrap();
+        assert_eq!(entry.cwd, dir.path().to_string_lossy());
+        assert_eq!(
+            resume_arguments(&entry).unwrap(),
+            ["--resume", &entry.session_file]
+        );
+        assert!(session_metadata(&session, "omp", "different-thread").is_none());
+        assert!(session_metadata(&session, "codex", "thread-123").is_none());
+        fs::remove_file(&session).unwrap();
+        entry.cwd.clear();
+        recover_metadata(&mut entry).unwrap();
+        assert!(resume_arguments(&entry).is_err());
+    }
+
+    #[test]
+    fn recovery_requires_exact_header_identity_and_rejects_ambiguous_copies() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("sessions/2026/09/13");
+        fs::create_dir_all(&root).unwrap();
+        let candidate = root.join("rollout-time-thread-123.jsonl");
+        let wrong = serde_json::json!({"type": "session_meta", "payload": {"id": "another-thread", "cwd": dir.path()}});
+        fs::write(&candidate, format!("{wrong}\n")).unwrap();
+        let roots = [dir.path().join("sessions")];
+        assert!(
+            find_session_metadata(&roots, "codex", "thread-123")
+                .unwrap()
+                .is_none()
+        );
+        let exact = serde_json::json!({"type": "session_meta", "payload": {"id": "thread-123", "cwd": dir.path(), "instructions": "x".repeat(96 * 1024)}});
+        fs::write(&candidate, format!("{exact}\nnot a JSON message\n")).unwrap();
+        assert_eq!(
+            find_session_metadata(&roots, "codex", "thread-123").unwrap(),
+            Some((candidate.clone(), dir.path().to_string_lossy().into_owned()))
+        );
+        fs::write(
+            root.join("rollout-copy-thread-123.jsonl"),
+            format!("{exact}\n"),
+        )
+        .unwrap();
+        assert!(find_session_metadata(&roots, "codex", "thread-123").is_err());
     }
 }

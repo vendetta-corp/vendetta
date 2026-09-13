@@ -94,6 +94,7 @@ min_width = 60
 
         server = tmux('display-message', '-p', '#{socket_path},#{pid}')
         server += ',' + process_start(server.rsplit(',', 1)[1])
+        server += ',' + Path('/proc/sys/kernel/random/boot_id').read_text().strip()
         now = int(time.time() * 1000)
         entries = []
         for i, target in enumerate([pane, second]):

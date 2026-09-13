@@ -104,6 +104,7 @@ with open(sys.argv[1], "ab", buffering=0) as log:
         socket = tmux('display-message', '-p', '-t', first, '#{socket_path}')
         server = tmux('display-message', '-p', '#{socket_path},#{pid}')
         server += ',' + start(server.rsplit(',', 1)[1])
+        server += ',' + Path('/proc/sys/kernel/random/boot_id').read_text().strip()
         state = temp / 'state'
         history = state / 'muxscope/history'
         history.mkdir(parents=True)

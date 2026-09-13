@@ -249,8 +249,9 @@ test("opencode bounds private history and persists only content-free process and
     expect(state().pid).toBe(process.pid);
     const processStat = readFileSync(`/proc/${process.pid}/stat`, "utf8");
     expect(state().process_start).toBe(processStat.slice(processStat.lastIndexOf(")") + 1).trim().split(/\s+/)[19]);
-    expect(history().every(entry => entry.server === `/tmp/test-socket,${process.pid},${entry.process_start}`
-      && entry.pane === "%98" && entry.tmux_session === "$0" && entry.title === "" && entry.project === "" && entry.tab === "")).toBe(true);
+    const boot = readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
+    expect(history().every(entry => entry.server === `/tmp/test-socket,${process.pid},${entry.process_start},${boot}`
+      && entry.pane === "%98" && entry.tmux_session === "$0")).toBe(true);
     expect(statSync(file).mode & 0o777).toBe(0o600);
     const historyDir = join(dir, "muxscope", "history");
     expect(statSync(join(dir, "muxscope")).mode & 0o777).toBe(0o700);

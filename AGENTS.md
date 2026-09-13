@@ -42,13 +42,19 @@ access is required at runtime.
   conversation in a new window in the original session, or a new session when it
   has closed. Require usable provider/session/cwd metadata; never guess a session.
   `x` deletes exited history only, preserving conversation files and processes;
-  the tree keeps its existing close confirmation. Persist deletion across refresh
+  live tree targets keep their existing close confirmation. Persist deletion across refresh
   and reopen. A restored conversation replaces its archived process. Keep live
   idle/waiting agents. Dedupe across linked sessions
   before limits and filters. Identify agents by server, provider, PID, and process start time. Keep selection on the
   same agent when its event is replaced, and reject closed targets. Use icons for
   activity states, without redundant text
-  labels. Never reuse history across tmux server lifetimes.
+  labels. Retain archives across server/boot lifetimes on the same socket; never
+  reuse old live tmux IDs. Include boot identity in live matching. Place gray
+  archives at recorded project/window indices when empty or shell-only; a new
+  non-shell process takes precedence, with the archive retained in history.
+  `s` restores and `x` deletes archives in either view, including with the history
+  panel hidden. Recover missing Codex/omp cwd only from exact session headers;
+  never guess unrecorded project/window locations.
 - Tab and Shift+Tab select the next and previous project headers, wrapping among
   filtered sessions and skipping their tabs and panes. Enter opens the selection.
 - Provider badges and status icons accompany titles. Session rows show one

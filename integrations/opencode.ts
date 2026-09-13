@@ -4,6 +4,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync, unlinkSync } from "
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { execFileSync } from "node:child_process";
 import type { Plugin } from "@opencode-ai/plugin";
 
 type Signal = {
@@ -57,7 +58,8 @@ const muxscope: Plugin = async ({ client }) => {
       const socketAndPid = tmux.slice(0, tmux.lastIndexOf(","));
       const pid = socketAndPid.slice(socketAndPid.lastIndexOf(",") + 1);
       const start = /^\d+$/.test(pid) ? startTime(pid) : "";
-      if (start) tmuxIdentity = { server: `${socketAndPid},${start}`, pane,
+      const boot = readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
+      if (start && boot) tmuxIdentity = { server: `${socketAndPid},${start},${boot}`, pane,
         tmux_session: "$" + tmux.slice(tmux.lastIndexOf(",") + 1) };
     }
   } catch { /* Missing tmux identity must not disable current state. */ }
@@ -82,6 +84,17 @@ const muxscope: Plugin = async ({ client }) => {
       : signal.detail === "Session ended" ? "stopped" : "started";
     const signature = `${tmuxIdentity.server}:${tmuxIdentity.pane}:${signal.session_id}:${activity}`;
     if (signature === historyLast) return;
+    let project = "", tab = "";
+    try {
+      const socket = tmuxIdentity.server.split(",").slice(0, -3).join(",");
+      const location = execFileSync("tmux", ["-S", socket, "display-message", "-p",
+        "-t", `${tmuxIdentity.tmux_session}:${tmuxIdentity.pane}`,
+        "#{session_id}\t#{session_name}\t#{window_index}: #{window_name}"],
+        { encoding: "utf8", timeout: 250, stdio: ["ignore", "pipe", "ignore"] }).trimEnd().split("\t");
+      if (location[0] === tmuxIdentity.tmux_session) {
+        project = location[1] ?? ""; tab = location[2] ?? "";
+      }
+    } catch { /* Final events remain durable after their pane closes. */ }
     const historyDir = join(dir, "history");
     const file = join(historyDir, `hook-opencode-${process.pid}-${processStart}.json`);
     mkdirSync(historyDir, { recursive: true, mode: 0o700 });
@@ -90,7 +103,7 @@ const muxscope: Plugin = async ({ client }) => {
       const saved = JSON.parse(readFileSync(file, "utf8"));
       if (Array.isArray(saved)) entries = saved.slice(-255);
     } catch { /* First event or damaged history. */ }
-    entries.push({ ...signal, ...tmuxIdentity, title: "", project: "", tab: "", cwd: process.cwd() });
+    entries.push({ ...signal, ...tmuxIdentity, title: "", project, tab, cwd: process.cwd() });
     atomic(file, entries);
     historyLast = signature;
   }
