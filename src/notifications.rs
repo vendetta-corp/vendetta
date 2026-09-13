@@ -35,24 +35,13 @@ const MAX_STATE_BYTES: u64 = 4096;
 // Linux O_NOFOLLOW: state files must never follow a symlink supplied by another process.
 const NOFOLLOW: i32 = 0x20000;
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
     pub desktop: bool,
     pub label: String,
     pub include_title: bool,
     pub ntfy: Option<Ntfy>,
-}
-
-impl Default for Settings {
-    fn default() -> Self {
-        Self {
-            desktop: false,
-            label: "Muxscope".into(),
-            include_title: false,
-            ntfy: None,
-        }
-    }
 }
 
 #[derive(Clone, Deserialize)]
@@ -87,10 +76,10 @@ fn visible(character: char) -> bool {
 
 pub fn validate(settings: &Settings) -> Result<()> {
     ensure!(
-        !settings.label.trim().is_empty()
+        (settings.label.is_empty() || !settings.label.trim().is_empty())
             && settings.label.chars().count() <= 64
             && settings.label.chars().all(visible),
-        "notifications.label must contain 1..64 visible characters, without control characters"
+        "notifications.label must be empty or contain at most 64 visible characters, without control characters"
     );
     if let Some(ntfy) = &settings.ntfy {
         validate_url(
@@ -210,8 +199,8 @@ pub fn command(socket: Option<PathBuf>, config: Option<PathBuf>, command: Comman
             ensure_enabled(&settings)?;
             let dispatcher = Dispatcher::new(&settings)?;
             dispatcher.test(Message {
-                title: settings.label,
-                body: "Notification delivery test".into(),
+                title: "Muxscope · Test notification".into(),
+                body: "Notification delivery is working.".into(),
             })?;
             println!("Notification test delivered through all configured backends");
             Ok(())
@@ -775,27 +764,33 @@ impl Message {
             _ => return None,
         };
         let event = match entry.activity? {
-            Activity::Input => "asked for input",
-            Activity::Approval => "asked for permission",
-            Activity::Completed => "completed",
+            Activity::Input => "needs input",
+            Activity::Approval => "needs approval",
+            Activity::Completed => "finished",
             Activity::Error => "reported an error",
             _ => return None,
         };
-        let mut body = format!("{provider}: {event}");
+        let mut body = String::new();
         if settings.include_title {
-            let title: String = entry
-                .title
-                .chars()
-                .filter(|character| visible(*character))
-                .take(120)
-                .collect();
-            if !title.trim().is_empty() {
-                body.push('\n');
-                body.push_str(title.trim());
-            }
+            body.extend(
+                entry
+                    .title
+                    .trim()
+                    .chars()
+                    .filter(|character| visible(*character))
+                    .take(120),
+            );
+        }
+        if body.trim().is_empty() {
+            body.clear();
+            body.push_str("Open Muxscope to view the session.");
+        }
+        if !settings.label.is_empty() {
+            body.push('\n');
+            body.push_str(settings.label.trim());
         }
         Some(Self {
-            title: settings.label.clone(),
+            title: format!("Muxscope · {provider} {event}"),
             body,
         })
     }
@@ -1300,8 +1295,9 @@ mod tests {
         };
         event.title = format!("A\r\n\t\u{202e}{}", "z".repeat(200));
         let message = Message::from_entry(&event, &settings).unwrap();
-        assert_eq!(message.title, "Chosen machine label");
-        let title = message.body.rsplit_once('\n').unwrap().1;
+        assert!(!message.title.contains(&settings.label));
+        let (title, label) = message.body.split_once('\n').unwrap();
+        assert_eq!(label, settings.label);
         assert_eq!(title.chars().count(), 120);
         assert!(title.chars().all(visible));
         assert!(title.starts_with('A'));

@@ -137,7 +137,7 @@ Add this to your existing Muxscope config:
 ```toml
 [notifications]
 desktop = true
-label = "Workstation"
+label = "" # Optional machine alias below the conversation title.
 include_title = false
 ```
 
@@ -181,10 +181,15 @@ secret. Omit it only when your endpoint intentionally allows unauthenticated
 publishing. Do not put tokens in the URL. Run `muxscope notify test` to check
 delivery, then `muxscope notify start`. Set `desktop = false` for mobile-only use.
 
-By default the payload contains only the configured `label`, provider, and event
-type. It does not send prompts, transcripts, tool arguments, working directories,
-or automatic project/machine names. `include_title = true` explicitly permits
-conversation/pane titles in notifications; those can contain private information.
+Notification headings identify the provider and event, such as **Muxscope · omp
+finished** or **Muxscope · Codex needs approval**. With `include_title = true`, the
+conversation/pane title appears underneath; otherwise the body is a generic
+instruction to open Muxscope. An optional `label` adds a machine alias below the
+body, useful when monitoring several computers. It is empty by default.
+
+Prompts, transcripts, tool arguments, working directories, and automatic machine
+names are never sent. Conversation/pane titles are opt-in because they may contain
+private information.
 The ntfy server receives notification content, and your phone may display it on
 its lock screen.
 
