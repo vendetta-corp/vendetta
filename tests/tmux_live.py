@@ -84,9 +84,12 @@ with tempfile.TemporaryDirectory(prefix="muxscope-live-") as temp:
     try:
         size = tmux("list-clients", "-F", "#{client_width} #{client_height}").splitlines()
         width, height = map(int, size[0].split()) if size else (160, 44)
+        # This scenario asserts full-layout chrome. Keep the owned client large
+        # enough even when the first live client is a phone-sized terminal.
+        width, height = max(width, 160), max(height, 44)
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", height, width, 0, 0))
         home = tmux("new-session", "-d", "-P", "-F", "#{pane_id}", "-s", SESSION,
-                    "-x", str(width), "-y", str(height), "-n", "home", "sleep 300")
+                    "-x", str(width), "-y", str(height), "-n", "home", "sleep", "300")
         owned = True
 
         def controlling_terminal():
@@ -99,8 +102,8 @@ with tempfile.TemporaryDirectory(prefix="muxscope-live-") as temp:
                                   preexec_fn=controlling_terminal)
         client_name = wait_for(lambda: next((line for line in tmux("list-clients", "-F", "#{client_name}").splitlines()
                                              if line == tty), None), "temporary client did not attach")
-        command = shlex.join([str(BINARY), "--socket", SOCKET, "--client", client_name])
-        chooser = tmux("new-window", "-P", "-F", "#{pane_id}", "-t", SESSION + ":", "-n", "chooser", command)
+        command = [str(BINARY), "--socket", SOCKET, "--client", client_name]
+        chooser = tmux("new-window", "-P", "-F", "#{pane_id}", "-t", SESSION + ":", "-n", "chooser", *command)
         tmux("switch-client", "-c", client_name, "-t", chooser)
         wait_for(lambda: "MUXSCOPE" in screen() and "AGENTS" in screen(), "installed default view did not render")
         snapshot = json.loads(subprocess.check_output([str(BINARY), "--socket", SOCKET, "snapshot"], text=True))
@@ -177,7 +180,7 @@ for count in range(900):
     time.sleep(0.3)
 ''')
         fixture = tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", SESSION + ":", "-n", "fixture",
-                       shlex.join(["python3", str(fixture_script)]))
+                       "python3", str(fixture_script))
         tmux("resize-window", "-t", fixture, "-x", "200", "-y", "80")
         wait_for(lambda: tmux("display-message", "-p", "-t", fixture, "#{pane_title}") == "Muxscope live OSC title",
                  "OSC title did not reach tmux")
@@ -261,14 +264,14 @@ for count in range(900):
         # Keep all direct-jump targets visible for the 18-row alphabet test.
         jump_config = Path(temp) / "jump-config.toml"
         jump_config.write_text("[history]\nenabled = false\n")
-        command = shlex.join([str(BINARY), "--socket", SOCKET, "--client", client_name, "--config", str(jump_config)])
-        chooser = tmux("new-window", "-P", "-F", "#{pane_id}", "-t", SESSION + ":", "-n", "chooser", command)
+        command = [str(BINARY), "--socket", SOCKET, "--client", client_name, "--config", str(jump_config)]
+        chooser = tmux("new-window", "-P", "-F", "#{pane_id}", "-t", SESSION + ":", "-n", "chooser", *command)
         tmux("switch-client", "-c", client_name, "-t", chooser)
         wait_for(lambda: "MUXSCOPE" in screen(), "direct-jump chooser did not render")
         jump_panes = []
         for index in range(6):
             jump_target = tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", SESSION + ":",
-                               "-n", f"jump-{index}", "sleep 300")
+                               "-n", f"jump-{index}", "sleep", "300")
             jump_panes.append(jump_target)
         key("Escape")
         key("/")
