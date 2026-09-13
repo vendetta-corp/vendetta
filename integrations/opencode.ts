@@ -7,9 +7,10 @@ import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import type { Plugin } from "@opencode-ai/plugin";
 
+type Activity = "started" | "working" | "input" | "approval" | "completed" | "error" | "stopped";
 type Signal = {
   provider: string; pid: number; process_start: string; session_id: string;
-  state: string; detail: string; updated_ms: number;
+  state: string; activity: Activity; detail: string; updated_ms: number;
 };
 type Session = {
   active: boolean; completed: boolean; failed: boolean; detail: string;
@@ -76,23 +77,17 @@ const muxscope: Plugin = async ({ client }) => {
 
   function journal(signal: Signal) {
     if (!tmuxIdentity) return;
-    const activity = signal.state === "running" ? "working"
-      : signal.state === "approval" ? "approval"
-      : signal.detail.startsWith("Turn complete") ? "completed"
-      : signal.detail.startsWith("Agent error") ? "error"
-      : signal.state === "input" ? "input"
-      : signal.detail === "Session ended" ? "stopped" : "started";
-    const signature = `${tmuxIdentity.server}:${tmuxIdentity.pane}:${signal.session_id}:${activity}`;
+    const signature = `${tmuxIdentity.server}:${tmuxIdentity.pane}:${signal.session_id}:${signal.activity}`;
     if (signature === historyLast) return;
-    let project = "", tab = "";
+    let project = "", tab = "", title = "";
     try {
       const socket = tmuxIdentity.server.split(",").slice(0, -3).join(",");
       const location = execFileSync("tmux", ["-S", socket, "display-message", "-p",
         "-t", `${tmuxIdentity.tmux_session}:${tmuxIdentity.pane}`,
-        "#{session_id}\t#{session_name}\t#{window_index}: #{window_name}"],
+        "#{session_id}\t#{session_name}\t#{window_index}: #{window_name}\t#{pane_title}"],
         { encoding: "utf8", timeout: 250, stdio: ["ignore", "pipe", "ignore"] }).trimEnd().split("\t");
       if (location[0] === tmuxIdentity.tmux_session) {
-        project = location[1] ?? ""; tab = location[2] ?? "";
+        project = location[1] ?? ""; tab = location[2] ?? ""; title = location.slice(3).join("\t");
       }
     } catch { /* Final events remain durable after their pane closes. */ }
     const historyDir = join(dir, "history");
@@ -103,7 +98,7 @@ const muxscope: Plugin = async ({ client }) => {
       const saved = JSON.parse(readFileSync(file, "utf8"));
       if (Array.isArray(saved)) entries = saved.slice(-255);
     } catch { /* First event or damaged history. */ }
-    entries.push({ ...signal, ...tmuxIdentity, title: "", project, tab, cwd: process.cwd() });
+    entries.push({ ...signal, ...tmuxIdentity, title, project, tab, cwd: process.cwd() });
     atomic(file, entries);
     historyLast = signature;
   }
@@ -114,12 +109,15 @@ const muxscope: Plugin = async ({ client }) => {
     const state = ended ? "idle" : current.approvals.size ? "approval"
       : current.questions.size ? "input" : current.active ? "running"
       : current.completed ? "input" : "idle";
+    const activity: Activity = ended ? "stopped" : current.approvals.size ? "approval"
+      : current.questions.size ? "input" : current.active ? "working"
+      : current.failed ? "error" : current.completed ? "completed" : "started";
     const detail = ended ? "Session ended" : current.approvals.size ? "Permission requested"
       : current.questions.size ? "Question needs an answer" : current.detail;
-    const signature = `${session}:${state}:${detail}`;
+    const signature = `${session}:${state}:${activity}:${detail}`;
     if (signature === last) return;
     const signal = { provider: "opencode", pid: process.pid, process_start: processStart,
-      session_id: session, state, detail, updated_ms: Date.now() };
+      session_id: session, state, activity, detail, updated_ms: Date.now() };
     try {
       mkdirSync(dir, { recursive: true, mode: 0o700 });
       atomic(destination, signal);

@@ -2384,6 +2384,7 @@ mod tests {
             process_start: "1".into(),
             session_id: "thread".into(),
             state,
+            activity: None,
             detail: String::new(),
             updated_ms: time,
             title: "Agent task".into(),

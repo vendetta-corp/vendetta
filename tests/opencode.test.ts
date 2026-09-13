@@ -7,7 +7,7 @@ import plugin from "../integrations/opencode";
 
 type Signal = {
   provider: string; pid: number; process_start: string; session_id: string;
-  state: string; detail: string; updated_ms: number;
+  state: string; activity: string; detail: string; updated_ms: number;
 };
 type HistoryEntry = Signal & {
   server: string; pane: string; tmux_session: string; title: string; project: string; tab: string;
@@ -85,6 +85,7 @@ test("opencode observes turn state and preserves concurrent permission/question 
     await emit("question.asked", { id: "question1", sessionID: "root", questions: [] });
     await emit("question.asked", { id: "question2", sessionID: "root", questions: [] });
     expect(state().state).toBe("input");
+    expect(state().activity).toBe("input");
     await emit("permission.asked", { id: "permission1", sessionID: "root" });
     await emit("permission.asked", { id: "permission2", sessionID: "root" });
     await emit("message.part.updated", { part: { type: "tool", sessionID: "root", callID: "other", state: { status: "completed" } } });
@@ -93,15 +94,20 @@ test("opencode observes turn state and preserves concurrent permission/question 
     await emit("permission.replied", { sessionID: "root", requestID: "unrelated", reply: "once" });
     await emit("permission.replied", { sessionID: "root", requestID: "permission1", reply: "once" });
     expect(state().state).toBe("approval");
+    expect(state().activity).toBe("approval");
     await emit("permission.replied", { sessionID: "root", requestID: "permission2", reply: "reject" });
     expect(state().state).toBe("input");
     await emit("question.replied", { sessionID: "root", requestID: "question1", answers: [] });
     expect(state().state).toBe("input");
     await emit("question.rejected", { sessionID: "root", requestID: "question2" });
     expect(state().state).toBe("running");
+    await emit("message.part.updated", { part: { type: "tool", sessionID: "root",
+      state: { status: "error", error: "private recoverable failure" } } });
+    expect(state().activity).toBe("working");
     await emit("session.error", { sessionID: "root", error: { name: "APIError", data: { message: "private failure" } } });
     const failed = state();
     expect(failed.state).toBe("input");
+    expect(failed.activity).toBe("error");
     await emit("session.status", { sessionID: "root", status: { type: "idle" } });
     await emit("session.idle", { sessionID: "root" });
     await emit("message.part.updated", { part: { type: "tool", sessionID: "root", state: { status: "running" } } });
@@ -110,8 +116,12 @@ test("opencode observes turn state and preserves concurrent permission/question 
     expect(state().state).toBe("running");
     await emit("session.status", { sessionID: "root", status: { type: "idle" } });
     expect(state().state).toBe("input");
-    expect(history().some(entry => entry.detail.startsWith("Agent error"))).toBe(true);
-    expect(history().at(-1).detail.startsWith("Turn complete")).toBe(true);
+    expect(history().map(entry => entry.activity)).toEqual([
+      "started", "working", "input", "approval", "input", "working", "error", "working", "completed",
+    ]);
+    await emit("session.status", { sessionID: "root", status: { type: "busy" } });
+    await emit("session.idle", { sessionID: "root" });
+    expect(history().slice(-3).map(entry => entry.activity)).toEqual(["completed", "working", "completed"]);
   });
 });
 
@@ -160,7 +170,7 @@ test("opencode keeps session switches isolated and cannot resurrect deleted or d
     expect(state().state).toBe("approval");
     await emit("session.deleted", { info: { id: "first" } });
     expect(existsSync(file)).toBe(false);
-    expect(history().at(-1).detail).toBe("Session ended");
+    expect(history().at(-1).activity).toBe("stopped");
     await emit("session.status", { sessionID: "first", status: { type: "busy" } });
     await emit("session.updated", { info: { id: "first" } });
     expect(existsSync(file)).toBe(false);

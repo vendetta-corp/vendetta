@@ -556,6 +556,7 @@ mod tests {
             session_file: String::new(),
             exited: true,
             state: crate::codex::State::Idle,
+            activity: None,
             detail: String::new(),
             updated_ms: 0,
             title: String::new(),

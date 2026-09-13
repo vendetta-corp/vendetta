@@ -80,6 +80,8 @@ pub struct Entry {
     #[serde(skip)]
     pub exited: bool,
     pub state: State,
+    #[serde(default)]
+    pub activity: Option<Activity>,
     pub detail: String,
     pub updated_ms: i64,
     pub title: String,
@@ -110,7 +112,8 @@ impl Entry {
             })
     }
     pub fn activity(&self) -> Activity {
-        Activity::of(self.state, &self.detail)
+        self.activity
+            .unwrap_or_else(|| Activity::of(self.state, &self.detail))
     }
     fn same_process(&self, other: &Self) -> bool {
         self.server == other.server
@@ -243,6 +246,7 @@ pub fn record_hook(signal: &HookState) -> Result<()> {
         session_file: String::new(),
         exited: false,
         state: signal.state,
+        activity: signal.activity,
         detail: signal.detail.clone(),
         updated_ms: signal.updated_ms,
         title: String::new(),
@@ -259,14 +263,15 @@ pub fn record_hook(signal: &HookState) -> Result<()> {
             "-p",
             "-t",
             &target,
-            "#{session_id}\x1f#{session_name}\x1f#{window_index}: #{window_name}",
+            "#{session_id}\x1f#{session_name}\x1f#{window_index}: #{window_name}\x1f#{pane_title}",
         ]) {
-            let mut fields = location.trim_end_matches('\n').splitn(3, '\x1f');
+            let mut fields = location.trim_end_matches('\n').splitn(4, '\x1f');
             if fields.next() == Some(entry.tmux_session.as_str())
                 && let (Some(project), Some(tab)) = (fields.next(), fields.next())
             {
                 entry.project = project.into();
                 entry.tab = tab.into();
+                entry.title = fields.next().unwrap_or_default().into();
             }
         }
     }
@@ -698,6 +703,7 @@ fn live_entries(server: &str, panes: &[Pane]) -> Vec<Entry> {
                 session_file: String::new(),
                 exited: false,
                 state: agent.state,
+                activity: None,
                 detail: agent.detail.clone(),
                 updated_ms: agent.updated_ms,
                 title: agent.title.clone(),
@@ -768,12 +774,55 @@ mod tests {
             session_file: String::new(),
             exited: false,
             state: State::Running,
+            activity: None,
             detail: "Working".into(),
             updated_ms: chrono::Utc::now().timestamp_millis(),
             title: "Task".into(),
             project: "project".into(),
             tab: "1: agent".into(),
         }
+    }
+    #[test]
+    fn explicit_activity_overrides_legacy_text_and_preserves_repeated_attention() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut event = entry();
+        event.state = State::Input;
+        event.detail = "Turn complete · ready for you".into();
+        let mut legacy = serde_json::to_value(&event).unwrap();
+        legacy.as_object_mut().unwrap().remove("activity");
+        let legacy: Entry = serde_json::from_value(legacy).unwrap();
+        assert_eq!(legacy.activity, None);
+        assert_eq!(legacy.activity(), Activity::Completed);
+
+        for activity in [
+            Activity::Input,
+            Activity::Approval,
+            Activity::Completed,
+            Activity::Error,
+            Activity::Working,
+            Activity::Error,
+        ] {
+            event.activity = Some(activity);
+            event.updated_ms += 1;
+            assert_eq!(event.activity(), activity);
+            assert!(append(dir.path(), "hook", &event).unwrap());
+            assert!(!append(dir.path(), "hook", &event).unwrap());
+        }
+        let loaded = load(dir.path(), &event.server, event.updated_ms);
+        assert_eq!(
+            loaded
+                .iter()
+                .map(|entry| entry.activity)
+                .collect::<Vec<_>>(),
+            vec![
+                Some(Activity::Error),
+                Some(Activity::Working),
+                Some(Activity::Error),
+                Some(Activity::Completed),
+                Some(Activity::Approval),
+                Some(Activity::Input),
+            ]
+        );
     }
     #[test]
     fn journals_persist_transitions_without_tool_spam_and_separate_servers() {

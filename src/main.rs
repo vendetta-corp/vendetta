@@ -8,6 +8,7 @@ mod hud;
 mod icons;
 mod input;
 mod keys;
+mod notifications;
 mod preview;
 mod tabs;
 mod titles;
@@ -54,6 +55,11 @@ enum Action {
         #[command(subcommand)]
         command: tabs::Command,
     },
+    /// Send optional desktop and ntfy alerts for agent lifecycle events.
+    Notify {
+        #[command(subcommand)]
+        command: notifications::Command,
+    },
     /// Record a lifecycle hook from stdin. Silent and always exits successfully.
     Hook {
         #[arg(long, value_enum, default_value = "codex")]
@@ -86,6 +92,9 @@ fn main() -> Result<()> {
     }
     if matches!(cli.command, Some(Action::InstallOpencode)) {
         return hooks::install_opencode();
+    }
+    if let Some(Action::Notify { command }) = cli.command {
+        return notifications::command(cli.socket, cli.config, command);
     }
     let tmux = tmux::Tmux::new(cli.socket)?;
     match cli.command {

@@ -16,6 +16,17 @@ refresh_ms = 1000
 # name, activity, or status (approval/input first)
 sort = "activity"
 
+[notifications]
+# Opt-in worker: muxscope notify start. Independent of chooser, HUD, and tabs.
+# Native Linux notifications require notify-send and a desktop notification daemon.
+desktop = false
+label = "Muxscope" # Explicit machine/project alias; also sent to your phone.
+include_title = false # Opt in to sending conversation titles, which may be private.
+# Optional mobile delivery (requires curl). Use a protected topic, not a public name.
+# [notifications.ntfy]
+# url = "https://ntfy.example.com/my-protected-topic"
+# token_env = "MUXSCOPE_NTFY_TOKEN" # Export this before starting the worker.
+
 [tabs]
 # Optional tmux tab labels: muxscope tabs start (see integrations/tmux-tabs.conf).
 refresh_ms = 1000

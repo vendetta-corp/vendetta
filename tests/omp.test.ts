@@ -35,28 +35,45 @@ test("omp tracks questions, concurrent approvals, retries, root identity, and sh
     expect(history().length).toBe(2);
     await emit("tool_execution_start", { toolName: "ask", toolCallId: "question" });
     expect(state().state).toBe("input");
+    expect(state().activity).toBe("input");
     await emit("tool_execution_end", { toolName: "bash", toolCallId: "other" });
     expect(state().state).toBe("input");
     await emit("tool_approval_requested", { toolCallId: "permission1" });
     await emit("tool_approval_requested", { toolCallId: "permission2" });
     await emit("tool_approval_resolved", { toolCallId: "permission1" });
     expect(state().state).toBe("approval");
+    expect(state().activity).toBe("approval");
     await emit("tool_approval_resolved", { toolCallId: "permission2" });
     expect(state().state).toBe("input");
     await emit("tool_execution_end", { toolName: "ask", toolCallId: "question" });
     expect(state().state).toBe("running");
+    expect(state().activity).toBe("working");
+    await emit("tool_execution_start", { toolName: "ask", toolCallId: "question-again" });
+    expect(state().activity).toBe("input");
+    await emit("tool_execution_end", { toolName: "ask", toolCallId: "question-again", isError: true, result: "PRIVATE ERROR" });
+    expect(state().activity).toBe("working");
     const child = { ...ctx, hasUI: false, sessionManager: { getSessionId: () => "child" } };
     await emit("session_start", {}, child);
     await emit("agent_end", { messages: [] }, child);
     expect(state().session_id).toBe("root"); expect(state().state).toBe("running");
     await emit("agent_end", { messages: [] }); expect(state().state).toBe("input");
+    expect(state().activity).toBe("completed");
     await emit("auto_retry_start"); expect(state().state).toBe("running");
+    expect(state().activity).toBe("working");
+    await emit("agent_end", { messages: [{ role: "assistant", stopReason: "error", content: "PRIVATE ERROR" }] });
+    expect(state().activity).toBe("error");
+    await emit("auto_retry_start"); expect(state().activity).toBe("working");
+    await emit("agent_end", { messages: [{ role: "assistant", stopReason: "error" }] });
+    expect(state().activity).toBe("error");
     await emit("session_shutdown"); expect(existsSync(file)).toBe(false);
-    expect(history().at(-1).detail).toBe("Session ended");
-    expect(history().some((entry: any) => entry.detail === "Question needs an answer")).toBe(true);
+    expect(history().map((entry: { activity: string }) => entry.activity)).toEqual([
+      "started", "working", "input", "approval", "input", "working", "input", "working",
+      "completed", "working", "error", "working", "error", "stopped",
+    ]);
     const boot = readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
     expect(history().every((entry: { server: string; process_start: string; pane: string; tmux_session: string }) => entry.server === `/tmp/test-socket,${process.pid},${entry.process_start},${boot}` && entry.pane === "%99" && entry.tmux_session === "$0")).toBe(true);
     expect(JSON.stringify(history())).not.toContain("PRIVATE ARGUMENT");
+    expect(JSON.stringify(history())).not.toContain("PRIVATE ERROR");
   } finally {
     if (oldTmux === undefined) delete process.env.TMUX; else process.env.TMUX = oldTmux;
     if (oldPane === undefined) delete process.env.TMUX_PANE; else process.env.TMUX_PANE = oldPane;

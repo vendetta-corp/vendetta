@@ -22,7 +22,7 @@ Providers have distinct colored badges: purple OpenAI for Codex, teal pi for omp
 
 ## Install
 
-Requires Linux, tmux 3.3+, and a current stable Rust toolchain to build. The chooser needs no daemon or API key. The optional persistent panel runs a background monitor. Nerd Fonts and fontconfig are optional; the UI has fallbacks for missing glyphs.
+Requires Linux, tmux 3.3+, and a current stable Rust toolchain to build. The chooser needs no daemon or API key. The optional persistent panel and notification delivery use independent background workers. Nerd Fonts and fontconfig are optional; the UI has fallbacks for missing glyphs.
 
 ```sh
 git clone https://git.example.com/gngeorgiev/muxscope.git
@@ -113,6 +113,99 @@ muxscope install-opencode
 ```
 
 Review/trust the observers under `/hooks` in Codex and Claude Code, use `/reload` in running omp sessions, and restart OpenCode after installing its plugin. Hook commands use the installed binary immediately. The chooser can display currently tracked agent state before observer reloads, while complete activity between chooser openings requires the observers. No background Muxscope daemon is needed.
+
+## Desktop and mobile notifications
+
+Notifications are opt-in and independent of the chooser, HUD, and tab labels. The
+worker watches local observer journals once per second, reading only changed
+files; it does not continuously scan processes or capture terminals. It alerts on
+turn completion, questions, approval requests, and terminal agent errors—not
+ordinary tool calls, idle sessions, or recoverable tool failures. Notifications
+only inform you; they never approve tools or send input to agents.
+
+Install/reload the observers as described above. New typed lifecycle events from
+Codex, omp, Claude Code, and OpenCode drive delivery; old history and process-only
+providers do not manufacture notifications. Events recorded before the worker
+starts are not replayed. Linked panes and multiple chooser instances do not
+duplicate alerts.
+
+For native Linux notifications, install `notify-send` (usually the `libnotify`
+package) and run a desktop notification daemon such as mako or dunst. Start the
+worker from your graphical session so it inherits the session D-Bus connection.
+Add this to your existing Muxscope config:
+
+```toml
+[notifications]
+desktop = true
+label = "Workstation"
+include_title = false
+```
+
+```sh
+muxscope notify test    # Sends a test to every configured destination.
+muxscope notify start   # Detached worker; repeated starts are harmless.
+muxscope notify status
+muxscope notify stop
+```
+
+`muxscope notify run` runs in the foreground for a user service manager. Nothing
+autostarts at installation. Restart the worker after changing configuration or
+credentials. `--config /path/to/config.toml` goes before `notify`. One worker owns
+delivery for the current user's state directory across tmux servers; optionally
+pass `--socket /path/to/socket` when starting it to restrict events to one server.
+Stopping it does not stop the chooser, HUD, tmux, or any agent.
+Detached worker diagnostics are in
+`$XDG_STATE_HOME/muxscope/notifications/worker.log` (normally
+`~/.local/state/muxscope/notifications/worker.log`). State and logs are private to
+your user. `notify status` reports worker state and enabled destinations, not
+whether a phone has displayed a message.
+
+### Mobile with ntfy
+
+Install the [ntfy Android or iOS app](https://docs.ntfy.sh/subscribe/phone/), then
+subscribe to a **protected topic** on your hosted or self-hosted ntfy server.
+An obscure public topic name is not access control. Configure publishing and
+subscription permissions on the server; Muxscope does not create accounts or
+reserve topics. Mobile publishing requires `curl` and outbound HTTPS only—no
+incoming port or server on the machine running your agents.
+
+```toml
+[notifications.ntfy]
+url = "https://ntfy.example.com/my-protected-topic"
+token_env = "MUXSCOPE_NTFY_TOKEN"
+```
+
+Set `MUXSCOPE_NTFY_TOKEN` in the environment that starts the worker, using a token
+with publishing access to that topic. `token_env` names the variable, not the
+secret. Omit it only when your endpoint intentionally allows unauthenticated
+publishing. Do not put tokens in the URL. Run `muxscope notify test` to check
+delivery, then `muxscope notify start`. Set `desktop = false` for mobile-only use.
+
+By default the payload contains only the configured `label`, provider, and event
+type. It does not send prompts, transcripts, tool arguments, working directories,
+or automatic project/machine names. `include_title = true` explicitly permits
+conversation/pane titles in notifications; those can contain private information.
+The ntfy server receives notification content, and your phone may display it on
+its lock screen.
+
+**iPhone and self-hosting:** timely delivery requires an APNs-connected upstream,
+normally `upstream-base-url: "https://ntfy.sh"` in your ntfy server config. The
+upstream receives a wake-up request with the message ID and hashed topic URL, not
+the notification body; the phone fetches the body from your server. Without it,
+delivery can be delayed substantially. See [ntfy's iOS setup](https://docs.ntfy.sh/config/#ios-instant-notifications).
+
+Desktop and mobile delivery have separate queues of at most 32 pending alerts.
+A network failure cannot hold up desktop alerts or agent callbacks. Delivery
+makes at most three attempts, and alerts expire 60 seconds after their event.
+Full queues drop alerts rather than blocking agents or growing indefinitely.
+Delivery is best-effort: a lost HTTP response can cause a retry duplicate, and
+worker downtime is not replayed. Idle delivery threads block without polling;
+only the journal watcher wakes once per second.
+
+Muxscope's agent monitor remains Linux-only; adding notifications does not port
+its `/proc` process discovery to macOS. A remote Mac can receive ntfy notifications
+through an ntfy-compatible client, but a Linux desktop alert is local to Linux,
+not automatically forwarded through SSH.
 
 ## Configuration
 

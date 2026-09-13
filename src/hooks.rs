@@ -1,4 +1,5 @@
 use crate::codex::{State, ancestor, process_provider, process_start, processes};
+use crate::history::Activity;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -56,6 +57,8 @@ pub struct HookState {
     pub process_start: String,
     pub session_id: String,
     pub state: State,
+    #[serde(default)]
+    pub activity: Option<Activity>,
     pub detail: String,
     pub updated_ms: i64,
 }
@@ -107,7 +110,7 @@ fn transition(
     event: &str,
     value: &Value,
     codex_thread: Option<&str>,
-) -> Option<(State, String)> {
+) -> Option<(State, String, Activity)> {
     match provider {
         Provider::Codex
             if codex_thread.is_some_and(|thread| value["session_id"].as_str() != Some(thread)) =>
@@ -123,51 +126,79 @@ fn transition(
     }
     let tool = value["tool_name"].as_str().unwrap_or_default();
     match event {
-        "SessionStart" => Some((State::Idle, "Ready for a prompt".into())),
-        "UserPromptSubmit" => Some((State::Running, "Working".into())),
+        "SessionStart" => Some((State::Idle, "Ready for a prompt".into(), Activity::Started)),
+        "UserPromptSubmit" => Some((State::Running, "Working".into(), Activity::Working)),
         "PreToolUse"
             if tool.contains("request_user_input")
                 || value["tool_input"]
                     .to_string()
                     .contains("functions.request_user_input") =>
         {
-            Some((State::Input, "Question needs an answer".into()))
+            Some((
+                State::Input,
+                "Question needs an answer".into(),
+                Activity::Input,
+            ))
         }
-        "PreToolUse" | "PostToolUse" => Some((State::Running, format!("Tool: {tool}"))),
-        "PermissionRequest" => Some((State::Approval, format!("Permission: {tool}"))),
-        "Stop" => Some((State::Input, "Turn complete · ready for you".into())),
-        "Interrupt" => Some((State::Idle, "Interrupted".into())),
-        "SessionEnd" => Some((State::Idle, "Session ended".into())),
+        "PreToolUse" | "PostToolUse" => {
+            Some((State::Running, format!("Tool: {tool}"), Activity::Working))
+        }
+        "PermissionRequest" => Some((
+            State::Approval,
+            format!("Permission: {tool}"),
+            Activity::Approval,
+        )),
+        "Stop" => Some((
+            State::Input,
+            "Turn complete · ready for you".into(),
+            Activity::Completed,
+        )),
+        "Interrupt" => Some((State::Idle, "Interrupted".into(), Activity::Interrupted)),
+        "SessionEnd" => Some((State::Idle, "Session ended".into(), Activity::Stopped)),
         _ => None,
     }
 }
 
-fn claude_transition(event: &str, value: &Value) -> Option<(State, String)> {
-    let (state, detail) = match event {
-        "SessionStart" => (State::Idle, "Ready for a prompt"),
-        "UserPromptSubmit" => (State::Running, "Working"),
+fn claude_transition(event: &str, value: &Value) -> Option<(State, String, Activity)> {
+    let (state, detail, activity) = match event {
+        "SessionStart" => (State::Idle, "Ready for a prompt", Activity::Started),
+        "UserPromptSubmit" => (State::Running, "Working", Activity::Working),
         "PreToolUse" if value["tool_name"] == "AskUserQuestion" => {
-            (State::Input, "Question needs an answer")
+            (State::Input, "Question needs an answer", Activity::Input)
         }
-        "PreToolUse" => (State::Running, "Using a tool"),
-        "PostToolUse" => (State::Running, "Tool complete"),
-        "PostToolUseFailure" if value["is_interrupt"] == true => (State::Idle, "Interrupted"),
-        "PostToolUseFailure" => (State::Running, "Tool failed · continuing"),
-        "PermissionRequest" => (State::Approval, "Permission needed"),
+        "PreToolUse" => (State::Running, "Using a tool", Activity::Working),
+        "PostToolUse" => (State::Running, "Tool complete", Activity::Working),
+        "PostToolUseFailure" if value["is_interrupt"] == true => {
+            (State::Idle, "Interrupted", Activity::Interrupted)
+        }
+        "PostToolUseFailure" => (
+            State::Running,
+            "Tool failed · continuing",
+            Activity::Working,
+        ),
+        "PermissionRequest" => (State::Approval, "Permission needed", Activity::Approval),
         "Notification" => match value["notification_type"].as_str()? {
-            "permission_prompt" => (State::Approval, "Permission needed"),
-            "idle_prompt" => (State::Input, "Ready for you"),
+            "permission_prompt" => (State::Approval, "Permission needed", Activity::Approval),
+            "idle_prompt" => (State::Input, "Ready for you", Activity::Input),
             "elicitation_dialog" | "elicitation_url_dialog" => {
-                (State::Input, "Question needs an answer")
+                (State::Input, "Question needs an answer", Activity::Input)
             }
             _ => return None,
         },
-        "Stop" => (State::Input, "Turn complete · ready for you"),
-        "StopFailure" => (State::Input, "Agent error · needs attention"),
-        "SessionEnd" => (State::Idle, "Session ended"),
+        "Stop" => (
+            State::Input,
+            "Turn complete · ready for you",
+            Activity::Completed,
+        ),
+        "StopFailure" => (
+            State::Input,
+            "Agent error · needs attention",
+            Activity::Error,
+        ),
+        "SessionEnd" => (State::Idle, "Session ended", Activity::Stopped),
         _ => return None,
     };
-    Some((state, detail.into()))
+    Some((state, detail.into(), activity))
 }
 
 fn hook_ancestor(
@@ -216,7 +247,7 @@ pub fn record(provider: Provider) -> Result<()> {
     } else {
         None
     };
-    let Some((state, detail)) = transition(
+    let Some((state, detail, activity)) = transition(
         provider,
         value["hook_event_name"].as_str().unwrap_or_default(),
         &value,
@@ -235,6 +266,7 @@ pub fn record(provider: Provider) -> Result<()> {
         process_start: start,
         session_id: session_id.into(),
         state,
+        activity: Some(activity),
         detail,
         updated_ms: chrono::Utc::now().timestamp_millis(),
     };
@@ -423,6 +455,7 @@ mod tests {
             process_start: process_start(std::process::id()),
             session_id: "fixture".into(),
             state: State::Idle,
+            activity: None,
             detail: String::new(),
             updated_ms: 0,
         };
@@ -455,12 +488,12 @@ mod tests {
         assert!(!merge(&mut value, "/tmp/it's here/muxscope", Provider::Codex).unwrap());
     }
     #[test]
-    fn approval_and_question_have_distinct_states() {
+    fn approval_question_and_completion_have_distinct_activities() {
         assert_eq!(
             transition(Provider::Codex, "PermissionRequest", &json!({}), None)
                 .unwrap()
-                .0,
-            State::Approval
+                .2,
+            Activity::Approval
         );
         assert_eq!(
             transition(
@@ -470,14 +503,14 @@ mod tests {
                 None
             )
             .unwrap()
-            .0,
-            State::Input
+            .2,
+            Activity::Input
         );
         assert_eq!(
             transition(Provider::Codex, "Stop", &json!({}), None)
                 .unwrap()
-                .0,
-            State::Input
+                .2,
+            Activity::Completed
         );
     }
 
@@ -550,26 +583,26 @@ mod tests {
         assert_eq!(
             transition(Provider::Claude, "PreToolUse", &question, None)
                 .unwrap()
-                .0,
-            State::Input
+                .2,
+            Activity::Input
         );
         assert_eq!(
             transition(Provider::Claude, "PermissionRequest", &question, None)
                 .unwrap()
-                .0,
-            State::Approval
+                .2,
+            Activity::Approval
         );
         assert_eq!(
             transition(Provider::Claude, "PostToolUse", &question, None)
                 .unwrap()
-                .0,
-            State::Running
+                .2,
+            Activity::Working
         );
         assert_eq!(
             transition(Provider::Claude, "PostToolUseFailure", &question, None)
                 .unwrap()
-                .0,
-            State::Running
+                .2,
+            Activity::Working
         );
         assert_eq!(
             transition(
@@ -579,23 +612,23 @@ mod tests {
                 None
             )
             .unwrap()
-            .0,
-            State::Idle
+            .2,
+            Activity::Interrupted
         );
         assert_eq!(
             transition(Provider::Claude, "StopFailure", &question, None)
                 .unwrap()
-                .0,
-            State::Input
+                .2,
+            Activity::Error
         );
         assert_eq!(
             transition(Provider::Claude, "Stop", &question, None)
                 .unwrap()
-                .0,
-            State::Input
+                .2,
+            Activity::Completed
         );
         for event in CLAUDE_EVENTS {
-            if let Some((_, detail)) = transition(Provider::Claude, event, &question, None) {
+            if let Some((_, detail, _)) = transition(Provider::Claude, event, &question, None) {
                 assert!(!detail.contains("private"));
             }
         }
@@ -635,8 +668,8 @@ mod tests {
                 None
             )
             .unwrap()
-            .0,
-            State::Approval
+            .2,
+            Activity::Approval
         );
         for notification in [
             "idle_prompt",
@@ -651,8 +684,8 @@ mod tests {
                     None
                 )
                 .unwrap()
-                .0,
-                State::Input
+                .2,
+                Activity::Input
             );
         }
         // Background-agent completion must not mark the parent turn complete.
