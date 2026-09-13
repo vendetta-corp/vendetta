@@ -150,7 +150,6 @@ max_entries = 200
 
 [keys]
 focus_history = ["g"]
-restore_history = ["s"]
 ```
 
 Changes take effect the next time you open the chooser. Invalid fields, duplicate shortcut bindings, and out-of-range values report a configuration error.
@@ -289,7 +288,7 @@ Press **`?`** for the shortcut popup; arrows or Page Up/Down scroll it on smalle
 | --- | --- |
 | ↑/↓ or j/k | Move |
 | ←/→ or h/l | Fold/unfold; move to parent/child |
-| Enter | Switch to selected session, tab, or pane |
+| Enter | Open the selection; automatically restore an exited conversation |
 | Shift+Enter / Alt+Q | Toggle preview terminal focus / return to navigation |
 | 0–9 | Select the numbered visible row; Enter opens it |
 | aa, ab, … | Select a row by its displayed hint, such as `a h`; Enter opens it |
@@ -299,7 +298,6 @@ Press **`?`** for the shortcut popup; arrows or Page Up/Down scroll it on smalle
 | c | Cycle all → agents → Codex → omp → Claude → OpenCode → Gemini → Aider |
 | ! | Filter to agents needing you |
 | g | Switch keyboard focus between the tree and activity history |
-| s | Restore the selected exited agent session from the tree or history |
 | x (exited row) | Remove the archived entry from both views; keep its conversation files |
 | Tab / Shift+Tab | Select the next / previous project (session) |
 | + / - | Expand/collapse all |
@@ -325,11 +323,11 @@ Activity appears below the session tree by default. On opening, live agents use 
 
 To find agents that wanted something, press `g`, then `!`, and use jump hints or arrows to select a row before Enter. `!` filters the latest events for questions, permission requests, completed turns, and reported errors. Once an agent is tracked working again, its older request disappears from this filter. `confirm_jumps` and `relative_jumps` apply to history too. Selection stays on the same agent when its event changes, including at the top of the list.
 
-With an exited row selected in either view, press **`s`** to resume its exact recorded conversation. Muxscope opens a new window in the original tmux session, or creates a new session if the original has closed, then switches only the originating client. After a tmux restart, it resolves the recorded project name without reusing old session or pane IDs. It prefers the original window index when free and never types into or replaces a surviving pane. Native resume supports Codex, omp, Claude Code, and OpenCode. Restoration needs a recorded session ID (or an exact omp session file), an existing working directory, and the provider executable in `PATH`. For older Codex and omp journals missing the directory, Muxscope can recover it from an exact matching conversation header in the provider's session storage. Ambiguous or missing metadata reports an error rather than guessing a conversation or directory. Gemini CLI and Aider process-only entries cannot be resumed from history.
+With an exited row selected in either view, press **Enter** to open it: Muxscope automatically resumes its exact recorded conversation. Jump hints use the same opening behavior when `confirm_jumps = false`; otherwise they select the row and wait for Enter. Muxscope opens a new window in the original tmux session, or creates a new session if the original has closed, then switches only the originating client. After a tmux restart, it resolves the recorded project name without reusing old session or pane IDs. It prefers the original window index when free and never types into or replaces a surviving pane. Native resume supports Codex, omp, Claude Code, and OpenCode. Restoration needs a recorded session ID (or an exact omp session file), an existing working directory, and the provider executable in `PATH`. For older Codex and omp journals missing the directory, Muxscope can recover it from an exact matching conversation header in the provider's session storage. Ambiguous or missing metadata reports an error rather than guessing a conversation or directory. Gemini CLI and Aider process-only entries cannot be resumed from history.
 
 Exited conversations with a recorded project/window location also appear as **gray rows in the tree**, including closed projects. At a shell-only location such as `projectx/1`, the archive replaces the shell row. A new non-shell process takes precedence at that location, while the archived conversation remains restorable from history. Selecting an archive never previews or navigates to a leftover shell. Older entries without recorded location metadata remain in history rather than being placed at a guessed location.
 
-Press **`x`** on an exited row in either view to remove it from Muxscope history and the tree. Deletion persists across chooser openings and restarts and does not remove conversation files or terminate processes. Live entries cannot be deleted this way. Configure restoration with `restore_history` under `[keys]`. History deletion shares the `close` binding with live tree closing: terminating a live tree target still requires typing `yes`.
+Press **`x`** on an exited row in either view to remove it from Muxscope history and the tree. Deletion persists across chooser openings and restarts and does not remove conversation files or terminate processes. Live entries cannot be deleted this way. Remap opening with `confirm` under `[keys]`; there is no separate restore shortcut. History deletion shares the `close` binding with live tree closing: terminating a live tree target still requires typing `yes`.
 
 ```toml
 [history]

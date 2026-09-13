@@ -275,8 +275,8 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
                  "exited agent was not retained")
         assert f"Preview · {second}" not in screen(), "exited row previewed its replacement shell"
         before = current()
-        key("Enter")
-        assert current() == before, "Enter navigated to the replacement process"
+        key("0")
+        assert current() == before, "confirmation-mode hint navigated to the replacement process"
         tmux("kill-pane", "-t", second)
         key("q")
         print("PASS remapped history key, immediate jumps, short-terminal layout, and retained exited agent")
@@ -301,11 +301,11 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         entries.extend(archives)
         journal.write_text(json.dumps(entries))
 
-        def search_history(query):
+        def search_history(query, confirm="Enter"):
             key("Escape")
             key("/")
             text(query)
-            key("Enter")
+            key(confirm)
             wait_for(lambda: "Activity history  1/1" in screen() and query in screen(),
                      f"could not select unique history row {query!r}")
 
@@ -326,10 +326,10 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
             wait_for(lambda: "(exited)" in screen(), "archive lacks exited label")
             assert "Preview · %" not in screen(), "archive previewed a reused/closed pane"
             before = current()
-            key("Enter")
-            assert current() == before, "exited Enter opened a shell"
+            key("0")
+            assert current() == before, "confirmation-mode hint opened an exited conversation"
         key("q")
-        print("PASS retained stale PID/closed-pane rows, running-first order, no preview or Enter navigation")
+        print("PASS retained stale PID/closed-pane rows, running-first order, and selection without preview or launch")
 
         # Delete only metadata, even when the historical PID is currently reused.
         conversation_file = workdir / "retained-conversation.jsonl"
@@ -355,7 +355,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         key("q")
         print("PASS default x, durable tombstone, live process and conversation-file preservation")
 
-        open_history('focus = "history"\n[keys]\nrestore_history = ["F5"]\nclose = ["F6"]\n')
+        open_history('focus = "history"\n[keys]\nclose = ["F6"]\n')
         search_history(archives[0]["title"])
         key("x")
         assert "Activity history  1/1" in screen(), "remapping left default x enabled"
@@ -363,19 +363,17 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         wait_for(lambda: "Activity history  0/0" in screen(), "remapped history deletion failed")
         key("q")
 
-        # Live history cannot be deleted/restored; tree x keeps its confirmation.
+        # Live history cannot be deleted; live tree x keeps its confirmation.
         open_history('focus = "history"\n')
         key("Home")
         live_before = current()
         count_before = re.search(r"Activity history\s+\d/(\d+)", screen()).group(1)
         panes_before = pane_ids()
         key("x")
-        key("s")
         assert current() == live_before and pane_ids() == panes_before
         assert re.search(r"Activity history\s+\d/" + count_before, screen())
         assert launches() == [], "restore launched a currently running conversation"
         key("g")
-        key("s")
         key("x")
         assert current() == live_before and pane_ids() == panes_before
         wait_for(lambda: "Type yes" in screen(), "tree x lost its close confirmation")
@@ -399,7 +397,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
             search_history(title)
             panes_before = pane_ids()
             footer_before = screen().splitlines()[-1]
-            key("s")
+            key("Enter")
             wait_for(lambda: screen().splitlines()[-1] != footer_before,
                      f"restore rejection had no visible error for {title}")
             assert current().endswith(chooser) and pane_ids() == panes_before
@@ -435,16 +433,18 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
                 impostor = tmux("new-session", "-d", "-P", "-F", "#{session_id}", "-s", name, "sleep 300")
             extra = 'focus = "history"\n'
             if remapped:
-                extra += '[keys]\nrestore_history = ["F5"]\nclose = ["F6"]\n'
+                extra += '[keys]\nconfirm = ["F5"]\nclose = ["F6"]\n'
             open_history(extra)
-            search_history(title)
+            search_history(title, "F5" if remapped else "Enter")
             assert "(exited)" in screen()
             panes_before = pane_ids()
+            key("s")
+            assert len(launches()) == index, "removed s action still restored an archive"
             if remapped:
-                key("s")
-                assert len(launches()) == index, "remapping left default restore enabled"
+                key("Enter")
+                assert len(launches()) == index, "remapping left default Enter enabled"
                 assert current().endswith(chooser)
-            key("F5" if remapped else "s")
+            key("F5" if remapped else "Enter")
             launch = wait_for(lambda: launches()[index] if len(launches()) > index else None,
                               f"{provider} restore did not launch")
             assert launch["provider"] == provider and launch["argv"] == expected_argv, launch
@@ -481,7 +481,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         open_history('focus = "history"\n')
         search_history("RestoreCase1Task")
         wait_for(lambda: "(exited)" in screen(), "restored process did not return to exited history")
-        key("s")
+        key("Enter")
         relaunched = wait_for(lambda: launches()[5] if len(launches()) > 5 else None,
                               "sparse hook lost the saved omp resume metadata")
         assert relaunched["provider"] == "omp"
@@ -524,10 +524,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
                              for line in screen().split("Activity history", 1)[0].splitlines()),
                  "archive missing at original project/window in tree")
         assert "1:" in screen().split("Activity history", 1)[0], screen()
-        before = current()
         key("Enter")
-        assert current() == before, "tree archive navigated to reused live IDs"
-        key("s")
         restarted = wait_for(lambda: launches()[6] if len(launches()) > 6 else None,
                              "tree restore after server restart did not launch")
         assert restarted["argv"] == ["resume", "restart-exact-conversation"], restarted
@@ -605,13 +602,38 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         open_history('focus = "history"\n')
         search_history("RecoverMetadataTask")
         launch_count = len(launches())
-        key("s")
+        key("Enter")
         recovered = wait_for(lambda: launches()[launch_count] if len(launches()) > launch_count else None,
                              "old cwd-less archive failed exact metadata recovery")
         assert recovered["provider"] == "omp" and recovered["argv"] == ["--resume", str(recovery_file)], recovered
         assert recovered["cwd"] == str(workdir), recovered
         wait_for(lambda: current().endswith(recovered["pane"]), "recovered archive failed navigation")
         print("PASS legacy cwd-less archive restores using exact provider header metadata")
+
+        # Both immediate-hint dispatch paths use the same archive opener as
+        # Enter: direct history hints and explicit tree hints.
+        for index, (focus, explicit) in enumerate([("history", False), ("tree", True)]):
+            title = f"HintRestoreTask{index}"
+            hinted = {**restart_archive, "pid": 42424600 + index,
+                      "project": f"hint-project-{index}", "title": title,
+                      "session_id": f"hint-exact-{index}"}
+            (history_dir / f"hint-{index}.json").write_text(json.dumps([hinted]))
+            open_history(f'focus = "{focus}"\nconfirm_jumps = false\n')
+            search_history(title)
+            if focus == "tree":
+                key("Home")
+                key("Down")
+            launch_count = len(launches())
+            panes_before = pane_ids()
+            if explicit:
+                key("f")
+            key("0")
+            launched = wait_for(lambda: launches()[launch_count] if len(launches()) > launch_count else None,
+                                f"{focus} immediate hint did not restore the archive")
+            assert launched["argv"] == ["resume", hinted["session_id"]], launched
+            assert launched["pane"] not in panes_before, "hint restored over a surviving pane"
+            wait_for(lambda: current().endswith(launched["pane"]), "hint failed to open its restored conversation")
+        print("PASS direct and explicit immediate hints restore archives in history and tree")
     finally:
         # Detach the owned client before terminating only this unique test server.
         if client and client.poll() is None and client_name:

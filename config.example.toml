@@ -53,7 +53,7 @@ width_percent = 40
 enabled = true
 height_percent = 50
 # Start with live agents in HUD order, then recorded exited conversations.
-# Keep order while open; s restores and x removes archives in either view.
+# Keep order while open; Enter opens/restores and x removes archives in either view.
 # Limit before filtering; exited entries retain their last recorded activity.
 # Archives survive restarts on the same tmux socket, within seven-day retention.
 max_entries = 200
@@ -77,7 +77,6 @@ page_down = ["PageDown"]
 page_up = ["PageUp"]
 first = ["Home"]
 focus_history = ["g"]
-restore_history = ["s"]
 last = ["End", "G"]
 expand_all = ["+", "="]
 collapse_all = ["-"]

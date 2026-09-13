@@ -38,7 +38,7 @@ access is required at runtime.
   order for the chooser's lifetime regardless of keyboard focus. Refresh entries
   in place and append new agents; reopening picks up the current ranking. The HUD
   remains live-only and continues reordering. Mark archives as exited and never
-  preview or navigate their surviving shell. `s` restores the exact recorded
+  preview or navigate their surviving shell. Enter restores the exact recorded
   conversation in a new window in the original session, or a new session when it
   has closed. Require usable provider/session/cwd metadata; never guess a session.
   `x` deletes exited history only, preserving conversation files and processes;
@@ -52,8 +52,10 @@ access is required at runtime.
   reuse old live tmux IDs. Include boot identity in live matching. Place gray
   archives at recorded project/window indices when empty or shell-only; a new
   non-shell process takes precedence, with the archive retained in history.
-  `s` restores and `x` deletes archives in either view, including with the history
-  panel hidden. Recover missing Codex/omp cwd only from exact session headers;
+  Enter restores and `x` deletes archives in either view, including with the history
+  panel hidden. Immediate jump hints use the same opening path; preserve
+  `confirm_jumps` and use the configured confirm key, not a separate restore action.
+  Recover missing Codex/omp cwd only from exact session headers;
   never guess unrecorded project/window locations.
 - Tab and Shift+Tab select the next and previous project headers, wrapping among
   filtered sessions and skipping their tabs and panes. Enter opens the selection.

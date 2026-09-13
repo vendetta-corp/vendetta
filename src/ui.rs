@@ -362,6 +362,20 @@ impl App {
         }
     }
 
+    fn open_selected(&mut self, tmux: &Tmux) -> Option<String> {
+        if let Some(entry) = self.selected_entry().filter(|entry| entry.exited) {
+            match tmux.restore(entry) {
+                Ok(target) => Some(target),
+                Err(error) => {
+                    self.error = error.to_string();
+                    None
+                }
+            }
+        } else {
+            self.selected_target()
+        }
+    }
+
     fn update_history(&mut self, mut entries: Vec<crate::history::Entry>) {
         let key = self.selected_history().map(|e| e.agent_key());
         entries.retain(|entry| !self.deleted_history.contains(&entry.agent_key()));
@@ -426,14 +440,6 @@ impl App {
             };
             format!("{project} (exited) / {title}")
         }
-    }
-
-    fn closed_history_message(&self) -> String {
-        format!(
-            "Session exited. {} restores; {} removes it from history.",
-            self.config.keys.label(Action::RestoreHistory),
-            self.config.keys.label(Action::Close),
-        )
     }
 
     fn rebuild_history(&mut self) {
@@ -946,19 +952,13 @@ impl App {
         self.mode = Mode::Jump { input, hints };
     }
 
-    fn activate_hint(&mut self, index: usize) -> Option<String> {
-        let selected = self.jump_hints().row(index)?;
+    fn activate_hint(&mut self, index: usize) -> bool {
+        let Some(selected) = self.jump_hints().row(index) else {
+            return false;
+        };
         self.select_position(selected);
         self.mode = Mode::Normal;
-        if self.config.confirm_jumps {
-            None
-        } else {
-            let target = self.selected_target();
-            if target.is_none() && self.selected_entry().is_some() {
-                self.error = self.closed_history_message();
-            }
-            target
-        }
+        !self.config.confirm_jumps
     }
 
     fn branch(&mut self, open: bool) {
@@ -1292,7 +1292,7 @@ impl App {
             let shortcuts = if self.selected_entry().is_some_and(|entry| entry.exited) {
                 format!(
                     " {} restore {} delete {help} ",
-                    self.config.keys.label(Action::RestoreHistory),
+                    self.config.keys.label(Action::Confirm),
                     self.config.keys.label(Action::Close),
                 )
             } else {
@@ -1611,7 +1611,7 @@ impl App {
         } else if self.selected_entry().is_some_and(|entry| entry.exited) {
             format!(
                 "{} restore  {} delete history  {} tree/history  {} help",
-                self.config.keys.label(Action::RestoreHistory),
+                self.config.keys.label(Action::Confirm),
                 self.config.keys.label(Action::Close),
                 self.config.keys.label(Action::FocusHistory),
                 self.config.keys.label(Action::Help),
@@ -2040,7 +2040,9 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                             };
                             input.push(c);
                             if let Some(i) = hints.labels.iter().position(|label| label == input) {
-                                if let Some(target) = app.activate_hint(i) {
+                                if app.activate_hint(i)
+                                    && let Some(target) = app.open_selected(&tmux)
+                                {
                                     return Ok(Some(target));
                                 }
                             } else if !hints
@@ -2148,17 +2150,12 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                 continue;
             }
             match action {
-                Some(Action::RestoreHistory | Action::Close)
+                Some(Action::Close)
                     if app.focus == Focus::History || app.selected_entry().is_some() =>
                 {
                     if let Some(entry) = app.selected_entry().cloned() {
                         if !entry.exited {
                             app.error = "Select an exited history entry first.".into();
-                        } else if action == Some(Action::RestoreHistory) {
-                            match tmux.restore(&entry) {
-                                Ok(target) => return Ok(Some(target)),
-                                Err(error) => app.error = error.to_string(),
-                            }
                         } else {
                             match crate::history::delete(&entry) {
                                 Ok(()) => {
@@ -2280,11 +2277,8 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                 }
                 Some(Action::Native) => return Ok(Some("native".into())),
                 Some(Action::Confirm) => {
-                    if let Some(target) = app.selected_target() {
+                    if let Some(target) = app.open_selected(&tmux) {
                         return Ok(Some(target));
-                    }
-                    if app.selected_entry().is_some() {
-                        app.error = app.closed_history_message();
                     }
                 }
                 None if !key
@@ -2295,7 +2289,9 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                         let input = c.to_string();
                         let hints = app.jump_hints();
                         if let Some(index) = hints.labels.iter().position(|label| label == &input) {
-                            if let Some(target) = app.activate_hint(index) {
+                            if app.activate_hint(index)
+                                && let Some(target) = app.open_selected(&tmux)
+                            {
                                 return Ok(Some(target));
                             }
                         } else if hints.labels.iter().any(|label| label.starts_with(c)) {
@@ -2429,7 +2425,7 @@ mod tests {
         assert!(app.selected_pane().is_none());
         assert!(app.selected_target().is_none());
         assert_eq!(app.selected_entry().unwrap().agent_key(), entry.agent_key());
-        assert!(app.activate_hint(app.selected).is_none());
+        assert!(app.activate_hint(app.selected));
         app.kill_mode(false);
         assert!(matches!(app.mode, Mode::Normal));
         app.tags.insert(app.rows[app.selected].key.clone());
@@ -2584,7 +2580,6 @@ mod tests {
             assert!(provider < start);
             assert_eq!(buffer[(app.tree_area.x + provider as u16, row)].fg, MUTED);
             let text: String = buffer.content().iter().map(|cell| cell.symbol()).collect();
-            assert!(text.contains("s restore"));
             assert!(!text.contains("Preview · %"));
         }
     }
@@ -2787,7 +2782,7 @@ mod tests {
         ];
         app.update_history(entries.clone());
         app.focus = Focus::History;
-        assert_eq!(app.activate_hint(1), None);
+        assert!(!app.activate_hint(1));
         assert_eq!(app.selected_pane().unwrap().id, "%1");
         assert_eq!(app.selected_target().as_deref(), Some("$1:@0.%1"));
         assert_eq!(app.jump_hints().label(1), "0");
@@ -2815,7 +2810,7 @@ mod tests {
         app.panes.retain(|p| p.id != "%1");
         assert_eq!(app.selected_target(), None);
         app.config.confirm_jumps = false;
-        assert_eq!(app.activate_hint(0), None);
+        assert!(app.activate_hint(0));
         app.query = "not present".into();
         app.rebuild();
         assert!(app.history_rows.is_empty());
@@ -2940,7 +2935,7 @@ mod tests {
         app.panes = panes();
         app.rebuild();
         app.height = 6;
-        assert_eq!(app.activate_hint(3), None);
+        assert!(!app.activate_hint(3));
         assert_eq!(app.selected, 3);
         assert_eq!(app.jump_hints().label(3), "0");
         assert_eq!(app.jump_hints().label(4), "1");
@@ -3032,7 +3027,7 @@ mod tests {
         app.height = 2;
         app.offset = 2;
         app.begin_jump("a".into());
-        assert_eq!(app.activate_hint(1), None);
+        assert!(!app.activate_hint(1));
         assert_eq!(app.selected, 3);
         assert!(matches!(app.mode, Mode::Normal));
         assert_eq!(
@@ -3041,11 +3036,12 @@ mod tests {
         );
 
         // A digit outside the viewport cannot select an offscreen row.
-        assert_eq!(app.activate_hint(2), None);
+        assert!(!app.activate_hint(2));
         assert_eq!(app.selected, 3);
 
         app.config.confirm_jumps = false;
-        assert_eq!(app.activate_hint(0).as_deref(), Some("$1:@0.%0"));
+        assert!(app.activate_hint(0));
+        assert_eq!(app.selected_target().as_deref(), Some("$1:@0.%0"));
         assert_eq!(app.selected, 2);
     }
 
