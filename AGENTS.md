@@ -45,6 +45,10 @@ access is required at runtime.
   server lifetimes, only a single-pane window is unambiguous. Recreate missing
   indices; use a separate window when the recorded pane is busy or ambiguous.
   Require usable provider/session/cwd metadata; never guess a session.
+  Project headers open normally even when every conversation is archived: keep
+  the existing session and active tab, or create an ordinary shell in the recorded
+  project directory. Do not resume conversations or require provider resume IDs
+  when opening the project header.
   `x` deletes exited history only, preserving conversation files and processes;
   live tree targets keep their existing close confirmation. Persist deletion across refresh
   and reopen. A restored conversation replaces its archived process. Keep live

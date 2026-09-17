@@ -363,16 +363,28 @@ impl App {
     }
 
     fn open_selected(&mut self, tmux: &Tmux) -> Option<String> {
-        if let Some(entry) = self.selected_entry().filter(|entry| entry.exited) {
-            match tmux.restore(entry) {
-                Ok(target) => Some(target),
-                Err(error) => {
-                    self.error = error.to_string();
-                    None
-                }
-            }
+        let result = if let Some(entry) = self.selected_entry().filter(|entry| entry.exited) {
+            tmux.restore(entry)
+        } else if self.focus == Focus::Tree
+            && let Some(row) = self
+                .rows
+                .get(self.selected)
+                .filter(|row| row.kind == Kind::Session && row.pane.is_none())
+        {
+            let entry = self
+                .history
+                .iter()
+                .find(|entry| entry.exited && entry.project == row.label)?;
+            tmux.open_project(entry)
         } else {
-            self.selected_target()
+            return self.selected_target();
+        };
+        match result {
+            Ok(target) => Some(target),
+            Err(error) => {
+                self.error = error.to_string();
+                None
+            }
         }
     }
 
@@ -771,7 +783,16 @@ impl App {
                 .iter()
                 .find(|i| self.panes[**i].window_active && self.panes[**i].active)
                 .or_else(|| members.first())
-                .copied();
+                .copied()
+                .or_else(|| {
+                    // Archives replace shell rows, not the live project target.
+                    // Keep its active pane available even when no live members
+                    // survive the archive/provider/search filters.
+                    self.panes
+                        .iter()
+                        .position(|p| p.session == session && p.window_active && p.active)
+                        .or_else(|| self.panes.iter().position(|p| p.session == session))
+                });
             rows.push(Row {
                 key: session.clone(),
                 parent: None,

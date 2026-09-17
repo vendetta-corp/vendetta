@@ -164,6 +164,58 @@ impl Tmux {
         Ok(())
     }
 
+    pub fn open_project(&self, entry: &crate::history::Entry) -> Result<String> {
+        ensure!(
+            !entry.project.is_empty()
+                && !entry.project.chars().any(char::is_control)
+                && !entry.project.contains([':', '.']),
+            "The original project name is not a valid tmux session name"
+        );
+        let socket_and_pid = self.call(&["display-message", "-p", "#{socket_path},#{pid}"])?;
+        let server = crate::history::server_identity(socket_and_pid.trim());
+        ensure!(
+            !server.is_empty() && crate::history::same_server(&server, &entry.server),
+            "This history belongs to a different tmux socket"
+        );
+        let sessions = self.call(&["list-sessions", "-F", "#{session_id}\x1f#{session_name}"])?;
+        if let Some((id, _)) = sessions
+            .lines()
+            .filter_map(|line| line.split_once('\x1f'))
+            .find(|(id, name)| exact_id(id, '$') && *name == entry.project)
+        {
+            return Ok(id.to_owned());
+        }
+        let mut entry = entry.clone();
+        recover_metadata(&mut entry)?;
+        ensure!(
+            !entry.cwd.is_empty()
+                && Path::new(&entry.cwd).is_absolute()
+                && !entry.cwd.chars().any(char::is_control)
+                && Path::new(&entry.cwd).is_dir(),
+            "The saved working directory is missing or unavailable: {}",
+            entry.cwd
+        );
+        // A project header opens an ordinary session, not one of its archived
+        // conversations. Leave provider/session IDs out of the launch path.
+        let target = self.call(&[
+            "new-session",
+            "-d",
+            "-P",
+            "-F",
+            "#{session_id}",
+            "-s",
+            &entry.project,
+            "-c",
+            &entry.cwd.replace('#', "##"),
+        ])?;
+        let target = target.trim();
+        ensure!(
+            exact_id(target, '$'),
+            "tmux returned an invalid session target"
+        );
+        Ok(target.to_owned())
+    }
+
     pub fn restore(&self, entry: &crate::history::Entry) -> Result<String> {
         let mut entry = entry.clone();
         recover_metadata(&mut entry)?;

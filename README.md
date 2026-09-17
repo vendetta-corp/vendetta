@@ -425,6 +425,8 @@ With an exited row selected in either view, press **Enter** to open it: Muxscope
 
 Exited conversations with a recorded project/window location also appear as **gray rows in the tree**, including closed projects. At a shell-only location such as `projectx/1`, the archive replaces the shell row. A new non-shell process takes precedence at that location, while the archived conversation remains restorable from history. Selecting an archive never previews or navigates to a leftover shell. Older entries without recorded location metadata remain in history rather than being placed at a guessed location.
 
+**Enter on a project header opens the session normally**, even when all its conversations are exited. It keeps an existing session and its active tab, or recreates a closed project with an ordinary shell in its recorded working directory. No archived conversation is resumed, and provider resume IDs are not required. Select an individual exited conversation to restore it.
+
 Press **`x`** on an exited row in either view to remove it from Muxscope history and the tree. Deletion persists across chooser openings and restarts and does not remove conversation files or terminate processes. Live entries cannot be deleted this way. Remap opening with `confirm` under `[keys]`; there is no separate restore shortcut. History deletion shares the `close` binding with live tree closing: terminating a live tree target still requires typing `yes`.
 
 ```toml

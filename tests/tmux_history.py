@@ -705,6 +705,56 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
             if mode == "background":
                 os.kill(background_pid, 0)
         print("PASS exact tab 1 placement with active tab 3, shell/dead/split reuse, missing tabs, restart and busy-job preservation")
+
+        # Project headers open ordinary sessions even when every conversation
+        # is archived. They must not depend on provider resume metadata.
+        for index, (closed, immediate) in enumerate(((False, False), (True, False), (True, True))):
+            project = f"header-project-{index}"
+            origin = tmux("new-session", "-d", "-P", "-F", "#{session_id}",
+                          "-s", project, "-c", str(workdir).replace("#", "##"), "sh", "-i")
+            first_shell = tmux("display-message", "-p", "-t", origin, "#{pane_id}")
+            active_shell = tmux("new-window", "-P", "-F", "#{pane_id}", "-t", origin + ":1", "sh", "-i")
+            shells = tmux("list-panes", "-s", "-t", origin, "-F", "#{pane_id} #{pane_pid}").splitlines()
+            project_archives = [
+                {**restart_archive, "server": current_server, "pid": 42424800 + index * 2 + tab,
+                 "tmux_session": origin, "pane": pane, "project": project, "tab": f"{tab}: old-agent",
+                 "title": f"ProjectHeaderTask{index}-{tab}", "session_id": ""}
+                for tab, pane in enumerate((first_shell, active_shell))
+            ]
+            (history_dir / f"header-{index}.json").write_text(json.dumps(project_archives))
+            if closed:
+                tmux("kill-session", "-t", origin)
+            open_history('focus = "tree"\n' + ('confirm_jumps = false\n' if immediate else ''))
+            key("/")
+            text(project)
+            key("Enter")
+            key("Home")
+            wait_for(lambda: re.search(r"Projects / tabs / panes\s+1/3", screen()),
+                     "archive-only project header was not selected")
+            launch_count = len(launches())
+            key("0" if immediate else "Enter")
+            wait_for(lambda: current().startswith(project + ":"),
+                     "project header did not open its ordinary tmux session")
+            destination = tmux("display-message", "-p", "-c", client_name, "#{session_id}")
+            assert len(launches()) == launch_count, "project header resumed an archived conversation"
+            if closed:
+                assert destination != origin, "closed project reused its old session ID"
+                assert tmux("display-message", "-p", "-c", client_name, "#{pane_current_path}") == str(workdir)
+                assert tmux("list-windows", "-t", destination, "-F", "#{window_id}").count("\n") == 0
+            else:
+                assert destination == origin and current().endswith(active_shell)
+                assert tmux("list-panes", "-s", "-t", origin, "-F", "#{pane_id} #{pane_pid}").splitlines() == shells
+            open_history('focus = "tree"\n')
+            key("/")
+            text(project)
+            key("Enter")
+            key("Home")
+            wait_for(lambda: "ProjectHeaderTask" in screen(), "opening the project discarded its archives")
+            key("Enter")
+            wait_for(lambda: current().startswith(project + ":"), "reopened project header did not navigate")
+            assert tmux("display-message", "-p", "-c", client_name, "#{session_id}") == destination
+            assert len(launches()) == launch_count
+        print("PASS archive-only project headers open existing sessions or ordinary shells without resuming conversations")
     finally:
         # Detach the owned client before terminating only this unique test server.
         if client and client.poll() is None and client_name:
