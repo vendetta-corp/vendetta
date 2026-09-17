@@ -648,23 +648,7 @@ impl App {
             let occupied = project_panes.clone().any(|pane| {
                 pane.window_index == index
                     && !pane.dead
-                    && (!pane.agents.is_empty()
-                        || !matches!(
-                            pane.command
-                                .rsplit('/')
-                                .next()
-                                .unwrap_or(&pane.command)
-                                .trim_start_matches('-'),
-                            "sh" | "bash"
-                                | "dash"
-                                | "zsh"
-                                | "fish"
-                                | "ksh"
-                                | "mksh"
-                                | "tcsh"
-                                | "csh"
-                                | "nu"
-                        ))
+                    && (!pane.agents.is_empty() || !crate::tmux::is_shell(&pane.command))
             });
             if occupied {
                 continue;

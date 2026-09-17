@@ -39,8 +39,12 @@ access is required at runtime.
   in place and append new agents; reopening picks up the current ranking. The HUD
   remains live-only and continues reordering. Mark archives as exited and never
   preview or navigate their surviving shell. Enter restores the exact recorded
-  conversation in a new window in the original session, or a new session when it
-  has closed. Require usable provider/session/cwd metadata; never guess a session.
+  conversation at its recorded tab index in the original session, or a new session
+  when it has closed. Reuse its dead or idle-shell pane only when it has no child
+  processes; preserve other panes, layouts, and foreground/background jobs. Across
+  server lifetimes, only a single-pane window is unambiguous. Recreate missing
+  indices; use a separate window when the recorded pane is busy or ambiguous.
+  Require usable provider/session/cwd metadata; never guess a session.
   `x` deletes exited history only, preserving conversation files and processes;
   live tree targets keep their existing close confirmation. Persist deletion across refresh
   and reopen. A restored conversation replaces its archived process. Keep live

@@ -157,7 +157,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
             if compact:
                 wait_for(lambda: "Sessions" in screen() and "History" in screen() and "○ alpha:0" in screen(), "compact history did not load")
                 return
-            wait_for(lambda: "MUXSCOPE" in screen() and (height < 15 or ("Activity history" in screen() and "History task" in screen())), "history did not load persisted activity")
+            wait_for(lambda: "MUXSCOPE" in screen() and (height < 15 or re.search(r"Activity history\s+\d+/[1-9]\d*", screen())), "history did not load persisted activity")
 
         def history_selected(position):
             wait_for(lambda: re.search(r"Activity history\s+" + str(position) + r"/", screen()), "wrong history selection")
@@ -634,6 +634,77 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
             assert launched["pane"] not in panes_before, "hint restored over a surviving pane"
             wait_for(lambda: current().endswith(launched["pane"]), "hint failed to open its restored conversation")
         print("PASS direct and explicit immediate hints restore archives in history and tree")
+
+        # A leftover shell must not send tab 1's conversation to the active tab
+        # or create another window. Busy shells/processes remain untouched.
+        current_server = tmux("display-message", "-p", "#{socket_path},#{pid}")
+        server_pid = current_server.rsplit(",", 1)[1]
+        current_server += "," + Path(f"/proc/{server_pid}/stat").read_text().rsplit(")", 1)[1].split()[19]
+        current_server += "," + Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+        for index, mode in enumerate(("shell", "split", "dead", "missing", "restart", "background", "busy")):
+            project = f"placement-{mode}"
+            origin = tmux("new-session", "-d", "-P", "-F", "#{session_id}", "-s", project, "sleep", "300")
+            original_pane = tmux("new-window", "-d", "-P", "-F", "#{pane_id}",
+                                 "-t", origin + ":1", "-n", "original", "sh", "-i")
+            last_pane = tmux("new-window", "-P", "-F", "#{pane_id}",
+                             "-t", origin + ":3", "-n", "last", "sleep", "300")
+            last_pid = tmux("display-message", "-p", "-t", last_pane, "#{pane_pid}")
+            if mode == "split":
+                tmux("split-window", "-h", "-t", original_pane, "sleep", "300")
+            elif mode == "dead":
+                tmux("set-option", "-p", "-t", original_pane, "remain-on-exit", "on")
+                tmux("respawn-pane", "-k", "-t", original_pane, "true")
+                wait_for(lambda: tmux("display-message", "-p", "-t", original_pane, "#{pane_dead}") == "1",
+                         "placement fixture did not exit")
+            elif mode == "missing":
+                tmux("kill-pane", "-t", original_pane)
+            elif mode == "background":
+                tmux("send-keys", "-t", original_pane, "sleep 300 &", "Enter")
+                shell_pid = tmux("display-message", "-p", "-t", original_pane, "#{pane_pid}")
+                children = Path(f"/proc/{shell_pid}/task/{shell_pid}/children")
+                wait_for(lambda: children.read_text().strip(), "background job did not start")
+                background_pid = int(children.read_text().split()[0])
+            elif mode == "busy":
+                tmux("respawn-pane", "-k", "-t", original_pane, "sleep", "300")
+            tmux("select-window", "-t", origin + ":3")
+            protected = tmux("list-panes", "-s", "-t", origin, "-F", "#{pane_id} #{pane_pid}").splitlines()
+            windows_before = tmux("list-windows", "-t", origin, "-F", "#{window_id}").splitlines()
+            title = f"PlacementTask{index}"
+            archived = {**restart_archive, "server": server if mode == "restart" else current_server,
+                        "pid": 42424700 + index, "tmux_session": "$99999" if mode == "restart" else origin,
+                        "pane": "%99999" if mode == "restart" else original_pane,
+                        "project": project, "title": title, "tab": "1: original",
+                        "session_id": f"placement-exact-{index}"}
+            (history_dir / f"placement-{index}.json").write_text(json.dumps([archived]))
+            open_history('focus = "history"\n')
+            search_history(title)
+            launch_count = len(launches())
+            key("Enter")
+            restored = wait_for(lambda: launches()[launch_count] if len(launches()) > launch_count else None,
+                                f"{mode} placement restore did not launch")
+            wait_for(lambda: current().endswith(restored["pane"]), "placement restore did not navigate")
+            assert restored["argv"] == ["resume", archived["session_id"]], restored
+            assert restored["cwd"] == str(workdir), restored
+            destination = tmux("display-message", "-p", "-t", restored["pane"], "#{session_id}:#{window_index}")
+            windows_after = tmux("list-windows", "-t", origin, "-F", "#{window_id}").splitlines()
+            if mode in ("background", "busy"):
+                assert restored["pane"] != original_pane, f"{mode} process was replaced"
+                assert len(windows_after) == len(windows_before) + 1
+            else:
+                assert destination == origin + ":1", f"{mode}: restored tab 1 in {destination}"
+                if mode == "missing":
+                    assert len(windows_after) == len(windows_before) + 1
+                else:
+                    assert restored["pane"] == original_pane, f"{mode}: did not reuse the recorded pane"
+                    assert windows_after == windows_before, f"{mode}: restore added a tab"
+            after = tmux("list-panes", "-s", "-t", origin, "-F", "#{pane_id} #{pane_pid}").splitlines()
+            for pane in protected:
+                if pane.split()[0] != restored["pane"]:
+                    assert pane in after, f"{mode}: changed an unrelated pane process"
+            assert tmux("display-message", "-p", "-t", last_pane, "#{pane_pid}") == last_pid
+            if mode == "background":
+                os.kill(background_pid, 0)
+        print("PASS exact tab 1 placement with active tab 3, shell/dead/split reuse, missing tabs, restart and busy-job preservation")
     finally:
         # Detach the owned client before terminating only this unique test server.
         if client and client.poll() is None and client_name:

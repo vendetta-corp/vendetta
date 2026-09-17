@@ -31,6 +31,35 @@ pub struct Pane {
     pub agents: Vec<Agent>,
 }
 
+pub fn is_shell(command: &str) -> bool {
+    matches!(
+        command
+            .rsplit('/')
+            .next()
+            .unwrap_or(command)
+            .trim_start_matches('-'),
+        "sh" | "bash" | "dash" | "zsh" | "fish" | "ksh" | "mksh" | "tcsh" | "csh" | "nu"
+    )
+}
+
+impl Pane {
+    fn can_respawn(&self) -> bool {
+        if self.dead {
+            return true;
+        }
+        // tmux's foreground command can lag after an agent exits. Inspect the
+        // actual root process and reject background/stopped jobs as well.
+        let processes = crate::codex::processes();
+        if !processes
+            .get(&self.pid)
+            .is_some_and(|(_, command)| is_shell(command))
+        {
+            return false;
+        }
+        !processes.values().any(|(parent, _)| *parent == self.pid)
+    }
+}
+
 #[derive(Clone)]
 pub struct Tmux {
     pub socket: PathBuf,
@@ -155,31 +184,54 @@ impl Tmux {
         let mut destination = original
             .map(|session| format!("{session}:"))
             .unwrap_or_default();
+        let panes = if original.is_some() && window.is_some() {
+            self.panes()?
+        } else {
+            Vec::new()
+        };
+        let mut reuse = None;
         if let (Some(session), Some((index, _))) = (original, window) {
-            let windows = self.call(&["list-windows", "-t", session, "-F", "#{window_index}"])?;
-            if !windows
-                .lines()
-                .any(|value| value.parse::<u32>() == Ok(index))
-            {
+            let mut candidates = panes
+                .iter()
+                .filter(|pane| pane.session == session && pane.window_index == index);
+            if candidates.clone().next().is_none() {
                 destination.push_str(&index.to_string());
+            } else {
+                // Pane IDs only identify the original split during this server
+                // lifetime. Otherwise a single-pane window is unambiguous.
+                let recorded = (entry.server == server)
+                    .then(|| candidates.clone().find(|pane| pane.id == entry.pane))
+                    .flatten();
+                reuse = recorded
+                    .or_else(|| {
+                        let first = candidates.next()?;
+                        candidates.next().is_none().then_some(first)
+                    })
+                    .filter(|pane| pane.can_respawn());
+                if let Some(pane) = reuse {
+                    destination = format!("{}:{}.{}", pane.session, pane.window, pane.id);
+                }
             }
         }
         // tmux expands formats in -c; escape literal # characters in the path.
         let cwd = entry.cwd.replace('#', "##");
         let executable = executable.to_string_lossy();
-        let mut args = vec![
-            if original.is_some() {
-                "new-window"
-            } else {
-                "new-session"
-            },
-            "-d",
-            "-P",
-            "-F",
-            "#{session_id}:#{window_id}.#{pane_id}",
-            "-c",
-            &cwd,
-        ];
+        let mut args = if reuse.is_some() {
+            vec!["respawn-pane", "-k"]
+        } else {
+            vec![
+                if original.is_some() {
+                    "new-window"
+                } else {
+                    "new-session"
+                },
+                "-d",
+                "-P",
+                "-F",
+                "#{session_id}:#{window_id}.#{pane_id}",
+            ]
+        };
+        args.extend(["-c", &cwd]);
         if original.is_some() {
             args.extend(["-t", &destination]);
         } else if !entry.project.is_empty()
@@ -194,8 +246,9 @@ impl Tmux {
             );
             args.extend(["-s", &entry.project]);
         }
-        if let Some((_, name)) =
-            window.filter(|(_, name)| !name.is_empty() && !name.chars().any(char::is_control))
+        if reuse.is_none()
+            && let Some((_, name)) =
+                window.filter(|(_, name)| !name.is_empty() && !name.chars().any(char::is_control))
         {
             args.extend(["-n", name]);
         }
@@ -203,7 +256,7 @@ impl Tmux {
         // quoted so the provider receives multiple argv and tmux execs it directly.
         args.extend(["--", &executable]);
         args.extend(resume);
-        let command = args
+        let mut command = args
             .iter()
             .map(|arg| format!("'{}'", arg.replace('\'', "'\\''")))
             .collect::<Vec<_>>()
@@ -214,11 +267,25 @@ impl Tmux {
             .context("Missing tmux server PID")?
             .1;
         ensure!(pid.parse::<u32>().is_ok(), "Invalid tmux server PID");
-        let condition = format!("#{{==:#{{pid}},{pid}}}");
-        let target = self
-            .call(&["if-shell", "-F", &condition, &command])?
-            .trim()
-            .to_owned();
+        let mut condition = format!("#{{==:#{{pid}},{pid}}}");
+        let mut guard = vec!["if-shell", "-F"];
+        if let Some(pane) = reuse {
+            // Resolve and check the exact pane in the same tmux command queue
+            // as respawn, rather than relying on whichever tab is active.
+            condition = format!(
+                "#{{&&:{condition},#{{&&:#{{==:#{{pane_pid}},{}}},#{{&&:#{{==:#{{pane_dead}},{}}},#{{&&:#{{==:#{{pane_current_command}},{}}},#{{==:#{{window_index}},{}}}}}}}}}}}",
+                pane.pid,
+                u8::from(pane.dead),
+                pane.command,
+                pane.window_index
+            );
+            guard.extend(["-t", &destination]);
+            command.push_str(&format!(
+                " ; display-message -p -t {destination} '#{{session_id}}:#{{window_id}}.#{{pane_id}}'"
+            ));
+        }
+        guard.extend([condition.as_str(), command.as_str()]);
+        let target = self.call(&guard)?.trim().to_owned();
         ensure!(
             target.split_once(':').is_some_and(|(session, rest)| {
                 exact_id(session, '$')
