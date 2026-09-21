@@ -117,6 +117,92 @@ them interactively yourself. Workers outside the selected tmux server and in-pro
 subagents are not independently controllable. Muxscope does not keep the master
 model running automatically; its normal client turn/tool loop provides supervision.
 
+### Dedicated OMP master with Telegram
+
+`integrations/omp-master` is an optional Linux/systemd-user launcher for an isolated
+`muxscope-master` OMP profile. It resumes that profile's latest conversation in
+`~/.local/share/muxscope/master`, explicitly selects **YOLO mode**, and uses a
+nonblocking lock so a second launcher cannot start a competing master. Run it
+inside tmux to keep the master alive when your terminal disconnects:
+
+```sh
+tmux new-session -s muxscope-master omp-master
+# Later, reconnect:
+tmux attach-session -t muxscope-master
+```
+
+The launcher uses the existing
+[OMP Telegram companion](https://github.com/evandrodevbr/oh-my-pi-telegram),
+verified here at commit `a9364a344a83246d48aeca7b5361e83c7675baf5` with OMP
+18.2.7. It is loaded explicitly, not installed in global plugin discovery.
+Set up these local components before using the launcher:
+
+- Clone the companion to `${XDG_DATA_HOME:-~/.local/share}/muxscope/oh-my-pi-telegram`,
+  check out the revision above, and run `npm ci --ignore-scripts` there.
+- Install `integrations/omp-master` and `integrations/omp-master-telegram-setup`
+  as executable files in `~/.local/bin`.
+- Put the Muxscope MCP definition from the section above in
+  `~/.omp/profiles/muxscope-master/agent/mcp.json`, **not** the default-profile or
+  project MCP files. Use your actual binary and tmux socket paths and a `timeout`
+  of `45000` milliseconds to accommodate bounded waits.
+- Create the profile's `agent/config.yml` with the following settings; model-role
+  selections can be added independently:
+
+```yaml
+auth:
+  broker:
+    url: http://127.0.0.1:18765
+tools:
+  approvalMode: yolo
+mcp:
+  enableProjectConfig: false
+enabledProviders: []
+```
+
+- Install `integrations/muxscope-auth-broker.service` in
+  `~/.config/systemd/user/` and run `systemctl --user daemon-reload`.
+  The launcher starts it on demand and waits for its health endpoint. The unit
+  assumes `~/.local/bin/omp` and the existing default vault in `~/.omp/agent`;
+  adjust it if your installation uses other paths.
+- Link `~/.omp/profiles/muxscope-master/auth-broker.token` to
+  `~/.omp/auth-broker.token`. The broker creates the target with mode `0600`
+  on its first start. This shares only the broker bearer file, **not** the
+  profile database. Keep the profile directories mode `0700` and config files
+  mode `0600`.
+
+The loopback-only broker serves the existing model credentials, including OAuth
+refresh, without importing credentials into the master profile. No second login
+is required. Master sessions, MCP config, and Telegram state remain separate.
+The service remains running after the master exits; stop it with
+`systemctl --user stop muxscope-auth-broker.service` when it is no longer needed.
+It is started on demand rather than enabled at boot.
+
+Create a dedicated bot through Telegram's **@BotFather** (`/newbot`). Obtain your
+positive numeric Telegram user ID, then pair locally:
+
+```sh
+omp-master-telegram-setup --user-id YOUR_NUMERIC_TELEGRAM_ID
+```
+
+The helper prompts for the BotFather token without echoing it, pins the allowed
+owner, and writes `agent/telegram.json` atomically with mode `0600`. It makes no
+network requests. `--token-file /absolute/private/file` is available instead of
+the hidden prompt. Do not paste the token into an agent conversation.
+
+Start/restart `omp-master` after pairing; use `/telegram-connect` in OMP if the
+companion is disconnected, then `/start` in your bot's private Telegram DM.
+Avoid the companion's first-user-wins pairing: configure the owner with the helper
+before connecting. Only this launcher's extension receives
+`PI_CODING_AGENT_DIR` pointing at the master profile, because this companion
+revision does not resolve OMP profiles automatically.
+
+**Scope:** this is configuration separation, not OS-level access control against
+other processes running as your Linux user. YOLO applies to the master's ordinary
+tool approvals; provider safety checks and worker approval dialogs remain
+interactive. Telegram bot chats are not end-to-end encrypted. Bot creation,
+owner/token pairing, and a real Telegram round trip are operator steps; an
+unconfigured companion remains disconnected.
+
 ## tmux setup
 
 Install Muxscope on the machine running your tmux server and agents. The popup requires tmux 3.3 or newer; this setup is tested with tmux 3.7c. Add the following to `~/.tmux.conf` (or your existing `~/.config/tmux/tmux.conf`):

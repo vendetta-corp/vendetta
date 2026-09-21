@@ -1,0 +1,13 @@
+[Unit]
+Description=Muxscope master shared OMP model authentication
+
+[Service]
+Type=exec
+Environment=OMP_PROFILE=default
+Environment=PI_CODING_AGENT_DIR=%h/.omp/agent
+UnsetEnvironment=PI_PROFILE OMP_AUTH_BROKER_URL OMP_AUTH_BROKER_TOKEN PI_CONFIG_FILES
+ExecStart=%h/.local/bin/omp auth-broker serve --bind=127.0.0.1:18765
+ExecStartPost=/usr/bin/curl --silent --show-error --fail --retry 30 --retry-connrefused --retry-delay 1 --max-time 2 --output /dev/null http://127.0.0.1:18765/v1/healthz
+Restart=on-failure
+RestartSec=2
+UMask=0077
