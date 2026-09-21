@@ -309,11 +309,20 @@ The panel loads your configured Kitty font and size, including settings from inc
 
 The panel hides automatically while the full Muxscope chooser is visible, including the Alt+S popup, and returns when you close it or switch away. Opening the chooser on another client, such as your phone, does not hide the local panel.
 
-Start it from your local desktop, or add this to your tmux config when the tmux server inherits `WAYLAND_DISPLAY` and `HYPRLAND_INSTANCE_SIGNATURE`:
+For automatic startup, add these hooks to your tmux config:
 
 ```tmux
-run-shell -b '"$HOME/.local/bin/muxscope" hud start'
+set-hook -g session-created[100] { run-shell -b '"$HOME/.local/bin/muxscope" --socket #{q:socket_path} hud start' }
+set-hook -g client-attached[100] { run-shell -b '"$HOME/.local/bin/muxscope" --socket #{q:socket_path} hud start' }
 ```
+
+The hooks start the HUD after a session exists and when a terminal reconnects,
+including after desktop login. A top-level `run-shell` can run before the first
+session exists and leave the worker stopped with `no current target`. The explicit
+socket keeps startup attached to the correct server. Hook slot 100 leaves other
+hook entries intact and avoids duplicates on config reload; use another unused
+slot if your config already assigns it. After adding the hooks to a running server,
+reload your config and run `muxscope hud start` once, or reconnect your terminal.
 
 Repeated starts share one monitor per tmux server. The monitor exits with the server. Settings reload while it runs:
 
