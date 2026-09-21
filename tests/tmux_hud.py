@@ -168,6 +168,12 @@ while True:
         os.write(master, b'KEYBOARD STILL WORKS\r')
         wait_for(lambda: 'ECHO KEYBOARD STILL WORKS' in tmux('capture-pane', '-p', '-t', first), 'keyboard stopped working')
         subprocess.check_call([*command, 'start'], env=ENV)
+        remote = {key: value for key, value in ENV.items()
+                  if key not in ('WAYLAND_DISPLAY', 'HYPRLAND_INSTANCE_SIGNATURE')}
+        remote['SSH_CONNECTION'] = '192.0.2.1 12345 192.0.2.2 22'
+        subprocess.check_call([*command, 'start'], env=remote)
+        assert worker.poll() is None
+        print('PASS repeated start from SSH preserves the running HUD without desktop prerequisites')
         stale = {**ENV, 'HYPRLAND_INSTANCE_SIGNATURE': 'old-compositor', 'WAYLAND_DISPLAY': 'old-display'}
         subprocess.check_call([*command, 'start'], env=stale)
         time.sleep(0.4)
@@ -317,6 +323,11 @@ while True:
         tmux('resize-pane', '-Z', '-t', first)
         assert before == tmux('display-message', '-p', '-t', first, '#{pane_width}x#{pane_height}:#{pane_active}')
         print('PASS zoom preservation, unchanged status options, panel/renderer cleanup')
+        # An enabled flag or leftover lock file is not a running monitor.
+        tmux('set-option', '-g', '@muxscope-hud-enabled', '1')
+        stopped = subprocess.run([*command, 'start'], env=remote, capture_output=True, text=True)
+        assert stopped.returncode != 0, 'stopped HUD incorrectly accepted headless startup'
+        assert not panels() and not data.exists()
         subprocess.check_call([*command, 'start'], env=stale)
         wait_for(panels, 'stale shell environment did not start a panel')
         assert all(panel['instance'] == panel['display'] == 'test-only' for panel in panels())

@@ -45,6 +45,12 @@ pub fn command(tmux: Tmux, path: Option<PathBuf>, command: Command) -> Result<()
         }
         Command::Toggle if enabled(&tmux)? => self::command(tmux, path, Command::Stop),
         Command::Start | Command::Toggle => {
+            // A live monitor already owns its desktop connection. In particular,
+            // an SSH client must not need desktop credentials to start it again.
+            if try_monitor_lock(&tmux)?.is_none() {
+                tmux.call(&["set-option", "-g", ENABLED, "1"])?;
+                return Ok(());
+            }
             let config = Config::load(path.clone())?;
             ensure!(
                 config.hud.enabled,
@@ -237,7 +243,7 @@ fn view(path: &Path, parent: u32, parent_start: &str) -> Result<()> {
     result
 }
 
-fn run(tmux: &Tmux, path: Option<&Path>) -> Result<()> {
+fn try_monitor_lock(tmux: &Tmux) -> Result<Option<File>> {
     let lock = File::options()
         .read(true)
         .write(true)
@@ -245,10 +251,16 @@ fn run(tmux: &Tmux, path: Option<&Path>) -> Result<()> {
         .truncate(false)
         .open(runtime_file(tmux, "lock")?)?;
     match lock.try_lock() {
-        Ok(()) => {}
-        Err(std::fs::TryLockError::WouldBlock) => return Ok(()),
-        Err(error) => return Err(error.into()),
+        Ok(()) => Ok(Some(lock)),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+        Err(error) => Err(error.into()),
     }
+}
+
+fn run(tmux: &Tmux, path: Option<&Path>) -> Result<()> {
+    let Some(_lock) = try_monitor_lock(tmux)? else {
+        return Ok(());
+    };
     let data = runtime_file(tmux, "display.json")?;
     let mut desktop = crate::desktop::Panel::new(&data);
     let mut monitor = Monitor::default();
