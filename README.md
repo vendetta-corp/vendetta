@@ -312,12 +312,16 @@ The panel hides automatically while the full Muxscope chooser is visible, includ
 For automatic startup, add these hooks to your tmux config:
 
 ```tmux
-set-hook -g session-created[100] { run-shell -b '"$HOME/.local/bin/muxscope" --socket #{q:socket_path} hud start' }
-set-hook -g client-attached[100] { run-shell -b '"$HOME/.local/bin/muxscope" --socket #{q:socket_path} hud start' }
+set-hook -g session-created[100] { if-shell '[ -z "$SSH_CONNECTION" ] && [ -n "$WAYLAND_DISPLAY" ]' { run-shell -b '"$HOME/.local/bin/muxscope" --socket #{q:socket_path} hud start' } }
+set-hook -g client-attached[100] { if-shell '[ -z "$SSH_CONNECTION" ] && [ -n "$WAYLAND_DISPLAY" ]' { run-shell -b '"$HOME/.local/bin/muxscope" --socket #{q:socket_path} hud start' } }
 ```
 
-The hooks start the HUD after a session exists and when a terminal reconnects,
-including after desktop login. A top-level `run-shell` can run before the first
+The hooks start the HUD after a session exists and when a local desktop terminal
+reconnects, including after desktop login. SSH connections and environments without
+`WAYLAND_DISPLAY` skip desktop startup without changing an already-running HUD.
+Keep `SSH_CONNECTION` and `WAYLAND_DISPLAY` in tmux's `update-environment` list
+so attaching clients update the session environment used by these hooks.
+A top-level `run-shell` can run before the first
 session exists and leave the worker stopped with `no current target`. The explicit
 socket keeps startup attached to the correct server. Hook slot 100 leaves other
 hook entries intact and avoids duplicates on config reload; use another unused
