@@ -8,6 +8,8 @@ mod hud;
 mod icons;
 mod input;
 mod keys;
+mod mcp;
+mod mcp_control;
 mod notifications;
 mod preview;
 mod tabs;
@@ -45,6 +47,8 @@ enum Action {
     Popup,
     /// Print a live snapshot as JSON.
     Snapshot,
+    /// Serve local agent-control tools over MCP stdio.
+    Mcp,
     /// Control the floating top-right agent panel (Kitty/Hyprland).
     Hud {
         #[command(subcommand)]
@@ -110,6 +114,7 @@ fn main() -> Result<()> {
             println!("{}", serde_json::to_string_pretty(&panes)?);
             Ok(())
         }
+        Some(Action::Mcp) => mcp::run(tmux),
         Some(Action::Hud { command }) => hud::command(tmux, cli.config, command),
         Some(Action::Tabs { command }) => tabs::command(tmux, cli.config, command),
         _ => {

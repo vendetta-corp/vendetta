@@ -1,0 +1,418 @@
+#!/usr/bin/env python3
+"""Exercise stdio MCP against harmless agents on an owned, isolated tmux server."""
+import fcntl
+import json
+import os
+from pathlib import Path
+import pty
+import select
+import struct
+import subprocess
+import sys
+import tempfile
+import termios
+import threading
+import time
+
+
+BINARY = Path(__file__).resolve().parents[1] / 'target/release/muxscope'
+PROVIDERS = ('codex', 'omp', 'claude', 'opencode', 'gemini', 'aider')
+TOOLS = {'list_agents', 'read_agent', 'send_message', 'interrupt_agent',
+         'create_agent', 'list_history', 'resume_agent', 'wait_for_agent'}
+
+
+def process_start(pid):
+    return Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[19]
+
+
+def atomic_json(path, value):
+    scratch = path.with_suffix('.tmp')
+    scratch.write_text(json.dumps(value))
+    scratch.replace(path)
+
+
+class Rpc:
+    def __init__(self, socket, env, stderr, drain):
+        self.process = subprocess.Popen([str(BINARY), '--socket', socket, 'mcp'],
+                                        env=env, stdin=subprocess.PIPE,
+                                        stdout=subprocess.PIPE, stderr=stderr)
+        self.sequence = 0
+        self.buffer = bytearray()
+        self.drain = drain
+
+    def send(self, method, params=None, notification=False):
+        message = {'jsonrpc': '2.0', 'method': method}
+        if params is not None:
+            message['params'] = params
+        if not notification:
+            self.sequence += 1
+            message['id'] = self.sequence
+        self.process.stdin.write(json.dumps(message).encode() + b'\n')
+        self.process.stdin.flush()
+        return message.get('id')
+
+    def receive(self, request_id, timeout=10):
+        deadline = time.monotonic() + timeout
+        while True:
+            if b'\n' in self.buffer:
+                line, _, rest = self.buffer.partition(b'\n')
+                self.buffer = bytearray(rest)
+                response = json.loads(line)  # Diagnostics must never leak onto stdout.
+                assert response.get('jsonrpc') == '2.0', response
+                assert response.get('id') == request_id, response
+                return response
+            self.drain()
+            if time.monotonic() >= deadline:
+                raise AssertionError(f'MCP response timed out for request {request_id}')
+            if select.select([self.process.stdout], [], [], .05)[0]:
+                chunk = os.read(self.process.stdout.fileno(), 65536)
+                assert chunk, f'MCP closed stdout (exit={self.process.poll()})'
+                self.buffer.extend(chunk)
+
+    def request(self, method, params=None):
+        response = self.receive(self.send(method, params))
+        assert 'error' not in response, response
+        return response['result']
+
+    def initialize(self):
+        result = self.request('initialize', {
+            'protocolVersion': '2025-11-25', 'capabilities': {},
+            'clientInfo': {'name': 'muxscope-isolated-test', 'version': '1'},
+        })
+        assert result['protocolVersion'] and 'tools' in result['capabilities'], result
+        self.send('notifications/initialized', notification=True)
+
+    def close(self):
+        if self.process.poll() is None:
+            self.process.stdin.close()
+            try:
+                self.process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                self.process.terminate()
+                self.process.wait(timeout=5)
+                raise AssertionError('MCP did not exit on stdin EOF')
+        assert self.process.returncode == 0, self.process.returncode
+        trailing = bytes(self.buffer) + self.process.stdout.read()
+        assert not trailing.strip(), f'Unexpected protocol output after EOF: {trailing!r}'
+        self.process.stdout.close()
+
+
+def main():
+    assert BINARY.is_file(), f'Build the release binary first: {BINARY}'
+    env = {**os.environ, 'TERM': 'xterm-256color'}
+    for key in ('TMUX', 'TMUX_PANE'):
+        env.pop(key, None)
+    master, slave = pty.openpty()
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 48, 180, 0, 0))
+    client = None
+    rpc = None
+    timers = []
+    with tempfile.TemporaryDirectory(prefix='muxscope-mcp-') as temporary:
+        temp = Path(temporary)
+        socket = str(temp / 'tmux.sock')
+        prefix = ['tmux', '-S', socket]
+        state = temp / 'state'
+        hooks = state / 'muxscope'
+        history = hooks / 'history'
+        history.mkdir(parents=True)
+        fake_bin = temp / 'bin'
+        fake_bin.mkdir()
+        launch_log = temp / 'launches.jsonl'
+        workdir = temp / 'project with spaces #{pane_id}; literal'
+        workdir.mkdir()
+        env.update(XDG_STATE_HOME=str(state), PATH=str(fake_bin) + os.pathsep + env['PATH'])
+        # Never override HOME/CODEX_HOME or touch actual provider session files.
+        fixture = temp / 'raw.py'
+        raw_body = '''ctypes.CDLL(None).prctl(15, provider.encode(), 0, 0, 0)
+tty.setraw(0)
+with open(received, 'ab', buffering=0) as log:
+    os.write(1, b'\\x1b[2J\\x1b[?2004h\\x1b[HMCP RAW FIXTURE READY')
+    while True:
+        data = os.read(0, 4096)
+        if not data:
+            break
+        log.write(data)
+'''
+        fixture.write_text('import ctypes, os, sys, tty\n'
+                           'provider, received = sys.argv[1:]\n' + raw_body)
+        # Each executable is a real harmless file, not a symlink whose basename
+        # changes when provider resolution canonicalizes it.
+        for provider in PROVIDERS[:4]:
+            fake = fake_bin / provider
+            fake.write_text(f'#!{sys.executable}\n'
+                            'import ctypes, json, os, pathlib, sys, time, tty\n'
+                            f'provider = {provider!r}\n'
+                            f'received = str(pathlib.Path({str(temp)!r}) / ("launch-" + os.environ["TMUX_PANE"]))\n'
+                            f'with open({str(launch_log)!r}, "a") as log:\n'
+                            '    log.write(json.dumps(dict(provider=provider, argv=sys.argv[1:], cwd=os.getcwd(), '
+                            'pid=os.getpid(), pane=os.environ["TMUX_PANE"], received=received)) + "\\n")\n'
+                            'start = pathlib.Path(f"/proc/{os.getpid()}/stat").read_text().rsplit(")", 1)[1].split()[19]\n'
+                            'hook = dict(provider=provider, pid=os.getpid(), process_start=start, '
+                            'session_id="launched-" + str(os.getpid()), state="idle", detail="Fixture ready", '
+                            'updated_ms=int(time.time()*1000))\n'
+                            f'path = pathlib.Path({str(hooks)!r}) / (str(os.getpid()) + ".json")\n'
+                            'scratch = path.with_suffix(".tmp")\n'
+                            'scratch.write_text(json.dumps(hook))\n'
+                            'scratch.replace(path)\n' + raw_body)
+            fake.chmod(0o755)
+
+        def tmux(*args):
+            return subprocess.check_output([*prefix, *args], env=env, text=True,
+                                           timeout=5).rstrip('\n')
+
+        def drain():
+            while select.select([master], [], [], 0)[0]:
+                try:
+                    os.read(master, 65536)
+                except OSError:
+                    break
+
+        def wait_for(predicate, message, timeout=10):
+            deadline = time.monotonic() + timeout
+            while time.monotonic() < deadline:
+                drain()
+                result = predicate()
+                if result:
+                    return result
+                time.sleep(.03)
+            raise AssertionError(message)
+
+        def launches():
+            if not launch_log.exists():
+                return []
+            return [json.loads(line) for line in launch_log.read_text().splitlines()]
+
+        def focus():
+            session = tmux('display-message', '-p', '-c', os.ttyname(slave), '#{client_session}')
+            return tmux('display-message', '-p', '-t', '=' + session,
+                        '#{session_id}:#{window_id}.#{pane_id}')
+
+        def call(name, arguments=None, *, error=False):
+            result = rpc.request('tools/call', {'name': name, 'arguments': arguments or {}})
+            assert focus() == original_focus, f'{name} changed client focus'
+            if error:
+                assert result.get('isError') is True, result
+                assert result.get('content'), result
+                return result
+            assert not result.get('isError'), result
+            texts = [part['text'] for part in result['content'] if part['type'] == 'text']
+            assert len(texts) == 1, result
+            value = json.loads(texts[0])
+            assert result['structuredContent'] == value, result
+            return value
+
+        def set_state(provider, value):
+            entry = records[provider]
+            entry['state'] = value
+            entry['updated_ms'] = int(time.time() * 1000)
+            atomic_json(hooks / f'{entry["pid"]}.json', entry)
+
+        try:
+            panes = {}
+            logs = {}
+            records = {}
+            for provider in PROVIDERS:
+                log = temp / f'input-{provider}'
+                command = ('-f', '/dev/null', 'new-session', '-d', '-s', 'fixtures', '-x', '180', '-y', '48') if not panes else (
+                    'new-window', '-d', '-t', 'fixtures:')
+                pane = tmux(*command, '-n', provider, '-P', '-F', '#{pane_id}',
+                            sys.executable, str(fixture), provider, str(log))
+                panes[provider] = pane
+                logs[provider] = log
+                wait_for(log.exists, f'{provider} fixture did not start')
+                pid = int(tmux('display-message', '-p', '-t', pane, '#{pane_pid}'))
+                records[provider] = dict(provider=provider, pid=pid, process_start=process_start(pid),
+                                         session_id=f'fixture-{provider}', state='idle', detail='Fixture ready',
+                                         updated_ms=int(time.time() * 1000))
+                set_state(provider, 'idle')
+            tmux('select-window', '-t', panes['aider'])
+
+            def controlling_terminal():
+                os.setsid()
+                fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
+
+            client = subprocess.Popen([*prefix, 'attach-session', '-t', 'fixtures'], env=env,
+                                      stdin=slave, stdout=slave, stderr=slave,
+                                      preexec_fn=controlling_terminal)
+            wait_for(lambda: os.ttyname(slave) in tmux('list-clients', '-F', '#{client_name}'),
+                     'isolated tmux client did not attach')
+            original_focus = focus()
+            stderr_path = temp / 'mcp.stderr'
+            with stderr_path.open('wb') as stderr:
+                rpc = Rpc(socket, env, stderr, drain)
+                rpc.initialize()
+                definitions = rpc.request('tools/list')['tools']
+                assert {tool['name'] for tool in definitions} == TOOLS, definitions
+                assert focus() == original_focus
+                agents = call('list_agents')['agents']
+                by_provider = {agent['provider']: agent for agent in agents}
+                assert set(by_provider) == set(PROVIDERS), agents
+                for provider, agent in by_provider.items():
+                    assert agent['pane'] == panes[provider] and agent['pid'] == records[provider]['pid'], agent
+                    assert agent['state'] == 'idle' and agent['session_id'] == f'fixture-{provider}', agent
+                    assert agent['id'] != panes[provider], 'MCP exposed a raw pane as a control handle'
+                    assert 'MCP RAW FIXTURE READY' in call('read_agent', {'id': agent['id']})['text']
+                handle = by_provider['codex']['id']
+                assert {a['provider']: a['id'] for a in call('list_agents')['agents']} == {
+                    p: a['id'] for p, a in by_provider.items()}, 'list changed live handles'
+                for raw_id in (panes['codex'], str(records['codex']['pid']), 'fixture-codex'):
+                    call('send_message', {'id': raw_id, 'text': 'must not arrive'}, error=True)
+                for lines in (0, 2001):
+                    call('read_agent', {'id': handle, 'lines': lines}, error=True)
+                other_rpc = Rpc(socket, env, stderr, drain)
+                try:
+                    other_rpc.initialize()
+                    rejected = other_rpc.request('tools/call', {
+                        'name': 'send_message', 'arguments': {'id': handle, 'text': 'wrong connection'},
+                    })
+                    assert rejected.get('isError') is True, rejected
+                finally:
+                    other_rpc.close()
+                assert focus() == original_focus
+                print('PASS initialize, tool discovery, all-provider list/read, opaque handles, bounded reads')
+
+                for forbidden in ('', ' \t\n', 'escape\x1b[31m', 'control\x03', 'carriage\rreturn'):
+                    call('send_message', {'id': handle, 'text': forbidden}, error=True)
+                assert logs['codex'].read_bytes() == b'', 'invalid prompts reached the terminal'
+                message = 'literal ; $(never-run) "quotes" 界\nsecond line'
+                call('send_message', {'id': handle, 'text': message})
+                expected = b'\x1b[200~' + message.encode() + b'\x1b[201~\r'
+                wait_for(lambda: logs['codex'].read_bytes() == expected, 'prompt or Enter was not delivered exactly')
+                set_state('codex', 'input')
+                call('send_message', {'id': handle, 'text': 'answer'})
+                expected += b'\x1b[200~answer\x1b[201~\r'
+                wait_for(lambda: logs['codex'].read_bytes() == expected, 'waiting agent did not receive answer')
+                for state_name in ('approval', 'unknown', 'running'):
+                    set_state('codex', state_name)
+                    call('send_message', {'id': handle, 'text': 'forbidden'}, error=True)
+                    if state_name in ('approval', 'unknown'):
+                        call('interrupt_agent', {'id': handle}, error=True)
+                    assert logs['codex'].read_bytes() == expected, f'{state_name} guard sent input'
+                call('interrupt_agent', {'id': handle})
+                expected += b'\x03'
+                wait_for(lambda: logs['codex'].read_bytes() == expected, 'interrupt did not send exactly Ctrl+C')
+                assert all(logs[p].read_bytes() == b'' for p in PROVIDERS if p != 'codex'), 'unrelated pane received input'
+                print('PASS exact literal prompt/Enter, waiting input, guarded states, interrupt, unrelated panes')
+
+                set_state('codex', 'idle')
+                before = time.monotonic()
+                result = call('wait_for_agent', {'id': handle, 'state': 'running', 'timeout_seconds': 1})
+                assert result['timed_out'] and not result['changed'] and result['agent']['state'] == 'idle', result
+                assert .8 <= time.monotonic() - before < 5, 'wait ignored its bounded timeout'
+                timer = threading.Timer(.4, set_state, ('codex', 'input'))
+                timers.append(timer)
+                timer.start()
+                result = call('wait_for_agent', {'id': handle, 'timeout_seconds': 3})
+                timer.join()
+                assert result['changed'] and not result['timed_out'] and result['agent']['state'] == 'input', result
+                result = call('wait_for_agent', {'id': handle, 'state': 'input', 'timeout_seconds': 0})
+                assert not result['timed_out'] and result['agent']['state'] == 'input', result
+                print('PASS wait timeout, observed state change, and already-matching state')
+
+                replacement = temp / 'replacement-input'
+                tmux('respawn-pane', '-k', '-t', panes['codex'], sys.executable, str(fixture), 'codex', str(replacement))
+                wait_for(replacement.exists, 'replacement fixture did not start')
+                for tool, extra in (('read_agent', {}), ('send_message', {'text': 'stale'}),
+                                    ('interrupt_agent', {}), ('wait_for_agent', {'timeout_seconds': 0})):
+                    call(tool, {'id': handle, **extra}, error=True)
+                assert replacement.read_bytes() == b'', 'stale handle reached replacement process'
+                print('PASS stale process handles cannot read, send, interrupt, or wait on a replacement')
+
+                for provider in PROVIDERS[:4]:
+                    count = len(launches())
+                    project = f'created-{provider}'
+                    result = call('create_agent', {'provider': provider, 'cwd': str(workdir), 'project': project})
+                    launch = wait_for(lambda: launches()[count] if len(launches()) > count else None,
+                                      f'{provider} create did not execute fixture')
+                    assert launch['provider'] == provider and launch['argv'] == [] and launch['cwd'] == str(workdir), launch
+                    assert tmux('display-message', '-p', '-t', result['target'], '#{pane_id}') == launch['pane'], result
+                    assert tmux('display-message', '-p', '-t', result['target'], '#{session_name}') == project, result
+                    wait_for(lambda: any(a['pid'] == launch['pid'] for a in call('list_agents')['agents']),
+                             'new agent was not discoverable')
+                    wait_for(lambda: Path(launch['received']).exists(), 'created raw fixture was not ready')
+                    assert Path(launch['received']).read_bytes() == b'', 'creation sent an unsolicited prompt'
+                    call('create_agent', {'provider': provider, 'cwd': str(workdir), 'project': project}, error=True)
+                    assert len(launches()) == count + 1, 'duplicate project launched another process'
+                for invalid in ({'provider': 'gemini', 'cwd': str(workdir), 'project': 'invalid'},
+                                {'provider': 'codex', 'cwd': 'relative', 'project': 'invalid'},
+                                {'provider': 'codex', 'cwd': str(workdir), 'project': 'invalid:name'}):
+                    call('create_agent', invalid, error=True)
+                assert len(launches()) == 4, 'invalid creation launched a process'
+                print('PASS detached creation, exact argv/cwd/target, discovery, collision and invalid-argument rejection')
+
+                server = tmux('display-message', '-p', '#{socket_path},#{pid}')
+                server += ',' + process_start(server.rsplit(',', 1)[1])
+                server += ',' + Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+                transcript = workdir / 'omp session ; literal.jsonl'
+                transcript.write_text('owned transcript sentinel\n')
+                cases = [('codex', '', ['resume', 'archive-codex']),
+                         ('omp', str(transcript), ['--resume', str(transcript)]),
+                         ('claude', '', ['--resume', 'archive-claude']),
+                         ('opencode', '', ['--session', 'archive-opencode'])]
+                archives = []
+                for index, (provider, session_file, _) in enumerate(cases):
+                    archives.append(dict(server=server, pane='%99999', tmux_session='$99999',
+                                         provider=provider, pid=42424400 + index, process_start='0',
+                                         session_id=f'archive-{provider}', cwd=str(workdir), session_file=session_file,
+                                         state='idle', detail='Fixture archive', updated_ms=int(time.time()*1000),
+                                         title=f'Archived {provider}', project=f'resumed-{provider}', tab='0: archive'))
+                atomic_json(history / 'fixtures.json', archives)
+                entries = call('list_history')['entries']
+                for provider, _, argv in cases:
+                    archived = next(entry for entry in entries if entry['session_id'] == f'archive-{provider}')
+                    assert archived['exited'], archived
+                    count = len(launches())
+                    result = call('resume_agent', {'id': archived['id']})
+                    launch = wait_for(lambda: launches()[count] if len(launches()) > count else None,
+                                      f'{provider} resume did not execute fixture')
+                    assert launch['provider'] == provider and launch['argv'] == argv and launch['cwd'] == str(workdir), launch
+                    assert tmux('display-message', '-p', '-t', result['target'], '#{pane_id}') == launch['pane'], result
+                    wait_for(lambda: Path(launch['received']).exists(), 'resumed fixture was not ready')
+                    assert Path(launch['received']).read_bytes() == b'', 'resume sent unsolicited input'
+                    call('resume_agent', {'id': archived['id']}, error=True)
+                    assert len(launches()) == count + 1, 'same archive was resumed twice'
+                assert transcript.read_text() == 'owned transcript sentinel\n', 'resume modified archived transcript'
+                call('resume_agent', {'id': 'archive-codex'}, error=True)
+                live = next(entry for entry in call('list_history')['entries']
+                            if entry['session_id'] == 'fixture-omp')
+                assert not live['exited'], live
+                call('resume_agent', {'id': live['id']}, error=True)
+                assert len(launches()) == 8, 'invalid resume launched another process'
+                assert focus() == original_focus
+                assert all(logs[p].read_bytes() == b'' for p in PROVIDERS if p != 'codex')
+                print('PASS archived native resume argv/cwd/target for every supported provider, no focus changes')
+
+                survivors = tmux('list-panes', '-a', '-F', '#{pane_id}:#{pane_pid}')
+                rpc.close()
+                rpc = None
+                assert tmux('list-panes', '-a', '-F', '#{pane_id}:#{pane_pid}') == survivors, 'MCP EOF killed agents'
+                assert focus() == original_focus
+                print('PASS stdin EOF exits without touching agents or client focus')
+        except Exception:
+            if (temp / 'mcp.stderr').exists():
+                print((temp / 'mcp.stderr').read_text(), file=sys.stderr)
+            raise
+        finally:
+            for timer in timers:
+                timer.cancel()
+                timer.join()
+            if rpc and rpc.process.poll() is None:
+                rpc.process.terminate()
+                rpc.process.wait(timeout=5)
+            if client:
+                subprocess.run([*prefix, 'detach-client', '-t', os.ttyname(slave)], env=env,
+                               capture_output=True, timeout=5)
+                try:
+                    client.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    client.terminate()
+                    client.wait(timeout=5)
+            # This socket lives in our unique temporary directory. No external
+            # server is ever accepted, inspected, detached, or killed.
+            subprocess.run([*prefix, 'kill-server'], env=env, capture_output=True, timeout=5)
+            os.close(master)
+            os.close(slave)
+
+
+if __name__ == '__main__':
+    main()
