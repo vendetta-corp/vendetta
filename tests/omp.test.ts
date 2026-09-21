@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import extension from "../integrations/omp";
 
-test("omp tracks questions, concurrent approvals, retries, root identity, and shutdown", async () => {
+test.each([true, false])("omp tracks root lifecycle without child interference (hasUI=%s)", async (hasUI) => {
   const dir = mkdtempSync(join(tmpdir(), "muxscope-omp-test-"));
   const previous = process.env.XDG_STATE_HOME;
   const oldTmux = process.env.TMUX;
@@ -14,7 +14,7 @@ test("omp tracks questions, concurrent approvals, retries, root identity, and sh
   process.env.XDG_STATE_HOME = dir;
   const handlers = new Map<string, Function>();
   const api = { on: (event: string, handler: Function) => handlers.set(event, handler) };
-  const ctx = { hasUI: true, cwd: dir, isIdle: () => true, sessionManager: {
+  const ctx = { hasUI, cwd: dir, isIdle: () => true, sessionManager: {
     getSessionId: () => "root", getSessionFile: () => join(dir, "root.jsonl"),
   } };
   const file = join(dir, "muxscope", `omp-${process.pid}.json`);
@@ -25,7 +25,8 @@ test("omp tracks questions, concurrent approvals, retries, root identity, and sh
   };
   const emit = async (name: string, event = {}, context = ctx) => handlers.get(name)!(event, context);
   try {
-    extension(api as any);
+    // The observer only uses event registration from the extension API.
+    extension(api as unknown as Parameters<typeof extension>[0]);
     await emit("session_start"); expect(state().state).toBe("idle");
     expect(state().provider).toBe("omp"); expect(state().process_start).toMatch(/^\d+$/);
     await emit("agent_start"); expect(state().state).toBe("running");
@@ -56,6 +57,13 @@ test("omp tracks questions, concurrent approvals, retries, root identity, and sh
     await emit("session_start", {}, child);
     await emit("agent_end", { messages: [] }, child);
     expect(state().session_id).toBe("root"); expect(state().state).toBe("running");
+    const childHandlers = new Map<string, Function>();
+    const childApi = { on: (event: string, handler: Function) => childHandlers.set(event, handler) };
+    extension(childApi as unknown as Parameters<typeof extension>[0]);
+    await childHandlers.get("session_start")!({}, child);
+    await childHandlers.get("agent_start")!({}, child);
+    await childHandlers.get("session_shutdown")!({}, child);
+    expect(state().session_id).toBe("root"); expect(state().state).toBe("running");
     await emit("agent_end", { messages: [] }); expect(state().state).toBe("input");
     expect(state().activity).toBe("completed");
     await emit("auto_retry_start"); expect(state().state).toBe("running");
@@ -65,16 +73,28 @@ test("omp tracks questions, concurrent approvals, retries, root identity, and sh
     await emit("auto_retry_start"); expect(state().activity).toBe("working");
     await emit("agent_end", { messages: [{ role: "assistant", stopReason: "error" }] });
     expect(state().activity).toBe("error");
+    const switched = { ...ctx, sessionManager: { ...ctx.sessionManager, getSessionId: () => "switched" } };
+    await emit("session_switch", {}, switched);
+    await emit("agent_end", { messages: [] });
+    expect(state().session_id).toBe("switched"); expect(state().state).toBe("idle");
+    await emit("agent_start", {}, switched); expect(state().state).toBe("running");
+    await emit("session_switch");
     await emit("session_shutdown"); expect(existsSync(file)).toBe(false);
     expect(history().map((entry: { activity: string }) => entry.activity)).toEqual([
       "started", "working", "input", "approval", "input", "working", "input", "working",
-      "completed", "working", "error", "working", "error", "stopped",
+      "completed", "working", "error", "working", "error", "started", "working", "started", "stopped",
     ]);
     const boot = readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
     expect(history().every((entry: { server: string; process_start: string; pane: string; tmux_session: string }) => entry.server === `/tmp/test-socket,${process.pid},${entry.process_start},${boot}` && entry.pane === "%99" && entry.tmux_session === "$0")).toBe(true);
     expect(JSON.stringify(history())).not.toContain("PRIVATE ARGUMENT");
     expect(JSON.stringify(history())).not.toContain("PRIVATE ERROR");
+    // A replacement root factory can claim the PID after the old one shuts down.
+    extension(api as unknown as Parameters<typeof extension>[0]);
+    await emit("session_start");
+    await emit("agent_start");
+    expect(state().session_id).toBe("root"); expect(state().state).toBe("running");
   } finally {
+    await emit("session_shutdown");
     if (oldTmux === undefined) delete process.env.TMUX; else process.env.TMUX = oldTmux;
     if (oldPane === undefined) delete process.env.TMUX_PANE; else process.env.TMUX_PANE = oldPane;
     if (previous === undefined) delete process.env.XDG_STATE_HOME;

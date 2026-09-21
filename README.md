@@ -38,7 +38,7 @@ For a binary-only installation, use `cargo build --release --locked` and copy `t
 
 Open **`/hooks` in Codex** to review and trust the new Muxscope hooks. Codex skips new hook definitions until they are trusted. Existing running Codex sessions appear immediately through process and transcript discovery.
 
-Restart omp or use **`/reload`** to load its extension. Running, completed, and `ask` question states come from lifecycle events. Native permission dialogs require an omp release that emits `tool_approval_requested` and `tool_approval_resolved`. When extensions are disabled, Muxscope can still detect the process but cannot receive its lifecycle events.
+Restart omp or use **`/reload`** to load its extension. Running, completed, and `ask` question states come from lifecycle events. Interactive and headless root sessions (including `-p --mode json` and RPC) publish status; in-process task agents cannot overwrite their root's record. Separately launched omp subprocesses publish their own status under their own PID. Native permission dialogs require an omp release that emits `tool_approval_requested` and `tool_approval_resolved`. When extensions are disabled, Muxscope can still detect the process but cannot receive its lifecycle events.
 
 Claude Code: `muxscope install-claude` merges observer hooks into `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR/settings.json`). Start a new Claude Code session and review the hooks through `/hooks`; Muxscope does not bypass trust or approval controls. Hooks observe prompts starting, tool execution, questions, permission requests, turn completion, and session lifecycle. Subagent events do not overwrite the root session's status.
 

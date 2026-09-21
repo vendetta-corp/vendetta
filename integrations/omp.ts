@@ -11,7 +11,13 @@ type Signal = {
   state: string; activity: Activity; detail: string; updated_ms: number;
 };
 
+// Extension factories also run for in-process task agents. Only the first root
+// session owns this process's record; UI availability does not identify a root.
+const ownerKey = Symbol.for("muxscope.omp.observer");
+const host = globalThis as typeof globalThis & { [ownerKey]?: object };
+
 export default function muxscope(pi: ExtensionAPI) {
+  const owner = {};
   const dir = join(process.env.XDG_STATE_HOME || join(homedir(), ".local/state"), "muxscope");
   const destination = join(dir, `omp-${process.pid}.json`);
   const temporary = join(dir, `.omp-${process.pid}.tmp`);
@@ -26,8 +32,7 @@ export default function muxscope(pi: ExtensionAPI) {
   const approvals = new Set<string>();
 
   function root(ctx: ExtensionContext): boolean {
-    // Interactive root only: in-process task agents must not overwrite its state.
-    return ctx.hasUI === true && ctx.sessionManager.getSessionId() === session;
+    return host[ownerKey] === owner && ctx.sessionManager.getSessionId() === session;
   }
 
   function journal(signal: Signal) {
@@ -86,7 +91,8 @@ export default function muxscope(pi: ExtensionAPI) {
   }
 
   function start(ctx: ExtensionContext) {
-    if (ctx.hasUI !== true) return;
+    if (host[ownerKey] && host[ownerKey] !== owner) return;
+    host[ownerKey] = owner;
     session = ctx.sessionManager.getSessionId();
     cwd = ctx.cwd;
     sessionFile = ctx.sessionManager.getSessionFile() ?? "";
@@ -95,7 +101,7 @@ export default function muxscope(pi: ExtensionAPI) {
     detail = active ? "Working" : "Ready for a prompt";
     questions.clear(); approvals.clear(); publish();
   }
-  pi.on("session_start", (_event, ctx) => start(ctx));
+  pi.on("session_start", (_event, ctx) => { if (!session) start(ctx); });
   pi.on("session_switch", (_event, ctx) => start(ctx));
   pi.on("agent_start", (_event, ctx) => {
     if (!root(ctx)) return;
@@ -139,5 +145,6 @@ export default function muxscope(pi: ExtensionAPI) {
     questions.clear(); approvals.clear(); publish();
     try { unlinkSync(destination); } catch { /* Already removed. */ }
     session = "";
+    delete host[ownerKey];
   });
 }
