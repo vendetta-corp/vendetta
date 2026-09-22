@@ -1,6 +1,6 @@
 # Muxscope
 
-A Rust tmux chooser with live Codex, [omp](https://omp.sh), Claude Code, and OpenCode status, plus Gemini CLI and Aider process detection. Includes persistent activity history and configurable keyboard shortcuts. Select sessions, windows (tabs), and individual panes, then press Enter to switch. The default view shows agents, with sessions expanded to tabs. Pane rows are available with Right or `+`.
+A Rust tmux chooser with live Codex, [omp](https://omp.sh), Claude Code, OpenCode, Gemini CLI, and opt-in Aider status. Includes persistent activity history and configurable keyboard shortcuts. Select sessions, windows (tabs), and individual panes, then press Enter to switch. The default view shows agents, with sessions expanded to tabs. Pane rows are available with Right or `+`.
 
 ![Muxscope chooser with project navigation, live agent statuses, activity history, and a terminal preview](docs/images/chooser.png)
 
@@ -30,11 +30,11 @@ cd muxscope
 bash install.sh
 ```
 
-This builds `~/.local/bin/muxscope`, creates the TOML config if absent, merges Codex and Claude Code hooks, and installs the omp extension and OpenCode plugin. Existing integrations and settings are preserved; replaced hook/extension files are backed up.
+This builds `~/.local/bin/muxscope`, creates the TOML config if absent, merges Codex, Claude Code, and Gemini CLI hooks, installs the omp extension and OpenCode plugin, and copies the opt-in `muxscope-aider` launcher. Existing integrations and settings are preserved; replaced hook/extension files are backed up. Aider itself is not installed or upgraded.
 
 Follow the [tmux setup](#tmux-setup) below to bind Alt+S. `muxscope` also works directly, attaching your terminal if launched outside tmux. Put `~/.local/bin` on your shell's `PATH` to run it by name. Use `--socket /path/to/socket` for another server.
 
-For a binary-only installation, use `cargo build --release --locked` and copy `target/release/muxscope` into your `PATH`. The app uses built-in defaults when no config exists. Install observers separately with `muxscope install-hooks`, `muxscope install-omp`, `muxscope install-claude`, and `muxscope install-opencode`.
+For a binary-only installation, use `cargo build --release --locked` and copy `target/release/muxscope` into your `PATH`. The app uses built-in defaults when no config exists. Install observers separately with `muxscope install-hooks`, `muxscope install-omp`, `muxscope install-claude`, `muxscope install-opencode`, and `muxscope install-gemini`.
 
 Open **`/hooks` in Codex** to review and trust the new Muxscope hooks. Codex skips new hook definitions until they are trusted. Existing running Codex sessions appear immediately through process and transcript discovery.
 
@@ -46,7 +46,13 @@ OpenCode: `muxscope install-opencode` installs `muxscope.ts` under `~/.config/op
 
 OpenCode's server plugin API does not report ordinary per-client session navigation. Status follows the latest root-session activation (or explicit API session selection); passive updates from older sessions do not replace it.
 
-Gemini CLI and Aider require no observer installation. Native process names and known Node/Python entry points are detected, but their activity remains **detected/unknown** rather than guessing running, idle, or approval states. Their terminal titles, badges, navigation, filters, and observed history work like the other providers.
+Gemini CLI: `muxscope install-gemini` merges native observer hooks into `~/.gemini/settings.json`. Restart Gemini and review `/hooks`; disabled hooks and workspace trust restrictions remain unchanged. The installer requires strict JSON and rejects commented JSONC rather than rewriting it. Hooks distinguish tool permissions from `ask_user` questions and report completed turns. Gemini has no native cancellation or generic error hook, so these can leave the last state in place until another lifecycle event; Muxscope does not guess readiness from quiet output.
+
+Aider: run **`muxscope-aider`** instead of `aider` to opt into the observer. It requires an existing **`aider-chat==0.86.2`** installation and uses that installation's Python interpreter. For binary-only installs, copy `integrations/muxscope-aider` into your `PATH` with mode `0755`. Set `MUXSCOPE_AIDER_PYTHON` to the exact interpreter when Aider uses an unsupported shell wrapper; `MUXSCOPE_BIN` can select a nonstandard Muxscope binary.
+
+The launcher wraps Aider's internal input methods in the same process, preserving normal arguments, configuration, notifications, answers, and exceptions. Ordinary input is writable; confirmations and other provider prompts remain local approvals. Aider's Python API is not stable: unsupported versions or changed signatures run unobserved with a warning and stay **unknown/non-writable**. Native `aider` remains unmodified and process-only. Aider has no stable conversation ID, so each launched process has a separate topic and cannot be resumed from archived history.
+
+Without their observers, known provider processes still have titles, badges, navigation, filters, read-only snapshots, and observed history, but unknown activity never grants input.
 
 ## Master-agent MCP control
 
@@ -123,8 +129,9 @@ terminal output and direct coding agents with your user privileges. Enable it on
 in a trusted master client. There is no arbitrary shell, raw-key, close-pane, or
 approval tool. Writes reject known approval/unknown states, ambiguous multi-agent
 panes, background agents, stale handles, and the master's own ancestor terminal.
-Observer hooks/extensions are needed for writable activity states; process-only
-Gemini/Aider detection remains readable but not writable.
+Observer hooks/extensions are needed for writable activity states. Gemini uses its
+native hooks; Aider requires the verified opt-in launcher. Unobserved processes
+remain readable but not writable.
 
 Terminal control is not a provider-native task API: observer state can lag, terminal
 input and provider state changes are not atomic, and output may contain secrets or
@@ -134,7 +141,7 @@ them interactively yourself. Workers outside the selected tmux server and in-pro
 subagents are not independently controllable. Muxscope does not keep the master
 model running automatically; its normal client turn/tool loop provides supervision.
 
-### Telegram messaging (OMP)
+### Telegram messaging
 
 Muxscope owns Telegram inside the **existing notification worker process**. Start
 it with `muxscope notify start`; there is no additional Telegram daemon, OMP plugin,
@@ -165,30 +172,37 @@ Muxscope does not write a Telegram credential file or pass the token in command
 arguments. Rotate it in the credential source and restart the notification worker.
 Stop any other poller for that bot before enabling this one.
 
-Only **OMP** conversations on `messaging.socket` are routed. Other agent providers
-remain available through the existing chooser/MCP features, but messaging does not
-create topics for or control them. Telegram is the first transport; conversation
+**OMP, Codex, Claude Code, OpenCode, Gemini CLI, and Aider** on `messaging.socket`
+are routed. Unknown providers are not routed. Telegram is the first transport; conversation
 bindings and routing use a platform-neutral boundary, with no Discord adapter yet.
 
-Each OMP conversation gets a topic named `project / conversation title`. Titles
-update, exited topics close without deletion, and resuming the same conversation
-reopens its existing topic. Process-only identities upgrade when the exact OMP
-session ID becomes available. Duplicate identities block routing rather than
+Each agent conversation gets a topic named `project / conversation title`. Titles
+update and exited topics close without deletion. A provider's stable conversation
+ID reopens its existing topic on resume; process-only identities upgrade when an
+exact session ID becomes available. Aider retains process-only identity, so a
+restart creates a new topic. Duplicate identities block routing rather than
 guessing. A uniquely matching `master_project` assigns the **Master** role and
-topic name to that OMP; it does not give the agent ownership of Telegram.
+topic name to that agent, regardless of provider; it does not own Telegram.
 
-- `/agents` lists live OMPs; `/help` explains the commands. Neither requires Master.
+- `/agents` lists live agents with their providers; `/help` explains the commands. Neither requires Master.
 - `/status` reports the selected agent's state; `/read` returns a labelled,
-  read-only, untrusted terminal snapshot; `/stop` interrupts a running OMP.
-- Plain text in a topic goes directly to that exact OMP only while idle or waiting
+  read-only, untrusted terminal snapshot; `/stop` interrupts a running agent.
+- Plain text in a topic goes directly to that exact agent only while idle or waiting
   for input. Root-chat text targets only a unique, live configured Master.
 - Busy, approval, unknown, restarted, or ambiguous targets reject input. Review
   provider safety checks interactively in the terminal; messaging never approves
   them. Bots, other senders, non-private chats, edits, media, and service events
   are not forwarded.
-- Completed assistant replies come from the exact OMP transcript, not screen
-  scraping. Startup establishes a baseline without replaying old conversation
-  text. User messages, thinking, and tool output are not published as replies.
+- **OMP and Codex:** completed assistant replies come from the exact transcript,
+  not screen scraping. User messages, thinking, and tool output are excluded.
+- **Claude Code, OpenCode, Gemini CLI, and Aider:** observed ready/input events
+  produce explicitly labelled **untrusted terminal snapshots**, not parsed
+  assistant replies. These can include prompts, tool output, and other sensitive
+  terminal content. They require a working observer; `/read` remains available
+  independently.
+- Startup establishes a baseline without publishing old transcript or terminal
+  contents. Restarting the worker does not repeat an unchanged completion; a
+  replacement process establishes a new terminal baseline.
 
 Replies use `pulldown-cmark` and Telegram formatting entities for bold, links,
 inline code, and fenced code blocks. Long replies split at safe Unicode boundaries
@@ -203,7 +217,7 @@ It contains destination bindings, transcript cursors, update offsets, and delive
 checkpoints—not credentials, prompts, replies, or live MCP handles. Corrupt,
 foreign-scope, symlinked, or externally changed state fails closed. An uncertain
 operation pauses its destination without blocking unrelated topics. Stop the
-worker and inspect Telegram plus the exact OMP terminal before repairing a pending
+worker and inspect Telegram plus the exact agent terminal before repairing a pending
 checkpoint; do not clear it merely to force a retry. Diagnostics are in the same
 directory's `worker.log`.
 
@@ -258,9 +272,11 @@ tmux attach-session -t muxscope-master
 ```
 
 Relevant verification: `cargo test --locked`, `bun test tests/omp.test.ts`, and
-`python3 tests/tmux_mcp.py`. Rust messaging tests cover owner authorization,
-bounded HTTP failures/retries, rich text, identity races, topic lifecycle,
-checkpoint integrity, partial delivery, and restart deduplication.
+`python3 tests/tmux_mcp.py`. Rust messaging tests cover all-provider routing,
+owner authorization, bounded HTTP failures/retries, rich text, identity races,
+topic lifecycle, checkpoint integrity, partial delivery, and restart deduplication.
+`python3 tests/aider_launcher.py` covers the version gate, completion boundaries,
+nested approvals, unchanged provider results/exceptions, and observer failures.
 
 #### Start the master with tmux
 
@@ -774,7 +790,7 @@ Codex's active rollout files provide a fallback for existing sessions. This tran
 
 `muxscope snapshot` prints the current server as JSON, including agent titles, states, and the source of each status. Add `--socket /path/to/socket` to inspect another server.
 
-If a process has an unknown status, check that its Codex/Claude Code hooks are trusted or its omp extension/OpenCode plugin is loaded. Unknown status is expected for Gemini CLI and Aider. If a title looks wrong, compare the snapshot with `tmux list-panes -a -F '#{pane_id} #{pane_title}'`. Font detection runs on the machine running Muxscope; use the `icons` config setting when that differs from the machine rendering your terminal.
+If a process has an unknown status, check that its Codex/Claude Code/Gemini hooks are trusted and enabled or its omp extension/OpenCode plugin is loaded. Aider needs the `muxscope-aider` launcher and the verified package version; ordinary or unsupported Aider remains unknown. If a title looks wrong, compare the snapshot with `tmux list-panes -a -F '#{pane_id} #{pane_title}'`. Font detection runs on the machine running Muxscope; use the `icons` config setting when that differs from the machine rendering your terminal.
 
 ## Development
 
@@ -785,6 +801,7 @@ cargo fmt --check
 cargo test --locked
 cargo clippy --all-targets --locked -- -D warnings
 bun test tests/omp.test.ts tests/opencode.test.ts
+python3 tests/aider_launcher.py
 cargo build --release --locked
 python3 tests/tmux_smoke.py
 python3 tests/tmux_hud.py

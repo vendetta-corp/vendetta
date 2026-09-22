@@ -1,4 +1,6 @@
-use crate::codex::{State, ancestor, process_provider, process_start, processes};
+use crate::codex::{
+    State, ancestor, process_provider, process_start, processes, python_entrypoint,
+};
 use crate::history::Activity;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -35,10 +37,22 @@ const CLAUDE_EVENTS: &[&str] = &[
     "SessionEnd",
 ];
 
+const GEMINI_EVENTS: &[&str] = &[
+    "SessionStart",
+    "BeforeAgent",
+    "BeforeTool",
+    "AfterTool",
+    "Notification",
+    "AfterAgent",
+    "SessionEnd",
+];
+
 #[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum Provider {
     Codex,
     Claude,
+    Gemini,
+    Aider,
 }
 
 impl Provider {
@@ -46,6 +60,8 @@ impl Provider {
         match self {
             Self::Codex => "codex",
             Self::Claude => "claude",
+            Self::Gemini => "gemini",
+            Self::Aider => "aider",
         }
     }
 }
@@ -122,6 +138,8 @@ fn transition(
             return None;
         }
         Provider::Claude => return claude_transition(event, value),
+        Provider::Gemini => return gemini_transition(event, value),
+        Provider::Aider => return aider_transition(event, value),
         Provider::Codex => {}
     }
     let tool = value["tool_name"].as_str().unwrap_or_default();
@@ -201,6 +219,72 @@ fn claude_transition(event: &str, value: &Value) -> Option<(State, String, Activ
     Some((state, detail.into(), activity))
 }
 
+fn gemini_transition(event: &str, value: &Value) -> Option<(State, String, Activity)> {
+    let (state, detail, activity) = match event {
+        "SessionStart" => (State::Idle, "Ready for a prompt", Activity::Started),
+        "BeforeAgent" => (State::Running, "Working", Activity::Working),
+        "BeforeTool" => (State::Running, "Using a tool", Activity::Working),
+        "AfterTool" => (State::Running, "Tool complete", Activity::Working),
+        "Notification" if value["notification_type"] == "ToolPermission" => {
+            if value["details"]["type"] == "ask_user" {
+                (State::Input, "Question needs an answer", Activity::Input)
+            } else {
+                (State::Approval, "Permission needed", Activity::Approval)
+            }
+        }
+        "AfterAgent" => (
+            State::Input,
+            "Turn complete · ready for you",
+            Activity::Completed,
+        ),
+        "SessionEnd" => (State::Idle, "Session ended", Activity::Stopped),
+        // Unknown or malformed notifications must revoke stale writable state.
+        _ => (
+            State::Unknown,
+            "Unrecognized hook event",
+            Activity::Detected,
+        ),
+    };
+    Some((state, detail.into(), activity))
+}
+
+fn aider_transition(event: &str, value: &Value) -> Option<(State, String, Activity)> {
+    let (state, detail, activity) = match event {
+        "SessionStart" => (State::Unknown, "Starting", Activity::Detected),
+        "UserPromptSubmit" | "BeforeModel" | "PermissionResolved" => {
+            (State::Running, "Working", Activity::Working)
+        }
+        "InputReady" if value["completed"].as_bool() == Some(true) => (
+            State::Input,
+            "Turn complete · ready for you",
+            Activity::Completed,
+        ),
+        "InputReady" if value["completed"].as_bool() == Some(false) => {
+            (State::Input, "Ready for a prompt", Activity::Started)
+        }
+        "PermissionRequest" => (State::Approval, "Permission needed", Activity::Approval),
+        "SessionEnd" => (State::Unknown, "Session ended", Activity::Stopped),
+        _ => (
+            State::Unknown,
+            "Unrecognized hook event",
+            Activity::Detected,
+        ),
+    };
+    Some((state, detail.into(), activity))
+}
+
+fn hook_process_matches(provider: Provider, name: &str, command_line: &[u8]) -> bool {
+    if process_provider(name, command_line) != Some(provider.id()) {
+        return false;
+    }
+    // Only the opt-in launcher has the version-gated Aider observer contract.
+    provider != Provider::Aider
+        || (name.starts_with("python")
+            && python_entrypoint(command_line)
+                .and_then(|script| std::path::Path::new(script).file_name())
+                .is_some_and(|script| script == "muxscope-aider"))
+}
+
 fn hook_ancestor(
     mut pid: u32,
     tree: &std::collections::HashMap<u32, (u32, String)>,
@@ -211,12 +295,14 @@ fn hook_ancestor(
     }
     for _ in 0..128 {
         let (parent, name) = tree.get(&pid)?;
-        let command_line = if matches!(name.as_str(), "node" | "nodejs" | "bun" | "MainThread") {
+        let command_line = if matches!(name.as_str(), "node" | "nodejs" | "bun" | "MainThread")
+            || name.starts_with("python")
+        {
             fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default()
         } else {
             Vec::new()
         };
-        if process_provider(name, &command_line) == Some(provider.id()) {
+        if hook_process_matches(provider, name, &command_line) {
             return Some(pid);
         }
         if *parent == pid {
@@ -227,6 +313,17 @@ fn hook_ancestor(
     None
 }
 
+fn valid_session_id(provider: Provider, session_id: &str) -> bool {
+    if provider == Provider::Aider {
+        // Aider has no resumable conversation ID; identify only PID/start time.
+        return session_id.is_empty();
+    }
+    !session_id.is_empty()
+        && session_id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-')
+}
+
 pub fn record(provider: Provider) -> Result<()> {
     let mut raw = Vec::new();
     std::io::stdin()
@@ -235,13 +332,7 @@ pub fn record(provider: Provider) -> Result<()> {
     ensure!(raw.len() <= 8 * 1024 * 1024, "Hook input too large");
     let value: Value = serde_json::from_slice(&raw)?;
     let session_id = value["session_id"].as_str().context("Missing session_id")?;
-    ensure!(
-        !session_id.is_empty()
-            && session_id
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '-'),
-        "Invalid session_id"
-    );
+    ensure!(valid_session_id(provider, session_id), "Invalid session_id");
     let codex_thread = if provider == Provider::Codex {
         std::env::var("CODEX_THREAD_ID").ok()
     } else {
@@ -306,6 +397,11 @@ fn merge(value: &mut Value, executable: &str, provider: Provider) -> Result<bool
             CLAUDE_EVENTS,
             format!("'{executable}' hook --provider claude >/dev/null 2>&1 || true"),
         ),
+        Provider::Gemini => (
+            GEMINI_EVENTS,
+            format!("'{executable}' hook --provider gemini >/dev/null 2>&1 || true"),
+        ),
+        Provider::Aider => anyhow::bail!("Aider uses the opt-in muxscope-aider launcher"),
     };
     let mut changed = false;
     for event in events {
@@ -323,7 +419,12 @@ fn merge(value: &mut Value, executable: &str, provider: Provider) -> Result<bool
         }) {
             continue;
         }
-        groups.push(json!({"hooks":[{"type":"command","command":command,"timeout":3}]}));
+        let handler = if provider == Provider::Gemini {
+            json!({"name":"muxscope","type":"command","command":command,"timeout":3000})
+        } else {
+            json!({"type":"command","command":command,"timeout":3})
+        };
+        groups.push(json!({"hooks":[handler]}));
         changed = true;
     }
     Ok(changed)
@@ -382,10 +483,12 @@ pub fn install_opencode() -> Result<()> {
 
 pub fn install(provider: Provider) -> Result<()> {
     let (variable, default_dir, filename) = match provider {
-        Provider::Codex => ("CODEX_HOME", ".codex", "hooks.json"),
-        Provider::Claude => ("CLAUDE_CONFIG_DIR", ".claude", "settings.json"),
+        Provider::Codex => (Some("CODEX_HOME"), ".codex", "hooks.json"),
+        Provider::Claude => (Some("CLAUDE_CONFIG_DIR"), ".claude", "settings.json"),
+        Provider::Gemini => (None, ".gemini", "settings.json"),
+        Provider::Aider => anyhow::bail!("Aider uses the opt-in muxscope-aider launcher"),
     };
-    let dir = match std::env::var_os(variable) {
+    let dir = match variable.and_then(std::env::var_os) {
         Some(path) => PathBuf::from(path),
         None => {
             PathBuf::from(std::env::var_os("HOME").context("HOME is not set")?).join(default_dir)
@@ -401,7 +504,13 @@ pub fn install(provider: Provider) -> Result<()> {
     let mut value = previous
         .as_ref()
         .map(|raw| serde_json::from_slice(raw))
-        .transpose()?
+        .transpose()
+        .with_context(|| {
+            format!(
+                "{} must contain strict JSON; comments/JSONC are not rewritten",
+                path.display()
+            )
+        })?
         .unwrap_or(json!({}));
     let exe = std::env::current_exe()?;
     if !merge(&mut value, &exe.to_string_lossy(), provider)? {
@@ -439,6 +548,10 @@ pub fn install(provider: Provider) -> Result<()> {
         Provider::Claude => println!(
             "Restart Claude Code or review /hooks to load the observer hooks. Managed settings or disableAllHooks may prevent user hooks from running."
         ),
+        Provider::Gemini => println!(
+            "Restart Gemini CLI or review /hooks to load the observer hooks. Disabled hooks and untrusted workspaces may prevent them from running; enable/trust settings were not changed."
+        ),
+        Provider::Aider => unreachable!("Aider has no native settings installer"),
     }
     Ok(())
 }
@@ -698,6 +811,197 @@ mod tests {
                     None
                 )
                 .is_none()
+            );
+        }
+    }
+
+    #[test]
+    fn gemini_permission_notifications_only_allow_explicit_questions() {
+        for (details, expected) in [
+            (json!({"type":"ask_user"}), State::Input),
+            (json!({"type":"exec","prompt":"ask_user"}), State::Approval),
+            (json!({"type":"future_permission"}), State::Approval),
+            (json!({"type":null}), State::Approval),
+            (json!(null), State::Approval),
+        ] {
+            let value = json!({"notification_type":"ToolPermission","details":details});
+            assert_eq!(
+                transition(Provider::Gemini, "Notification", &value, None)
+                    .unwrap()
+                    .0,
+                expected
+            );
+        }
+        for value in [
+            json!({"notification_type":"future","details":{"type":"ask_user"}}),
+            json!({"message":"ToolPermission","details":{"type":"ask_user"}}),
+            json!({"notification_type":{"type":"ToolPermission"}}),
+            json!(null),
+        ] {
+            assert_eq!(
+                transition(Provider::Gemini, "Notification", &value, None)
+                    .unwrap()
+                    .0,
+                State::Unknown
+            );
+        }
+    }
+
+    #[test]
+    fn gemini_lifecycle_records_metadata_without_prompt_or_tool_content() {
+        let value = json!({
+            "session_id":"gemini-session",
+            "prompt":"private sentinel",
+            "prompt_response":"private sentinel",
+            "tool_name":"private sentinel",
+            "tool_input":{"command":"private sentinel"},
+            "tool_response":{"error":"private sentinel"},
+            "transcript_path":"private sentinel",
+            "message":"private sentinel",
+            "notification_type":"ToolPermission",
+            "details":{"type":"exec","command":"private sentinel"}
+        });
+        for (event, expected_state, expected_activity) in [
+            ("SessionStart", State::Idle, Activity::Started),
+            ("BeforeAgent", State::Running, Activity::Working),
+            ("BeforeTool", State::Running, Activity::Working),
+            ("AfterTool", State::Running, Activity::Working),
+            ("Notification", State::Approval, Activity::Approval),
+            ("AfterAgent", State::Input, Activity::Completed),
+            ("SessionEnd", State::Idle, Activity::Stopped),
+            ("", State::Unknown, Activity::Detected),
+        ] {
+            let (state, detail, activity) =
+                transition(Provider::Gemini, event, &value, Some("outer-codex")).unwrap();
+            assert_eq!((state, activity), (expected_state, expected_activity));
+            let record = HookState {
+                provider: "gemini".into(),
+                pid: 1,
+                process_start: "123".into(),
+                session_id: "gemini-session".into(),
+                state,
+                activity: Some(activity),
+                detail,
+                updated_ms: 0,
+            };
+            assert!(
+                !serde_json::to_string(&record)
+                    .unwrap()
+                    .contains("private sentinel")
+            );
+        }
+    }
+
+    #[test]
+    fn gemini_install_preserves_user_hooks_and_security_settings() {
+        let existing = json!({
+            "matcher":"run_shell_command",
+            "hooks":[{"type":"command","command":"check-permission","timeout":9000}]
+        });
+        let mut value = json!({
+            "hooksConfig":{"enabled":false,"disabled":["muxscope","other"]},
+            "security":{"folderTrust":{"enabled":true}},
+            "hooks":{"Notification":[existing.clone()],"BeforeModel":[existing.clone()]}
+        });
+        let original = value.clone();
+        assert!(merge(&mut value, "/tmp/it's here/muxscope", Provider::Gemini).unwrap());
+        assert_eq!(value["hooksConfig"], original["hooksConfig"]);
+        assert_eq!(value["security"], original["security"]);
+        assert_eq!(value["hooks"]["Notification"][0], existing);
+        assert_eq!(
+            value["hooks"]["BeforeModel"],
+            original["hooks"]["BeforeModel"]
+        );
+        for event in GEMINI_EVENTS {
+            let handler = &value["hooks"][*event].as_array().unwrap().last().unwrap()["hooks"][0];
+            assert_eq!(handler["name"], "muxscope");
+            assert_eq!(handler["timeout"], 3000);
+            assert_eq!(
+                handler["command"],
+                "'/tmp/it'\"'\"'s here/muxscope' hook --provider gemini >/dev/null 2>&1 || true"
+            );
+        }
+        let installed = value.clone();
+        assert!(!merge(&mut value, "/tmp/it's here/muxscope", Provider::Gemini).unwrap());
+        assert_eq!(value, installed);
+    }
+
+    #[test]
+    fn aider_hooks_require_the_exact_opt_in_python_launcher() {
+        assert!(hook_process_matches(
+            Provider::Aider,
+            "python3.13",
+            b"python3.13\0/home/me/.local/bin/muxscope-aider\0--model\0example\0"
+        ));
+        assert!(hook_process_matches(
+            Provider::Aider,
+            "python3",
+            b"python3\0-B\0-I\0/home/me/.local/bin/muxscope-aider\0"
+        ));
+        for (name, command) in [
+            ("aider", b"aider\0".as_slice()),
+            ("python3", b"python3\0-m\0aider\0".as_slice()),
+            ("python3", b"python3\0/usr/bin/aider\0".as_slice()),
+            ("python3", b"python3\0-c\0muxscope-aider\0".as_slice()),
+            (
+                "python3",
+                b"python3\0/tmp/tool.py\0muxscope-aider\0".as_slice(),
+            ),
+            ("python3", b"python3\0-B\0-c\0muxscope-aider\0".as_slice()),
+            ("python3", b"python3\0-I\0-m\0muxscope-aider\0".as_slice()),
+            ("node", b"node\0/tmp/muxscope-aider\0".as_slice()),
+        ] {
+            assert!(!hook_process_matches(Provider::Aider, name, command));
+        }
+    }
+
+    #[test]
+    fn aider_identity_is_process_only_and_never_a_resume_id() {
+        assert!(valid_session_id(Provider::Aider, ""));
+        assert!(!valid_session_id(Provider::Aider, "invented-session"));
+        for provider in [Provider::Codex, Provider::Claude, Provider::Gemini] {
+            assert!(!valid_session_id(provider, ""));
+            assert!(valid_session_id(provider, "session-123"));
+            assert!(!valid_session_id(provider, "../session"));
+        }
+    }
+
+    #[test]
+    fn aider_only_becomes_writable_at_an_explicit_normal_prompt() {
+        let value = json!({"session_id":"","completed":false,"prompt":"private sentinel"});
+        for (event, expected_state, expected_activity) in [
+            ("SessionStart", State::Unknown, Activity::Detected),
+            ("InputReady", State::Input, Activity::Started),
+            ("UserPromptSubmit", State::Running, Activity::Working),
+            ("BeforeModel", State::Running, Activity::Working),
+            ("PermissionRequest", State::Approval, Activity::Approval),
+            ("PermissionResolved", State::Running, Activity::Working),
+            ("SessionEnd", State::Unknown, Activity::Stopped),
+        ] {
+            let (state, detail, activity) =
+                transition(Provider::Aider, event, &value, Some("outer-codex")).unwrap();
+            assert_eq!((state, activity), (expected_state, expected_activity));
+            assert!(!detail.contains("private sentinel"));
+        }
+        let (state, _, activity) = transition(
+            Provider::Aider,
+            "InputReady",
+            &json!({"completed":true}),
+            None,
+        )
+        .unwrap();
+        assert_eq!((state, activity), (State::Input, Activity::Completed));
+        for completed in [json!(null), json!("true")] {
+            assert_eq!(
+                transition(
+                    Provider::Aider,
+                    "InputReady",
+                    &json!({"completed":completed}),
+                    None,
+                )
+                .unwrap()
+                .0,
+                State::Unknown
             );
         }
     }

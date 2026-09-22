@@ -28,11 +28,17 @@ credentials, or network is required. Optional messaging is explicitly configured
 ## Behavior to preserve
 
 - Messaging runs inside the existing notification worker, never a new daemon or
-  an OMP Telegram plugin. Route OMP only until another provider is explicitly added.
+  an OMP Telegram plugin. Route all six recognized providers with exact identity.
   Master is an optional agent role, not the owner of the transport. Preserve topic
   IDs, cursors, owner pinning, private metadata, and uncertain-delivery checkpoints.
   Never replay uncertain mutations or approve provider dialogs. Test with owned
   agents and synthetic Bot API credentials; never send test inputs to user agents.
+  OMP/Codex replies use exact transcripts; other providers use explicitly untrusted
+  terminal snapshots, never presented as parsed assistant replies. Baseline startup
+  and replacement processes without replaying old terminal contents.
+- Gemini hooks preserve enable/trust settings. `integrations/muxscope-aider` is an
+  opt-in, version-gated in-process observer; keep provider answers unchanged, nested
+  prompts in approval, unsupported versions unknown, and session IDs empty.
 - Defaults show agents and expand sessions to tabs; panes appear on demand.
 - Compact mode defaults to auto below 100 columns or 24 rows. Preserve session
   names, agent badges/statuses, history, hints, and selection across resizing;
@@ -134,6 +140,8 @@ credentials, or network is required. Optional messaging is explicitly configured
 Run checks relevant to the change. Rust changes use `cargo fmt --check`,
 `cargo test --locked`, and `cargo clippy --all-targets --locked -- -D warnings`.
 Extension changes use `bun test tests/omp.test.ts`.
+Aider launcher changes use `python3 tests/aider_launcher.py` and an owned real
+`aider-chat==0.86.2` smoke run; keep model traffic on a synthetic loopback fixture.
 
 For navigation, input handling, or terminal rendering, build with
 `cargo build --release --locked` and run `python3 tests/tmux_smoke.py` and `python3 tests/tmux_history.py`.

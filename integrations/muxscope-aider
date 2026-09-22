@@ -1,0 +1,209 @@
+#!/usr/bin/env python3
+"""Opt-in, metadata-only observer for the verified aider-chat 0.86.2 CLI."""
+import importlib.metadata
+import inspect
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+
+
+SUPPORTED_VERSION = '0.86.2'
+BOOTSTRAP_ENV = '_MUXSCOPE_AIDER_BOOTSTRAP_PID'
+# Verified against https://github.com/Aider-AI/aider/tree/v0.86.2/aider.
+IO_PARAMETERS = {
+    'get_input': ('self', 'root', 'rel_fnames', 'addable_rel_fnames', 'commands',
+                  'abs_read_only_fnames', 'edit_format'),
+    'confirm_ask': ('self', 'question', 'default', 'subject', 'explicit_yes_required',
+                    'group', 'allow_never'),
+    'prompt_ask': ('self', 'question', 'default', 'subject'),
+    'llm_started': ('self',),
+}
+
+
+def warning(message):
+    print(f'muxscope-aider: {message}', file=sys.stderr)
+
+
+def aider_interpreter():
+    """Resolve a Python executable without executing or sourcing the aider script."""
+    override = os.environ.get('MUXSCOPE_AIDER_PYTHON')
+    if override:
+        executable = shutil.which(override)
+        if not executable:
+            raise RuntimeError('MUXSCOPE_AIDER_PYTHON must name an executable Python interpreter.')
+        return [os.path.abspath(executable)]
+
+    aider = shutil.which('aider')
+    if not aider:
+        raise RuntimeError('No aider executable on PATH. Install Aider separately, or set '
+                           'MUXSCOPE_AIDER_PYTHON to the Python in its existing environment.')
+    with open(aider, 'rb') as stream:
+        line = stream.readline(512)
+    if not line.startswith(b'#!') or not line.endswith(b'\n'):
+        raise RuntimeError('Cannot identify the installed aider interpreter; set '
+                           'MUXSCOPE_AIDER_PYTHON to its Python executable.')
+    try:
+        command = shlex.split(line[2:].decode('utf-8').strip())
+    except (UnicodeError, ValueError):
+        command = []
+    if command and Path(command[0]).name == 'env':
+        command = command[1:]
+        if command and command[0] == '-S':
+            command = command[1:]
+    safe_flags = {'-B', '-E', '-I', '-O', '-OO', '-s', '-S', '-u'}
+    if (not command or not re.fullmatch(r'python(?:[23](?:\.\d+)?)?', Path(command[0]).name)
+            or any(flag not in safe_flags for flag in command[1:])):
+        raise RuntimeError('The installed aider uses an unsupported shebang or wrapper; set '
+                           'MUXSCOPE_AIDER_PYTHON to its Python executable.')
+    executable = shutil.which(command[0])
+    if not executable:
+        raise RuntimeError('The installed aider interpreter is missing; repair Aider or set '
+                           'MUXSCOPE_AIDER_PYTHON to its Python executable.')
+    # Do not resolve Python symlinks: the venv path selects Aider's environment.
+    return [os.path.abspath(executable), *command[1:]]
+
+
+def select_interpreter():
+    if os.environ.pop(BOOTSTRAP_ENV, None) == str(os.getpid()):
+        return
+    command = aider_interpreter()
+    environment = dict(os.environ, **{BOOTSTRAP_ENV: str(os.getpid())})
+    os.execve(command[0], [*command, *sys.argv], environment)
+
+
+class HookPublisher:
+    def __init__(self):
+        sibling = Path(__file__).absolute().with_name('muxscope')
+        self.executable = os.environ.get('MUXSCOPE_BIN')
+        if not self.executable:
+            self.executable = (str(sibling) if sibling.is_file() and os.access(sibling, os.X_OK)
+                               else shutil.which('muxscope'))
+        if not self.executable:
+            warning('muxscope executable not found; observation is disabled. '
+                    'Install muxscope or set MUXSCOPE_BIN.')
+
+    def __call__(self, event, completed=None):
+        if not self.executable:
+            return
+        # No prompt, answer, command, tool argument, or invented conversation ID.
+        payload = {'session_id': '', 'hook_event_name': event}
+        if event == 'InputReady':
+            payload['completed'] = bool(completed)
+        try:
+            subprocess.run([self.executable, 'hook', '--provider', 'aider'],
+                           input=json.dumps(payload), text=True, timeout=1,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+        except Exception:
+            # Observer errors must not replace Aider's result or exception.
+            pass
+
+
+def compatible(main_module, io_class, distribution_version, package_version):
+    if distribution_version != SUPPORTED_VERSION or package_version != SUPPORTED_VERSION:
+        return False
+    if (not isinstance(io_class, type) or getattr(main_module, 'InputOutput', None) is not io_class
+            or not callable(getattr(main_module, 'main', None))):
+        return False
+    try:
+        return all(callable(getattr(io_class, name, None))
+                   and tuple(inspect.signature(getattr(io_class, name)).parameters) == parameters
+                   for name, parameters in IO_PARAMETERS.items())
+    except (TypeError, ValueError):
+        return False
+
+
+def observed_io(io_class, publish):
+    # All IO instances belong to one CLI process. A nested prompt on another
+    # instance must not authorize input while a permission question is active.
+    approval_depth = 0
+    llm_in_flight = False
+
+    class ObservedInputOutput(io_class):
+        def get_input(self, *args, **kwargs):
+            nonlocal llm_in_flight
+            if not approval_depth:
+                completed = llm_in_flight
+                llm_in_flight = False
+                publish('InputReady', completed=completed)
+            try:
+                return super().get_input(*args, **kwargs)
+            finally:
+                if not approval_depth:
+                    publish('UserPromptSubmit')
+
+        def llm_started(self, *args, **kwargs):
+            nonlocal llm_in_flight
+            result = super().llm_started(*args, **kwargs)
+            llm_in_flight = True
+            if not approval_depth:
+                publish('BeforeModel')
+            return result
+
+        def confirm_ask(self, *args, **kwargs):
+            nonlocal approval_depth
+            approval_depth += 1
+            publish('PermissionRequest')
+            try:
+                return super().confirm_ask(*args, **kwargs)
+            finally:
+                approval_depth -= 1
+                if not approval_depth:
+                    publish('PermissionResolved')
+
+        def prompt_ask(self, *args, **kwargs):
+            nonlocal approval_depth
+            approval_depth += 1
+            publish('PermissionRequest')
+            try:
+                return super().prompt_ask(*args, **kwargs)
+            finally:
+                approval_depth -= 1
+                if not approval_depth:
+                    publish('PermissionResolved')
+
+    return ObservedInputOutput
+
+
+def run_aider(main_module, io_class, distribution_version, package_version, publish):
+    if not compatible(main_module, io_class, distribution_version, package_version):
+        warning('Unsupported Aider version or InputOutput API; running Aider unobserved '
+                '(Unknown, remote input disabled). Only aider-chat 0.86.2 is verified.')
+        return main_module.main()
+    original = main_module.InputOutput
+    main_module.InputOutput = observed_io(original, publish)
+    publish('SessionStart')
+    try:
+        # Preserve argv, normal configuration parsing, notifications and approval policy.
+        return main_module.main()
+    finally:
+        main_module.InputOutput = original
+        publish('SessionEnd')
+
+
+def main():
+    try:
+        select_interpreter()
+    except (OSError, RuntimeError) as error:
+        warning(str(error))
+        return 1
+    try:
+        version = importlib.metadata.version('aider-chat')
+        import aider
+        import aider.io
+        import aider.main
+    except (importlib.metadata.PackageNotFoundError, ModuleNotFoundError):
+        warning('Aider or a required dependency is missing in this Python environment. '
+                'Install/repair aider-chat separately and set MUXSCOPE_AIDER_PYTHON '
+                'to that environment\'s Python. No dependencies were installed.')
+        return 1
+    return run_aider(aider.main, getattr(aider.io, 'InputOutput', None), version,
+                     getattr(aider, '__version__', None), HookPublisher())
+
+
+if __name__ == '__main__':
+    sys.exit(main())

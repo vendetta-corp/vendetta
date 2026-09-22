@@ -61,7 +61,7 @@ enum Action {
         #[command(subcommand)]
         command: tabs::Command,
     },
-    /// Run optional desktop/ntfy alerts and configured OMP messaging.
+    /// Run optional desktop/ntfy alerts and configured agent messaging.
     Notify {
         #[command(subcommand)]
         command: notifications::Command,
@@ -77,6 +77,8 @@ enum Action {
     InstallOmp,
     /// Merge observer hooks into Claude Code's settings.json, preserving settings.
     InstallClaude,
+    /// Merge observer hooks into ~/.gemini/settings.json, preserving settings.
+    InstallGemini,
     /// Install the OpenCode observer in its config directory's plugins/.
     InstallOpencode,
 }
@@ -95,6 +97,9 @@ fn main() -> Result<()> {
     }
     if matches!(cli.command, Some(Action::InstallClaude)) {
         return hooks::install(hooks::Provider::Claude);
+    }
+    if matches!(cli.command, Some(Action::InstallGemini)) {
+        return hooks::install(hooks::Provider::Gemini);
     }
     if matches!(cli.command, Some(Action::InstallOpencode)) {
         return hooks::install_opencode();

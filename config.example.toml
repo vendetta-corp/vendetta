@@ -27,7 +27,7 @@ include_title = false # Opt in to sending conversation titles, which may be priv
 # url = "https://ntfy.example.com/my-protected-topic"
 # token_env = "MUXSCOPE_NTFY_TOKEN" # Export this before starting the worker.
 
-# Optional OMP messaging, inside the existing `muxscope notify start` worker.
+# Optional agent messaging, inside the existing `muxscope notify start` worker.
 # Enable private-chat Topics for your Telegram bot in BotFather first.
 # [messaging]
 # socket = "/tmp/tmux-1000/default" # Exact absolute socket; no guessed server.

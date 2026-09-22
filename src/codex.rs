@@ -261,7 +261,7 @@ fn is_omp_worker(command_line: &[u8]) -> bool {
         .is_some_and(|argument| argument.starts_with(b"__omp_worker_"))
 }
 
-fn named_provider(name: &str) -> Option<&'static str> {
+pub(crate) fn named_provider(name: &str) -> Option<&'static str> {
     match name {
         "codex" => Some("codex"),
         "omp" => Some("omp"),
@@ -281,6 +281,20 @@ fn is_runtime(name: &str) -> bool {
         })
 }
 
+pub(crate) fn python_entrypoint(command_line: &[u8]) -> Option<&str> {
+    let mut args = command_line.split(|byte| *byte == 0).skip(1);
+    let entry = loop {
+        let arg = std::str::from_utf8(args.next()?).ok()?;
+        if !matches!(arg, "-B" | "-E" | "-I" | "-O" | "-OO" | "-s" | "-S" | "-u") {
+            break arg;
+        }
+    };
+    if entry == "-m" {
+        return (args.next()? == b"aider").then_some("aider");
+    }
+    (!entry.starts_with('-') && !entry.is_empty()).then_some(entry)
+}
+
 /// Match executable identities, never agent names buried in prompts or shell arguments.
 pub fn process_provider(name: &str, command_line: &[u8]) -> Option<&'static str> {
     if let Some(provider) = named_provider(name) {
@@ -289,18 +303,19 @@ pub fn process_provider(name: &str, command_line: &[u8]) -> Option<&'static str>
     if !is_runtime(name) {
         return None;
     }
-    let mut args = command_line.split(|byte| *byte == 0);
-    args.next()?;
-    let script = std::str::from_utf8(args.next()?).ok()?;
     if name.starts_with("python") {
-        return if (script == "-m" && args.next() == Some(b"aider".as_slice()))
-            || Path::new(script).file_name().is_some_and(|s| s == "aider")
+        return if Path::new(python_entrypoint(command_line)?)
+            .file_name()
+            .is_some_and(|s| s == "aider" || s == "muxscope-aider")
         {
             Some("aider")
         } else {
             None
         };
     }
+    let mut args = command_line.split(|byte| *byte == 0);
+    args.next()?;
+    let script = std::str::from_utf8(args.next()?).ok()?;
     let path = Path::new(script);
     match path.file_name()?.to_str()? {
         "claude" => Some("claude"),
@@ -515,11 +530,30 @@ mod tests {
             process_provider("python3", b"python3\0/home/me/.local/bin/aider\0"),
             Some("aider")
         );
+        assert_eq!(
+            process_provider("python3", b"python3\0/home/me/.local/bin/muxscope-aider\0"),
+            Some("aider")
+        );
+        assert_eq!(
+            process_provider(
+                "python3",
+                b"python3\0-I\0-B\0/home/me/.local/bin/muxscope-aider\0"
+            ),
+            Some("aider")
+        );
         for (name, args) in [
             ("node", b"node\0/tmp/tool.js\0claude\0".as_slice()),
             ("node", b"node\0-e\0require('gemini')\0".as_slice()),
             ("bash", b"bash\0-c\0claude\0".as_slice()),
             ("python3", b"python3\0-c\0aider\0".as_slice()),
+            ("python3", b"python3\0-c\0muxscope-aider\0".as_slice()),
+            (
+                "python3",
+                b"python3\0/tmp/tool.py\0muxscope-aider\0".as_slice(),
+            ),
+            ("python3", b"python3\0/tmp/muxscope-aider.py\0".as_slice()),
+            ("python3", b"python3\0-I\0-c\0muxscope-aider\0".as_slice()),
+            ("python3", b"python3\0-B\0-m\0muxscope-aider\0".as_slice()),
             ("node", b"node\0/tmp/claude-code/cli.js\0".as_slice()),
         ] {
             assert_eq!(process_provider(name, args), None);

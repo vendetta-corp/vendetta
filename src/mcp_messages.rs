@@ -50,6 +50,10 @@ struct Cursor {
     line_hash: Option<u64>,
 }
 
+pub(crate) fn supports(provider: &str) -> bool {
+    matches!(provider, "omp" | "codex")
+}
+
 pub(crate) fn read(
     provider: &str,
     session_id: &str,
@@ -57,7 +61,7 @@ pub(crate) fn read(
     hint: Option<&Path>,
     supplied_cursor: Option<&str>,
 ) -> Result<ReadResult> {
-    if !matches!(provider, "omp" | "codex") {
+    if !supports(provider) {
         return Ok(ReadResult {
             cursor: String::new(),
             messages: Vec::new(),
