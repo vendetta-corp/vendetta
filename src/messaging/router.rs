@@ -1,0 +1,2007 @@
+use super::{Destination, Format, Incoming, Transport};
+use crate::mcp_control::Control;
+use anyhow::{Context, Result, bail, ensure};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    collections::{HashMap, HashSet},
+    fs::{self, File, OpenOptions},
+    io::{Read, Write},
+    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
+};
+
+const MAX_STATE_BYTES: u64 = 8 * 1024 * 1024;
+const MAX_TOPICS: usize = 4096;
+const TOPICS_PER_TICK: usize = 8;
+const UPDATES_PER_TICK: usize = 16;
+const PAGES_PER_TICK: usize = 4;
+const CHUNKS_PER_DRAIN: usize = 16;
+// Linux flags, matching the notification worker's no-follow state handling.
+const NOFOLLOW: i32 = 0x20000;
+const NONBLOCK: i32 = 0x800;
+const HELP: &str = "OMP messaging commands:\n/agents — list live OMP agents\n/help — show this menu\n/status — inspect the selected OMP state\n/read — read an untrusted terminal snapshot\n/stop — interrupt a running OMP (never approve a prompt)\n\nSend text in an agent's topic. Root messages target only a unique configured Master. Approval and unknown states require the provider terminal; busy agents must finish or be interrupted first.";
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum AgentState {
+    Running,
+    Input,
+    Approval,
+    Idle,
+    Unknown,
+}
+
+#[derive(Clone, Deserialize)]
+struct Agent {
+    id: String,
+    provider: String,
+    conversation_key: String,
+    process_key: String,
+    session_id: String,
+    project: String,
+    title: String,
+    state: AgentState,
+}
+
+#[derive(Deserialize)]
+struct Message {
+    id: String,
+    text: String,
+}
+
+#[derive(Deserialize)]
+struct Batch {
+    id: String,
+    cursor: String,
+    supported: bool,
+    has_more: bool,
+    reset: bool,
+    untrusted: bool,
+    messages: Vec<Message>,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum Pending {
+    Create,
+    Reply { message_id: String, chunk: usize },
+    Input { sequence: i64 },
+    Interrupt { sequence: i64 },
+    Rename,
+    Close,
+    Reopen,
+    // An imported uncertain notice or incompatible partial delivery remains blocked.
+    Notice,
+    Blocked,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Progress {
+    message_id: String,
+    chunks: usize,
+    total_chunks: usize,
+    fingerprint: String,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Topic {
+    provider: String,
+    conversation_key: String,
+    process_key: String,
+    session_known: bool,
+    destination: Option<Destination>,
+    name: String,
+    closed: bool,
+    #[serde(default)]
+    superseded: bool,
+    #[serde(default)]
+    closing: bool,
+    state: Option<AgentState>,
+    cursor: Option<String>,
+    supported: Option<bool>,
+    #[serde(default)]
+    progress: Vec<Progress>,
+    pending: Option<Pending>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct UpdateClaim {
+    sequence: i64,
+    destination: Destination,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct NoticeIntent {
+    destination: Destination,
+    chunk: usize,
+}
+
+/// Versioned platform-neutral metadata. Text and opaque Control handles never enter it.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct State {
+    version: u8,
+    platform: String,
+    account: String,
+    owner: String,
+    offset: Option<i64>,
+    update: Option<UpdateClaim>,
+    notices: Vec<NoticeIntent>,
+    topics: Vec<Topic>,
+}
+
+#[derive(PartialEq, Eq)]
+struct Stamp {
+    dev: u64,
+    ino: u64,
+    len: u64,
+    mtime: i64,
+    mtime_ns: i64,
+    ctime: i64,
+    ctime_ns: i64,
+}
+
+impl From<&fs::Metadata> for Stamp {
+    fn from(meta: &fs::Metadata) -> Self {
+        Self {
+            dev: meta.dev(),
+            ino: meta.ino(),
+            len: meta.len(),
+            mtime: meta.mtime(),
+            mtime_ns: meta.mtime_nsec(),
+            ctime: meta.ctime(),
+            ctime_ns: meta.ctime_nsec(),
+        }
+    }
+}
+
+struct StateFile {
+    path: PathBuf,
+    stamp: Option<Stamp>,
+    broken: bool,
+}
+
+impl StateFile {
+    fn open(path: PathBuf) -> Result<(Self, Option<State>)> {
+        ensure!(
+            path.is_absolute() && path.file_name().is_some(),
+            "Messaging state path must be an absolute file path"
+        );
+        let parent = path
+            .parent()
+            .context("Messaging state has no parent directory")?;
+        for ancestor in parent.ancestors() {
+            match fs::symlink_metadata(ancestor) {
+                Ok(meta) => ensure!(
+                    meta.is_dir() && !meta.file_type().is_symlink(),
+                    "Messaging state directory must not follow symlinks"
+                ),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(_) => bail!("Cannot inspect messaging state directory"),
+            }
+        }
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(parent)
+            .context("Cannot create messaging state directory")?;
+        private_directory(parent)?;
+        let mut store = Self {
+            path,
+            stamp: None,
+            broken: false,
+        };
+        let Some(mut file) = store.existing()? else {
+            return Ok((store, None));
+        };
+        let meta = file.metadata()?;
+        let mut raw = Vec::new();
+        Read::by_ref(&mut file)
+            .take(MAX_STATE_BYTES + 1)
+            .read_to_end(&mut raw)?;
+        ensure!(
+            raw.len() as u64 <= MAX_STATE_BYTES,
+            "Messaging state exceeds size limit"
+        );
+        let state = serde_json::from_slice(&raw).map_err(|_| {
+            anyhow::anyhow!("Messaging state is corrupt or incompatible; it was not overwritten")
+        })?;
+        store.stamp = Some(Stamp::from(&meta));
+        Ok((store, Some(state)))
+    }
+
+    fn existing(&self) -> Result<Option<File>> {
+        let file = match OpenOptions::new()
+            .read(true)
+            .custom_flags(NOFOLLOW | NONBLOCK)
+            .open(&self.path)
+        {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(_) => bail!("Cannot safely open messaging state; it was not overwritten"),
+        };
+        let meta = file.metadata()?;
+        ensure!(
+            meta.is_file()
+                && meta.nlink() == 1
+                && meta.uid() == fs::metadata("/proc/self")?.uid()
+                && meta.mode() & 0o077 == 0
+                && meta.len() <= MAX_STATE_BYTES,
+            "Messaging state must be a private, owned, bounded regular file"
+        );
+        Ok(Some(file))
+    }
+
+    fn save(&mut self, state: &State) -> Result<()> {
+        ensure!(
+            !self.broken,
+            "Messaging state persistence is disabled after a write failure"
+        );
+        let result = self.save_inner(state);
+        if result.is_err() {
+            self.broken = true;
+        }
+        result
+    }
+
+    fn save_inner(&mut self, state: &State) -> Result<()> {
+        let parent = self
+            .path
+            .parent()
+            .context("Messaging state has no parent directory")?;
+        private_directory(parent)?;
+        let current = self
+            .existing()?
+            .map(|file| file.metadata().map(|meta| Stamp::from(&meta)))
+            .transpose()?;
+        ensure!(
+            current == self.stamp,
+            "Messaging state changed externally; it was not overwritten"
+        );
+        let raw = serde_json::to_vec(state)?;
+        ensure!(
+            raw.len() as u64 <= MAX_STATE_BYTES,
+            "Messaging state exceeds size limit"
+        );
+        static NONCE: AtomicU64 = AtomicU64::new(0);
+        let temporary = parent.join(format!(
+            ".messaging-{}-{}-{}.tmp",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)?
+                .as_nanos(),
+            NONCE.fetch_add(1, Ordering::Relaxed)
+        ));
+        let result = (|| {
+            let mut file = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&temporary)?;
+            file.write_all(&raw)?;
+            file.sync_all()?;
+            // A user repair arriving during serialization must also be preserved.
+            let current = self
+                .existing()?
+                .map(|file| file.metadata().map(|meta| Stamp::from(&meta)))
+                .transpose()?;
+            ensure!(
+                current == self.stamp,
+                "Messaging state changed externally; it was not overwritten"
+            );
+            fs::rename(&temporary, &self.path)?;
+            File::open(parent)?.sync_all()?;
+            Ok(Stamp::from(&fs::symlink_metadata(&self.path)?))
+        })();
+        if result.is_err() {
+            let _ = fs::remove_file(&temporary);
+        }
+        self.stamp = Some(result?);
+        Ok(())
+    }
+}
+
+fn private_directory(path: &Path) -> Result<()> {
+    let meta = fs::symlink_metadata(path)?;
+    ensure!(
+        meta.is_dir()
+            && !meta.file_type().is_symlink()
+            && meta.uid() == fs::metadata("/proc/self")?.uid()
+            && meta.mode() & 0o077 == 0,
+        "Messaging state directory must be private and owned by you, not a symlink"
+    );
+    Ok(())
+}
+
+fn bounded(value: &str, max: usize) -> bool {
+    !value.is_empty() && value.len() <= max && !value.chars().any(char::is_control)
+}
+fn valid_destination(destination: &Destination) -> bool {
+    bounded(&destination.channel, 256)
+        && destination
+            .thread
+            .as_deref()
+            .is_none_or(|thread| bounded(thread, 256))
+}
+
+impl State {
+    fn validate(&self, transport: &dyn Transport) -> Result<()> {
+        ensure!(
+            self.version == 1
+                && self.platform == transport.platform()
+                && self.account == transport.account()
+                && self.owner == transport.owner()
+                && bounded(&self.platform, 64)
+                && bounded(&self.account, 256)
+                && bounded(&self.owner, 256),
+            "Messaging state scope/version mismatch; it was not overwritten"
+        );
+        ensure!(
+            self.offset.is_none_or(|offset| offset >= 0) && self.topics.len() <= MAX_TOPICS,
+            "Invalid messaging state limits"
+        );
+        let mut keys = HashSet::new();
+        let mut destinations = HashSet::new();
+        if let Some(update) = &self.update {
+            ensure!(
+                update.sequence >= 0
+                    && valid_destination(&update.destination)
+                    && self.offset.is_some_and(|offset| offset > update.sequence),
+                "Invalid pending messaging update"
+            );
+        }
+        ensure!(
+            self.notices.len() <= MAX_TOPICS + 1,
+            "Too many unresolved notices"
+        );
+        let mut notice_destinations = HashSet::new();
+        for notice in &self.notices {
+            ensure!(
+                valid_destination(&notice.destination)
+                    && notice.chunk <= 65536
+                    && notice_destinations
+                        .insert((&notice.destination.channel, &notice.destination.thread)),
+                "Invalid pending messaging notice"
+            );
+        }
+        for topic in &self.topics {
+            ensure!(
+                topic.provider == "omp"
+                    && bounded(&topic.conversation_key, 8192)
+                    && bounded(&topic.process_key, 8192)
+                    && (topic.session_known || topic.conversation_key == topic.process_key)
+                    && keys.insert(&topic.conversation_key)
+                    && bounded(&topic.name, 512)
+                    && topic.name.encode_utf16().count() <= 128
+                    && topic
+                        .cursor
+                        .as_ref()
+                        .is_none_or(|cursor| cursor.len() <= 8192),
+                "Invalid or duplicate OMP topic metadata"
+            );
+            match &topic.destination {
+                Some(destination) => ensure!(
+                    valid_destination(destination)
+                        && destination.thread.is_some()
+                        && destinations.insert((&destination.channel, &destination.thread)),
+                    "Invalid or duplicate messaging destination"
+                ),
+                None => ensure!(
+                    matches!(topic.pending, Some(Pending::Create)),
+                    "Unbound topic lacks its creation intent"
+                ),
+            }
+            let mut messages = HashSet::new();
+            ensure!(
+                topic.progress.len() <= 64 && (topic.progress.is_empty() || topic.cursor.is_some()),
+                "Invalid reply progress"
+            );
+            for progress in &topic.progress {
+                ensure!(
+                    bounded(&progress.message_id, 256)
+                        && messages.insert(&progress.message_id)
+                        && progress.chunks <= progress.total_chunks
+                        && progress.total_chunks <= 65536
+                        && progress.fingerprint.len() == 16
+                        && progress
+                            .fingerprint
+                            .bytes()
+                            .all(|byte| byte.is_ascii_hexdigit()),
+                    "Invalid reply chunk progress"
+                );
+            }
+            match &topic.pending {
+                Some(Pending::Input { sequence } | Pending::Interrupt { sequence }) => {
+                    ensure!(*sequence >= 0, "Invalid mutation update sequence")
+                }
+                Some(Pending::Reply { message_id, chunk }) => ensure!(
+                    bounded(message_id, 256) && *chunk <= 65536,
+                    "Invalid pending reply"
+                ),
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+}
+
+// The production path is an in-process Control, never another MCP process/client.
+// Tests replace only this single call boundary to model snapshot races precisely.
+#[cfg(not(test))]
+type Backend = Control;
+
+#[cfg(test)]
+type ControlScript = dyn FnMut(&str, Value) -> Result<Value> + Send;
+
+#[cfg(test)]
+enum Backend {
+    Direct(Box<Control>),
+    Script(Box<ControlScript>),
+}
+
+#[cfg(test)]
+impl Backend {
+    fn call(&mut self, name: &str, args: Value) -> Result<Value> {
+        match self {
+            Self::Direct(control) => control.call(name, args),
+            Self::Script(script) => script(name, args),
+        }
+    }
+}
+
+pub(crate) struct Router {
+    store: StateFile,
+    state: State,
+    control: Backend,
+    transport: Box<dyn Transport>,
+    master_project: String,
+    stop: Arc<AtomicBool>,
+    handles: HashMap<String, Agent>,
+    next_topic: usize,
+    next_agent: usize,
+}
+
+impl Router {
+    pub(crate) fn new(
+        path: PathBuf,
+        control: Control,
+        transport: Box<dyn Transport>,
+        master_project: String,
+        stop: Arc<AtomicBool>,
+    ) -> Result<Self> {
+        #[cfg(test)]
+        let control = Backend::Direct(Box::new(control));
+        Self::open(path, control, transport, master_project, stop)
+    }
+
+    fn open(
+        path: PathBuf,
+        control: Backend,
+        transport: Box<dyn Transport>,
+        master_project: String,
+        stop: Arc<AtomicBool>,
+    ) -> Result<Self> {
+        ensure!(!stop.load(Ordering::Acquire), "Messaging router stopped");
+        let (store, loaded) = StateFile::open(path)?;
+        let state = loaded.unwrap_or_else(|| State {
+            version: 1,
+            platform: transport.platform().into(),
+            account: transport.account().into(),
+            owner: transport.owner().into(),
+            offset: None,
+            update: None,
+            notices: Vec::new(),
+            topics: Vec::new(),
+        });
+        state.validate(transport.as_ref())?;
+        Ok(Self {
+            store,
+            state,
+            control,
+            transport,
+            master_project,
+            stop,
+            handles: HashMap::new(),
+            next_topic: 0,
+            next_agent: 0,
+        })
+    }
+
+    fn active(&self) -> Result<()> {
+        ensure!(
+            !self.stop.load(Ordering::Acquire),
+            "Messaging router stopped"
+        );
+        ensure!(
+            !self.store.broken,
+            "Messaging state persistence failed; routing is disabled"
+        );
+        Ok(())
+    }
+
+    fn save(&mut self) -> Result<()> {
+        // Shutdown stops new work, not durable acknowledgment of a completed mutation.
+        self.store.save(&self.state)
+    }
+
+    fn call(&mut self, name: &str, args: Value) -> Result<Value> {
+        self.active()?;
+        self.control.call(name, args).map_err(|_| {
+            anyhow::anyhow!("OMP control operation failed; inspect the provider terminal")
+        })
+    }
+
+    fn discover(&mut self) -> Result<Vec<Agent>> {
+        let result = self.call("list_agents", json!({}))?;
+        let values = result["agents"]
+            .as_array()
+            .context("Invalid OMP discovery response")?;
+        let mut agents = Vec::new();
+        for value in values {
+            // Non-OMP metadata cannot affect routing, even if its schema differs.
+            if value["provider"] != "omp" {
+                continue;
+            }
+            let agent: Agent = serde_json::from_value(value.clone())
+                .map_err(|_| anyhow::anyhow!("Invalid OMP discovery metadata"))?;
+            ensure!(
+                bounded(&agent.id, 512)
+                    && bounded(&agent.conversation_key, 8192)
+                    && bounded(&agent.process_key, 8192)
+                    && agent.provider == "omp"
+                    && (agent.session_id.is_empty()
+                        == (agent.conversation_key == agent.process_key)),
+                "Invalid OMP identity"
+            );
+            agents.push(agent);
+        }
+        Ok(agents)
+    }
+
+    fn master<'a>(&self, agents: &'a [Agent]) -> Option<&'a Agent> {
+        if self.master_project.is_empty() {
+            return None;
+        }
+        let mut matches = agents
+            .iter()
+            .filter(|agent| agent.project == self.master_project);
+        let first = matches.next()?;
+        (matches.next().is_none() && unique(agents, first)).then_some(first)
+    }
+
+    fn target(&mut self, key: &str, root: bool) -> Result<Agent> {
+        let agents = self.discover()?;
+        let agent = agents
+            .iter()
+            .find(|agent| agent.conversation_key == key)
+            .context("Selected OMP is no longer live")?;
+        ensure!(
+            unique(&agents, agent),
+            "Selected OMP identity is ambiguous; nothing was sent"
+        );
+        if root {
+            ensure!(
+                self.master(&agents)
+                    .is_some_and(|master| master.id == agent.id),
+                "Master is absent or ambiguous; nothing was sent"
+            );
+        }
+        self.handles.insert(key.into(), agent.clone());
+        Ok(agent.clone())
+    }
+
+    fn read_snapshot(&mut self, agent: &Agent) -> Result<String> {
+        let result = self.call("read_agent", json!({"id": agent.id}))?;
+        ensure!(
+            result["id"] == agent.id && result["untrusted"] == true,
+            "Stale OMP snapshot"
+        );
+        Ok(result["text"]
+            .as_str()
+            .context("Invalid OMP snapshot")?
+            .into())
+    }
+
+    fn notice_pending(&self, destination: &Destination) -> bool {
+        self.state
+            .notices
+            .iter()
+            .any(|notice| &notice.destination == destination)
+    }
+
+    fn notice(&mut self, destination: &Destination, text: &str) -> Result<()> {
+        ensure!(
+            !self.notice_pending(destination) && self.state.notices.len() <= MAX_TOPICS,
+            "An earlier notice for this destination has an uncertain outcome; it will not be replayed"
+        );
+        let parts = self.transport.render(text, Format::Plain)?;
+        for (chunk, part) in parts.iter().enumerate() {
+            self.active()?;
+            self.state.notices.push(NoticeIntent {
+                destination: destination.clone(),
+                chunk,
+            });
+            self.save()?;
+            self.active()?;
+            self.transport.send(destination, part).map_err(|_| {
+                anyhow::anyhow!("Messaging notice outcome is uncertain; it will not be replayed")
+            })?;
+            self.state.notices.pop();
+            self.save()?;
+        }
+        Ok(())
+    }
+
+    /// Polling and draining are bounded. Failed discovery never authorizes closing topics.
+    pub(crate) fn tick(&mut self) -> Result<()> {
+        self.active()?;
+        let discovery = self.discover();
+        let mut failed = discovery.is_err()
+            || !self.state.notices.is_empty()
+            || self
+                .state
+                .topics
+                .iter()
+                .any(|topic| topic.pending.is_some());
+        if let Ok(agents) = &discovery
+            && self.reconcile(agents).is_err()
+        {
+            failed = true;
+        }
+        self.active()?;
+        // Claim metadata has no prompt. After interruption, explain instead of replaying it.
+        if let Some(claim) = &self.state.update {
+            let destination = claim.destination.clone();
+            if !self.notice_pending(&destination) {
+                let _ = self.notice(&destination, "A previous owner update was interrupted. It will not be replayed. Inspect this conversation and the OMP terminal before retrying; a marked mutation may already have happened.");
+            }
+            failed = true;
+            self.state.update = None;
+            self.save()?;
+        }
+        self.active()?;
+        let mut updates = self
+            .transport
+            .poll(self.state.offset)
+            .map_err(|_| anyhow::anyhow!("Messaging update poll failed"))?;
+        updates.sort_by_key(|update| update.sequence);
+        for update in updates.into_iter().take(UPDATES_PER_TICK) {
+            self.active()?;
+            if update.sequence < 0
+                || self
+                    .state
+                    .offset
+                    .is_some_and(|offset| update.sequence < offset)
+            {
+                continue;
+            }
+            let next = update
+                .sequence
+                .checked_add(1)
+                .context("Messaging update sequence exhausted")?;
+            self.state.offset = Some(next);
+            let owned_text = update.authorized
+                && valid_destination(&update.destination)
+                && update
+                    .text
+                    .as_ref()
+                    .is_some_and(|text| !text.trim().is_empty());
+            if owned_text {
+                self.state.update = Some(UpdateClaim {
+                    sequence: update.sequence,
+                    destination: update.destination.clone(),
+                });
+            }
+            self.save()?;
+            if !owned_text {
+                continue;
+            }
+            if self.handle(&update).is_err() {
+                failed = true;
+                self.active()?;
+                // A separate notice intent never replaces an unresolved topic mutation.
+                if !self.notice_pending(&update.destination) {
+                    let _ = self.notice(&update.destination, "This update could not be completed and will not be replayed. If an input, interrupt, or delivery was attempted, its outcome may be uncertain. Inspect the OMP terminal before retrying; unresolved topics remain blocked.");
+                }
+            }
+            self.active()?;
+            self.state.update = None;
+            self.save()?;
+        }
+        ensure!(
+            !failed,
+            "Messaging reconciliation or owner update failed; retained intents and cursors were not replayed"
+        );
+        Ok(())
+    }
+
+    fn handle(&mut self, update: &Incoming) -> Result<()> {
+        ensure!(
+            !self.notice_pending(&update.destination),
+            "This destination has an uncertain notice delivery"
+        );
+        let text = update.text.as_deref().context("Missing owner text")?;
+        let command = text.trim().starts_with('/').then(|| text.trim());
+        if command == Some("/help") {
+            return self.notice(&update.destination, HELP);
+        }
+        if command == Some("/agents") {
+            let agents = self.discover()?;
+            let master = self.master(&agents).map(|agent| agent.id.as_str());
+            let mut lines = vec!["Live OMP agents (read-only discovery):".to_owned()];
+            for agent in &agents {
+                let name = topic_name(agent, master == Some(agent.id.as_str()));
+                lines.push(format!(
+                    "{} — {}{}",
+                    name,
+                    state_label(agent.state),
+                    if unique(&agents, agent) {
+                        ""
+                    } else {
+                        " (ambiguous; blocked)"
+                    }
+                ));
+            }
+            if agents.is_empty() {
+                lines.push("No live OMP agents.".into());
+            }
+            return self.notice(&update.destination, &lines.join("\n"));
+        }
+        if command.is_some_and(|command| !matches!(command, "/status" | "/read" | "/stop")) {
+            return self.notice(&update.destination, HELP);
+        }
+        let root = update.destination.thread.is_none();
+        let key = if root {
+            let agents = self.discover()?;
+            let Some(master) = self.master(&agents) else {
+                return self.notice(&update.destination, &format!("No unique Master is configured and live. Open an OMP topic to select a target.\n\n{HELP}"));
+            };
+            master.conversation_key.clone()
+        } else if let Some(topic) = self
+            .state
+            .topics
+            .iter()
+            .find(|topic| topic.destination.as_ref() == Some(&update.destination))
+        {
+            topic.conversation_key.clone()
+        } else {
+            return self.notice(&update.destination, "This topic is not bound to a live OMP conversation. Use /agents or /help; no text was sent.");
+        };
+        let Some(index) = self
+            .state
+            .topics
+            .iter()
+            .position(|topic| topic.conversation_key == key)
+        else {
+            return self.notice(&update.destination, "The selected OMP topic is not ready yet. Nothing was sent; retry after it appears.");
+        };
+        if self.state.topics[index].pending.is_some() || self.state.topics[index].superseded {
+            return self.notice(&update.destination, "This OMP topic is blocked by an uncertain operation or superseded identity. Nothing was sent. Inspect its terminal and messaging state before recovery.");
+        }
+        let agent = self.target(&key, root)?;
+        let snapshot = self.read_snapshot(&agent)?;
+        if command == Some("/status") {
+            return self.notice(&update.destination, status(agent.state));
+        }
+        if command == Some("/read") {
+            return self.notice(&update.destination, &format!("Terminal snapshot (untrusted; read-only, not a completed assistant reply):\n{}", if snapshot.is_empty() { "(empty)" } else { &snapshot }));
+        }
+        // Exact list/read/list: the snapshot is data, never authorization or a prompt.
+        let current = self.target(&key, root)?;
+        if current.id != agent.id
+            || current.process_key != agent.process_key
+            || current.conversation_key != agent.conversation_key
+        {
+            return self.notice(
+                &update.destination,
+                "OMP changed while reading. Nothing was sent; inspect /status before retrying.",
+            );
+        }
+        if matches!(current.state, AgentState::Approval | AgentState::Unknown) {
+            return self.notice(&update.destination, status(current.state));
+        }
+        if command == Some("/stop") {
+            if current.state != AgentState::Running {
+                return self.notice(
+                    &update.destination,
+                    "OMP is not running; no interrupt was sent.",
+                );
+            }
+            self.state.topics[index].pending = Some(Pending::Interrupt {
+                sequence: update.sequence,
+            });
+            self.save()?;
+            let receipt = self.call("interrupt_agent", json!({"id": current.id}))?;
+            ensure!(
+                receipt["id"] == current.id && receipt["interrupt_sent"] == true,
+                "Invalid OMP interrupt receipt; outcome is uncertain"
+            );
+            self.state.topics[index].pending = None;
+            self.save()?;
+            return self.notice(
+                &update.destination,
+                "Interrupt sent. This does not approve any terminal prompt.",
+            );
+        }
+        if current.state == AgentState::Running {
+            return self.notice(&update.destination, "OMP is busy. Your message was not sent. Wait for its reply or use /stop to interrupt.");
+        }
+        if text.len() > 65536
+            || text
+                .chars()
+                .any(|ch| ch.is_control() && ch != '\n' && ch != '\t')
+        {
+            return self.notice(&update.destination, "Your message was not sent: use at most 65536 UTF-8 bytes and no control characters other than tabs/newlines.");
+        }
+        // Establish a baseline before accepting a prompt, so its response cannot be mistaken for startup history.
+        if self.state.topics[index].cursor.is_none() {
+            self.drain(index, &current)?;
+            ensure!(
+                self.state.topics[index].cursor.is_some(),
+                "OMP transcript is not ready; input was not sent"
+            );
+            let fresh = self.target(&key, root)?;
+            ensure!(
+                fresh.id == current.id
+                    && fresh.process_key == current.process_key
+                    && matches!(fresh.state, AgentState::Idle | AgentState::Input),
+                "OMP changed while baselining; input was not sent"
+            );
+        }
+        self.state.topics[index].pending = Some(Pending::Input {
+            sequence: update.sequence,
+        });
+        self.save()?;
+        let receipt = self.call("send_message", json!({"id": current.id, "text": text}))?;
+        ensure!(
+            receipt["id"] == current.id && receipt["submitted"] == true,
+            "Invalid OMP input receipt; outcome is uncertain"
+        );
+        self.state.topics[index].pending = None;
+        self.save()
+    }
+
+    fn reconcile(&mut self, agents: &[Agent]) -> Result<()> {
+        let master = self.master(agents).map(|agent| agent.id.clone());
+        let mut failed = false;
+        // Creation and final draining both get bounded round-robin work.
+        for step in 0..agents.len().min(TOPICS_PER_TICK) {
+            let agent = &agents[(self.next_agent + step) % agents.len()];
+            self.active()?;
+            if !unique(agents, agent) {
+                continue;
+            }
+            if self
+                .adopt(agent, master.as_deref() == Some(&agent.id))
+                .is_err()
+            {
+                failed = true;
+            }
+        }
+        if !agents.is_empty() {
+            self.next_agent = (self.next_agent + TOPICS_PER_TICK) % agents.len();
+        }
+        let count = self.state.topics.len();
+        for step in 0..count.min(TOPICS_PER_TICK) {
+            self.active()?;
+            let index = (self.next_topic + step) % count;
+            if self.state.topics[index].pending.is_some()
+                || self.state.topics[index].superseded
+                || self.state.topics[index]
+                    .destination
+                    .as_ref()
+                    .is_some_and(|destination| self.notice_pending(destination))
+            {
+                continue;
+            }
+            let key = &self.state.topics[index].conversation_key;
+            let matches: Vec<_> = agents
+                .iter()
+                .filter(|agent| &agent.conversation_key == key)
+                .collect();
+            let result = if let [agent] = matches.as_slice() {
+                if !unique(agents, agent) {
+                    continue;
+                }
+                self.sync_topic(index, agent, master.as_deref() == Some(&agent.id))
+            } else if !matches.is_empty()
+                || agents
+                    .iter()
+                    .any(|agent| agent.process_key == self.state.topics[index].process_key)
+            {
+                continue;
+            } else {
+                self.archive(index).map(|_| ())
+            };
+            if result.is_err() {
+                failed = true;
+            }
+        }
+        if count > 0 {
+            self.next_topic = (self.next_topic + TOPICS_PER_TICK) % count;
+        }
+        ensure!(!failed, "Some OMP topics could not reconcile safely");
+        Ok(())
+    }
+
+    fn adopt(&mut self, agent: &Agent, master: bool) -> Result<()> {
+        let exact = self
+            .state
+            .topics
+            .iter()
+            .position(|topic| topic.conversation_key == agent.conversation_key);
+        let provisional = (!agent.session_id.is_empty())
+            .then(|| {
+                self.state.topics.iter().position(|topic| {
+                    !topic.session_known
+                        && !topic.superseded
+                        && topic.process_key == agent.process_key
+                        && topic.conversation_key != agent.conversation_key
+                })
+            })
+            .flatten();
+        if let Some(index) = provisional {
+            ensure!(
+                self.state.topics[index].pending.is_none(),
+                "Provisional OMP identity has an uncertain operation"
+            );
+            if exact.is_some() {
+                if self.archive(index)? {
+                    self.state.topics[index].superseded = true;
+                    self.save()?;
+                }
+            } else {
+                let old_key = self.state.topics[index].conversation_key.clone();
+                self.handles.remove(&old_key);
+                let topic = &mut self.state.topics[index];
+                topic.conversation_key = agent.conversation_key.clone();
+                topic.session_known = true;
+                topic.cursor = None;
+                topic.supported = None;
+                topic.progress.clear();
+                self.save()?;
+                return Ok(());
+            }
+        }
+        if exact.is_some() {
+            return Ok(());
+        }
+        ensure!(
+            self.state.topics.len() < MAX_TOPICS,
+            "Messaging topic limit reached"
+        );
+        self.state.topics.push(Topic {
+            provider: "omp".into(),
+            conversation_key: agent.conversation_key.clone(),
+            process_key: agent.process_key.clone(),
+            session_known: !agent.session_id.is_empty(),
+            pending: Some(Pending::Create),
+            destination: None,
+            name: topic_name(agent, master),
+            closed: false,
+            superseded: false,
+            closing: false,
+            state: None,
+            cursor: None,
+            supported: None,
+            progress: Vec::new(),
+        });
+        self.save()?;
+        let index = self.state.topics.len() - 1;
+        if self.state.topics[index].destination.is_none() {
+            self.active()?;
+            let destination = self
+                .transport
+                .create(&self.state.topics[index].name)
+                .map_err(|_| {
+                    anyhow::anyhow!("Topic creation outcome is uncertain; it will not be replayed")
+                })?;
+            ensure!(
+                valid_destination(&destination)
+                    && destination.thread.is_some()
+                    && !self
+                        .state
+                        .topics
+                        .iter()
+                        .any(|topic| topic.destination.as_ref() == Some(&destination)),
+                "Invalid or duplicate created destination; creation will not be replayed"
+            );
+            self.state.topics[index].destination = Some(destination);
+            self.state.topics[index].pending = None;
+            self.save()?;
+        }
+        Ok(())
+    }
+
+    fn sync_topic(&mut self, index: usize, agent: &Agent, master: bool) -> Result<()> {
+        let key = agent.conversation_key.clone();
+        self.handles.insert(key, agent.clone());
+        let destination = self.state.topics[index]
+            .destination
+            .clone()
+            .context("OMP topic is unbound")?;
+        if self.state.topics[index].closed {
+            self.state.topics[index].pending = Some(Pending::Reopen);
+            self.save()?;
+            self.active()?;
+            self.transport
+                .set_closed(&destination, false)
+                .map_err(|_| anyhow::anyhow!("Topic reopen outcome is uncertain"))?;
+            self.state.topics[index].closed = false;
+            self.state.topics[index].closing = false;
+            self.state.topics[index].pending = None;
+            self.save()?;
+            self.notice(&destination, "OMP resumed in this conversation.")?;
+        }
+        let name = topic_name(agent, master);
+        if self.state.topics[index].name != name {
+            self.state.topics[index].pending = Some(Pending::Rename);
+            self.save()?;
+            self.active()?;
+            self.transport
+                .rename(&destination, &name)
+                .map_err(|_| anyhow::anyhow!("Topic rename outcome is uncertain"))?;
+            self.state.topics[index].name = name;
+            self.state.topics[index].pending = None;
+            self.save()?;
+        }
+        if self.state.topics[index].process_key != agent.process_key {
+            self.state.topics[index].process_key = agent.process_key.clone();
+            self.save()?;
+        }
+        let drained = self.drain(index, agent);
+        if self.state.topics[index].pending.is_some() {
+            return drained.map(|_| ());
+        }
+        if self.state.topics[index].state != Some(agent.state) {
+            self.state.topics[index].state = Some(agent.state);
+            self.save()?;
+            self.notice(&destination, status(agent.state))?;
+        }
+        drained.map(|_| ())
+    }
+
+    /// Returns true only when every available final reply page has been drained.
+    fn drain(&mut self, index: usize, agent: &Agent) -> Result<bool> {
+        if agent.session_id.is_empty() {
+            return Ok(true);
+        }
+        let mut sent = 0;
+        for _ in 0..PAGES_PER_TICK {
+            self.active()?;
+            ensure!(
+                self.state.topics[index].pending.is_none(),
+                "OMP topic has an uncertain operation"
+            );
+            let baseline = self.state.topics[index].cursor.is_none();
+            let mut args = json!({"id": agent.id});
+            if let Some(cursor) = &self.state.topics[index].cursor {
+                args["cursor"] = json!(cursor);
+            }
+            let value = self.call("read_agent_messages", args)?;
+            let batch: Batch = serde_json::from_value(value)
+                .map_err(|_| anyhow::anyhow!("Invalid OMP final reply batch"))?;
+            let mut ids = HashSet::new();
+            ensure!(
+                batch.id == agent.id
+                    && batch.untrusted
+                    && batch.cursor.len() <= 8192
+                    && batch.messages.len() <= 64
+                    && batch
+                        .messages
+                        .iter()
+                        .all(|message| bounded(&message.id, 256)
+                            && ids.insert(&message.id)
+                            && message.text.len() <= 256 * 1024),
+                "Invalid OMP final reply batch"
+            );
+            let support_changed = self.state.topics[index].supported != Some(batch.supported);
+            self.state.topics[index].supported = Some(batch.supported);
+            let cursor_changed =
+                self.state.topics[index].cursor.as_deref() != Some(batch.cursor.as_str());
+            if baseline || !batch.supported {
+                ensure!(
+                    self.state.topics[index].progress.is_empty(),
+                    "Reply support changed during partial delivery"
+                );
+                if cursor_changed || support_changed {
+                    self.state.topics[index].cursor = Some(batch.cursor);
+                    self.save()?;
+                }
+                return Ok(true); // Never replay messages returned while establishing a baseline.
+            }
+            ensure!(
+                !(batch.reset && !self.state.topics[index].progress.is_empty())
+                    && self.state.topics[index]
+                        .progress
+                        .iter()
+                        .all(|progress| batch
+                            .messages
+                            .iter()
+                            .any(|message| message.id == progress.message_id)),
+                "Transcript changed during partial delivery; saved progress was preserved"
+            );
+            let destination = self.state.topics[index]
+                .destination
+                .clone()
+                .context("OMP topic is unbound")?;
+            for message in &batch.messages {
+                let parts = self.transport.render(&message.text, Format::Markdown)?;
+                ensure!(
+                    parts.len() <= 65536 && (!parts.is_empty() || message.text.trim().is_empty()),
+                    "Invalid rendered reply"
+                );
+                let fingerprint = fingerprint(&parts)?;
+                let progress_index = if let Some(progress_index) = self.state.topics[index]
+                    .progress
+                    .iter()
+                    .position(|progress| progress.message_id == message.id)
+                {
+                    let progress = &self.state.topics[index].progress[progress_index];
+                    ensure!(
+                        progress.fingerprint == fingerprint && progress.total_chunks == parts.len(),
+                        "Reply rendering changed during partial delivery"
+                    );
+                    progress_index
+                } else {
+                    self.state.topics[index].progress.push(Progress {
+                        message_id: message.id.clone(),
+                        chunks: 0,
+                        total_chunks: parts.len(),
+                        fingerprint,
+                    });
+                    self.state.topics[index].progress.len() - 1
+                };
+                let first = self.state.topics[index].progress[progress_index].chunks;
+                for (chunk, part) in parts.iter().enumerate().skip(first) {
+                    self.active()?;
+                    if sent == CHUNKS_PER_DRAIN {
+                        self.save()?;
+                        return Ok(false);
+                    }
+                    self.state.topics[index].pending = Some(Pending::Reply {
+                        message_id: message.id.clone(),
+                        chunk,
+                    });
+                    self.save()?;
+                    self.active()?;
+                    self.transport.send(&destination, part).map_err(|_| {
+                        anyhow::anyhow!(
+                            "OMP reply delivery outcome is uncertain; it will not be replayed"
+                        )
+                    })?;
+                    self.state.topics[index].progress[progress_index].chunks = chunk + 1;
+                    self.state.topics[index].pending = None;
+                    self.save()?;
+                    sent += 1;
+                }
+            }
+            let previous = self.state.topics[index].cursor.as_deref();
+            ensure!(
+                !batch.has_more || previous != Some(batch.cursor.as_str()),
+                "OMP final reply cursor did not advance"
+            );
+            if cursor_changed || support_changed || !self.state.topics[index].progress.is_empty() {
+                self.state.topics[index].cursor = Some(batch.cursor);
+                self.state.topics[index].progress.clear();
+                self.save()?;
+            }
+            if !batch.has_more {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    fn archive(&mut self, index: usize) -> Result<bool> {
+        if self.state.topics[index].closed {
+            return Ok(true);
+        }
+        ensure!(
+            self.state.topics[index].pending.is_none(),
+            "OMP topic has an uncertain operation"
+        );
+        let key = self.state.topics[index].conversation_key.clone();
+        if let Some(agent) = self.handles.get(&key).cloned() {
+            if !self.drain(index, &agent)? {
+                return Ok(false);
+            }
+        } else if !self.state.topics[index].progress.is_empty() {
+            // Handles are deliberately not persisted; never discard a partial reply after restart.
+            bail!(
+                "Exited OMP lacks a known handle for its partial final reply; topic remains open"
+            );
+        }
+        let destination = self.state.topics[index]
+            .destination
+            .clone()
+            .context("OMP topic is unbound")?;
+        if !self.state.topics[index].closing {
+            self.state.topics[index].closing = true;
+            self.save()?;
+            self.notice(&destination, "OMP is no longer live. This conversation is archived and will reopen if it resumes.")?;
+        }
+        self.state.topics[index].pending = Some(Pending::Close);
+        self.save()?;
+        self.active()?;
+        self.transport
+            .set_closed(&destination, true)
+            .map_err(|_| anyhow::anyhow!("Topic close outcome is uncertain"))?;
+        self.state.topics[index].closed = true;
+        self.state.topics[index].pending = None;
+        self.save()?;
+        self.handles.remove(&key);
+        Ok(true)
+    }
+}
+
+fn unique(agents: &[Agent], agent: &Agent) -> bool {
+    agents
+        .iter()
+        .filter(|other| other.conversation_key == agent.conversation_key)
+        .count()
+        == 1
+        && agents
+            .iter()
+            .filter(|other| other.process_key == agent.process_key)
+            .count()
+            == 1
+        && agents.iter().filter(|other| other.id == agent.id).count() == 1
+}
+
+fn topic_name(agent: &Agent, master: bool) -> String {
+    if master {
+        return "Master".into();
+    }
+    let name = format!(
+        "{} / {}",
+        if agent.project.is_empty() {
+            "omp"
+        } else {
+            &agent.project
+        },
+        if agent.title.is_empty() {
+            "omp"
+        } else {
+            &agent.title
+        }
+    );
+    let mut units = 0;
+    name.chars()
+        .map(|ch| if ch.is_control() { ' ' } else { ch })
+        .take_while(|ch| {
+            units += ch.len_utf16();
+            units <= 128
+        })
+        .collect()
+}
+
+fn state_label(state: AgentState) -> &'static str {
+    match state {
+        AgentState::Running => "running",
+        AgentState::Input => "waiting for input",
+        AgentState::Approval => "approval required",
+        AgentState::Idle => "idle",
+        AgentState::Unknown => "unknown",
+    }
+}
+
+fn status(state: AgentState) -> &'static str {
+    match state {
+        AgentState::Approval => {
+            "OMP needs approval. Review and approve only in its provider terminal; messaging cannot approve or bypass it."
+        }
+        AgentState::Unknown => {
+            "OMP state is unknown. Inspect its provider terminal; messaging input and interrupts are blocked."
+        }
+        AgentState::Running => "OMP is running.",
+        AgentState::Input => "OMP is waiting for input. Reply in its topic to send a message.",
+        AgentState::Idle => "OMP is idle. Reply in its topic to send a message.",
+    }
+}
+
+fn fingerprint(parts: &[super::Rendered]) -> Result<String> {
+    // A delivery checksum detects content/chunking changes without persisting text.
+    let mut hash = 0xcbf29ce484222325_u64;
+    for part in parts {
+        for byte in serde_json::to_vec(&part.payload)? {
+            hash = (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3);
+        }
+        hash = (hash ^ 0xff).wrapping_mul(0x100000001b3);
+    }
+    Ok(format!("{hash:016x}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use parking_lot::Mutex;
+    use std::os::unix::fs::PermissionsExt;
+    use tempfile::TempDir;
+
+    #[derive(Default)]
+    struct Harness {
+        agents: Vec<Value>,
+        after_read: Option<Vec<Value>>,
+        fail_discovery: bool,
+        fail_input: bool,
+        fail_create: bool,
+        fail_send_at: Option<usize>,
+        stop_on_read: Option<Arc<AtomicBool>>,
+        stop_after_send: Option<Arc<AtomicBool>>,
+        batches: HashMap<Option<String>, Value>,
+        calls: Vec<(String, Value)>,
+        updates: Vec<(i64, String, Destination, bool)>,
+        sent: Vec<Value>,
+        send_attempts: usize,
+        creates: usize,
+        renamed: Vec<String>,
+        closed: Vec<bool>,
+    }
+
+    struct FakeTransport(Arc<Mutex<Harness>>);
+
+    impl Transport for FakeTransport {
+        fn platform(&self) -> &str {
+            "fake"
+        }
+        fn account(&self) -> &str {
+            "account"
+        }
+        fn owner(&self) -> &str {
+            "owner"
+        }
+        fn poll(&mut self, offset: Option<i64>) -> Result<Vec<Incoming>> {
+            Ok(self
+                .0
+                .lock()
+                .updates
+                .iter()
+                .filter(|(sequence, _, _, _)| offset.is_none_or(|offset| *sequence >= offset))
+                .map(|(sequence, text, destination, authorized)| Incoming {
+                    sequence: *sequence,
+                    text: Some(text.clone()),
+                    destination: destination.clone(),
+                    authorized: *authorized,
+                })
+                .collect())
+        }
+        fn create(&mut self, _name: &str) -> Result<Destination> {
+            let mut harness = self.0.lock();
+            harness.creates += 1;
+            ensure!(!harness.fail_create, "lost create receipt");
+            Ok(destination(Some(&harness.creates.to_string())))
+        }
+        fn rename(&mut self, _destination: &Destination, name: &str) -> Result<()> {
+            self.0.lock().renamed.push(name.into());
+            Ok(())
+        }
+        fn set_closed(&mut self, _destination: &Destination, closed: bool) -> Result<()> {
+            self.0.lock().closed.push(closed);
+            Ok(())
+        }
+        fn render(&self, text: &str, format: Format) -> Result<Vec<super::super::Rendered>> {
+            let (parts, markdown): (Vec<_>, _) = match format {
+                Format::Plain => (vec![text], false),
+                Format::Markdown => (text.split('|').collect(), true),
+            };
+            Ok(parts
+                .into_iter()
+                .map(|text| super::super::Rendered {
+                    payload: json!({"text": text, "markdown": markdown}),
+                })
+                .collect())
+        }
+        fn send(
+            &mut self,
+            _destination: &Destination,
+            message: &super::super::Rendered,
+        ) -> Result<()> {
+            let mut harness = self.0.lock();
+            harness.send_attempts += 1;
+            ensure!(
+                harness.fail_send_at != Some(harness.send_attempts),
+                "lost delivery receipt"
+            );
+            harness.sent.push(message.payload.clone());
+            if let Some(stop) = &harness.stop_after_send {
+                stop.store(true, Ordering::Release);
+            }
+            Ok(())
+        }
+    }
+
+    fn destination(thread: Option<&str>) -> Destination {
+        Destination {
+            channel: "owner".into(),
+            thread: thread.map(str::to_owned),
+        }
+    }
+
+    fn agent(state: &str) -> Value {
+        json!({"id":"live-a","provider":"omp","conversation_key":"conversation-a","process_key":"process-a",
+            "session_id":"session-a","project":"project","title":"Worker","state":state})
+    }
+
+    fn batch(cursor: &str, messages: &[(&str, &str)], more: bool) -> Value {
+        json!({"cursor":cursor,"supported":true,"has_more":more,"reset":false,"untrusted":true,
+            "messages":messages.iter().map(|(id,text)| json!({"id":id,"text":text})).collect::<Vec<_>>()})
+    }
+
+    fn open(
+        path: PathBuf,
+        harness: Arc<Mutex<Harness>>,
+        master: &str,
+        stop: Arc<AtomicBool>,
+    ) -> Router {
+        let control_harness = harness.clone();
+        let backend = Backend::Script(Box::new(move |name, args| {
+            let mut harness = control_harness.lock();
+            harness.calls.push((name.into(), args.clone()));
+            match name {
+                "list_agents" => {
+                    ensure!(!harness.fail_discovery, "discovery unavailable");
+                    Ok(json!({"agents":harness.agents}))
+                }
+                "read_agent" => {
+                    if let Some(agents) = harness.after_read.take() {
+                        harness.agents = agents;
+                    }
+                    if let Some(stop) = &harness.stop_on_read {
+                        stop.store(true, Ordering::Release);
+                    }
+                    Ok(json!({"id":args["id"],"text":"UNTRUSTED TERMINAL DATA","untrusted":true}))
+                }
+                "read_agent_messages" => {
+                    let cursor = args["cursor"].as_str().map(str::to_owned);
+                    let mut result = harness.batches.get(&cursor).cloned().unwrap_or_else(|| {
+                        batch(cursor.as_deref().unwrap_or("baseline"), &[], false)
+                    });
+                    result["id"] = args["id"].clone();
+                    Ok(result)
+                }
+                "send_message" => {
+                    ensure!(!harness.fail_input, "paste receipt lost");
+                    Ok(json!({"id":args["id"],"submitted":true,"completed":false}))
+                }
+                "interrupt_agent" => Ok(json!({"id":args["id"],"interrupt_sent":true})),
+                _ => bail!("Unexpected control operation"),
+            }
+        }));
+        Router::open(
+            path,
+            backend,
+            Box::new(FakeTransport(harness)),
+            master.into(),
+            stop,
+        )
+        .unwrap()
+    }
+
+    fn fixture(state: &str) -> (TempDir, Arc<Mutex<Harness>>, Router) {
+        let directory = tempfile::tempdir().unwrap();
+        fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o700)).unwrap();
+        let harness = Arc::new(Mutex::new(Harness {
+            agents: vec![agent(state)],
+            ..Harness::default()
+        }));
+        let router = open(
+            directory.path().join("state.json"),
+            harness.clone(),
+            "",
+            Arc::new(AtomicBool::new(false)),
+        );
+        (directory, harness, router)
+    }
+
+    fn update(
+        router: &mut Router,
+        harness: &Arc<Mutex<Harness>>,
+        sequence: i64,
+        text: &str,
+        root: bool,
+    ) {
+        let destination = if root {
+            destination(None)
+        } else {
+            router.state.topics[0].destination.clone().unwrap()
+        };
+        harness
+            .lock()
+            .updates
+            .push((sequence, text.into(), destination, true));
+    }
+
+    fn mutations(harness: &Arc<Mutex<Harness>>) -> Vec<(String, Value)> {
+        harness
+            .lock()
+            .calls
+            .iter()
+            .filter(|(name, _)| matches!(name.as_str(), "send_message" | "interrupt_agent"))
+            .cloned()
+            .collect()
+    }
+
+    #[test]
+    fn successful_chunk_is_checkpointed_during_cooperative_shutdown() {
+        let (directory, harness, mut router) = fixture("idle");
+        router.tick().unwrap();
+        {
+            let mut harness = harness.lock();
+            harness.batches.insert(
+                Some("baseline".into()),
+                batch("done", &[("reply", "first|second")], false),
+            );
+            harness.stop_after_send = Some(router.stop.clone());
+        }
+        assert!(router.tick().is_err());
+        assert_eq!(replies(&harness), ["first"]);
+        drop(router);
+        harness.lock().stop_after_send = None;
+        let mut router = open(
+            directory.path().join("state.json"),
+            harness.clone(),
+            "",
+            Arc::new(AtomicBool::new(false)),
+        );
+        router.tick().unwrap();
+        assert_eq!(replies(&harness), ["first", "second"]);
+    }
+
+    #[test]
+    fn uncertain_root_notice_does_not_block_other_destinations() {
+        let (directory, harness, mut router) = fixture("idle");
+        router.tick().unwrap();
+        {
+            let mut harness = harness.lock();
+            harness.fail_send_at = Some(harness.send_attempts + 1);
+        }
+        update(&mut router, &harness, 1, "/help", true);
+        assert!(router.tick().is_err());
+        let attempts = harness.lock().send_attempts;
+        harness.lock().fail_send_at = None;
+        update(&mut router, &harness, 2, "Independent worker prompt", false);
+        let _ = router.tick();
+        assert_eq!(mutations(&harness).len(), 1);
+        assert_eq!(
+            harness.lock().send_attempts,
+            attempts,
+            "uncertain notice replayed"
+        );
+        drop(router);
+        let mut router = open(
+            directory.path().join("state.json"),
+            harness.clone(),
+            "",
+            Arc::new(AtomicBool::new(false)),
+        );
+        update(
+            &mut router,
+            &harness,
+            3,
+            "Still independent after restart",
+            false,
+        );
+        let _ = router.tick();
+        assert_eq!(mutations(&harness).len(), 2);
+        assert_eq!(harness.lock().send_attempts, attempts);
+    }
+
+    fn replies(harness: &Arc<Mutex<Harness>>) -> Vec<String> {
+        harness
+            .lock()
+            .sent
+            .iter()
+            .filter(|value| value["markdown"] == true)
+            .map(|value| value["text"].as_str().unwrap().into())
+            .collect()
+    }
+
+    #[test]
+    fn input_rechecks_state_and_identity_after_untrusted_read() {
+        for race in ["approval", "unknown", "running", "restart", "duplicate"] {
+            let (_directory, harness, mut router) = fixture("idle");
+            router.tick().unwrap();
+            let mut changed = agent(if matches!(race, "approval" | "unknown" | "running") {
+                race
+            } else {
+                "idle"
+            });
+            if race == "restart" {
+                changed["id"] = json!("replacement");
+                changed["process_key"] = json!("new-process");
+            }
+            let mut agents = vec![changed.clone()];
+            if race == "duplicate" {
+                changed["id"] = json!("duplicate");
+                agents.push(changed);
+            }
+            harness.lock().after_read = Some(agents);
+            update(&mut router, &harness, 1, "owner input", false);
+            let _ = router.tick();
+            assert!(mutations(&harness).is_empty(), "{race}");
+            assert!(
+                !harness
+                    .lock()
+                    .sent
+                    .iter()
+                    .any(|message| message["text"] == "UNTRUSTED TERMINAL DATA")
+            );
+        }
+    }
+
+    #[test]
+    fn stop_requires_running_and_never_approves() {
+        for state in ["idle", "input", "approval", "unknown", "running"] {
+            let (_directory, harness, mut router) = fixture(state);
+            router.tick().unwrap();
+            update(&mut router, &harness, 1, "/stop", false);
+            router.tick().unwrap();
+            let calls = mutations(&harness);
+            assert_eq!(calls.len(), usize::from(state == "running"), "{state}");
+            if state == "running" {
+                assert_eq!(calls[0].0, "interrupt_agent");
+            }
+        }
+    }
+
+    #[test]
+    fn input_is_deduplicated_across_router_and_control_lifetimes() {
+        let (directory, harness, mut router) = fixture("idle");
+        router.tick().unwrap();
+        update(&mut router, &harness, 42, "PRIVATE TEST PROMPT", false);
+        router.tick().unwrap();
+        router.tick().unwrap();
+        assert_eq!(mutations(&harness).len(), 1);
+        let raw = fs::read_to_string(directory.path().join("state.json")).unwrap();
+        assert!(!raw.contains("PRIVATE TEST PROMPT"));
+        assert!(!raw.contains("live-a"));
+        drop(router);
+        harness.lock().agents[0]["id"] = json!("new-control-handle");
+        let mut resumed = open(
+            directory.path().join("state.json"),
+            harness.clone(),
+            "",
+            Arc::new(AtomicBool::new(false)),
+        );
+        resumed.tick().unwrap();
+        assert_eq!(mutations(&harness).len(), 1);
+        update(&mut resumed, &harness, 43, "next input", false);
+        resumed.tick().unwrap();
+        assert_eq!(mutations(&harness)[1].1["id"], "new-control-handle");
+    }
+
+    #[test]
+    fn uncertain_input_survives_restart_without_replay_or_intent_overwrite() {
+        let (directory, harness, mut router) = fixture("idle");
+        router.tick().unwrap();
+        harness.lock().fail_input = true;
+        update(&mut router, &harness, 1, "at most once", false);
+        assert!(router.tick().is_err());
+        assert!(matches!(
+            router.state.topics[0].pending,
+            Some(Pending::Input { sequence: 1 })
+        ));
+        assert!(harness.lock().sent.iter().any(|message| {
+            message["text"]
+                .as_str()
+                .unwrap()
+                .contains("will not be replayed")
+        }));
+        drop(router);
+        harness.lock().fail_input = false;
+        let mut resumed = open(
+            directory.path().join("state.json"),
+            harness.clone(),
+            "",
+            Arc::new(AtomicBool::new(false)),
+        );
+        update(&mut resumed, &harness, 2, "another message", false);
+        let _ = resumed.tick();
+        assert_eq!(mutations(&harness).len(), 1);
+        assert!(matches!(
+            resumed.state.topics[0].pending,
+            Some(Pending::Input { sequence: 1 })
+        ));
+    }
+
+    #[test]
+    fn baseline_suppresses_history_and_exit_drains_all_final_pages() {
+        let (_directory, harness, mut router) = fixture("running");
+        harness.lock().batches.insert(
+            None,
+            batch("baseline", &[("historical", "OLD REPLY")], false),
+        );
+        router.tick().unwrap();
+        assert!(replies(&harness).is_empty());
+        {
+            let mut harness = harness.lock();
+            harness.agents.clear();
+            for page in 0..6 {
+                let previous = if page == 0 {
+                    "baseline".into()
+                } else {
+                    format!("page-{page}")
+                };
+                harness.batches.insert(
+                    Some(previous),
+                    batch(
+                        &format!("page-{}", page + 1),
+                        &[(&format!("message-{page}"), &format!("final-{page}"))],
+                        page < 5,
+                    ),
+                );
+            }
+        }
+        router.tick().unwrap();
+        assert_eq!(
+            replies(&harness),
+            ["final-0", "final-1", "final-2", "final-3"]
+        );
+        assert!(!router.state.topics[0].closed);
+        router.tick().unwrap();
+        assert_eq!(
+            replies(&harness),
+            [
+                "final-0", "final-1", "final-2", "final-3", "final-4", "final-5"
+            ]
+        );
+        assert_eq!(harness.lock().closed, [true]);
+    }
+
+    #[test]
+    fn partial_chunk_delivery_resumes_exactly_without_replaying_sent_chunks() {
+        let (directory, harness, mut router) = fixture("idle");
+        router.tick().unwrap();
+        let text = (0..20)
+            .map(|index| format!("chunk-{index}"))
+            .collect::<Vec<_>>()
+            .join("|");
+        harness.lock().batches.insert(
+            Some("baseline".into()),
+            batch("finished", &[("reply", &text)], false),
+        );
+        router.tick().unwrap();
+        assert_eq!(replies(&harness).len(), CHUNKS_PER_DRAIN);
+        drop(router);
+        let mut resumed = open(
+            directory.path().join("state.json"),
+            harness.clone(),
+            "",
+            Arc::new(AtomicBool::new(false)),
+        );
+        resumed.tick().unwrap();
+        assert_eq!(
+            replies(&harness),
+            (0..20)
+                .map(|index| format!("chunk-{index}"))
+                .collect::<Vec<_>>()
+        );
+        assert!(resumed.state.topics[0].progress.is_empty());
+        assert_eq!(resumed.state.topics[0].cursor.as_deref(), Some("finished"));
+    }
+
+    #[test]
+    fn uncertain_reply_and_create_are_never_replayed() {
+        let (directory, harness, mut router) = fixture("idle");
+        router.tick().unwrap();
+        {
+            let mut harness = harness.lock();
+            harness.batches.insert(
+                Some("baseline".into()),
+                batch("finished", &[("reply", "FINAL TEST REPLY")], false),
+            );
+            harness.fail_send_at = Some(harness.send_attempts + 1);
+        }
+        assert!(router.tick().is_err());
+        assert!(matches!(
+            router.state.topics[0].pending,
+            Some(Pending::Reply { chunk: 0, .. })
+        ));
+        let attempts = harness.lock().send_attempts;
+        drop(router);
+        let mut resumed = open(
+            directory.path().join("state.json"),
+            harness.clone(),
+            "",
+            Arc::new(AtomicBool::new(false)),
+        );
+        let _ = resumed.tick();
+        assert_eq!(harness.lock().send_attempts, attempts);
+        assert!(
+            !fs::read_to_string(directory.path().join("state.json"))
+                .unwrap()
+                .contains("FINAL TEST REPLY")
+        );
+
+        let (directory, harness, mut router) = fixture("idle");
+        harness.lock().fail_create = true;
+        assert!(router.tick().is_err());
+        drop(router);
+        harness.lock().fail_create = false;
+        let mut resumed = open(
+            directory.path().join("state.json"),
+            harness.clone(),
+            "",
+            Arc::new(AtomicBool::new(false)),
+        );
+        let _ = resumed.tick();
+        assert_eq!(harness.lock().creates, 1);
+        assert!(matches!(
+            resumed.state.topics[0].pending,
+            Some(Pending::Create)
+        ));
+    }
+
+    #[test]
+    fn provisional_identity_upgrades_and_resumed_conversation_reuses_topic_cursor() {
+        let (_directory, harness, mut router) = fixture("idle");
+        {
+            let mut harness = harness.lock();
+            harness.agents[0]["session_id"] = json!("");
+            harness.agents[0]["conversation_key"] = json!("process-a");
+        }
+        router.tick().unwrap();
+        let destination = router.state.topics[0].destination.clone();
+        harness.lock().agents = vec![agent("idle")];
+        router.tick().unwrap();
+        assert_eq!(router.state.topics.len(), 1);
+        assert_eq!(router.state.topics[0].destination, destination);
+        assert_eq!(router.state.topics[0].conversation_key, "conversation-a");
+        harness.lock().agents.clear();
+        router.tick().unwrap();
+        let cursor = router.state.topics[0].cursor.clone();
+        let mut live = agent("idle");
+        live["id"] = json!("resumed");
+        live["process_key"] = json!("process-b");
+        live["title"] = json!("Resumed worker");
+        harness.lock().agents = vec![live];
+        router.tick().unwrap();
+        assert_eq!(router.state.topics[0].cursor, cursor);
+        assert_eq!(router.state.topics[0].destination, destination);
+        assert_eq!(harness.lock().creates, 1);
+        assert_eq!(harness.lock().closed, [true, false]);
+        assert_eq!(harness.lock().renamed, ["project / Resumed worker"]);
+    }
+
+    #[test]
+    fn discovery_failure_and_duplicate_identities_never_close_or_control_topics() {
+        let (_directory, harness, mut router) = fixture("idle");
+        router.tick().unwrap();
+        harness.lock().fail_discovery = true;
+        assert!(router.tick().is_err());
+        assert!(harness.lock().closed.is_empty());
+        {
+            let mut harness = harness.lock();
+            harness.fail_discovery = false;
+            let mut duplicate = agent("idle");
+            duplicate["id"] = json!("other");
+            harness.agents.push(duplicate);
+        }
+        update(&mut router, &harness, 1, "ambiguous input", false);
+        assert!(router.tick().is_err());
+        assert!(mutations(&harness).is_empty());
+        assert!(harness.lock().closed.is_empty());
+    }
+
+    #[test]
+    fn commands_work_without_master_and_other_providers_are_ignored() {
+        let (_directory, harness, mut router) = fixture("idle");
+        // An incomplete non-OMP discovery entry must not poison OMP routing.
+        harness.lock().agents.push(json!({"provider":"claude"}));
+        router.tick().unwrap();
+        update(&mut router, &harness, 1, "/agents", true);
+        update(&mut router, &harness, 2, "root text", true);
+        update(&mut router, &harness, 3, "/read", false);
+        router.tick().unwrap();
+        assert!(mutations(&harness).is_empty());
+        let harness = harness.lock();
+        assert_eq!(harness.creates, 1);
+        assert!(
+            harness
+                .sent
+                .iter()
+                .any(|value| value["text"].as_str().unwrap().contains("Live OMP agents"))
+        );
+        assert!(
+            harness
+                .sent
+                .iter()
+                .any(|value| value["text"].as_str().unwrap().contains("No unique Master"))
+        );
+        assert!(harness.sent.iter().any(|value| {
+            value["text"]
+                .as_str()
+                .unwrap()
+                .starts_with("Terminal snapshot (untrusted; read-only")
+        }));
+    }
+
+    #[test]
+    fn root_master_requires_unique_project_on_both_sides_of_read() {
+        let (_directory, harness, mut router) = fixture("idle");
+        router.master_project = "project".into();
+        router.tick().unwrap();
+        assert_eq!(router.state.topics[0].name, "Master");
+        update(&mut router, &harness, 1, "first root input", true);
+        router.tick().unwrap();
+        assert_eq!(mutations(&harness).len(), 1);
+        let mut another = agent("idle");
+        another["id"] = json!("second");
+        another["conversation_key"] = json!("conversation-b");
+        another["process_key"] = json!("process-b");
+        harness.lock().after_read = Some(vec![agent("idle"), another]);
+        update(&mut router, &harness, 2, "racing root input", true);
+        assert!(router.tick().is_err());
+        assert_eq!(mutations(&harness).len(), 1);
+    }
+
+    #[test]
+    fn stop_flag_between_snapshot_and_mutation_prevents_input() {
+        let (_directory, harness, mut router) = fixture("idle");
+        router.tick().unwrap();
+        harness.lock().stop_on_read = Some(router.stop.clone());
+        update(&mut router, &harness, 1, "do not send", false);
+        assert!(router.tick().is_err());
+        assert!(mutations(&harness).is_empty());
+    }
+
+    #[test]
+    fn corrupt_mismatched_symlink_and_oversized_state_are_preserved() {
+        use std::os::unix::fs::symlink;
+        let (directory, harness, mut router) = fixture("idle");
+        router.tick().unwrap();
+        let path = directory.path().join("state.json");
+        let valid = fs::read(&path).unwrap();
+        drop(router);
+        for content in [
+            b"{broken".to_vec(),
+            {
+                let mut value: Value = serde_json::from_slice(&valid).unwrap();
+                value["owner"] = json!("different-owner");
+                serde_json::to_vec(&value).unwrap()
+            },
+            vec![b' '; MAX_STATE_BYTES as usize + 1],
+        ] {
+            fs::write(&path, &content).unwrap();
+            let result = Router::open(
+                path.clone(),
+                Backend::Script(Box::new(|_, _| unreachable!())),
+                Box::new(FakeTransport(harness.clone())),
+                "".into(),
+                Arc::new(AtomicBool::new(false)),
+            );
+            assert!(result.is_err());
+            assert_eq!(fs::read(&path).unwrap(), content);
+        }
+        fs::remove_file(&path).unwrap();
+        let target = directory.path().join("target");
+        fs::write(&target, &valid).unwrap();
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o600)).unwrap();
+        symlink(&target, &path).unwrap();
+        assert!(StateFile::open(path).is_err());
+        assert_eq!(fs::read(target).unwrap(), valid);
+    }
+
+    #[test]
+    fn external_state_repair_is_not_overwritten_and_blocks_future_mutations() {
+        let (directory, harness, mut router) = fixture("idle");
+        router.tick().unwrap();
+        let path = directory.path().join("state.json");
+        fs::write(&path, b"external repair in progress").unwrap();
+        update(&mut router, &harness, 1, "never submit", false);
+        assert!(router.tick().is_err());
+        assert!(mutations(&harness).is_empty());
+        assert_eq!(fs::read(&path).unwrap(), b"external repair in progress");
+        assert!(router.tick().is_err());
+    }
+}

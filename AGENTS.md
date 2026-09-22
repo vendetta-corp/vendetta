@@ -1,8 +1,8 @@
 # Working on Muxscope
 
 Muxscope is a Linux Rust TUI for navigating tmux sessions, windows, and panes
-with live Codex and omp status. Keep it local: no service, credentials, or network
-access is required at runtime.
+with live Codex and omp status. Keep the core chooser local: no service,
+credentials, or network is required. Optional messaging is explicitly configured.
 
 ## Source map
 
@@ -12,6 +12,9 @@ access is required at runtime.
 - `src/hooks.rs` and `integrations/omp.ts`: observer integrations and status records.
 - `src/hud.rs`: rectangular agent panel rendering, running-first recency, and lifecycle.
 - `src/tabs.rs`: optional tmux tab labels using the shared agent monitor.
+- `src/notifications.rs`: existing resident worker, desktop/ntfy delivery, messaging lifetime.
+- `src/messaging/`: platform-neutral routing/checkpoints and the Telegram HTTP adapter.
+- `src/mcp_control.rs` and `src/mcp_messages.rs`: exact agent control and completed transcript replies.
 - `src/desktop.rs`: owned Kitty layer panel, active Hyprland terminal matching, and geometry.
 - `src/visibility.rs`: chooser lifetime records and visibility per client/window.
 - `src/history.rs`: bounded lifecycle journals, deduplication, server identity, and observed fallback.
@@ -24,6 +27,12 @@ access is required at runtime.
 
 ## Behavior to preserve
 
+- Messaging runs inside the existing notification worker, never a new daemon or
+  an OMP Telegram plugin. Route OMP only until another provider is explicitly added.
+  Master is an optional agent role, not the owner of the transport. Preserve topic
+  IDs, cursors, owner pinning, private metadata, and uncertain-delivery checkpoints.
+  Never replay uncertain mutations or approve provider dialogs. Test with owned
+  agents and synthetic Bot API credentials; never send test inputs to user agents.
 - Defaults show agents and expand sessions to tabs; panes appear on demand.
 - Compact mode defaults to auto below 100 columns or 24 rows. Preserve session
   names, agent badges/statuses, history, hints, and selection across resizing;

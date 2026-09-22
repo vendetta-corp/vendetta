@@ -29,7 +29,7 @@ def main():
             return 0
         return subprocess.run(tmux + ['new-session', '-d', '-s', 'muxscope-master',
                               '-n', 'supervisor', '-x', '160', '-y', '48',
-                              str(home / '.local/bin/omp-master'), '/telegram-connect']).returncode
+                              str(home / '.local/bin/omp-master')]).returncode
 
 
 if __name__ == '__main__':

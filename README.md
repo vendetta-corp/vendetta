@@ -134,42 +134,96 @@ them interactively yourself. Workers outside the selected tmux server and in-pro
 subagents are not independently controllable. Muxscope does not keep the master
 model running automatically; its normal client turn/tool loop provides supervision.
 
-### Dedicated OMP master with Telegram
+### Telegram messaging (OMP)
 
-`integrations/omp-master` is an optional Linux/systemd-user launcher for an isolated
-`muxscope-master` OMP profile. It resumes that profile's latest conversation in
-`~/.local/share/muxscope/master`, explicitly selects **YOLO mode**, and uses a
-nonblocking lock so a second launcher cannot start a competing master. Run it
-inside tmux to keep the master alive when your terminal disconnects:
+Muxscope owns Telegram inside the **existing notification worker process**. Start
+it with `muxscope notify start`; there is no additional Telegram daemon, OMP plugin,
+or MCP subprocess. Closing the chooser or stopping Master does not stop messaging.
+Desktop/ntfy delivery keeps its existing configuration and runs independently of
+the messaging thread. `muxscope notify status` reports messaging health;
+`muxscope notify stop` stops the shared worker cleanly.
 
-```sh
-tmux new-session -s muxscope-master omp-master
-# Later, reconnect:
-tmux attach-session -t muxscope-master
+Enable **Topics** for your bot in **@BotFather**, then configure Muxscope:
+
+```toml
+[messaging]
+socket = "/tmp/tmux-1000/default" # Your exact, absolute tmux socket.
+master_project = "muxscope-master" # Optional; omit to have no Master.
+
+[messaging.telegram]
+owner_id = 123456789 # Your positive numeric Telegram user ID.
+pass_item = "pass://SHARE_ID/ITEM_ID"
+# Alternatively, replace pass_item with token_env = "MUXSCOPE_TELEGRAM_TOKEN".
 ```
 
-The launcher uses the existing
-[OMP Telegram companion](https://github.com/evandrodevbr/oh-my-pi-telegram),
-verified here at commit `a9364a344a83246d48aeca7b5361e83c7675baf5` with OMP
-18.2.7. It is loaded explicitly, not installed in global plugin discovery.
-Set up these local components before using the launcher:
+The owner is explicitly pinned, never first-user-wins. Store the BotFather token
+in the selected Proton Pass item's **password**, or export the configured token
+environment variable before starting the worker. Exactly one credential source is
+required. `pass-cli` must already be authenticated and unlocked; its existing
+`PROTON_PASS_*` environment configuration is inherited. Tokens remain in memory:
+Muxscope does not write a Telegram credential file or pass the token in command
+arguments. Rotate it in the credential source and restart the notification worker.
+Stop any other poller for that bot before enabling this one.
 
-- Clone the companion to `${XDG_DATA_HOME:-~/.local/share}/muxscope/oh-my-pi-telegram`,
-  check out the revision above, and run `npm ci --ignore-scripts` there.
-  Apply `integrations/telegram-topics.patch` to that pinned checkout before loading
-  the adapter (`git -C /path/to/oh-my-pi-telegram apply /path/to/muxscope/integrations/telegram-topics.patch`).
-- Install `integrations/omp-master` and `integrations/omp-master-telegram-setup`
-  as executable files in `~/.local/bin`.
-- Install `integrations/omp-master-telegram.ts`, `integrations/telegram-mcp.ts`,
-  and `integrations/telegram-topics.ts` in
-  `${XDG_DATA_HOME:-~/.local/share}/muxscope/`, beside the patched companion checkout.
-  Python 3, `pass-cli`, and a user-owned tmpfs `XDG_RUNTIME_DIR` are required.
+Only **OMP** conversations on `messaging.socket` are routed. Other agent providers
+remain available through the existing chooser/MCP features, but messaging does not
+create topics for or control them. Telegram is the first transport; conversation
+bindings and routing use a platform-neutral boundary, with no Discord adapter yet.
+
+Each OMP conversation gets a topic named `project / conversation title`. Titles
+update, exited topics close without deletion, and resuming the same conversation
+reopens its existing topic. Process-only identities upgrade when the exact OMP
+session ID becomes available. Duplicate identities block routing rather than
+guessing. A uniquely matching `master_project` assigns the **Master** role and
+topic name to that OMP; it does not give the agent ownership of Telegram.
+
+- `/agents` lists live OMPs; `/help` explains the commands. Neither requires Master.
+- `/status` reports the selected agent's state; `/read` returns a labelled,
+  read-only, untrusted terminal snapshot; `/stop` interrupts a running OMP.
+- Plain text in a topic goes directly to that exact OMP only while idle or waiting
+  for input. Root-chat text targets only a unique, live configured Master.
+- Busy, approval, unknown, restarted, or ambiguous targets reject input. Review
+  provider safety checks interactively in the terminal; messaging never approves
+  them. Bots, other senders, non-private chats, edits, media, and service events
+  are not forwarded.
+- Completed assistant replies come from the exact OMP transcript, not screen
+  scraping. Startup establishes a baseline without replaying old conversation
+  text. User messages, thinking, and tool output are not published as replies.
+
+Replies use `pulldown-cmark` and Telegram formatting entities for bold, links,
+inline code, and fenced code blocks. Long replies split at safe Unicode boundaries
+while retaining formatting. Snapshots/notices stay literal and link previews are
+disabled. HTTP requests run in-process with bounded deadlines; only explicit
+rate-limit rejections receive a bounded retry. Uncertain sends, topic mutations,
+input, or interrupts are never automatically replayed.
+
+Private state lives in
+`${XDG_STATE_HOME:-~/.local/state}/muxscope/notifications/messaging-telegram-<bot>-<owner>.json`.
+It contains destination bindings, transcript cursors, update offsets, and delivery
+checkpoints—not credentials, prompts, replies, or live MCP handles. Corrupt,
+foreign-scope, symlinked, or externally changed state fails closed. An uncertain
+operation pauses its destination without blocking unrelated topics. Stop the
+worker and inspect Telegram plus the exact OMP terminal before repairing a pending
+checkpoint; do not clear it merely to force a retry. Diagnostics are in the same
+directory's `worker.log`.
+
+Telegram bot chats are **not end-to-end encrypted**. This is configuration
+separation, not a sandbox against other processes running as your Linux user.
+Avoid requesting snapshots of unrelated private terminal content.
+
+#### Optional dedicated OMP Master
+
+`integrations/omp-master` is a Linux/systemd-user launcher for an isolated
+`muxscope-master` OMP profile. It resumes that profile's latest conversation in
+`~/.local/share/muxscope/master`, explicitly selects **YOLO mode**, and retains a
+nonblocking singleton lock. Telegram credentials and transport are not loaded into
+this OMP. No Telegram companion checkout or extension is required.
+
+- Install `integrations/omp-master` as `~/.local/bin/omp-master` (mode `0755`).
 - Put the Muxscope MCP definition from the section above in
-  `~/.omp/profiles/muxscope-master/agent/mcp.json`, **not** the default-profile or
-  project MCP files. Use your actual binary and tmux socket paths and a `timeout`
-  of `45000` milliseconds to accommodate bounded waits.
-- Create the profile's `agent/config.yml` with the following settings; model-role
-  selections can be added independently:
+  `~/.omp/profiles/muxscope-master/agent/mcp.json`, not default-profile or project
+  MCP files. Use your actual binary/socket paths and a `45000` millisecond timeout.
+- Create the profile's `agent/config.yml`; model-role choices are independent:
 
 ```yaml
 auth:
@@ -183,121 +237,34 @@ enabledProviders: []
 ```
 
 - Install `integrations/muxscope-auth-broker.service` in
-  `~/.config/systemd/user/` and run `systemctl --user daemon-reload`.
-  The launcher starts it on demand and waits for its health endpoint. The unit
-  assumes `~/.local/bin/omp` and the existing default vault in `~/.omp/agent`;
-  adjust it if your installation uses other paths.
+  `~/.config/systemd/user/` and run `systemctl --user daemon-reload`. The launcher
+  starts it on demand and waits for its health endpoint. The unit assumes
+  `~/.local/bin/omp` and the existing default vault in `~/.omp/agent`.
 - Link `~/.omp/profiles/muxscope-master/auth-broker.token` to
-  `~/.omp/auth-broker.token`. The broker creates the target with mode `0600`
-  on its first start. This shares only the broker bearer file, **not** the
-  profile database. Keep the profile directories mode `0700` and config files
-  mode `0600`.
+  `~/.omp/auth-broker.token`. The broker creates the target with mode `0600`.
+  Keep profile directories `0700` and configuration files `0600`.
 
-The loopback-only broker serves the existing model credentials, including OAuth
-refresh, without importing credentials into the master profile. No second login
-is required. Master sessions, MCP config, and Telegram state remain separate.
-The service remains running after the master exits; stop it with
-`systemctl --user stop muxscope-auth-broker.service` when it is no longer needed.
-It is started on demand rather than enabled at boot.
-
-Create a dedicated bot through Telegram's **@BotFather** (`/newbot`). In Proton
-Pass, create a login item named **Telegram - Muxscope Master** in
-**Agent Infrastructure - Managed Bots**. Put your positive numeric Telegram user
-ID in **username** and the BotFather token in **password**, then select the item:
+The loopback broker shares existing model authentication and OAuth refresh
+without importing credentials into the Master profile. Master sessions and MCP
+configuration remain separate. The broker remains running after Master exits;
+stop it with `systemctl --user stop muxscope-auth-broker.service` when not needed.
+YOLO applies to ordinary Master tool approvals, not provider safety checks or
+worker approval dialogs, which remain interactive.
 
 ```sh
-omp-master-telegram-setup
+tmux new-session -s muxscope-master omp-master
+# Reconnect later:
+tmux attach-session -t muxscope-master
 ```
 
-The helper saves only the item's `pass://` reference in `agent/telegram-pass.json`.
-Use `--vault-name` and `--item-title` to select another location. It does not read
-the password. Keep `pass-cli` authenticated; the launcher fails closed if it cannot
-read the selected item. Rotate the token directly in Proton Pass and restart the
-master; never put it in command arguments or an agent conversation.
-
-Start/restart `omp-master` after pairing; use `/telegram-connect` in OMP if the
-companion is disconnected, then `/start` in your bot's private Telegram DM.
-The launcher retrieves the token and owner from Proton Pass, validates them, and
-materializes the companion's `telegram.json` with mode `0600` in a private tmpfs
-directory under `XDG_RUNTIME_DIR`. No disk-backed fallback is allowed. The small
-profile adapter sets the companion's legacy path override after OMP startup,
-without relocating the named OMP profile's own storage.
-
-The launcher checkpoints only non-secret Telegram state (including the update
-offset) in `agent/telegram-state.json`, and removes the runtime directory on normal
-exit. An uncatchable crash can leave the private runtime directory until the user
-runtime is cleared at logout/reboot. Do not create a token-bearing `telegram.json`
-in the persistent OMP profile. The owner is pinned before connecting rather than
-using the companion's first-user-wins pairing.
-
-**Scope:** this is configuration separation, not OS-level access control against
-other processes running as your Linux user. YOLO applies to the master's ordinary
-tool approvals; provider safety checks and worker approval dialogs remain
-interactive. Telegram bot chats are not end-to-end encrypted. Bot creation,
-owner/token pairing, and a real Telegram round trip are operator steps; an
-unconfigured companion remains disconnected.
-
-#### Automatic worker topics
-
-Enable **Topics** for the dedicated bot in **@BotFather**. The companion detects
-the capability change; until then the master remains available in the ordinary
-private chat and worker-topic routing stays inactive.
-
-The master owns the only bot credentials and Telegram poller. Its native topic is
-named **Master**. Muxscope discovers other agents on the configured tmux socket
-and creates one topic per conversation, named `project / conversation title`.
-Titles update as conversations are named. Exited topics are closed, never deleted;
-resuming the same conversation reopens and rebinds its existing topic. A temporary
-process-only identity upgrades when the provider session ID becomes available.
-Duplicate live conversation identities block routing rather than guessing.
-
-In a worker topic:
-
-- Plain text goes directly to that exact worker only while idle or waiting for
-  input; it does not become a Master prompt. Busy workers reject the message.
-- `/status` reports activity; `/read` returns a clearly labelled untrusted terminal
-  snapshot; `/stop` interrupts a running worker without closing its pane.
-- Approvals and unknown states block input/interrupts. Review provider approvals
-  interactively in the worker terminal. Unknown slash commands, edited messages,
-  media, service events, bots, other senders, and non-private chats are not forwarded.
-- OMP/Codex completed replies and state changes return to the topic. Discovery
-  starts at a transcript baseline, not the conversation's old backlog. Other
-  providers get labelled snapshots only on later idle/input transitions.
-
-Completed worker replies use the companion's Markdown-to-Telegram-HTML renderer,
-including bold, links, inline code, and fenced code blocks. Long replies are split
-with formatting tags preserved. Terminal snapshots and status notices stay literal;
-link previews remain disabled. Successful reply-chunk progress is checkpointed
-without storing its text. An unfinished plain-text reply from an older adapter
-pauses rather than being repartitioned and replayed after a rendering upgrade.
-Ambiguous create/send/interrupt outcomes pause that topic rather than replaying
-an operation. Warnings appear in the Master terminal; inspect Telegram and the
-worker before recovering pending metadata. Explicit rate-limit rejections use the
-companion's bounded retry logic, with ownership checked again before retrying.
-
-Private `agent/telegram-native-<bot>-<owner>.json` and
-`agent/telegram-workers-<bot>-<owner>.json` files preserve topic bindings and cursors.
-They contain metadata, not bot tokens, prompts, replies, or live MCP handles.
-Corrupt or mismatched worker metadata fails closed without creating a replacement
-map. Runtime locks and bus credentials remain in tmpfs. No worker Telegram
-extension or model provider change is needed.
-
-Validation for this integration:
-
-```sh
-bun test tests/omp.test.ts tests/telegram-mcp.test.ts tests/telegram-topics.test.ts
-python3 tests/tmux_mcp.py
-bun tests/telegram_companion_smoke.ts /path/to/oh-my-pi-telegram
-```
-
-The companion smoke uses a synthetic Bot API and isolated state to check Master
-topic reuse, exact ownership, safe retries, and credential-free persistence. A
-real bot still needs its Topics capability enabled for live lifecycle verification.
+Relevant verification: `cargo test --locked`, `bun test tests/omp.test.ts`, and
+`python3 tests/tmux_mcp.py`. Rust messaging tests cover owner authorization,
+bounded HTTP failures/retries, rich text, identity races, topic lifecycle,
+checkpoint integrity, partial delivery, and restart deduplication.
 
 #### Start the master with tmux
 
-After the profile and Telegram credentials are configured, install the optional
-startup integration:
+After configuring the optional Master profile, install its startup integration:
 
 ```sh
 install -m 755 integrations/omp-master-start ~/.local/bin/omp-master-start
@@ -312,8 +279,8 @@ source-file -q ~/.local/share/muxscope/tmux-master.conf
 
 The integration starts a detached `muxscope-master` session when a session is
 created, a client attaches, or the configuration is loaded. It calls
-`omp-master /telegram-connect`, using OMP's native startup-command dispatch to
-resume the saved conversation and connect Telegram without typing into a pane.
+`omp-master` to resume the saved OMP conversation without typing into a pane.
+The notification worker owns Telegram independently.
 It does not select the master, detach clients, or replace an existing session.
 Concurrent hooks are serialized, and the launcher retains its own singleton lock.
 
@@ -322,9 +289,7 @@ profile's Muxscope MCP arguments is eligible. Other servers, including isolated
 test servers, are ignored. Hook indices `[101]` leave the HUD's `[100]` hooks intact.
 
 This is tmux startup, not pre-login boot startup or a crash-restart service.
-Use persistent Pass keyring storage and unlock it through desktop login first;
-credential lookup failures remain fail-closed. After fixing credentials or
-exiting the master, a new session, client attachment, or config reload can start
+After exiting Master, a new session, client attachment, or config reload can start
 it again. Reattach explicitly with `tmux attach-session -t muxscope-master`.
 
 ## tmux setup

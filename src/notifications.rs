@@ -54,7 +54,7 @@ pub struct Ntfy {
 
 #[derive(clap::Subcommand)]
 pub enum Command {
-    /// Start one detached notification worker for this state directory.
+    /// Start one detached notification and messaging worker for this state directory.
     Start,
     /// Request a clean stop, without signalling a PID.
     Stop,
@@ -65,7 +65,7 @@ pub enum Command {
         #[arg(long, hide = true)]
         startup_id: Option<String>,
     },
-    /// Send an explicit test through each configured backend; fail if any fails.
+    /// Send an explicit desktop/ntfy test; fail if any notification backend fails.
     Test,
 }
 
@@ -185,14 +185,20 @@ pub fn command(socket: Option<PathBuf>, config: Option<PathBuf>, command: Comman
         Command::Stop => stop(&paths),
         Command::Status => status(&paths),
         Command::Start => {
-            let settings = Config::load(config.clone())?.notifications;
-            ensure_enabled(&settings)?;
+            let settings = Config::load(config.clone())?;
+            ensure_worker_enabled(&settings)?;
             start(&paths, socket, config)
         }
         Command::Run { startup_id } => {
-            let settings = Config::load(config)?.notifications;
-            ensure_enabled(&settings)?;
-            run(&paths, socket, settings, startup_id)
+            let settings = Config::load(config)?;
+            ensure_worker_enabled(&settings)?;
+            run(
+                &paths,
+                socket,
+                settings.notifications,
+                settings.messaging,
+                startup_id,
+            )
         }
         Command::Test => {
             let settings = Config::load(config)?.notifications;
@@ -214,6 +220,13 @@ fn ensure_enabled(settings: &Settings) -> Result<()> {
         settings.desktop || settings.ntfy.is_some(),
         "No notification backend enabled; configure notifications.desktop or notifications.ntfy"
     );
+    Ok(())
+}
+
+fn ensure_worker_enabled(config: &Config) -> Result<()> {
+    if config.messaging.telegram.is_none() {
+        ensure_enabled(&config.notifications)?;
+    }
     Ok(())
 }
 
@@ -349,6 +362,7 @@ struct WorkerState {
     ready: bool,
     desktop: bool,
     ntfy: bool,
+    messaging: Option<String>,
 }
 
 struct WorkerGuard<'a> {
@@ -453,6 +467,11 @@ fn stop(paths: &Paths) -> Result<()> {
         thread::sleep(Duration::from_millis(50));
     };
     paths.save("stop.json", &state.id)?;
+    let deadline = if state.messaging.is_some() {
+        Instant::now() + Duration::from_secs(25)
+    } else {
+        deadline
+    };
     loop {
         if paths.lock("worker.lock")?.is_some() {
             println!("Notification worker stopped");
@@ -460,7 +479,7 @@ fn stop(paths: &Paths) -> Result<()> {
         }
         ensure!(
             Instant::now() < deadline,
-            "Notification worker did not stop within 5 seconds; no PID was signalled"
+            "Notification worker did not stop before its shutdown deadline; no PID was signalled"
         );
         thread::sleep(Duration::from_millis(50));
     }
@@ -471,11 +490,12 @@ fn status(paths: &Paths) -> Result<()> {
         println!("Notification worker is stopped");
     } else if let Some(state) = paths.load::<WorkerState>("status.json")? {
         println!(
-            "Notification worker {} (PID {}; desktop: {}; ntfy: {})",
+            "Notification worker {} (PID {}; desktop: {}; ntfy: {}; messaging: {})",
             if state.ready { "running" } else { "starting" },
             state.pid,
             state.desktop,
-            state.ntfy
+            state.ntfy,
+            state.messaging.as_deref().unwrap_or("off")
         );
     } else {
         println!("Notification worker starting (process lock held)");
@@ -487,6 +507,7 @@ fn run(
     paths: &Paths,
     socket: Option<PathBuf>,
     settings: Settings,
+    messaging: crate::messaging::Settings,
     startup_id: Option<String>,
 ) -> Result<()> {
     // Detached startup already holds this gate in its parent. Foreground startup
@@ -516,9 +537,11 @@ fn run(
         ready: false,
         desktop: settings.desktop,
         ntfy: settings.ntfy.is_some(),
+        messaging: messaging.telegram.as_ref().map(|_| "starting".into()),
     };
     paths.save("status.json", &state)?;
     let dispatcher = Dispatcher::new(&settings)?;
+    let messaging = crate::messaging::Runtime::start(messaging, paths.dir.clone())?;
     let mut scanner = Scanner::new(state.started_ms, socket);
     let directory = history::directory();
     loop {
@@ -537,7 +560,9 @@ fn run(
                 }
             },
         )?;
-        if !state.ready {
+        let messaging_status = messaging.as_ref().map(|runtime| runtime.status());
+        if !state.ready || state.messaging.as_deref() != messaging_status {
+            state.messaging = messaging_status.map(str::to_owned);
             state.ready = true;
             paths.save("status.json", &state)?;
             drop(launch.take());
@@ -545,6 +570,7 @@ fn run(
         thread::sleep(POLL);
     }
     drop(dispatcher);
+    drop(messaging);
     drop(guard);
     Ok(())
 }

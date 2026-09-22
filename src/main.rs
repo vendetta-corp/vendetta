@@ -11,6 +11,7 @@ mod keys;
 mod mcp;
 mod mcp_control;
 mod mcp_messages;
+mod messaging;
 mod notifications;
 mod preview;
 mod tabs;
@@ -60,7 +61,7 @@ enum Action {
         #[command(subcommand)]
         command: tabs::Command,
     },
-    /// Send optional desktop and ntfy alerts for agent lifecycle events.
+    /// Run optional desktop/ntfy alerts and configured OMP messaging.
     Notify {
         #[command(subcommand)]
         command: notifications::Command,

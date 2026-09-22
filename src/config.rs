@@ -22,6 +22,7 @@ pub struct Config {
     pub hud: Hud,
     pub tabs: Tabs,
     pub notifications: crate::notifications::Settings,
+    pub messaging: crate::messaging::Settings,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, clap::ValueEnum)]
@@ -273,6 +274,7 @@ impl Default for Config {
             hud: Hud::default(),
             tabs: Tabs::default(),
             notifications: crate::notifications::Settings::default(),
+            messaging: crate::messaging::Settings::default(),
         }
     }
 }
@@ -368,6 +370,7 @@ impl Config {
             "tabs.title_width must be 8..200"
         );
         crate::notifications::validate(&config.notifications)?;
+        crate::messaging::validate(&config.messaging)?;
         Ok(config)
     }
 }

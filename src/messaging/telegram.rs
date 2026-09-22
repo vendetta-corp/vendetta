@@ -1,0 +1,995 @@
+use super::{Destination, Format, Incoming, Rendered, TelegramSettings, Transport};
+use anyhow::{Result, anyhow, bail, ensure};
+use serde_json::{Value, json};
+use std::{
+    io::{ErrorKind, Read},
+    os::{fd::AsRawFd, unix::process::CommandExt},
+    process::{Command, Stdio},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread,
+    time::{Duration, Instant},
+};
+
+#[path = "rendering.rs"]
+mod rendering;
+
+const HTTP_TIMEOUT: Duration = Duration::from_secs(8);
+const CREDENTIAL_TIMEOUT: Duration = Duration::from_secs(8);
+const MAX_RESPONSE: u64 = 2 * 1024 * 1024;
+const MAX_CREDENTIAL: usize = 256;
+const STOP_INTERVAL: Duration = Duration::from_millis(25);
+const MAX_RETRY_AFTER: u64 = 3;
+
+// Deliberately not Debug: the API URL necessarily embeds the credential.
+pub(crate) struct Telegram {
+    agent: ureq::Agent,
+    token: String,
+    account: String,
+    owner: String,
+    owner_id: i64,
+    stop: Arc<AtomicBool>,
+    #[cfg(test)]
+    endpoint: Option<String>,
+    #[cfg(test)]
+    request_timeout: Duration,
+}
+
+impl Telegram {
+    pub(crate) fn connect(settings: &TelegramSettings, stop: Arc<AtomicBool>) -> Result<Self> {
+        check_stop(&stop)?;
+        ensure!(
+            settings.owner_id > 0,
+            "Telegram owner must be a positive numeric user ID"
+        );
+        let token = match (&settings.token_env, &settings.pass_item) {
+            (Some(name), None) => {
+                ensure!(
+                    !name.is_empty()
+                        && name
+                            .bytes()
+                            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_'),
+                    "Invalid Telegram credential environment variable"
+                );
+                std::env::var(name).map_err(|_| {
+                    anyhow!("Telegram credential environment variable is unavailable")
+                })?
+            }
+            (None, Some(item)) => load_pass(item, &stop)?,
+            _ => bail!("Configure exactly one Telegram credential source"),
+        };
+        let client = Self::new(token.trim().to_owned(), settings.owner_id, stop)?;
+        client.verify_identity()?;
+        Ok(client)
+    }
+
+    fn new(token: String, owner_id: i64, stop: Arc<AtomicBool>) -> Result<Self> {
+        ensure!(
+            owner_id > 0,
+            "Telegram owner must be a positive numeric user ID"
+        );
+        let account = token_account(&token)?;
+        let config = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .https_only(true)
+            .max_redirects(0)
+            .timeout_global(Some(HTTP_TIMEOUT))
+            .max_response_header_size(16 * 1024)
+            // No pooled connection replay: mutations are never retried after an
+            // uncertain write. The explicit 429 branch below is the sole retry.
+            .max_idle_connections(0)
+            .build();
+        Ok(Self {
+            agent: ureq::Agent::new_with_config(config),
+            token,
+            account,
+            owner: owner_id.to_string(),
+            owner_id,
+            stop,
+            #[cfg(test)]
+            endpoint: None,
+            #[cfg(test)]
+            request_timeout: HTTP_TIMEOUT,
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn connect_for_test(
+        settings: &TelegramSettings,
+        stop: Arc<AtomicBool>,
+        api_base: &str,
+        token: &str,
+    ) -> Result<Self> {
+        let address = api_base
+            .strip_prefix("http://")
+            .and_then(|address| address.parse::<std::net::SocketAddr>().ok())
+            .filter(|address| address.ip().is_loopback())
+            .ok_or_else(|| anyhow!("Telegram test endpoint must be a loopback address"))?;
+        let mut client = Self::new(token.to_owned(), settings.owner_id, stop)?;
+        client.endpoint = Some(format!("http://{address}"));
+        client.verify_identity()?;
+        Ok(client)
+    }
+
+    fn verify_identity(&self) -> Result<()> {
+        let identity = self.request("getMe", &json!({}))?;
+        ensure!(
+            identity["is_bot"] == true
+                && identity["id"].as_i64().map(|id| id.to_string()).as_ref() == Some(&self.account),
+            "Telegram credential does not match bot identity"
+        );
+        ensure!(
+            identity["has_topics_enabled"] == true,
+            "Enable private-chat topics for the Telegram bot before starting messaging"
+        );
+        Ok(())
+    }
+
+    fn request(&self, method: &'static str, payload: &Value) -> Result<Value> {
+        #[cfg(test)]
+        let deadline = Instant::now() + self.request_timeout;
+        #[cfg(not(test))]
+        let deadline = Instant::now() + HTTP_TIMEOUT;
+        let mut retried = false;
+        #[cfg(test)]
+        let endpoint = self
+            .endpoint
+            .as_deref()
+            .unwrap_or("https://api.telegram.org");
+        #[cfg(not(test))]
+        let endpoint = "https://api.telegram.org";
+        let url = format!("{endpoint}/bot{}/{method}", self.token);
+        loop {
+            check_stop(&self.stop)?;
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            ensure!(!remaining.is_zero(), "Telegram operation deadline exceeded");
+            let request = self
+                .agent
+                .post(&url)
+                .config()
+                .timeout_global(Some(remaining));
+            #[cfg(test)]
+            let request = if self.endpoint.is_some() {
+                request.https_only(false).proxy(None)
+            } else {
+                request
+            };
+            let mut response = request
+                .build()
+                .send_json(payload)
+                // Never retain ureq errors: even their source chains can contain
+                // credential URLs or fragments of untrusted response bodies.
+                .map_err(|_| {
+                    anyhow!("Telegram {method} transport failure; outcome may be uncertain")
+                })?;
+            let status = response.status().as_u16();
+            let mut envelope: Value = response
+                .body_mut()
+                .with_config()
+                .limit(MAX_RESPONSE)
+                .read_json()
+                .map_err(|_| {
+                    anyhow!(
+                        "Telegram {method} invalid or oversized response; outcome may be uncertain"
+                    )
+                })?;
+            if (status == 429 || status == 200)
+                && envelope["ok"] == false
+                && envelope["error_code"] == 429
+            {
+                let delay = envelope["parameters"]["retry_after"].as_u64();
+                let delay = match delay {
+                    Some(delay) if delay <= MAX_RETRY_AFTER && !retried => {
+                        Duration::from_secs(delay)
+                    }
+                    _ => bail!("Telegram {method} rate limited; not retried"),
+                };
+                ensure!(
+                    Instant::now() + delay < deadline,
+                    "Telegram {method} rate limited beyond operation deadline"
+                );
+                wait_until(Instant::now() + delay, &self.stop)?;
+                retried = true;
+                continue;
+            }
+            ensure!(
+                (200..300).contains(&status),
+                "Telegram {method} HTTP failure ({status}); outcome may be uncertain"
+            );
+            ensure!(
+                envelope["ok"] == true,
+                "Telegram {method} rejected the request"
+            );
+            let result = envelope
+                .get_mut("result")
+                .map(Value::take)
+                .filter(|result| !result.is_null())
+                .ok_or_else(|| {
+                    anyhow!("Telegram {method} invalid success response; outcome may be uncertain")
+                })?;
+            return Ok(result);
+        }
+    }
+
+    fn destination(&self, destination: &Destination, require_thread: bool) -> Result<Value> {
+        ensure!(
+            destination.channel == self.owner,
+            "Telegram destination is not the configured owner"
+        );
+        let mut payload = json!({"chat_id": self.owner_id});
+        if let Some(thread) = &destination.thread {
+            let id = thread
+                .parse::<i64>()
+                .ok()
+                .filter(|id| *id > 0)
+                .ok_or_else(|| anyhow!("Invalid Telegram topic ID"))?;
+            ensure!(id.to_string() == *thread, "Invalid Telegram topic ID");
+            payload["message_thread_id"] = json!(id);
+        } else {
+            ensure!(
+                !require_thread,
+                "Telegram topic operation requires a topic ID"
+            );
+        }
+        Ok(payload)
+    }
+}
+
+impl Transport for Telegram {
+    fn platform(&self) -> &str {
+        "telegram"
+    }
+    fn account(&self) -> &str {
+        &self.account
+    }
+    fn owner(&self) -> &str {
+        &self.owner
+    }
+
+    fn poll(&mut self, offset: Option<i64>) -> Result<Vec<Incoming>> {
+        let mut payload = json!({"timeout": 2, "limit": 100, "allowed_updates": []});
+        if let Some(offset) = offset {
+            // Negative offsets explicitly discard Telegram's pending queue.
+            ensure!(
+                offset >= 0,
+                "Telegram polling offset must not discard pending updates"
+            );
+            payload["offset"] = json!(offset);
+        }
+        let result = self.request("getUpdates", &payload)?;
+        let updates = result
+            .as_array()
+            .ok_or_else(|| anyhow!("Telegram returned an invalid update batch"))?;
+        ensure!(
+            updates.len() <= 100,
+            "Telegram returned an oversized update batch"
+        );
+        let mut incoming = updates
+            .iter()
+            .map(|update| decode_update(update, self.owner_id))
+            .collect::<Result<Vec<_>>>()?;
+        incoming.sort_by_key(|update| update.sequence);
+        Ok(incoming)
+    }
+
+    fn create(&mut self, name: &str) -> Result<Destination> {
+        let result = self.request(
+            "createForumTopic",
+            &json!({"chat_id": self.owner_id, "name": topic_name(name)?}),
+        )?;
+        let thread = result["message_thread_id"]
+            .as_i64()
+            .filter(|id| *id > 0)
+            .ok_or_else(|| {
+                anyhow!(
+                    "Telegram createForumTopic invalid success response; outcome may be uncertain"
+                )
+            })?;
+        Ok(Destination {
+            channel: self.owner.clone(),
+            thread: Some(thread.to_string()),
+        })
+    }
+
+    fn rename(&mut self, destination: &Destination, name: &str) -> Result<()> {
+        let mut payload = self.destination(destination, true)?;
+        payload["name"] = json!(topic_name(name)?);
+        ensure!(
+            self.request("editForumTopic", &payload)? == true,
+            "Telegram editForumTopic invalid success response; outcome may be uncertain"
+        );
+        Ok(())
+    }
+
+    fn set_closed(&mut self, destination: &Destination, closed: bool) -> Result<()> {
+        let payload = self.destination(destination, true)?;
+        let method = if closed {
+            "closeForumTopic"
+        } else {
+            "reopenForumTopic"
+        };
+        ensure!(
+            self.request(method, &payload)? == true,
+            "Telegram topic lifecycle invalid success response; outcome may be uncertain"
+        );
+        Ok(())
+    }
+
+    fn render(&self, text: &str, format: Format) -> Result<Vec<Rendered>> {
+        Ok(rendering::render(text, format))
+    }
+
+    fn send(&mut self, destination: &Destination, message: &Rendered) -> Result<()> {
+        let mut payload = self.destination(destination, false)?;
+        let text = message.payload["text"]
+            .as_str()
+            .ok_or_else(|| anyhow!("Invalid rendered Telegram text"))?;
+        ensure!(
+            !text.is_empty() && text.encode_utf16().count() <= rendering::MAX_UNITS,
+            "Rendered Telegram text exceeds message bounds"
+        );
+        let entities = message.payload["entities"]
+            .as_array()
+            .ok_or_else(|| anyhow!("Invalid rendered Telegram entities"))?;
+        // Copy only adapter formatting fields: a payload cannot override owner,
+        // topic, parse mode, reply routing, or turn on link previews.
+        payload["text"] = json!(text);
+        payload["entities"] = json!(entities);
+        payload["link_preview_options"] = json!({"is_disabled": true});
+        let result = self.request("sendMessage", &payload)?;
+        ensure!(
+            result["message_id"].as_i64().is_some_and(|id| id > 0)
+                && result["chat"]["id"].as_i64() == Some(self.owner_id)
+                && (destination.thread.is_none()
+                    || result["message_thread_id"] == payload["message_thread_id"]),
+            "Telegram sendMessage invalid success response; outcome may be uncertain"
+        );
+        Ok(())
+    }
+}
+
+fn decode_update(update: &Value, owner: i64) -> Result<Incoming> {
+    let sequence = update["update_id"]
+        .as_i64()
+        .filter(|id| *id >= 0 && *id < i64::MAX)
+        .ok_or_else(|| anyhow!("Telegram update is missing a valid sequence"))?;
+    let message = &update["message"];
+    let channel = message["chat"]["id"]
+        .as_i64()
+        .map(|id| id.to_string())
+        .unwrap_or_default();
+    let thread = message["message_thread_id"]
+        .as_i64()
+        .filter(|id| *id > 0)
+        .map(|id| id.to_string());
+    // An allowlist makes future media/service types fail closed even if they
+    // happen to carry a text property. Nested reply/forward text is never used.
+    let text_only = message.as_object().is_some_and(|message| {
+        message.keys().all(|key| {
+            matches!(
+                key.as_str(),
+                "message_id"
+                    | "message_thread_id"
+                    | "from"
+                    | "date"
+                    | "chat"
+                    | "text"
+                    | "entities"
+                    | "is_topic_message"
+                    | "reply_to_message"
+                    | "external_reply"
+                    | "quote"
+                    | "reply_to_story"
+                    | "forward_origin"
+                    | "is_automatic_forward"
+                    | "has_protected_content"
+                    | "link_preview_options"
+                    | "effect_id"
+            )
+        })
+    });
+    let authorized = text_only
+        && message["chat"]["type"] == "private"
+        && message["chat"]["id"].as_i64() == Some(owner)
+        && message["from"]["id"].as_i64() == Some(owner)
+        && message["from"]["is_bot"] == false
+        && (message.get("message_thread_id").is_none() || thread.is_some())
+        && message["text"]
+            .as_str()
+            .is_some_and(|text| !text.is_empty());
+    let text = if authorized {
+        message["text"].as_str().map(str::to_owned)
+    } else {
+        None
+    };
+    Ok(Incoming {
+        sequence,
+        destination: Destination { channel, thread },
+        authorized,
+        text,
+    })
+}
+
+fn token_account(token: &str) -> Result<String> {
+    let (id, secret) = token
+        .split_once(':')
+        .ok_or_else(|| anyhow!("Invalid Telegram bot credential"))?;
+    ensure!(
+        !id.is_empty()
+            && id.bytes().all(|byte| byte.is_ascii_digit())
+            && !id.starts_with('0')
+            && id.parse::<i64>().is_ok_and(|id| id > 0)
+            && (30..=128).contains(&secret.len())
+            && secret
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-'),
+        "Invalid Telegram bot credential"
+    );
+    Ok(id.to_owned())
+}
+
+fn topic_name(name: &str) -> Result<&str> {
+    let name = name.trim();
+    ensure!(
+        !name.is_empty() && !name.chars().any(char::is_control),
+        "Invalid Telegram topic name"
+    );
+    let mut units = 0;
+    for (index, character) in name.char_indices() {
+        units += character.len_utf16();
+        if units > 128 {
+            return Ok(&name[..index]);
+        }
+    }
+    Ok(name)
+}
+
+fn check_stop(stop: &AtomicBool) -> Result<()> {
+    ensure!(
+        !stop.load(Ordering::Relaxed),
+        "Telegram messaging is stopping"
+    );
+    Ok(())
+}
+
+fn wait_until(deadline: Instant, stop: &AtomicBool) -> Result<()> {
+    loop {
+        check_stop(stop)?;
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Ok(());
+        }
+        thread::sleep(remaining.min(STOP_INTERVAL));
+    }
+}
+
+fn load_pass(item: &str, stop: &AtomicBool) -> Result<String> {
+    let valid = item.strip_prefix("pass://").is_some_and(|item| {
+        let mut parts = item.split('/');
+        matches!((parts.next(), parts.next(), parts.next()), (Some(share), Some(item), None)
+            if !share.is_empty() && !item.is_empty() && !share.chars().any(char::is_whitespace) && !item.chars().any(char::is_whitespace))
+    });
+    ensure!(
+        valid,
+        "Telegram pass_item must identify one exact Proton Pass item"
+    );
+    check_stop(stop)?;
+    let mut command = Command::new("pass-cli");
+    command
+        .args(["item", "view", &format!("{item}/password")])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    // Inherit PROTON_PASS_* configuration. Never enumerate a vault or fall back
+    // to a similarly named item, and never place the returned token in argv.
+    let parent = std::process::id() as i32;
+    unsafe {
+        command.pre_exec(move || {
+            unsafe extern "C" {
+                fn prctl(option: i32, arg2: usize, arg3: usize, arg4: usize, arg5: usize) -> i32;
+                fn getppid() -> i32;
+            }
+            if prctl(1, 9, 0, 0, 0) != 0 || getppid() != parent {
+                return Err(std::io::Error::other("Messaging worker exited"));
+            }
+            Ok(())
+        });
+    }
+    let mut child = command
+        .spawn()
+        .map_err(|_| anyhow!("Could not start Telegram credential lookup"))?;
+    let result = (|| -> Result<String> {
+        let mut stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| anyhow!("Telegram credential output unavailable"))?;
+        // Nonblocking pipe reads avoid both output-buffer deadlocks and leaked
+        // reader threads when a credential command stalls or inherits a pipe.
+        unsafe extern "C" {
+            fn fcntl(fd: i32, command: i32, ...) -> i32;
+        }
+        let fd = stdout.as_raw_fd();
+        let flags = unsafe { fcntl(fd, 3) };
+        ensure!(
+            flags >= 0 && unsafe { fcntl(fd, 4, flags | 0x800) } >= 0,
+            "Could not bound Telegram credential output"
+        );
+        let deadline = Instant::now() + CREDENTIAL_TIMEOUT;
+        let mut output = Vec::with_capacity(MAX_CREDENTIAL);
+        let mut exited = false;
+        let mut eof = false;
+        loop {
+            check_stop(stop)?;
+            ensure!(
+                Instant::now() < deadline,
+                "Telegram credential lookup timed out"
+            );
+            let mut buffer = [0; MAX_CREDENTIAL + 1];
+            match stdout.read(&mut buffer) {
+                Ok(0) => eof = true,
+                Ok(count) => {
+                    ensure!(
+                        output.len() + count <= MAX_CREDENTIAL,
+                        "Telegram credential output exceeds limit"
+                    );
+                    output.extend_from_slice(&buffer[..count]);
+                }
+                Err(error)
+                    if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted) => {}
+                Err(_) => bail!("Could not read Telegram credential output"),
+            }
+            if !exited
+                && let Some(status) = child
+                    .try_wait()
+                    .map_err(|_| anyhow!("Telegram credential lookup failed"))?
+            {
+                ensure!(status.success(), "Telegram credential lookup failed");
+                exited = true;
+            }
+            if exited && eof {
+                return String::from_utf8(output)
+                    .map_err(|_| anyhow!("Telegram credential is not UTF-8"));
+            }
+            thread::sleep(STOP_INTERVAL);
+        }
+    })();
+    if result.is_err() {
+        let _ = child.kill();
+    }
+    let _ = child.wait();
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        collections::VecDeque,
+        io::Write,
+        net::{TcpListener, TcpStream},
+        sync::mpsc,
+    };
+
+    struct Reply {
+        status: u16,
+        body: Vec<u8>,
+        disconnect: bool,
+        delay: Duration,
+        stop: Option<Arc<AtomicBool>>,
+    }
+
+    impl Reply {
+        fn json(status: u16, body: Value) -> Self {
+            Self {
+                status,
+                body: serde_json::to_vec(&body).unwrap(),
+                disconnect: false,
+                delay: Duration::ZERO,
+                stop: None,
+            }
+        }
+    }
+
+    struct Server {
+        endpoint: String,
+        requests: mpsc::Receiver<(String, Value)>,
+        stop: Arc<AtomicBool>,
+        worker: Option<thread::JoinHandle<()>>,
+    }
+
+    impl Server {
+        fn new(replies: Vec<Reply>) -> Self {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            listener.set_nonblocking(true).unwrap();
+            let endpoint = format!("http://{}", listener.local_addr().unwrap());
+            let (captured, requests) = mpsc::channel();
+            let stop = Arc::new(AtomicBool::new(false));
+            let stopping = stop.clone();
+            let worker = thread::spawn(move || {
+                let mut replies: VecDeque<_> = replies.into();
+                while !stopping.load(Ordering::Relaxed) {
+                    let (mut stream, _) = match listener.accept() {
+                        Ok(connection) => connection,
+                        Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                            thread::sleep(Duration::from_millis(2));
+                            continue;
+                        }
+                        Err(_) => return,
+                    };
+                    stream
+                        .set_read_timeout(Some(Duration::from_secs(2)))
+                        .unwrap();
+                    stream
+                        .set_write_timeout(Some(Duration::from_secs(2)))
+                        .unwrap();
+                    if let Some(request) = read_request(&mut stream) {
+                        let _ = captured.send(request);
+                    } else {
+                        continue;
+                    }
+                    let reply = replies
+                        .pop_front()
+                        .unwrap_or_else(|| Reply::json(500, json!({"ok": false})));
+                    if let Some(stop) = &reply.stop {
+                        stop.store(true, Ordering::Relaxed);
+                    }
+                    if reply.disconnect {
+                        continue;
+                    }
+                    let _ = wait_until(Instant::now() + reply.delay, &stopping);
+                    if stopping.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    let header = format!(
+                        "HTTP/1.1 {} Test\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        reply.status,
+                        reply.body.len()
+                    );
+                    let _ = stream
+                        .write_all(header.as_bytes())
+                        .and_then(|_| stream.write_all(&reply.body));
+                }
+            });
+            Self {
+                endpoint,
+                requests,
+                stop,
+                worker: Some(worker),
+            }
+        }
+
+        fn connect(&self, stop: Arc<AtomicBool>) -> Telegram {
+            Telegram::connect_for_test(&settings(), stop, &self.endpoint, &test_token()).unwrap()
+        }
+
+        fn requests(&self) -> Vec<(String, Value)> {
+            self.requests.try_iter().collect()
+        }
+    }
+
+    impl Drop for Server {
+        fn drop(&mut self) {
+            self.stop.store(true, Ordering::Relaxed);
+            self.worker.take().unwrap().join().unwrap();
+        }
+    }
+
+    fn read_request(stream: &mut TcpStream) -> Option<(String, Value)> {
+        let mut bytes = Vec::new();
+        while !bytes.ends_with(b"\r\n\r\n") {
+            let mut byte = [0];
+            stream.read_exact(&mut byte).ok()?;
+            bytes.push(byte[0]);
+            if bytes.len() > 16 * 1024 {
+                return None;
+            }
+        }
+        let headers = String::from_utf8(bytes).ok()?;
+        let path = headers
+            .lines()
+            .next()?
+            .split_whitespace()
+            .nth(1)?
+            .to_owned();
+        let length = headers.lines().find_map(|line| {
+            let (name, value) = line.split_once(':')?;
+            name.eq_ignore_ascii_case("content-length")
+                .then(|| value.trim().parse::<usize>().ok())
+                .flatten()
+        })?;
+        if length > 1024 * 1024 {
+            return None;
+        }
+        let mut body = vec![0; length];
+        stream.read_exact(&mut body).ok()?;
+        Some((
+            path.rsplit('/').next()?.to_owned(),
+            serde_json::from_slice(&body).ok()?,
+        ))
+    }
+
+    fn settings() -> TelegramSettings {
+        TelegramSettings {
+            owner_id: 42,
+            token_env: None,
+            pass_item: None,
+        }
+    }
+
+    fn test_token() -> String {
+        format!("123:{}", "x".repeat(35))
+    }
+
+    fn identity() -> Reply {
+        Reply::json(
+            200,
+            json!({"ok": true, "result": {"id": 123, "is_bot": true, "has_topics_enabled": true}}),
+        )
+    }
+
+    fn sent() -> Reply {
+        Reply::json(
+            200,
+            json!({"ok": true, "result": {"message_id": 8, "chat": {"id": 42}, "message_thread_id": 7}}),
+        )
+    }
+
+    fn destination() -> Destination {
+        Destination {
+            channel: "42".to_owned(),
+            thread: Some("7".to_owned()),
+        }
+    }
+
+    fn message() -> Value {
+        json!({"message_id": 8, "message_thread_id": 7, "date": 1, "chat": {"id": 42, "type": "private"}, "from": {"id": 42, "is_bot": false}, "text": "owner request"})
+    }
+
+    #[test]
+    fn polling_keeps_sequences_but_only_accepts_owner_text() {
+        let mut variants = vec![message(); 8];
+        variants[1]["from"]["id"] = json!(43);
+        variants[2]["from"]["is_bot"] = json!(true);
+        variants[3]["chat"]["type"] = json!("supergroup");
+        variants[4]["chat"]["id"] = json!(43);
+        variants[5]["sender_chat"] = json!({"id": 42});
+        variants[6]["photo"] = json!([{"file_id": "media"}]);
+        variants[7]["forum_topic_created"] = json!({"name": "service"});
+        let mut updates: Vec<_> = variants
+            .into_iter()
+            .enumerate()
+            .map(|(index, message)| json!({"update_id": index as i64 + 10, "message": message}))
+            .collect();
+        updates.push(json!({"update_id": 18, "edited_message": message()}));
+        updates.push(json!({"update_id": 19, "callback_query": {"message": message(), "data": "never execute"}}));
+        let server = Server::new(vec![
+            identity(),
+            Reply::json(200, json!({"ok": true, "result": updates})),
+            Reply::json(200, json!({"ok": true, "result": []})),
+        ]);
+        let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
+        let updates = bot.poll(None).unwrap();
+        assert_eq!(
+            updates
+                .iter()
+                .map(|update| update.sequence)
+                .collect::<Vec<_>>(),
+            (10..20).collect::<Vec<_>>()
+        );
+        assert_eq!(updates[0].destination, destination());
+        assert_eq!(updates[0].text.as_deref(), Some("owner request"));
+        assert!(updates[0].authorized);
+        assert!(
+            updates[1..]
+                .iter()
+                .all(|update| !update.authorized && update.text.is_none())
+        );
+        bot.poll(Some(20)).unwrap();
+        let requests = server.requests();
+        assert!(requests[1].1.get("offset").is_none());
+        assert_eq!(requests[2].1["offset"], 20);
+        assert!(
+            requests
+                .iter()
+                .all(|(_, payload)| payload.get("drop_pending_updates").is_none())
+        );
+    }
+
+    #[test]
+    fn lifecycle_and_send_cannot_escape_owner_or_topic() {
+        let server = Server::new(vec![
+            identity(),
+            Reply::json(200, json!({"ok": true, "result": {"message_thread_id": 7}})),
+            Reply::json(200, json!({"ok": true, "result": true})),
+            Reply::json(200, json!({"ok": true, "result": true})),
+            Reply::json(200, json!({"ok": true, "result": true})),
+            sent(),
+        ]);
+        let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
+        let topic = bot.create("work").unwrap();
+        assert_eq!(topic, destination());
+        bot.rename(&topic, "renamed").unwrap();
+        bot.set_closed(&topic, true).unwrap();
+        bot.set_closed(&topic, false).unwrap();
+        let mut rendered = bot
+            .render("<b>literal</b>", Format::Plain)
+            .unwrap()
+            .remove(0);
+        rendered.payload["chat_id"] = json!(900);
+        rendered.payload["message_thread_id"] = json!(900);
+        rendered.payload["parse_mode"] = json!("HTML");
+        bot.send(&topic, &rendered).unwrap();
+        let forbidden = Destination {
+            channel: "900".to_owned(),
+            thread: topic.thread.clone(),
+        };
+        assert!(bot.send(&forbidden, &rendered).is_err());
+        assert!(bot.rename(&forbidden, "not allowed").is_err());
+        assert!(bot.set_closed(&forbidden, true).is_err());
+        let requests = server.requests();
+        assert_eq!(
+            requests
+                .iter()
+                .map(|request| request.0.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "getMe",
+                "createForumTopic",
+                "editForumTopic",
+                "closeForumTopic",
+                "reopenForumTopic",
+                "sendMessage"
+            ]
+        );
+        assert!(
+            requests[1..]
+                .iter()
+                .all(|(_, payload)| payload["chat_id"] == 42)
+        );
+        assert!(
+            requests[2..]
+                .iter()
+                .all(|(_, payload)| payload["message_thread_id"] == 7)
+        );
+        assert_eq!(requests[5].1["text"], "<b>literal</b>");
+        assert!(requests[5].1.get("parse_mode").is_none());
+    }
+
+    #[test]
+    fn uncertain_sends_never_retry_and_never_expose_response_data() {
+        let marker = "untrusted-response-and-private-prompt";
+        let mut disconnected = Reply::json(200, json!({}));
+        disconnected.disconnect = true;
+        let malformed = Reply {
+            body: format!("<html>{marker}</html>").into_bytes(),
+            ..Reply::json(200, json!({}))
+        };
+        let oversized = Reply {
+            body: vec![b'x'; MAX_RESPONSE as usize + 1],
+            ..Reply::json(200, json!({}))
+        };
+        for reply in [
+            Reply::json(500, json!({"ok": false, "description": marker})),
+            Reply::json(200, json!({"ok": true, "result": {}})),
+            malformed,
+            disconnected,
+            oversized,
+        ] {
+            let server = Server::new(vec![identity(), reply]);
+            let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
+            let rendered = bot.render(marker, Format::Plain).unwrap().remove(0);
+            let error = format!("{:#}", bot.send(&destination(), &rendered).unwrap_err());
+            assert!(!error.contains(marker));
+            assert!(!error.contains(&test_token()));
+            assert!(!error.contains("http"));
+            assert_eq!(server.requests().len(), 2);
+        }
+    }
+
+    #[test]
+    fn uncertain_topic_creation_does_not_duplicate_topics() {
+        for reply in [
+            Reply::json(500, json!({"ok": false})),
+            Reply::json(200, json!({"ok": true, "result": {}})),
+        ] {
+            let server = Server::new(vec![identity(), reply]);
+            let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
+            assert!(bot.create("topic").is_err());
+            assert_eq!(
+                server
+                    .requests()
+                    .iter()
+                    .filter(|request| request.0 == "createForumTopic")
+                    .count(),
+                1
+            );
+        }
+    }
+
+    #[test]
+    fn explicit_rate_limit_retries_once_and_shutdown_prevents_retry() {
+        let limited = || {
+            Reply::json(
+                429,
+                json!({"ok": false, "error_code": 429, "parameters": {"retry_after": 0}}),
+            )
+        };
+        let server = Server::new(vec![identity(), limited(), sent()]);
+        let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
+        let rendered = bot.render("message", Format::Plain).unwrap().remove(0);
+        bot.send(&destination(), &rendered).unwrap();
+        let requests = server.requests();
+        assert_eq!(requests.len(), 3);
+        assert_eq!(requests[1], requests[2]);
+
+        let stop = Arc::new(AtomicBool::new(false));
+        let mut response = limited();
+        response.stop = Some(stop.clone());
+        let server = Server::new(vec![identity(), response]);
+        let mut bot = server.connect(stop);
+        assert!(bot.send(&destination(), &rendered).is_err());
+        assert_eq!(server.requests().len(), 2);
+    }
+
+    #[test]
+    fn repeated_or_long_rate_limits_do_not_loop_or_sleep_unboundedly() {
+        let limited = |delay| {
+            Reply::json(
+                429,
+                json!({"ok": false, "error_code": 429, "parameters": {"retry_after": delay}}),
+            )
+        };
+        let server = Server::new(vec![identity(), limited(0), limited(0)]);
+        let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
+        assert!(bot.create("topic").is_err());
+        assert_eq!(server.requests().len(), 3);
+        let server = Server::new(vec![identity(), limited(60)]);
+        let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
+        let start = Instant::now();
+        assert!(bot.create("topic").is_err());
+        assert!(start.elapsed() < Duration::from_secs(2));
+        assert_eq!(server.requests().len(), 2);
+    }
+
+    #[test]
+    fn stalled_http_response_obeys_total_deadline() {
+        let reply = Reply {
+            delay: Duration::from_secs(3),
+            ..sent()
+        };
+        let server = Server::new(vec![identity(), reply]);
+        let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
+        bot.request_timeout = Duration::from_millis(100);
+        let rendered = bot.render("message", Format::Plain).unwrap().remove(0);
+        let start = Instant::now();
+        assert!(bot.send(&destination(), &rendered).is_err());
+        assert!(start.elapsed() < Duration::from_secs(2));
+        assert_eq!(server.requests().len(), 2);
+    }
+
+    #[test]
+    fn mismatched_bot_identity_and_negative_offsets_fail_closed() {
+        let server = Server::new(vec![Reply::json(
+            200,
+            json!({"ok": true, "result": {"id": 999, "is_bot": true, "has_topics_enabled": true}}),
+        )]);
+        assert!(
+            Telegram::connect_for_test(
+                &settings(),
+                Arc::new(AtomicBool::new(false)),
+                &server.endpoint,
+                &test_token()
+            )
+            .is_err()
+        );
+        let server = Server::new(vec![identity()]);
+        let stop = Arc::new(AtomicBool::new(false));
+        let mut bot = server.connect(stop.clone());
+        assert!(bot.poll(Some(-1)).is_err());
+        stop.store(true, Ordering::Relaxed);
+        assert!(bot.create("topic").is_err());
+        assert_eq!(server.requests().len(), 1);
+    }
+}
