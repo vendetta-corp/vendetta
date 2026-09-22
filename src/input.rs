@@ -72,7 +72,46 @@ impl Target {
     }
 
     pub fn paste(&self, tmux: &Tmux, text: &str) -> Result<()> {
+        self.paste_input(tmux, text, false)
+    }
+
+    pub fn submit(&self, tmux: &Tmux, text: &str) -> Result<()> {
+        self.paste_input(tmux, text, true)
+    }
+
+    fn paste_input(&self, tmux: &Tmux, text: &str, submit: bool) -> Result<()> {
+        let bracketed = if submit {
+            let flag = tmux.call(&[
+                "display-message",
+                "-p",
+                "-t",
+                &self.pane,
+                "#{bracket_paste_flag}",
+            ])?;
+            ensure!(
+                matches!(flag.trim(), "0" | "1"),
+                "Terminal paste mode is unavailable"
+            );
+            flag.trim() == "1"
+        } else {
+            false
+        };
         static NEXT: AtomicU64 = AtomicU64::new(0);
+        let paste_flags = if submit {
+            // New tmux sanitizes buffer control bytes unless -S is requested;
+            // older supported servers already paste them literally.
+            let usage = tmux.call(&["list-commands", "paste-buffer"])?;
+            if usage
+                .split_whitespace()
+                .any(|part| part.starts_with("[-") && part.contains('S'))
+            {
+                "-S"
+            } else {
+                ""
+            }
+        } else {
+            "-p"
+        };
         let name = format!(
             "muxscope-input-{}-{}",
             std::process::id(),
@@ -86,13 +125,31 @@ impl Target {
                 .stdout(Stdio::null())
                 .stderr(Stdio::piped())
                 .spawn()?;
-            let written = child.stdin.take().unwrap().write_all(text.as_bytes());
+            let written = (|| -> std::io::Result<()> {
+                let mut stdin = child.stdin.take().unwrap();
+                if bracketed {
+                    stdin.write_all(b"\x1b[200~")?;
+                }
+                stdin.write_all(text.as_bytes())?;
+                if submit {
+                    // Keep Enter outside the paste, but in the same terminal input
+                    // burst. A separate key can instead accept OMP's paste menu.
+                    if bracketed {
+                        stdin.write_all(b"\x1b[201~")?;
+                    }
+                    stdin.write_all(b"\r")?;
+                }
+                Ok(())
+            })();
             let output = child.wait_with_output()?;
             written?;
             ensure!(output.status.success(), "Could not prepare terminal paste");
             self.guarded(
                 tmux,
-                &format!("paste-buffer -d -p -r -b {name} -t {}", self.pane),
+                &format!(
+                    "paste-buffer -d {paste_flags} -r -b {name} -t {}",
+                    self.pane
+                ),
             )
         })();
         // The temporary buffer is private to this operation and removed even

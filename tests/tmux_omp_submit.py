@@ -1,0 +1,155 @@
+#!/usr/bin/env python3
+"""Check MCP prompt submission in real OMP with owned tmux and loopback model traffic."""
+import argparse
+import http.server
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import threading
+import time
+
+import tmux_mcp
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def wait_for(predicate, description, timeout=30):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        value = predicate()
+        if value:
+            return value
+        time.sleep(.05)
+    raise AssertionError(description)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--omp', default=shutil.which('omp'))
+    parser.add_argument('--binary', type=Path, default=tmux_mcp.BINARY)
+    args = parser.parse_args()
+    assert args.omp, 'Install OMP or pass --omp /path/to/omp'
+    tmux_mcp.BINARY = args.binary.resolve()
+    requests = []
+
+    class Model(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *_args):
+            pass
+
+        def do_POST(self):
+            assert self.path == '/v1/chat/completions', self.path
+            requests.append(json.loads(self.rfile.read(int(self.headers['Content-Length']))))
+            reply = f'OWNED_SUBMISSION_CONFIRMED_{len(requests)}'
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/event-stream')
+            self.end_headers()
+            for delta, finish in [({'role': 'assistant', 'content': reply}, None), ({}, 'stop')]:
+                chunk = {'id': 'owned', 'object': 'chat.completion.chunk', 'created': 1,
+                         'model': 'fixture', 'choices': [{'index': 0, 'delta': delta,
+                                                        'finish_reason': finish}]}
+                self.wfile.write(('data: ' + json.dumps(chunk) + '\n\n').encode())
+                self.wfile.flush()
+            self.wfile.write(b'data: [DONE]\n\n')
+            self.wfile.flush()
+
+    with tempfile.TemporaryDirectory(prefix='muxscope-omp-submit-') as temporary:
+        directory = Path(temporary)
+        for name in ('agent', 'project', 'state', 'data', 'cache', 'config', 'sessions'):
+            (directory / name).mkdir()
+        server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Model)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        (directory / 'agent/config.yml').write_text(
+            'startup:\n  setupWizard: false\n  quiet: true\nmemory:\n  backend: off\n')
+        (directory / 'agent/models.yml').write_text(json.dumps({'providers': {'muxscope-smoke': {
+            'baseUrl': f'http://127.0.0.1:{server.server_port}/v1', 'apiKey': 'owned-synthetic-key',
+            'api': 'openai-completions', 'models': [{
+                'id': 'fixture', 'name': 'Owned local fixture', 'reasoning': False, 'input': ['text'],
+                'cost': {'input': 0, 'output': 0, 'cacheRead': 0, 'cacheWrite': 0},
+                'contextWindow': 128000, 'maxTokens': 8192,
+            }],
+        }}}))
+        env = dict(os.environ)
+        for key in ('TMUX', 'TMUX_PANE', 'OMP_PROFILE', 'PI_PROFILE'):
+            env.pop(key, None)
+        # Isolate provider configuration and state without repurposing HOME/CODEX_HOME.
+        env.update(PI_CODING_AGENT_DIR=str(directory / 'agent'),
+                   XDG_STATE_HOME=str(directory / 'state'), XDG_DATA_HOME=str(directory / 'data'),
+                   XDG_CACHE_HOME=str(directory / 'cache'), XDG_CONFIG_HOME=str(directory / 'config'),
+                   TERM='xterm-256color')
+        socket = str(directory / 'tmux.sock')
+        tmux = ['tmux', '-S', socket]
+        target = 'muxscope-omp-submit'
+        command = [args.omp, '--cwd', str(directory / 'project'),
+                   '--session-dir', str(directory / 'sessions'), '--no-extensions', '--no-skills',
+                   '--no-rules', '--no-lsp', '--no-title', '--tools', 'read', '--thinking', 'off',
+                   '--approval-mode', 'write', '--system-prompt', 'Owned loopback fixture.',
+                   '-e', str(ROOT / 'integrations/omp.ts'),
+                   '--provider', 'muxscope-smoke', '--model', 'fixture']
+        rpc = None
+        try:
+            subprocess.run(tmux + ['new-session', '-d', '-s', target, '-x', '140', '-y', '40'] + command,
+                           env=env, check=True)
+            with (directory / 'mcp.log').open('wb') as errors:
+                rpc = tmux_mcp.Rpc(socket, env, errors, lambda: None)
+                rpc.initialize()
+
+                def call(name, arguments=None):
+                    result = rpc.request('tools/call', {'name': name, 'arguments': arguments or {}})
+                    assert not result.get('isError'), result
+                    return json.loads(result['content'][0]['text'])
+
+                def idle():
+                    return next((agent for agent in call('list_agents')['agents']
+                                 if agent['state'] in ('idle', 'input')), None)
+
+                def screen():
+                    return subprocess.check_output(tmux + ['capture-pane', '-p', '-S', '-100', '-t', target],
+                                                   env=env).decode()
+
+                wait_for(idle, 'OMP did not become ready')
+                wait_for(lambda: subprocess.check_output(tmux + [
+                    'display-message', '-p', '-t', target, '#{bracket_paste_flag}'],
+                    env=env).strip() == b'1', 'OMP did not enable bracketed paste')
+                boundary = ('Owned boundary line.\n' * 4000)[:65536 - len('BOUNDARY_SENTINEL')] + 'BOUNDARY_SENTINEL'
+                prompts = ['Submit this exact owned prompt once.',
+                           '\n'.join(f'Owned line {n}: literal #{{pane_id}}; λ.' for n in range(150)),
+                           boundary]
+                for number, prompt in enumerate(prompts, 1):
+                    agent = wait_for(idle, 'OMP did not return to input')
+                    receipt = call('send_message', {'id': agent['id'], 'text': prompt})
+                    assert receipt['submitted'] is True, receipt
+                    wait_for(lambda: len(requests) >= number,
+                             f'Prompt {number} was pasted but not submitted')
+                    user = next(message for message in reversed(requests[number - 1]['messages'])
+                                if message['role'] == 'user')
+                    content = user['content']
+                    assert (content == prompt if isinstance(content, str) else
+                            any(block.get('type') == 'text' and block.get('text') == prompt
+                                for block in content)), 'Prompt was changed during submission'
+                    wait_for(lambda: f'OWNED_SUBMISSION_CONFIRMED_{number}' in screen(),
+                             'Native OMP did not render the completed response')
+                    assert len(requests) == number, 'Prompt was submitted more than once'
+                    assert not subprocess.check_output(tmux + ['list-buffers'], env=env).strip(), \
+                        'Temporary paste buffer leaked'
+                    print(f'PASS real OMP submission {number}: exact text, one turn, rendered reply')
+                rpc.close()
+                rpc = None
+        finally:
+            if rpc:
+                rpc.close()
+            subprocess.run(tmux + ['kill-session', '-t', target], env=env,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            subprocess.run(tmux + ['kill-server'], env=env,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=5)
+
+
+if __name__ == '__main__':
+    main()

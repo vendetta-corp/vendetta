@@ -167,6 +167,8 @@ Preview changes also run `python3 tests/tmux_preview.py`; use `--socket` for an
 owned-session animation check on the live server and `--fps` to check overrides.
 Input changes run `python3 tests/tmux_input.py`, also with `--socket` on the live
 server after installing its documented extended-key settings. Never type into user panes.
+Agent prompt submission changes also run `python3 tests/tmux_omp_submit.py`, using
+real OMP with an isolated model configuration and synthetic loopback model traffic.
 Keyboard protocol or terminal setup changes also run `python3 tests/kitty_input.py
 --to unix:/path/to/kitty.sock`, adding `--socket` for the live tmux server. This
 uses Kitty's configured mappings and key encoder in an owned background tab,

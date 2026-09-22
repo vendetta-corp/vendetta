@@ -556,16 +556,12 @@ impl Control {
                     "Structured questions must be answered through their native dialog"
                 );
                 let target = Target::new(&pane)?;
-                target.paste(&self.tmux, &args.text)?;
                 let (_, agent) = self.writable(&args.id, false)?;
                 ensure!(
                     !agent.question_pending,
                     "A structured question opened before prompt submission"
                 );
-                target.key(
-                    &self.tmux,
-                    KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
-                )?;
+                target.submit(&self.tmux, &args.text)?;
                 Ok(json!({"id":args.id,"submitted":true,"completed":false}))
             }
             "interrupt_agent" => {

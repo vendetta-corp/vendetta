@@ -198,6 +198,8 @@ topic name to that agent, regardless of provider; it does not own Telegram.
 - Plain text in a topic goes directly to that exact agent only while idle or ready
   for a new prompt, never into an active structured question. Root-chat text targets
   only a unique, live configured Master.
+  Text and its submit key are delivered in one terminal input burst, so OMP's
+  large-paste menu cannot consume the submit key and leave an unsent draft.
 - Busy, approval, unknown, restarted, or ambiguous targets reject input. Review
   provider safety checks interactively in the terminal; messaging never approves
   them. Bots, other senders, non-private chats, edits, unsupported media, and
