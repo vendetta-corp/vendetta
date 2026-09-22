@@ -1760,7 +1760,8 @@ impl Router {
             self.notice(&destination, "Agent resumed in this conversation.")?;
         }
         let name = topic_name(agent, master);
-        if self.state.topics[index].name != name {
+        // Names are already length-bounded here; Telegram trims before sending.
+        if self.state.topics[index].name.trim() != name.trim() {
             self.state.topics[index].pending = Some(Pending::Rename);
             self.save()?;
             self.active()?;
@@ -2354,6 +2355,29 @@ mod tests {
     fn agent(state: &str) -> Value {
         json!({"id":"live-a","provider":"omp","conversation_key":"conversation-a","process_key":"process-a",
             "session_id":"session-a","project":"project","title":"Worker","state":state})
+    }
+
+    #[test]
+    fn topic_rename_compares_visible_name_and_survives_restart() {
+        let (directory, harness, mut router) = fixture("idle");
+        router.tick().unwrap();
+        harness.lock().agents[0]["title"] = json!("Worker \t\n");
+        router.tick().unwrap();
+        assert!(harness.lock().renamed.is_empty());
+        harness.lock().agents[0]["title"] = json!("New title");
+        router.tick().unwrap();
+        router.tick().unwrap();
+        assert_eq!(harness.lock().renamed, ["project / New title"]);
+        drop(router);
+        let mut router = open(
+            directory.path().join("state.json"),
+            harness.clone(),
+            "",
+            Arc::new(AtomicBool::new(false)),
+        );
+        harness.lock().agents[0]["title"] = json!("New title ");
+        router.tick().unwrap();
+        assert_eq!(harness.lock().renamed, ["project / New title"]);
     }
 
     #[test]
