@@ -326,6 +326,26 @@ pub(super) fn render(text: &str, format: Format) -> Vec<Rendered> {
     chunks
 }
 
+pub(super) fn render_progress(text: &str) -> Rendered {
+    const HEADER: &str = "Agent is running.\n\n";
+    let mut start = text.len();
+    let mut units = HEADER.len();
+    for (index, character) in text.char_indices().rev() {
+        if units + character.len_utf16() > MAX_UNITS {
+            break;
+        }
+        units += character.len_utf16();
+        start = index;
+    }
+    Rendered {
+        payload: json!({
+            "text": format!("{HEADER}{}", &text[start..]),
+            "entities": [],
+            "link_preview_options": {"is_disabled": true},
+        }),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -435,5 +455,49 @@ mod tests {
         assert_eq!(joined(&chunks), "before x < y after");
         assert_eq!(entity_text(&chunks[0], "bold"), ["before ", " after"]);
         assert_eq!(entity_text(&chunks[0], "code"), ["x < y"]);
+    }
+
+    #[test]
+    fn progress_keeps_plain_newest_text_in_one_message() {
+        let source = format!("old{}new **literal** https://example.org", "x".repeat(8000));
+        let rendered = render_progress(&source);
+        let text = rendered.payload["text"].as_str().unwrap();
+        assert!(text.starts_with("Agent is running.\n\n"));
+        assert!(!text.contains("old"));
+        assert!(text.ends_with("new **literal** https://example.org"));
+        assert_eq!(text.encode_utf16().count(), MAX_UNITS);
+        assert_eq!(rendered.payload["entities"], json!([]));
+        assert!(rendered.payload.get("parse_mode").is_none());
+        assert_eq!(
+            rendered.payload["link_preview_options"],
+            json!({"is_disabled": true})
+        );
+    }
+
+    #[test]
+    fn progress_retains_complete_unicode_at_utf16_boundary() {
+        let source = format!("{}tail", "\u{1f680}é".repeat(100_000));
+        let rendered = render_progress(&source);
+        let text = rendered.payload["text"].as_str().unwrap();
+        let suffix = text.strip_prefix("Agent is running.\n\n").unwrap();
+        assert!(source.ends_with(suffix));
+        assert!(suffix.ends_with("tail"));
+        let units = text.encode_utf16().count();
+        assert!(units <= MAX_UNITS);
+        let preceding = source[..source.len() - suffix.len()]
+            .chars()
+            .next_back()
+            .unwrap();
+        assert!(units + preceding.len_utf16() > MAX_UNITS);
+    }
+
+    #[test]
+    fn progress_preserves_short_text_without_reformatting() {
+        let rendered = render_progress("**working**\n<tag>\u{1f680}");
+        assert_eq!(
+            rendered.payload["text"],
+            "Agent is running.\n\n**working**\n<tag>\u{1f680}"
+        );
+        assert_eq!(render_progress("").payload["text"], "Agent is running.\n\n");
     }
 }

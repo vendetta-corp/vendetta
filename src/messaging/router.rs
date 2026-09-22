@@ -116,6 +116,36 @@ struct Progress {
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
+struct RunningMessage {
+    process_key: String,
+    turn_id: Option<String>,
+    message_id: Option<String>,
+    uncertain: bool,
+}
+
+#[derive(Default)]
+struct LiveText {
+    process_key: String,
+    cursor: Option<String>,
+    turn_id: Option<String>,
+    text: String,
+    sent: Option<String>,
+    next_edit: Option<Instant>,
+    fresh_start: bool,
+}
+
+#[derive(Deserialize)]
+struct Commentary {
+    id: String,
+    supported: bool,
+    cursor: String,
+    text: String,
+    turn_id: Option<String>,
+    reset: bool,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 struct Topic {
     provider: String,
     conversation_key: String,
@@ -140,6 +170,8 @@ struct Topic {
     question_id: Option<String>,
     #[serde(default)]
     question_pending: bool,
+    #[serde(default)]
+    running: Option<RunningMessage>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -426,6 +458,18 @@ impl State {
                         .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))),
                 "Invalid question announcement identity"
             );
+            if let Some(running) = &topic.running {
+                ensure!(
+                    bounded(&running.process_key, 8192)
+                        && running.turn_id.as_deref().is_none_or(|id| bounded(id, 256))
+                        && running
+                            .message_id
+                            .as_deref()
+                            .is_none_or(|id| bounded(id, 256))
+                        && (running.uncertain || running.message_id.is_some()),
+                    "Invalid running-message checkpoint"
+                );
+            }
             match &topic.destination {
                 Some(destination) => ensure!(
                     valid_destination(destination)
@@ -519,6 +563,7 @@ pub(crate) struct Router {
     next_topic: usize,
     next_agent: usize,
     questions: HashMap<String, Draft>,
+    live_text: HashMap<String, LiveText>,
     media: Cache,
     next_media_cleanup: Instant,
 }
@@ -569,6 +614,7 @@ impl Router {
             next_topic: 0,
             next_agent: 0,
             questions: HashMap::new(),
+            live_text: HashMap::new(),
             media,
             next_media_cleanup: Instant::now() + Duration::from_secs(60),
         })
@@ -711,6 +757,178 @@ impl Router {
             self.state.notices.pop();
             self.save()?;
         }
+        Ok(())
+    }
+
+    fn sync_running(&mut self, index: usize, agent: &Agent) -> Result<()> {
+        if !crate::mcp_messages::supports(&agent.provider) || agent.session_id.is_empty() {
+            return Ok(());
+        }
+        let key = &agent.conversation_key;
+        let mut live = self.live_text.remove(key).unwrap_or_default();
+        if live.process_key != agent.process_key {
+            live = LiveText {
+                process_key: agent.process_key.clone(),
+                ..LiveText::default()
+            };
+        }
+        let result = self.update_running(index, agent, &mut live);
+        self.live_text.insert(key.clone(), live);
+        result
+    }
+
+    fn update_running(&mut self, index: usize, agent: &Agent, live: &mut LiveText) -> Result<()> {
+        if live.cursor.is_none()
+            && agent.state == AgentState::Running
+            && matches!(
+                self.state.topics[index].state,
+                Some(AgentState::Idle | AgentState::Input)
+            )
+        {
+            live.fresh_start = true;
+        }
+        let mut args = json!({"id": agent.id});
+        if let Some(cursor) = &live.cursor {
+            args["cursor"] = json!(cursor);
+        } else if live.fresh_start {
+            args["from_turn_start"] = json!(true);
+        }
+        let had_cursor = live.cursor.is_some();
+        let awaiting_turn = live.turn_id.is_none();
+        let mut new_turn = false;
+        // Progress is optional. An unreadable live source must not block final replies.
+        if let Ok(value) = self.call("read_agent_progress", args)
+            && let Ok(batch) = serde_json::from_value::<Commentary>(value)
+            && batch.id == agent.id
+            && batch.supported
+            && batch.cursor.len() <= 16 * 1024
+            && batch.text.len() <= 64 * 1024
+            && batch.turn_id.as_deref().is_none_or(|id| bounded(id, 256))
+        {
+            new_turn = had_cursor && batch.turn_id.is_some() && live.turn_id != batch.turn_id;
+            if batch.reset || live.turn_id != batch.turn_id {
+                live.text.clear();
+                live.sent = None;
+                live.next_edit = None;
+            }
+            live.cursor = Some(batch.cursor);
+            live.fresh_start = false;
+            live.turn_id = batch.turn_id;
+            if !batch.text.is_empty() && live.turn_id.is_some() {
+                live.text.push_str(if live.text.is_empty() {
+                    batch.text.trim_start_matches('\n')
+                } else {
+                    &batch.text
+                });
+                // Enough UTF-8 bytes for any 4000-unit Telegram tail, without retaining a turn.
+                if live.text.len() > 16 * 1024 {
+                    let mut start = live.text.len() - 16 * 1024;
+                    while !live.text.is_char_boundary(start) {
+                        start += 1;
+                    }
+                    live.text.drain(..start);
+                }
+            }
+        }
+        if self.state.topics[index]
+            .running
+            .as_ref()
+            .is_some_and(|running| running.uncertain)
+        {
+            return Ok(()); // Final delivery remains independent of uncertain progress edits.
+        }
+        let topic = &self.state.topics[index];
+        let observed_start =
+            agent.state == AgentState::Running && topic.state != Some(AgentState::Running);
+        let same_turn = topic.running.as_ref().is_some_and(|running| {
+            running.process_key == agent.process_key
+                && ((running.turn_id.is_some() && running.turn_id == live.turn_id)
+                    || (running.turn_id.is_none() && awaiting_turn && !observed_start))
+        });
+        let start = !same_turn
+            && (observed_start || new_turn)
+            && (agent.state == AgentState::Running || !live.text.is_empty());
+        if start {
+            let destination = topic
+                .destination
+                .clone()
+                .context("Unbound progress topic")?;
+            ensure!(
+                !self.notice_pending(&destination),
+                "Progress destination has an uncertain notice"
+            );
+            let fresh = self.target(&agent.conversation_key, false)?;
+            ensure!(
+                fresh.id == agent.id && fresh.process_key == agent.process_key,
+                "Progress target changed"
+            );
+            let rendered = self.transport.render_progress(&live.text)?;
+            let checksum = fingerprint(std::slice::from_ref(&rendered), &[])?;
+            self.state.topics[index].running = Some(RunningMessage {
+                process_key: agent.process_key.clone(),
+                turn_id: live.turn_id.clone(),
+                message_id: None,
+                uncertain: true,
+            });
+            self.save()?;
+            self.active()?;
+            let id = self
+                .transport
+                .send_tracked(&destination, &rendered)
+                .map_err(|_| anyhow::anyhow!("Running-message send outcome is uncertain"))?;
+            ensure!(bounded(&id, 256), "Invalid running-message receipt");
+            let running = self.state.topics[index].running.as_mut().unwrap();
+            running.message_id = Some(id);
+            running.uncertain = false;
+            self.save()?;
+            live.sent = Some(checksum);
+            live.next_edit = Some(Instant::now() + Duration::from_secs(2));
+            return Ok(());
+        }
+        let Some(running) = &self.state.topics[index].running else {
+            return Ok(());
+        };
+        if running.process_key != agent.process_key
+            || live.text.is_empty()
+            || running
+                .turn_id
+                .as_ref()
+                .is_some_and(|id| Some(id) != live.turn_id.as_ref())
+            || (agent.state == AgentState::Running
+                && live.next_edit.is_some_and(|at| Instant::now() < at))
+        {
+            return Ok(());
+        }
+        let destination = self.state.topics[index]
+            .destination
+            .clone()
+            .context("Unbound progress topic")?;
+        let message_id = running
+            .message_id
+            .clone()
+            .context("Missing running-message receipt")?;
+        let rendered = self.transport.render_progress(&live.text)?;
+        let checksum = fingerprint(std::slice::from_ref(&rendered), &[])?;
+        if live.sent.as_deref() == Some(&checksum) {
+            return Ok(());
+        }
+        let fresh = self.target(&agent.conversation_key, false)?;
+        ensure!(
+            fresh.id == agent.id && fresh.process_key == agent.process_key,
+            "Progress target changed"
+        );
+        let running = self.state.topics[index].running.as_mut().unwrap();
+        running.turn_id = live.turn_id.clone();
+        running.uncertain = true;
+        self.save()?;
+        self.active()?;
+        self.transport
+            .edit(&destination, &message_id, &rendered)
+            .map_err(|_| anyhow::anyhow!("Running-message edit outcome is uncertain"))?;
+        self.state.topics[index].running.as_mut().unwrap().uncertain = false;
+        self.save()?;
+        live.sent = Some(checksum);
+        live.next_edit = Some(Instant::now() + Duration::from_secs(2));
         Ok(())
     }
 
@@ -944,11 +1162,13 @@ impl Router {
         let mut failed = media_failed
             || discovery.is_err()
             || !self.state.notices.is_empty()
-            || self
-                .state
-                .topics
-                .iter()
-                .any(|topic| topic.pending.is_some());
+            || self.state.topics.iter().any(|topic| {
+                topic.pending.is_some()
+                    || topic
+                        .running
+                        .as_ref()
+                        .is_some_and(|running| running.uncertain)
+            });
         if let Ok(agents) = &discovery
             && self.reconcile(agents).is_err()
         {
@@ -1368,6 +1588,7 @@ impl Router {
             } else {
                 let old_key = self.state.topics[index].conversation_key.clone();
                 self.handles.remove(&old_key);
+                self.live_text.remove(&old_key);
                 let topic = &mut self.state.topics[index];
                 topic.conversation_key = agent.conversation_key.clone();
                 topic.session_known = true;
@@ -1407,6 +1628,7 @@ impl Router {
             progress: Vec::new(),
             question_id: None,
             question_pending: false,
+            running: None,
         });
         self.save()?;
         let index = self.state.topics.len() - 1;
@@ -1474,6 +1696,7 @@ impl Router {
         if self.state.topics[index].process_key != agent.process_key {
             self.state.topics[index].process_key = agent.process_key.clone();
             self.questions.remove(&agent.conversation_key);
+            self.live_text.remove(&agent.conversation_key);
             self.state.topics[index].question_id = None;
             self.state.topics[index].question_pending = false;
             if !crate::mcp_messages::supports(&agent.provider) {
@@ -1482,6 +1705,7 @@ impl Router {
             }
             self.save()?;
         }
+        let streaming = self.sync_running(index, agent);
         let drained = self.drain(index, agent);
         if self.state.topics[index].pending.is_some() {
             return drained.map(|_| ());
@@ -1522,11 +1746,16 @@ impl Router {
                 self.state.topics[index].observed_ms = Some(agent.updated_ms);
             }
             self.save()?;
-            if state_changed && !question_pending {
+            if state_changed
+                && !question_pending
+                && !(agent.state == AgentState::Running
+                    && crate::mcp_messages::supports(&agent.provider)
+                    && !agent.session_id.is_empty())
+            {
                 self.notice(&destination, status(agent.state))?;
             }
         }
-        drained.map(|_| ())
+        streaming.and(drained.map(|_| ()))
     }
 
     /// Returns true only when every available final reply page has been drained.
@@ -1721,6 +1950,7 @@ impl Router {
         self.state.topics[index].pending = None;
         self.save()?;
         self.handles.remove(&key);
+        self.live_text.remove(&key);
         Ok(true)
     }
 }
@@ -1851,6 +2081,10 @@ mod tests {
         stop_on_read: Option<Arc<AtomicBool>>,
         stop_after_send: Option<Arc<AtomicBool>>,
         batches: HashMap<Option<String>, Value>,
+        commentary: std::collections::VecDeque<Value>,
+        tracked: Vec<(Destination, String)>,
+        edits: Vec<(Destination, String, Value)>,
+        fail_edit: bool,
         calls: Vec<(String, Value)>,
         updates: Vec<(i64, String, Destination, bool)>,
         rich_updates: Vec<Incoming>,
@@ -1929,6 +2163,35 @@ mod tests {
                     payload: json!({"text": text, "markdown": markdown}),
                 })
                 .collect())
+        }
+        fn render_progress(&self, text: &str) -> Result<super::super::Rendered> {
+            Ok(super::super::Rendered {
+                payload: json!({"text":format!("Agent is running.\n\n{text}"),"markdown":false}),
+            })
+        }
+        fn send_tracked(
+            &mut self,
+            destination: &Destination,
+            message: &super::super::Rendered,
+        ) -> Result<String> {
+            self.send(destination, message)?;
+            let mut harness = self.0.lock();
+            let id = harness.send_attempts.to_string();
+            harness.tracked.push((destination.clone(), id.clone()));
+            Ok(id)
+        }
+        fn edit(
+            &mut self,
+            destination: &Destination,
+            id: &str,
+            message: &super::super::Rendered,
+        ) -> Result<()> {
+            let mut harness = self.0.lock();
+            harness
+                .edits
+                .push((destination.clone(), id.into(), message.payload.clone()));
+            ensure!(!harness.fail_edit, "lost edit receipt");
+            Ok(())
         }
         fn send(
             &mut self,
@@ -2216,6 +2479,15 @@ mod tests {
                     let cursor = args["cursor"].as_str().map(str::to_owned);
                     let mut result = harness.batches.get(&cursor).cloned().unwrap_or_else(|| {
                         batch(cursor.as_deref().unwrap_or("baseline"), &[], false)
+                    });
+                    result["id"] = args["id"].clone();
+                    Ok(result)
+                }
+                "read_agent_progress" => {
+                    let mut result = harness.commentary.pop_front().unwrap_or_else(|| {
+                        json!({
+                            "supported":false,"cursor":"","text":"","turn_id":null,"reset":false
+                        })
                     });
                     result["id"] = args["id"].clone();
                     Ok(result)
@@ -3108,5 +3380,192 @@ mod tests {
         router.tick().unwrap();
         assert_eq!(harness.lock().sent_images[0].1, image_bytes());
         assert!(mutations(&harness).is_empty());
+    }
+
+    fn commentary(harness: &Arc<Mutex<Harness>>, turn: &str, text: &str) {
+        let mut harness = harness.lock();
+        let cursor = format!("progress-{}", harness.calls.len());
+        harness.commentary.push_back(json!({
+            "supported":true,"cursor":cursor,"turn_id":turn,
+            "text":if text.is_empty() { String::new() } else { format!("\n\n{text}") },
+            "reset":false,
+        }));
+    }
+
+    fn allow_progress_edit(router: &mut Router) {
+        for live in router.live_text.values_mut() {
+            live.next_edit = Some(Instant::now());
+        }
+    }
+
+    #[test]
+    fn delayed_turn_identity_edits_existing_placeholder_without_duplicate() {
+        let (_directory, harness, mut router) = fixture("running");
+        harness.lock().commentary.push_back(json!({
+            "supported":true,"cursor":"header-only","turn_id":null,"text":"","reset":false,
+        }));
+        router.tick().unwrap();
+        let (destination, message_id) = harness.lock().tracked[0].clone();
+        commentary(&harness, "first-turn", "First visible commentary");
+        router.tick().unwrap();
+        let harness = harness.lock();
+        assert_eq!(harness.tracked.len(), 1);
+        assert_eq!(harness.edits[0].0, destination);
+        assert_eq!(harness.edits[0].1, message_id);
+        assert!(
+            harness.edits[0].2["text"]
+                .as_str()
+                .unwrap()
+                .ends_with("First visible commentary")
+        );
+    }
+
+    #[test]
+    fn commentary_edits_original_running_message_then_sends_final_separately() {
+        let (directory, harness, mut router) = fixture("idle");
+        router.tick().unwrap();
+        harness.lock().agents[0]["state"] = json!("running");
+        commentary(&harness, "turn-1", "");
+        router.tick().unwrap();
+        let (destination, running_id) = harness.lock().tracked[0].clone();
+        commentary(&harness, "turn-1", "Checking the configuration");
+        router.tick().unwrap();
+        assert!(harness.lock().edits.is_empty(), "edits should be throttled");
+        allow_progress_edit(&mut router);
+        commentary(&harness, "turn-1", "Found the cause");
+        router.tick().unwrap();
+        {
+            let harness = harness.lock();
+            assert_eq!(harness.tracked.len(), 1);
+            assert_eq!(harness.edits.len(), 1);
+            assert_eq!(harness.edits[0].0, destination);
+            assert_eq!(harness.edits[0].1, running_id);
+            let text = harness.edits[0].2["text"].as_str().unwrap();
+            assert!(
+                text.contains("Checking the configuration") && text.ends_with("Found the cause")
+            );
+        }
+        commentary(&harness, "turn-1", "Verified the fix");
+        harness.lock().agents[0]["state"] = json!("input");
+        harness.lock().batches.insert(
+            Some("baseline".into()),
+            batch("finished", &[("final", "Final answer")], false),
+        );
+        router.tick().unwrap();
+        let harness = harness.lock();
+        assert_eq!(harness.tracked.len(), 1);
+        assert!(
+            harness.edits.last().unwrap().2["text"]
+                .as_str()
+                .unwrap()
+                .ends_with("Verified the fix")
+        );
+        assert!(
+            harness
+                .edits
+                .iter()
+                .all(|(_, _, value)| !value["text"].as_str().unwrap().contains("Final answer"))
+        );
+        assert!(
+            harness
+                .sent
+                .iter()
+                .any(|value| value["text"] == "Final answer" && value["markdown"] == true)
+        );
+        let state = fs::read_to_string(directory.path().join("state.json")).unwrap();
+        assert!(
+            !state.contains("Checking the configuration") && !state.contains("Verified the fix")
+        );
+    }
+
+    #[test]
+    fn new_turn_resets_commentary_even_without_observed_idle_transition() {
+        let (_directory, harness, mut router) = fixture("running");
+        commentary(&harness, "turn-1", "");
+        router.tick().unwrap();
+        commentary(&harness, "turn-1", "Old turn");
+        allow_progress_edit(&mut router);
+        router.tick().unwrap();
+        let old_id = harness.lock().tracked[0].1.clone();
+        commentary(&harness, "turn-2", "New turn");
+        router.tick().unwrap();
+        let harness = harness.lock();
+        assert_eq!(harness.tracked.len(), 2);
+        assert_ne!(harness.tracked[1].1, old_id);
+        assert!(
+            harness.sent.last().unwrap()["text"]
+                .as_str()
+                .unwrap()
+                .ends_with("New turn")
+        );
+        assert!(
+            !harness.sent.last().unwrap()["text"]
+                .as_str()
+                .unwrap()
+                .contains("Old turn")
+        );
+    }
+
+    #[test]
+    fn restart_baselines_commentary_without_repeating_running_message() {
+        let (directory, harness, mut router) = fixture("running");
+        commentary(&harness, "turn-1", "");
+        router.tick().unwrap();
+        let id = harness.lock().tracked[0].1.clone();
+        commentary(&harness, "turn-1", "Before restart");
+        allow_progress_edit(&mut router);
+        router.tick().unwrap();
+        drop(router);
+        let mut router = open(
+            directory.path().join("state.json"),
+            harness.clone(),
+            "",
+            Arc::new(AtomicBool::new(false)),
+        );
+        commentary(&harness, "turn-1", "");
+        router.tick().unwrap();
+        commentary(&harness, "turn-1", "After restart");
+        router.tick().unwrap();
+        let harness = harness.lock();
+        assert_eq!(harness.tracked.len(), 1);
+        let (_, edited_id, value) = harness.edits.last().unwrap();
+        assert_eq!(edited_id, &id);
+        assert!(value["text"].as_str().unwrap().ends_with("After restart"));
+        assert!(!value["text"].as_str().unwrap().contains("Before restart"));
+    }
+
+    #[test]
+    fn uncertain_progress_edit_is_not_replayed_and_does_not_block_final_reply() {
+        let (directory, harness, mut router) = fixture("running");
+        commentary(&harness, "turn-1", "");
+        router.tick().unwrap();
+        harness.lock().fail_edit = true;
+        commentary(&harness, "turn-1", "Potentially delivered progress");
+        allow_progress_edit(&mut router);
+        assert!(router.tick().is_err());
+        drop(router);
+        harness.lock().fail_edit = false;
+        harness.lock().agents[0]["state"] = json!("input");
+        harness.lock().batches.insert(
+            Some("baseline".into()),
+            batch("finished", &[("final", "Still deliver the final")], false),
+        );
+        let mut router = open(
+            directory.path().join("state.json"),
+            harness.clone(),
+            "",
+            Arc::new(AtomicBool::new(false)),
+        );
+        assert!(router.tick().is_err());
+        assert!(router.tick().is_err());
+        let harness = harness.lock();
+        assert_eq!(harness.edits.len(), 1);
+        assert_eq!(harness.tracked.len(), 1);
+        assert!(
+            harness
+                .sent
+                .iter()
+                .any(|value| value["text"] == "Still deliver the final")
+        );
     }
 }

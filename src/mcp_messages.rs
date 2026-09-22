@@ -197,6 +197,373 @@ pub(crate) fn read(
     })
 }
 
+const MAX_PROGRESS_TEXT_BYTES: usize = 16 * 1024;
+
+pub(crate) struct ProgressResult {
+    pub cursor: String,
+    pub text: String,
+    pub supported: bool,
+    pub turn_id: Option<String>,
+    pub reset: bool,
+    pub path: Option<PathBuf>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct ProgressCursor {
+    v: u8,
+    conversation: String,
+    provider: String,
+    session_id: String,
+    path_hash: u64,
+    device: u64,
+    inode: u64,
+    offset: u64,
+    anchor: u64,
+    // A partially written record present at baseline must not replay its text.
+    baseline_end: u64,
+    turn_id: Option<String>,
+    closed: bool,
+}
+
+pub(crate) fn read_progress(
+    provider: &str,
+    session_id: &str,
+    conversation: &str,
+    hint: Option<&Path>,
+    supplied_cursor: Option<&str>,
+    from_turn_start: bool,
+) -> Result<ProgressResult> {
+    if !supports(provider) {
+        return Ok(ProgressResult {
+            cursor: String::new(),
+            text: String::new(),
+            supported: false,
+            turn_id: None,
+            reset: false,
+            path: None,
+        });
+    }
+    ensure!(
+        !session_id.is_empty() && !conversation.is_empty(),
+        "Exact progress identity required"
+    );
+    let previous = supplied_cursor.map(decode_progress_cursor).transpose()?;
+    let path = tmux::resolve_session_file(provider, session_id, hint)?
+        .context("Exact transcript is temporarily unavailable")?;
+    let mut file = OpenOptions::new()
+        .read(true)
+        .custom_flags(NOFOLLOW | NONBLOCK)
+        .open(&path)
+        .context("Exact transcript is temporarily unavailable")?;
+    let metadata = file.metadata()?;
+    ensure!(metadata.is_file(), "Transcript is not a regular file");
+    ensure!(
+        tmux::session_metadata_file(&mut file, provider, session_id).is_some(),
+        "Transcript header does not match this conversation"
+    );
+    let len = metadata.len();
+    let path_hash = hash_bytes(path.as_os_str().as_bytes());
+    let mut reset = false;
+    let mut cursor = match previous {
+        Some(cursor)
+            if cursor.conversation == conversation
+                && cursor.provider == provider
+                && cursor.session_id == session_id
+                && cursor.path_hash == path_hash
+                && cursor.device == metadata.dev()
+                && cursor.inode == metadata.ino()
+                && cursor.offset <= len
+                && cursor.baseline_end <= len
+                && len - cursor.offset <= MAX_SCAN_BYTES
+                && anchor(&mut file, cursor.offset)? == Some(cursor.anchor) =>
+        {
+            cursor
+        }
+        previous => {
+            reset = previous.is_some();
+            let mut cursor = ProgressCursor {
+                v: 1,
+                conversation: conversation.into(),
+                provider: provider.into(),
+                session_id: session_id.into(),
+                path_hash,
+                device: metadata.dev(),
+                inode: metadata.ino(),
+                offset: 0,
+                anchor: 0,
+                baseline_end: len,
+                turn_id: None,
+                closed: true,
+            };
+            let turn_start = baseline_progress(&mut file, len, provider, &mut cursor)?;
+            if from_turn_start
+                && !reset
+                && let Some(start) = turn_start
+            {
+                cursor.offset = start;
+                cursor.baseline_end = start;
+                cursor.turn_id = None;
+                cursor.closed = true;
+            }
+            cursor
+        }
+    };
+    let mut text = String::new();
+    // A baseline is already at the last committed record. An incomplete last
+    // record remains unconsumed until its newline arrives.
+    scan_progress(&mut file, len, provider, &mut cursor, &mut text, &mut reset)?;
+    ensure!(
+        tmux::session_metadata_file(&mut file, provider, session_id).is_some(),
+        "Transcript header changed while reading"
+    );
+    cursor.anchor =
+        anchor(&mut file, cursor.offset)?.context("Transcript changed while reading progress")?;
+    let encoded = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&cursor)?);
+    ensure!(
+        encoded.len() <= MAX_CURSOR_BYTES,
+        "Progress cursor exceeds bounded size"
+    );
+    Ok(ProgressResult {
+        cursor: encoded,
+        text,
+        supported: true,
+        turn_id: cursor.turn_id,
+        reset,
+        path: Some(path),
+    })
+}
+
+fn decode_progress_cursor(value: &str) -> Result<ProgressCursor> {
+    ensure!(
+        !value.is_empty() && value.len() <= MAX_CURSOR_BYTES,
+        "Invalid progress cursor size"
+    );
+    let bytes = URL_SAFE_NO_PAD
+        .decode(value)
+        .context("Invalid progress cursor encoding")?;
+    let cursor: ProgressCursor =
+        serde_json::from_slice(&bytes).context("Invalid progress cursor")?;
+    ensure!(cursor.v == 1, "Unsupported progress cursor version");
+    ensure!(
+        cursor
+            .turn_id
+            .as_ref()
+            .is_none_or(|id| id.len() <= MAX_MESSAGE_ID_BYTES),
+        "Invalid progress turn identity"
+    );
+    Ok(cursor)
+}
+
+fn baseline_progress(
+    file: &mut File,
+    len: u64,
+    provider: &str,
+    cursor: &mut ProgressCursor,
+) -> Result<Option<u64>> {
+    // Only baseline/recovery scans the tail. Polls read solely new bytes. If the
+    // current turn's boundary is outside this budget, fail closed until a real
+    // boundary arrives rather than inventing a turn from assistant activity.
+    let start = len.saturating_sub(MAX_SCAN_BYTES);
+    file.seek(SeekFrom::Start(start))?;
+    let mut bytes = Vec::new();
+    file.take(len - start).read_to_end(&mut bytes)?;
+    ensure!(
+        bytes.len() as u64 == len - start,
+        "Transcript changed while baselining progress"
+    );
+    let Some(last) = bytes.iter().rposition(|byte| *byte == b'\n') else {
+        ensure!(start == 0, "Progress baseline record exceeds scan budget");
+        return Ok(None);
+    };
+    let first = if start == 0 {
+        0
+    } else {
+        bytes.iter().position(|byte| *byte == b'\n').unwrap() + 1
+    };
+    let mut offset = start + first as u64;
+    let mut turn_start = None;
+    for line in bytes[first..=last].split_inclusive(|byte| *byte == b'\n') {
+        if let Ok(value) = serde_json::from_slice::<Value>(line) {
+            if progress_turn(provider, &value, offset, cursor) {
+                turn_start = Some(offset);
+            }
+        } else {
+            cursor.turn_id = None;
+            cursor.closed = true;
+            turn_start = None;
+        }
+        offset += line.len() as u64;
+    }
+    cursor.offset = start + last as u64 + 1;
+    Ok(turn_start)
+}
+
+fn scan_progress(
+    file: &mut File,
+    len: u64,
+    provider: &str,
+    cursor: &mut ProgressCursor,
+    text: &mut String,
+    reset: &mut bool,
+) -> Result<()> {
+    file.seek(SeekFrom::Start(cursor.offset))?;
+    let mut reader = BufReader::new(file.take(len.saturating_sub(cursor.offset)));
+    let mut line = Vec::new();
+    while cursor.offset < len {
+        line.clear();
+        let count = (&mut reader)
+            .take((MAX_LINE_BYTES + 1) as u64)
+            .read_until(b'\n', &mut line)?;
+        ensure!(
+            count <= MAX_LINE_BYTES,
+            "Progress record exceeds safety limit"
+        );
+        if !line.ends_with(b"\n") {
+            break;
+        }
+        if let Ok(value) = serde_json::from_slice::<Value>(&line) {
+            if progress_turn(provider, &value, cursor.offset, cursor) {
+                text.clear();
+            }
+            if cursor.offset >= cursor.baseline_end && cursor.turn_id.is_some() && !cursor.closed {
+                append_progress(provider, &value, text);
+            }
+        } else {
+            // A malformed record might hide a boundary: never associate later
+            // commentary with the preceding prompt.
+            cursor.turn_id = None;
+            cursor.closed = true;
+            text.clear();
+            *reset = true;
+        }
+        cursor.offset += count as u64;
+    }
+    Ok(())
+}
+
+fn progress_turn(provider: &str, value: &Value, offset: u64, cursor: &mut ProgressCursor) -> bool {
+    let mut next = None;
+    match provider {
+        "omp" if value["type"] == "message" => {
+            let message = &value["message"];
+            if message["role"] == "user"
+                && message["synthetic"] != true
+                && message["steering"] != true
+            {
+                next = Some(format!("omp-user-{offset:016x}"));
+            } else if message["role"] == "assistant"
+                && matches!(message["stopReason"].as_str(), Some("stop" | "length"))
+            {
+                cursor.closed = true;
+            }
+        }
+        "codex" => {
+            let payload = &value["payload"];
+            if value["type"] == "turn_context"
+                || (value["type"] == "event_msg"
+                    && matches!(
+                        payload["type"].as_str(),
+                        Some("task_started" | "turn_started")
+                    ))
+            {
+                next = payload["turn_id"]
+                    .as_str()
+                    .filter(|id| !id.is_empty() && id.len() <= MAX_MESSAGE_ID_BYTES)
+                    .map(str::to_owned);
+            } else if (value["type"] == "event_msg"
+                && matches!(
+                    payload["type"].as_str(),
+                    Some("task_complete" | "task_completed" | "turn_completed" | "turn_aborted")
+                ))
+                || (value["type"] == "response_item"
+                    && payload["type"] == "message"
+                    && payload["role"] == "assistant"
+                    && payload["phase"] == "final_answer")
+            {
+                cursor.closed = true;
+            }
+        }
+        _ => {}
+    }
+    if let Some(next) = next
+        && cursor.turn_id.as_ref() != Some(&next)
+    {
+        cursor.turn_id = Some(next);
+        cursor.closed = false;
+        return true;
+    }
+    false
+}
+
+fn append_progress(provider: &str, value: &Value, text: &mut String) {
+    let (message, block_type) = match provider {
+        "omp" if value["type"] == "message" => {
+            let message = &value["message"];
+            let Some(content) = message["content"].as_array() else {
+                return;
+            };
+            if message["role"] != "assistant"
+                || matches!(
+                    message["stopReason"].as_str(),
+                    Some("stop" | "length" | "error" | "aborted")
+                )
+                || !(message["stopReason"] == "toolUse"
+                    || content.iter().any(|block| block["type"] == "toolCall"))
+            {
+                return;
+            }
+            (message, "text")
+        }
+        "codex" if value["type"] == "response_item" => {
+            let message = &value["payload"];
+            if message["type"] != "message"
+                || message["role"] != "assistant"
+                || message["phase"] != "commentary"
+            {
+                return;
+            }
+            (message, "output_text")
+        }
+        _ => return,
+    };
+    let Some(content) = message["content"].as_array() else {
+        return;
+    };
+    let mut separated = false;
+    for part in content
+        .iter()
+        .filter(|block| block["type"] == block_type)
+        .filter_map(|block| block["text"].as_str())
+        .filter(|part| !part.is_empty())
+    {
+        if !separated {
+            // Include the separator in deltas so consecutive polls do not join
+            // separate assistant messages into one word.
+            append_progress_suffix(text, "\n\n");
+            separated = true;
+        }
+        append_progress_suffix(text, part);
+    }
+}
+
+fn append_progress_suffix(text: &mut String, part: &str) {
+    let mut start = part.len().saturating_sub(MAX_PROGRESS_TEXT_BYTES);
+    while !part.is_char_boundary(start) {
+        start += 1;
+    }
+    if start > 0 {
+        text.clear();
+    }
+    let part = &part[start..];
+    let mut remove = (text.len() + part.len()).saturating_sub(MAX_PROGRESS_TEXT_BYTES);
+    while !text.is_char_boundary(remove) {
+        remove += 1;
+    }
+    text.drain(..remove);
+    text.push_str(part);
+}
+
 #[derive(Clone, Copy)]
 struct FileIdentity {
     path_hash: u64,
@@ -760,6 +1127,683 @@ mod tests {
             value["id"] = json!(id);
         }
         format!("{value}\n")
+    }
+
+    fn progress_user() -> String {
+        format!(
+            "{}\n",
+            json!({"type":"message","message":{"role":"user","content":"PRIVATE_PROMPT"}})
+        )
+    }
+
+    fn progress_comment(text: &str) -> String {
+        omp_message(
+            None,
+            "toolUse",
+            json!([
+                {"type":"thinking","thinking":"PRIVATE_REASONING"},
+                {"type":"text","text":text},
+                {"type":"toolCall","name":"PRIVATE_TOOL","arguments":{"text":"PRIVATE_ARGUMENTS"}}
+            ]),
+        )
+    }
+
+    #[test]
+    fn progress_new_run_recovers_latest_commentary_from_late_transcript() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+        write!(
+            file,
+            "{}{}{}{}{}{}",
+            omp_header("late-progress", dir.path()),
+            progress_user(),
+            progress_comment("Earlier turn"),
+            omp_message(
+                None,
+                "stop",
+                json!([{"type":"text","text":"Earlier final"}])
+            ),
+            progress_user(),
+            progress_comment("Current visible update"),
+        )
+        .unwrap();
+        let baseline = read_progress(
+            "omp",
+            "late-progress",
+            "conversation",
+            Some(file.path()),
+            None,
+            false,
+        )
+        .unwrap();
+        assert!(baseline.text.is_empty());
+        let current = read_progress(
+            "omp",
+            "late-progress",
+            "conversation",
+            Some(file.path()),
+            None,
+            true,
+        )
+        .unwrap();
+        assert_eq!(current.text, "\n\nCurrent visible update");
+        write!(file, "{}", progress_comment("Next visible update")).unwrap();
+        let next = read_progress(
+            "omp",
+            "late-progress",
+            "conversation",
+            Some(file.path()),
+            Some(&current.cursor),
+            false,
+        )
+        .unwrap();
+        assert_eq!(next.text, "\n\nNext visible update");
+    }
+
+    #[test]
+    fn progress_omp_exports_only_proven_commentary_and_keeps_finals_independent() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+        write!(
+            file,
+            "{}{}",
+            omp_header("progress", dir.path()),
+            progress_user()
+        )
+        .unwrap();
+        let base = read_progress(
+            "omp",
+            "progress",
+            "conversation",
+            Some(file.path()),
+            None,
+            false,
+        )
+        .unwrap();
+        let final_base = read("omp", "progress", "conversation", Some(file.path()), None).unwrap();
+        for role in ["toolResult", "developer", "bashExecution"] {
+            writeln!(file, "{}", json!({"type":"message","message":{"role":role,"stopReason":"toolUse","content":[{"type":"text","text":"PRIVATE_ROLE"}]}})).unwrap();
+        }
+        for stop in ["error", "aborted", "unknown"] {
+            write!(
+                file,
+                "{}",
+                omp_message(None, stop, json!([{"type":"text","text":"PRIVATE_STOP"}]))
+            )
+            .unwrap();
+        }
+        write!(file, "{}", progress_comment("Visible update")).unwrap();
+        writeln!(file, "{}", json!({"type":"message","message":{"role":"assistant","content":[
+            {"type":"text","text":"Tool-bearing update"}, {"type":"toolCall","arguments":{"text":"PRIVATE_ARGUMENTS"}}
+        ]}})).unwrap();
+        write!(
+            file,
+            "{}",
+            omp_message(
+                None,
+                "length",
+                json!([
+                    {"type":"text","text":"Separate final"},
+                    {"type":"toolCall","arguments":{"text":"PRIVATE_FINAL_TOOL"}}
+                ])
+            )
+        )
+        .unwrap();
+        let result = read_progress(
+            "omp",
+            "progress",
+            "conversation",
+            Some(file.path()),
+            Some(&base.cursor),
+            false,
+        )
+        .unwrap();
+        assert_eq!(result.text, "\n\nVisible update\n\nTool-bearing update");
+        assert_eq!(result.turn_id, base.turn_id);
+        let decoded = String::from_utf8(URL_SAFE_NO_PAD.decode(&result.cursor).unwrap()).unwrap();
+        assert!(!decoded.contains("PRIVATE"));
+        assert!(!decoded.contains("Visible update"));
+        let finals = read(
+            "omp",
+            "progress",
+            "conversation",
+            Some(file.path()),
+            Some(&final_base.cursor),
+        )
+        .unwrap();
+        assert_eq!(
+            finals
+                .messages
+                .iter()
+                .map(|message| message.text.as_str())
+                .collect::<Vec<_>>(),
+            ["Separate final"]
+        );
+        let again = read_progress(
+            "omp",
+            "progress",
+            "conversation",
+            Some(file.path()),
+            Some(&result.cursor),
+            false,
+        )
+        .unwrap();
+        assert!(again.text.is_empty());
+        assert_eq!(again.cursor, result.cursor);
+    }
+
+    #[test]
+    fn progress_baseline_does_not_replay_partial_records_and_new_partials_wait() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+        let historical = progress_comment("Historical partial");
+        write!(
+            file,
+            "{}{}{}",
+            omp_header("partial-progress", dir.path()),
+            progress_user(),
+            &historical[..historical.len() - 1]
+        )
+        .unwrap();
+        let base = read_progress(
+            "omp",
+            "partial-progress",
+            "conversation",
+            Some(file.path()),
+            None,
+            false,
+        )
+        .unwrap();
+        assert!(base.text.is_empty());
+        assert!(base.turn_id.is_some());
+        writeln!(file).unwrap();
+        let committed = read_progress(
+            "omp",
+            "partial-progress",
+            "conversation",
+            Some(file.path()),
+            Some(&base.cursor),
+            false,
+        )
+        .unwrap();
+        assert!(committed.text.is_empty());
+        let record = progress_comment("New complete commentary");
+        write!(file, "{}", &record[..record.len() - 1]).unwrap();
+        let pending = read_progress(
+            "omp",
+            "partial-progress",
+            "conversation",
+            Some(file.path()),
+            Some(&committed.cursor),
+            false,
+        )
+        .unwrap();
+        assert!(pending.text.is_empty());
+        assert_eq!(pending.cursor, committed.cursor);
+        writeln!(file).unwrap();
+        let ready = read_progress(
+            "omp",
+            "partial-progress",
+            "conversation",
+            Some(file.path()),
+            Some(&pending.cursor),
+            false,
+        )
+        .unwrap();
+        assert_eq!(ready.text, "\n\nNew complete commentary");
+    }
+
+    #[test]
+    fn progress_turn_changes_drop_old_text_but_not_mid_turn_steering() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+        write!(
+            file,
+            "{}{}",
+            omp_header("turns-progress", dir.path()),
+            progress_user()
+        )
+        .unwrap();
+        let base = read_progress(
+            "omp",
+            "turns-progress",
+            "conversation",
+            Some(file.path()),
+            None,
+            false,
+        )
+        .unwrap();
+        write!(
+            file,
+            "{}{}{}",
+            progress_comment("Old turn"),
+            progress_user(),
+            progress_comment("New turn")
+        )
+        .unwrap();
+        writeln!(file, "{}", json!({"type":"message","message":{"role":"user","steering":true,"content":"PRIVATE_STEER"}})).unwrap();
+        write!(file, "{}", progress_comment("Same turn")).unwrap();
+        let result = read_progress(
+            "omp",
+            "turns-progress",
+            "conversation",
+            Some(file.path()),
+            Some(&base.cursor),
+            false,
+        )
+        .unwrap();
+        assert_ne!(result.turn_id, base.turn_id);
+        assert_eq!(result.text, "\n\nNew turn\n\nSame turn");
+        write!(file, "{}", progress_user()).unwrap();
+        let next = read_progress(
+            "omp",
+            "turns-progress",
+            "conversation",
+            Some(file.path()),
+            Some(&result.cursor),
+            false,
+        )
+        .unwrap();
+        assert_ne!(next.turn_id, result.turn_id);
+        assert!(next.text.is_empty());
+    }
+
+    #[test]
+    fn progress_codex_uses_explicit_turns_and_never_reasoning_or_event_duplicates() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+        write!(file, "{}", codex_header("codex-progress", dir.path())).unwrap();
+        writeln!(
+            file,
+            "{}",
+            json!({"type":"event_msg","payload":{"type":"task_started","turn_id":"turn-one"}})
+        )
+        .unwrap();
+        write!(
+            file,
+            "{}",
+            codex_message(
+                None,
+                "commentary",
+                json!([{"type":"output_text","text":"History"}])
+            )
+        )
+        .unwrap();
+        let base = read_progress(
+            "codex",
+            "codex-progress",
+            "conversation",
+            Some(file.path()),
+            None,
+            false,
+        )
+        .unwrap();
+        assert_eq!(base.turn_id.as_deref(), Some("turn-one"));
+        assert!(base.text.is_empty());
+        writeln!(
+            file,
+            "{}",
+            json!({"type":"event_msg","payload":{"type":"turn_started","turn_id":"turn-two"}})
+        )
+        .unwrap();
+        writeln!(
+            file,
+            "{}",
+            json!({"type":"event_msg","payload":{"type":"user_message","message":"PRIVATE_USER"}})
+        )
+        .unwrap();
+        writeln!(
+            file,
+            "{}",
+            json!({"type":"turn_context","payload":{"turn_id":"turn-two"}})
+        )
+        .unwrap();
+        for role in ["user", "tool", "developer"] {
+            writeln!(file, "{}", json!({"type":"response_item","payload":{"type":"message","role":role,"phase":"commentary","content":[{"type":"output_text","text":"PRIVATE_ROLE"}]}})).unwrap();
+        }
+        writeln!(file, "{}", json!({"type":"event_msg","payload":{"type":"agent_message","phase":"commentary","message":"PRIVATE_DUPLICATE"}})).unwrap();
+        writeln!(file, "{}", json!({"type":"response_item","payload":{"type":"function_call_output","output":"PRIVATE_RESULT"}})).unwrap();
+        write!(
+            file,
+            "{}",
+            codex_message(
+                None,
+                "analysis",
+                json!([{"type":"output_text","text":"PRIVATE_ANALYSIS"}])
+            )
+        )
+        .unwrap();
+        write!(file, "{}", codex_message(None, "commentary", json!([
+            {"type":"reasoning","text":"PRIVATE_REASONING"}, {"type":"output_text","text":"Codex update"}
+        ]))).unwrap();
+        let result = read_progress(
+            "codex",
+            "codex-progress",
+            "conversation",
+            Some(file.path()),
+            Some(&base.cursor),
+            false,
+        )
+        .unwrap();
+        assert_eq!(result.turn_id.as_deref(), Some("turn-two"));
+        assert_eq!(result.text, "\n\nCodex update");
+        write!(
+            file,
+            "{}",
+            codex_message(
+                None,
+                "final_answer",
+                json!([{"type":"output_text","text":"FINAL"}])
+            )
+        )
+        .unwrap();
+        let finished = read_progress(
+            "codex",
+            "codex-progress",
+            "conversation",
+            Some(file.path()),
+            Some(&result.cursor),
+            false,
+        )
+        .unwrap();
+        assert!(finished.text.is_empty());
+    }
+
+    #[test]
+    fn progress_replacement_truncation_and_session_change_rebaseline_without_replay() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("progress.jsonl");
+        fs::write(
+            &path,
+            format!(
+                "{}{}{}",
+                omp_header("reset-progress", dir.path()),
+                progress_user(),
+                progress_comment("Old historical text")
+            ),
+        )
+        .unwrap();
+        let base = read_progress(
+            "omp",
+            "reset-progress",
+            "conversation",
+            Some(&path),
+            None,
+            false,
+        )
+        .unwrap();
+        fs::write(
+            &path,
+            format!(
+                "{}{}",
+                omp_header("reset-progress", dir.path()),
+                progress_user()
+            ),
+        )
+        .unwrap();
+        let truncated = read_progress(
+            "omp",
+            "reset-progress",
+            "conversation",
+            Some(&path),
+            Some(&base.cursor),
+            false,
+        )
+        .unwrap();
+        assert!(truncated.reset);
+        assert!(truncated.text.is_empty());
+        let replacement = dir.path().join("replacement");
+        fs::write(
+            &replacement,
+            format!(
+                "{}{}{}",
+                omp_header("reset-progress", dir.path()),
+                progress_user(),
+                progress_comment("Replacement history")
+            ),
+        )
+        .unwrap();
+        fs::rename(&replacement, &path).unwrap();
+        let replaced = read_progress(
+            "omp",
+            "reset-progress",
+            "conversation",
+            Some(&path),
+            Some(&truncated.cursor),
+            false,
+        )
+        .unwrap();
+        assert!(replaced.reset);
+        assert!(replaced.text.is_empty());
+        fs::write(
+            &path,
+            format!(
+                "{}{}{}",
+                omp_header("new-session", dir.path()),
+                progress_user(),
+                progress_comment("New session history")
+            ),
+        )
+        .unwrap();
+        let changed = read_progress(
+            "omp",
+            "new-session",
+            "new-conversation",
+            Some(&path),
+            Some(&replaced.cursor),
+            false,
+        )
+        .unwrap();
+        assert!(changed.reset);
+        assert!(changed.text.is_empty());
+    }
+
+    #[test]
+    fn progress_bounds_unicode_tail_and_fails_closed_without_turn_metadata() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+        write!(file, "{}", omp_header("bounded-progress", dir.path())).unwrap();
+        let base = read_progress(
+            "omp",
+            "bounded-progress",
+            "conversation",
+            Some(file.path()),
+            None,
+            false,
+        )
+        .unwrap();
+        write!(file, "{}", progress_comment("No trustworthy turn")).unwrap();
+        let unknown = read_progress(
+            "omp",
+            "bounded-progress",
+            "conversation",
+            Some(file.path()),
+            Some(&base.cursor),
+            false,
+        )
+        .unwrap();
+        assert!(unknown.text.is_empty());
+        assert!(unknown.turn_id.is_none());
+        write!(
+            file,
+            "{}{}",
+            progress_user(),
+            progress_comment(&format!("{}newest", "界".repeat(MAX_PROGRESS_TEXT_BYTES)))
+        )
+        .unwrap();
+        let result = read_progress(
+            "omp",
+            "bounded-progress",
+            "conversation",
+            Some(file.path()),
+            Some(&unknown.cursor),
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            result.text,
+            format!("{}newest", "界".repeat((MAX_PROGRESS_TEXT_BYTES - 6) / 3))
+        );
+        let unsupported = read_progress("claude", "", "", None, Some("invalid"), false).unwrap();
+        assert!(!unsupported.supported);
+        assert!(unsupported.text.is_empty());
+    }
+
+    #[test]
+    fn progress_read_errors_do_not_consume_final_messages() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+        write!(file, "{}", omp_header("independent-progress", dir.path())).unwrap();
+        let base = read(
+            "omp",
+            "independent-progress",
+            "conversation",
+            Some(file.path()),
+            None,
+        )
+        .unwrap();
+        write!(
+            file,
+            "{}",
+            omp_message(
+                None,
+                "stop",
+                json!([{"type":"text","text":"Still delivered"}])
+            )
+        )
+        .unwrap();
+        assert!(
+            read_progress(
+                "omp",
+                "independent-progress",
+                "conversation",
+                Some(file.path()),
+                Some("invalid"),
+                false
+            )
+            .is_err()
+        );
+        let finals = read(
+            "omp",
+            "independent-progress",
+            "conversation",
+            Some(file.path()),
+            Some(&base.cursor),
+        )
+        .unwrap();
+        assert_eq!(finals.messages[0].text, "Still delivered");
+    }
+
+    #[test]
+    fn progress_large_backlog_resets_to_recent_turn_without_replaying() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+        write!(
+            file,
+            "{}{}",
+            omp_header("backlog-progress", dir.path()),
+            progress_user()
+        )
+        .unwrap();
+        let base = read_progress(
+            "omp",
+            "backlog-progress",
+            "conversation",
+            Some(file.path()),
+            None,
+            false,
+        )
+        .unwrap();
+        writeln!(file, "{}", json!({"type":"message","message":{"role":"toolResult","content":"x".repeat(MAX_SCAN_BYTES as usize)}})).unwrap();
+        write!(
+            file,
+            "{}{}",
+            progress_user(),
+            progress_comment("Skipped backlog")
+        )
+        .unwrap();
+        let reset = read_progress(
+            "omp",
+            "backlog-progress",
+            "conversation",
+            Some(file.path()),
+            Some(&base.cursor),
+            false,
+        )
+        .unwrap();
+        assert!(reset.reset);
+        assert!(reset.text.is_empty());
+        assert_ne!(reset.turn_id, base.turn_id);
+        write!(file, "{}", progress_comment("Newest update")).unwrap();
+        let newest = read_progress(
+            "omp",
+            "backlog-progress",
+            "conversation",
+            Some(file.path()),
+            Some(&reset.cursor),
+            false,
+        )
+        .unwrap();
+        assert_eq!(newest.text, "\n\nNewest update");
+        assert!(!newest.reset);
+    }
+
+    #[test]
+    fn progress_malformed_record_cannot_hide_a_turn_boundary() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+        write!(
+            file,
+            "{}{}",
+            omp_header("malformed-progress", dir.path()),
+            progress_user()
+        )
+        .unwrap();
+        let base = read_progress(
+            "omp",
+            "malformed-progress",
+            "conversation",
+            Some(file.path()),
+            None,
+            false,
+        )
+        .unwrap();
+        write!(
+            file,
+            "{}invalid json\n{}",
+            progress_comment("Old text"),
+            progress_comment("Ambiguous turn")
+        )
+        .unwrap();
+        let result = read_progress(
+            "omp",
+            "malformed-progress",
+            "conversation",
+            Some(file.path()),
+            Some(&base.cursor),
+            false,
+        )
+        .unwrap();
+        assert!(result.reset);
+        assert!(result.text.is_empty());
+        assert!(result.turn_id.is_none());
+        write!(
+            file,
+            "{}{}",
+            progress_user(),
+            progress_comment("Verified new turn")
+        )
+        .unwrap();
+        let recovered = read_progress(
+            "omp",
+            "malformed-progress",
+            "conversation",
+            Some(file.path()),
+            Some(&result.cursor),
+            false,
+        )
+        .unwrap();
+        assert_eq!(recovered.text, "\n\nVerified new turn");
     }
 
     const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";

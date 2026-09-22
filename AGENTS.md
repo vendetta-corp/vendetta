@@ -38,6 +38,12 @@ credentials, or network is required. Optional messaging is explicitly configured
   OMP/Codex replies use exact transcripts; other providers use explicitly untrusted
   terminal snapshots, never presented as parsed assistant replies. Baseline startup
   and replacement processes without replaying old terminal contents.
+  OMP/Codex progress edits the exact running-message receipt with confirmed public
+  commentary only, keeping the newest 4,000 UTF-16 units and throttling edits.
+  Final answers stay separate. Never export reasoning, tool output, or arguments.
+  Baseline restarts without replay; recover late transcripts only for observed
+  new runs. Keep progress text in memory and uncertain edits unreplayed, without
+  blocking final delivery.
   OMP/OpenCode ordinary questions use native APIs and retain the local UI; custom
   replies bind to exact question prompts. Stale answers must never become ordinary
   input. Provider approvals remain local. Native image input uses the same guarded

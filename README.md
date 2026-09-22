@@ -220,6 +220,20 @@ disabled. HTTP requests run in-process with bounded deadlines; only explicit
 rate-limit rejections receive a bounded retry. Uncertain sends, topic mutations,
 input, or interrupts are never automatically replayed.
 
+For **OMP and Codex**, “Agent is running.” becomes one editable progress message.
+It contains only confirmed, user-visible assistant commentary from the exact
+conversation transcript—not private reasoning, tool output, or tool arguments.
+Updates are throttled to about once every two seconds. The message keeps the
+newest text within **4,000 UTF-16 units**, including its header, and stays plain
+text. The completed answer is sent separately with the usual formatting and images.
+
+Progress starts with newly observed turns; restarting the worker does not replay
+old commentary. Commentary stays in memory, while the checkpoint retains only
+the running message ID and process/turn identity. An uncertain send or edit stops
+progress updates for that conversation without blocking final replies or replaying
+the uncertain request. Other providers retain their existing status notices and
+labelled terminal snapshots. This feature does not require an extension reload.
+
 #### Questions and photos
 
 | Provider | Ordinary questions | Incoming photos | Automatic outgoing images |

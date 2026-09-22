@@ -40,6 +40,17 @@ enum RequestBody<'a> {
     },
 }
 
+#[derive(Debug)]
+struct MessageNotModified;
+
+impl std::fmt::Display for MessageNotModified {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("Telegram message is not modified")
+    }
+}
+
+impl std::error::Error for MessageNotModified {}
+
 // Deliberately not Debug: the API URL necessarily embeds the credential.
 pub(crate) struct Telegram {
     agent: ureq::Agent,
@@ -244,6 +255,20 @@ impl Telegram {
                 retried = true;
                 continue;
             }
+            if method == "editMessageText"
+                && (status == 400 || status == 200)
+                && envelope["ok"] == false
+                && envelope["error_code"] == 400
+                && matches!(
+                    envelope["description"].as_str(),
+                    Some("Bad Request: message is not modified")
+                        | Some(
+                            "Bad Request: message is not modified: specified new message content and reply markup are exactly the same as a current content and reply markup of the message"
+                        )
+                )
+            {
+                return Err(MessageNotModified.into());
+            }
             ensure!(
                 (200..300).contains(&status),
                 "Telegram {method} HTTP failure ({status}); outcome may be uncertain"
@@ -381,7 +406,15 @@ impl Transport for Telegram {
         Ok(rendering::render(text, format))
     }
 
+    fn render_progress(&self, text: &str) -> Result<Rendered> {
+        Ok(rendering::render_progress(text))
+    }
+
     fn send(&mut self, destination: &Destination, message: &Rendered) -> Result<()> {
+        self.send_tracked(destination, message).map(|_| ())
+    }
+
+    fn send_tracked(&mut self, destination: &Destination, message: &Rendered) -> Result<String> {
         let mut payload = self.destination(destination, false)?;
         let text = message.payload["text"]
             .as_str()
@@ -402,7 +435,68 @@ impl Transport for Telegram {
             payload["reply_markup"] = inline_keyboard(markup)?;
         }
         let result = self.request("sendMessage", &payload)?;
-        self.check_sent(&result, &payload)
+        self.check_sent(&result, &payload)?;
+        Ok(result["message_id"]
+            .as_i64()
+            .context("Missing message receipt")?
+            .to_string())
+    }
+
+    fn edit(
+        &mut self,
+        destination: &Destination,
+        message_id: &str,
+        message: &Rendered,
+    ) -> Result<()> {
+        let expected_destination = self.destination(destination, false)?;
+        let id = message_id
+            .parse::<i64>()
+            .ok()
+            .filter(|id| *id > 0 && id.to_string() == message_id)
+            .ok_or_else(|| anyhow!("Invalid Telegram message ID"))?;
+        let fields = message
+            .payload
+            .as_object()
+            .ok_or_else(|| anyhow!("Invalid rendered Telegram progress"))?;
+        ensure!(
+            fields
+                .keys()
+                .all(|key| matches!(key.as_str(), "text" | "entities" | "link_preview_options"))
+                && message.payload["entities"]
+                    .as_array()
+                    .is_some_and(Vec::is_empty)
+                && message.payload["link_preview_options"] == json!({"is_disabled": true}),
+            "Telegram progress must be plain text without buttons or previews"
+        );
+        let text = message.payload["text"]
+            .as_str()
+            .ok_or_else(|| anyhow!("Invalid rendered Telegram text"))?;
+        ensure!(
+            !text.is_empty()
+                && text.encode_utf16().take(rendering::MAX_UNITS + 1).count()
+                    <= rendering::MAX_UNITS,
+            "Rendered Telegram text exceeds message bounds"
+        );
+        // Telegram edits use chat/message IDs, not a topic field. Verify the
+        // returned topic against the same destination used for the tracked send.
+        let payload = json!({
+            "chat_id": self.owner_id,
+            "message_id": id,
+            "text": text,
+            "entities": [],
+            "link_preview_options": {"is_disabled": true},
+        });
+        let result = match self.request("editMessageText", &payload) {
+            Ok(result) => result,
+            Err(error) if error.is::<MessageNotModified>() => return Ok(()),
+            Err(error) => return Err(error),
+        };
+        self.check_sent(&result, &expected_destination)?;
+        ensure!(
+            result["message_id"].as_i64() == Some(id),
+            "Telegram edit invalid success response; outcome may be uncertain"
+        );
+        Ok(())
     }
 
     fn download(&mut self, photo: &RemotePhoto) -> Result<Image> {
@@ -1328,6 +1422,207 @@ mod tests {
         );
         assert_eq!(requests[5].1["text"], "<b>literal</b>");
         assert!(requests[5].1.get("parse_mode").is_none());
+    }
+
+    #[test]
+    fn tracked_send_receipt_pins_progress_edit_to_message_and_chat() {
+        let server = Server::new(vec![identity(), sent(), sent()]);
+        let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
+        let initial = bot.render_progress("").unwrap();
+        let id = bot.send_tracked(&destination(), &initial).unwrap();
+        assert_eq!(id, "8");
+        let progress = bot
+            .render_progress("**literal** https://example.org")
+            .unwrap();
+        bot.edit(&destination(), &id, &progress).unwrap();
+        let requests = server.requests();
+        assert_eq!(requests[1].0, "sendMessage");
+        assert_eq!(requests[1].1["chat_id"], 42);
+        assert_eq!(requests[1].1["message_thread_id"], 7);
+        assert_eq!(
+            requests[2],
+            (
+                "editMessageText".to_owned(),
+                json!({
+                    "chat_id": 42,
+                    "message_id": 8,
+                    "text": "Agent is running.\n\n**literal** https://example.org",
+                    "entities": [],
+                    "link_preview_options": {"is_disabled": true},
+                })
+            )
+        );
+    }
+
+    #[test]
+    fn tracked_sends_reject_malformed_or_misdirected_receipts() {
+        for result in [
+            json!(true),
+            json!({"message_id": 0, "chat": {"id": 42}, "message_thread_id": 7}),
+            json!({"message_id": "8", "chat": {"id": 42}, "message_thread_id": 7}),
+            json!({"message_id": 8, "chat": {"id": 43}, "message_thread_id": 7}),
+            json!({"message_id": 8, "chat": {"id": 42}, "message_thread_id": 9}),
+            json!({"message_id": 8, "chat": {"id": 42}}),
+        ] {
+            let server = Server::new(vec![
+                identity(),
+                Reply::json(200, json!({"ok": true, "result": result})),
+            ]);
+            let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
+            let progress = bot.render_progress("working").unwrap();
+            let error = bot.send_tracked(&destination(), &progress).unwrap_err();
+            assert!(error.to_string().contains("outcome may be uncertain"));
+            assert_eq!(server.requests().len(), 2);
+        }
+    }
+
+    #[test]
+    fn edits_reject_wrong_message_chat_topic_and_nonmessage_receipts() {
+        for result in [
+            json!(true),
+            json!({"message_id": 9, "chat": {"id": 42}, "message_thread_id": 7}),
+            json!({"message_id": 8, "chat": {"id": 43}, "message_thread_id": 7}),
+            json!({"message_id": 8, "chat": {"id": 42}, "message_thread_id": 9}),
+            json!({"message_id": 8, "chat": {"id": 42}}),
+        ] {
+            let server = Server::new(vec![
+                identity(),
+                Reply::json(200, json!({"ok": true, "result": result})),
+            ]);
+            let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
+            let progress = bot.render_progress("working").unwrap();
+            let error = bot.edit(&destination(), "8", &progress).unwrap_err();
+            assert!(error.to_string().contains("outcome may be uncertain"));
+            let requests = server.requests();
+            assert_eq!(requests.len(), 2);
+            assert_eq!(requests[1].0, "editMessageText");
+        }
+    }
+
+    #[test]
+    fn edits_reject_unsafe_payloads_and_targets_before_network_mutation() {
+        let server = Server::new(vec![identity()]);
+        let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
+        let progress = bot.render_progress("working").unwrap();
+        for id in ["0", "-1", "08", "+8", "8 ", "9223372036854775808"] {
+            assert!(bot.edit(&destination(), id, &progress).is_err());
+        }
+        let mut forbidden = destination();
+        forbidden.channel = "43".to_owned();
+        assert!(bot.edit(&forbidden, "8", &progress).is_err());
+        forbidden = destination();
+        forbidden.thread = Some("07".to_owned());
+        assert!(bot.edit(&forbidden, "8", &progress).is_err());
+        for (key, value) in [
+            ("chat_id", json!(43)),
+            ("message_thread_id", json!(9)),
+            ("message_id", json!(9)),
+            ("parse_mode", json!("HTML")),
+            ("reply_markup", json!({"inline_keyboard": []})),
+            (
+                "entities",
+                json!([{"type": "text_link", "offset": 0, "length": 1, "url": "https://example.org"}]),
+            ),
+            ("link_preview_options", json!({"is_disabled": false})),
+            ("text", json!("")),
+            (
+                "text",
+                json!("\u{1f680}".repeat(rendering::MAX_UNITS / 2 + 1)),
+            ),
+        ] {
+            let mut invalid = bot.render_progress("working").unwrap();
+            invalid.payload[key] = value;
+            assert!(bot.edit(&destination(), "8", &invalid).is_err());
+        }
+        assert_eq!(server.requests().len(), 1);
+    }
+
+    #[test]
+    fn only_exact_not_modified_edit_responses_are_idempotent_success() {
+        for description in [
+            "Bad Request: message is not modified",
+            "Bad Request: message is not modified: specified new message content and reply markup are exactly the same as a current content and reply markup of the message",
+        ] {
+            let server = Server::new(vec![
+                identity(),
+                Reply::json(
+                    400,
+                    json!({"ok": false, "error_code": 400, "description": description}),
+                ),
+            ]);
+            let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
+            let progress = bot.render_progress("working").unwrap();
+            bot.edit(&destination(), "8", &progress).unwrap();
+            let requests = server.requests();
+            assert_eq!(requests.len(), 2);
+            assert_eq!(requests[1].0, "editMessageText");
+        }
+        for (status, code, description) in [
+            (
+                400,
+                400,
+                "Bad Request: message is not modified; other error",
+            ),
+            (500, 400, "Bad Request: message is not modified"),
+            (400, 403, "Bad Request: message is not modified"),
+        ] {
+            let server = Server::new(vec![
+                identity(),
+                Reply::json(
+                    status,
+                    json!({"ok": false, "error_code": code, "description": description}),
+                ),
+            ]);
+            let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
+            let progress = bot.render_progress("working").unwrap();
+            assert!(bot.edit(&destination(), "8", &progress).is_err());
+            assert_eq!(server.requests().len(), 2);
+        }
+        let server = Server::new(vec![
+            identity(),
+            Reply::json(
+                400,
+                json!({"ok": false, "error_code": 400, "description": "Bad Request: message is not modified"}),
+            ),
+        ]);
+        let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
+        let progress = bot.render_progress("working").unwrap();
+        assert!(bot.send_tracked(&destination(), &progress).is_err());
+        assert_eq!(server.requests().len(), 2);
+    }
+
+    #[test]
+    fn uncertain_edits_are_redacted_and_never_replayed_or_sent_as_new() {
+        let marker = "private-progress-and-untrusted-response";
+        let disconnected = Reply {
+            disconnect: true,
+            ..sent()
+        };
+        let malformed = Reply {
+            body: format!("<html>{marker}</html>").into_bytes(),
+            ..sent()
+        };
+        for reply in [
+            disconnected,
+            malformed,
+            Reply::json(500, json!({"ok": false, "description": marker})),
+            Reply::json(200, json!({"ok": true, "result": null})),
+        ] {
+            let server = Server::new(vec![identity(), reply]);
+            let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
+            let progress = bot.render_progress(marker).unwrap();
+            let error = format!(
+                "{:#}",
+                bot.edit(&destination(), "8", &progress).unwrap_err()
+            );
+            assert!(error.contains("outcome may be uncertain"));
+            assert!(!error.contains(marker));
+            assert!(!error.contains(&test_token()));
+            assert!(!error.contains("http"));
+            let requests = server.requests();
+            assert_eq!(requests.len(), 2);
+            assert_eq!(requests[1].0, "editMessageText");
+        }
     }
 
     #[test]

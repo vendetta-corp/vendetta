@@ -124,7 +124,15 @@ pub(crate) trait Transport: Send {
     fn rename(&mut self, destination: &Destination, name: &str) -> Result<()>;
     fn set_closed(&mut self, destination: &Destination, closed: bool) -> Result<()>;
     fn render(&self, text: &str, format: Format) -> Result<Vec<Rendered>>;
+    fn render_progress(&self, text: &str) -> Result<Rendered>;
     fn send(&mut self, destination: &Destination, message: &Rendered) -> Result<()>;
+    fn send_tracked(&mut self, destination: &Destination, message: &Rendered) -> Result<String>;
+    fn edit(
+        &mut self,
+        destination: &Destination,
+        message_id: &str,
+        message: &Rendered,
+    ) -> Result<()>;
     fn download(&mut self, photo: &RemotePhoto) -> Result<crate::media::Image>;
     fn send_image(
         &mut self,

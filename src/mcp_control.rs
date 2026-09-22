@@ -92,6 +92,14 @@ struct ReadMessages {
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct ReadProgress {
+    id: String,
+    cursor: Option<String>,
+    #[serde(default)]
+    from_turn_start: bool,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Send {
     id: String,
     text: String,
@@ -452,6 +460,29 @@ impl Control {
                     "reset": result.reset,
                     "untrusted": true,
                     "local_root": local_root,
+                }))
+            }
+            "read_agent_progress" => {
+                let args: ReadProgress = serde_json::from_value(arguments)?;
+                let (provider, session_id, conversation, hint) = self.message_target(&args.id)?;
+                let result = mcp_messages::read_progress(
+                    &provider,
+                    &session_id,
+                    &conversation,
+                    hint.as_deref(),
+                    args.cursor.as_deref(),
+                    args.from_turn_start,
+                )?;
+                if let Some(path) = result.path {
+                    self.transcript_paths.insert(args.id.clone(), path);
+                }
+                Ok(json!({
+                    "id": args.id,
+                    "supported": result.supported,
+                    "cursor": result.cursor,
+                    "text": result.text,
+                    "turn_id": result.turn_id,
+                    "reset": result.reset,
                 }))
             }
             "read_agent_question" => {
