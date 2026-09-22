@@ -255,6 +255,11 @@ that prompt, not an unrelated message. Local answers win normally; stale buttons
 and old question replies cannot become new agent prompts. Question content and
 answers stay in memory, not the messaging checkpoint. Provider permission dialogs
 are never exposed as answerable questions.
+After an answer is accepted or cancelled, the buttons are removed from its tracked
+menu messages; the question text stays visible. Answering locally also clears those
+buttons on the next scan. Only message IDs are checkpointed, so cleanup survives a
+worker restart without storing questions or answers. Failed or uncertain answers
+keep their controls; uncertain keyboard edits are not replayed.
 
 Send a photo or JPEG/PNG/WebP image document with an optional caption. Muxscope
 checks downloaded format headers and dimensions, with limits of **8 MiB per image**

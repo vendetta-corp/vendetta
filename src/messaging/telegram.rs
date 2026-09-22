@@ -255,7 +255,7 @@ impl Telegram {
                 retried = true;
                 continue;
             }
-            if method == "editMessageText"
+            if matches!(method, "editMessageText" | "editMessageReplyMarkup")
                 && (status == 400 || status == 200)
                 && envelope["ok"] == false
                 && envelope["error_code"] == 400
@@ -499,6 +499,33 @@ impl Transport for Telegram {
         Ok(())
     }
 
+    fn clear_keyboard(&mut self, destination: &Destination, message_id: &str) -> Result<()> {
+        let expected = self.destination(destination, false)?;
+        let id = message_id
+            .parse::<i64>()
+            .ok()
+            .filter(|id| *id > 0 && id.to_string() == message_id)
+            .context("Invalid Telegram message ID")?;
+        let result = match self.request(
+            "editMessageReplyMarkup",
+            &json!({
+                "chat_id": self.owner_id,
+                "message_id": id,
+                "reply_markup": {"inline_keyboard": []},
+            }),
+        ) {
+            Ok(result) => result,
+            Err(error) if error.is::<MessageNotModified>() => return Ok(()),
+            Err(error) => return Err(error),
+        };
+        self.check_sent(&result, &expected)?;
+        ensure!(
+            result["message_id"].as_i64() == Some(id),
+            "Telegram keyboard edit invalid success response; outcome may be uncertain"
+        );
+        Ok(())
+    }
+
     fn download(&mut self, photo: &RemotePhoto) -> Result<Image> {
         ensure!(
             opaque(&photo.id, MAX_FILE_ID)
@@ -734,6 +761,7 @@ fn decode_update(update: &Value, owner: i64, account: &str) -> Result<Incoming> 
             incoming.callback = Some(Callback {
                 id: id.to_owned(),
                 data: data.to_owned(),
+                message_id: message["message_id"].as_i64().unwrap().to_string(),
             });
         }
     } else if message["from"]["id"].as_i64() == Some(owner)
@@ -1422,6 +1450,37 @@ mod tests {
         );
         assert_eq!(requests[5].1["text"], "<b>literal</b>");
         assert!(requests[5].1.get("parse_mode").is_none());
+    }
+
+    #[test]
+    fn clears_only_tracked_keyboard_and_accepts_already_cleared_receipt() {
+        let server = Server::new(vec![
+            identity(),
+            sent(),
+            sent(),
+            Reply::json(
+                400,
+                json!({"ok":false,"error_code":400,"description":"Bad Request: message is not modified"}),
+            ),
+        ]);
+        let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
+        let mut menu = bot.render("Choose", Format::Question).unwrap().remove(0);
+        menu.payload["reply_markup"] =
+            json!({"inline_keyboard":[[{"text":"One","callback_data":"q:opaque"}]]});
+        let id = bot.send_tracked(&destination(), &menu).unwrap();
+        bot.clear_keyboard(&destination(), &id).unwrap();
+        bot.clear_keyboard(&destination(), &id).unwrap();
+        let requests = server.requests();
+        assert_eq!(
+            requests[2],
+            (
+                "editMessageReplyMarkup".into(),
+                json!({
+                    "chat_id":42,"message_id":8,"reply_markup":{"inline_keyboard":[]},
+                })
+            )
+        );
+        assert_eq!(requests[3], requests[2]);
     }
 
     #[test]

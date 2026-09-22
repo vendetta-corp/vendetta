@@ -51,6 +51,9 @@ credentials, or network is required. Optional messaging is explicitly configured
   replies bind to exact question prompts. Stale answers must never become ordinary
   input. Provider approvals remain local. Native image input uses the same guarded
   bridge; other providers get explicitly labelled private-file/caption/path delivery.
+  Track question-menu receipts and remove their buttons after accepted answers,
+  cancellation, or local resolution. Preserve failed/uncertain answer controls;
+  keyboard cleanup must never replay an answer or an uncertain edit.
   Export only explicit final assistant images/links or owner-requested `/photo`
   files, never tool-viewed images or terminal references. Preserve whole-Markdown
   context across reply chunks, private cache bounds, and uncertain image receipts.

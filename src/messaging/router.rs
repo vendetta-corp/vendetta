@@ -27,6 +27,7 @@ const TOPICS_PER_TICK: usize = 8;
 const UPDATES_PER_TICK: usize = 16;
 const PAGES_PER_TICK: usize = 4;
 const CHUNKS_PER_DRAIN: usize = 16;
+const MAX_QUESTION_MENUS: usize = 128;
 // Linux flags, matching the notification worker's no-follow state handling.
 const NOFOLLOW: i32 = 0x20000;
 const NONBLOCK: i32 = 0x800;
@@ -170,6 +171,8 @@ struct Topic {
     question_id: Option<String>,
     #[serde(default)]
     question_pending: bool,
+    #[serde(default)]
+    question_menus: Vec<String>,
     #[serde(default)]
     running: Option<RunningMessage>,
 }
@@ -458,6 +461,11 @@ impl State {
                         .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))),
                 "Invalid question announcement identity"
             );
+            ensure!(
+                topic.question_menus.len() <= MAX_QUESTION_MENUS
+                    && topic.question_menus.iter().all(|id| bounded(id, 256)),
+                "Invalid question menu receipts"
+            );
             if let Some(running) = &topic.running {
                 ensure!(
                     bounded(&running.process_key, 8192)
@@ -744,6 +752,21 @@ impl Router {
             "An earlier notice for this destination has an uncertain outcome; it will not be replayed"
         );
         for (chunk, part) in parts.iter().enumerate() {
+            let menu_topic = if part.payload.get("reply_markup").is_some() {
+                let index = self
+                    .state
+                    .topics
+                    .iter()
+                    .position(|topic| topic.destination.as_ref() == Some(destination))
+                    .context("Question menu destination is unbound")?;
+                ensure!(
+                    self.state.topics[index].question_menus.len() < MAX_QUESTION_MENUS,
+                    "Too many outstanding question menus"
+                );
+                Some(index)
+            } else {
+                None
+            };
             self.active()?;
             self.state.notices.push(NoticeIntent {
                 destination: destination.clone(),
@@ -751,9 +774,20 @@ impl Router {
             });
             self.save()?;
             self.active()?;
-            self.transport.send(destination, part).map_err(|_| {
-                anyhow::anyhow!("Messaging notice outcome is uncertain; it will not be replayed")
-            })?;
+            if let Some(index) = menu_topic {
+                let id = self
+                    .transport
+                    .send_tracked(destination, part)
+                    .map_err(|_| anyhow::anyhow!("Question menu send outcome is uncertain"))?;
+                ensure!(bounded(&id, 256), "Invalid question menu receipt");
+                self.state.topics[index].question_menus.push(id);
+            } else {
+                self.transport.send(destination, part).map_err(|_| {
+                    anyhow::anyhow!(
+                        "Messaging notice outcome is uncertain; it will not be replayed"
+                    )
+                })?;
+            }
             self.state.notices.pop();
             self.save()?;
         }
@@ -952,6 +986,26 @@ impl Router {
         Ok(state)
     }
 
+    fn clear_question_menus(&mut self, index: usize) -> Result<bool> {
+        if self.state.topics[index].question_menus.is_empty() {
+            return Ok(true);
+        }
+        let destination = self.state.topics[index]
+            .destination
+            .clone()
+            .context("Question menu destination is unbound")?;
+        // Forget receipts before editing: an uncertain cleanup must never replay
+        // an answer or interfere with subsequent question/final delivery.
+        let menus = std::mem::take(&mut self.state.topics[index].question_menus);
+        self.save()?;
+        let mut cleared = true;
+        for id in menus {
+            self.active()?;
+            cleared &= self.transport.clear_keyboard(&destination, &id).is_ok();
+        }
+        Ok(cleared)
+    }
+
     fn show_question(&mut self, key: &str, destination: &Destination) -> Result<()> {
         let (text, markup) = self
             .questions
@@ -975,6 +1029,9 @@ impl Router {
         let id = state.question.as_ref().map(|question| question.id.clone());
         let changed = self.state.topics[index].question_id != id;
         let pending_changed = self.state.topics[index].question_pending != pending;
+        if changed {
+            self.clear_question_menus(index)?;
+        }
         if let Some(question) = state.question {
             if self
                 .questions
@@ -1080,6 +1137,23 @@ impl Router {
                 return Ok(true);
             }
         };
+        if let Some(callback) = &update.callback
+            && !self.state.topics[index]
+                .question_menus
+                .contains(&callback.message_id)
+        {
+            ensure!(
+                bounded(&callback.message_id, 256)
+                    && self.state.topics[index].question_menus.len() < MAX_QUESTION_MENUS,
+                "Invalid question menu receipt"
+            );
+            // A verified click also supplies the receipt for a menu already on
+            // screen before this worker began tracking question messages.
+            self.state.topics[index]
+                .question_menus
+                .push(callback.message_id.clone());
+            self.save()?;
+        }
         match action {
             Action::Selected(text) => self.callback_notice(update, &text),
             Action::Render => {
@@ -1133,9 +1207,12 @@ impl Router {
                 self.state.topics[index].question_pending = false;
                 self.questions.remove(key);
                 self.save()?;
+                let cleared = self.clear_question_menus(index)?;
                 self.callback_notice(
                     update,
-                    if cancel {
+                    if !cleared {
+                        "Answer accepted, but some menu buttons could not be cleared."
+                    } else if cancel {
                         "Question cancelled."
                     } else {
                         "Answer submitted."
@@ -1628,6 +1705,7 @@ impl Router {
             progress: Vec::new(),
             question_id: None,
             question_pending: false,
+            question_menus: Vec::new(),
             running: None,
         });
         self.save()?;
@@ -2085,6 +2163,7 @@ mod tests {
         tracked: Vec<(Destination, String)>,
         edits: Vec<(Destination, String, Value)>,
         fail_edit: bool,
+        cleared_keyboards: Vec<(Destination, String)>,
         calls: Vec<(String, Value)>,
         updates: Vec<(i64, String, Destination, bool)>,
         rich_updates: Vec<Incoming>,
@@ -2191,6 +2270,14 @@ mod tests {
                 .edits
                 .push((destination.clone(), id.into(), message.payload.clone()));
             ensure!(!harness.fail_edit, "lost edit receipt");
+            Ok(())
+        }
+        fn clear_keyboard(&mut self, destination: &Destination, id: &str) -> Result<()> {
+            let mut harness = self.0.lock();
+            harness
+                .cleared_keyboards
+                .push((destination.clone(), id.into()));
+            ensure!(!harness.fail_edit, "lost keyboard edit receipt");
             Ok(())
         }
         fn send(
@@ -3105,6 +3192,7 @@ mod tests {
         update.callback = Some(super::super::Callback {
             id: format!("callback-{sequence}"),
             data: data.into(),
+            message_id: harness.lock().tracked.last().unwrap().1.clone(),
         });
         harness.lock().rich_updates.push(update);
     }
@@ -3125,12 +3213,20 @@ mod tests {
         pending_question(&harness);
         router.tick().unwrap();
         let destination = router.state.topics[0].destination.clone().unwrap();
+        let menu_id = harness.lock().send_attempts.to_string();
+        // An already-visible menu can lack a saved receipt at worker startup.
+        router.state.topics[0].question_menus.clear();
+        router.save().unwrap();
         let data = button(&harness, "2");
         click(&harness, 1, super::tests::destination(Some("999")), &data);
         router.tick().unwrap();
         assert!(native_answers(&harness).is_empty());
         click(&harness, 2, destination.clone(), &data);
         router.tick().unwrap();
+        assert_eq!(
+            harness.lock().cleared_keyboards,
+            [(destination.clone(), menu_id)]
+        );
         assert_eq!(
             native_answers(&harness)[0]["answers"][0]["selected_options"],
             json!(["Choice B sentinel"])
@@ -3164,10 +3260,12 @@ mod tests {
         harness.lock().rich_updates.push(reply.clone());
         router.tick().unwrap();
         assert!(native_answers(&harness).is_empty());
+        let menus = harness.lock().tracked.clone();
         reply.sequence = 3;
         reply.reply_to = Some(reply_id);
         harness.lock().rich_updates.push(reply.clone());
         router.tick().unwrap();
+        assert_eq!(harness.lock().cleared_keyboards, menus);
         assert_eq!(
             native_answers(&harness)[0]["answers"][0]["custom_input"],
             "private custom sentinel"
@@ -3192,6 +3290,62 @@ mod tests {
     }
 
     #[test]
+    fn question_menu_receipts_survive_restart_and_clear_on_cancel_or_local_answer() {
+        for cancel in [false, true] {
+            let (directory, harness, mut router) = fixture("input");
+            pending_question(&harness);
+            router.tick().unwrap();
+            let destination = router.state.topics[0].destination.clone().unwrap();
+            let data = button(&harness, "Cancel");
+            let menus = harness.lock().tracked.clone();
+            drop(router);
+            let mut router = open(
+                directory.path().join("state.json"),
+                harness.clone(),
+                "",
+                Arc::new(AtomicBool::new(false)),
+            );
+            if cancel {
+                click(&harness, 1, destination, &data);
+            } else {
+                harness.lock().questions.clear();
+                harness.lock().agents[0]["question_pending"] = json!(false);
+            }
+            router.tick().unwrap();
+            assert_eq!(harness.lock().cleared_keyboards, menus);
+            assert_eq!(native_answers(&harness).len(), usize::from(cancel));
+        }
+    }
+
+    #[test]
+    fn uncertain_keyboard_cleanup_never_replays_accepted_answer_or_edit() {
+        let (directory, harness, mut router) = fixture("input");
+        pending_question(&harness);
+        router.tick().unwrap();
+        let destination = router.state.topics[0].destination.clone().unwrap();
+        let data = button(&harness, "1");
+        let menus = harness.lock().tracked.clone();
+        harness.lock().fail_edit = true;
+        click(&harness, 1, destination.clone(), &data);
+        router.tick().unwrap();
+        assert_eq!(native_answers(&harness).len(), 1);
+        assert_eq!(harness.lock().cleared_keyboards, menus);
+        drop(router);
+        let mut router = open(
+            directory.path().join("state.json"),
+            harness.clone(),
+            "",
+            Arc::new(AtomicBool::new(false)),
+        );
+        harness.lock().fail_edit = false;
+        click(&harness, 2, destination, &data);
+        router.tick().unwrap();
+        assert_eq!(native_answers(&harness).len(), 1);
+        assert_eq!(harness.lock().cleared_keyboards, menus);
+        assert!(mutations(&harness).is_empty());
+    }
+
+    #[test]
     fn uncertain_question_answer_survives_restart_without_replay() {
         let (directory, harness, mut router) = fixture("input");
         pending_question(&harness);
@@ -3201,6 +3355,7 @@ mod tests {
         harness.lock().fail_input = true;
         click(&harness, 1, destination.clone(), &data);
         assert!(router.tick().is_err());
+        assert!(harness.lock().cleared_keyboards.is_empty());
         assert!(matches!(
             router.state.topics[0].pending,
             Some(Pending::Input { .. })
@@ -3228,6 +3383,7 @@ mod tests {
         harness.lock().reject_answer = true;
         click(&harness, 1, destination.clone(), &data);
         router.tick().unwrap();
+        assert!(harness.lock().cleared_keyboards.is_empty());
         assert!(router.state.topics[0].pending.is_none());
         harness.lock().reject_answer = false;
         click(&harness, 2, destination, &data);

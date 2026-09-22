@@ -101,6 +101,8 @@ pub(crate) struct RemotePhoto {
 pub(crate) struct Callback {
     pub id: String,
     pub data: String,
+    /// Exact bot-authored message clicked, verified by the adapter.
+    pub message_id: String,
 }
 
 #[derive(Clone, Copy)]
@@ -133,6 +135,7 @@ pub(crate) trait Transport: Send {
         message_id: &str,
         message: &Rendered,
     ) -> Result<()>;
+    fn clear_keyboard(&mut self, destination: &Destination, message_id: &str) -> Result<()>;
     fn download(&mut self, photo: &RemotePhoto) -> Result<crate::media::Image>;
     fn send_image(
         &mut self,
