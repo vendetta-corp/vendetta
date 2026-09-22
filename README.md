@@ -217,6 +217,39 @@ interactive. Telegram bot chats are not end-to-end encrypted. Bot creation,
 owner/token pairing, and a real Telegram round trip are operator steps; an
 unconfigured companion remains disconnected.
 
+#### Start the master with tmux
+
+After the profile and Telegram credentials are configured, install the optional
+startup integration:
+
+```sh
+install -m 755 integrations/omp-master-start ~/.local/bin/omp-master-start
+install -m 644 integrations/tmux-master.conf ~/.local/share/muxscope/tmux-master.conf
+```
+
+Add this to your tmux configuration:
+
+```tmux
+source-file -q ~/.local/share/muxscope/tmux-master.conf
+```
+
+The integration starts a detached `muxscope-master` session when a session is
+created, a client attaches, or the configuration is loaded. It calls
+`omp-master /telegram-connect`, using OMP's native startup-command dispatch to
+resume the saved conversation and connect Telegram without typing into a pane.
+It does not select the master, detach clients, or replace an existing session.
+Concurrent hooks are serialized, and the launcher retains its own singleton lock.
+
+Only the socket explicitly configured as `--socket /absolute/path` in the master
+profile's Muxscope MCP arguments is eligible. Other servers, including isolated
+test servers, are ignored. Hook indices `[101]` leave the HUD's `[100]` hooks intact.
+
+This is tmux startup, not pre-login boot startup or a crash-restart service.
+Use persistent Pass keyring storage and unlock it through desktop login first;
+credential lookup failures remain fail-closed. After fixing credentials or
+exiting the master, a new session, client attachment, or config reload can start
+it again. Reattach explicitly with `tmux attach-session -t muxscope-master`.
+
 ## tmux setup
 
 Install Muxscope on the machine running your tmux server and agents. The popup requires tmux 3.3 or newer; this setup is tested with tmux 3.7c. Add the following to `~/.tmux.conf` (or your existing `~/.config/tmux/tmux.conf`):
