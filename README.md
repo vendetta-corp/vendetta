@@ -141,6 +141,9 @@ Set up these local components before using the launcher:
   check out the revision above, and run `npm ci --ignore-scripts` there.
 - Install `integrations/omp-master` and `integrations/omp-master-telegram-setup`
   as executable files in `~/.local/bin`.
+- Install `integrations/omp-master-telegram.ts` in
+  `${XDG_DATA_HOME:-~/.local/share}/muxscope/`, beside the companion checkout.
+  Python 3, `pass-cli`, and a user-owned tmpfs `XDG_RUNTIME_DIR` are required.
 - Put the Muxscope MCP definition from the section above in
   `~/.omp/profiles/muxscope-master/agent/mcp.json`, **not** the default-profile or
   project MCP files. Use your actual binary and tmux socket paths and a `timeout`
@@ -177,24 +180,35 @@ The service remains running after the master exits; stop it with
 `systemctl --user stop muxscope-auth-broker.service` when it is no longer needed.
 It is started on demand rather than enabled at boot.
 
-Create a dedicated bot through Telegram's **@BotFather** (`/newbot`). Obtain your
-positive numeric Telegram user ID, then pair locally:
+Create a dedicated bot through Telegram's **@BotFather** (`/newbot`). In Proton
+Pass, create a login item named **Telegram - Muxscope Master** in
+**Agent Infrastructure - Managed Bots**. Put your positive numeric Telegram user
+ID in **username** and the BotFather token in **password**, then select the item:
 
 ```sh
-omp-master-telegram-setup --user-id YOUR_NUMERIC_TELEGRAM_ID
+omp-master-telegram-setup
 ```
 
-The helper prompts for the BotFather token without echoing it, pins the allowed
-owner, and writes `agent/telegram.json` atomically with mode `0600`. It makes no
-network requests. `--token-file /absolute/private/file` is available instead of
-the hidden prompt. Do not paste the token into an agent conversation.
+The helper saves only the item's `pass://` reference in `agent/telegram-pass.json`.
+Use `--vault-name` and `--item-title` to select another location. It does not read
+the password. Keep `pass-cli` authenticated; the launcher fails closed if it cannot
+read the selected item. Rotate the token directly in Proton Pass and restart the
+master; never put it in command arguments or an agent conversation.
 
 Start/restart `omp-master` after pairing; use `/telegram-connect` in OMP if the
 companion is disconnected, then `/start` in your bot's private Telegram DM.
-Avoid the companion's first-user-wins pairing: configure the owner with the helper
-before connecting. Only this launcher's extension receives
-`PI_CODING_AGENT_DIR` pointing at the master profile, because this companion
-revision does not resolve OMP profiles automatically.
+The launcher retrieves the token and owner from Proton Pass, validates them, and
+materializes the companion's `telegram.json` with mode `0600` in a private tmpfs
+directory under `XDG_RUNTIME_DIR`. No disk-backed fallback is allowed. The small
+profile adapter sets the companion's legacy path override after OMP startup,
+without relocating the named OMP profile's own storage.
+
+The launcher checkpoints only non-secret Telegram state (including the update
+offset) in `agent/telegram-state.json`, and removes the runtime directory on normal
+exit. An uncatchable crash can leave the private runtime directory until the user
+runtime is cleared at logout/reboot. Do not create a token-bearing `telegram.json`
+in the persistent OMP profile. The owner is pinned before connecting rather than
+using the companion's first-user-wins pairing.
 
 **Scope:** this is configuration separation, not OS-level access control against
 other processes running as your Linux user. YOLO applies to the master's ordinary

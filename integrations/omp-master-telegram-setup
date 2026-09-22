@@ -1,45 +1,40 @@
 #!/usr/bin/env python3
-"""Save an owner-pinned Telegram bot locally; never contact Telegram or print the token."""
+"""Select the Proton Pass login holding the Telegram token (password) and owner ID (username)."""
 import argparse
-import getpass
 import json
 import os
 from pathlib import Path
-import re
+import subprocess
 import tempfile
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--user-id', required=True, type=int, help='Your positive numeric Telegram user ID')
-    parser.add_argument('--token-file', type=Path, help='Read the bot token from this private file instead of prompting')
+    parser.add_argument('--vault-name', default='Agent Infrastructure - Managed Bots')
+    parser.add_argument('--item-title', default='Telegram - Muxscope Master')
     args = parser.parse_args()
-    if args.user_id <= 0:
-        parser.error('--user-id must be positive')
-    token = (args.token_file.read_text() if args.token_file else getpass.getpass('BotFather token (hidden): ')).strip()
-    if not re.fullmatch(r'[0-9]+:[A-Za-z0-9_-]+', token):
-        parser.error('Invalid bot token format; no configuration was written')
+    result = subprocess.run(['pass-cli', 'item', 'list', '--vault-name', args.vault_name, '--output', 'json'],
+                            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+    if result.returncode:
+        parser.error('Cannot list Proton Pass items; unlock/login to pass-cli first')
+    matches = [item for item in json.loads(result.stdout)['items'] if item.get('title') == args.item_title]
+    if len(matches) != 1:
+        parser.error('Expected exactly one matching Pass item; create it or choose an unambiguous title')
+    item = matches[0]
+    reference = {'uri': f'pass://{item["share_id"]}/{item["id"]}', 'title': args.item_title, 'vault': args.vault_name}
     root = Path.home() / '.omp/profiles/muxscope-master/agent'
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
-    destination = root / 'telegram.json'
-    config = json.loads(destination.read_text()) if destination.exists() else {}
-    if not isinstance(config, dict):
-        parser.error('Existing telegram.json must be an object')
-    if config.get('botToken') != token:
-        for key in ('botUsername', 'botId', 'lastUpdateId'):
-            config.pop(key, None)
-    config.update(botToken=token, allowedUserId=args.user_id)
-    fd, temporary = tempfile.mkstemp(prefix='.telegram-', dir=root)
+    fd, temporary = tempfile.mkstemp(prefix='.telegram-pass-', dir=root)
     try:
         with os.fdopen(fd, 'w') as output:
-            json.dump(config, output, indent=2)
+            json.dump(reference, output, indent=2)
             output.write('\n')
-        os.replace(temporary, destination)
+        os.replace(temporary, root / 'telegram-pass.json')
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)
-    print(f'Saved owner-pinned Telegram configuration to {destination} (mode 0600).')
-    print('No network connection was made. Start omp-master, then use /telegram-connect if disconnected.')
+    print(f'Configured Proton Pass item: {args.vault_name} / {args.item_title}.')
+    print('No token was read or copied. Start omp-master to load the secret into private tmpfs.')
 
 
 if __name__ == '__main__':
