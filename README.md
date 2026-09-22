@@ -264,9 +264,13 @@ In a worker topic:
   starts at a transcript baseline, not the conversation's old backlog. Other
   providers get labelled snapshots only on later idle/input transitions.
 
-Topic output is plain text, split safely to 4,000 UTF-16 units with link previews
-disabled. Successful reply-chunk progress is checkpointed without storing its
-text. Ambiguous create/send/interrupt outcomes pause that topic rather than replaying
+Completed worker replies use the companion's Markdown-to-Telegram-HTML renderer,
+including bold, links, inline code, and fenced code blocks. Long replies are split
+with formatting tags preserved. Terminal snapshots and status notices stay literal;
+link previews remain disabled. Successful reply-chunk progress is checkpointed
+without storing its text. An unfinished plain-text reply from an older adapter
+pauses rather than being repartitioned and replayed after a rendering upgrade.
+Ambiguous create/send/interrupt outcomes pause that topic rather than replaying
 an operation. Warnings appear in the Master terminal; inspect Telegram and the
 worker before recovering pending metadata. Explicit rate-limit rejections use the
 companion's bounded retry logic, with ownership checked again before retrying.

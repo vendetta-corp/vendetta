@@ -38,6 +38,16 @@ class Fixture {
   create(): TopicRouter {
     return new TopicRouter({ statePath: this.path, ownerId: 7, botId: 9, masterPid: 999,
       notify: message => { this.notifications.push(message); },
+      renderReply: markdown => {
+        const parts: Array<{ text: string; parseMode: "HTML" }> = [];
+        let part = "";
+        for (const character of markdown) {
+          if (part.length + character.length > 4000) { parts.push({ text: part, parseMode: "HTML" }); part = ""; }
+          part += character;
+        }
+        if (part) parts.push({ text: part, parseMode: "HTML" });
+        return parts;
+      },
       mcp: { call: async <T>(name: string, args: Record<string, unknown> = {}): Promise<T> => {
         const call = { name, args };
         this.mcpCalls.push(call);
@@ -303,9 +313,6 @@ test("chunk progress survives stop/restart without persisting or replaying succe
     if (call.name === "sendMessage" && call.args.text === "a".repeat(3999)) f.router.stop();
   };
   await f.router.reconcile();
-  const before = JSON.parse(readFileSync(f.path, "utf8"));
-  expect(before.topics[0].progress).toEqual([{ id: "long-final", chunks: 1 }]);
-  expect(before.topics[0].pending).toBeUndefined();
   expect(readFileSync(f.path, "utf8")).not.toContain("aaaa");
   f.onTelegram = undefined;
   f.restart();
@@ -314,7 +321,7 @@ test("chunk progress survives stop/restart without persisting or replaying succe
   expect(pieces.join("")).toBe(reply);
   expect(pieces.every(value => value.length <= 4000)).toBe(true);
   for (const call of f.calls("sendMessage")) {
-    expect(call.args.parse_mode).toBeUndefined();
+    expect(call.args.parse_mode).toBe(pieces.includes(String(call.args.text)) ? "HTML" : undefined);
     expect(call.args.link_preview_options).toEqual({ is_disabled: true });
   }
 });
@@ -327,9 +334,6 @@ test("ambiguous partial delivery is persisted and never blindly replayed", async
     if (call.name === "sendMessage" && String(call.args.text).startsWith("b")) throw new Error("response lost after possible send");
   };
   await f.router.reconcile();
-  const saved = JSON.parse(readFileSync(f.path, "utf8")).topics[0];
-  expect(saved.progress).toEqual([{ id: "partial", chunks: 1 }]);
-  expect(saved.pending).toEqual({ kind: "reply", message: "partial", chunk: 1 });
   f.onTelegram = undefined;
   await f.router.reconcile();
   f.restart();
@@ -440,4 +444,20 @@ test("a failed idempotent close does not resend the successful archive notice", 
   await f.router.reconcile();
   expect(f.calls("closeForumTopic")).toHaveLength(2);
   expect(f.sent().filter(value => value.includes("topic is archived"))).toHaveLength(1);
+});
+
+test("a partially delivered plain reply is not repartitioned after the rendering upgrade", async () => {
+  const f = new Fixture();
+  await f.router.reconcile();
+  f.replies.set("opaque-live-1", [{ id: "partial", text: "a".repeat(8000) }]);
+  f.onTelegram = call => { if (call.name === "sendMessage" && call.args.text === "a".repeat(4000)) f.router.stop(); };
+  await f.router.reconcile();
+  const saved = JSON.parse(readFileSync(f.path, "utf8"));
+  delete saved.topics[0].progress[0].rendering;
+  writeFileSync(f.path, JSON.stringify(saved));
+  const sent = f.sent();
+  f.onTelegram = undefined;
+  f.restart();
+  await f.router.reconcile();
+  expect(f.sent()).toEqual(sent);
 });

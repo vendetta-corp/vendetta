@@ -8,6 +8,7 @@ import telegram, {
     type TelegramOwnedTransport,
 } from "./oh-my-pi-telegram/index.ts";
 import { registerTelegramUpdateHandler } from "./oh-my-pi-telegram/api/updates.ts";
+import { renderTelegramMessage } from "./oh-my-pi-telegram/lib/rendering.ts";
 import { MuxscopeClient } from "./telegram-mcp.ts";
 import { TopicRouter } from "./telegram-topics.ts";
 
@@ -108,6 +109,7 @@ export default function (pi: ExtensionAPI) {
         const sessionRouter = new TopicRouter({
             statePath: join(profile, `telegram-workers-${botId}-${ownerId}.json`),
             ownerId, botId, masterPid: process.pid,
+            renderReply: (markdown) => renderTelegramMessage(markdown, { mode: "markdown" }),
             mcp: {
                 call<T>(name: string, args?: Record<string, unknown>): Promise<T> {
                     if (!transportScope.getStore()?.isActive()) {

@@ -7,6 +7,7 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { spawnSync } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
+import { TopicRouter } from "../integrations/telegram-topics.ts";
 
 interface OwnedTransport {
     botId: number;
@@ -24,6 +25,51 @@ if (process.argv[2] !== "--child") {
     assert(companion, "Pass the patched companion checkout path");
     const root = mkdtempSync(join(tmpdir(), "muxscope-telegram-runtime-"));
     try {
+        const { renderTelegramMessage } = await import(pathToFileURL(join(resolve(companion), "lib/rendering.ts")).href);
+        const sent: Array<Record<string, unknown>> = [];
+        let completed = false;
+        const markdown = "**Bold** and `x < 2`.\n\n```js\n" + 'console.log("<&>");\n'.repeat(400) + "```";
+        const worker = { id: "worker", conversation_key: "conversation", process_key: "process", provider: "omp",
+            session_id: "session", title: "Formatting", state: "idle", pid: 100, project: "smoke" };
+        const router = new TopicRouter({
+            statePath: join(root, "formatting.json"), botId: 123, ownerId: 77, masterPid: 999,
+            renderReply: text => renderTelegramMessage(text, { mode: "markdown" }),
+            notify: text => { throw new Error(text); },
+            mcp: { async call<T>(name: string, args: Record<string, unknown> = {}): Promise<T> {
+                const result = name === "list_agents" ? { agents: [worker] } :
+                    name === "read_agent" ? { id: "worker", text: "**literal snapshot**" } :
+                    { cursor: completed ? "1" : "0", supported: true, untrusted: true,
+                        messages: completed && args.cursor === "0" ? [{ id: "reply", text: markdown }] : [] };
+                return result as T;
+            } },
+            telegram: { async call<T>(method: string, params: Record<string, unknown>): Promise<T> {
+                if (method === "sendMessage") sent.push(params);
+                return (method === "createForumTopic" ? { message_thread_id: 900 } : { message_id: sent.length }) as T;
+            } },
+        });
+        try {
+            await router.reconcile();
+            completed = true;
+            await router.reconcile();
+            const formatted = sent.filter(message => message.parse_mode === "HTML");
+            assert(formatted.length > 1, "Long formatted reply must be split");
+            const rendered = formatted.map(message => String(message.text)).join("\n");
+            assert(rendered.includes("<b>Bold</b>"), "Bold was sent as raw Markdown");
+            assert(rendered.includes("<code>x &lt; 2</code>"), "Inline code was not escaped/formatted");
+            assert.equal((rendered.match(/console\.log/g) ?? []).length, 400, "Code content was lost or duplicated");
+            for (const message of formatted) {
+                assert(String(message.text).length <= 4096);
+                assert.equal((String(message.text).match(/<pre>/g) ?? []).length, (String(message.text).match(/<\/pre>/g) ?? []).length);
+            }
+            await router.handleUpdate({ update_id: 1, message: { message_thread_id: 900, message_id: 1,
+                chat: { id: 77, type: "private" }, from: { id: 77, is_bot: false }, text: "/read" } });
+            const snapshot = sent.at(-1)!;
+            assert(String(snapshot.text).includes("**literal snapshot**"));
+            assert.equal(snapshot.parse_mode, undefined, "Terminal snapshots must remain literal");
+            await router.reconcile();
+            assert.equal(sent.filter(message => message.parse_mode === "HTML").length, formatted.length, "Reply replayed");
+            console.log("PASS worker Markdown rendering, escaped code, balanced long chunks, literal snapshots, no replay");
+        } finally { router.stop(); }
         for (const stage of [1, 2]) {
             const runtimeDir = join(root, `runtime-${stage}`);
             mkdirSync(runtimeDir, { mode: 0o700 });

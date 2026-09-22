@@ -17,7 +17,7 @@ type Topic = {
   state?: Agent["state"];
   cursor?: string;
   supported?: boolean;
-  progress?: Array<{ id: string; chunks: number }>;
+  progress?: Array<{ id: string; chunks: number; rendering?: "html" }>;
   pending?: Pending;
   lastUpdate: number;
 };
@@ -29,6 +29,7 @@ export type TopicRouterOptions = {
   masterPid: number;
   mcp: Rpc;
   telegram: { call<T>(method: string, params: Record<string, unknown>): Promise<T> };
+  renderReply: (markdown: string) => Array<{ text: string; parseMode?: "HTML" }>;
   notify: (text: string) => void;
 };
 
@@ -85,7 +86,8 @@ function validState(value: unknown, botId: number, ownerId: number): value is St
         Object.keys(topic).some(key => !["key", "processKey", "sessionKnown", "threadId", "name", "closed", "closing", "superseded", "state", "cursor", "supported", "progress", "pending", "lastUpdate"].includes(key))) return false;
     if (topic.progress !== undefined && (!Array.isArray(topic.progress) || topic.progress.some(item =>
       !object(item) || !text(item.id) || !Number.isSafeInteger(item.chunks) || (item.chunks as number) < 0 ||
-      Object.keys(item).some(key => key !== "id" && key !== "chunks")))) return false;
+      (item.rendering !== undefined && item.rendering !== "html") ||
+      Object.keys(item).some(key => key !== "id" && key !== "chunks" && key !== "rendering")))) return false;
     if (topic.pending !== undefined && (!object(topic.pending) ||
         !["create", "reply", "notice", "input", "interrupt"].includes(String(topic.pending.kind)) ||
         (topic.pending.message !== undefined && !text(topic.pending.message)) ||
@@ -438,17 +440,19 @@ export class TopicRouter {
         throw new Error("Transcript changed during partial delivery");
       }
       for (const message of batch.messages) {
-        const parts = chunks(message.text, 4000);
+        const parts = this.options.renderReply(message.text);
         topic.progress ??= [];
         let progress = topic.progress.find(item => item.id === message.id);
-        if (!progress) { progress = { id: message.id, chunks: 0 }; topic.progress.push(progress); }
+        if (!progress) { progress = { id: message.id, chunks: 0, rendering: "html" }; topic.progress.push(progress); }
+        if (progress.rendering !== "html") throw new Error("Reply rendering changed during partial delivery");
         if (progress.chunks > parts.length) throw new Error("Completed message changed during delivery");
         for (let index = progress.chunks; index < parts.length; index += 1) {
           this.active();
           topic.pending = { kind: "reply", message: message.id, chunk: index };
           this.save();
           await this.telegram("sendMessage", {
-            message_thread_id: topic.threadId, text: parts[index], link_preview_options: { is_disabled: true },
+            message_thread_id: topic.threadId, text: parts[index].text,
+            parse_mode: parts[index].parseMode, link_preview_options: { is_disabled: true },
           });
           progress.chunks = index + 1;
           delete topic.pending;
