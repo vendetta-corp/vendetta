@@ -39,11 +39,14 @@ credentials, or network is required. Optional messaging is explicitly configured
   terminal snapshots, never presented as parsed assistant replies. Baseline startup
   and replacement processes without replaying old terminal contents.
   OMP/Codex progress edits the exact running-message receipt with confirmed public
-  commentary only, keeping the newest 4,000 UTF-16 units and throttling edits.
+  commentary and tool-name start/finish/failure activity, including tool-only steps,
+  keeping the newest 4,000 UTF-16 units and throttling edits.
   Final answers stay separate. Never export reasoning, tool output, or arguments.
   Baseline restarts without replay; recover late transcripts only for observed
-  new runs. Keep progress text in memory and uncertain edits unreplayed, without
-  blocking final delivery.
+  new runs. Across OMP transcript rewrites, resume only after an unchanged,
+  unambiguous consumed record within the bounded scan, never a header alone or
+  a partially delivered final. Keep progress text in memory and uncertain edits
+  unreplayed, without blocking final delivery.
   OMP/OpenCode ordinary questions use native APIs and retain the local UI; custom
   replies bind to exact question prompts. Stale answers must never become ordinary
   input. Provider approvals remain local. Native image input uses the same guarded

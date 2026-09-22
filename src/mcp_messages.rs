@@ -143,14 +143,25 @@ pub(crate) fn read(
         .then(|| omp_blob_root(&path, &header.1))
         .flatten();
     let mut reset = false;
-    let scan = if let Some(previous) = supplied {
-        if previous.path_hash != identity.path_hash
-            || previous.device != identity.device
-            || previous.inode != identity.inode
-            || previous.offset > current_len
-            || (previous.line_hash.is_some() && previous.offset == current_len)
-            || anchor(&mut file, previous.offset)? != Some(previous.anchor)
+    let scan = if let Some(mut previous) = supplied {
+        let mut positioned = previous.path_hash == identity.path_hash
+            && previous.device == identity.device
+            && previous.inode == identity.inode
+            && previous.offset <= current_len
+            && !(previous.line_hash.is_some() && previous.offset == current_len)
+            && anchor(&mut file, previous.offset)? == Some(previous.anchor);
+        if !positioned
+            && provider == "omp"
+            && previous.path_hash == identity.path_hash
+            && previous.device == identity.device
+            && previous.line_hash.is_none()
+            && previous.text_offset == 0
+            && let Some(offset) = recover_omp_offset(&mut file, current_len, previous.anchor)?
         {
+            previous.offset = offset;
+            positioned = true;
+        }
+        if !positioned {
             reset = true;
             baseline(&mut file, current_len)?
         } else if let Some(scan) = scan(
@@ -265,23 +276,39 @@ pub(crate) fn read_progress(
     let len = metadata.len();
     let path_hash = hash_bytes(path.as_os_str().as_bytes());
     let mut reset = false;
-    let mut cursor = match previous {
-        Some(cursor)
+    let previous = match previous {
+        Some(mut cursor)
             if cursor.conversation == conversation
                 && cursor.provider == provider
                 && cursor.session_id == session_id
                 && cursor.path_hash == path_hash
-                && cursor.device == metadata.dev()
-                && cursor.inode == metadata.ino()
+                && cursor.device == metadata.dev() =>
+        {
+            if cursor.inode == metadata.ino()
                 && cursor.offset <= len
                 && cursor.baseline_end <= len
                 && len - cursor.offset <= MAX_SCAN_BYTES
-                && anchor(&mut file, cursor.offset)? == Some(cursor.anchor) =>
-        {
-            cursor
+                && anchor(&mut file, cursor.offset)? == Some(cursor.anchor)
+            {
+                Some(cursor)
+            } else if provider == "omp"
+                && cursor.offset >= cursor.baseline_end
+                && let Some(offset) = recover_omp_offset(&mut file, len, cursor.anchor)?
+            {
+                cursor.inode = metadata.ino();
+                cursor.offset = offset;
+                cursor.baseline_end = offset;
+                Some(cursor)
+            } else {
+                None
+            }
         }
-        previous => {
-            reset = previous.is_some();
+        _ => None,
+    };
+    let mut cursor = match previous {
+        Some(cursor) => cursor,
+        None => {
+            reset = supplied_cursor.is_some();
             let mut cursor = ProgressCursor {
                 v: 1,
                 conversation: conversation.into(),
@@ -500,6 +527,22 @@ fn append_progress(provider: &str, value: &Value, text: &mut String) {
     let (message, block_type) = match provider {
         "omp" if value["type"] == "message" => {
             let message = &value["message"];
+            if message["role"] == "toolResult"
+                && message["toolCallId"]
+                    .as_str()
+                    .is_some_and(|id| !id.is_empty() && id.len() <= MAX_MESSAGE_ID_BYTES)
+            {
+                append_tool_progress(
+                    text,
+                    if message["isError"] == true {
+                        "failed"
+                    } else {
+                        "finished"
+                    },
+                    &message["toolName"],
+                );
+                return;
+            }
             let Some(content) = message["content"].as_array() else {
                 return;
             };
@@ -517,6 +560,24 @@ fn append_progress(provider: &str, value: &Value, text: &mut String) {
         }
         "codex" if value["type"] == "response_item" => {
             let message = &value["payload"];
+            match message["type"].as_str() {
+                Some("function_call" | "custom_tool_call") => {
+                    append_tool_progress(text, "started", &message["name"]);
+                    return;
+                }
+                Some("function_call_output" | "custom_tool_call_output") => {
+                    if message["call_id"]
+                        .as_str()
+                        .is_some_and(|id| !id.is_empty() && id.len() <= MAX_MESSAGE_ID_BYTES)
+                    {
+                        // Codex output records carry the call ID, not the tool name.
+                        // Report completion without interpreting their output.
+                        append_progress_suffix(text, "\n\nTool finished.");
+                    }
+                    return;
+                }
+                _ => {}
+            }
             if message["type"] != "message"
                 || message["role"] != "assistant"
                 || message["phase"] != "commentary"
@@ -545,6 +606,27 @@ fn append_progress(provider: &str, value: &Value, text: &mut String) {
         }
         append_progress_suffix(text, part);
     }
+    if provider == "omp" {
+        for block in content.iter().filter(|block| block["type"] == "toolCall") {
+            append_tool_progress(text, "started", &block["name"]);
+        }
+    }
+}
+
+fn append_tool_progress(text: &mut String, action: &str, name: &Value) {
+    let Some(name) = name.as_str().filter(|name| {
+        !name.is_empty()
+            && name.len() <= 128
+            && name
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"_.:-".contains(&byte))
+    }) else {
+        return;
+    };
+    append_progress_suffix(text, "\n\nTool ");
+    append_progress_suffix(text, action);
+    append_progress_suffix(text, ": ");
+    append_progress_suffix(text, name);
 }
 
 fn append_progress_suffix(text: &mut String, part: &str) {
@@ -1057,6 +1139,49 @@ fn complete_end(file: &mut File, len: u64) -> Result<u64> {
     Ok(0)
 }
 
+// OMP atomically rewrites earlier records during a live turn. Resume only after
+// one unchanged, identified record already consumed in this exact conversation.
+// Unknown replacements, duplicate records and out-of-budget history stay closed.
+fn recover_omp_offset(file: &mut File, len: u64, expected: u64) -> Result<Option<u64>> {
+    let start = len.saturating_sub(MAX_SCAN_BYTES);
+    file.seek(SeekFrom::Start(start))?;
+    let mut bytes = Vec::new();
+    file.take(len - start).read_to_end(&mut bytes)?;
+    ensure!(
+        bytes.len() as u64 == len - start,
+        "Transcript changed during cursor recovery"
+    );
+    let first = if start == 0 {
+        0
+    } else {
+        bytes
+            .iter()
+            .position(|byte| *byte == b'\n')
+            .map_or(bytes.len(), |index| index + 1)
+    };
+    let mut offset = start + first as u64;
+    let mut found = None;
+    for line in bytes[first..].split_inclusive(|byte| *byte == b'\n') {
+        offset += line.len() as u64;
+        if !line.ends_with(b"\n") {
+            break;
+        }
+        if hash_bytes(line) == expected
+            && let Ok(value) = serde_json::from_slice::<Value>(line)
+            && value["type"].as_str().is_some_and(|kind| kind != "session")
+            && value["id"]
+                .as_str()
+                .is_some_and(|id| !id.is_empty() && id.len() <= MAX_MESSAGE_ID_BYTES)
+        {
+            if found.is_some() {
+                return Ok(None);
+            }
+            found = Some(offset);
+        }
+    }
+    Ok(found)
+}
+
 fn anchor(file: &mut File, offset: u64) -> Result<Option<u64>> {
     if offset == 0 {
         return Ok(Some(hash_bytes(&[])));
@@ -1143,9 +1268,140 @@ mod tests {
             json!([
                 {"type":"thinking","thinking":"PRIVATE_REASONING"},
                 {"type":"text","text":text},
-                {"type":"toolCall","name":"PRIVATE_TOOL","arguments":{"text":"PRIVATE_ARGUMENTS"}}
+                {"type":"toolCall","arguments":{"text":"PRIVATE_ARGUMENTS"}}
             ]),
         )
+    }
+
+    #[test]
+    fn progress_omp_replacement_header_alone_never_proves_continuity() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("session.jsonl");
+        let header = omp_header("header-only", dir.path());
+        fs::write(&path, &header).unwrap();
+        let progress = read_progress(
+            "omp",
+            "header-only",
+            "conversation",
+            Some(&path),
+            None,
+            false,
+        )
+        .unwrap();
+        let finals = read("omp", "header-only", "conversation", Some(&path), None).unwrap();
+        let replacement = dir.path().join("replacement");
+        fs::write(
+            &replacement,
+            format!(
+                "{header}{}{}{}",
+                progress_user(),
+                progress_comment("Do not replay"),
+                omp_message(
+                    Some("old-final"),
+                    "stop",
+                    json!([{"type":"text","text":"Do not replay"}])
+                ),
+            ),
+        )
+        .unwrap();
+        fs::rename(replacement, &path).unwrap();
+        let next = read_progress(
+            "omp",
+            "header-only",
+            "conversation",
+            Some(&path),
+            Some(&progress.cursor),
+            false,
+        )
+        .unwrap();
+        let reply = read(
+            "omp",
+            "header-only",
+            "conversation",
+            Some(&path),
+            Some(&finals.cursor),
+        )
+        .unwrap();
+        assert!(next.reset && next.text.is_empty());
+        assert!(reply.reset && reply.messages.is_empty());
+    }
+
+    #[test]
+    fn progress_omp_rewrite_requires_unique_consumed_record_continuity() {
+        for ambiguous in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("session.jsonl");
+            let header = omp_header("rewrite", dir.path());
+            let first = omp_message(
+                Some("known-record"),
+                "toolUse",
+                json!([{"type":"text","text":"First update"}]),
+            );
+            fs::write(&path, format!("{header}{}{first}", progress_user())).unwrap();
+            let progress =
+                read_progress("omp", "rewrite", "conversation", Some(&path), None, true).unwrap();
+            let finals = read("omp", "rewrite", "conversation", Some(&path), None).unwrap();
+            let replacement = dir.path().join("replacement");
+            fs::write(
+                &replacement,
+                format!(
+                    "{header}{{\"type\":\"custom\",\"id\":\"metadata\"}}\n{}{first}{}{}{}",
+                    progress_user(),
+                    if ambiguous { first.as_str() } else { "" },
+                    progress_comment("Later update"),
+                    omp_message(
+                        Some("new-final"),
+                        "stop",
+                        json!([{"type":"text","text":"Separate final"}])
+                    ),
+                ),
+            )
+            .unwrap();
+            fs::rename(replacement, &path).unwrap();
+            let next = read_progress(
+                "omp",
+                "rewrite",
+                "conversation",
+                Some(&path),
+                Some(&progress.cursor),
+                false,
+            )
+            .unwrap();
+            let reply = read(
+                "omp",
+                "rewrite",
+                "conversation",
+                Some(&path),
+                Some(&finals.cursor),
+            )
+            .unwrap();
+            if ambiguous {
+                assert!(next.reset && next.text.is_empty());
+                assert!(reply.reset && reply.messages.is_empty());
+            } else {
+                assert!(!next.reset);
+                assert_eq!(next.text, "\n\nLater update");
+                assert_eq!(next.turn_id, progress.turn_id);
+                assert!(!reply.reset);
+                assert_eq!(
+                    reply
+                        .messages
+                        .iter()
+                        .map(|message| message.text.as_str())
+                        .collect::<Vec<_>>(),
+                    ["Separate final"]
+                );
+                let unchanged = read(
+                    "omp",
+                    "rewrite",
+                    "conversation",
+                    Some(&path),
+                    Some(&reply.cursor),
+                )
+                .unwrap();
+                assert!(unchanged.messages.is_empty());
+            }
+        }
     }
 
     #[test]
@@ -1198,6 +1454,162 @@ mod tests {
         )
         .unwrap();
         assert_eq!(next.text, "\n\nNext visible update");
+    }
+
+    #[test]
+    fn progress_continues_through_omp_tool_only_steps_without_exporting_payloads() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+        write!(
+            file,
+            "{}{}",
+            omp_header("tool-progress", dir.path()),
+            progress_user()
+        )
+        .unwrap();
+        let base = read_progress(
+            "omp",
+            "tool-progress",
+            "conversation",
+            Some(file.path()),
+            None,
+            false,
+        )
+        .unwrap();
+        write!(file, "{}", progress_comment("First commentary")).unwrap();
+        let first = read_progress(
+            "omp",
+            "tool-progress",
+            "conversation",
+            Some(file.path()),
+            Some(&base.cursor),
+            false,
+        )
+        .unwrap();
+        assert_eq!(first.text, "\n\nFirst commentary");
+        for (name, failed) in [("read", false), ("write", true)] {
+            write!(file, "{}", omp_message(None, "toolUse", json!([
+                {"type":"thinking","thinking":"PRIVATE_REASONING"},
+                {"type":"toolCall","id":"call","name":name,"arguments":{"path":"PRIVATE_ARGUMENT"}},
+            ]))).unwrap();
+            writeln!(
+                file,
+                "{}",
+                json!({"type":"message","message":{
+                    "role":"toolResult","toolName":name,"toolCallId":"call","isError":failed,
+                    "content":[{"type":"text","text":"PRIVATE_OUTPUT"}],
+                }})
+            )
+            .unwrap();
+        }
+        let tools = read_progress(
+            "omp",
+            "tool-progress",
+            "conversation",
+            Some(file.path()),
+            Some(&first.cursor),
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            tools.text,
+            "\n\nTool started: read\n\nTool finished: read\n\nTool started: write\n\nTool failed: write"
+        );
+        assert_eq!(tools.turn_id, first.turn_id);
+        write!(
+            file,
+            "{}",
+            omp_message(
+                None,
+                "stop",
+                json!([{"type":"text","text":"Separate final"}])
+            )
+        )
+        .unwrap();
+        let final_update = read_progress(
+            "omp",
+            "tool-progress",
+            "conversation",
+            Some(file.path()),
+            Some(&tools.cursor),
+            false,
+        )
+        .unwrap();
+        assert!(final_update.text.is_empty());
+        assert!(
+            !String::from_utf8(URL_SAFE_NO_PAD.decode(&tools.cursor).unwrap())
+                .unwrap()
+                .contains("PRIVATE")
+        );
+    }
+
+    #[test]
+    fn progress_codex_reports_function_activity_without_arguments_or_output() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+        write!(file, "{}", codex_header("tool-progress", dir.path())).unwrap();
+        writeln!(
+            file,
+            "{}",
+            json!({"type":"event_msg","payload":{"type":"task_started","turn_id":"turn"}})
+        )
+        .unwrap();
+        let base = read_progress(
+            "codex",
+            "tool-progress",
+            "conversation",
+            Some(file.path()),
+            None,
+            false,
+        )
+        .unwrap();
+        for (kind, name) in [
+            ("function_call", "exec_command"),
+            ("custom_tool_call", "apply_patch"),
+        ] {
+            writeln!(file, "{}", json!({"type":"response_item","payload":{
+                "type":kind,"name":name,"call_id":"call","arguments":"PRIVATE_ARGUMENT","input":"PRIVATE_INPUT",
+            }})).unwrap();
+            writeln!(
+                file,
+                "{}",
+                json!({"type":"response_item","payload":{
+                    "type":format!("{kind}_output"),"call_id":"call","output":"PRIVATE_OUTPUT",
+                }})
+            )
+            .unwrap();
+        }
+        writeln!(
+            file,
+            "{}",
+            json!({"type":"response_item","payload":{
+                "type":"function_call","name":"unsafe\nPRIVATE_NAME","arguments":"PRIVATE_ARGUMENT",
+            }})
+        )
+        .unwrap();
+        let tools = read_progress(
+            "codex",
+            "tool-progress",
+            "conversation",
+            Some(file.path()),
+            Some(&base.cursor),
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            tools.text,
+            "\n\nTool started: exec_command\n\nTool finished.\n\nTool started: apply_patch\n\nTool finished."
+        );
+        let unchanged = read_progress(
+            "codex",
+            "tool-progress",
+            "conversation",
+            Some(file.path()),
+            Some(&tools.cursor),
+            false,
+        )
+        .unwrap();
+        assert!(unchanged.text.is_empty());
     }
 
     #[test]

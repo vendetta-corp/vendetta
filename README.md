@@ -223,11 +223,15 @@ rate-limit rejections receive a bounded retry. Uncertain sends, topic mutations,
 input, or interrupts are never automatically replayed.
 
 For **OMP and Codex**, “Agent is running.” becomes one editable progress message.
-It contains only confirmed, user-visible assistant commentary from the exact
-conversation transcript—not private reasoning, tool output, or tool arguments.
+It contains confirmed, user-visible assistant commentary and tool start/finish/failure
+activity from the exact conversation transcript—including tool-only steps. Tool
+names are shown, but private reasoning, tool output, and arguments are never exported.
 Updates are throttled to about once every two seconds. The message keeps the
 newest text within **4,000 UTF-16 units**, including its header, and stays plain
 text. The completed answer is sent separately with the usual formatting and images.
+OMP's in-turn transcript rewrites preserve progress and final-reply cursors only
+when the last consumed, identified record is found unchanged and unambiguous within
+the bounded recovery scan. Unknown replacements still baseline without replay.
 
 Progress starts with newly observed turns; restarting the worker does not replay
 old commentary. Commentary stays in memory, while the checkpoint retains only
