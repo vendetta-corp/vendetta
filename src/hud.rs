@@ -367,6 +367,7 @@ mod tests {
                 pid,
                 session_id: format!("thread-{pid}"),
                 state,
+                question_pending: false,
                 detail: String::new(),
                 updated_ms,
                 source: "hook".into(),

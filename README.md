@@ -46,6 +46,12 @@ OpenCode: `muxscope install-opencode` installs `muxscope.ts` under `~/.config/op
 
 OpenCode's server plugin API does not report ordinary per-client session navigation. Status follows the latest root-session activation (or explicit API session selection); passive updates from older sessions do not replace it.
 
+The same omp/OpenCode integrations provide the optional local question/image
+bridge used by Telegram. Reload omp or restart OpenCode after upgrading the
+integration. Native omp questions require version 18.1.14 or newer; OpenCode
+requires its v2 SDK question/session APIs. If these APIs are unavailable, status
+observation continues but native question/image submission fails closed.
+
 Gemini CLI: `muxscope install-gemini` merges native observer hooks into `~/.gemini/settings.json`. Restart Gemini and review `/hooks`; disabled hooks and workspace trust restrictions remain unchanged. The installer requires strict JSON and rejects commented JSONC rather than rewriting it. Hooks distinguish tool permissions from `ask_user` questions and report completed turns. Gemini has no native cancellation or generic error hook, so these can leave the last state in place until another lifecycle event; Muxscope does not guess readiness from quiet output.
 
 Aider: run **`muxscope-aider`** instead of `aider` to opt into the observer. It requires an existing **`aider-chat==0.86.2`** installation and uses that installation's Python interpreter. For binary-only installs, copy `integrations/muxscope-aider` into your `PATH` with mode `0755`. Set `MUXSCOPE_AIDER_PYTHON` to the exact interpreter when Aider uses an unsupported shell wrapper; `MUXSCOPE_BIN` can select a nonstandard Muxscope binary.
@@ -187,12 +193,15 @@ topic name to that agent, regardless of provider; it does not own Telegram.
 - `/agents` lists live agents with their providers; `/help` explains the commands. Neither requires Master.
 - `/status` reports the selected agent's state; `/read` returns a labelled,
   read-only, untrusted terminal snapshot; `/stop` interrupts a running agent.
-- Plain text in a topic goes directly to that exact agent only while idle or waiting
-  for input. Root-chat text targets only a unique, live configured Master.
+- `/photo <path>` exports an image from a live agent's project without sending
+  agent input. Use an absolute path or a path relative to its working directory.
+- Plain text in a topic goes directly to that exact agent only while idle or ready
+  for a new prompt, never into an active structured question. Root-chat text targets
+  only a unique, live configured Master.
 - Busy, approval, unknown, restarted, or ambiguous targets reject input. Review
   provider safety checks interactively in the terminal; messaging never approves
-  them. Bots, other senders, non-private chats, edits, media, and service events
-  are not forwarded.
+  them. Bots, other senders, non-private chats, edits, unsupported media, and
+  service events are not forwarded.
 - **OMP and Codex:** completed assistant replies come from the exact transcript,
   not screen scraping. User messages, thinking, and tool output are excluded.
 - **Claude Code, OpenCode, Gemini CLI, and Aider:** observed ready/input events
@@ -210,6 +219,43 @@ while retaining formatting. Snapshots/notices stay literal and link previews are
 disabled. HTTP requests run in-process with bounded deadlines; only explicit
 rate-limit rejections receive a bounded retry. Uncertain sends, topic mutations,
 input, or interrupts are never automatically replayed.
+
+#### Questions and photos
+
+| Provider | Ordinary questions | Incoming photos | Automatic outgoing images |
+| --- | --- | --- | --- |
+| OMP | Native choices, multiple selection, custom answers, notes, and cancellation | Native image content with caption | Final assistant images and explicit local image links |
+| OpenCode | Native choices, multiple selection, permitted custom answers, and cancellation | Native image content with caption | Use `/photo <path>`; terminal snapshots are not parsed for image references |
+| Codex | Answer in the provider terminal | Private file, caption, and exact local path | Explicit local image links in final assistant replies |
+| Claude Code, Gemini CLI, Aider | Answer in the provider terminal | Private file, caption, and exact local path | Use `/photo <path>` |
+
+Question buttons are bound to the exact process, session, topic, question, and
+current page. Custom answers and OMP notes use Telegram's reply prompt: reply to
+that prompt, not an unrelated message. Local answers win normally; stale buttons
+and old question replies cannot become new agent prompts. Question content and
+answers stay in memory, not the messaging checkpoint. Provider permission dialogs
+are never exposed as answerable questions.
+
+Send a photo or JPEG/PNG/WebP image document with an optional caption. Muxscope
+checks downloaded format headers and dimensions, with limits of **8 MiB per image**
+and **64 million pixels**. For non-native providers, the acknowledgement explicitly
+identifies file/path delivery rather than claiming a native attachment. Cached
+files have private permissions, random names, a 24-hour retention period, and a
+128 MiB/256-file limit; a full cache rejects new files rather than deleting fresh
+ones. Photo captions are never interpreted as Telegram commands.
+
+Outgoing image discovery reads whole completed assistant replies, excludes code
+blocks, and never scans tool output or terminal snapshots. OMP inline images and
+verified session blobs are supported, along with explicit local image links;
+`local://` references are confined to that OMP session's artifact directory.
+Remote URLs are not fetched. At most ten images are sent per reply. Symlinked,
+unsafe, missing, or invalid files produce a notice instead of guessed output.
+WebP and images outside Telegram's photo geometry limits are sent as documents.
+
+Native image acceptance means dispatch to the provider, not a completed model
+turn. OMP requires a configured model and API key before dispatch. If a native
+mutation has an uncertain outcome, inspect the provider terminal before recovery;
+Muxscope retains the checkpoint instead of submitting the image or answer again.
 
 Private state lives in
 `${XDG_STATE_HOME:-~/.local/state}/muxscope/notifications/messaging-telegram-<bot>-<owner>.json`.
@@ -800,6 +846,7 @@ Rust builds the application. Python 3 and tmux run the terminal integration test
 cargo fmt --check
 cargo test --locked
 cargo clippy --all-targets --locked -- -D warnings
+bun install --frozen-lockfile --ignore-scripts
 bun test tests/omp.test.ts tests/opencode.test.ts
 python3 tests/aider_launcher.py
 cargo build --release --locked

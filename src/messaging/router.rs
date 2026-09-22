@@ -1,8 +1,14 @@
-use super::{Destination, Format, Incoming, Transport};
-use crate::mcp_control::Control;
+use super::{
+    Destination, Format, Incoming, Transport,
+    photo_cache::Cache,
+    questions::{Action, Draft},
+};
+use crate::{mcp_control::Control, media::Image};
 use anyhow::{Context, Result, bail, ensure};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::time::{Duration, Instant};
 use std::{
     collections::{HashMap, HashSet},
     fs::{self, File, OpenOptions},
@@ -24,7 +30,7 @@ const CHUNKS_PER_DRAIN: usize = 16;
 // Linux flags, matching the notification worker's no-follow state handling.
 const NOFOLLOW: i32 = 0x20000;
 const NONBLOCK: i32 = 0x800;
-const HELP: &str = "Agent messaging commands:\n/agents — list live agents and providers\n/help — show this menu\n/status — inspect the selected agent's state\n/read — read an untrusted terminal snapshot\n/stop — interrupt a running agent (never approve a prompt)\n\nSend text in an agent's topic. Root messages target only a unique configured Master. Approval and unknown states require the provider terminal; busy agents must finish or be interrupted first.";
+const HELP: &str = "Agent messaging commands:\n/agents — list live agents and providers\n/help — show this menu\n/status — inspect the selected agent's state\n/read — read an untrusted terminal snapshot\n/photo <path> — send an exact local image file back to this topic\n/stop — interrupt a running agent (never approve a prompt)\n\nSend text or a JPEG/PNG/WebP photo (up to 8 MiB) in an agent topic. OMP/OpenCode use native images; other providers receive a private file reference. Answer native OMP/OpenCode questions with buttons, Other, and OMP notes. Root messages target only a unique configured Master. Provider approvals remain local; busy agents must finish or be interrupted first.";
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -48,12 +54,27 @@ struct Agent {
     state: AgentState,
     #[serde(default)]
     updated_ms: i64,
+    #[serde(default)]
+    cwd: PathBuf,
+    #[serde(default)]
+    question_pending: bool,
 }
 
 #[derive(Deserialize)]
 struct Message {
     id: String,
     text: String,
+    #[serde(default)]
+    images: Vec<crate::mcp_messages::MessageImage>,
+    #[serde(default)]
+    image_refs: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct QuestionState {
+    id: String,
+    question: Option<crate::interactive::Question>,
+    images_supported: bool,
 }
 
 #[derive(Deserialize)]
@@ -65,6 +86,8 @@ struct Batch {
     reset: bool,
     untrusted: bool,
     messages: Vec<Message>,
+    #[serde(default)]
+    local_root: Option<PathBuf>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -113,6 +136,10 @@ struct Topic {
     #[serde(default)]
     progress: Vec<Progress>,
     pending: Option<Pending>,
+    #[serde(default)]
+    question_id: Option<String>,
+    #[serde(default)]
+    question_pending: bool,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -392,6 +419,13 @@ impl State {
                         .is_none_or(|cursor| cursor.len() <= 8192),
                 "Invalid or duplicate agent topic metadata"
             );
+            ensure!(
+                topic.question_id.as_ref().is_none_or(|id| id.len() == 32
+                    && id
+                        .bytes()
+                        .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))),
+                "Invalid question announcement identity"
+            );
             match &topic.destination {
                 Some(destination) => ensure!(
                     valid_destination(destination)
@@ -415,7 +449,7 @@ impl State {
                         && messages.insert(&progress.message_id)
                         && progress.chunks <= progress.total_chunks
                         && progress.total_chunks <= 65536
-                        && progress.fingerprint.len() == 16
+                        && matches!(progress.fingerprint.len(), 16 | 64)
                         && progress
                             .fingerprint
                             .bytes()
@@ -460,6 +494,18 @@ impl Backend {
             Self::Script(script) => script(name, args),
         }
     }
+
+    fn send_image(&mut self, id: &str, image: &Image, text: &str) -> Result<Value> {
+        match self {
+            Self::Direct(control) => control.send_image(id, image, text),
+            Self::Script(script) => script(
+                "send_image",
+                json!({
+                    "id":id,"text":text,"mime_type":image.mime(),"data":STANDARD.encode(image.bytes()),
+                }),
+            ),
+        }
+    }
 }
 
 pub(crate) struct Router {
@@ -472,6 +518,9 @@ pub(crate) struct Router {
     handles: HashMap<String, Agent>,
     next_topic: usize,
     next_agent: usize,
+    questions: HashMap<String, Draft>,
+    media: Cache,
+    next_media_cleanup: Instant,
 }
 
 impl Router {
@@ -495,7 +544,9 @@ impl Router {
         stop: Arc<AtomicBool>,
     ) -> Result<Self> {
         ensure!(!stop.load(Ordering::Acquire), "Messaging router stopped");
+        let media_path = path.with_extension("media");
         let (store, loaded) = StateFile::open(path)?;
+        let media = Cache::new(media_path)?;
         let state = loaded.unwrap_or_else(|| State {
             version: 1,
             platform: transport.platform().into(),
@@ -517,6 +568,9 @@ impl Router {
             handles: HashMap::new(),
             next_topic: 0,
             next_agent: 0,
+            questions: HashMap::new(),
+            media,
+            next_media_cleanup: Instant::now() + Duration::from_secs(60),
         })
     }
 
@@ -634,11 +688,15 @@ impl Router {
     }
 
     fn notice(&mut self, destination: &Destination, text: &str) -> Result<()> {
+        let parts = self.transport.render(text, Format::Plain)?;
+        self.notice_parts(destination, &parts)
+    }
+
+    fn notice_parts(&mut self, destination: &Destination, parts: &[super::Rendered]) -> Result<()> {
         ensure!(
             !self.notice_pending(destination) && self.state.notices.len() <= MAX_TOPICS,
             "An earlier notice for this destination has an uncertain outcome; it will not be replayed"
         );
-        let parts = self.transport.render(text, Format::Plain)?;
         for (chunk, part) in parts.iter().enumerate() {
             self.active()?;
             self.state.notices.push(NoticeIntent {
@@ -656,11 +714,235 @@ impl Router {
         Ok(())
     }
 
+    fn question_state(&mut self, agent: &Agent) -> Result<QuestionState> {
+        if !matches!(agent.provider.as_str(), "omp" | "opencode")
+            || !matches!(agent.state, AgentState::Idle | AgentState::Input)
+        {
+            return Ok(QuestionState {
+                id: agent.id.clone(),
+                question: None,
+                images_supported: false,
+            });
+        }
+        let state: QuestionState =
+            serde_json::from_value(self.call("read_agent_question", json!({"id":agent.id}))?)
+                .map_err(|_| anyhow::anyhow!("Invalid native question inspection"))?;
+        ensure!(state.id == agent.id, "Native question target changed");
+        if let Some(question) = &state.question {
+            question.validate()?;
+        }
+        Ok(state)
+    }
+
+    fn show_question(&mut self, key: &str, destination: &Destination) -> Result<()> {
+        let (text, markup) = self
+            .questions
+            .get(key)
+            .context("Question is no longer active")?
+            .render()?;
+        let mut parts = self.transport.render(&text, Format::Question)?;
+        parts
+            .last_mut()
+            .context("Question has no visible text")?
+            .payload["reply_markup"] = markup;
+        self.notice_parts(destination, &parts)
+    }
+
+    fn sync_question(&mut self, index: usize, agent: &Agent, announce: bool) -> Result<bool> {
+        let state = self.question_state(agent)?;
+        let key = &agent.conversation_key;
+        let pending = state.question.is_some()
+            || (agent.question_pending
+                && matches!(agent.state, AgentState::Idle | AgentState::Input));
+        let id = state.question.as_ref().map(|question| question.id.clone());
+        let changed = self.state.topics[index].question_id != id;
+        let pending_changed = self.state.topics[index].question_pending != pending;
+        if let Some(question) = state.question {
+            if self
+                .questions
+                .get(key)
+                .is_none_or(|draft| draft.nonce() != question.id)
+            {
+                self.questions
+                    .insert(key.clone(), Draft::new(question, &agent.provider)?);
+            }
+        } else {
+            self.questions.remove(key);
+        }
+        if changed || pending_changed {
+            self.state.topics[index].question_id = id;
+            self.state.topics[index].question_pending = pending;
+            self.save()?;
+            if announce && pending {
+                let destination = self.state.topics[index]
+                    .destination
+                    .clone()
+                    .context("Unbound question topic")?;
+                if self.questions.contains_key(key) {
+                    self.show_question(key, &destination)?;
+                } else {
+                    self.notice(&destination, "Agent has a structured question. This provider/session has no active native question bridge; answer in its terminal. Ordinary messages and photos will not be typed into the dialog.")?;
+                }
+            }
+        }
+        Ok(pending)
+    }
+
+    fn request_reply(&mut self, destination: &Destination, text: &str) -> Result<String> {
+        ensure!(
+            !self.notice_pending(destination),
+            "A question prompt delivery is uncertain"
+        );
+        self.state.notices.push(NoticeIntent {
+            destination: destination.clone(),
+            chunk: 0,
+        });
+        self.save()?;
+        self.active()?;
+        let id = self
+            .transport
+            .request_reply(destination, text)
+            .map_err(|_| anyhow::anyhow!("Question reply prompt outcome is uncertain"))?;
+        ensure!(bounded(&id, 128), "Invalid question reply prompt receipt");
+        self.state.notices.pop();
+        self.save()?;
+        Ok(id)
+    }
+
+    fn callback_notice(&mut self, update: &Incoming, text: &str) {
+        if let Some(callback) = &update.callback {
+            let _ = self.transport.answer_callback(&callback.id, text);
+        }
+    }
+
+    fn question_update(&mut self, index: usize, agent: &Agent, update: &Incoming) -> Result<bool> {
+        let pending = self.sync_question(index, agent, false)?;
+        let key = &agent.conversation_key;
+        let Some(draft) = self.questions.get_mut(key) else {
+            if update.callback.is_some() {
+                self.callback_notice(update, "This question is no longer active.");
+                return Ok(true);
+            }
+            if update.reply_to.is_some() {
+                self.notice(&update.destination, "This question reply is stale. It was not sent as a new prompt; use the current question's buttons.")?;
+                return Ok(true);
+            }
+            if pending {
+                self.notice(&update.destination, "Answer this structured question in the provider terminal. A native question bridge is not available; no text or photo was sent.")?;
+            }
+            return Ok(pending);
+        };
+        if update.photo.is_some() {
+            self.notice(&update.destination, "Photos are not structured question answers. Answer or cancel this question first, then send the photo.")?;
+            return Ok(true);
+        }
+        let nonce = draft.nonce().to_owned();
+        let action = if let Some(callback) = &update.callback {
+            draft.callback(&callback.data)
+        } else if update.reply_to.is_some() {
+            draft.text(
+                update.reply_to.as_deref(),
+                update.text.as_deref().unwrap_or_default(),
+            )
+        } else {
+            self.show_question(key, &update.destination)?;
+            return Ok(true);
+        };
+        let action = match action {
+            Ok(action) => action,
+            Err(_) => {
+                self.callback_notice(
+                    update,
+                    "Question view changed. Use the latest question buttons.",
+                );
+                self.show_question(key, &update.destination)?;
+                if update.callback.is_none() {
+                    self.notice(&update.destination, "That text does not match the current reply prompt. Choose Other or Note again; nothing was submitted.")?;
+                }
+                return Ok(true);
+            }
+        };
+        match action {
+            Action::Selected(text) => self.callback_notice(update, &text),
+            Action::Render => {
+                self.callback_notice(update, "Question updated.");
+                self.show_question(key, &update.destination)?;
+            }
+            Action::AwaitText(text) => {
+                self.callback_notice(update, "Reply to the new question prompt.");
+                let id = self.request_reply(&update.destination, &text)?;
+                self.questions
+                    .get_mut(key)
+                    .context("Question changed")?
+                    .set_reply_target(id);
+            }
+            Action::Submit(_) | Action::Cancel => {
+                let (answers, cancel) = match action {
+                    Action::Submit(answers) => (answers, false),
+                    Action::Cancel => (Vec::new(), true),
+                    _ => unreachable!(),
+                };
+                self.state.topics[index].pending = Some(Pending::Input {
+                    sequence: update.sequence,
+                });
+                self.save()?;
+                let receipt = self.call(
+                    "answer_agent_question",
+                    json!({
+                        "id":agent.id,"question_id":nonce,"answers":answers,"cancel":cancel,
+                    }),
+                )?;
+                ensure!(
+                    receipt["id"] == agent.id,
+                    "Question answer receipt target changed"
+                );
+                if receipt["submitted"] != true {
+                    ensure!(
+                        receipt["rejected"] == true,
+                        "Question answer outcome is uncertain"
+                    );
+                    self.state.topics[index].pending = None;
+                    self.save()?;
+                    self.callback_notice(
+                        update,
+                        "Question changed or was answered locally. Nothing was submitted.",
+                    );
+                    self.sync_question(index, agent, true)?;
+                    return Ok(true);
+                }
+                self.state.topics[index].pending = None;
+                self.state.topics[index].question_id = None;
+                self.state.topics[index].question_pending = false;
+                self.questions.remove(key);
+                self.save()?;
+                self.callback_notice(
+                    update,
+                    if cancel {
+                        "Question cancelled."
+                    } else {
+                        "Answer submitted."
+                    },
+                );
+                if update.callback.is_none() {
+                    self.notice(&update.destination, "Question answer submitted.")?;
+                }
+            }
+        }
+        Ok(true)
+    }
+
     /// Polling and draining are bounded. Failed discovery never authorizes closing topics.
     pub(crate) fn tick(&mut self) -> Result<()> {
         self.active()?;
+        let media_failed = if Instant::now() >= self.next_media_cleanup {
+            self.next_media_cleanup = Instant::now() + Duration::from_secs(60);
+            self.media.cleanup().is_err()
+        } else {
+            false
+        };
         let discovery = self.discover();
-        let mut failed = discovery.is_err()
+        let mut failed = media_failed
+            || discovery.is_err()
             || !self.state.notices.is_empty()
             || self
                 .state
@@ -704,20 +986,22 @@ impl Router {
                 .checked_add(1)
                 .context("Messaging update sequence exhausted")?;
             self.state.offset = Some(next);
-            let owned_text = update.authorized
+            let owned_update = update.authorized
                 && valid_destination(&update.destination)
-                && update
-                    .text
-                    .as_ref()
-                    .is_some_and(|text| !text.trim().is_empty());
-            if owned_text {
+                && (update.photo.is_some()
+                    || update.callback.is_some()
+                    || update
+                        .text
+                        .as_ref()
+                        .is_some_and(|text| !text.trim().is_empty()));
+            if owned_update {
                 self.state.update = Some(UpdateClaim {
                     sequence: update.sequence,
                     destination: update.destination.clone(),
                 });
             }
             self.save()?;
-            if !owned_text {
+            if !owned_update {
                 continue;
             }
             if self.handle(&update).is_err() {
@@ -744,8 +1028,13 @@ impl Router {
             !self.notice_pending(&update.destination),
             "This destination has an uncertain notice delivery"
         );
-        let text = update.text.as_deref().context("Missing owner text")?;
-        let command = text.trim().starts_with('/').then(|| text.trim());
+        let text = update.text.as_deref().unwrap_or_default();
+        let command = (update.photo.is_none()
+            && update.callback.is_none()
+            && update.reply_to.is_none()
+            && text.trim().starts_with('/'))
+        .then(|| text.trim());
+        let photo_path = command.and_then(|command| command.strip_prefix("/photo "));
         if command == Some("/help") {
             return self.notice(&update.destination, HELP);
         }
@@ -772,7 +1061,9 @@ impl Router {
             }
             return self.notice(&update.destination, &lines.join("\n"));
         }
-        if command.is_some_and(|command| !matches!(command, "/status" | "/read" | "/stop")) {
+        if photo_path.is_none()
+            && command.is_some_and(|command| !matches!(command, "/status" | "/read" | "/stop"))
+        {
             return self.notice(&update.destination, HELP);
         }
         let root = update.destination.thread.is_none();
@@ -806,6 +1097,16 @@ impl Router {
         let agent = self.target(&key, root)?;
         let snapshot = self.read_snapshot(&agent)?;
         if command == Some("/status") {
+            if self.sync_question(index, &agent, false)? {
+                return if self.questions.contains_key(&key) {
+                    self.show_question(&key, &update.destination)
+                } else {
+                    self.notice(
+                        &update.destination,
+                        "A structured question is pending; answer it in the provider terminal.",
+                    )
+                };
+            }
             return self.notice(&update.destination, status(agent.state));
         }
         if command == Some("/read") {
@@ -821,6 +1122,38 @@ impl Router {
                 &update.destination,
                 "Agent changed while reading. Nothing was sent; inspect /status before retrying.",
             );
+        }
+        if let Some(raw) = photo_path {
+            let raw = raw.trim();
+            ensure!(!raw.is_empty() && raw.len() <= 4096, "Invalid photo path");
+            let path = if raw.starts_with('"') {
+                PathBuf::from(
+                    serde_json::from_str::<String>(raw).context("Invalid quoted photo path")?,
+                )
+            } else {
+                PathBuf::from(raw)
+            };
+            let path = if path.is_absolute() {
+                path
+            } else {
+                ensure!(
+                    current.cwd.is_absolute(),
+                    "Relative photo needs the agent's exact working directory"
+                );
+                current.cwd.join(path)
+            };
+            let image = Image::read(&path)?;
+            self.state.notices.push(NoticeIntent {
+                destination: update.destination.clone(),
+                chunk: 0,
+            });
+            self.save()?;
+            self.active()?;
+            self.transport
+                .send_image(&update.destination, &image, None)
+                .map_err(|_| anyhow::anyhow!("Requested photo delivery outcome is uncertain"))?;
+            self.state.notices.pop();
+            return self.save();
         }
         if matches!(current.state, AgentState::Approval | AgentState::Unknown) {
             return self.notice(&update.destination, status(current.state));
@@ -847,6 +1180,9 @@ impl Router {
                 &update.destination,
                 "Interrupt sent. This does not approve any terminal prompt.",
             );
+        }
+        if self.question_update(index, &current, update)? {
+            return Ok(());
         }
         if current.state == AgentState::Running {
             return self.notice(&update.destination, "Agent is busy. Your message was not sent. Wait for its reply or use /stop to interrupt.");
@@ -875,17 +1211,69 @@ impl Router {
                 "Agent changed while baselining; input was not sent"
             );
         }
+        let mut file_delivery = false;
+        let mut prompt = text.to_owned();
+        let image = if let Some(photo) = &update.photo {
+            let image = self.transport.download(photo).map_err(|_| {
+                anyhow::anyhow!("Photo download or image validation failed; nothing was submitted")
+            })?;
+            let fresh = self.target(&key, root)?;
+            ensure!(
+                fresh.id == current.id
+                    && fresh.process_key == current.process_key
+                    && matches!(fresh.state, AgentState::Idle | AgentState::Input)
+                    && !fresh.question_pending,
+                "Agent changed while downloading the photo; nothing was submitted"
+            );
+            if matches!(current.provider.as_str(), "omp" | "opencode") {
+                let inspection = self.question_state(&fresh)?;
+                if !inspection.images_supported || inspection.question.is_some() {
+                    return self.notice(&update.destination, "Native photo input is unavailable or a question is active. Reload the installed provider integration, then retry; no file-path fallback was used.");
+                }
+                Some(image)
+            } else {
+                let path = self.media.put(&image)?;
+                prompt = format!(
+                    "{text}{}Telegram photo delivered as a private local image file (not a native attachment): {}\nRead it with your image/file tool. The file expires after 24 hours; native provider permissions still apply.",
+                    if text.is_empty() { "" } else { "\n\n" },
+                    serde_json::to_string(&path)?
+                );
+                file_delivery = true;
+                None
+            }
+        } else {
+            None
+        };
         self.state.topics[index].pending = Some(Pending::Input {
             sequence: update.sequence,
         });
         self.save()?;
-        let receipt = self.call("send_message", json!({"id": current.id, "text": text}))?;
+        self.active()?;
+        let receipt = if let Some(image) = &image {
+            self.control
+                .send_image(&current.id, image, text)
+                .map_err(|_| anyhow::anyhow!("Native photo input outcome is uncertain"))?
+        } else {
+            self.call("send_message", json!({"id": current.id, "text": prompt}))?
+        };
+        if receipt["id"] == current.id
+            && receipt["submitted"] == false
+            && receipt["rejected"] == true
+        {
+            self.state.topics[index].pending = None;
+            self.save()?;
+            return self.notice(&update.destination, "The agent changed before accepting the photo. Nothing was submitted; inspect /status before retrying.");
+        }
         ensure!(
             receipt["id"] == current.id && receipt["submitted"] == true,
             "Invalid agent input receipt; outcome is uncertain"
         );
         self.state.topics[index].pending = None;
-        self.save()
+        self.save()?;
+        if file_delivery {
+            self.notice(&update.destination, "Photo and caption delivered as a private local file reference, not a native attachment. The agent must open it with its own image/file tool; the file expires after 24 hours.")?;
+        }
+        Ok(())
     }
 
     fn reconcile(&mut self, agents: &[Agent]) -> Result<()> {
@@ -1017,6 +1405,8 @@ impl Router {
             cursor: None,
             supported: None,
             progress: Vec::new(),
+            question_id: None,
+            question_pending: false,
         });
         self.save()?;
         let index = self.state.topics.len() - 1;
@@ -1083,6 +1473,9 @@ impl Router {
         }
         if self.state.topics[index].process_key != agent.process_key {
             self.state.topics[index].process_key = agent.process_key.clone();
+            self.questions.remove(&agent.conversation_key);
+            self.state.topics[index].question_id = None;
+            self.state.topics[index].question_pending = false;
             if !crate::mcp_messages::supports(&agent.provider) {
                 self.state.topics[index].state = None;
                 self.state.topics[index].observed_ms = None;
@@ -1093,12 +1486,14 @@ impl Router {
         if self.state.topics[index].pending.is_some() {
             return drained.map(|_| ());
         }
+        let question_pending = self.sync_question(index, agent, true)?;
         let state_changed = self.state.topics[index].state != Some(agent.state);
         let event_changed = self.state.topics[index]
             .observed_ms
             .is_some_and(|previous| agent.updated_ms > previous);
         let terminal_provider = !crate::mcp_messages::supports(&agent.provider);
         let completed = terminal_provider
+            && !question_pending
             && self.state.topics[index]
                 .state
                 .is_some_and(|state| state != AgentState::Unknown)
@@ -1127,7 +1522,7 @@ impl Router {
                 self.state.topics[index].observed_ms = Some(agent.updated_ms);
             }
             self.save()?;
-            if state_changed {
+            if state_changed && !question_pending {
                 self.notice(&destination, status(agent.state))?;
             }
         }
@@ -1206,12 +1601,20 @@ impl Router {
                 .clone()
                 .context("Agent topic is unbound")?;
             for message in &batch.messages {
-                let parts = self.transport.render(&message.text, Format::Markdown)?;
+                let mut parts = self.transport.render(&message.text, Format::Markdown)?;
+                let images = match reply_images(message, &agent.cwd, batch.local_root.as_deref()) {
+                    Ok(images) => images,
+                    Err(_) => {
+                        parts.extend(self.transport.render("Image attachments could not be safely loaded. This reply's text is preserved; no images from it were sent. Use /photo with an exact local image path to request a file explicitly.", Format::Plain)?);
+                        Vec::new()
+                    }
+                };
+                let total_chunks = parts.len() + images.len();
                 ensure!(
-                    parts.len() <= 65536 && (!parts.is_empty() || message.text.trim().is_empty()),
+                    total_chunks <= 65536 && (!parts.is_empty() || message.text.trim().is_empty()),
                     "Invalid rendered reply"
                 );
-                let fingerprint = fingerprint(&parts)?;
+                let fingerprint = fingerprint(&parts, &images)?;
                 let progress_index = if let Some(progress_index) = self.state.topics[index]
                     .progress
                     .iter()
@@ -1219,7 +1622,8 @@ impl Router {
                 {
                     let progress = &self.state.topics[index].progress[progress_index];
                     ensure!(
-                        progress.fingerprint == fingerprint && progress.total_chunks == parts.len(),
+                        progress.fingerprint == fingerprint
+                            && progress.total_chunks == total_chunks,
                         "Reply rendering changed during partial delivery"
                     );
                     progress_index
@@ -1227,13 +1631,13 @@ impl Router {
                     self.state.topics[index].progress.push(Progress {
                         message_id: message.id.clone(),
                         chunks: 0,
-                        total_chunks: parts.len(),
+                        total_chunks,
                         fingerprint,
                     });
                     self.state.topics[index].progress.len() - 1
                 };
                 let first = self.state.topics[index].progress[progress_index].chunks;
-                for (chunk, part) in parts.iter().enumerate().skip(first) {
+                for chunk in first..total_chunks {
                     self.active()?;
                     if sent == CHUNKS_PER_DRAIN {
                         self.save()?;
@@ -1245,7 +1649,13 @@ impl Router {
                     });
                     self.save()?;
                     self.active()?;
-                    self.transport.send(&destination, part).map_err(|_| {
+                    let delivery = if let Some(part) = parts.get(chunk) {
+                        self.transport.send(&destination, part)
+                    } else {
+                        self.transport
+                            .send_image(&destination, &images[chunk - parts.len()], None)
+                    };
+                    delivery.map_err(|_| {
                         anyhow::anyhow!(
                             "Agent reply delivery outcome is uncertain; it will not be replayed"
                         )
@@ -1380,7 +1790,28 @@ fn status(state: AgentState) -> &'static str {
     }
 }
 
-fn fingerprint(parts: &[super::Rendered]) -> Result<String> {
+fn reply_images(message: &Message, cwd: &Path, local_root: Option<&Path>) -> Result<Vec<Image>> {
+    ensure!(message.images.len() <= 10, "Too many native images");
+    let mut images = Vec::new();
+    for image in &message.images {
+        ensure!(
+            image.data.len() <= crate::media::MAX_IMAGE_BYTES.div_ceil(3) * 4,
+            "Native image exceeds bounds"
+        );
+        let decoded = Image::from_bytes(STANDARD.decode(&image.data)?)?;
+        ensure!(
+            decoded.mime() == image.mime_type,
+            "Native image MIME does not match its bytes"
+        );
+        images.push(decoded);
+    }
+    let linked = super::replies::load(&message.image_refs, cwd, local_root)?;
+    ensure!(images.len() + linked.len() <= 10, "Too many reply images");
+    images.extend(linked);
+    Ok(images)
+}
+
+fn fingerprint(parts: &[super::Rendered], images: &[Image]) -> Result<String> {
     // A delivery checksum detects content/chunking changes without persisting text.
     let mut hash = 0xcbf29ce484222325_u64;
     for part in parts {
@@ -1388,6 +1819,16 @@ fn fingerprint(parts: &[super::Rendered]) -> Result<String> {
             hash = (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3);
         }
         hash = (hash ^ 0xff).wrapping_mul(0x100000001b3);
+    }
+    if !images.is_empty() {
+        use sha2::{Digest, Sha256};
+        let mut digest = Sha256::new();
+        digest.update(hash.to_le_bytes());
+        for image in images {
+            digest.update((image.bytes().len() as u64).to_le_bytes());
+            digest.update(image.bytes());
+        }
+        return Ok(format!("{:x}", digest.finalize()));
     }
     Ok(format!("{hash:016x}"))
 }
@@ -1412,6 +1853,13 @@ mod tests {
         batches: HashMap<Option<String>, Value>,
         calls: Vec<(String, Value)>,
         updates: Vec<(i64, String, Destination, bool)>,
+        rich_updates: Vec<Incoming>,
+        photos: HashMap<String, Vec<u8>>,
+        questions: HashMap<String, Value>,
+        native_images: HashSet<String>,
+        reject_answer: bool,
+        sent_images: Vec<(Destination, Vec<u8>, Option<String>)>,
+        callbacks: Vec<(String, String)>,
         sent: Vec<Value>,
         send_attempts: usize,
         creates: usize,
@@ -1432,9 +1880,8 @@ mod tests {
             "owner"
         }
         fn poll(&mut self, offset: Option<i64>) -> Result<Vec<Incoming>> {
-            Ok(self
-                .0
-                .lock()
+            let harness = self.0.lock();
+            let text = harness
                 .updates
                 .iter()
                 .filter(|(sequence, _, _, _)| offset.is_none_or(|offset| *sequence >= offset))
@@ -1443,7 +1890,18 @@ mod tests {
                     text: Some(text.clone()),
                     destination: destination.clone(),
                     authorized: *authorized,
-                })
+                    photo: None,
+                    callback: None,
+                    reply_to: None,
+                });
+            Ok(text
+                .chain(
+                    harness
+                        .rich_updates
+                        .iter()
+                        .filter(|update| offset.is_none_or(|offset| update.sequence >= offset))
+                        .cloned(),
+                )
                 .collect())
         }
         fn create(&mut self, _name: &str) -> Result<Destination> {
@@ -1462,7 +1920,7 @@ mod tests {
         }
         fn render(&self, text: &str, format: Format) -> Result<Vec<super::super::Rendered>> {
             let (parts, markdown): (Vec<_>, _) = match format {
-                Format::Plain => (vec![text], false),
+                Format::Plain | Format::Question => (vec![text], false),
                 Format::Markdown => (text.split('|').collect(), true),
             };
             Ok(parts
@@ -1488,6 +1946,51 @@ mod tests {
                 stop.store(true, Ordering::Release);
             }
             Ok(())
+        }
+        fn download(&mut self, photo: &super::super::RemotePhoto) -> Result<crate::media::Image> {
+            let bytes = self
+                .0
+                .lock()
+                .photos
+                .get(&photo.id)
+                .cloned()
+                .context("Unknown fixture photo")?;
+            crate::media::Image::from_bytes(bytes)
+        }
+        fn send_image(
+            &mut self,
+            destination: &Destination,
+            image: &crate::media::Image,
+            caption: Option<&str>,
+        ) -> Result<()> {
+            let mut harness = self.0.lock();
+            harness.send_attempts += 1;
+            ensure!(
+                harness.fail_send_at != Some(harness.send_attempts),
+                "lost image receipt"
+            );
+            harness.sent_images.push((
+                destination.clone(),
+                image.bytes().to_vec(),
+                caption.map(str::to_owned),
+            ));
+            Ok(())
+        }
+        fn answer_callback(&mut self, id: &str, text: &str) -> Result<()> {
+            self.0
+                .lock()
+                .callbacks
+                .push((id.to_owned(), text.to_owned()));
+            Ok(())
+        }
+        fn request_reply(&mut self, destination: &Destination, text: &str) -> Result<String> {
+            self.send(
+                destination,
+                &super::super::Rendered {
+                    payload: json!({"text":text,"force_reply":true}),
+                },
+            )?;
+            Ok(self.0.lock().send_attempts.to_string())
         }
     }
 
@@ -1717,7 +2220,35 @@ mod tests {
                     result["id"] = args["id"].clone();
                     Ok(result)
                 }
-                "send_message" => {
+                "read_agent_question" => Ok(json!({
+                    "id":args["id"],"question":harness.questions.get(args["id"].as_str().unwrap()),
+                    "images_supported":harness.native_images.contains(args["id"].as_str().unwrap()),
+                })),
+                "answer_agent_question" => {
+                    ensure!(!harness.fail_input, "question receipt lost");
+                    let id = args["id"].as_str().unwrap();
+                    if harness.reject_answer
+                        || harness
+                            .questions
+                            .get(id)
+                            .is_none_or(|question| question["id"] != args["question_id"])
+                    {
+                        return Ok(json!({"id":id,"submitted":false,"rejected":true}));
+                    }
+                    harness.questions.remove(id);
+                    for agent in &mut harness.agents {
+                        if agent["id"] == id {
+                            agent["question_pending"] = json!(false);
+                            agent["state"] = json!(if args["cancel"] == true {
+                                "idle"
+                            } else {
+                                "running"
+                            });
+                        }
+                    }
+                    Ok(json!({"id":id,"submitted":true}))
+                }
+                "send_message" | "send_image" => {
                     ensure!(!harness.fail_input, "paste receipt lost");
                     Ok(json!({"id":args["id"],"submitted":true,"completed":false}))
                 }
@@ -2254,5 +2785,328 @@ mod tests {
         assert!(mutations(&harness).is_empty());
         assert_eq!(fs::read(&path).unwrap(), b"external repair in progress");
         assert!(router.tick().is_err());
+    }
+
+    fn image_bytes() -> Vec<u8> {
+        STANDARD.decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=").unwrap()
+    }
+
+    fn pending_question(harness: &Arc<Mutex<Harness>>) {
+        let mut harness = harness.lock();
+        harness.agents[0]["question_pending"] = json!(true);
+        harness.questions.insert("live-a".into(), json!({
+            "id":"0123456789abcdef0123456789abcdef",
+            "questions":[{"id":"choice","question":"Confidential question sentinel",
+                "options":[{"label":"Choice A sentinel"},{"label":"Choice B sentinel"}],"custom":true}],
+        }));
+    }
+
+    fn button(harness: &Arc<Mutex<Harness>>, label: &str) -> String {
+        let harness = harness.lock();
+        harness
+            .sent
+            .iter()
+            .rev()
+            .filter_map(|message| message["reply_markup"]["inline_keyboard"].as_array())
+            .flat_map(|rows| rows.iter().filter_map(Value::as_array).flatten())
+            .find(|button| button["text"] == label)
+            .unwrap()["callback_data"]
+            .as_str()
+            .unwrap()
+            .into()
+    }
+
+    fn rich_update(sequence: i64, destination: Destination) -> Incoming {
+        Incoming {
+            sequence,
+            destination,
+            authorized: true,
+            text: None,
+            photo: None,
+            callback: None,
+            reply_to: None,
+        }
+    }
+
+    fn click(harness: &Arc<Mutex<Harness>>, sequence: i64, destination: Destination, data: &str) {
+        let mut update = rich_update(sequence, destination);
+        update.callback = Some(super::super::Callback {
+            id: format!("callback-{sequence}"),
+            data: data.into(),
+        });
+        harness.lock().rich_updates.push(update);
+    }
+
+    fn native_answers(harness: &Arc<Mutex<Harness>>) -> Vec<Value> {
+        harness
+            .lock()
+            .calls
+            .iter()
+            .filter(|(name, _)| name == "answer_agent_question")
+            .map(|(_, args)| args.clone())
+            .collect()
+    }
+
+    #[test]
+    fn question_buttons_bind_to_topic_and_never_become_terminal_input() {
+        let (directory, harness, mut router) = fixture("input");
+        pending_question(&harness);
+        router.tick().unwrap();
+        let destination = router.state.topics[0].destination.clone().unwrap();
+        let data = button(&harness, "2");
+        click(&harness, 1, super::tests::destination(Some("999")), &data);
+        router.tick().unwrap();
+        assert!(native_answers(&harness).is_empty());
+        click(&harness, 2, destination.clone(), &data);
+        router.tick().unwrap();
+        assert_eq!(
+            native_answers(&harness)[0]["answers"][0]["selected_options"],
+            json!(["Choice B sentinel"])
+        );
+        assert!(mutations(&harness).is_empty());
+        click(&harness, 3, destination, &data);
+        router.tick().unwrap();
+        assert_eq!(native_answers(&harness).len(), 1);
+        let checkpoint = fs::read_to_string(directory.path().join("state.json")).unwrap();
+        assert!(!checkpoint.contains("sentinel"));
+        assert!(router.state.topics[0].pending.is_none());
+    }
+
+    #[test]
+    fn custom_question_replies_require_exact_prompt_and_never_fall_through() {
+        let (directory, harness, mut router) = fixture("input");
+        pending_question(&harness);
+        router.tick().unwrap();
+        let destination = router.state.topics[0].destination.clone().unwrap();
+        click(
+            &harness,
+            1,
+            destination.clone(),
+            &button(&harness, "Other / custom"),
+        );
+        router.tick().unwrap();
+        let reply_id = harness.lock().send_attempts.to_string();
+        let mut reply = rich_update(2, destination.clone());
+        reply.text = Some("private custom sentinel".into());
+        reply.reply_to = Some("wrong-prompt".into());
+        harness.lock().rich_updates.push(reply.clone());
+        router.tick().unwrap();
+        assert!(native_answers(&harness).is_empty());
+        reply.sequence = 3;
+        reply.reply_to = Some(reply_id);
+        harness.lock().rich_updates.push(reply.clone());
+        router.tick().unwrap();
+        assert_eq!(
+            native_answers(&harness)[0]["answers"][0]["custom_input"],
+            "private custom sentinel"
+        );
+        drop(router);
+        let mut router = open(
+            directory.path().join("state.json"),
+            harness.clone(),
+            "",
+            Arc::new(AtomicBool::new(false)),
+        );
+        reply.sequence = 4;
+        harness.lock().rich_updates.push(reply);
+        router.tick().unwrap();
+        assert_eq!(native_answers(&harness).len(), 1);
+        assert!(mutations(&harness).is_empty());
+        assert!(
+            !fs::read_to_string(directory.path().join("state.json"))
+                .unwrap()
+                .contains("sentinel")
+        );
+    }
+
+    #[test]
+    fn uncertain_question_answer_survives_restart_without_replay() {
+        let (directory, harness, mut router) = fixture("input");
+        pending_question(&harness);
+        router.tick().unwrap();
+        let destination = router.state.topics[0].destination.clone().unwrap();
+        let data = button(&harness, "1");
+        harness.lock().fail_input = true;
+        click(&harness, 1, destination.clone(), &data);
+        assert!(router.tick().is_err());
+        assert!(matches!(
+            router.state.topics[0].pending,
+            Some(Pending::Input { .. })
+        ));
+        drop(router);
+        harness.lock().fail_input = false;
+        let mut router = open(
+            directory.path().join("state.json"),
+            harness.clone(),
+            "",
+            Arc::new(AtomicBool::new(false)),
+        );
+        click(&harness, 2, destination, &data);
+        assert!(router.tick().is_err());
+        assert_eq!(native_answers(&harness).len(), 1);
+    }
+
+    #[test]
+    fn definite_native_rejection_allows_a_new_explicit_answer_attempt() {
+        let (_directory, harness, mut router) = fixture("input");
+        pending_question(&harness);
+        router.tick().unwrap();
+        let destination = router.state.topics[0].destination.clone().unwrap();
+        let data = button(&harness, "1");
+        harness.lock().reject_answer = true;
+        click(&harness, 1, destination.clone(), &data);
+        router.tick().unwrap();
+        assert!(router.state.topics[0].pending.is_none());
+        harness.lock().reject_answer = false;
+        click(&harness, 2, destination, &data);
+        router.tick().unwrap();
+        assert_eq!(native_answers(&harness).len(), 2);
+        assert!(!router.state.topics[0].question_pending);
+    }
+
+    #[test]
+    fn photo_captions_are_not_commands_and_file_delivery_is_private() {
+        let (directory, harness, mut router) = fixture("idle");
+        let mut other = agent("idle");
+        other["id"] = json!("live-b");
+        other["provider"] = json!("claude");
+        other["conversation_key"] = json!("conversation-b");
+        other["process_key"] = json!("process-b");
+        {
+            let mut harness = harness.lock();
+            harness.agents.push(other);
+            harness.native_images.insert("live-a".into());
+            harness.photos.insert("image".into(), image_bytes());
+        }
+        router.tick().unwrap();
+        for (sequence, topic) in router.state.topics.iter().enumerate() {
+            let mut update = rich_update(sequence as i64, topic.destination.clone().unwrap());
+            update.text = Some(
+                if topic.provider == "omp" {
+                    "/stop"
+                } else {
+                    "private photo sentinel"
+                }
+                .into(),
+            );
+            update.photo = Some(super::super::RemotePhoto {
+                id: "image".into(),
+                unique_id: "unique".into(),
+                size: Some(image_bytes().len() as u64),
+            });
+            harness.lock().rich_updates.push(update);
+        }
+        router.tick().unwrap();
+        let harness = harness.lock();
+        assert!(
+            !harness
+                .calls
+                .iter()
+                .any(|(name, _)| name == "interrupt_agent")
+        );
+        let native = &harness
+            .calls
+            .iter()
+            .find(|(name, _)| name == "send_image")
+            .unwrap()
+            .1;
+        assert_eq!(native["id"], "live-a");
+        assert_eq!(native["text"], "/stop");
+        assert_eq!(
+            STANDARD.decode(native["data"].as_str().unwrap()).unwrap(),
+            image_bytes()
+        );
+        let prompt = &harness
+            .calls
+            .iter()
+            .find(|(name, args)| name == "send_message" && args["id"] == "live-b")
+            .unwrap()
+            .1["text"];
+        let cached = fs::read_dir(directory.path().join("state.media"))
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        assert_eq!(fs::read(&cached).unwrap(), image_bytes());
+        assert_eq!(fs::metadata(&cached).unwrap().mode() & 0o777, 0o600);
+        assert!(
+            prompt
+                .as_str()
+                .unwrap()
+                .contains(&serde_json::to_string(&cached).unwrap())
+        );
+        let checkpoint = fs::read_to_string(directory.path().join("state.json")).unwrap();
+        assert!(!checkpoint.contains("sentinel") && !checkpoint.contains(cached.to_str().unwrap()));
+    }
+
+    #[test]
+    fn unsupported_questions_block_text_and_photos_but_not_normal_input() {
+        let (_directory, harness, mut router) = fixture("input");
+        harness.lock().agents[0]["provider"] = json!("claude");
+        harness.lock().agents[0]["question_pending"] = json!(true);
+        router.tick().unwrap();
+        update(&mut router, &harness, 1, "not a menu key", false);
+        let mut photo = rich_update(2, router.state.topics[0].destination.clone().unwrap());
+        photo.photo = Some(super::super::RemotePhoto {
+            id: "not-downloaded".into(),
+            unique_id: "unique".into(),
+            size: None,
+        });
+        harness.lock().rich_updates.push(photo);
+        router.tick().unwrap();
+        assert!(mutations(&harness).is_empty());
+        harness.lock().agents[0]["question_pending"] = json!(false);
+        update(&mut router, &harness, 3, "ordinary new prompt", false);
+        router.tick().unwrap();
+        assert_eq!(mutations(&harness).len(), 1);
+    }
+
+    #[test]
+    fn final_image_delivery_checkpoints_and_never_replays_uncertain_uploads() {
+        for fail in [false, true] {
+            let (directory, harness, mut router) = fixture("idle");
+            router.tick().unwrap();
+            let mut value = batch("image-done", &[("image-message", "one|two")], false);
+            value["messages"][0]["images"] =
+                json!([{"mime_type":"image/png","data":STANDARD.encode(image_bytes())}]);
+            {
+                let mut harness = harness.lock();
+                harness.batches.insert(Some("baseline".into()), value);
+                if fail {
+                    harness.fail_send_at = Some(harness.send_attempts + 3);
+                }
+            }
+            assert_eq!(router.tick().is_err(), fail);
+            assert_eq!(replies(&harness), ["one", "two"]);
+            let attempts = harness.lock().send_attempts;
+            if !fail {
+                assert_eq!(harness.lock().sent_images[0].1, image_bytes());
+            }
+            drop(router);
+            harness.lock().fail_send_at = None;
+            let mut router = open(
+                directory.path().join("state.json"),
+                harness.clone(),
+                "",
+                Arc::new(AtomicBool::new(false)),
+            );
+            assert_eq!(router.tick().is_err(), fail);
+            assert_eq!(harness.lock().send_attempts, attempts);
+            assert_eq!(harness.lock().sent_images.len(), usize::from(!fail));
+        }
+    }
+
+    #[test]
+    fn explicit_photo_export_is_read_only_even_during_provider_approval() {
+        let (directory, harness, mut router) = fixture("approval");
+        let path = directory.path().join("returned image.png");
+        fs::write(&path, image_bytes()).unwrap();
+        harness.lock().agents[0]["cwd"] = json!(directory.path());
+        router.tick().unwrap();
+        update(&mut router, &harness, 1, "/photo returned image.png", false);
+        router.tick().unwrap();
+        assert_eq!(harness.lock().sent_images[0].1, image_bytes());
+        assert!(mutations(&harness).is_empty());
     }
 }

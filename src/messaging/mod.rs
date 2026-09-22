@@ -1,3 +1,6 @@
+mod photo_cache;
+mod questions;
+mod replies;
 pub(crate) mod router;
 pub(crate) mod telegram;
 
@@ -5,6 +8,9 @@ use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::PathBuf;
+
+const QUESTION_REPLY_PREFIX: &str = "Muxscope question reply:\n";
+const QUESTION_PREFIX: &str = "Muxscope question:\n";
 
 #[derive(Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -70,19 +76,38 @@ pub(crate) struct Destination {
     pub thread: Option<String>,
 }
 
+#[derive(Clone)]
 pub(crate) struct Incoming {
     pub sequence: i64,
     pub destination: Destination,
     /// The adapter verifies the configured owner's identity and allowed chat context.
     pub authorized: bool,
-    /// None for edited messages, callbacks, media, and service events.
+    /// None when this update carries a photo or a question-button callback.
     pub text: Option<String>,
+    /// Exact bot-authored question prompt being replied to, verified by the adapter.
+    pub reply_to: Option<String>,
+    pub photo: Option<RemotePhoto>,
+    pub callback: Option<Callback>,
+}
+
+#[derive(Clone)]
+pub(crate) struct RemotePhoto {
+    pub id: String,
+    pub unique_id: String,
+    pub size: Option<u64>,
+}
+
+#[derive(Clone)]
+pub(crate) struct Callback {
+    pub id: String,
+    pub data: String,
 }
 
 #[derive(Clone, Copy)]
 pub(crate) enum Format {
     Plain,
     Markdown,
+    Question,
 }
 
 pub(crate) struct Rendered {
@@ -100,6 +125,15 @@ pub(crate) trait Transport: Send {
     fn set_closed(&mut self, destination: &Destination, closed: bool) -> Result<()>;
     fn render(&self, text: &str, format: Format) -> Result<Vec<Rendered>>;
     fn send(&mut self, destination: &Destination, message: &Rendered) -> Result<()>;
+    fn download(&mut self, photo: &RemotePhoto) -> Result<crate::media::Image>;
+    fn send_image(
+        &mut self,
+        destination: &Destination,
+        image: &crate::media::Image,
+        caption: Option<&str>,
+    ) -> Result<()>;
+    fn answer_callback(&mut self, id: &str, text: &str) -> Result<()>;
+    fn request_reply(&mut self, destination: &Destination, text: &str) -> Result<String>;
 }
 
 use std::{

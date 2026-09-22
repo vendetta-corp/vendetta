@@ -1,7 +1,12 @@
-use super::{Destination, Format, Incoming, Rendered, TelegramSettings, Transport};
-use anyhow::{Result, anyhow, bail, ensure};
+use super::{
+    Callback, Destination, Format, Incoming, RemotePhoto, Rendered, TelegramSettings, Transport,
+};
+use crate::media::{Image, MAX_IMAGE_BYTES};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use serde_json::{Value, json};
 use std::{
+    collections::hash_map::RandomState,
+    hash::BuildHasher,
     io::{ErrorKind, Read},
     os::{fd::AsRawFd, unix::process::CommandExt},
     process::{Command, Stdio},
@@ -22,6 +27,18 @@ const MAX_RESPONSE: u64 = 2 * 1024 * 1024;
 const MAX_CREDENTIAL: usize = 256;
 const STOP_INTERVAL: Duration = Duration::from_millis(25);
 const MAX_RETRY_AFTER: u64 = 3;
+const MAX_FILE_ID: usize = 512;
+const MAX_CALLBACK_ID: usize = 256;
+
+enum RequestBody<'a> {
+    Json(&'a Value),
+    Multipart {
+        prefix: &'a str,
+        image: &'a [u8],
+        suffix: &'a str,
+        content_type: &'a str,
+    },
+}
 
 // Deliberately not Debug: the API URL necessarily embeds the credential.
 pub(crate) struct Telegram {
@@ -127,20 +144,34 @@ impl Telegram {
         Ok(())
     }
 
+    fn deadline(&self) -> Instant {
+        #[cfg(test)]
+        let timeout = self.request_timeout;
+        #[cfg(not(test))]
+        let timeout = HTTP_TIMEOUT;
+        Instant::now() + timeout
+    }
+
+    fn endpoint(&self) -> &str {
+        #[cfg(test)]
+        if let Some(endpoint) = &self.endpoint {
+            return endpoint;
+        }
+        "https://api.telegram.org"
+    }
+
     fn request(&self, method: &'static str, payload: &Value) -> Result<Value> {
-        #[cfg(test)]
-        let deadline = Instant::now() + self.request_timeout;
-        #[cfg(not(test))]
-        let deadline = Instant::now() + HTTP_TIMEOUT;
+        self.request_body(method, RequestBody::Json(payload), self.deadline())
+    }
+
+    fn request_body(
+        &self,
+        method: &'static str,
+        body: RequestBody<'_>,
+        deadline: Instant,
+    ) -> Result<Value> {
         let mut retried = false;
-        #[cfg(test)]
-        let endpoint = self
-            .endpoint
-            .as_deref()
-            .unwrap_or("https://api.telegram.org");
-        #[cfg(not(test))]
-        let endpoint = "https://api.telegram.org";
-        let url = format!("{endpoint}/bot{}/{method}", self.token);
+        let url = format!("{}/bot{}/{method}", self.endpoint(), self.token);
         loop {
             check_stop(&self.stop)?;
             let remaining = deadline.saturating_duration_since(Instant::now());
@@ -156,9 +187,28 @@ impl Telegram {
             } else {
                 request
             };
-            let mut response = request
-                .build()
-                .send_json(payload)
+            let request = request.build();
+            let response = match &body {
+                RequestBody::Json(payload) => request.send_json(payload),
+                RequestBody::Multipart {
+                    prefix,
+                    image,
+                    suffix,
+                    content_type,
+                } => {
+                    // Rebuild the borrowed reader only after an explicit 429.
+                    // The image itself is never cloned or encoded as text.
+                    let mut reader = prefix.as_bytes().chain(*image).chain(suffix.as_bytes());
+                    request
+                        .header("Content-Type", *content_type)
+                        .header(
+                            "Content-Length",
+                            (prefix.len() + image.len() + suffix.len()).to_string(),
+                        )
+                        .send(ureq::SendBody::from_reader(&mut reader))
+                }
+            };
+            let mut response = response
                 // Never retain ureq errors: even their source chains can contain
                 // credential URLs or fragments of untrusted response bodies.
                 .map_err(|_| {
@@ -235,6 +285,16 @@ impl Telegram {
         }
         Ok(payload)
     }
+
+    fn check_sent(&self, result: &Value, payload: &Value) -> Result<()> {
+        ensure!(
+            result["message_id"].as_i64().is_some_and(|id| id > 0)
+                && result["chat"]["id"].as_i64() == Some(self.owner_id)
+                && result.get("message_thread_id") == payload.get("message_thread_id"),
+            "Telegram send invalid success response; outcome may be uncertain"
+        );
+        Ok(())
+    }
 }
 
 impl Transport for Telegram {
@@ -268,7 +328,7 @@ impl Transport for Telegram {
         );
         let mut incoming = updates
             .iter()
-            .map(|update| decode_update(update, self.owner_id))
+            .map(|update| decode_update(update, self.owner_id, &self.account))
             .collect::<Result<Vec<_>>>()?;
         incoming.sort_by_key(|update| update.sequence);
         Ok(incoming)
@@ -333,29 +393,188 @@ impl Transport for Telegram {
         let entities = message.payload["entities"]
             .as_array()
             .ok_or_else(|| anyhow!("Invalid rendered Telegram entities"))?;
-        // Copy only adapter formatting fields: a payload cannot override owner,
-        // topic, parse mode, reply routing, or turn on link previews.
+        // Copy only adapter formatting and validated callback buttons: a payload
+        // cannot override owner, topic, parse mode, or reply routing.
         payload["text"] = json!(text);
         payload["entities"] = json!(entities);
         payload["link_preview_options"] = json!({"is_disabled": true});
+        if let Some(markup) = message.payload.get("reply_markup") {
+            payload["reply_markup"] = inline_keyboard(markup)?;
+        }
         let result = self.request("sendMessage", &payload)?;
+        self.check_sent(&result, &payload)
+    }
+
+    fn download(&mut self, photo: &RemotePhoto) -> Result<Image> {
         ensure!(
-            result["message_id"].as_i64().is_some_and(|id| id > 0)
-                && result["chat"]["id"].as_i64() == Some(self.owner_id)
-                && (destination.thread.is_none()
-                    || result["message_thread_id"] == payload["message_thread_id"]),
-            "Telegram sendMessage invalid success response; outcome may be uncertain"
+            opaque(&photo.id, MAX_FILE_ID)
+                && opaque(&photo.unique_id, MAX_FILE_ID)
+                && photo.size.is_none_or(|size| size <= MAX_IMAGE_BYTES as u64),
+            "Invalid or oversized Telegram image reference"
+        );
+        let deadline = self.deadline();
+        let payload = json!({"file_id": photo.id});
+        let file = self.request_body("getFile", RequestBody::Json(&payload), deadline)?;
+        let returned = remote_photo(&file)
+            .ok_or_else(|| anyhow!("Telegram returned an invalid or oversized file"))?;
+        ensure!(
+            returned.unique_id == photo.unique_id,
+            "Telegram returned a different file"
+        );
+        let path = file["file_path"]
+            .as_str()
+            .filter(|path| valid_file_path(path))
+            .ok_or_else(|| anyhow!("Telegram returned an invalid file path"))?;
+        check_stop(&self.stop)?;
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        ensure!(!remaining.is_zero(), "Telegram operation deadline exceeded");
+        let url = format!("{}/file/bot{}/{path}", self.endpoint(), self.token);
+        let request = self
+            .agent
+            .get(&url)
+            .config()
+            .timeout_global(Some(remaining));
+        #[cfg(test)]
+        let request = if self.endpoint.is_some() {
+            request.https_only(false).proxy(None)
+        } else {
+            request
+        };
+        let mut response = request
+            .build()
+            .call()
+            .map_err(|_| anyhow!("Telegram image download transport failure"))?;
+        ensure!(
+            response.status().as_u16() == 200,
+            "Telegram image download HTTP failure"
+        );
+        if let Some(length) = response.headers().get("content-length") {
+            ensure!(
+                length
+                    .to_str()
+                    .ok()
+                    .and_then(|length| length.parse::<u64>().ok())
+                    .is_some_and(|length| length <= MAX_IMAGE_BYTES as u64),
+                "Telegram image download exceeds size limit"
+            );
+        }
+        // ureq's limit is exclusive: reserve an EOF probe byte, then enforce the image bound.
+        let bytes = response
+            .body_mut()
+            .with_config()
+            .limit(MAX_IMAGE_BYTES as u64 + 1)
+            .read_to_vec()
+            .map_err(|_| anyhow!("Telegram image download invalid or oversized response"))?;
+        check_stop(&self.stop)?;
+        Image::from_bytes(bytes)
+    }
+
+    fn send_image(
+        &mut self,
+        destination: &Destination,
+        image: &Image,
+        caption: Option<&str>,
+    ) -> Result<()> {
+        let payload = self.destination(destination, false)?;
+        ensure!(
+            caption.is_none_or(
+                |caption| caption.encode_utf16().count() <= 1024 && !caption.contains('\0')
+            ),
+            "Telegram image caption exceeds bounds"
+        );
+        let (method, field) = if image.photo_compatible() {
+            ("sendPhoto", "photo")
+        } else {
+            ("sendDocument", "document")
+        };
+        // Choose a delimiter absent from every untrusted body segment. No
+        // provider filename, URL, MIME hint, or destination enters these headers.
+        let boundary = format!("muxscope-image-{:016x}", RandomState::new().hash_one(0_u8));
+        ensure!(
+            !image
+                .bytes()
+                .windows(boundary.len())
+                .any(|part| part == boundary.as_bytes())
+                && !caption.is_some_and(|caption| caption.contains(&boundary)),
+            "Telegram image multipart delimiter collision"
+        );
+        let mut prefix = format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"chat_id\"\r\n\r\n{}\r\n",
+            self.owner_id
+        );
+        if let Some(thread) = payload["message_thread_id"].as_i64() {
+            prefix.push_str(&format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"message_thread_id\"\r\n\r\n{thread}\r\n"
+            ));
+        }
+        if let Some(caption) = caption {
+            prefix.push_str(&format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"caption\"\r\n\r\n{caption}\r\n"
+            ));
+        }
+        prefix.push_str(&format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"{field}\"; filename=\"image.{}\"\r\nContent-Type: {}\r\n\r\n",
+            image.extension(), image.mime()
+        ));
+        let suffix = format!("\r\n--{boundary}--\r\n");
+        let content_type = format!("multipart/form-data; boundary={boundary}");
+        let result = self.request_body(
+            method,
+            RequestBody::Multipart {
+                prefix: &prefix,
+                image: image.bytes(),
+                suffix: &suffix,
+                content_type: &content_type,
+            },
+            self.deadline(),
+        )?;
+        self.check_sent(&result, &payload)
+    }
+
+    fn request_reply(&mut self, destination: &Destination, text: &str) -> Result<String> {
+        ensure!(
+            !text.is_empty()
+                && text.encode_utf16().count() + super::QUESTION_REPLY_PREFIX.len()
+                    <= rendering::MAX_UNITS,
+            "Telegram reply prompt exceeds message bounds"
+        );
+        let mut payload = self.destination(destination, false)?;
+        payload["text"] = json!(format!("{}{text}", super::QUESTION_REPLY_PREFIX));
+        payload["reply_markup"] = json!({"force_reply":true,"selective":true});
+        payload["link_preview_options"] = json!({"is_disabled":true});
+        let result = self.request("sendMessage", &payload)?;
+        self.check_sent(&result, &payload)?;
+        Ok(result["message_id"]
+            .as_i64()
+            .context("Missing reply prompt receipt")?
+            .to_string())
+    }
+
+    fn answer_callback(&mut self, id: &str, text: &str) -> Result<()> {
+        ensure!(
+            opaque(id, MAX_CALLBACK_ID)
+                && text.encode_utf16().count() <= 200
+                && !text.chars().any(char::is_control),
+            "Invalid Telegram callback answer"
+        );
+        ensure!(
+            self.request(
+                "answerCallbackQuery",
+                &json!({"callback_query_id": id, "text": text})
+            )? == true,
+            "Telegram answerCallbackQuery invalid success response; outcome may be uncertain"
         );
         Ok(())
     }
 }
 
-fn decode_update(update: &Value, owner: i64) -> Result<Incoming> {
+fn decode_update(update: &Value, owner: i64, account: &str) -> Result<Incoming> {
     let sequence = update["update_id"]
         .as_i64()
         .filter(|id| *id >= 0 && *id < i64::MAX)
         .ok_or_else(|| anyhow!("Telegram update is missing a valid sequence"))?;
-    let message = &update["message"];
+    let query = update.get("callback_query");
+    let message = query.map_or(&update["message"], |query| &query["message"]);
     let channel = message["chat"]["id"]
         .as_i64()
         .map(|id| id.to_string())
@@ -364,52 +583,279 @@ fn decode_update(update: &Value, owner: i64) -> Result<Incoming> {
         .as_i64()
         .filter(|id| *id > 0)
         .map(|id| id.to_string());
-    // An allowlist makes future media/service types fail closed even if they
-    // happen to carry a text property. Nested reply/forward text is never used.
-    let text_only = message.as_object().is_some_and(|message| {
-        message.keys().all(|key| {
-            matches!(
-                key.as_str(),
-                "message_id"
-                    | "message_thread_id"
-                    | "from"
-                    | "date"
-                    | "chat"
-                    | "text"
-                    | "entities"
-                    | "is_topic_message"
-                    | "reply_to_message"
-                    | "external_reply"
-                    | "quote"
-                    | "reply_to_story"
-                    | "forward_origin"
-                    | "is_automatic_forward"
-                    | "has_protected_content"
-                    | "link_preview_options"
-                    | "effect_id"
-            )
-        })
-    });
-    let authorized = text_only
-        && message["chat"]["type"] == "private"
-        && message["chat"]["id"].as_i64() == Some(owner)
-        && message["from"]["id"].as_i64() == Some(owner)
-        && message["from"]["is_bot"] == false
-        && (message.get("message_thread_id").is_none() || thread.is_some())
-        && message["text"]
-            .as_str()
-            .is_some_and(|text| !text.is_empty());
-    let text = if authorized {
-        message["text"].as_str().map(str::to_owned)
-    } else {
-        None
-    };
-    Ok(Incoming {
+    let mut incoming = Incoming {
         sequence,
         destination: Destination { channel, thread },
-        authorized,
-        text,
+        authorized: false,
+        text: None,
+        reply_to: None,
+        photo: None,
+        callback: None,
+    };
+    // An update has one event. Unknown, edited, service, and mixed events fail
+    // closed, without deriving authorization or content from nested messages.
+    let event = if query.is_some() {
+        "callback_query"
+    } else {
+        "message"
+    };
+    if !update.as_object().is_some_and(|object| {
+        object.len() == 2 && object.keys().all(|key| key == "update_id" || key == event)
+    }) || message["chat"]["type"] != "private"
+        || message["chat"]["id"].as_i64() != Some(owner)
+        || !message["message_id"].as_i64().is_some_and(|id| id > 0)
+        || !message["date"].as_i64().is_some_and(|date| date > 0)
+        || (message.get("message_thread_id").is_some() && incoming.destination.thread.is_none())
+        || (message["is_topic_message"] == true && incoming.destination.thread.is_none())
+    {
+        return Ok(incoming);
+    }
+    if let Some(query) = query {
+        if !query.as_object().is_some_and(|query| {
+            query.keys().all(|key| {
+                matches!(
+                    key.as_str(),
+                    "id" | "from" | "message" | "chat_instance" | "data"
+                )
+            })
+        }) || query["from"]["id"].as_i64() != Some(owner)
+            || query["from"]["is_bot"] != false
+            || message["from"]["is_bot"] != true
+            || message["from"]["id"]
+                .as_i64()
+                .map(|id| id.to_string())
+                .as_deref()
+                != Some(account)
+            || message_content(message, true).is_none()
+        {
+            return Ok(incoming);
+        }
+        if let (Some(id), Some(data)) = (
+            query["id"]
+                .as_str()
+                .filter(|id| opaque(id, MAX_CALLBACK_ID)),
+            query["data"].as_str().filter(|data| callback_data(data)),
+        ) {
+            incoming.authorized = true;
+            incoming.callback = Some(Callback {
+                id: id.to_owned(),
+                data: data.to_owned(),
+            });
+        }
+    } else if message["from"]["id"].as_i64() == Some(owner)
+        && message["from"]["is_bot"] == false
+        && let Some((text, photo)) = message_content(message, false)
+    {
+        let reply = &message["reply_to_message"];
+        if reply["from"]["is_bot"] == true
+            && reply["from"]["id"]
+                .as_i64()
+                .map(|id| id.to_string())
+                .as_deref()
+                == Some(account)
+            && (reply["text"].as_str().is_some_and(|text| {
+                text.starts_with(super::QUESTION_REPLY_PREFIX)
+                    || text.starts_with(super::QUESTION_PREFIX)
+            }) || reply["reply_markup"]["inline_keyboard"]
+                .as_array()
+                .is_some_and(|rows| {
+                    rows.iter()
+                        .filter_map(Value::as_array)
+                        .flatten()
+                        .any(|button| {
+                            button["callback_data"]
+                                .as_str()
+                                .is_some_and(|data| data.starts_with("q:"))
+                        })
+                }))
+        {
+            let id = reply["message_id"].as_i64().filter(|id| *id > 0);
+            if reply["chat"]["id"].as_i64() != Some(owner)
+                || reply["chat"]["type"] != "private"
+                || reply.get("message_thread_id") != message.get("message_thread_id")
+                || id.is_none()
+            {
+                return Ok(incoming);
+            }
+            incoming.reply_to = id.map(|id| id.to_string());
+        }
+        incoming.authorized = true;
+        incoming.text = text.map(str::to_owned);
+        incoming.photo = photo;
+    }
+    Ok(incoming)
+}
+
+fn message_content(
+    message: &Value,
+    bot_message: bool,
+) -> Option<(Option<&str>, Option<RemotePhoto>)> {
+    // Deliberately exclude edit_date, service fields, other media and sender_chat.
+    if !message.as_object()?.keys().all(|key| {
+        matches!(
+            key.as_str(),
+            "message_id"
+                | "message_thread_id"
+                | "from"
+                | "date"
+                | "chat"
+                | "text"
+                | "entities"
+                | "is_topic_message"
+                | "reply_to_message"
+                | "external_reply"
+                | "quote"
+                | "reply_to_story"
+                | "forward_origin"
+                | "is_automatic_forward"
+                | "has_protected_content"
+                | "link_preview_options"
+                | "effect_id"
+                | "photo"
+                | "document"
+                | "caption"
+                | "caption_entities"
+                | "show_caption_above_media"
+                | "has_media_spoiler"
+                | "media_group_id"
+        ) || (bot_message && key == "reply_markup")
+    }) {
+        return None;
+    }
+    match (
+        message.get("text"),
+        message.get("photo"),
+        message.get("document"),
+    ) {
+        (Some(text), None, None) if message.get("caption").is_none() => {
+            let text = text.as_str()?;
+            (!text.is_empty() && text.encode_utf16().count() <= rendering::MAX_UNITS)
+                .then_some((Some(text), None))
+        }
+        (None, photo, document) if photo.is_some() != document.is_some() => {
+            let caption = match message.get("caption") {
+                Some(caption) => {
+                    let caption = caption.as_str()?;
+                    if caption.encode_utf16().count() > 1024 {
+                        return None;
+                    }
+                    Some(caption)
+                }
+                None => None,
+            };
+            let file = if let Some(photo) = photo {
+                let sizes = photo.as_array()?;
+                if sizes.is_empty() || sizes.len() > 32 {
+                    return None;
+                }
+                let mut largest = None;
+                let mut largest_area = 0;
+                for size in sizes {
+                    let width = size["width"].as_u64().filter(|width| *width > 0)?;
+                    let height = size["height"].as_u64().filter(|height| *height > 0)?;
+                    let area = width.checked_mul(height)?;
+                    if area > largest_area {
+                        largest = Some(size);
+                        largest_area = area;
+                    }
+                }
+                largest?
+            } else {
+                let document = document?;
+                if !matches!(
+                    document["mime_type"].as_str(),
+                    Some("image/jpeg" | "image/png" | "image/webp")
+                ) {
+                    return None;
+                }
+                document
+            };
+            Some((caption, Some(remote_photo(file)?)))
+        }
+        _ => None,
+    }
+}
+
+fn remote_photo(file: &Value) -> Option<RemotePhoto> {
+    let id = file["file_id"]
+        .as_str()
+        .filter(|id| opaque(id, MAX_FILE_ID))?;
+    let unique_id = file["file_unique_id"]
+        .as_str()
+        .filter(|id| opaque(id, MAX_FILE_ID))?;
+    let size = match file.get("file_size") {
+        Some(size) => Some(
+            size.as_u64()
+                .filter(|size| *size <= MAX_IMAGE_BYTES as u64)?,
+        ),
+        None => None,
+    };
+    Some(RemotePhoto {
+        id: id.to_owned(),
+        unique_id: unique_id.to_owned(),
+        size,
     })
+}
+
+fn opaque(value: &str, limit: usize) -> bool {
+    !value.is_empty()
+        && value.len() <= limit
+        && !value
+            .chars()
+            .any(|character| character.is_control() || character.is_whitespace())
+}
+
+fn callback_data(data: &str) -> bool {
+    !data.is_empty() && data.len() <= 64 && !data.chars().any(char::is_control)
+}
+
+fn valid_file_path(path: &str) -> bool {
+    !path.is_empty()
+        && path.len() <= 1024
+        && path
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'.' | b'_' | b'-'))
+        && path
+            .split('/')
+            .all(|part| !part.is_empty() && part != "." && part != "..")
+}
+
+fn inline_keyboard(markup: &Value) -> Result<Value> {
+    let object = markup
+        .as_object()
+        .filter(|object| object.len() == 1)
+        .ok_or_else(|| anyhow!("Invalid Telegram inline keyboard"))?;
+    let rows = object
+        .get("inline_keyboard")
+        .and_then(Value::as_array)
+        .filter(|rows| !rows.is_empty() && rows.len() <= 32)
+        .ok_or_else(|| anyhow!("Invalid Telegram inline keyboard"))?;
+    let mut total = 0;
+    for row in rows {
+        let buttons = row
+            .as_array()
+            .filter(|row| !row.is_empty() && row.len() <= 8)
+            .ok_or_else(|| anyhow!("Invalid Telegram inline keyboard row"))?;
+        total += buttons.len();
+        ensure!(
+            total <= 32,
+            "Telegram inline keyboard exceeds button bounds"
+        );
+        for button in buttons {
+            ensure!(
+                button.as_object().is_some_and(|button| button.len() == 2
+                    && button
+                        .keys()
+                        .all(|key| key == "text" || key == "callback_data"))
+                    && button["text"].as_str().is_some_and(|text| !text.is_empty()
+                        && text.encode_utf16().count() <= 128
+                        && !text.chars().any(char::is_control))
+                    && button["callback_data"].as_str().is_some_and(callback_data),
+                "Invalid Telegram inline keyboard button"
+            );
+        }
+    }
+    Ok(markup.clone())
 }
 
 fn token_account(token: &str) -> Result<String> {
@@ -565,6 +1011,7 @@ fn load_pass(item: &str, stop: &AtomicBool) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use base64::Engine;
     use std::{
         collections::VecDeque,
         io::Write,
@@ -578,6 +1025,8 @@ mod tests {
         disconnect: bool,
         delay: Duration,
         stop: Option<Arc<AtomicBool>>,
+        headers: String,
+        chunked: bool,
     }
 
     impl Reply {
@@ -588,6 +1037,15 @@ mod tests {
                 disconnect: false,
                 delay: Duration::ZERO,
                 stop: None,
+                headers: String::new(),
+                chunked: false,
+            }
+        }
+
+        fn bytes(body: Vec<u8>) -> Self {
+            Self {
+                body,
+                ..Self::json(200, json!({}))
             }
         }
     }
@@ -595,6 +1053,7 @@ mod tests {
     struct Server {
         endpoint: String,
         requests: mpsc::Receiver<(String, Value)>,
+        raw_requests: mpsc::Receiver<(String, String, Vec<u8>)>,
         stop: Arc<AtomicBool>,
         worker: Option<thread::JoinHandle<()>>,
     }
@@ -605,6 +1064,7 @@ mod tests {
             listener.set_nonblocking(true).unwrap();
             let endpoint = format!("http://{}", listener.local_addr().unwrap());
             let (captured, requests) = mpsc::channel();
+            let (raw_captured, raw_requests) = mpsc::channel();
             let stop = Arc::new(AtomicBool::new(false));
             let stopping = stop.clone();
             let worker = thread::spawn(move || {
@@ -624,8 +1084,11 @@ mod tests {
                     stream
                         .set_write_timeout(Some(Duration::from_secs(2)))
                         .unwrap();
-                    if let Some(request) = read_request(&mut stream) {
-                        let _ = captured.send(request);
+                    if let Some((path, headers, body)) = read_request(&mut stream) {
+                        let method = path.rsplit('/').next().unwrap().to_owned();
+                        let payload = serde_json::from_slice(&body).unwrap_or(Value::Null);
+                        let _ = captured.send((method, payload));
+                        let _ = raw_captured.send((path, headers, body));
                     } else {
                         continue;
                     }
@@ -642,20 +1105,30 @@ mod tests {
                     if stopping.load(Ordering::Relaxed) {
                         return;
                     }
+                    let length = if reply.chunked {
+                        String::from("Transfer-Encoding: chunked\r\n")
+                    } else {
+                        format!("Content-Length: {}\r\n", reply.body.len())
+                    };
                     let header = format!(
-                        "HTTP/1.1 {} Test\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                        reply.status,
-                        reply.body.len()
+                        "HTTP/1.1 {} Test\r\nContent-Type: application/octet-stream\r\n{length}{}Connection: close\r\n\r\n",
+                        reply.status, reply.headers
                     );
-                    let _ = stream
-                        .write_all(header.as_bytes())
-                        .and_then(|_| stream.write_all(&reply.body));
+                    let _ = stream.write_all(header.as_bytes());
+                    if reply.chunked {
+                        let _ = write!(stream, "{:x}\r\n", reply.body.len());
+                        let _ = stream.write_all(&reply.body);
+                        let _ = stream.write_all(b"\r\n0\r\n\r\n");
+                    } else {
+                        let _ = stream.write_all(&reply.body);
+                    }
                 }
             });
             Self {
                 endpoint,
                 requests,
                 stop,
+                raw_requests,
                 worker: Some(worker),
             }
         }
@@ -676,7 +1149,7 @@ mod tests {
         }
     }
 
-    fn read_request(stream: &mut TcpStream) -> Option<(String, Value)> {
+    fn read_request(stream: &mut TcpStream) -> Option<(String, String, Vec<u8>)> {
         let mut bytes = Vec::new();
         while !bytes.ends_with(b"\r\n\r\n") {
             let mut byte = [0];
@@ -693,21 +1166,21 @@ mod tests {
             .split_whitespace()
             .nth(1)?
             .to_owned();
-        let length = headers.lines().find_map(|line| {
-            let (name, value) = line.split_once(':')?;
-            name.eq_ignore_ascii_case("content-length")
-                .then(|| value.trim().parse::<usize>().ok())
-                .flatten()
-        })?;
-        if length > 1024 * 1024 {
+        let length = headers
+            .lines()
+            .find_map(|line| {
+                let (name, value) = line.split_once(':')?;
+                name.eq_ignore_ascii_case("content-length")
+                    .then(|| value.trim().parse::<usize>().ok())
+                    .flatten()
+            })
+            .unwrap_or(0);
+        if length > MAX_IMAGE_BYTES + 16 * 1024 {
             return None;
         }
         let mut body = vec![0; length];
         stream.read_exact(&mut body).ok()?;
-        Some((
-            path.rsplit('/').next()?.to_owned(),
-            serde_json::from_slice(&body).ok()?,
-        ))
+        Some((path, headers, body))
     }
 
     fn settings() -> TelegramSettings {
@@ -991,5 +1464,548 @@ mod tests {
         stop.store(true, Ordering::Relaxed);
         assert!(bot.create("topic").is_err());
         assert_eq!(server.requests().len(), 1);
+    }
+
+    fn png() -> Vec<u8> {
+        base64::engine::general_purpose::STANDARD
+            .decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=")
+            .unwrap()
+    }
+
+    fn photo_size(id: &str, width: u64, height: u64) -> Value {
+        json!({"file_id": id, "file_unique_id": "unique", "file_size": png().len(), "width": width, "height": height})
+    }
+
+    fn photo_message() -> Value {
+        let mut message = message();
+        message.as_object_mut().unwrap().remove("text");
+        // Largest actual PhotoSize need not be the last entry.
+        message["photo"] = json!([
+            photo_size("thumbnail", 32, 32),
+            photo_size("original", 640, 480),
+            photo_size("preview", 64, 64)
+        ]);
+        message
+    }
+
+    fn file_info(path: &str) -> Value {
+        json!({"file_id": "original", "file_unique_id": "unique", "file_size": png().len(), "file_path": path})
+    }
+
+    fn file_reply(info: Value) -> Reply {
+        Reply::json(200, json!({"ok": true, "result": info}))
+    }
+
+    fn photo() -> RemotePhoto {
+        remote_photo(&file_info("photos/image.png")).unwrap()
+    }
+
+    fn callback_query() -> Value {
+        let mut message = message();
+        message["from"] = json!({"id": 123, "is_bot": true});
+        message["reply_markup"] =
+            json!({"inline_keyboard": [[{"text": "Choose", "callback_data": "opaque"}]]});
+        json!({"id": "query", "from": {"id": 42, "is_bot": false}, "message": message, "chat_instance": "instance", "data": "opaque"})
+    }
+
+    #[test]
+    fn polling_decodes_one_largest_photo_or_image_document_with_optional_caption() {
+        let mut captioned = photo_message();
+        captioned["caption"] = json!("Explain the image");
+        let mut document = message();
+        document.as_object_mut().unwrap().remove("text");
+        document["document"] = file_info("documents/image.webp");
+        document["document"]["mime_type"] = json!("image/webp");
+        document["document"]["thumbnail"] = photo_size("never-the-document", 64, 64);
+        let mut variants = vec![photo_message(), captioned, document.clone()];
+        document["document"]["mime_type"] = json!("application/pdf");
+        variants.push(document);
+        let mut nested = message();
+        nested.as_object_mut().unwrap().remove("text");
+        nested["reply_to_message"] = photo_message();
+        variants.push(nested);
+        let mut oversized = photo_message();
+        oversized["photo"][1]["file_size"] = json!(MAX_IMAGE_BYTES + 1);
+        variants.push(oversized);
+        let mut ambiguous = photo_message();
+        ambiguous["text"] = json!("not a text message");
+        variants.push(ambiguous);
+        let mut wrong_owner = photo_message();
+        wrong_owner["from"]["id"] = json!(43);
+        variants.push(wrong_owner);
+        let mut bot_photo = photo_message();
+        bot_photo["from"]["is_bot"] = json!(true);
+        variants.push(bot_photo);
+        let mut invalid_id = photo_message();
+        invalid_id["photo"][1]["file_id"] = json!("x".repeat(MAX_FILE_ID + 1));
+        variants.push(invalid_id);
+        let mut unknown_media = photo_message();
+        unknown_media["video"] = json!({"file_id": "other-media"});
+        variants.push(unknown_media);
+        let updates: Vec<_> = variants
+            .into_iter()
+            .enumerate()
+            .map(|(index, message)| json!({"update_id": index, "message": message}))
+            .collect();
+        let server = Server::new(vec![
+            identity(),
+            Reply::json(200, json!({"ok": true, "result": updates})),
+        ]);
+        let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
+        let updates = bot.poll(None).unwrap();
+        for update in &updates[..3] {
+            assert!(update.authorized);
+            assert_eq!(update.destination, destination());
+            assert_eq!(update.photo.as_ref().unwrap().id, "original");
+            assert!(update.callback.is_none());
+        }
+        assert!(updates[0].text.is_none());
+        assert_eq!(updates[1].text.as_deref(), Some("Explain the image"));
+        assert!(updates[2].text.is_none());
+        assert!(updates[3..].iter().all(|update| !update.authorized
+            && update.text.is_none()
+            && update.photo.is_none()
+            && update.callback.is_none()));
+    }
+
+    #[test]
+    fn callbacks_require_owner_and_this_bots_accessible_private_message() {
+        let mut queries = vec![callback_query(); 14];
+        queries[1]["from"]["id"] = json!(43);
+        queries[2]["from"]["is_bot"] = json!(true);
+        queries[3]["message"]["from"]["id"] = json!(999);
+        queries[4]["message"]["from"]["is_bot"] = json!(false);
+        queries[5]["message"]["chat"]["id"] = json!(43);
+        queries[6]["message"]["chat"]["type"] = json!("supergroup");
+        queries[7]["inline_message_id"] = json!("inline");
+        queries[8]["message"]["date"] = json!(0);
+        queries[9]["message"]["edit_date"] = json!(2);
+        queries[10]["message"]["forum_topic_created"] = json!({"name": "service"});
+        queries[11]["message"]["message_thread_id"] = json!(-7);
+        queries[12]["data"] = json!("x".repeat(65));
+        queries[13]["id"] = json!("x".repeat(MAX_CALLBACK_ID + 1));
+        let mut updates: Vec<_> = queries
+            .into_iter()
+            .enumerate()
+            .map(|(index, query)| json!({"update_id": index, "callback_query": query}))
+            .collect();
+        let mut other_topic = callback_query();
+        other_topic["message"]["message_thread_id"] = json!(9);
+        updates.push(json!({"update_id": 14, "callback_query": other_topic}));
+        updates.push(
+            json!({"update_id": 15, "message": message(), "callback_query": callback_query()}),
+        );
+        let server = Server::new(vec![
+            identity(),
+            Reply::json(200, json!({"ok": true, "result": updates})),
+        ]);
+        let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
+        let updates = bot.poll(None).unwrap();
+        assert!(updates[0].authorized);
+        assert_eq!(updates[0].destination, destination());
+        assert_eq!(updates[0].callback.as_ref().unwrap().data, "opaque");
+        assert!(updates[0].text.is_none() && updates[0].photo.is_none());
+        assert!(
+            updates[1..14]
+                .iter()
+                .all(|update| !update.authorized && update.callback.is_none())
+        );
+        // The router checks token/topic equality; the adapter must not erase or
+        // substitute the origin topic when decoding a valid owner's callback.
+        assert!(updates[14].authorized);
+        assert_eq!(updates[14].destination.thread.as_deref(), Some("9"));
+        assert!(!updates[15].authorized);
+    }
+
+    #[test]
+    fn question_replies_cannot_fall_through_across_topics_or_chats() {
+        let mut prompt = message();
+        prompt["from"] = json!({"id":123,"is_bot":true});
+        prompt["text"] = json!(format!(
+            "{}Enter a custom answer.",
+            super::super::QUESTION_REPLY_PREFIX
+        ));
+        let mut original = message();
+        original["reply_to_message"] = prompt;
+        let mut variants = vec![original; 8];
+        variants[1]["reply_to_message"]["message_thread_id"] = json!(9);
+        variants[2]["reply_to_message"]["chat"]["id"] = json!(43);
+        variants[3]["reply_to_message"]["message_id"] = json!(0);
+        variants[4]["reply_to_message"]["text"] = json!("Ordinary assistant answer");
+        variants[5]["reply_to_message"]["from"]["id"] = json!(999);
+        variants[6]["reply_to_message"]["from"]["is_bot"] = json!(false);
+        variants[7]["reply_to_message"]["text"] = json!("Pick an option");
+        variants[7]["reply_to_message"]["reply_markup"] =
+            json!({"inline_keyboard":[[{"text":"One","callback_data":"q:nonce"}]]});
+        let updates: Vec<_> = variants
+            .into_iter()
+            .enumerate()
+            .map(|(index, message)| json!({"update_id":index,"message":message}))
+            .collect();
+        let server = Server::new(vec![
+            identity(),
+            Reply::json(200, json!({"ok":true,"result":updates})),
+        ]);
+        let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
+        let updates = bot.poll(None).unwrap();
+        for index in [0, 7] {
+            assert!(updates[index].authorized);
+            assert_eq!(updates[index].reply_to.as_deref(), Some("8"));
+        }
+        for update in &updates[1..4] {
+            assert!(!update.authorized);
+            assert!(update.text.is_none() && update.reply_to.is_none());
+        }
+        for update in &updates[4..7] {
+            assert!(update.authorized);
+            assert!(update.reply_to.is_none());
+        }
+    }
+
+    #[test]
+    fn every_long_question_fragment_remains_a_question_reply() {
+        let text = "Choose a route \u{1f680}\n".repeat(700);
+        let parts = rendering::render(&text, Format::Question);
+        let mut recovered = String::new();
+        for (index, part) in parts.iter().enumerate() {
+            let fragment = part.payload["text"].as_str().unwrap();
+            assert!(fragment.encode_utf16().count() <= rendering::MAX_UNITS);
+            let mut question = message();
+            question["message_id"] = json!(100 + index);
+            question["from"] = json!({"id":123,"is_bot":true});
+            question["text"] = json!(fragment);
+            let mut reply = message();
+            reply["reply_to_message"] = question;
+            let incoming =
+                decode_update(&json!({"update_id":index,"message":reply}), 42, "123").unwrap();
+            assert!(incoming.authorized);
+            assert_eq!(incoming.reply_to, Some((100 + index).to_string()));
+            recovered.push_str(
+                fragment
+                    .strip_prefix(super::super::QUESTION_PREFIX)
+                    .unwrap(),
+            );
+        }
+        assert_eq!(recovered, text);
+    }
+
+    #[test]
+    fn downloads_pin_unique_identity_and_validate_actual_image_bytes() {
+        let server = Server::new(vec![
+            identity(),
+            file_reply(file_info("photos/image.png")),
+            Reply::bytes(png()),
+            file_reply(file_info("photos/image.png")),
+            Reply::bytes(b"not an image".to_vec()),
+        ]);
+        let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
+        let image = bot.download(&photo()).unwrap();
+        assert_eq!(image.bytes(), png());
+        assert_eq!(image.mime(), "image/png");
+        assert!(bot.download(&photo()).is_err());
+        let raw: Vec<_> = server.raw_requests.try_iter().collect();
+        assert_eq!(
+            raw[2].0,
+            format!("/file/bot{}/photos/image.png", test_token())
+        );
+        assert!(raw[2].1.starts_with("GET "));
+        assert!(raw[2].2.is_empty());
+        for key in ["file_unique_id", "file_size"] {
+            let mut info = file_info("photos/image.png");
+            info[key] = if key == "file_unique_id" {
+                json!("foreign")
+            } else {
+                json!(MAX_IMAGE_BYTES + 1)
+            };
+            let server = Server::new(vec![identity(), file_reply(info)]);
+            let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
+            assert!(bot.download(&photo()).is_err());
+            assert_eq!(server.requests().len(), 2);
+        }
+    }
+
+    #[test]
+    fn download_paths_cannot_escape_telegram_file_origin() {
+        for path in [
+            "../secret",
+            "photos/../secret",
+            "/photos/image.png",
+            "//foreign/image.png",
+            "https://foreign/image.png",
+            "photos/image.png?token=secret",
+            "photos/image.png#fragment",
+            "photos/%2e%2e/secret",
+            "photos\\image.png",
+            "photos//image.png",
+            "./image.png",
+        ] {
+            let server = Server::new(vec![identity(), file_reply(file_info(path))]);
+            let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
+            let error = format!("{:#}", bot.download(&photo()).err().unwrap());
+            assert!(!error.contains(path));
+            assert!(!error.contains(&test_token()));
+            assert_eq!(server.requests().len(), 2);
+        }
+    }
+
+    #[test]
+    fn image_download_enforces_declared_and_streamed_byte_limits() {
+        let server = Server::new(vec![identity()]);
+        let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
+        let mut oversized = photo();
+        oversized.size = Some(MAX_IMAGE_BYTES as u64 + 1);
+        assert!(bot.download(&oversized).is_err());
+        assert_eq!(server.requests().len(), 1);
+
+        for chunked in [false, true] {
+            let server = Server::new(vec![
+                identity(),
+                file_reply(file_info("photos/image.png")),
+                Reply {
+                    chunked,
+                    ..Reply::bytes(vec![0; MAX_IMAGE_BYTES + 1])
+                },
+            ]);
+            let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
+            assert!(bot.download(&photo()).is_err());
+            assert_eq!(server.requests().len(), 3);
+        }
+        let mut at_limit = png();
+        at_limit.resize(MAX_IMAGE_BYTES, 0);
+        let mut info = file_info("photos/image.png");
+        info["file_size"] = json!(MAX_IMAGE_BYTES);
+        let server = Server::new(vec![
+            identity(),
+            file_reply(info),
+            Reply::bytes(at_limit.clone()),
+        ]);
+        let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
+        let image = bot.download(&photo()).unwrap();
+        assert_eq!(image.bytes(), at_limit);
+    }
+
+    #[test]
+    fn download_redirects_errors_and_deadlines_never_leak_credentials() {
+        let marker = "untrusted-file-response";
+        for reply in [
+            Reply {
+                status: 302,
+                headers: "Location: http://127.0.0.1:1/stolen\r\n".to_owned(),
+                ..Reply::bytes(marker.as_bytes().to_vec())
+            },
+            Reply {
+                status: 500,
+                ..Reply::bytes(marker.as_bytes().to_vec())
+            },
+            Reply {
+                disconnect: true,
+                ..Reply::bytes(Vec::new())
+            },
+            Reply {
+                delay: Duration::from_secs(3),
+                ..Reply::bytes(png())
+            },
+        ] {
+            let server = Server::new(vec![
+                identity(),
+                file_reply(file_info("photos/image.png")),
+                reply,
+            ]);
+            let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
+            bot.request_timeout = Duration::from_millis(100);
+            let start = Instant::now();
+            let error = format!("{:#}", bot.download(&photo()).err().unwrap());
+            assert!(
+                !error.contains(marker)
+                    && !error.contains(&test_token())
+                    && !error.contains("http")
+            );
+            assert!(start.elapsed() < Duration::from_secs(2));
+            assert_eq!(server.requests().len(), 3);
+        }
+    }
+
+    #[test]
+    fn image_uploads_use_binary_multipart_and_trusted_owner_topic_filename() {
+        let webp = base64::engine::general_purpose::STANDARD
+            .decode("UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==")
+            .unwrap();
+        for (bytes, method, field, extension, mime) in [
+            (png(), "sendPhoto", "photo", "png", "image/png"),
+            (webp, "sendDocument", "document", "webp", "image/webp"),
+        ] {
+            let image = Image::from_bytes(bytes.clone()).unwrap();
+            let server = Server::new(vec![identity(), sent()]);
+            let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
+            let caption = "muxscope-image\r\nA \"caption\"";
+            bot.send_image(&destination(), &image, Some(caption))
+                .unwrap();
+            let raw: Vec<_> = server.raw_requests.try_iter().collect();
+            let (path, headers, body) = &raw[1];
+            assert!(path.ends_with(&format!("/{method}")));
+            let boundary = headers
+                .lines()
+                .find_map(|header| {
+                    let (key, value) = header.split_once(':')?;
+                    key.eq_ignore_ascii_case("content-type").then(|| {
+                        value
+                            .trim()
+                            .strip_prefix("multipart/form-data; boundary=")
+                            .unwrap()
+                            .to_owned()
+                    })
+                })
+                .unwrap();
+            assert!(!caption.contains(&boundary));
+            for (name, value) in [
+                ("chat_id", "42"),
+                ("message_thread_id", "7"),
+                ("caption", caption),
+            ] {
+                let part = format!(
+                    "--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n"
+                );
+                assert!(
+                    body.windows(part.len())
+                        .any(|window| window == part.as_bytes())
+                );
+            }
+            let header = format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"{field}\"; filename=\"image.{extension}\"\r\nContent-Type: {mime}\r\n\r\n"
+            );
+            let start = body
+                .windows(header.len())
+                .position(|part| part == header.as_bytes())
+                .unwrap()
+                + header.len();
+            let suffix = format!("\r\n--{boundary}--\r\n");
+            assert_eq!(&body[start..body.len() - suffix.len()], bytes);
+            assert!(body.ends_with(suffix.as_bytes()));
+        }
+    }
+
+    #[test]
+    fn image_mutations_retry_only_explicit_rate_limits_and_enforce_success_destination() {
+        let image = Image::from_bytes(png()).unwrap();
+        let limited = || {
+            Reply::json(
+                429,
+                json!({"ok": false, "error_code": 429, "parameters": {"retry_after": 0}}),
+            )
+        };
+        let server = Server::new(vec![identity(), limited(), sent()]);
+        let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
+        bot.send_image(&destination(), &image, None).unwrap();
+        let raw: Vec<_> = server.raw_requests.try_iter().collect();
+        assert_eq!(raw.len(), 3);
+        assert_eq!(raw[1].0, raw[2].0);
+        assert_eq!(raw[1].2, raw[2].2);
+
+        for reply in [
+            Reply::json(500, json!({"ok": false, "description": test_token()})),
+            Reply::json(429, json!({"ok": false, "error_code": 500})),
+            Reply::json(
+                200,
+                json!({"ok": true, "result": {"message_id": 8, "chat": {"id": 43}, "message_thread_id": 7}}),
+            ),
+            Reply::json(
+                200,
+                json!({"ok": true, "result": {"message_id": 8, "chat": {"id": 42}, "message_thread_id": 9}}),
+            ),
+            Reply {
+                disconnect: true,
+                ..sent()
+            },
+            Reply::bytes(b"private image response".to_vec()),
+            Reply {
+                status: 307,
+                headers: "Location: http://127.0.0.1:1/stolen\r\n".to_owned(),
+                ..sent()
+            },
+        ] {
+            let server = Server::new(vec![identity(), reply]);
+            let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
+            let error = format!(
+                "{:#}",
+                bot.send_image(&destination(), &image, None).unwrap_err()
+            );
+            assert!(
+                !error.contains(&test_token())
+                    && !error.contains("http")
+                    && !error.contains("private image response")
+            );
+            assert_eq!(server.requests().len(), 2);
+        }
+        let server = Server::new(vec![identity(), limited(), limited()]);
+        let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
+        assert!(bot.send_image(&destination(), &image, None).is_err());
+        assert_eq!(server.requests().len(), 3);
+    }
+
+    #[test]
+    fn image_and_callback_outbound_validation_prevents_http_requests() {
+        let server = Server::new(vec![identity()]);
+        let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
+        let image = Image::from_bytes(png()).unwrap();
+        let foreign = Destination {
+            channel: "43".to_owned(),
+            thread: Some("7".to_owned()),
+        };
+        assert!(bot.send_image(&foreign, &image, None).is_err());
+        assert!(
+            bot.send_image(&destination(), &image, Some(&"x".repeat(1025)))
+                .is_err()
+        );
+        assert!(bot.answer_callback("", "ok").is_err());
+        assert!(
+            bot.answer_callback(&"x".repeat(MAX_CALLBACK_ID + 1), "ok")
+                .is_err()
+        );
+        assert!(bot.answer_callback("query", &"x".repeat(201)).is_err());
+        assert_eq!(server.requests().len(), 1);
+
+        let server = Server::new(vec![
+            identity(),
+            Reply::json(200, json!({"ok": true, "result": true})),
+            Reply::json(200, json!({"ok": true, "result": false})),
+        ]);
+        let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
+        bot.answer_callback("query", "Choice accepted").unwrap();
+        assert!(bot.answer_callback("query", "").is_err());
+        let requests = server.requests();
+        assert_eq!(requests[1].0, "answerCallbackQuery");
+        assert_eq!(
+            requests[1].1,
+            json!({"callback_query_id": "query", "text": "Choice accepted"})
+        );
+    }
+
+    #[test]
+    fn sends_allow_only_bounded_callback_buttons_not_arbitrary_reply_markup() {
+        let keyboard = json!({"inline_keyboard": [[{"text": "One", "callback_data": "one"}, {"text": "Two", "callback_data": "two"}]]});
+        let server = Server::new(vec![identity(), sent()]);
+        let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
+        let mut rendered = bot.render("Choose", Format::Plain).unwrap().remove(0);
+        rendered.payload["reply_markup"] = keyboard.clone();
+        rendered.payload["chat_id"] = json!(99);
+        rendered.payload["message_thread_id"] = json!(99);
+        bot.send(&destination(), &rendered).unwrap();
+        for markup in [
+            json!({"keyboard": [["One"]]}),
+            json!({"inline_keyboard": [[{"text": "Link", "url": "https://example.invalid"}]]}),
+            json!({"inline_keyboard": [[{"text": "Mixed", "callback_data": "one", "url": "https://example.invalid"}]]}),
+            json!({"inline_keyboard": [[{"text": "App", "web_app": {"url": "https://example.invalid"}}]]}),
+            json!({"inline_keyboard": [[{"text": "Long", "callback_data": "x".repeat(65)}]]}),
+            json!({"inline_keyboard": [[{"text": "x".repeat(129), "callback_data": "one"}]]}),
+            json!({"inline_keyboard": [], "force_reply": true}),
+        ] {
+            rendered.payload["reply_markup"] = markup;
+            assert!(bot.send(&destination(), &rendered).is_err());
+        }
+        let requests = server.requests();
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests[1].1["reply_markup"], keyboard);
+        assert_eq!(requests[1].1["chat_id"], 42);
+        assert_eq!(requests[1].1["message_thread_id"], 7);
     }
 }

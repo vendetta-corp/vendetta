@@ -2,8 +2,13 @@ import { test, expect } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createConnection } from "node:net";
 import type { Hooks, PluginInput } from "@opencode-ai/plugin";
 import plugin from "../integrations/opencode";
+import type { QuestionRequest } from "@opencode-ai/sdk/v2/client";
+import type { Identity, Question, Request as InteractiveRequest } from "../integrations/.muxscope/interactive";
+
+type Reply = { ok: boolean; error?: string; rejected?: boolean; question?: Question | null; images_supported?: boolean; submitted?: boolean };
 
 type Signal = {
   provider: string; pid: number; process_start: string; session_id: string;
@@ -18,7 +23,17 @@ type Fixture = {
   hooks: Hooks;
   metadata: Map<string, { id: string; parentID?: string; title?: string }>;
   lookup: { get?: (id: string) => Promise<unknown> };
+  pending: Map<string, QuestionRequest>;
+  native: {
+    calls: Array<{ method: string; path: string; body: unknown }>;
+    headers: Headers[];
+    statuses: Record<string, { type: "busy" | "idle" | "retry" }>;
+    list?: () => Promise<Response>;
+    mutation?: () => Promise<Response>;
+  };
+  rpc: (request: Partial<InteractiveRequest> & Pick<InteractiveRequest, "op">) => Promise<Reply>;
   emit: (type: string, properties?: object) => Promise<void>;
+  sibling: (directory: string) => Promise<Hooks>;
   state: () => Signal;
   history: () => HistoryEntry[];
 };
@@ -32,8 +47,38 @@ async function withPlugin(run: (fixture: Fixture) => Promise<void>, tmux = true)
   const metadata = new Map<string, { id: string; parentID?: string; title?: string }>();
   const lookup: Fixture["lookup"] = {};
   const forbidden: string[] = [];
-  // Any SDK capability other than read-only session metadata is a test failure.
-  const client = new Proxy({ session: new Proxy({
+  const pending = new Map<string, QuestionRequest>();
+  const native: Fixture["native"] = { calls: [], headers: [], statuses: {} };
+  const transport = {
+    getConfig: () => ({
+      baseUrl: "http://opencode.test",
+      headers: new Headers({ authorization: "Basic fixture-credential", "x-opencode-directory": "/owned/project" }),
+      fetch: async (request: Request) => {
+        native.headers.push(request.headers);
+        if (request.headers.get("authorization") !== "Basic fixture-credential")
+          return new Response(null, { status: 401 });
+        const path = new URL(request.url).pathname;
+        const text = request.method === "POST" ? await request.text() : "";
+        const body = text ? JSON.parse(text) : undefined;
+        native.calls.push({ method: request.method, path, body });
+        if (request.method === "GET" && path === "/question")
+          return native.list ? native.list() : Response.json([...pending.values()]);
+        if (request.method === "GET" && path === "/session/status") return Response.json(native.statuses);
+        const question = /^\/question\/([^/]+)\/(reply|reject)$/.exec(path);
+        if (request.method === "POST" && question) {
+          pending.delete(decodeURIComponent(question[1]));
+          return native.mutation ? native.mutation() : Response.json(true);
+        }
+        if (request.method === "POST" && /^\/session\/[^/]+\/prompt_async$/.test(path))
+          return native.mutation ? native.mutation() : new Response(null, { status: 204 });
+        forbidden.push(`${request.method} ${path}`);
+        throw new Error("Unexpected native API");
+      },
+    }),
+  };
+  // Only metadata reads and the explicitly exercised native question/image API
+  // are allowed. Permission calls still fail this fixture.
+  const client = new Proxy({ _client: transport, session: new Proxy({
     get: async ({ path }: { path: { id: string } }) => lookup.get
       ? lookup.get(path.id) : { data: metadata.get(path.id) },
   }, { get(target, key) {
@@ -43,21 +88,44 @@ async function withPlugin(run: (fixture: Fixture) => Promise<void>, tmux = true)
     }
     return target.get;
   } }) }, { get(target, key) {
-    if (key !== "session") {
-      forbidden.push(`client.${String(key)}`);
-      throw new Error("Only metadata reads are permitted");
-    }
-    return target.session;
+    if (key === "_client") return target._client;
+    if (key === "session") return target.session;
+    forbidden.push(`client.${String(key)}`);
+    throw new Error("Unexpected SDK capability");
   } });
   const file = join(dir, "muxscope", `opencode-${process.pid}.json`);
   let hooks: Hooks | undefined;
+  const siblings: Hooks[] = [];
   try {
-    // This fixture intentionally exposes only the SDK capability observers need.
-    const input = { client } as unknown as PluginInput;
+    const input = { client, directory: "/owned/project" } as unknown as PluginInput;
     hooks = await plugin(input);
     // The published SDK Event union lags the actual permission/question events.
     const eventObserver = hooks.event as unknown as (input: { event: { type: string; properties: object } }) => Promise<void>;
-    await run({ dir, file, hooks, metadata, lookup,
+    await run({ dir, file, hooks, metadata, lookup, pending, native,
+      sibling: async directory => {
+        const sibling = await plugin({ client, directory } as unknown as PluginInput);
+        siblings.push(sibling);
+        return sibling;
+      },
+      rpc: async request => {
+        const signal: Signal = JSON.parse(readFileSync(file, "utf8"));
+        const identity: Identity = { provider: signal.provider, pid: signal.pid,
+          process_start: signal.process_start, session_id: signal.session_id };
+        const path = join(dir, "muxscope", "interactive", `opencode-${process.pid}-${signal.process_start}.sock`);
+        return new Promise<Reply>((resolve, reject) => {
+          const socket = createConnection(path);
+          let response = "";
+          socket.setTimeout(3000, () => socket.destroy(new Error("RPC timed out")));
+          // This bounds a real Unix-socket exchange; no delay is used to assert readiness.
+          socket.on("connect", () => socket.write(JSON.stringify({ v: 1, identity, ...request }) + "\n"));
+          socket.on("data", chunk => {
+            response += chunk.toString();
+            if (response.includes("\n")) { resolve(JSON.parse(response)); socket.destroy(); }
+          });
+          socket.on("error", reject);
+          socket.on("end", () => { if (!response.includes("\n")) reject(new Error("Incomplete RPC response")); });
+        });
+      },
       emit: async (type, properties = {}) => { await eventObserver({ event: { type, properties } }); },
       state: () => JSON.parse(readFileSync(file, "utf8")),
       history: () => {
@@ -68,6 +136,7 @@ async function withPlugin(run: (fixture: Fixture) => Promise<void>, tmux = true)
     });
     expect(forbidden).toEqual([]);
   } finally {
+    for (const sibling of siblings) await sibling.dispose?.();
     await hooks?.dispose?.();
     for (const [key, value] of Object.entries(old)) {
       if (value === undefined) delete process.env[key]; else process.env[key] = value;
@@ -277,4 +346,283 @@ test("opencode still publishes without usable tmux metadata", async () => {
     expect(state().state).toBe("running");
     expect(existsSync(join(dir, "muxscope", "history"))).toBe(false);
   }, false);
+});
+
+function nativeQuestion(id = "question", sessionID = "root"): QuestionRequest {
+  return { id, sessionID, tool: { messageID: "message", callID: "call" }, questions: [
+    { question: "Choose a color", header: "Color", options: [
+      { label: "Red", description: "Warm" }, { label: "Blue", description: "Cool" },
+    ], multiple: true, custom: true },
+    { question: "Choose a shape", header: "Shape", options: [
+      { label: "Circle", description: "Round" }, { label: "Square", description: "Angular" },
+    ], custom: false },
+  ] };
+}
+
+test("opencode uses native question reply in source order without persisting question content", async () => {
+  await withPlugin(async ({ emit, pending, rpc, native, state, history }) => {
+    await emit("session.created", { info: { id: "root" } });
+    const question = nativeQuestion();
+    pending.set(question.id, question);
+    await emit("question.asked", question);
+    const inspected = await rpc({ op: "inspect" });
+    expect(inspected.ok).toBe(true);
+    expect(inspected.question!.id).not.toBe(question.id);
+    const answer = { op: "answer" as const, question_id: inspected.question!.id, answers: [
+      { id: "0", selected_options: ["Blue", "Red"], custom_input: "Green" },
+      { id: "1", selected_options: ["Circle"] },
+    ] };
+    expect((await rpc(answer)).ok).toBe(true);
+    expect(native.calls.filter(call => call.method === "POST")).toEqual([
+      { method: "POST", path: "/question/question/reply", body: { answers: [["Red", "Blue", "Green"], ["Circle"]] } },
+    ]);
+    expect((await rpc(answer)).ok).toBe(false);
+    expect(native.calls.filter(call => call.method === "POST")).toHaveLength(1);
+    expect(JSON.stringify([state(), history()])).not.toContain("Choose a color");
+  });
+});
+
+test("opencode rejects wrong-session and locally completed question nonces", async () => {
+  await withPlugin(async ({ emit, pending, rpc, native, state }) => {
+    await emit("session.created", { info: { id: "root" } });
+    pending.set("child", nativeQuestion("child", "child"));
+    expect((await rpc({ op: "inspect" })).question).toBeNull();
+    const question = nativeQuestion();
+    pending.set(question.id, question);
+    await emit("question.asked", question);
+    const first = (await rpc({ op: "inspect" })).question!;
+    const wrongIdentity = { provider: "opencode", pid: process.pid,
+      process_start: state().process_start, session_id: "child" };
+    expect((await rpc({ op: "answer", identity: wrongIdentity, question_id: first.id, cancel: true })).ok).toBe(false);
+    await emit("question.replied", { sessionID: "root", requestID: question.id, answers: [["Red"], ["Circle"]] });
+    expect((await rpc({ op: "answer", question_id: first.id, cancel: true })).ok).toBe(false);
+    expect((await rpc({ op: "inspect" })).question).toBeNull();
+    pending.delete(question.id);
+    pending.set("second", nativeQuestion("second"));
+    const second = (await rpc({ op: "inspect" })).question!;
+    await emit("session.created", { info: { id: "other-root" } });
+    expect((await rpc({ op: "answer", question_id: second.id, cancel: true })).ok).toBe(false);
+    await emit("tui.session.select", { sessionID: "root" });
+    const resumed = (await rpc({ op: "inspect" })).question!;
+    expect(resumed.id).not.toBe(second.id);
+    expect(native.calls.some(call => call.method === "POST")).toBe(false);
+  });
+});
+
+test("opencode re-lists exact native tool identity and never dispatches stale answers", async () => {
+  await withPlugin(async ({ emit, pending, rpc, native }) => {
+    await emit("session.created", { info: { id: "root" } });
+    const question = nativeQuestion();
+    pending.set(question.id, question);
+    const first = (await rpc({ op: "inspect" })).question!;
+    pending.set(question.id, { ...question, tool: { messageID: "different", callID: "call" } });
+    expect(await rpc({ op: "answer", question_id: first.id, cancel: true })).toMatchObject({ ok: false, rejected: true });
+    const second = (await rpc({ op: "inspect" })).question!;
+    pending.delete(question.id);
+    expect((await rpc({ op: "answer", question_id: second.id, cancel: true })).ok).toBe(false);
+    expect(native.calls.some(call => call.method === "POST")).toBe(false);
+  });
+});
+
+test("opencode validates native choices, blocks approvals, and uses question reject only", async () => {
+  await withPlugin(async ({ emit, pending, rpc, native, state }) => {
+    await emit("session.created", { info: { id: "root" } });
+    pending.set("question", nativeQuestion());
+    const question = (await rpc({ op: "inspect" })).question!;
+    const base = { op: "answer" as const, question_id: question.id };
+    const invalid = [
+      [{ id: "0", selected_options: ["Unknown"] }, { id: "1", selected_options: ["Circle"] }],
+      [{ id: "0", selected_options: ["Red", "Red"] }, { id: "1", selected_options: ["Circle"] }],
+      [{ id: "0", selected_options: [] }, { id: "1", selected_options: [], custom_input: "Triangle" }],
+      [{ id: "0", selected_options: [] }, { id: "1", selected_options: ["Circle", "Square"] }],
+      [{ id: "1", selected_options: [] }, { id: "0", selected_options: ["Circle"] }],
+      [{ id: "0", selected_options: ["Red"], note: "Unsupported note" }, { id: "1", selected_options: ["Circle"] }],
+    ];
+    for (const answers of invalid) expect((await rpc({ ...base, answers })).ok).toBe(false);
+    await emit("permission.asked", { sessionID: "root", id: "approval" });
+    expect(await rpc({ ...base, cancel: true })).toMatchObject({ ok: false, rejected: true });
+    expect((await rpc({ op: "inspect" })).question).toBeNull();
+    expect(state().state).toBe("approval");
+    await emit("permission.replied", { sessionID: "root", requestID: "approval", reply: "once" });
+    const fresh = (await rpc({ op: "inspect" })).question!;
+    expect((await rpc({ op: "answer", question_id: fresh.id, cancel: true })).ok).toBe(true);
+    expect(native.calls.filter(call => call.method === "POST")).toEqual([
+      { method: "POST", path: "/question/question/reject", body: undefined },
+    ]);
+  });
+});
+
+test("opencode fails closed on oversized questions and transport failure without blocking local events", async () => {
+  await withPlugin(async ({ emit, pending, rpc, native, state }) => {
+    await emit("session.created", { info: { id: "root" } });
+    const oversized = nativeQuestion();
+    oversized.questions[0].options[0].label = "a".repeat(129);
+    pending.set(oversized.id, oversized);
+    expect((await rpc({ op: "inspect" })).question).toBeNull();
+    native.list = async () => { throw new Error("private server failure"); };
+    const result = await rpc({ op: "inspect" });
+    expect(result.ok).toBe(false);
+    expect(JSON.stringify(result)).not.toContain("private server failure");
+    await emit("session.status", { sessionID: "root", status: { type: "busy" } });
+    expect(state().state).toBe("running");
+    expect(native.calls.some(call => call.method === "POST")).toBe(false);
+  });
+});
+
+test("opencode sends genuine images with captions only while exact root is idle", async () => {
+  await withPlugin(async ({ emit, pending, rpc, native }) => {
+    await emit("session.created", { info: { id: "root" } });
+    const image = { mime_type: "image/png", data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jB1sAAAAASUVORK5CYII=" };
+    const request = { op: "image" as const, image, text: "What is in this image?" };
+    native.statuses.root = { type: "busy" };
+    expect((await rpc(request)).ok).toBe(false);
+    delete native.statuses.root;
+    pending.set("question", nativeQuestion());
+    expect((await rpc(request)).ok).toBe(false);
+    pending.clear();
+    await emit("permission.asked", { sessionID: "root", id: "approval" });
+    expect((await rpc(request)).ok).toBe(false);
+    await emit("permission.replied", { sessionID: "root", requestID: "approval" });
+    expect((await rpc(request)).ok).toBe(true);
+    expect((await rpc(request)).ok).toBe(false);
+    expect(native.calls.filter(call => call.method === "POST")).toEqual([{
+      method: "POST", path: "/session/root/prompt_async", body: { parts: [
+        { type: "text", text: request.text },
+        { type: "file", mime: image.mime_type, url: `data:${image.mime_type};base64,${image.data}` },
+      ] },
+    }]);
+  });
+});
+
+test("opencode revokes in-flight answers when a local reply or root switch wins", async () => {
+  await withPlugin(async ({ emit, pending, rpc, native }) => {
+    await emit("session.created", { info: { id: "root" } });
+    pending.set("question", nativeQuestion());
+    const first = (await rpc({ op: "inspect" })).question!;
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<Response>();
+    native.list = () => { entered.resolve(); return release.promise; };
+    const answering = rpc({ op: "answer", question_id: first.id, cancel: true });
+    await entered.promise;
+    await emit("question.replied", { sessionID: "root", requestID: "question", answers: [] });
+    release.resolve(Response.json([...pending.values()]));
+    expect((await answering).ok).toBe(false);
+    native.list = undefined;
+    pending.clear();
+    pending.set("next", nativeQuestion("next"));
+    const next = (await rpc({ op: "inspect" })).question!;
+    const enteredAgain = Promise.withResolvers<void>();
+    const releaseAgain = Promise.withResolvers<Response>();
+    native.list = () => { enteredAgain.resolve(); return releaseAgain.promise; };
+    const switching = rpc({ op: "answer", question_id: next.id, cancel: true });
+    await enteredAgain.promise;
+    await emit("session.created", { info: { id: "other-root" } });
+    releaseAgain.resolve(Response.json([...pending.values()]));
+    expect((await switching).ok).toBe(false);
+    expect(native.calls.some(call => call.method === "POST")).toBe(false);
+  });
+});
+
+test.each(["answer", "image"] as const)("opencode retains an unknown %s outcome after an accepted POST times out", async op => {
+  await withPlugin(async ({ emit, pending, rpc, native }) => {
+    await emit("session.created", { info: { id: "root" } });
+    pending.set("question", nativeQuestion());
+    const question = (await rpc({ op: "inspect" })).question!;
+    if (op === "image") pending.clear();
+    const accepted = Promise.withResolvers<void>();
+    const receipt = Promise.withResolvers<Response>();
+    native.mutation = () => { accepted.resolve(); return receipt.promise; };
+    const request = op === "answer"
+      ? { op, question_id: question.id, cancel: true }
+      : { op, image: { mime_type: "image/png", data: "iVBORw0KGgo=" }, text: "PRIVATE CAPTION" };
+    const result = rpc(request);
+    await accepted.promise;
+    try {
+      expect(await result).toMatchObject({ ok: false, error: "internal", rejected: false });
+      expect(native.calls.filter(call => call.method === "POST")).toHaveLength(1);
+      expect(pending.has("question")).toBe(false);
+    } finally { receipt.resolve(op === "answer" ? Response.json(true) : new Response(null, { status: 204 })); }
+  });
+});
+
+test.each(["answer", "image"] as const)("opencode does not classify matching-string SDK %s exceptions as preflight rejection", async op => {
+  await withPlugin(async ({ emit, pending, rpc, native }) => {
+    await emit("session.created", { info: { id: "root" } });
+    pending.set("question", nativeQuestion());
+    const question = (await rpc({ op: "inspect" })).question!;
+    if (op === "image") pending.clear();
+    native.mutation = async () => { throw new Error("stale_question"); };
+    const result = await rpc(op === "answer"
+      ? { op, question_id: question.id, cancel: true }
+      : { op, image: { mime_type: "image/png", data: "iVBORw0KGgo=" } });
+    expect(result).toMatchObject({ ok: false, error: "internal", rejected: false });
+    expect(native.calls.filter(call => call.method === "POST")).toHaveLength(1);
+  });
+});
+
+test("opencode preserves authenticated SDK Headers and the selected directory", async () => {
+  await withPlugin(async ({ emit, pending, rpc, native }) => {
+    await emit("session.created", { info: { id: "root" } });
+    pending.set("question", nativeQuestion());
+    const question = (await rpc({ op: "inspect" })).question!;
+    expect(await rpc({ op: "answer", question_id: question.id, cancel: true })).toMatchObject({ ok: true, submitted: true });
+    expect(native.headers.every(headers => headers.get("authorization") === "Basic fixture-credential"
+      && headers.get("x-opencode-directory") === "/owned/project")).toBe(true);
+  });
+});
+
+test("opencode shares one native listener across directory owners and closes only its own registration", async () => {
+  await withPlugin(async ({ emit, pending, rpc, native, sibling, hooks, state, dir }) => {
+    await emit("session.created", { info: { id: "root" } });
+    pending.set("first", nativeQuestion("first"));
+    const first = (await rpc({ op: "inspect" })).question!;
+    const other = await sibling("/second/project");
+    const otherEvent = other.event as unknown as (value: { event: { type: string; properties: object } }) => Promise<void>;
+    await otherEvent({ event: { type: "session.created", properties: { info: { id: "second" } } } });
+    pending.set("second", nativeQuestion("second", "second"));
+    const second = (await rpc({ op: "inspect" })).question!;
+    expect(second.id).not.toBe(first.id);
+    expect(readdirSync(join(dir, "muxscope", "interactive"))).toHaveLength(1);
+    await hooks.dispose!();
+    expect(state().session_id).toBe("second");
+    expect(await rpc({ op: "answer", question_id: second.id, cancel: true })).toMatchObject({ ok: true, submitted: true });
+    expect(native.calls.filter(call => call.method === "POST")).toEqual([
+      { method: "POST", path: "/question/second/reject", body: undefined },
+    ]);
+    expect(native.headers.at(-1)!.get("x-opencode-directory")).toBe("/second/project");
+    await other.dispose!();
+    expect(readdirSync(join(dir, "muxscope", "interactive"))).toEqual([]);
+  });
+});
+
+test("opencode missing native acceptance receipt remains unknown, while read failures are pre-dispatch rejection", async () => {
+  await withPlugin(async ({ emit, pending, rpc, native }) => {
+    await emit("session.created", { info: { id: "root" } });
+    pending.set("question", nativeQuestion());
+    const question = (await rpc({ op: "inspect" })).question!;
+    native.list = async () => { throw new Error("PRIVATE PROVIDER ERROR"); };
+    expect(await rpc({ op: "answer", question_id: question.id, cancel: true }))
+      .toMatchObject({ ok: false, error: "unavailable", rejected: true });
+    expect(native.calls.some(call => call.method === "POST")).toBe(false);
+    native.list = undefined;
+    native.mutation = async () => Response.json(false);
+    expect(await rpc({ op: "answer", question_id: question.id, cancel: true }))
+      .toMatchObject({ ok: false, error: "internal", rejected: false });
+    expect(native.calls.filter(call => call.method === "POST")).toHaveLength(1);
+  });
+});
+
+test("opencode changes of owner after native dispatch produce unknown outcomes, not rejection", async () => {
+  await withPlugin(async ({ emit, pending, rpc, native }) => {
+    await emit("session.created", { info: { id: "root" } });
+    pending.set("question", nativeQuestion());
+    const question = (await rpc({ op: "inspect" })).question!;
+    native.mutation = async () => {
+      await emit("session.created", { info: { id: "other-root" } });
+      return Response.json(true);
+    };
+    expect(await rpc({ op: "answer", question_id: question.id, cancel: true }))
+      .toMatchObject({ ok: false, error: "internal", rejected: false });
+    expect(native.calls.filter(call => call.method === "POST")).toHaveLength(1);
+  });
 });

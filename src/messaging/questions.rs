@@ -1,0 +1,656 @@
+use anyhow::{Result, bail, ensure};
+use serde_json::{Value, json};
+
+use crate::interactive::{Answer, Question};
+
+const MAX_TEXT_BYTES: usize = 16 * 1024;
+
+/// A transport action, not a provider permission decision. The router owns delivery
+/// and at-most-once resolution; all question and answer payloads remain in memory.
+pub(crate) enum Action {
+    Selected(String),
+    Render,
+    AwaitText(String),
+    Submit(Vec<Answer>),
+    Cancel,
+}
+
+#[derive(Default)]
+struct Selection {
+    options: Vec<bool>,
+    custom: Option<String>,
+    note: Option<String>,
+    answered: bool,
+}
+
+#[derive(Clone, Copy)]
+enum TextKind {
+    Custom,
+    Note,
+}
+
+struct Reply {
+    page: usize,
+    kind: TextKind,
+    target: Option<String>,
+}
+
+/// Memory-only Telegram presentation of a native question. Rendered text must be
+/// sent as plain text, never Markdown/HTML. Callback data carries no source text.
+pub(crate) struct Draft {
+    question: Question,
+    selections: Vec<Selection>,
+    notes: bool,
+    page: usize,
+    generation: u32,
+    reply: Option<Reply>,
+}
+
+impl Draft {
+    pub(crate) fn new(question: Question, provider: &str) -> Result<Self> {
+        question.validate()?;
+        ensure!(
+            matches!(provider, "omp" | "opencode"),
+            "Provider has no native question UI"
+        );
+        let selections = question
+            .questions
+            .iter()
+            .map(|item| Selection {
+                options: vec![false; item.options.len()],
+                ..Selection::default()
+            })
+            .collect();
+        Ok(Self {
+            question,
+            selections,
+            notes: provider == "omp",
+            page: 0,
+            generation: 0,
+            reply: None,
+        })
+    }
+
+    pub(crate) fn nonce(&self) -> &str {
+        &self.question.id
+    }
+
+    fn page_token(&self) -> String {
+        if self.page == self.selections.len() {
+            "review".into()
+        } else {
+            self.page.to_string()
+        }
+    }
+
+    fn token(&self, action: &str, option: Option<usize>) -> String {
+        let mut token = format!(
+            "q:{}:{}:{}-{}",
+            self.nonce(),
+            self.page_token(),
+            action,
+            self.generation
+        );
+        if let Some(option) = option {
+            token.push(':');
+            token.push_str(&option.to_string());
+        }
+        token
+    }
+
+    fn button(&self, text: String, action: &str, option: Option<usize>) -> Result<Value> {
+        let data = self.token(action, option);
+        ensure!(
+            text.encode_utf16().count() <= 128 && data.len() <= 64,
+            "Question button exceeds Telegram limits"
+        );
+        Ok(json!({ "text": text, "callback_data": data }))
+    }
+
+    pub(crate) fn render(&self) -> Result<(String, Value)> {
+        let mut text = String::new();
+        let mut rows = Vec::new();
+        if self.page == self.selections.len() {
+            text.push_str("Review answers\n");
+            for (index, (item, selection)) in self
+                .question
+                .questions
+                .iter()
+                .zip(&self.selections)
+                .enumerate()
+            {
+                text.push_str(&format!("\nQuestion {}\n", index + 1));
+                if let Some(header) = &item.header {
+                    text.push_str(header);
+                    text.push('\n');
+                }
+                text.push_str(&item.question);
+                text.push('\n');
+                for (option, selected) in item.options.iter().zip(&selection.options) {
+                    if *selected {
+                        text.push_str("Choice: ");
+                        text.push_str(&option.label);
+                        text.push('\n');
+                    }
+                }
+                if !selection.options.iter().any(|selected| *selected) && selection.custom.is_none()
+                {
+                    text.push_str("No choices selected.\n");
+                }
+                Self::render_extra(&mut text, selection);
+            }
+            rows.push(vec![
+                self.button("Back".into(), "back", None)?,
+                self.button("Submit".into(), "submit", None)?,
+            ]);
+        } else {
+            let item = &self.question.questions[self.page];
+            let selection = &self.selections[self.page];
+            text.push_str(&format!(
+                "Question {} of {}\n",
+                self.page + 1,
+                self.selections.len()
+            ));
+            if let Some(header) = &item.header {
+                text.push_str(header);
+                text.push('\n');
+            }
+            text.push_str(&item.question);
+            text.push_str(if item.multi {
+                "\n\nChoose any options, then Done (none is allowed).\n"
+            } else if item.options.is_empty() {
+                "\n\nUse Other / custom to reply with your answer.\n"
+            } else {
+                "\n\nChoose one option.\n"
+            });
+            for (index, option) in item.options.iter().enumerate() {
+                text.push_str(&format!("\n{}. {}", index + 1, option.label));
+                if item.recommended == Some(index) {
+                    text.push_str(" (recommended)");
+                }
+                if selection.options[index] {
+                    text.push_str(" (selected)");
+                }
+                text.push('\n');
+                for detail in [&option.description, &option.preview].into_iter().flatten() {
+                    text.push_str(detail);
+                    text.push('\n');
+                }
+                rows.push(vec![self.button(
+                    (index + 1).to_string(),
+                    "pick",
+                    Some(index),
+                )?]);
+            }
+            Self::render_extra(&mut text, selection);
+            let mut controls = Vec::new();
+            if item.custom {
+                controls.push(self.button("Other / custom".into(), "custom", None)?);
+            }
+            if self.notes {
+                controls.push(self.button("Add / edit note".into(), "note", None)?);
+            }
+            if item.multi {
+                controls.push(self.button("Done".into(), "done", None)?);
+            }
+            if self.page > 0 {
+                controls.push(self.button("Back".into(), "back", None)?);
+            }
+            if !controls.is_empty() {
+                rows.push(controls);
+            }
+        }
+        rows.push(vec![self.button("Cancel".into(), "cancel", None)?]);
+        ensure!(
+            rows.iter().all(|row| row.len() <= 8) && rows.iter().map(Vec::len).sum::<usize>() <= 32,
+            "Question keyboard exceeds Telegram limits"
+        );
+        Ok((text, json!({ "inline_keyboard": rows })))
+    }
+
+    fn render_extra(text: &mut String, selection: &Selection) {
+        if let Some(custom) = &selection.custom {
+            text.push_str("\nCustom answer: ");
+            text.push_str(custom);
+            text.push('\n');
+        }
+        if let Some(note) = &selection.note {
+            text.push_str(
+                if selection.custom.is_some() || selection.options.iter().any(|selected| *selected)
+                {
+                    "\nNote: "
+                } else {
+                    "\nNote (not sent without a choice or custom answer): "
+                },
+            );
+            text.push_str(note);
+            text.push('\n');
+        }
+    }
+
+    fn move_to(&mut self, page: usize) -> Result<Action> {
+        let generation = self
+            .generation
+            .checked_add(1)
+            .ok_or_else(|| anyhow::anyhow!("Question UI exhausted"))?;
+        self.page = page;
+        self.generation = generation;
+        self.reply = None;
+        Ok(Action::Render)
+    }
+
+    fn answers(&self) -> Result<Vec<Answer>> {
+        ensure!(
+            self.selections.iter().all(|selection| selection.answered),
+            "Question has unanswered items"
+        );
+        let answers = self
+            .question
+            .questions
+            .iter()
+            .zip(&self.selections)
+            .map(|(item, selection)| Answer {
+                id: item.id.clone(),
+                selected_options: item
+                    .options
+                    .iter()
+                    .zip(&selection.options)
+                    .filter(|(_, selected)| **selected)
+                    .map(|(option, _)| option.label.clone())
+                    .collect(),
+                custom_input: selection.custom.clone(),
+                note: if selection.custom.is_some()
+                    || selection.options.iter().any(|selected| *selected)
+                {
+                    selection.note.clone()
+                } else {
+                    None
+                },
+            })
+            .collect::<Vec<_>>();
+        self.question.validate_answers(&answers)?;
+        Ok(answers)
+    }
+
+    fn advance(&mut self) -> Result<Action> {
+        self.selections[self.page].answered = true;
+        self.reply = None;
+        if self.selections.len() == 1 {
+            Ok(Action::Submit(self.answers()?))
+        } else {
+            self.move_to(self.page + 1)
+        }
+    }
+
+    /// Only exact tokens for the current page generation are accepted. Revisiting
+    /// a page does not reactivate its old buttons. Multi toggles keep the current
+    /// keyboard live and acknowledge state through a toast rather than rerendering.
+    pub(crate) fn callback(&mut self, data: &str) -> Result<Action> {
+        ensure!(data.len() <= 64, "Invalid question callback");
+        if data == self.token("cancel", None) {
+            self.reply = None;
+            return Ok(Action::Cancel);
+        }
+        if self.page > 0 && data == self.token("back", None) {
+            return self.move_to(self.page - 1);
+        }
+        if self.page == self.selections.len() {
+            ensure!(
+                data == self.token("submit", None),
+                "Invalid or stale question callback"
+            );
+            return Ok(Action::Submit(self.answers()?));
+        }
+        let item = &self.question.questions[self.page];
+        for index in 0..item.options.len() {
+            if data != self.token("pick", Some(index)) {
+                continue;
+            }
+            self.reply = None;
+            let selection = &mut self.selections[self.page];
+            if item.multi {
+                selection.options[index] = !selection.options[index];
+                return Ok(Action::Selected(format!(
+                    "Option {} {}",
+                    index + 1,
+                    if selection.options[index] {
+                        "selected"
+                    } else {
+                        "removed"
+                    }
+                )));
+            }
+            selection.options.fill(false);
+            selection.options[index] = true;
+            selection.custom = None;
+            return self.advance();
+        }
+        if item.multi && data == self.token("done", None) {
+            return self.advance();
+        }
+        let (kind, prompt) = if item.custom && data == self.token("custom", None) {
+            (
+                TextKind::Custom,
+                "Reply to this message with your custom answer (up to 16 KiB).",
+            )
+        } else if self.notes && data == self.token("note", None) {
+            (
+                TextKind::Note,
+                "Reply to this message with a note (up to 16 KiB). The note accompanies your answer; it does not select an option.",
+            )
+        } else {
+            bail!("Invalid or stale question callback");
+        };
+        self.reply = Some(Reply {
+            page: self.page,
+            kind,
+            target: None,
+        });
+        Ok(Action::AwaitText(prompt.into()))
+    }
+
+    /// The parent binds the ID of the successfully sent ForceReply prompt. No
+    /// ordinary unbound text, quoted content, or photo can supply an answer.
+    pub(crate) fn set_reply_target(&mut self, target: String) {
+        if let Some(reply) = &mut self.reply
+            && !target.is_empty()
+        {
+            reply.target = Some(target);
+        }
+    }
+
+    pub(crate) fn text(&mut self, reply_to: Option<&str>, text: &str) -> Result<Action> {
+        let reply = self
+            .reply
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("No question text reply is pending"))?;
+        ensure!(
+            reply.page == self.page
+                && reply.target.as_deref().is_some()
+                && reply.target.as_deref() == reply_to,
+            "Reply must target the current question prompt"
+        );
+        ensure!(
+            !text.is_empty() && text.len() <= MAX_TEXT_BYTES,
+            "Question text must contain 1 to 16384 bytes"
+        );
+        let kind = reply.kind;
+        let selection = &mut self.selections[self.page];
+        match kind {
+            TextKind::Custom => {
+                ensure!(
+                    !text.trim().is_empty(),
+                    "Custom answer must contain non-whitespace text"
+                );
+                selection.custom = Some(text.to_owned());
+                if !self.question.questions[self.page].multi {
+                    selection.options.fill(false);
+                    return self.advance();
+                }
+            }
+            TextKind::Note => selection.note = Some(text.to_owned()),
+        }
+        self.move_to(self.page)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::interactive::{QuestionItem, QuestionOption};
+
+    fn question(multi: bool, count: usize) -> Question {
+        Question {
+            id: "0123456789abcdef0123456789abcdef".into(),
+            questions: (0..count)
+                .map(|index| QuestionItem {
+                    id: format!("item-{index}"),
+                    question: format!("Question {index}?"),
+                    header: None,
+                    options: ["Alpha", "Beta", "Gamma"]
+                        .into_iter()
+                        .map(|label| QuestionOption {
+                            label: label.into(),
+                            description: None,
+                            preview: None,
+                        })
+                        .collect(),
+                    multi,
+                    recommended: None,
+                    custom: true,
+                })
+                .collect(),
+        }
+    }
+
+    fn press(draft: &mut Draft, action: &str, option: Option<usize>) -> Action {
+        draft.callback(&draft.token(action, option)).unwrap()
+    }
+
+    fn submitted(action: Action) -> Vec<Answer> {
+        match action {
+            Action::Submit(answers) => answers,
+            _ => panic!("expected structured submission"),
+        }
+    }
+
+    #[test]
+    fn single_choice_submits_original_label_and_id() {
+        let mut draft = Draft::new(question(false, 1), "omp").unwrap();
+        let answers = submitted(press(&mut draft, "pick", Some(1)));
+        assert_eq!(answers.len(), 1);
+        assert_eq!(answers[0].id, "item-0");
+        assert_eq!(answers[0].selected_options, ["Beta"]);
+        assert!(answers[0].custom_input.is_none());
+        assert!(answers[0].note.is_none());
+    }
+
+    #[test]
+    fn multi_toggles_preserve_source_order_and_allow_empty_selection() {
+        let mut draft = Draft::new(question(true, 1), "opencode").unwrap();
+        assert!(matches!(
+            press(&mut draft, "pick", Some(2)),
+            Action::Selected(_)
+        ));
+        press(&mut draft, "pick", Some(0));
+        press(&mut draft, "pick", Some(1));
+        press(&mut draft, "pick", Some(1));
+        let answers = submitted(press(&mut draft, "done", None));
+        assert_eq!(answers[0].selected_options, ["Alpha", "Gamma"]);
+        let mut empty = Draft::new(question(true, 1), "omp").unwrap();
+        assert!(
+            submitted(press(&mut empty, "done", None))[0]
+                .selected_options
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn multiple_questions_review_and_back_edit_without_early_submission() {
+        let mut draft = Draft::new(question(false, 2), "omp").unwrap();
+        let stale = draft.token("pick", Some(0));
+        assert!(matches!(press(&mut draft, "pick", Some(0)), Action::Render));
+        assert!(draft.callback(&stale).is_err());
+        assert!(matches!(press(&mut draft, "pick", Some(1)), Action::Render));
+        assert!(draft.render().unwrap().0.contains("Choice: Beta"));
+        press(&mut draft, "back", None);
+        press(&mut draft, "back", None);
+        assert!(draft.callback(&stale).is_err());
+        press(&mut draft, "pick", Some(2));
+        press(&mut draft, "pick", Some(0));
+        let answers = submitted(press(&mut draft, "submit", None));
+        assert_eq!(answers.len(), 2);
+        assert_eq!(answers[0].selected_options, ["Gamma"]);
+        assert_eq!(answers[1].id, "item-1");
+        assert_eq!(answers[1].selected_options, ["Alpha"]);
+    }
+
+    #[test]
+    fn custom_requires_exact_current_reply_binding_and_preserves_whitespace() {
+        let mut draft = Draft::new(question(false, 1), "opencode").unwrap();
+        assert!(draft.text(None, "ordinary chat").is_err());
+        assert!(matches!(
+            press(&mut draft, "custom", None),
+            Action::AwaitText(_)
+        ));
+        assert!(draft.text(None, "unbound").is_err());
+        draft.set_reply_target("100".into());
+        assert!(draft.text(Some("99"), "wrong prompt").is_err());
+        assert!(draft.text(None, "nearby text").is_err());
+        assert!(
+            draft
+                .text(Some("100"), &"x".repeat(MAX_TEXT_BYTES + 1))
+                .is_err()
+        );
+        assert!(draft.text(Some("100"), " \n\t ").is_err());
+        press(&mut draft, "custom", None);
+        assert!(draft.text(Some("100"), "previous prompt").is_err());
+        draft.set_reply_target("101".into());
+        let answers = submitted(draft.text(Some("101"), "  exact\nanswer  ").unwrap());
+        assert_eq!(
+            answers[0].custom_input.as_deref(),
+            Some("  exact\nanswer  ")
+        );
+        assert!(answers[0].selected_options.is_empty());
+    }
+
+    #[test]
+    fn notes_before_choice_attach_only_to_a_real_answer_and_are_omp_only() {
+        let mut draft = Draft::new(question(false, 1), "omp").unwrap();
+        press(&mut draft, "note", None);
+        draft.set_reply_target("note".into());
+        assert!(
+            draft
+                .text(Some("note"), &"x".repeat(MAX_TEXT_BYTES + 1))
+                .is_err()
+        );
+        assert!(matches!(
+            draft.text(Some("note"), "  rationale\n").unwrap(),
+            Action::Render
+        ));
+        assert!(draft.answers().is_err());
+        assert!(draft.text(Some("note"), "duplicate").is_err());
+        let answers = submitted(press(&mut draft, "pick", Some(0)));
+        assert_eq!(answers[0].note.as_deref(), Some("  rationale\n"));
+        assert_eq!(answers[0].selected_options, ["Alpha"]);
+        let mut other = Draft::new(question(false, 1), "opencode").unwrap();
+        assert!(other.callback(&other.token("note", None)).is_err());
+    }
+
+    #[test]
+    fn custom_only_question_accepts_exact_byte_limit_without_trimming() {
+        let mut source = question(false, 1);
+        source.questions[0].options.clear();
+        let mut draft = Draft::new(source, "omp").unwrap();
+        press(&mut draft, "custom", None);
+        draft.set_reply_target("custom".into());
+        let text = "é".repeat(MAX_TEXT_BYTES / 2);
+        let answers = submitted(draft.text(Some("custom"), &text).unwrap());
+        assert_eq!(answers[0].custom_input.as_deref(), Some(text.as_str()));
+        assert!(answers[0].selected_options.is_empty());
+    }
+
+    #[test]
+    fn custom_multi_waits_for_done_and_review_includes_custom_and_notes() {
+        let mut draft = Draft::new(question(true, 2), "omp").unwrap();
+        press(&mut draft, "pick", Some(1));
+        press(&mut draft, "custom", None);
+        draft.set_reply_target("custom".into());
+        assert!(matches!(
+            draft.text(Some("custom"), "my alternative").unwrap(),
+            Action::Render
+        ));
+        press(&mut draft, "note", None);
+        draft.set_reply_target("note".into());
+        draft.text(Some("note"), "my reason").unwrap();
+        press(&mut draft, "done", None);
+        press(&mut draft, "done", None);
+        let rendered = draft.render().unwrap().0;
+        assert!(rendered.contains("Choice: Beta"));
+        assert!(rendered.contains("Custom answer: my alternative"));
+        assert!(rendered.contains("Note: my reason"));
+        let answers = submitted(press(&mut draft, "submit", None));
+        assert_eq!(answers[0].selected_options, ["Beta"]);
+        assert_eq!(answers[0].custom_input.as_deref(), Some("my alternative"));
+        assert_eq!(answers[0].note.as_deref(), Some("my reason"));
+        assert!(answers[1].selected_options.is_empty());
+    }
+
+    #[test]
+    fn forged_actions_and_disabled_custom_are_rejected_and_cancel_is_not_an_answer() {
+        let mut source = question(false, 1);
+        source.questions[0].custom = false;
+        let mut draft = Draft::new(source, "omp").unwrap();
+        let valid = draft.token("pick", Some(0));
+        for forged in [
+            valid.replacen(draft.nonce(), "ffffffffffffffffffffffffffffffff", 1),
+            draft.token("pick", Some(16)),
+            draft.token("submit", None),
+            draft.token("done", None),
+            draft.token("custom", None),
+            draft.token("back", None),
+            format!("{valid}:extra"),
+            valid.replacen(":0:pick", ":1:pick", 1),
+        ] {
+            assert!(draft.callback(&forged).is_err());
+        }
+        press(&mut draft, "note", None);
+        draft.set_reply_target("note".into());
+        assert!(matches!(press(&mut draft, "cancel", None), Action::Cancel));
+        assert!(draft.text(Some("note"), "cancelled").is_err());
+    }
+
+    #[test]
+    fn empty_multi_omits_staged_note_but_keeps_it_when_editing() {
+        let mut draft = Draft::new(question(true, 2), "omp").unwrap();
+        press(&mut draft, "note", None);
+        draft.set_reply_target("note".into());
+        draft.text(Some("note"), "only with an answer").unwrap();
+        press(&mut draft, "done", None);
+        press(&mut draft, "done", None);
+        let answers = submitted(press(&mut draft, "submit", None));
+        assert!(answers[0].note.is_none());
+        press(&mut draft, "back", None);
+        press(&mut draft, "back", None);
+        press(&mut draft, "pick", Some(0));
+        press(&mut draft, "done", None);
+        press(&mut draft, "done", None);
+        let answers = submitted(press(&mut draft, "submit", None));
+        assert_eq!(answers[0].note.as_deref(), Some("only with an answer"));
+    }
+
+    #[test]
+    fn rendering_keeps_untrusted_source_text_out_of_buttons_and_within_limits() {
+        let mut source = question(true, 1);
+        let label = "<b>untrusted</b> [choice](https://example.test) ".repeat(2);
+        source.questions[0].options[0].label = label.clone();
+        let description = "Description <script>".repeat(300);
+        source.questions[0].options[0].description = Some(description.clone());
+        source.questions[0].options[0].preview = Some("Preview **literal**".into());
+        let draft = Draft::new(source, "omp").unwrap();
+        let (text, markup) = draft.render().unwrap();
+        assert!(text.contains(&label));
+        assert!(text.contains(&description));
+        assert!(text.contains("Preview **literal**"));
+        let rows = markup["inline_keyboard"].as_array().unwrap();
+        assert!(
+            rows.iter()
+                .map(|row| row.as_array().unwrap().len())
+                .sum::<usize>()
+                <= 32
+        );
+        for row in rows {
+            assert!(row.as_array().unwrap().len() <= 8);
+            for button in row.as_array().unwrap() {
+                assert!(button["text"].as_str().unwrap().encode_utf16().count() <= 128);
+                assert!(button["callback_data"].as_str().unwrap().len() <= 64);
+                assert!(
+                    !button["callback_data"]
+                        .as_str()
+                        .unwrap()
+                        .contains("untrusted")
+                );
+            }
+        }
+    }
+}

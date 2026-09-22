@@ -257,8 +257,14 @@ fn safe_link(url: &str) -> bool {
 }
 
 pub(super) fn render(text: &str, format: Format) -> Vec<Rendered> {
+    let prefix = if matches!(format, Format::Question) {
+        super::super::QUESTION_PREFIX
+    } else {
+        ""
+    };
+    let limit = MAX_UNITS - prefix.len();
     let document = match format {
-        Format::Plain => Document {
+        Format::Plain | Format::Question => Document {
             text: text.to_owned(),
             ..Document::default()
         },
@@ -273,12 +279,12 @@ pub(super) fn render(text: &str, format: Format) -> Vec<Rendered> {
         let mut units = 0;
         let mut separator = None;
         for (index, character) in remaining.char_indices() {
-            if units + character.len_utf16() > MAX_UNITS {
+            if units + character.len_utf16() > limit {
                 break;
             }
             units += character.len_utf16();
             byte_end = index + character.len_utf8();
-            if character.is_whitespace() && units >= MAX_UNITS / 2 {
+            if character.is_whitespace() && units >= limit / 2 {
                 separator = Some((byte_end, units));
             }
         }
@@ -304,13 +310,16 @@ pub(super) fn render(text: &str, format: Format) -> Vec<Rendered> {
                 std::cmp::Reverse(entity["length"].as_u64().unwrap_or(0)),
             )
         });
-        chunks.push(Rendered {
-            payload: json!({
-                "text": &remaining[..byte_end],
-                "entities": entities,
-                "link_preview_options": {"is_disabled": true},
-            }),
+        let mut payload = json!({
+            "entities": entities,
+            "link_preview_options": {"is_disabled": true},
         });
+        payload["text"] = Value::String(if prefix.is_empty() {
+            remaining[..byte_end].to_owned()
+        } else {
+            format!("{prefix}{}", &remaining[..byte_end])
+        });
+        chunks.push(Rendered { payload });
         byte_start += byte_end;
         unit_start = unit_end;
     }

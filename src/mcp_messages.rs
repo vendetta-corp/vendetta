@@ -1,11 +1,21 @@
 use anyhow::{Context, Result, ensure};
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use base64::{
+    Engine,
+    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::{
-    fs::File,
+    fs::{self, File, OpenOptions},
     io::{BufRead, BufReader, Read, Seek, SeekFrom},
-    os::unix::{ffi::OsStrExt, fs::MetadataExt},
+    os::{
+        fd::AsRawFd,
+        unix::{
+            ffi::OsStrExt,
+            fs::{MetadataExt, OpenOptionsExt},
+        },
+    },
     path::{Path, PathBuf},
 };
 
@@ -17,11 +27,36 @@ const MAX_LINE_BYTES: usize = 16 * 1024 * 1024;
 const MAX_MESSAGES: usize = 64;
 const MAX_TEXT_BYTES: usize = 256 * 1024;
 const MAX_MESSAGE_ID_BYTES: usize = 256;
+const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
+const MAX_IMAGE_BASE64_BYTES: usize = MAX_IMAGE_BYTES.div_ceil(3) * 4;
+const MAX_IMAGES: usize = 10;
+// A full ten-image record must fit, but 64 records must not accumulate 5 GiB.
+const MAX_BATCH_IMAGE_BYTES: usize = MAX_IMAGE_BASE64_BYTES * MAX_IMAGES;
+const NOFOLLOW: i32 = 0x20000;
+const NONBLOCK: i32 = 0x800;
+const DIRECTORY: i32 = 0x10000;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Message {
     pub id: String,
     pub text: String,
+    pub images: Vec<MessageImage>,
+    pub image_refs: Vec<String>,
+}
+
+#[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub(crate) struct MessageImage {
+    pub mime_type: String,
+    pub data: String,
+}
+
+impl std::fmt::Debug for MessageImage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MessageImage")
+            .field("mime_type", &self.mime_type)
+            .field("encoded_bytes", &self.data.len())
+            .finish()
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -104,6 +139,9 @@ pub(crate) fn read(
         inode: metadata.ino(),
     };
     let current_len = metadata.len();
+    let blob_root = (provider == "omp")
+        .then(|| omp_blob_root(&path, &header.1))
+        .flatten();
     let mut reset = false;
     let scan = if let Some(previous) = supplied {
         if previous.path_hash != identity.path_hash
@@ -115,7 +153,13 @@ pub(crate) fn read(
         {
             reset = true;
             baseline(&mut file, current_len)?
-        } else if let Some(scan) = scan(&mut file, &previous, provider, current_len)? {
+        } else if let Some(scan) = scan(
+            &mut file,
+            &previous,
+            provider,
+            current_len,
+            blob_root.as_deref(),
+        )? {
             scan
         } else {
             // A partially delivered record was rewritten. Never join its old
@@ -178,7 +222,13 @@ fn baseline(file: &mut File, len: u64) -> Result<Scan> {
     })
 }
 
-fn scan(file: &mut File, cursor: &Cursor, provider: &str, len: u64) -> Result<Option<Scan>> {
+fn scan(
+    file: &mut File,
+    cursor: &Cursor,
+    provider: &str,
+    len: u64,
+    blob_root: Option<&Path>,
+) -> Result<Option<Scan>> {
     file.seek(SeekFrom::Start(cursor.offset))?;
     // Snapshot the length so an active writer cannot make one call unbounded.
     // A single record may exceed the scan budget, but never the record bound.
@@ -192,10 +242,12 @@ fn scan(file: &mut File, cursor: &Cursor, provider: &str, len: u64) -> Result<Op
         has_more: false,
     };
     let mut text_bytes = 0;
+    let mut image_bytes = 0;
     while result.offset < len {
         if result.offset - cursor.offset >= MAX_SCAN_BYTES
             || result.messages.len() >= MAX_MESSAGES
             || text_bytes >= MAX_TEXT_BYTES
+            || image_bytes >= MAX_BATCH_IMAGE_BYTES
         {
             result.has_more = true;
             break;
@@ -223,10 +275,19 @@ fn scan(file: &mut File, cursor: &Cursor, provider: &str, len: u64) -> Result<Op
         {
             return Ok(None);
         }
-        if let Some(message) = parse_message(provider, &line, result.offset, line_hash) {
+        if let Some(message) = parse_message(
+            provider,
+            &line,
+            result.offset,
+            line_hash,
+            blob_root,
+            result
+                .text_offset
+                .saturating_add(MAX_TEXT_BYTES - text_bytes),
+        )? {
             let message_len = message.text.len();
             ensure!(
-                result.text_offset < message_len
+                (result.text_offset < message_len || (message_len == 0 && result.text_offset == 0))
                     && message.text.is_char_boundary(result.text_offset),
                 "Invalid message continuation cursor"
             );
@@ -237,11 +298,17 @@ fn scan(file: &mut File, cursor: &Cursor, provider: &str, len: u64) -> Result<Op
                 result.has_more = true;
                 break;
             }
+            let message_image_bytes: usize =
+                message.images.iter().map(|image| image.data.len()).sum();
+            if message_image_bytes > MAX_BATCH_IMAGE_BYTES - image_bytes {
+                result.has_more = true;
+                break;
+            }
             let mut end = message_len.min(result.text_offset + MAX_TEXT_BYTES - text_bytes);
             while !message.text.is_char_boundary(end) {
                 end -= 1;
             }
-            if end == result.text_offset {
+            if end == result.text_offset && message_len != 0 {
                 result.has_more = true;
                 break;
             }
@@ -261,7 +328,13 @@ fn scan(file: &mut File, cursor: &Cursor, provider: &str, len: u64) -> Result<Op
                 message.text
             };
             text_bytes += text.len();
-            result.messages.push(Message { id, text });
+            image_bytes += message_image_bytes;
+            result.messages.push(Message {
+                id,
+                text,
+                images: message.images,
+                image_refs: message.image_refs,
+            });
             if end < message_len {
                 result.text_offset = end;
                 result.line_hash = Some(line_hash);
@@ -281,40 +354,281 @@ fn scan(file: &mut File, cursor: &Cursor, provider: &str, len: u64) -> Result<Op
     Ok(Some(result))
 }
 
-fn parse_message(provider: &str, line: &[u8], line_start: u64, line_hash: u64) -> Option<Message> {
-    let value: Value = serde_json::from_slice(line).ok()?;
-    match provider {
-        "omp" => parse_omp(&value, line_start, line_hash),
+fn parse_message(
+    provider: &str,
+    line: &[u8],
+    line_start: u64,
+    line_hash: u64,
+    blob_root: Option<&Path>,
+    text_end: usize,
+) -> Result<Option<Message>> {
+    let Ok(value) = serde_json::from_slice::<Value>(line) else {
+        return Ok(None);
+    };
+    let mut message = match provider {
+        "omp" => parse_omp(&value, line_start, line_hash, blob_root, text_end)?,
         "codex" => parse_codex(&value, line_start, line_hash),
         _ => None,
+    };
+    if let Some(message) = &mut message
+        && message.text.len() <= text_end
+    {
+        // Preserve Markdown context across cursor fragments. Only an accepted final
+        // message can provide references, and only its last fragment emits them.
+        message.image_refs = crate::media::image_references(&message.text)?;
     }
+    Ok(message)
 }
 
-fn parse_omp(value: &Value, line_start: u64, line_hash: u64) -> Option<Message> {
+fn parse_omp(
+    value: &Value,
+    line_start: u64,
+    line_hash: u64,
+    blob_root: Option<&Path>,
+    text_end: usize,
+) -> Result<Option<Message>> {
     if value["type"] != "message" {
-        return None;
+        return Ok(None);
     }
     let message = &value["message"];
     if message["role"] != "assistant"
         || !matches!(message["stopReason"].as_str(), Some("stop" | "length"))
     {
-        return None;
+        return Ok(None);
     }
-    let text = message["content"]
-        .as_array()?
+    let Some(content) = message["content"].as_array() else {
+        return Ok(None);
+    };
+    let text = content
         .iter()
         .filter(|block| block["type"] == "text")
         .filter_map(|block| block["text"].as_str())
         .collect::<String>();
-    if text.trim().is_empty() {
-        return None;
+    let image_count = content
+        .iter()
+        .filter(|block| block["type"] == "image")
+        .count();
+    if text.trim().is_empty() && image_count == 0 {
+        return Ok(None);
     }
+    ensure!(
+        image_count <= MAX_IMAGES,
+        "Final OMP message exceeds the ten-image limit; cursor was not advanced"
+    );
+    // Resolve only on the final text fragment. Earlier continuations neither
+    // read blobs nor emit images; v2 text-only cursors remain compatible.
+    let images = if text.len() <= text_end {
+        content
+            .iter()
+            .filter(|block| block["type"] == "image")
+            .map(|block| read_omp_image(block, blob_root))
+            .collect::<Result<Vec<_>>>()?
+    } else {
+        Vec::new()
+    };
     let id = value["id"]
         .as_str()
         .filter(|id| !id.is_empty() && id.len() <= MAX_MESSAGE_ID_BYTES)
         .map(str::to_owned)
         .unwrap_or_else(|| fallback_id("omp", line_start, line_hash));
-    Some(Message { id, text })
+    Ok(Some(Message {
+        id,
+        text,
+        images,
+        image_refs: Vec::new(),
+    }))
+}
+
+fn read_omp_image(block: &Value, blob_root: Option<&Path>) -> Result<MessageImage> {
+    let mime = block["mimeType"]
+        .as_str()
+        .context("Final OMP image has no MIME type")?;
+    let extension = match mime {
+        "image/png" => "png",
+        "image/jpeg" => "jpg",
+        "image/webp" => "webp",
+        _ => anyhow::bail!("Final OMP image must be JPEG, PNG, or WebP; cursor was not advanced"),
+    };
+    let data = block["data"]
+        .as_str()
+        .context("Final OMP image has no data")?;
+    let data = if let Some(hash) = data.strip_prefix("blob:sha256:") {
+        ensure!(
+            hash.len() == 64
+                && hash
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)),
+            "Invalid OMP image blob reference; cursor was not advanced"
+        );
+        let root = blob_root.context("Cannot identify the exact OMP blob store for this session layout; cursor was not advanced")?;
+        STANDARD.encode(read_omp_blob(root, hash, extension)?)
+    } else {
+        ensure!(
+            !data.is_empty() && data.len() <= MAX_IMAGE_BASE64_BYTES,
+            "Final OMP image exceeds the 8 MiB safety limit or is empty; cursor was not advanced"
+        );
+        let bytes = STANDARD.decode(data).map_err(|_| {
+            anyhow::anyhow!("Invalid final OMP image base64; cursor was not advanced")
+        })?;
+        ensure!(
+            !bytes.is_empty() && bytes.len() <= MAX_IMAGE_BYTES,
+            "Final OMP image exceeds the 8 MiB safety limit or is empty; cursor was not advanced"
+        );
+        data.to_owned()
+    };
+    Ok(MessageImage {
+        mime_type: mime.to_owned(),
+        data,
+    })
+}
+
+// OMP 18.1.14 dirs.ts puts sessions/ and blobs/ under the same data root,
+// including profiles and XDG. Its header does not record a blob root. Accept
+// only the managed top-level layout verified against session-paths.ts and cwd;
+// never guess the caller's config for a custom --session-dir or imported file.
+fn omp_blob_root(session: &Path, cwd: &str) -> Option<PathBuf> {
+    let project = session.parent()?;
+    let sessions = project.parent()?;
+    if sessions.file_name()? != "sessions" {
+        return None;
+    }
+    let encode = |value: &str| value.replace(['/', '\\', ':'], "-");
+    let legacy = format!("--{}--", encode(cwd.trim_start_matches(['/', '\\'])));
+    let canonical = fs::canonicalize(cwd).ok()?;
+    let home = std::env::var_os("HOME").and_then(|home| fs::canonicalize(home).ok());
+    let temp = fs::canonicalize(std::env::temp_dir()).ok();
+    let current = if let Some(relative) = home
+        .as_ref()
+        .and_then(|home| canonical.strip_prefix(home).ok())
+    {
+        format!("-{}", encode(relative.to_str()?))
+    } else if let Some(relative) = temp
+        .as_ref()
+        .and_then(|temp| canonical.strip_prefix(temp).ok())
+    {
+        let relative = encode(relative.to_str()?);
+        if relative.is_empty() {
+            "-tmp".to_owned()
+        } else {
+            format!("-tmp-{relative}")
+        }
+    } else {
+        format!(
+            "--{}--",
+            encode(canonical.to_str()?.trim_start_matches(['/', '\\']))
+        )
+    };
+    let name = project.file_name()?.to_str()?;
+    (name == current || name == legacy).then(|| sessions.parent().unwrap().join("blobs"))
+}
+
+fn open_blob_directory(root: &Path, owner: u32) -> Result<File> {
+    ensure!(root.is_absolute(), "OMP blob store must be absolute");
+    let mut directory = File::open("/")?;
+    for component in root.components() {
+        let std::path::Component::Normal(name) = component else {
+            ensure!(
+                matches!(component, std::path::Component::RootDir),
+                "Invalid OMP blob store path"
+            );
+            continue;
+        };
+        // Each traversal is anchored to the already-open parent. The sole
+        // intentional symlink is our own procfs fd, never a filesystem component.
+        let path = PathBuf::from(format!("/proc/self/fd/{}", directory.as_raw_fd())).join(name);
+        directory = OpenOptions::new()
+            .read(true)
+            .custom_flags(NOFOLLOW | NONBLOCK | DIRECTORY)
+            .open(path)
+            .context("Cannot safely open OMP blob store directory")?;
+        let metadata = directory.metadata()?;
+        let root_sticky = metadata.uid() == 0 && metadata.mode() & 0o1000 != 0;
+        ensure!(
+            metadata.is_dir()
+                && (metadata.uid() == owner || metadata.uid() == 0)
+                && (metadata.mode() & 0o022 == 0 || root_sticky),
+            "OMP blob store has an unsafe directory ancestor"
+        );
+    }
+    ensure!(
+        directory.metadata()?.uid() == owner,
+        "OMP blob store must be owned by the current user"
+    );
+    Ok(directory)
+}
+
+fn same_blob_metadata(before: &fs::Metadata, after: &fs::Metadata) -> bool {
+    after.is_file()
+        && before.dev() == after.dev()
+        && before.ino() == after.ino()
+        && before.uid() == after.uid()
+        && before.mode() == after.mode()
+        && before.nlink() == after.nlink()
+        && before.len() == after.len()
+        && before.mtime() == after.mtime()
+        && before.mtime_nsec() == after.mtime_nsec()
+        && before.ctime() == after.ctime()
+        && before.ctime_nsec() == after.ctime_nsec()
+}
+
+fn read_omp_blob(root: &Path, hash: &str, extension: &str) -> Result<Vec<u8>> {
+    let owner = fs::metadata("/proc/self")?.uid();
+    let directory = open_blob_directory(root, owner)?;
+    let prefix = PathBuf::from(format!("/proc/self/fd/{}", directory.as_raw_fd()));
+    let open = |name: &str| {
+        OpenOptions::new()
+            .read(true)
+            .custom_flags(NOFOLLOW | NONBLOCK)
+            .open(prefix.join(name))
+    };
+    let mut file = open(hash).context("Cannot safely open final OMP image blob")?;
+    let before = file.metadata()?;
+    ensure!(
+        before.is_file()
+            && before.uid() == owner
+            && before.mode() & 0o022 == 0
+            && matches!(before.nlink(), 1 | 2),
+        "OMP image blob must be an owned regular file with only its optional SDK display hardlink"
+    );
+    ensure!(
+        before.len() > 0 && before.len() <= MAX_IMAGE_BYTES as u64,
+        "Final OMP image blob exceeds the 8 MiB safety limit or is empty"
+    );
+    // OMP's putSync creates exactly this typed display hardlink. Requiring a
+    // single link would reject ordinary SDK-persisted images.
+    let sidecar = if before.nlink() == 2 {
+        let file = open(&format!("{hash}.{extension}"))
+            .context("Cannot verify OMP image blob display hardlink")?;
+        ensure!(
+            same_blob_metadata(&before, &file.metadata()?),
+            "OMP image blob display hardlink does not match its canonical blob"
+        );
+        Some(file)
+    } else {
+        None
+    };
+    let mut bytes = Vec::with_capacity(before.len() as usize + 1);
+    file.by_ref()
+        .take(MAX_IMAGE_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    ensure!(
+        bytes.len() as u64 == before.len()
+            && same_blob_metadata(&before, &file.metadata()?)
+            && same_blob_metadata(&before, &open(hash)?.metadata()?),
+        "OMP image blob changed while being read"
+    );
+    if let Some(sidecar) = sidecar {
+        ensure!(
+            same_blob_metadata(&before, &sidecar.metadata()?)
+                && same_blob_metadata(&before, &open(&format!("{hash}.{extension}"))?.metadata()?),
+            "OMP image blob display hardlink changed while being read"
+        );
+    }
+    ensure!(
+        format!("{:x}", Sha256::digest(&bytes)) == hash,
+        "OMP image blob SHA-256 mismatch; cursor was not advanced"
+    );
+    Ok(bytes)
 }
 
 fn parse_codex(value: &Value, line_start: u64, line_hash: u64) -> Option<Message> {
@@ -343,7 +657,12 @@ fn parse_codex(value: &Value, line_start: u64, line_hash: u64) -> Option<Message
         .filter(|id| !id.is_empty() && id.len() <= MAX_MESSAGE_ID_BYTES)
         .map(str::to_owned)
         .unwrap_or_else(|| fallback_id("codex", line_start, line_hash));
-    Some(Message { id, text })
+    Some(Message {
+        id,
+        text,
+        images: Vec::new(),
+        image_refs: Vec::new(),
+    })
 }
 
 fn fallback_id(provider: &str, line_start: u64, line_hash: u64) -> String {
@@ -443,6 +762,371 @@ mod tests {
         format!("{value}\n")
     }
 
+    const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
+
+    fn image_block(data: &str) -> Value {
+        json!({"type":"image","mimeType":"image/png","data":data})
+    }
+
+    fn managed_image_session() -> (tempfile::TempDir, PathBuf, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let cwd = dir.path().to_str().unwrap();
+        let project = format!(
+            "--{}--",
+            cwd.trim_start_matches('/').replace(['/', '\\', ':'], "-")
+        );
+        let session = dir
+            .path()
+            .join("sessions")
+            .join(project)
+            .join("time_images.jsonl");
+        fs::create_dir_all(session.parent().unwrap()).unwrap();
+        let blobs = dir.path().join("blobs");
+        fs::create_dir(&blobs).unwrap();
+        fs::write(&session, omp_header("images", dir.path())).unwrap();
+        (dir, session, blobs)
+    }
+
+    #[test]
+    fn final_inline_image_only_advances_once_and_private_images_are_never_resolved() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+        write!(file, "{}", omp_header("images", dir.path())).unwrap();
+        let base = read("omp", "images", "conversation", Some(file.path()), None).unwrap();
+        let private = image_block("blob:sha256:../../PRIVATE");
+        let private_text = json!({"type":"text","text":"![private](local://../private.png)"});
+        for role in [
+            "user",
+            "developer",
+            "toolResult",
+            "bashExecution",
+            "fileMention",
+        ] {
+            writeln!(file, "{}", json!({"type":"message","message":{"role":role,"stopReason":"stop","content":[private.clone(), private_text.clone()]}})).unwrap();
+        }
+        for stop in ["toolUse", "error", "aborted"] {
+            write!(
+                file,
+                "{}",
+                omp_message(None, stop, json!([private.clone(), private_text.clone()]))
+            )
+            .unwrap();
+        }
+        writeln!(file, "{}", json!({"type":"custom","images":[private]})).unwrap();
+        write!(
+            file,
+            "{}",
+            omp_message(Some("photo"), "stop", json!([image_block(PNG)]))
+        )
+        .unwrap();
+        let result = read(
+            "omp",
+            "images",
+            "conversation",
+            Some(file.path()),
+            Some(&base.cursor),
+        )
+        .unwrap();
+        assert_eq!(
+            result.messages,
+            [Message {
+                id: "photo".into(),
+                text: String::new(),
+                images: vec![MessageImage {
+                    mime_type: "image/png".into(),
+                    data: PNG.into()
+                }],
+                image_refs: Vec::new(),
+            }]
+        );
+        let end = read(
+            "omp",
+            "images",
+            "conversation",
+            Some(file.path()),
+            Some(&result.cursor),
+        )
+        .unwrap();
+        assert_eq!(end.cursor, result.cursor);
+        assert!(end.messages.is_empty());
+    }
+
+    #[test]
+    fn image_attaches_only_to_last_text_fragment_and_reset_never_replays_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+        let header = omp_header("images", dir.path());
+        write!(file, "{header}").unwrap();
+        let base = read("omp", "images", "conversation", Some(file.path()), None).unwrap();
+        let text = format!(
+            "```markdown\n{}\n![example](/private/image.png)\n```\n![real](local://later.png)",
+            "界".repeat(MAX_TEXT_BYTES / 3 + 19)
+        );
+        let record = omp_message(
+            Some("reply"),
+            "length",
+            json!([
+                {"type":"text","text":text}, image_block(PNG)
+            ]),
+        );
+        write!(file, "{record}").unwrap();
+        let first = read(
+            "omp",
+            "images",
+            "conversation",
+            Some(file.path()),
+            Some(&base.cursor),
+        )
+        .unwrap();
+        assert!(first.messages[0].images.is_empty());
+        assert!(first.messages[0].image_refs.is_empty());
+        let second = read(
+            "omp",
+            "images",
+            "conversation",
+            Some(file.path()),
+            Some(&first.cursor),
+        )
+        .unwrap();
+        assert_eq!(
+            format!("{}{}", first.messages[0].text, second.messages[0].text),
+            text
+        );
+        assert_ne!(first.messages[0].id, second.messages[0].id);
+        assert_eq!(second.messages[0].images[0].data, PNG);
+        assert_eq!(second.messages[0].image_refs, ["local://later.png"]);
+        let retry = read(
+            "omp",
+            "images",
+            "conversation",
+            Some(file.path()),
+            Some(&first.cursor),
+        )
+        .unwrap();
+        assert_eq!(retry.messages, second.messages);
+        let end = read(
+            "omp",
+            "images",
+            "conversation",
+            Some(file.path()),
+            Some(&second.cursor),
+        )
+        .unwrap();
+        assert!(end.messages.is_empty());
+        let changed = omp_message(
+            Some("new"),
+            "stop",
+            json!([
+                {"type":"text","text":"![replacement](local://replacement.png)"}, image_block(PNG)
+            ]),
+        );
+        fs::write(file.path(), format!("{header}{changed}")).unwrap();
+        let reset = read(
+            "omp",
+            "images",
+            "conversation",
+            Some(file.path()),
+            Some(&first.cursor),
+        )
+        .unwrap();
+        assert!(reset.reset && reset.messages.is_empty());
+        let after = read(
+            "omp",
+            "images",
+            "conversation",
+            Some(file.path()),
+            Some(&reset.cursor),
+        )
+        .unwrap();
+        assert!(after.messages.is_empty());
+    }
+
+    #[test]
+    fn managed_blob_and_sdk_display_hardlink_resolve_to_inline_bytes() {
+        let (_dir, session, blobs) = managed_image_session();
+        let base = read("omp", "images", "conversation", Some(&session), None).unwrap();
+        let bytes = STANDARD.decode(PNG).unwrap();
+        let hash = format!("{:x}", Sha256::digest(&bytes));
+        fs::write(blobs.join(&hash), bytes).unwrap();
+        fs::hard_link(blobs.join(&hash), blobs.join(format!("{hash}.png"))).unwrap();
+        let mut file = OpenOptions::new().append(true).open(&session).unwrap();
+        write!(
+            file,
+            "{}",
+            omp_message(
+                Some("blob"),
+                "stop",
+                json!([image_block(&format!("blob:sha256:{hash}"))])
+            )
+        )
+        .unwrap();
+        let result = read(
+            "omp",
+            "images",
+            "conversation",
+            Some(&session),
+            Some(&base.cursor),
+        )
+        .unwrap();
+        assert_eq!(result.messages[0].images[0].data, PNG);
+        assert!(
+            read(
+                "omp",
+                "images",
+                "conversation",
+                Some(&session),
+                Some(&result.cursor)
+            )
+            .unwrap()
+            .messages
+            .is_empty()
+        );
+        fs::remove_file(blobs.join(format!("{hash}.png"))).unwrap();
+        let single = read(
+            "omp",
+            "images",
+            "conversation",
+            Some(&session),
+            Some(&base.cursor),
+        )
+        .unwrap();
+        assert_eq!(single.messages, result.messages);
+    }
+
+    #[test]
+    fn unsafe_or_corrupt_blobs_fail_without_falling_back_to_other_paths() {
+        use std::os::unix::fs::symlink;
+        let (dir, _session, blobs) = managed_image_session();
+        let bytes = STANDARD.decode(PNG).unwrap();
+        let hash = format!("{:x}", Sha256::digest(&bytes));
+        let path = blobs.join(&hash);
+        fs::write(&path, b"corrupt").unwrap();
+        assert!(read_omp_blob(&blobs, &hash, "png").is_err());
+        fs::write(&path, &bytes).unwrap();
+        fs::hard_link(&path, blobs.join("unknown")).unwrap();
+        assert!(read_omp_blob(&blobs, &hash, "png").is_err());
+        fs::hard_link(&path, blobs.join(format!("{hash}.png"))).unwrap();
+        assert!(read_omp_blob(&blobs, &hash, "png").is_err());
+        fs::remove_file(blobs.join("unknown")).unwrap();
+        assert!(read_omp_blob(&blobs, &hash, "webp").is_err());
+        fs::remove_file(blobs.join(format!("{hash}.png"))).unwrap();
+        let saved = blobs.join("saved");
+        fs::rename(&path, &saved).unwrap();
+        symlink(&saved, &path).unwrap();
+        assert!(read_omp_blob(&blobs, &hash, "png").is_err());
+        fs::remove_file(&path).unwrap();
+        fs::rename(&saved, &path).unwrap();
+        let alias = dir.path().join("alias");
+        symlink(&blobs, &alias).unwrap();
+        assert!(read_omp_blob(&alias, &hash, "png").is_err());
+        let reference = image_block(&format!("blob:sha256:{hash}"));
+        assert!(read_omp_image(&reference, None).is_err());
+        assert!(read_omp_image(&image_block("blob:sha256:../../outside"), Some(&blobs)).is_err());
+    }
+
+    #[test]
+    fn invalid_images_fail_boundedly_and_leave_cursor_recoverable() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+        let header = omp_header("images", dir.path());
+        write!(file, "{header}").unwrap();
+        let base = read("omp", "images", "conversation", Some(file.path()), None).unwrap();
+        for content in [
+            json!([{"type":"image","mimeType":"image/gif","data":PNG}]),
+            json!([image_block("not base64!")]),
+            json!([image_block("")]),
+            json!(vec![image_block(PNG); MAX_IMAGES + 1]),
+            json!([image_block(&STANDARD.encode(vec![0; MAX_IMAGE_BYTES + 1]))]),
+        ] {
+            fs::write(
+                file.path(),
+                format!("{header}{}", omp_message(None, "stop", content)),
+            )
+            .unwrap();
+            assert!(
+                read(
+                    "omp",
+                    "images",
+                    "conversation",
+                    Some(file.path()),
+                    Some(&base.cursor)
+                )
+                .is_err()
+            );
+        }
+        fs::write(
+            file.path(),
+            format!(
+                "{header}{}",
+                omp_message(Some("fixed"), "stop", json!([image_block(PNG)]))
+            ),
+        )
+        .unwrap();
+        let recovered = read(
+            "omp",
+            "images",
+            "conversation",
+            Some(file.path()),
+            Some(&base.cursor),
+        )
+        .unwrap();
+        assert_eq!(recovered.messages[0].id, "fixed");
+        assert_eq!(recovered.messages[0].images[0].data, PNG);
+    }
+
+    #[test]
+    fn blob_batches_bound_total_payload_and_resume_at_next_whole_message() {
+        let (_dir, session, blobs) = managed_image_session();
+        let base = read("omp", "images", "conversation", Some(&session), None).unwrap();
+        let bytes = vec![0; MAX_IMAGE_BYTES];
+        let hash = format!("{:x}", Sha256::digest(&bytes));
+        fs::write(blobs.join(&hash), &bytes).unwrap();
+        let mut file = OpenOptions::new().append(true).open(&session).unwrap();
+        for index in 0..=MAX_IMAGES {
+            write!(
+                file,
+                "{}",
+                omp_message(
+                    Some(&format!("photo-{index}")),
+                    "stop",
+                    json!([image_block(&format!("blob:sha256:{hash}"))])
+                )
+            )
+            .unwrap();
+        }
+        let first = read(
+            "omp",
+            "images",
+            "conversation",
+            Some(&session),
+            Some(&base.cursor),
+        )
+        .unwrap();
+        let total: usize = first
+            .messages
+            .iter()
+            .flat_map(|message| &message.images)
+            .map(|image| image.data.len())
+            .sum();
+        assert_eq!(total, MAX_BATCH_IMAGE_BYTES);
+        assert!(first.has_more);
+        let second = read(
+            "omp",
+            "images",
+            "conversation",
+            Some(&session),
+            Some(&first.cursor),
+        )
+        .unwrap();
+        assert_eq!(second.messages.len(), 1);
+        assert_eq!(second.messages[0].id, format!("photo-{MAX_IMAGES}"));
+        assert_eq!(
+            STANDARD.decode(&second.messages[0].images[0].data).unwrap(),
+            bytes
+        );
+        assert!(!second.has_more);
+    }
+
     fn codex_header(id: &str, cwd: &Path) -> String {
         format!(
             "{}\n",
@@ -459,6 +1143,98 @@ mod tests {
             value["payload"]["id"] = json!(id);
         }
         format!("{value}\n")
+    }
+
+    #[test]
+    fn codex_final_references_preserve_whole_markdown_and_skip_private_sources() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+        write!(file, "{}", codex_header("refs", dir.path())).unwrap();
+        let private = "![private](local://../private.png)";
+        write!(
+            file,
+            "{}",
+            codex_message(
+                Some("history"),
+                "final_answer",
+                json!([{"type":"output_text","text":private}])
+            )
+        )
+        .unwrap();
+        let base = read("codex", "refs", "conversation", Some(file.path()), None).unwrap();
+        assert!(base.messages.is_empty());
+        write!(
+            file,
+            "{}",
+            codex_message(
+                Some("commentary"),
+                "commentary",
+                json!([{"type":"output_text","text":private}])
+            )
+        )
+        .unwrap();
+        writeln!(
+            file,
+            "{}",
+            json!({"type":"response_item","payload":{
+            "type":"function_call_output","output":private}})
+        )
+        .unwrap();
+        writeln!(
+            file,
+            "{}",
+            json!({"type":"response_item","payload":{
+            "type":"message","role":"user","phase":"final_answer",
+            "content":[{"type":"output_text","text":private}]}})
+        )
+        .unwrap();
+        let text = format!(
+            "```markdown\n{}\n![example](/private/image.png)\n```\n\
+            [real](local://later.png) ![remote](https://example.com/image.png) /tmp/plain.png",
+            "x".repeat(MAX_TEXT_BYTES)
+        );
+        write!(
+            file,
+            "{}",
+            codex_message(
+                Some("final"),
+                "final_answer",
+                json!([{"type":"reasoning","text":private},{"type":"output_text","text":text}])
+            )
+        )
+        .unwrap();
+        let first = read(
+            "codex",
+            "refs",
+            "conversation",
+            Some(file.path()),
+            Some(&base.cursor),
+        )
+        .unwrap();
+        assert!(first.messages[0].image_refs.is_empty());
+        let second = read(
+            "codex",
+            "refs",
+            "conversation",
+            Some(file.path()),
+            Some(&first.cursor),
+        )
+        .unwrap();
+        assert_eq!(
+            format!("{}{}", first.messages[0].text, second.messages[0].text),
+            text
+        );
+        assert_eq!(second.messages[0].image_refs, ["local://later.png"]);
+        assert!(second.messages[0].images.is_empty());
+        let end = read(
+            "codex",
+            "refs",
+            "conversation",
+            Some(file.path()),
+            Some(&second.cursor),
+        )
+        .unwrap();
+        assert!(end.messages.is_empty());
     }
 
     #[test]
@@ -579,7 +1355,9 @@ mod tests {
             result.messages,
             [Message {
                 id: "final".into(),
-                text: "    yes\n".into()
+                text: "    yes\n".into(),
+                images: Vec::new(),
+                image_refs: Vec::new(),
             }]
         );
 
@@ -628,7 +1406,9 @@ mod tests {
             result.messages,
             [Message {
                 id: "final".into(),
-                text: "\tyes\n".into()
+                text: "\tyes\n".into(),
+                images: Vec::new(),
+                image_refs: Vec::new(),
             }]
         );
     }
@@ -898,7 +1678,9 @@ mod tests {
             second.messages,
             [Message {
                 id: "after".into(),
-                text: "visible".into()
+                text: "visible".into(),
+                images: Vec::new(),
+                image_refs: Vec::new(),
             }]
         );
         assert!(!second.has_more);

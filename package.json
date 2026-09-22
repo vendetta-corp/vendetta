@@ -1,0 +1,6 @@
+{
+  "private": true,
+  "devDependencies": {
+    "@opencode-ai/sdk": "1.2.18"
+  }
+}

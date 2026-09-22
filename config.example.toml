@@ -29,6 +29,10 @@ include_title = false # Opt in to sending conversation titles, which may be priv
 
 # Optional agent messaging, inside the existing `muxscope notify start` worker.
 # Enable private-chat Topics for your Telegram bot in BotFather first.
+# OMP/OpenCode questions and image input use the installed native integrations.
+# Other providers receive photos as private files plus caption/path, not attachments.
+# JPEG/PNG/WebP: 8 MiB and 64 MP maximum. /photo <path> exports an image.
+# Provider approvals stay local; reload omp / restart OpenCode after upgrades.
 # [messaging]
 # socket = "/tmp/tmux-1000/default" # Exact absolute socket; no guessed server.
 # master_project = "muxscope-master" # Omit for worker topics without a Master.

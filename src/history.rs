@@ -1066,6 +1066,7 @@ mod tests {
                 pid: archived.pid,
                 session_id: archived.session_id.clone(),
                 state: State::Input,
+                question_pending: false,
                 detail: "Ready for a prompt".into(),
                 updated_ms: archived.updated_ms + 1,
                 source: "extension".into(),

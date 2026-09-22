@@ -1,11 +1,14 @@
-// Muxscope observer. No prompts, messages, tool arguments, or decisions are stored.
+// Muxscope observer and private native input bridge. History remains content-free.
 // API: opencode.ai/docs/plugins and anomalyco/opencode@830d5eb5354874105cc31599635a80c1662609e8.
 import { mkdirSync, readFileSync, renameSync, writeFileSync, unlinkSync } from "node:fs";
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import type { Plugin } from "@opencode-ai/plugin";
+import { createInteractiveBridge, preflightRejection, rejection } from "./.muxscope/interactive.ts";
+import type { Identity, InteractiveBridge, Question, Request } from "./.muxscope/interactive.ts";
+import type { QuestionRequest, OpencodeClient, OpencodeClientConfig } from "@opencode-ai/sdk/v2/client";
 
 type Activity = "started" | "working" | "input" | "approval" | "completed" | "error" | "stopped";
 type Signal = {
@@ -28,7 +31,7 @@ function identifier(value: unknown): value is string {
   return typeof value === "string" && value.length > 0;
 }
 
-const muxscope: Plugin = async ({ client }) => {
+const muxscope: Plugin = async ({ client, directory }) => {
   // Server plugins run inside the local TUI's Bun Worker (same PID), or inside
   // `opencode serve`. Never use ppid: it would identify a shell, not the agent.
   // Remote/attached TUIs cannot be attributed to a pane by a server plugin.
@@ -45,6 +48,207 @@ const muxscope: Plugin = async ({ client }) => {
   let queue = Promise.resolve();
   let processStart = "";
   let tmuxIdentity: { server: string; pane: string; tmux_session: string } | undefined;
+  let bridge: InteractiveBridge | undefined;
+  let nativeClient: OpencodeClient | undefined;
+  const nativeFactory = await import("@opencode-ai/sdk/v2/client")
+    .then(module => module.createOpencodeClient).catch(() => undefined);
+  let pending: { native: QuestionRequest; fingerprint: string; question: Question } | undefined;
+  let generation = 0;
+  let mutating = false;
+  const retired = new Set<string>();
+
+  function revoke() { pending = undefined; generation++; }
+
+  function identity(): Identity | null {
+    if (disposed || !session || !processStart || roots.get(session) !== true) return null;
+    try {
+      const saved = JSON.parse(readFileSync(destination, "utf8"));
+      if (saved.provider !== "opencode" || saved.pid !== process.pid
+        || saved.process_start !== processStart || saved.session_id !== session) return null;
+    } catch { return null; }
+    return { provider: "opencode", pid: process.pid, process_start: processStart, session_id: session };
+  }
+
+  function matches(expected: Identity): boolean {
+    const current = identity();
+    return current !== null && current.provider === expected.provider && current.pid === expected.pid
+      && current.process_start === expected.process_start && current.session_id === expected.session_id;
+  }
+
+  function sdk(): OpencodeClient {
+    // PluginInput still exposes SDK v1. Reuse its exact in-process transport,
+    // not serverUrl: a normal TUI need not listen on an HTTP port.
+    if (nativeClient) return nativeClient;
+    if (!("_client" in client) || !record(client._client) || typeof client._client.getConfig !== "function")
+      throw rejection("unsupported");
+    const value: unknown = client._client.getConfig();
+    if (!record(value) || typeof value.fetch !== "function") throw rejection("unsupported");
+    // Both installed SDK generations accept the same transport configuration.
+    const config = value as OpencodeClientConfig;
+    if (!nativeFactory) throw rejection("unsupported");
+    return nativeClient = nativeFactory({ ...config,
+      headers: Object.fromEntries(new Headers(config.headers as HeadersInit).entries()), directory });
+  }
+
+  async function bounded<T>(run: (signal: AbortSignal) => Promise<T>): Promise<T> {
+    const controller = new AbortController();
+    let timer: NodeJS.Timeout;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => { controller.abort(); reject(new Error("internal")); }, 1500);
+      timer.unref?.();
+    });
+    try { return await Promise.race([run(controller.signal), timeout]); }
+    finally { clearTimeout(timer!); }
+  }
+
+  function normalize(native: QuestionRequest): Question | null {
+    if (!identifier(native.id) || !identifier(native.sessionID) || !Array.isArray(native.questions)
+      || native.questions.length < 1 || native.questions.length > 16
+      || native.tool !== undefined && (!record(native.tool)
+        || !identifier(native.tool.messageID) || !identifier(native.tool.callID))) return null;
+    const questions: Question["questions"] = [];
+    for (const [index, item] of native.questions.entries()) {
+      if (!record(item) || typeof item.question !== "string" || typeof item.header !== "string"
+        || item.multiple !== undefined && typeof item.multiple !== "boolean"
+        || item.custom !== undefined && typeof item.custom !== "boolean"
+        || !Array.isArray(item.options) || item.options.length > 16) return null;
+      const options: Question["questions"][number]["options"] = [];
+      const labels = new Set<string>();
+      for (const option of item.options) {
+        if (!record(option) || !identifier(option.label) || [...option.label].length > 128
+          || typeof option.description !== "string" || labels.has(option.label)) return null;
+        labels.add(option.label);
+        options.push({ label: option.label, description: option.description });
+      }
+      questions.push({ id: String(index), question: item.question, header: item.header,
+        options, multi: item.multiple === true, custom: item.custom !== false });
+    }
+    const result = { id: randomBytes(16).toString("hex"), questions };
+    return Buffer.byteLength(JSON.stringify(result)) <= 64 * 1024 ? result : null;
+  }
+
+  async function listed(api: OpencodeClient): Promise<QuestionRequest[]> {
+    const result = await bounded(signal => api.question.list({ directory }, { signal, throwOnError: true }));
+    if (!Array.isArray(result.data)) throw new Error("internal");
+    return result.data;
+  }
+
+  async function inspect() {
+    await queue;
+    const owner = identity();
+    if (!owner) throw rejection("stale_identity");
+    const revision = generation;
+    const api = await sdk();
+    const requests = await listed(api);
+    await queue;
+    if (!matches(owner) || revision !== generation) throw rejection("stale_identity");
+    const current = sessions.get(session)!;
+    for (const id of retired) {
+      if (!requests.some(item => item.sessionID === session && item.id === id)) retired.delete(id);
+    }
+    // Permissions are never inspectable or answerable through this channel.
+    const candidates = current.approvals.size ? [] : requests.filter(item =>
+      item.sessionID === session && !retired.has(item.id));
+    const native = candidates.find(item => item.id === pending?.native.id) ?? candidates[0];
+    if (!native) { pending = undefined; return { question: null, images_supported: true }; }
+    const fingerprint = JSON.stringify(native);
+    if (pending?.fingerprint !== fingerprint) {
+      const question = normalize(native);
+      pending = question ? { native, fingerprint, question } : undefined;
+    }
+    return { question: pending?.question ?? null, images_supported: true };
+  }
+
+  function answersFor(request: Request, question: Question): string[][] {
+    if (!Array.isArray(request.answers) || request.answers.length !== question.questions.length)
+      throw rejection("invalid_answer");
+    return question.questions.map((item, index) => {
+      const answer = request.answers![index];
+      if (!answer || answer.id !== item.id || !Array.isArray(answer.selected_options)
+        || answer.selected_options.some(label => typeof label !== "string")
+        || new Set(answer.selected_options).size !== answer.selected_options.length
+        || answer.selected_options.some(label => !item.options.some(option => option.label === label))
+        || answer.note !== undefined
+        || answer.custom_input !== undefined && (typeof answer.custom_input !== "string"
+          || !item.custom || !answer.custom_input.trim() || Buffer.byteLength(answer.custom_input) > 16 * 1024))
+        throw rejection("invalid_answer");
+      const selected = item.options.filter(option => answer.selected_options.includes(option.label)).map(option => option.label);
+      if (answer.custom_input !== undefined) {
+        if (selected.includes(answer.custom_input)) throw rejection("invalid_answer");
+        selected.push(answer.custom_input);
+      }
+      if (!item.multi && selected.length !== 1) throw rejection("invalid_answer");
+      return selected;
+    });
+  }
+
+  async function answer(request: Request) {
+    if (mutating) throw rejection("busy");
+    mutating = true;
+    let dispatched = false;
+    try {
+      await queue;
+      const active = pending;
+      const revision = generation;
+      if (!matches(request.identity) || !active || active.question.id !== request.question_id)
+        throw rejection("stale_question");
+      const answers = request.cancel === true ? undefined : answersFor(request, active.question);
+      if (request.cancel === true && request.answers !== undefined) throw rejection("invalid_answer");
+      const api = await sdk();
+      const requests = await listed(api);
+      await queue;
+      const stillLive = requests.some(item => item.sessionID === session && item.id === active.native.id
+        && JSON.stringify(item) === active.fingerprint);
+      if (!matches(request.identity) || revision !== generation || pending !== active || !stillLive
+        || sessions.get(session)?.approvals.size) {
+        revoke();
+        throw rejection("stale_question");
+      }
+      // Claim before dispatch; never retry an uncertain provider mutation.
+      retired.add(active.native.id);
+      revoke();
+      dispatched = true;
+      const receipt = await bounded(signal => request.cancel === true
+        ? api.question.reject({ requestID: active.native.id, directory }, { signal, throwOnError: true })
+        : api.question.reply({ requestID: active.native.id, directory, answers }, { signal, throwOnError: true }));
+      if (receipt.data !== true) throw new Error("internal");
+    } catch (error) {
+      throw dispatched ? new Error("internal") : preflightRejection(error);
+    } finally { mutating = false; }
+  }
+
+  async function image(request: Request) {
+    if (mutating) throw rejection("busy");
+    mutating = true;
+    let dispatched = false;
+    try {
+      await queue;
+      if (!matches(request.identity) || !request.image) throw rejection("stale_identity");
+      const revision = generation;
+      const api = await sdk();
+      const status = await bounded(signal => api.session.status({ directory }, { signal, throwOnError: true }));
+      const requests = await listed(api);
+      await queue;
+      const current = sessions.get(session);
+      if (!matches(request.identity) || revision !== generation) throw rejection("stale_identity");
+      if (!current || current.active || current.approvals.size || current.questions.size
+        || requests.some(item => item.sessionID === session)
+        || !status.data || status.data[session] && status.data[session].type !== "idle")
+        throw rejection("busy");
+      const parts: NonNullable<Parameters<OpencodeClient["session"]["promptAsync"]>[0]["parts"]> = [];
+      if (request.text) parts.push({ type: "text", text: request.text });
+      parts.push({ type: "file", mime: request.image.mime_type,
+        url: `data:${request.image.mime_type};base64,${request.image.data}` });
+      // Reserve idle state until native lifecycle events arrive.
+      current.active = true; current.completed = false; current.failed = false; current.detail = "Working";
+      publish();
+      dispatched = true;
+      await bounded(signal => api.session.promptAsync({ sessionID: session, directory, parts },
+        { signal, throwOnError: true }));
+    } catch (error) {
+      throw dispatched ? new Error("internal") : preflightRejection(error);
+    } finally { mutating = false; }
+  }
 
   function startTime(pid: string | number): string {
     const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
@@ -105,6 +309,7 @@ const muxscope: Plugin = async ({ client }) => {
 
   function publish(ended = false) {
     const current = sessions.get(session);
+    if (ended && !identity()) return;
     if (!current || !processStart) return;
     const state = ended ? "idle" : current.approvals.size ? "approval"
       : current.questions.size ? "input" : current.active ? "running"
@@ -117,13 +322,17 @@ const muxscope: Plugin = async ({ client }) => {
     const signature = `${session}:${state}:${activity}:${detail}`;
     if (signature === last) return;
     const signal = { provider: "opencode", pid: process.pid, process_start: processStart,
-      session_id: session, state, activity, detail, updated_ms: Date.now() };
+      session_id: session, state, activity, question_pending: !ended && current.questions.size > 0, detail, updated_ms: Date.now() };
     try {
       mkdirSync(dir, { recursive: true, mode: 0o700 });
       atomic(destination, signal);
       last = signature;
     } catch { /* Observability must never interrupt the agent. */ }
     try { journal(signal); } catch { /* Journal failure is independent of state. */ }
+    if (!bridge && identity()) {
+      try { bridge = createInteractiveBridge({ identity, inspect, answer, image }); }
+      catch { /* Remote interaction must never disable local operation. */ }
+    }
   }
 
   function removeCurrent() {
@@ -132,6 +341,9 @@ const muxscope: Plugin = async ({ client }) => {
       if (saved.provider === "opencode" && saved.process_start === processStart && saved.session_id === session)
         unlinkSync(destination);
     } catch { /* Already removed or another project owns the PID's state. */ }
+    revoke();
+    retired.clear();
+    bridge?.close(); bridge = undefined;
     session = "";
     last = "";
   }
@@ -166,8 +378,8 @@ const muxscope: Plugin = async ({ client }) => {
     if (disposed || deleted.has(event.session)) return;
     if (event.type === "session.deleted") {
       deleted.add(event.session);
-      roots.delete(event.session);
       if (event.session === session) { publish(true); removeCurrent(); }
+      roots.delete(event.session);
       sessions.delete(event.session);
       return;
     }
@@ -184,7 +396,10 @@ const muxscope: Plugin = async ({ client }) => {
     // the latest root activation; passive updates and old completions cannot
     // steal the selected session. Explicit API-driven selection is observable.
     if (!session || event.type === "session.created" || event.type === "tui.session.select"
-      || event.type === "session.status" && event.status !== "idle") session = event.session;
+      || event.type === "session.status" && event.status !== "idle") {
+      if (session !== event.session) { revoke(); retired.clear(); }
+      session = event.session;
+    }
     switch (event.type) {
       case "session.status":
       case "session.idle":
@@ -218,6 +433,20 @@ const muxscope: Plugin = async ({ client }) => {
   }
 
   function enqueue(event: Observation) {
+    if (event.session === session && event.type === "question.asked") {
+      retired.delete(event.request!);
+      if (pending?.native.id === event.request) revoke();
+    }
+    if (event.session === session && (event.type === "question.replied" || event.type === "question.rejected")) {
+      retired.add(event.request!);
+      if (pending?.native.id === event.request) revoke();
+    }
+    if (event.session === session && (event.type === "session.error" || event.type === "session.deleted"
+      || event.type === "session.idle" || event.type === "session.status" && event.status === "idle")) {
+      for (const id of sessions.get(session)?.questions ?? []) retired.add(id);
+      if (pending) retired.add(pending.native.id);
+      revoke();
+    }
     queue = queue.then(() => observe(event)).catch(() => { /* Never reject a provider hook. */ });
     return queue;
   }
@@ -254,8 +483,8 @@ const muxscope: Plugin = async ({ client }) => {
       } catch { /* Malformed events and I/O errors are observer-only failures. */ }
     },
     dispose: async () => {
-      disposed = true;
       publish(true);
+      disposed = true;
       removeCurrent();
       sessions.clear(); roots.clear(); deleted.clear();
     },

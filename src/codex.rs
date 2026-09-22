@@ -48,6 +48,7 @@ pub struct Agent {
     pub pid: u32,
     pub session_id: String,
     pub state: State,
+    pub question_pending: bool,
     pub detail: String,
     pub updated_ms: i64,
     pub source: String,
@@ -85,6 +86,7 @@ pub fn ranked_agents(panes: &[Pane], count: usize) -> Vec<RankedAgent<'_>> {
 #[derive(Clone, Debug, Default)]
 pub struct Signal {
     pub state: State,
+    pub question_pending: bool,
     pub detail: String,
     pub updated_ms: i64,
     pending_input: Option<String>,
@@ -95,6 +97,7 @@ impl Signal {
         let p = &value["payload"];
         let kind = p["type"].as_str().unwrap_or_default();
         let mut next = None;
+        let mut question_pending = false;
         match value["type"].as_str().unwrap_or_default() {
             "event_msg" => match kind {
                 "task_started" | "user_message" => {
@@ -110,6 +113,7 @@ impl Signal {
                     next = Some((State::Idle, "Interrupted".into()));
                 }
                 "request_user_input" => {
+                    question_pending = true;
                     next = Some((State::Input, "Question needs an answer".into()))
                 }
                 "exec_approval_request" | "apply_patch_approval_request" => {
@@ -128,6 +132,7 @@ impl Signal {
                         || input.contains("functions.request_user_input")
                     {
                         self.pending_input = p["call_id"].as_str().map(String::from);
+                        question_pending = true;
                         next = Some((State::Input, "Question needs an answer".into()));
                     } else {
                         next = Some((State::Running, format!("Tool: {name}")));
@@ -150,6 +155,7 @@ impl Signal {
         }
         if let Some((state, detail)) = next {
             self.state = state;
+            self.question_pending = question_pending;
             self.detail = detail;
             self.updated_ms = value["timestamp"]
                 .as_str()
@@ -439,6 +445,10 @@ impl Monitor {
             {
                 session_id = hook.session_id.clone();
                 signal.state = hook.state;
+                signal.question_pending = hook.state == State::Input
+                    && hook
+                        .question_pending
+                        .unwrap_or(hook.activity == Some(crate::history::Activity::Input));
                 signal.detail = hook.detail.clone();
                 signal.updated_ms = hook.updated_ms;
                 source = match provider {
@@ -469,6 +479,7 @@ impl Monitor {
                 pid,
                 session_id,
                 state: signal.state,
+                question_pending: signal.question_pending,
                 detail: signal.detail,
                 updated_ms: signal.updated_ms,
                 source: source.into(),

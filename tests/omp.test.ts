@@ -1,7 +1,11 @@
 import { test, expect } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, existsSync, readdirSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, existsSync, readdirSync, lstatSync, chmodSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createConnection } from "node:net";
+import { setTimeout as delay } from "node:timers/promises";
+import type { AskToolInput, ExtensionAPI, ExtensionContext, ToolDefinition } from "@oh-my-pi/pi-coding-agent";
+import { createInteractiveBridge, type Identity, type Question, type Request } from "../integrations/.muxscope/interactive";
 import extension from "../integrations/omp";
 
 test.each([true, false])("omp tracks root lifecycle without child interference (hasUI=%s)", async (hasUI) => {
@@ -25,7 +29,7 @@ test.each([true, false])("omp tracks root lifecycle without child interference (
   };
   const emit = async (name: string, event = {}, context = ctx) => handlers.get(name)!(event, context);
   try {
-    // The observer only uses event registration from the extension API.
+    // Older runtimes without native delegation keep the metadata observer.
     extension(api as unknown as Parameters<typeof extension>[0]);
     await emit("session_start"); expect(state().state).toBe("idle");
     expect(state().provider).toBe("omp"); expect(state().process_start).toMatch(/^\d+$/);
@@ -99,6 +103,318 @@ test.each([true, false])("omp tracks root lifecycle without child interference (
     if (oldPane === undefined) delete process.env.TMUX_PANE; else process.env.TMUX_PANE = oldPane;
     if (previous === undefined) delete process.env.XDG_STATE_HOME;
     else process.env.XDG_STATE_HOME = previous;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+type NativeResult = { content: Array<{ type: "text"; text: string }>; details: Record<string, unknown> };
+type NativeCall = { params: unknown; signal?: AbortSignal; resolve: (result: NativeResult) => void; reject: (error: Error) => void };
+type Reply = { ok: boolean; error?: string; rejected?: boolean; question: Question | null; submitted?: boolean; images_supported: boolean };
+
+function rpc(path: string, request: Request): Promise<Reply> {
+  return new Promise((resolve, reject) => {
+    const socket = createConnection(path);
+    let response = "";
+    socket.setTimeout(2_000, () => socket.destroy(new Error("RPC timed out")));
+    socket.on("error", reject);
+    socket.on("connect", () => socket.write(JSON.stringify(request) + "\n"));
+    socket.on("data", chunk => { response += chunk.toString(); });
+    socket.on("end", () => {
+      try { resolve(JSON.parse(response)); } catch (error) { reject(error); }
+    });
+  });
+}
+
+async function interactiveFixture() {
+  const dir = mkdtempSync(join(tmpdir(), "muxscope-omp-interactive-"));
+  const previous = process.env.XDG_STATE_HOME;
+  process.env.XDG_STATE_HOME = dir;
+  const handlers = new Map<string, Function>();
+  const calls: NativeCall[] = [];
+  const messages: unknown[] = [];
+  let definition: ToolDefinition | undefined;
+  let sessionId = "root";
+  let idle = true;
+  let aborted = 0;
+  const ctx = {
+    hasUI: true, cwd: dir, isIdle: () => idle, hasPendingMessages: () => false,
+    model: { id: "fixture-model", provider: "fixture" } as { id: string; provider: string } | undefined,
+    modelRegistry: { getApiKey: async (_model: unknown, _session: string): Promise<string | undefined> => "fixture-key" },
+    abort: () => { aborted++; },
+    sessionManager: { getSessionId: () => sessionId, getSessionFile: () => join(dir, "root.jsonl") },
+    invokeTool: (params: unknown, options?: { signal?: AbortSignal }) => new Promise<NativeResult>((resolve, reject) => {
+      const call = { params, signal: options?.signal, resolve, reject };
+      calls.push(call);
+      const abort = () => reject(Object.assign(new Error("Ask input was cancelled"), { name: "ToolAbortError" }));
+      options?.signal?.addEventListener("abort", abort, { once: true });
+      if (options?.signal?.aborted) abort();
+    }),
+  };
+  const schema = { type: "object", properties: { questions: { type: "array" } } };
+  const api = {
+    pi: { VERSION: "18.1.14" },
+    on: (event: string, handler: Function) => handlers.set(event, handler),
+    getAllTools: () => [{ name: "ask", description: "Native ask description", parameters: schema, sourceInfo: { source: "builtin" } }],
+    registerTool: (tool: ToolDefinition) => { definition = tool; },
+    sendUserMessage: (content: unknown) => { messages.push(content); },
+  };
+  const emit = async (name: string, event = {}, context = ctx) => handlers.get(name)!(event, context);
+  extension(api as unknown as ExtensionAPI);
+  await emit("session_start");
+  const stateFile = join(dir, "muxscope", `omp-${process.pid}.json`);
+  const identity: Identity = JSON.parse(readFileSync(stateFile, "utf8"));
+  const address: Identity = { provider: identity.provider, pid: identity.pid,
+    process_start: identity.process_start, session_id: identity.session_id };
+  const path = join(dir, "muxscope", "interactive", `omp-${process.pid}-${identity.process_start}.sock`);
+  for (let retry = 0; retry < 100 && (!existsSync(path) || (lstatSync(path).mode & 0o777) !== 0o600); retry++) await delay(2);
+  const request = (value: Omit<Request, "v" | "identity">, id = address) => rpc(path, { v: 1, identity: id, ...value });
+  const ask = async (params: AskToolInput, id = "call", signal?: AbortSignal, context = ctx) => {
+    await emit("tool_execution_start", { toolName: "ask", toolCallId: id }, context);
+    try { return await definition!.execute(id, params, signal, undefined, context as unknown as ExtensionContext); }
+    finally { await emit("tool_execution_end", { toolName: "ask", toolCallId: id }, context); }
+  };
+  return {
+    dir, path, stateFile, address, request, ask, emit, calls, messages, ctx, api,
+    aborts: () => aborted,
+    setIdle: (value: boolean) => { idle = value; },
+    switchSession: async (id: string) => {
+      sessionId = id;
+      await emit("session_switch");
+      address.session_id = id;
+    },
+    async close() {
+      await emit("session_shutdown");
+      if (previous === undefined) delete process.env.XDG_STATE_HOME; else process.env.XDG_STATE_HOME = previous;
+      rmSync(dir, { recursive: true, force: true });
+    },
+  };
+}
+
+const choice: AskToolInput = { questions: [{ id: "choice", question: "PRIVATE QUESTION", options: [
+  { label: "First", description: "PRIVATE DESCRIPTION", preview: "PRIVATE PREVIEW" }, { label: "Second" },
+] }] };
+
+test("omp remote answers preserve canonical option order, custom text, notes and empty multi selections", async () => {
+  const f = await interactiveFixture();
+  try {
+    const result = f.ask({ questions: [
+      { ...choice.questions[0], multi: true },
+      { id: "empty", question: "Select none?", options: [{ label: "Unused" }], multi: true },
+      { id: "custom", question: "Custom?", options: [] },
+    ] });
+    const inspection = await f.request({ op: "inspect" });
+    expect(inspection.question?.questions[0].options[0].preview).toBe("PRIVATE PREVIEW");
+    expect(lstatSync(f.path).mode & 0o777).toBe(0o600);
+    expect(lstatSync(join(f.dir, "muxscope", "interactive")).mode & 0o777).toBe(0o700);
+    const answer = { op: "answer" as const, question_id: inspection.question!.id, answers: [
+      { id: "choice", selected_options: ["Second", "First"], note: "PRIVATE NOTE" },
+      { id: "empty", selected_options: [] },
+      { id: "custom", selected_options: [], custom_input: " PRIVATE CUSTOM\nunchanged " },
+    ] };
+    expect((await f.request(answer)).submitted).toBe(true);
+    const completed = await result;
+    expect(completed).toEqual({
+      content: [{ type: "text", text: 'User answers:\nchoice: [First, Second] (note: PRIVATE NOTE)\nempty: []\ncustom: " PRIVATE CUSTOM\nunchanged "' }],
+      details: { results: [
+        { id: "choice", question: "PRIVATE QUESTION", options: ["First", "Second"], multi: true,
+          selectedOptions: ["First", "Second"], customInput: undefined, note: "PRIVATE NOTE", timedOut: undefined },
+        { id: "empty", question: "Select none?", options: ["Unused"], multi: true,
+          selectedOptions: [], customInput: undefined, note: undefined, timedOut: undefined },
+        { id: "custom", question: "Custom?", options: [], multi: false,
+          selectedOptions: [], customInput: " PRIVATE CUSTOM\nunchanged ", note: undefined, timedOut: undefined },
+      ] },
+    });
+    expect(f.calls[0].signal?.aborted).toBe(true);
+    expect(f.aborts()).toBe(0);
+    expect((await f.request(answer)).error).toBe("stale_question");
+    expect(readFileSync(f.stateFile, "utf8")).not.toContain("PRIVATE");
+    expect(readdirSync(join(f.dir, "muxscope", "interactive"))).toEqual([f.path.split("/").at(-1)!]);
+  } finally { await f.close(); }
+});
+
+test("omp native completion wins unchanged and late answers cannot consume a new ask", async () => {
+  const f = await interactiveFixture();
+  try {
+    const first = f.ask(choice, "first");
+    const old = (await f.request({ op: "inspect" })).question!;
+    const native = { content: [{ type: "text" as const, text: "native custom answer" }],
+      details: { selectedOptions: [], customInput: " User typed this\nexactly ", note: "native note", timedOut: true } };
+    f.calls[0].resolve(native);
+    expect(await first).toBe(native);
+    const second = f.ask(choice, "second");
+    const current = (await f.request({ op: "inspect" })).question!;
+    expect(current.id).not.toBe(old.id);
+    expect((await f.request({ op: "answer", question_id: old.id,
+      answers: [{ id: "choice", selected_options: ["First"] }] })).error).toBe("stale_question");
+    expect((await f.request({ op: "inspect" })).question?.id).toBe(current.id);
+    f.calls[1].resolve(native);
+    expect(await second).toBe(native);
+    expect(f.messages).toEqual([]);
+  } finally { await f.close(); }
+});
+
+test("omp asks serialize, reject invalid answers and keep approvals exclusively local", async () => {
+  const f = await interactiveFixture();
+  try {
+    const first = f.ask(choice, "first");
+    const controller = new AbortController();
+    const second = f.ask(choice, "second", controller.signal).catch(error => error);
+    const pending = (await f.request({ op: "inspect" })).question!;
+    expect(f.calls.length).toBe(1);
+    for (const answer of [
+      { id: "wrong", selected_options: ["First"] },
+      { id: "choice", selected_options: ["Not offered"] },
+      { id: "choice", selected_options: ["First", "First"] },
+      { id: "choice", selected_options: ["First", "Second"] },
+      { id: "choice", selected_options: ["First"], custom_input: "Mixed single answer" },
+      { id: "choice", selected_options: [], note: "Orphan note" },
+    ]) {
+      expect((await f.request({ op: "answer", question_id: pending.id, answers: [answer] })).error).toBe("invalid_answer");
+    }
+    await f.emit("tool_approval_requested", { toolCallId: "approval" });
+    expect((await f.request({ op: "inspect" })).question).toBeNull();
+    expect(await f.request({ op: "answer", question_id: pending.id, cancel: true })).toMatchObject({ ok: false, error: "busy", rejected: true });
+    expect(JSON.parse(readFileSync(f.stateFile, "utf8")).state).toBe("approval");
+    await f.emit("tool_approval_resolved", { toolCallId: "approval" });
+    expect((await f.request({ op: "answer", question_id: pending.id,
+      answers: [{ id: "choice", selected_options: ["Second"] }] })).ok).toBe(true);
+    expect((await first).content).toEqual([{ type: "text", text: "User selected: Second" }]);
+    const next = (await f.request({ op: "inspect" })).question!;
+    expect(next.id).not.toBe(pending.id);
+    expect(f.calls.length).toBe(2);
+    controller.abort();
+    expect((await second).name).toBe("ToolAbortError");
+    expect(await f.request({ op: "answer", question_id: next.id, cancel: true })).toMatchObject({ ok: false, error: "stale_question", rejected: true });
+  } finally { await f.close(); }
+});
+
+test("omp remote cancel aborts the operation while root switches and children cannot inherit a nonce", async () => {
+  const f = await interactiveFixture();
+  try {
+    const cancelled = f.ask(choice, "cancel").catch(error => error);
+    const first = (await f.request({ op: "inspect" })).question!;
+    expect((await f.request({ op: "answer", question_id: first.id, cancel: true })).ok).toBe(true);
+    expect((await cancelled).name).toBe("ToolAbortError");
+    expect(f.aborts()).toBe(1);
+    const interrupted = f.ask(choice, "switch").catch(error => error);
+    const pending = (await f.request({ op: "inspect" })).question!;
+    const oldIdentity = { ...f.address };
+    await f.switchSession("new-root");
+    expect((await interrupted).name).toBe("ToolAbortError");
+    expect((await f.request({ op: "answer", question_id: pending.id, cancel: true }, oldIdentity)).error).toBe("stale_identity");
+    const child = { ...f.ctx, hasUI: false, sessionManager: { ...f.ctx.sessionManager, getSessionId: () => "child" } };
+    const childHandlers = new Map<string, Function>();
+    const childTools: unknown[] = [];
+    extension({ ...f.api, on: (event: string, handler: Function) => childHandlers.set(event, handler),
+      registerTool: (tool: unknown) => childTools.push(tool) } as unknown as ExtensionAPI);
+    await childHandlers.get("session_start")!({}, child);
+    expect(childTools).toEqual([]);
+    const localChild = f.ask(choice, "child-call", undefined, child);
+    expect((await f.request({ op: "inspect" })).question).toBeNull();
+    const native = { content: [{ type: "text" as const, text: "child answer" }], details: {} };
+    f.calls.at(-1)!.resolve(native);
+    expect(await localChild).toBe(native);
+    expect(JSON.parse(readFileSync(f.stateFile, "utf8")).session_id).toBe("new-root");
+  } finally { await f.close(); }
+});
+
+test("omp oversized dialogs remain local and photos submit only as idle native image turns", async () => {
+  const f = await interactiveFixture();
+  const image = { mime_type: "image/png", data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jbe0AAAAASUVORK5CYII=" };
+  try {
+    const local = f.ask({ questions: [{ ...choice.questions[0], options: [{ label: "x".repeat(129) }] }] });
+    expect((await f.request({ op: "inspect" })).question).toBeNull();
+    expect((await f.request({ op: "image", image, text: "must not answer ask" })).error).toBe("busy");
+    f.calls[0].resolve({ content: [{ type: "text", text: "local-only answer" }], details: {} });
+    await local;
+    f.setIdle(false);
+    expect((await f.request({ op: "image", image })).error).toBe("busy");
+    f.setIdle(true);
+    await f.emit("tool_approval_requested", { toolCallId: "permission" });
+    expect((await f.request({ op: "image", image })).error).toBe("busy");
+    await f.emit("tool_approval_resolved", { toolCallId: "permission" });
+    expect((await f.request({ op: "image", image: { ...image, mime_type: "image/jpeg" } })).error).toBe("invalid_request");
+    expect((await f.request({ op: "image", image, text: " Original caption\nunchanged " })).submitted).toBe(true);
+    expect(f.messages).toEqual([[
+      { type: "text", text: " Original caption\nunchanged " },
+      { type: "image", data: image.data, mimeType: image.mime_type },
+    ]]);
+    expect((await f.request({ op: "image", image })).error).toBe("busy");
+    expect(readFileSync(f.stateFile, "utf8")).not.toContain("Original caption");
+  } finally { await f.close(); }
+});
+
+test("omp image exceptions after submission remain unknown even when matching a rejection code", async () => {
+  const f = await interactiveFixture();
+  const image = { mime_type: "image/png", data: "iVBORw0KGgo=" };
+  try {
+    f.api.sendUserMessage = content => {
+      f.messages.push(content);
+      throw new Error("busy");
+    };
+    expect(await f.request({ op: "image", image })).toMatchObject({ ok: false, error: "internal", rejected: false });
+    expect(await f.request({ op: "image", image })).toMatchObject({ ok: false, error: "busy", rejected: true });
+    expect(f.messages).toHaveLength(1);
+  } finally { await f.close(); }
+});
+
+test("omp missing model or credentials rejects before reserving image input and recovers after login", async () => {
+  const f = await interactiveFixture();
+  const image = { mime_type: "image/png", data: "iVBORw0KGgo=" };
+  try {
+    const model = f.ctx.model;
+    f.ctx.model = undefined;
+    expect(await f.request({ op: "image", image })).toMatchObject({ ok: false, rejected: true, error: "unavailable" });
+    f.ctx.model = model;
+    f.ctx.modelRegistry.getApiKey = async () => undefined;
+    expect(await f.request({ op: "image", image })).toMatchObject({ ok: false, rejected: true, error: "unavailable" });
+    expect(f.messages).toEqual([]);
+    f.ctx.modelRegistry.getApiKey = async (_model, session) => {
+      expect(session).toBe("root");
+      return "fixture-key";
+    };
+    expect(await f.request({ op: "image", image })).toMatchObject({ ok: true, submitted: true });
+    expect(f.messages).toHaveLength(1);
+  } finally { await f.close(); }
+});
+
+test("omp rechecks local activity after asynchronous image credentials resolve", async () => {
+  const f = await interactiveFixture();
+  const entered = Promise.withResolvers<void>();
+  const credentials = Promise.withResolvers<string>();
+  try {
+    f.ctx.modelRegistry.getApiKey = () => { entered.resolve(); return credentials.promise; };
+    const result = f.request({ op: "image", image: { mime_type: "image/png", data: "iVBORw0KGgo=" } });
+    await entered.promise;
+    await f.emit("agent_start");
+    credentials.resolve("fixture-key");
+    expect(await result).toMatchObject({ ok: false, rejected: true, error: "busy" });
+    expect(f.messages).toEqual([]);
+  } finally { credentials.resolve("fixture-key"); await f.close(); }
+});
+
+test("private bridge refuses unsafe directories and preserves existing socket-path files", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "muxscope-bridge-test-"));
+  const previous = process.env.XDG_STATE_HOME;
+  process.env.XDG_STATE_HOME = dir;
+  const identity: Identity = { provider: "omp", pid: process.pid, process_start: "1", session_id: "root" };
+  const options = { identity: () => identity, inspect: () => ({ question: null, images_supported: true }), answer: async () => {} };
+  const first = createInteractiveBridge(options);
+  const path = join(dir, "muxscope", "interactive", `omp-${process.pid}-1.sock`);
+  try {
+    for (let retry = 0; retry < 100 && !existsSync(path); retry++) await delay(2);
+    expect((await rpc(path, { v: 1, identity, op: "inspect" })).images_supported).toBe(false);
+    first.close();
+    writeFileSync(path, "do not unlink", { mode: 0o600 });
+    createInteractiveBridge(options).close();
+    expect(readFileSync(path, "utf8")).toBe("do not unlink");
+    rmSync(path);
+    chmodSync(join(dir, "muxscope", "interactive"), 0o755);
+    createInteractiveBridge(options).close();
+    expect(existsSync(path)).toBe(false);
+  } finally {
+    first.close();
+    if (previous === undefined) delete process.env.XDG_STATE_HOME; else process.env.XDG_STATE_HOME = previous;
     rmSync(dir, { recursive: true, force: true });
   }
 });

@@ -2366,6 +2366,7 @@ mod tests {
             .into_iter()
             .map(|mut pane| {
                 pane.agents.push(crate::codex::Agent {
+                    question_pending: false,
                     provider: "codex".into(),
                     title: "Agent task".into(),
                     pid: pane.pid,
@@ -2619,6 +2620,7 @@ mod tests {
             pane.index = index as u32;
             pane.pid = 100 + index as u32;
             pane.agents.push(crate::codex::Agent {
+                question_pending: false,
                 provider: provider.into(),
                 title: format!("{provider} task"),
                 pid: pane.pid,
@@ -3071,6 +3073,7 @@ mod tests {
         let mut app = App::new(Config::default());
         app.panes = panes();
         app.panes[0].agents.push(crate::codex::Agent {
+            question_pending: false,
             provider: "codex".into(),
             title: "Build the dashboard".into(),
             pid: 42,
@@ -3104,6 +3107,7 @@ mod tests {
             (2, 50, "omp", State::Input),
         ] {
             app.panes[pane].agents.push(crate::codex::Agent {
+                question_pending: false,
                 provider: provider.into(),
                 title: "Task".into(),
                 pid,

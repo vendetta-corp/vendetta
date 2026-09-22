@@ -98,6 +98,16 @@ struct Send {
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct AnswerQuestion {
+    id: String,
+    question_id: String,
+    #[serde(default)]
+    answers: Vec<crate::interactive::Answer>,
+    #[serde(default)]
+    cancel: bool,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Create {
     provider: String,
     cwd: String,
@@ -190,7 +200,7 @@ impl Control {
             "pid":agent.pid,"session_id":agent.session_id,"conversation_key":conversation_key,
             "process_key":process_key,"project":pane.session_name,"cwd":pane.cwd,"pane":pane.id,
             "window":pane.window,"updated_ms":agent.updated_ms,"detail":agent.detail,
-            "source":agent.source})
+            "source":agent.source,"question_pending":agent.question_pending})
     }
 
     fn message_target(&self, id: &str) -> Result<(String, String, String, Option<PathBuf>)> {
@@ -312,6 +322,33 @@ impl Control {
         Ok((pane, agent))
     }
 
+    pub(crate) fn send_image(
+        &mut self,
+        id: &str,
+        image: &crate::media::Image,
+        text: &str,
+    ) -> Result<Value> {
+        let (_, agent) = match self.writable(id, false) {
+            Ok(target) => target,
+            Err(_) => return Ok(json!({"id":id,"submitted":false,"rejected":true})),
+        };
+        if agent.question_pending || text.len() > 64 * 1024 {
+            return Ok(json!({"id":id,"submitted":false,"rejected":true}));
+        }
+        let start = &self
+            .agents
+            .get(id)
+            .context("Agent identity unavailable")?
+            .start;
+        match crate::interactive::send_image(&agent, start, image, text) {
+            Ok(()) => Ok(json!({"id":id,"submitted":true,"completed":false})),
+            Err(error) if crate::interactive::rejected(&error) => {
+                Ok(json!({"id":id,"submitted":false,"rejected":true}))
+            }
+            Err(error) => Err(error),
+        }
+    }
+
     pub fn call(&mut self, name: &str, arguments: Value) -> Result<Value> {
         match name {
             "list_agents" => {
@@ -383,8 +420,29 @@ impl Control {
                 let messages: Vec<_> = result
                     .messages
                     .iter()
-                    .map(|message| json!({"id":message.id,"text":message.text}))
+                    .map(|message| {
+                        let mut value = json!({"id":message.id,"text":message.text});
+                        if !message.images.is_empty() {
+                            value["images"] = json!(message.images);
+                        }
+                        if !message.image_refs.is_empty() {
+                            value["image_refs"] = json!(message.image_refs);
+                        }
+                        value
+                    })
                     .collect();
+                let local_root = (provider == "omp")
+                    .then(|| {
+                        result
+                            .path
+                            .as_ref()
+                            .filter(|path| {
+                                path.extension()
+                                    .is_some_and(|extension| extension == "jsonl")
+                            })
+                            .map(|path| path.with_extension("").join("local"))
+                    })
+                    .flatten();
                 Ok(json!({
                     "id": args.id,
                     "cursor": result.cursor,
@@ -393,7 +451,50 @@ impl Control {
                     "has_more": result.has_more,
                     "reset": result.reset,
                     "untrusted": true,
+                    "local_root": local_root,
                 }))
+            }
+            "read_agent_question" => {
+                let args: Id = serde_json::from_value(arguments)?;
+                let (_, agent) = self.resolve(&args.id)?;
+                let start = &self
+                    .agents
+                    .get(&args.id)
+                    .context("Agent identity unavailable")?
+                    .start;
+                let inspection = crate::interactive::inspect(&agent, start)?;
+                self.resolve(&args.id)?;
+                Ok(json!({
+                    "id":args.id,
+                    "question_pending":agent.question_pending,
+                    "question":inspection.as_ref().and_then(|inspection| inspection.question.as_ref()),
+                    "images_supported":inspection.as_ref().is_some_and(|inspection| inspection.images_supported),
+                }))
+            }
+            "answer_agent_question" => {
+                let args: AnswerQuestion = serde_json::from_value(arguments)?;
+                let (_, agent) = match self.writable(&args.id, false) {
+                    Ok(target) => target,
+                    Err(_) => return Ok(json!({"id":args.id,"submitted":false,"rejected":true})),
+                };
+                let start = &self
+                    .agents
+                    .get(&args.id)
+                    .context("Agent identity unavailable")?
+                    .start;
+                match crate::interactive::answer(
+                    &agent,
+                    start,
+                    &args.question_id,
+                    &args.answers,
+                    args.cancel,
+                ) {
+                    Ok(()) => Ok(json!({"id":args.id,"submitted":true})),
+                    Err(error) if crate::interactive::rejected(&error) => {
+                        Ok(json!({"id":args.id,"submitted":false,"rejected":true}))
+                    }
+                    Err(error) => Err(error),
+                }
             }
             "send_message" => {
                 let args: Send = serde_json::from_value(arguments)?;
@@ -408,10 +509,28 @@ impl Control {
                         .any(|c| c.is_control() && c != '\n' && c != '\t'),
                     "Control characters are not allowed in prompts"
                 );
-                let (pane, _) = self.writable(&args.id, false)?;
+                let (pane, agent) = self.writable(&args.id, false)?;
+                ensure!(
+                    !agent.question_pending,
+                    "Structured questions must be answered through their native dialog"
+                );
+                let start = &self
+                    .agents
+                    .get(&args.id)
+                    .context("Agent identity unavailable")?
+                    .start;
+                ensure!(
+                    crate::interactive::inspect(&agent, start)?
+                        .is_none_or(|inspection| inspection.question.is_none()),
+                    "Structured questions must be answered through their native dialog"
+                );
                 let target = Target::new(&pane)?;
                 target.paste(&self.tmux, &args.text)?;
-                self.writable(&args.id, false)?;
+                let (_, agent) = self.writable(&args.id, false)?;
+                ensure!(
+                    !agent.question_pending,
+                    "A structured question opened before prompt submission"
+                );
                 target.key(
                     &self.tmux,
                     KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),

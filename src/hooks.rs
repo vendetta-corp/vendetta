@@ -75,6 +75,8 @@ pub struct HookState {
     pub state: State,
     #[serde(default)]
     pub activity: Option<Activity>,
+    #[serde(default)]
+    pub question_pending: Option<bool>,
     pub detail: String,
     pub updated_ms: i64,
 }
@@ -358,6 +360,12 @@ pub fn record(provider: Provider) -> Result<()> {
         session_id: session_id.into(),
         state,
         activity: Some(activity),
+        question_pending: Some(
+            activity == Activity::Input
+                && !(provider == Provider::Claude
+                    && value["hook_event_name"] == "Notification"
+                    && value["notification_type"] == "idle_prompt"),
+        ),
         detail,
         updated_ms: chrono::Utc::now().timestamp_millis(),
     };
@@ -433,16 +441,12 @@ fn merge(value: &mut Value, executable: &str, provider: Provider) -> Result<bool
 pub fn install_omp() -> Result<()> {
     let dir = PathBuf::from(std::env::var_os("HOME").context("HOME is not set")?)
         .join(".omp/agent/extensions");
-    fs::create_dir_all(&dir)?;
+    install_extension_file(
+        &dir.join(".muxscope/interactive.ts"),
+        include_str!("../integrations/.muxscope/interactive.ts"),
+    )?;
     let path = dir.join("muxscope.ts");
-    if path.exists() && fs::read_to_string(&path)? != include_str!("../integrations/omp.ts") {
-        let backup = dir.join(format!(
-            "muxscope.ts.{}.bak",
-            chrono::Utc::now().timestamp_millis()
-        ));
-        fs::copy(&path, backup)?;
-    }
-    fs::write(&path, include_str!("../integrations/omp.ts"))?;
+    install_extension_file(&path, include_str!("../integrations/omp.ts"))?;
     println!(
         "Installed {}. Restart omp or use /reload to load the extension.",
         path.display()
@@ -459,26 +463,44 @@ pub fn install_opencode() -> Result<()> {
         PathBuf::from(std::env::var_os("HOME").context("HOME is not set")?).join(".config/opencode")
     }
     .join("plugins");
-    fs::create_dir_all(&dir)?;
+    let helper_changed = install_extension_file(
+        &dir.join(".muxscope/interactive.ts"),
+        include_str!("../integrations/.muxscope/interactive.ts"),
+    )?;
     let path = dir.join("muxscope.ts");
-    let source = include_str!("../integrations/opencode.ts");
-    if path.exists() {
-        if fs::read_to_string(&path)? == source {
-            println!("Muxscope OpenCode plugin is already installed.");
-            return Ok(());
-        }
-        let backup = dir.join(format!(
-            "muxscope.ts.{}.bak",
-            chrono::Utc::now().timestamp_millis()
-        ));
-        fs::copy(&path, backup)?;
+    let changed = install_extension_file(&path, include_str!("../integrations/opencode.ts"))?;
+    if !changed && !helper_changed {
+        println!("Muxscope OpenCode plugin is already installed.");
+        return Ok(());
     }
-    fs::write(&path, source)?;
     println!(
-        "Installed {}. Restart OpenCode to load the observer plugin.",
+        "Installed {}. Restart OpenCode to load the integration.",
         path.display()
     );
     Ok(())
+}
+
+fn install_extension_file(path: &std::path::Path, source: &str) -> Result<bool> {
+    let directory = path.parent().context("Extension path has no parent")?;
+    fs::create_dir_all(directory)?;
+    if path.exists() {
+        if fs::read_to_string(path)? == source {
+            return Ok(false);
+        }
+        let name = path
+            .file_name()
+            .context("Extension path has no filename")?
+            .to_string_lossy();
+        fs::copy(
+            path,
+            directory.join(format!(
+                "{name}.{}.bak",
+                chrono::Utc::now().timestamp_millis()
+            )),
+        )?;
+    }
+    fs::write(path, source)?;
+    Ok(true)
 }
 
 pub fn install(provider: Provider) -> Result<()> {
@@ -569,6 +591,7 @@ mod tests {
             session_id: "fixture".into(),
             state: State::Idle,
             activity: None,
+            question_pending: None,
             detail: String::new(),
             updated_ms: 0,
         };
@@ -881,6 +904,7 @@ mod tests {
                 session_id: "gemini-session".into(),
                 state,
                 activity: Some(activity),
+                question_pending: Some(activity == Activity::Input),
                 detail,
                 updated_ms: 0,
             };

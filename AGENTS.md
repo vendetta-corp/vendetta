@@ -15,6 +15,8 @@ credentials, or network is required. Optional messaging is explicitly configured
 - `src/notifications.rs`: existing resident worker, desktop/ntfy delivery, messaging lifetime.
 - `src/messaging/`: platform-neutral routing/checkpoints and the Telegram HTTP adapter.
 - `src/mcp_control.rs` and `src/mcp_messages.rs`: exact agent control and completed transcript replies.
+- `src/interactive.rs` and `integrations/.muxscope/interactive.ts`: exact-process native question/image IPC.
+- `src/media.rs` and `src/messaging/photo_cache.rs`: validated image bytes and private bounded input files.
 - `src/desktop.rs`: owned Kitty layer panel, active Hyprland terminal matching, and geometry.
 - `src/visibility.rs`: chooser lifetime records and visibility per client/window.
 - `src/history.rs`: bounded lifecycle journals, deduplication, server identity, and observed fallback.
@@ -36,6 +38,13 @@ credentials, or network is required. Optional messaging is explicitly configured
   OMP/Codex replies use exact transcripts; other providers use explicitly untrusted
   terminal snapshots, never presented as parsed assistant replies. Baseline startup
   and replacement processes without replaying old terminal contents.
+  OMP/OpenCode ordinary questions use native APIs and retain the local UI; custom
+  replies bind to exact question prompts. Stale answers must never become ordinary
+  input. Provider approvals remain local. Native image input uses the same guarded
+  bridge; other providers get explicitly labelled private-file/caption/path delivery.
+  Export only explicit final assistant images/links or owner-requested `/photo`
+  files, never tool-viewed images or terminal references. Preserve whole-Markdown
+  context across reply chunks, private cache bounds, and uncertain image receipts.
 - Gemini hooks preserve enable/trust settings. `integrations/muxscope-aider` is an
   opt-in, version-gated in-process observer; keep provider answers unchanged, nested
   prompts in approval, unsupported versions unknown, and session IDs empty.
@@ -131,15 +140,18 @@ credentials, or network is required. Optional messaging is explicitly configured
   tmux arguments directly too.
 - Match status records to both PID and Linux process start time. Quiet output
   alone must not make a running agent idle.
-- Hooks and extensions only observe events. They must not make approval decisions,
-  block the agent on errors, or store prompts, messages, or tool arguments.
+- Status hooks only observe events. The OMP/OpenCode native bridge may answer
+  ordinary questions and deliver images through guarded provider APIs, never make
+  approval decisions. Integration errors must not break the local provider UI;
+  never persist prompts, answers, messages, or tool arguments in Muxscope state.
 - Preserve other hooks, extensions, and existing config when installing.
 
 ## Validation
 
 Run checks relevant to the change. Rust changes use `cargo fmt --check`,
 `cargo test --locked`, and `cargo clippy --all-targets --locked -- -D warnings`.
-Extension changes use `bun test tests/omp.test.ts`.
+Extension changes use `bun install --frozen-lockfile --ignore-scripts` followed by
+`bun test tests/omp.test.ts tests/opencode.test.ts`.
 Aider launcher changes use `python3 tests/aider_launcher.py` and an owned real
 `aider-chat==0.86.2` smoke run; keep model traffic on a synthetic loopback fixture.
 

@@ -1,0 +1,261 @@
+import { chmodSync, lstatSync, mkdirSync, unlinkSync } from "node:fs";
+import { createServer, type Socket } from "node:net";
+import { homedir } from "node:os";
+import { join } from "node:path";
+
+export type Identity = { provider: string; pid: number; process_start: string; session_id: string };
+export type Question = {
+  id: string;
+  questions: Array<{
+    id: string; question: string; header?: string;
+    options: Array<{ label: string; description?: string; preview?: string }>;
+    multi?: boolean; recommended?: number; custom?: boolean;
+  }>;
+};
+export type Answer = { id: string; selected_options: string[]; custom_input?: string; note?: string };
+export type Request = {
+  v: 1; identity: Identity; op: "inspect" | "answer" | "image";
+  question_id?: string; answers?: Answer[]; cancel?: boolean;
+  image?: { mime_type: string; data: string }; text?: string;
+};
+export type Inspection = { question: Question | null; images_supported: boolean };
+export type InteractiveBridge = { close(): void };
+type Options = {
+  identity: () => Identity | null;
+  inspect: () => Promise<Inspection> | Inspection;
+  answer: (request: Request) => Promise<void>;
+  image?: (request: Request) => Promise<void>;
+};
+
+const MAX_BODY = 12 * 1024 * 1024;
+type RejectionCode = "stale_identity" | "stale_question" | "invalid_question" | "invalid_answer" | "invalid_request" | "busy" | "unsupported" | "unavailable";
+const rejectionKey = Symbol.for("muxscope.interactive.rejection");
+const rejectionHost = globalThis as typeof globalThis & {
+  [rejectionKey]?: new (code: RejectionCode) => Error & { readonly code: RejectionCode };
+};
+const Rejected = rejectionHost[rejectionKey] ??= class extends Error {
+  constructor(readonly code: RejectionCode) { super(code); }
+};
+
+/** Only use before native mutation dispatch; SDK errors must never carry this marker. */
+export function rejection(code: RejectionCode): Error { return new Rejected(code); }
+
+/** A failed provider read cannot have submitted this mutation. Redact its details. */
+export function preflightRejection(error: unknown): Error {
+  return error instanceof Rejected ? error : rejection("unavailable");
+}
+const record = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+const text = (value: unknown, bytes: number): value is string => typeof value === "string" && Buffer.byteLength(value) <= bytes;
+const keys = (value: Record<string, unknown>, allowed: string[]) => Object.keys(value).every(key => allowed.includes(key));
+
+function validIdentity(value: unknown): value is Identity {
+  return record(value) && keys(value, ["provider", "pid", "process_start", "session_id"])
+    && typeof value.provider === "string" && /^(omp|opencode)$/.test(value.provider)
+    && Number.isSafeInteger(value.pid) && (value.pid as number) > 0
+    && typeof value.process_start === "string" && /^\d{1,32}$/.test(value.process_start)
+    && text(value.session_id, 4096) && value.session_id.length > 0;
+}
+
+function sameIdentity(a: Identity | null, b: Identity): boolean {
+  return a !== null && a.provider === b.provider && a.pid === b.pid
+    && a.process_start === b.process_start && a.session_id === b.session_id;
+}
+
+function validRequest(value: unknown): value is Request {
+  if (!record(value) || value.v !== 1 || !validIdentity(value.identity)) return false;
+  if (value.op === "inspect") return keys(value, ["v", "identity", "op"]);
+  if (value.op === "answer") {
+    if (!keys(value, ["v", "identity", "op", "question_id", "answers", "cancel"])
+      || typeof value.question_id !== "string" || !/^[a-f0-9]{32}$/.test(value.question_id)
+      || (value.cancel !== undefined && typeof value.cancel !== "boolean")) return false;
+    if (value.cancel === true) return value.answers === undefined;
+    return Array.isArray(value.answers) && value.answers.length > 0 && value.answers.length <= 16
+      && value.answers.every(answer => record(answer) && keys(answer, ["id", "selected_options", "custom_input", "note"])
+        && text(answer.id, 4096) && Array.isArray(answer.selected_options) && answer.selected_options.length <= 16
+        && answer.selected_options.every(label => text(label, 512) && [...label].length <= 128)
+        && (answer.custom_input === undefined || text(answer.custom_input, 16 * 1024))
+        && (answer.note === undefined || text(answer.note, 16 * 1024)));
+  }
+  if (value.op !== "image" || !keys(value, ["v", "identity", "op", "image", "text"])
+    || !record(value.image) || !keys(value.image, ["mime_type", "data"])
+    || !["image/png", "image/jpeg", "image/webp"].includes(value.image.mime_type as string)
+    || !text(value.image.data, Math.ceil(8 * 1024 * 1024 / 3) * 4)
+    || !value.image.data.length || value.image.data.length % 4 !== 0
+    || !/^[A-Za-z0-9+/]+={0,2}$/.test(value.image.data)
+    || (value.text !== undefined && !text(value.text, 64 * 1024))) return false;
+  const data = Buffer.from(value.image.data, "base64");
+  if (!data.length || data.length > 8 * 1024 * 1024 || data.toString("base64") !== value.image.data) return false;
+  return value.image.mime_type === "image/png" ? data.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
+    : value.image.mime_type === "image/jpeg" ? data[0] === 255 && data[1] === 216 && data[2] === 255
+    : data.toString("ascii", 0, 4) === "RIFF" && data.toString("ascii", 8, 12) === "WEBP";
+}
+
+/** Reject unrepresentable dialogs rather than silently changing their meaning. */
+export function boundedQuestion(question: Question): boolean {
+  if (!/^[a-f0-9]{32}$/.test(question.id) || question.questions.length < 1 || question.questions.length > 16) return false;
+  const ids = new Set<string>();
+  for (const item of question.questions) {
+    if (!text(item.id, 4096) || !item.id || ids.has(item.id) || !text(item.question, 64 * 1024)
+      || item.options.length > 16 || (item.header !== undefined && !text(item.header, 64 * 1024))
+      || (item.recommended !== undefined && (!Number.isInteger(item.recommended) || item.recommended < 0 || item.recommended >= item.options.length))) return false;
+    ids.add(item.id);
+    const labels = new Set<string>();
+    for (const option of item.options) {
+      if (typeof option.label !== "string" || !option.label || option.label.length > 256 || [...option.label].length > 128 || labels.has(option.label)
+        || (option.description !== undefined && !text(option.description, 64 * 1024))
+        || (option.preview !== undefined && !text(option.preview, 64 * 1024))) return false;
+      labels.add(option.label);
+    }
+  }
+  return Buffer.byteLength(JSON.stringify(question)) <= 64 * 1024;
+}
+
+type Listener = { registrations: Map<object, Options>; close(): void };
+const listenersKey = Symbol.for("muxscope.interactive.listeners");
+const bridgeHost = globalThis as typeof globalThis & { [listenersKey]?: Map<string, Listener> };
+const listeners = bridgeHost[listenersKey] ??= new Map<string, Listener>();
+
+/** One request per connection; no sensitive content is written to disk or logs. */
+export function createInteractiveBridge(options: Options): InteractiveBridge {
+  let initial: Identity | null;
+  try { initial = options.identity(); } catch { return { close() {} }; }
+  if (!validIdentity(initial) || initial.pid !== process.pid) return { close() {} };
+  const directory = join(process.env.XDG_STATE_HOME || join(homedir(), ".local/state"), "muxscope", "interactive");
+  const path = join(directory, `${initial.provider}-${initial.pid}-${initial.process_start}.sock`);
+  const registration = {};
+  const existing = listeners.get(path);
+  if (existing) {
+    existing.registrations.set(registration, options);
+    return { close() {
+      existing.registrations.delete(registration);
+      if (!existing.registrations.size) existing.close();
+    } };
+  }
+  const registrations = new Map([[registration, options]]);
+  const listener: Listener = { registrations, close };
+  listeners.set(path, listener);
+  const connections = new Set<Socket>();
+  let closed = false;
+  let inFlight = 0;
+  let inode: { dev: number; ino: number } | undefined;
+  const server = createServer(socket => {
+    if (closed || connections.size >= 16 || inFlight >= 16) { socket.destroy(); return; }
+    connections.add(socket);
+    socket.unref();
+    socket.setTimeout(5_000, () => socket.destroy());
+    const lifetime = setTimeout(() => socket.destroy(), 15_000);
+    lifetime.unref();
+    let size = 0;
+    let handled = false;
+    const chunks: Buffer[] = [];
+    socket.on("error", () => socket.destroy());
+    socket.on("close", () => { clearTimeout(lifetime); connections.delete(socket); chunks.length = 0; });
+    socket.on("data", chunk => {
+      if (handled) { socket.destroy(); return; }
+      size += chunk.length;
+      if (size > MAX_BODY || chunks.length >= 2048) { socket.destroy(); return; }
+      const newline = chunk.indexOf(10);
+      if (newline < 0) { chunks.push(chunk); return; }
+      handled = true;
+      if (newline !== chunk.length - 1) { socket.destroy(); return; }
+      chunks.push(chunk.subarray(0, newline));
+      const body = Buffer.concat(chunks);
+      chunks.length = 0;
+      inFlight++;
+      void handle(body, socket).catch(() => socket.destroy()).finally(() => { inFlight--; });
+    });
+  });
+
+  async function handle(body: Buffer, socket: Socket) {
+    let identity = initial!;
+    let enteredAdapter = false;
+    let adapter: Options | undefined;
+    let adapterKey: object | undefined;
+    try {
+      const value: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body));
+      if (!validRequest(value)) throw rejection("invalid_request");
+      identity = value.identity;
+      if (closed) throw rejection("stale_identity");
+      for (const [key, candidate] of registrations) {
+        let current: Identity | null;
+        try { current = candidate.identity(); } catch { continue; }
+        if (!sameIdentity(current, identity)) continue;
+        if (adapter) throw rejection("stale_identity");
+        adapter = candidate;
+        adapterKey = key;
+      }
+      if (!adapter || !adapterKey) throw rejection("stale_identity");
+      if (value.op !== "inspect") {
+        const handler = value.op === "answer" ? adapter.answer : adapter.image;
+        if (!handler) throw rejection("unsupported");
+        // No await between this check and adapter entry. Async adapters must repeat
+        // their own identity/pending checks after their final provider read.
+        if (!sameIdentity(adapter.identity(), identity)) throw rejection("stale_identity");
+        enteredAdapter = true;
+        await handler(value);
+        if (closed || registrations.get(adapterKey) !== adapter
+          || !sameIdentity(adapter.identity(), identity)) throw new Error("internal");
+        if (!socket.destroyed) socket.end(JSON.stringify({ v: 1, identity, ok: true, images_supported: !!adapter.image, submitted: true }) + "\n");
+      } else {
+        const inspection = await adapter.inspect();
+        if (closed || registrations.get(adapterKey) !== adapter
+          || !sameIdentity(adapter.identity(), identity)) throw rejection("stale_identity");
+        if (inspection.question !== null && !boundedQuestion(inspection.question)) throw rejection("invalid_question");
+        const question = inspection.question;
+        if (!socket.destroyed) socket.end(JSON.stringify({ v: 1, identity, ok: true, question,
+          images_supported: !!adapter.image && inspection.images_supported }) + "\n");
+      }
+    } catch (error) {
+      const failure = enteredAdapter ? error : preflightRejection(error);
+      const rejected = failure instanceof Rejected;
+      const code = rejected ? failure.code : "internal";
+      if (!socket.destroyed) socket.end(JSON.stringify({ v: 1, identity, ok: false, error: code, rejected, images_supported: !!adapter?.image }) + "\n");
+    }
+  }
+
+  function removeOwnedSocket() {
+    if (!inode) return;
+    try {
+      const current = lstatSync(path);
+      if (current.isSocket() && current.dev === inode.dev && current.ino === inode.ino) unlinkSync(path);
+    } catch { /* Already removed. */ }
+    inode = undefined;
+  }
+  function close() {
+    if (closed) return;
+    closed = true;
+    if (listeners.get(path) === listener) listeners.delete(path);
+    registrations.clear();
+    process.off("exit", removeOwnedSocket);
+    for (const socket of connections) socket.destroy();
+    try { server.close(); } catch { /* The listener may not have opened. */ }
+    removeOwnedSocket();
+  }
+  server.on("error", close);
+  try {
+    for (const folder of [join(directory, ".."), directory]) {
+      mkdirSync(folder, { recursive: true, mode: 0o700 });
+      const stat = lstatSync(folder);
+      if (!stat.isDirectory() || stat.uid !== process.getuid?.() || (stat.mode & 0o077) !== 0) throw new Error("unsafe_directory");
+    }
+    // Never unlink a pre-existing pathname, even a socket owned by this UID.
+    try { lstatSync(path); close(); return { close }; } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+    server.listen(path, () => {
+      try {
+        const stat = lstatSync(path);
+        if (!stat.isSocket() || stat.uid !== process.getuid?.()) throw new Error("unsafe_socket");
+        inode = { dev: stat.dev, ino: stat.ino };
+        if (closed) { removeOwnedSocket(); return; }
+        chmodSync(path, 0o600);
+      } catch { close(); }
+    });
+    server.unref();
+    process.once("exit", removeOwnedSocket);
+  } catch { close(); }
+  return { close() {
+    registrations.delete(registration);
+    if (!registrations.size) close();
+  } };
+}
