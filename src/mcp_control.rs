@@ -2,6 +2,7 @@ use crate::{
     codex::{self, Agent, Monitor, State},
     history,
     input::Target,
+    mcp_messages,
     tmux::{Pane, Tmux},
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -10,9 +11,10 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
+    fmt::Write as _,
     fs,
     os::unix::fs::PermissionsExt,
-    path::Path,
+    path::{Path, PathBuf},
     thread,
     time::{Duration, Instant},
 };
@@ -30,11 +32,42 @@ struct Identity {
     executable: std::path::PathBuf,
 }
 
+fn serialized_key(kind: &str, values: &[&str]) -> String {
+    let mut key = format!("muxscope:{kind}:v1");
+    for value in values {
+        let _ = write!(&mut key, "/{}:{}", value.len(), value);
+    }
+    key
+}
+
+fn process_key(server: &str, provider: &str, pid: u32, start: &str) -> String {
+    let pid = pid.to_string();
+    serialized_key("process", &[server, provider, &pid, start])
+}
+
+fn conversation_key(
+    server: &str,
+    provider: &str,
+    pid: u32,
+    start: &str,
+    session_id: &str,
+) -> String {
+    if session_id.is_empty() {
+        process_key(server, provider, pid, start)
+    } else {
+        serialized_key(
+            "conversation",
+            &[history::server_namespace(server), provider, session_id],
+        )
+    }
+}
+
 pub struct Control {
     tmux: Tmux,
     monitor: Monitor,
     agents: HashMap<String, Identity>,
     archives: HashMap<String, history::Entry>,
+    transcript_paths: HashMap<String, PathBuf>,
     resumed: std::collections::HashSet<String>,
     next: u64,
     namespace: String,
@@ -50,6 +83,12 @@ struct Id {
 struct Read {
     id: String,
     lines: Option<u32>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReadMessages {
+    id: String,
+    cursor: Option<String>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -87,6 +126,7 @@ impl Control {
             monitor: Monitor::default(),
             agents: HashMap::new(),
             archives: HashMap::new(),
+            transcript_paths: HashMap::new(),
             resumed: std::collections::HashSet::new(),
             next: 0,
             namespace,
@@ -132,11 +172,70 @@ impl Control {
         id
     }
 
-    fn describe(id: &str, pane: &Pane, agent: &Agent) -> Value {
+    fn describe(id: &str, pane: &Pane, agent: &Agent, identity: &Identity) -> Value {
+        let process_key = process_key(
+            &identity.server,
+            &identity.provider,
+            identity.pid,
+            &identity.start,
+        );
+        let conversation_key = conversation_key(
+            &identity.server,
+            &identity.provider,
+            identity.pid,
+            &identity.start,
+            &identity.session_id,
+        );
         json!({"id":id,"provider":agent.provider,"title":agent.title,"state":agent.state,
-            "pid":agent.pid,"session_id":agent.session_id,"project":pane.session_name,
-            "cwd":pane.cwd,"pane":pane.id,"window":pane.window,"updated_ms":agent.updated_ms,
-            "detail":agent.detail,"source":agent.source})
+            "pid":agent.pid,"session_id":agent.session_id,"conversation_key":conversation_key,
+            "process_key":process_key,"project":pane.session_name,"cwd":pane.cwd,"pane":pane.id,
+            "window":pane.window,"updated_ms":agent.updated_ms,"detail":agent.detail,
+            "source":agent.source})
+    }
+
+    fn message_target(&self, id: &str) -> Result<(String, String, String, Option<PathBuf>)> {
+        if let Some(identity) = self.agents.get(id) {
+            let conversation = conversation_key(
+                &identity.server,
+                &identity.provider,
+                identity.pid,
+                &identity.start,
+                &identity.session_id,
+            );
+            return Ok((
+                identity.provider.clone(),
+                identity.session_id.clone(),
+                conversation,
+                self.transcript_paths.get(id).cloned().or_else(|| {
+                    history::session_file(
+                        &identity.server,
+                        &identity.provider,
+                        identity.pid,
+                        &identity.start,
+                        &identity.session_id,
+                    )
+                }),
+            ));
+        }
+        if let Some(entry) = self.archives.get(id) {
+            let conversation = conversation_key(
+                &entry.server,
+                &entry.provider,
+                entry.pid,
+                &entry.process_start,
+                &entry.session_id,
+            );
+            let hint = self.transcript_paths.get(id).cloned().or_else(|| {
+                (!entry.session_file.is_empty()).then(|| entry.session_file.clone().into())
+            });
+            return Ok((
+                entry.provider.clone(),
+                entry.session_id.clone(),
+                conversation,
+                hint,
+            ));
+        }
+        bail!("Unknown agent handle; call list_agents or list_history first")
     }
 
     fn resolve(&mut self, id: &str) -> Result<(Pane, Agent)> {
@@ -232,8 +331,8 @@ impl Control {
                         if identity.start.is_empty() || identity.pane_start.is_empty() {
                             continue;
                         }
-                        let id = self.handle(identity);
-                        agents.push(Self::describe(&id, pane, agent));
+                        let id = self.handle(identity.clone());
+                        agents.push(Self::describe(&id, pane, agent, &identity));
                     }
                 }
                 Ok(json!({"agents":agents}))
@@ -267,6 +366,34 @@ impl Control {
                 Ok(
                     json!({"id":args.id,"text":&text[start..],"truncated":start > 0,"untrusted":true}),
                 )
+            }
+            "read_agent_messages" => {
+                let args: ReadMessages = serde_json::from_value(arguments)?;
+                let (provider, session_id, conversation, hint) = self.message_target(&args.id)?;
+                let result = mcp_messages::read(
+                    &provider,
+                    &session_id,
+                    &conversation,
+                    hint.as_deref(),
+                    args.cursor.as_deref(),
+                )?;
+                if let Some(path) = &result.path {
+                    self.transcript_paths.insert(args.id.clone(), path.clone());
+                }
+                let messages: Vec<_> = result
+                    .messages
+                    .iter()
+                    .map(|message| json!({"id":message.id,"text":message.text}))
+                    .collect();
+                Ok(json!({
+                    "id": args.id,
+                    "cursor": result.cursor,
+                    "messages": messages,
+                    "supported": result.supported,
+                    "has_more": result.has_more,
+                    "reset": result.reset,
+                    "untrusted": true,
+                }))
             }
             "send_message" => {
                 let args: Send = serde_json::from_value(arguments)?;
@@ -407,6 +534,11 @@ impl Control {
                 let args: Wait = serde_json::from_value(arguments)?;
                 let seconds = args.timeout_seconds.unwrap_or(10);
                 ensure!(seconds <= 30, "timeout_seconds must be between 0 and 30");
+                let expected = self
+                    .agents
+                    .get(&args.id)
+                    .context("Unknown agent handle; call list_agents first")?
+                    .clone();
                 let (_, initial) = self.resolve(&args.id)?;
                 let deadline = Instant::now() + Duration::from_secs(seconds);
                 loop {
@@ -424,7 +556,7 @@ impl Control {
                     let reached = args.state.map_or(changed, |state| agent.state == state);
                     if reached || Instant::now() >= deadline {
                         return Ok(
-                            json!({"agent":Self::describe(&args.id, &pane, &agent),"changed":changed,"timed_out":!reached}),
+                            json!({"agent":Self::describe(&args.id, &pane, &agent, &expected),"changed":changed,"timed_out":!reached}),
                         );
                     }
                     thread::sleep(
@@ -444,4 +576,41 @@ fn empty(value: &Value) -> Result<()> {
         "Expected an empty arguments object"
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn conversation_keys_follow_socket_and_session_not_process_lifetime() {
+        let before = conversation_key("/tmp/socket,1,10,boot-a", "omp", 20, "30", "thread");
+        let resumed = conversation_key("/tmp/socket,2,40,boot-b", "omp", 50, "60", "thread");
+        assert_eq!(before, resumed);
+        assert_ne!(
+            before,
+            conversation_key("/tmp/other,2,40,boot-b", "omp", 50, "60", "thread")
+        );
+        assert_ne!(
+            before,
+            conversation_key("/tmp/socket,2,40,boot-b", "codex", 50, "60", "thread")
+        );
+        assert_ne!(
+            before,
+            conversation_key("/tmp/socket,2,40,boot-b", "omp", 50, "60", "other")
+        );
+    }
+
+    #[test]
+    fn process_keys_distinguish_restarts_and_supply_the_missing_session_fallback() {
+        let server = "/tmp/socket,1,10,boot-a";
+        let process = process_key(server, "omp", 20, "30");
+        assert_eq!(process, conversation_key(server, "omp", 20, "30", ""));
+        assert_ne!(process, process_key(server, "omp", 20, "31"));
+        assert_ne!(
+            process,
+            process_key("/tmp/socket,1,10,boot-b", "omp", 20, "30")
+        );
+        assert_ne!(process, conversation_key(server, "omp", 20, "30", "thread"));
+    }
 }

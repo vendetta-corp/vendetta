@@ -202,6 +202,10 @@ pub fn same_server(left: &str, right: &str) -> bool {
     }
 }
 
+pub(crate) fn server_namespace(server: &str) -> &str {
+    server_parts(server).map_or(server, |(socket, ..)| socket)
+}
+
 pub fn directory() -> PathBuf {
     crate::hooks::directory().join("history")
 }
@@ -575,6 +579,49 @@ fn load(dir: &Path, server: &str, now: i64) -> Vec<Entry> {
     entries
 }
 
+pub(crate) fn session_file(
+    server: &str,
+    provider: &str,
+    pid: u32,
+    process_start: &str,
+    session_id: &str,
+) -> Option<PathBuf> {
+    session_file_from(
+        &directory(),
+        server,
+        provider,
+        pid,
+        process_start,
+        session_id,
+        chrono::Utc::now().timestamp_millis(),
+    )
+}
+
+fn session_file_from(
+    directory: &Path,
+    server: &str,
+    provider: &str,
+    pid: u32,
+    process_start: &str,
+    session_id: &str,
+    now: i64,
+) -> Option<PathBuf> {
+    if process_start.is_empty() || session_id.is_empty() {
+        return None;
+    }
+    // Read the exact journal observation before refresh merges resumed
+    // conversations or replaces an older session in the same process.
+    load(directory, server, now).into_iter().find_map(|entry| {
+        (entry.server == server
+            && entry.provider == provider
+            && entry.pid == pid
+            && entry.process_start == process_start
+            && entry.session_id == session_id
+            && !entry.session_file.is_empty())
+        .then(|| PathBuf::from(entry.session_file))
+    })
+}
+
 pub fn refresh(server: &str, panes: &[Pane], limit: usize) -> Vec<Entry> {
     let dir = directory();
     let now = chrono::Utc::now().timestamp_millis();
@@ -781,6 +828,77 @@ mod tests {
             project: "project".into(),
             tab: "1: agent".into(),
         }
+    }
+
+    #[test]
+    fn transcript_hint_requires_exact_observed_process_and_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut exact = entry();
+        exact.provider = "omp".into();
+        exact.session_file = dir
+            .path()
+            .join("custom literal transcript.jsonl")
+            .to_string_lossy()
+            .into_owned();
+        let mut events = vec![exact.clone()];
+        for index in 0..5 {
+            let mut wrong = exact.clone();
+            wrong.updated_ms += index + 1;
+            wrong.session_file = dir
+                .path()
+                .join(format!("wrong-{index}.jsonl"))
+                .to_string_lossy()
+                .into_owned();
+            match index {
+                0 => wrong.server = "/tmp/socket,1,2,other-boot".into(),
+                1 => wrong.provider = "codex".into(),
+                2 => wrong.pid -= 1,
+                3 => wrong.process_start = "100".into(),
+                _ => wrong.session_id = "other-thread".into(),
+            }
+            events.push(wrong);
+        }
+        fs::write(
+            dir.path().join("custom.json"),
+            serde_json::to_vec(&events).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            session_file_from(
+                dir.path(),
+                &exact.server,
+                "omp",
+                exact.pid,
+                &exact.process_start,
+                &exact.session_id,
+                exact.updated_ms
+            ),
+            Some(PathBuf::from(&exact.session_file))
+        );
+        assert_eq!(
+            session_file_from(
+                dir.path(),
+                &exact.server,
+                "omp",
+                exact.pid,
+                "",
+                &exact.session_id,
+                exact.updated_ms
+            ),
+            None
+        );
+        assert_eq!(
+            session_file_from(
+                dir.path(),
+                &exact.server,
+                "omp",
+                exact.pid,
+                &exact.process_start,
+                "",
+                exact.updated_ms
+            ),
+            None
+        );
     }
     #[test]
     fn explicit_activity_overrides_legacy_text_and_preserves_repeated_attention() {

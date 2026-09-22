@@ -2,7 +2,7 @@ use anyhow::{Context, Result, bail, ensure};
 use serde::Serialize;
 use std::{
     fs::{self, File},
-    io::{BufRead, BufReader, Read},
+    io::{BufRead, BufReader, Read, Seek, SeekFrom},
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::Command,
@@ -443,19 +443,25 @@ fn recover_metadata(entry: &mut crate::history::Entry) -> Result<()> {
         }
         return Ok(());
     }
-    if !safe_session_id(&entry.session_id) {
-        return Ok(());
+    let roots = session_roots(&entry.provider);
+    if let Some((path, cwd)) = find_session_metadata(&roots, &entry.provider, &entry.session_id)? {
+        entry.cwd = cwd;
+        entry.session_file = path.to_string_lossy().into_owned();
     }
+    Ok(())
+}
+
+pub(crate) fn session_roots(provider: &str) -> Vec<PathBuf> {
     let home = std::env::var_os("HOME").map(PathBuf::from);
     let mut roots = Vec::new();
-    if entry.provider == "codex" {
+    if provider == "codex" {
         if let Some(root) = std::env::var_os("CODEX_HOME")
             .map(PathBuf::from)
             .or_else(|| home.as_ref().map(|home| home.join(".codex")))
         {
             roots.extend([root.join("sessions"), root.join("archived_sessions")]);
         }
-    } else {
+    } else if provider == "omp" {
         if let Some(root) = std::env::var_os("PI_CODING_AGENT_DIR").map(PathBuf::from) {
             roots.push(root.join("sessions"));
         }
@@ -466,14 +472,78 @@ fn recover_metadata(entry: &mut crate::history::Entry) -> Result<()> {
             roots.push(PathBuf::from(root).join("omp/sessions"));
         }
     }
-    if let Some((path, cwd)) = find_session_metadata(&roots, &entry.provider, &entry.session_id)? {
-        entry.cwd = cwd;
-        entry.session_file = path.to_string_lossy().into_owned();
-    }
-    Ok(())
+    roots
 }
 
-fn find_session_metadata(
+pub(crate) fn resolve_session_file(
+    provider: &str,
+    id: &str,
+    hint: Option<&Path>,
+) -> Result<Option<PathBuf>> {
+    ensure!(
+        matches!(provider, "omp" | "codex"),
+        "Unsupported transcript provider: {provider}"
+    );
+    ensure!(safe_session_id(id), "Unsafe session ID");
+    if let Some(path) = hint {
+        ensure!(
+            path.is_absolute() && !path.to_string_lossy().chars().any(char::is_control),
+            "Transcript path is not safe"
+        );
+        let path = fs::canonicalize(path).context("Transcript file is unavailable")?;
+        ensure!(path.is_file(), "Transcript file is unavailable");
+        ensure!(
+            session_metadata(&path, provider, id).is_some(),
+            "Transcript header does not match this conversation"
+        );
+        return Ok(Some(path));
+    }
+    find_session_metadata(&session_roots(provider), provider, id)
+        .map(|found| found.map(|(path, _)| path))
+}
+
+pub(crate) fn session_metadata_file(
+    file: &mut File,
+    provider: &str,
+    id: &str,
+) -> Option<(String, String)> {
+    file.seek(SeekFrom::Start(0)).ok()?;
+    let mut reader = BufReader::new(file.take(2 * 1024 * 1024));
+    let mut first = String::new();
+    reader
+        .read_line(&mut first)
+        .ok()
+        .filter(|length| *length > 0)?;
+    if !first.ends_with('\n') {
+        return None;
+    }
+    let mut header: serde_json::Value = serde_json::from_str(&first).ok()?;
+    if provider == "omp" && header["type"] == "title" {
+        let mut second = String::new();
+        reader
+            .read_line(&mut second)
+            .ok()
+            .filter(|length| *length > 0)?;
+        if !second.ends_with('\n') {
+            return None;
+        }
+        header = serde_json::from_str(&second).ok()?;
+    }
+    let metadata = match provider {
+        "omp" if header["type"] == "session" => &header,
+        "codex" if header["type"] == "session_meta" => &header["payload"],
+        _ => return None,
+    };
+    let saved_id = metadata["id"].as_str()?;
+    let cwd = metadata["cwd"].as_str()?;
+    (safe_session_id(saved_id)
+        && (id.is_empty() || saved_id == id)
+        && Path::new(cwd).is_absolute()
+        && !cwd.chars().any(char::is_control))
+    .then(|| (saved_id.into(), cwd.into()))
+}
+
+pub(crate) fn find_session_metadata(
     roots: &[PathBuf],
     provider: &str,
     id: &str,
@@ -522,27 +592,11 @@ fn find_session_metadata(
 fn session_metadata(path: &Path, provider: &str, id: &str) -> Option<(String, String)> {
     // Only inspect the header, optionally preceded by omp's fixed title slot.
     // Never parse messages or use a filename/title as conversation identity.
-    let file = File::open(path).ok()?;
-    let mut lines = BufReader::new(file.take(2 * 1024 * 1024)).lines();
-    let mut header: serde_json::Value = serde_json::from_str(&lines.next()?.ok()?).ok()?;
-    if provider == "omp" && header["type"] == "title" {
-        header = serde_json::from_str(&lines.next()?.ok()?).ok()?;
-    }
-    let metadata = match provider {
-        "omp" if header["type"] == "session" => &header,
-        "codex" if header["type"] == "session_meta" => &header["payload"],
-        _ => return None,
-    };
-    let saved_id = metadata["id"].as_str()?;
-    let cwd = metadata["cwd"].as_str()?;
-    (safe_session_id(saved_id)
-        && (id.is_empty() || saved_id == id)
-        && Path::new(cwd).is_absolute()
-        && !cwd.chars().any(char::is_control))
-    .then(|| (saved_id.into(), cwd.into()))
+    let mut file = File::open(path).ok()?;
+    session_metadata_file(&mut file, provider, id)
 }
 
-fn safe_session_id(id: &str) -> bool {
+pub(crate) fn safe_session_id(id: &str) -> bool {
     id.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
         && id
             .bytes()
@@ -792,6 +846,32 @@ mod tests {
         entry.cwd.clear();
         recover_metadata(&mut entry).unwrap();
         assert!(resume_arguments(&entry).is_err());
+    }
+
+    #[test]
+    fn session_header_requires_a_complete_record_on_the_opened_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("original.jsonl");
+        let exact = serde_json::json!({"type":"session","id":"exact","cwd":dir.path()});
+        fs::write(&path, exact.to_string()).unwrap();
+        assert!(session_metadata(&path, "omp", "exact").is_none());
+        fs::write(&path, format!("{exact}\n")).unwrap();
+        let mut opened = File::open(&path).unwrap();
+        let replacement = dir.path().join("replacement.jsonl");
+        fs::write(
+            &replacement,
+            format!(
+                "{}\n",
+                serde_json::json!({"type":"session","id":"other","cwd":dir.path()})
+            ),
+        )
+        .unwrap();
+        fs::rename(replacement, &path).unwrap();
+        assert_eq!(
+            session_metadata_file(&mut opened, "omp", "exact"),
+            Some(("exact".into(), dir.path().to_string_lossy().into_owned()))
+        );
+        assert!(session_metadata(&path, "omp", "exact").is_none());
     }
 
     #[test]

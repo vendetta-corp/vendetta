@@ -1,0 +1,172 @@
+diff --git a/index.ts b/index.ts
+index cfc710e..8acc33e 100644
+--- a/index.ts
++++ b/index.ts
+@@ -4,6 +4,7 @@
+  * Keeps the runtime wiring in one place while delegating reusable domain logic to /lib modules
+  */
+ 
++import { setTimeout as delay } from "node:timers/promises";
+ import * as Activity from "./lib/activity.ts";
+ import * as Bindings from "./lib/bindings.ts";
+ import * as BusApi from "./lib/bus-api.ts";
+@@ -48,9 +49,28 @@ import * as Voice from "./lib/voice.ts";
+ 
+ type ActivePiModel = NonNullable<Pi.ExtensionContext["model"]>;
+ 
++// Optional host integration. Tokens and polling remain owned by this runtime.
++export interface TelegramOwnedTransport {
++  readonly botId: number;
++  readonly ownerId: number;
++  readonly masterTarget?: { chatId: number; threadId?: number };
++  isActive(): boolean;
++  call<T>(method: string, body: Record<string, unknown>): Promise<T>;
++}
++
++export interface TelegramExtensionRuntime {
++  acquireOwnedTransport(): TelegramOwnedTransport | undefined;
++}
++
++export interface TelegramExtensionOptions {
++  leaderThreadName?: string;
++  threadStatePath?: (identity: { botId: number; ownerId: number }) => string;
++  bindRuntime?: (runtime: TelegramExtensionRuntime) => void;
++}
++
+ // --- Extension Runtime ---
+ 
+-export default function (pi: Pi.ExtensionAPI) {
++export default function (pi: Pi.ExtensionAPI, options: TelegramExtensionOptions = {}) {
+   const piRuntime = Pi.createExtensionApiRuntimePorts(pi);
+   const {
+     getCommands,
+@@ -126,6 +146,12 @@ export default function (pi: Pi.ExtensionAPI) {
+   });
+   const threadStore = Threads.createTelegramTopicTargetStore({
+     path: function () {
++      const botId = Number(configStore.getBotToken()?.split(":")[0]);
++      const ownerId = configStore.getAllowedUserId();
++      if (!configStore.getActiveProfileName() && options.threadStatePath &&
++          Number.isSafeInteger(botId) && botId > 0 && ownerId) {
++        return options.threadStatePath({ botId, ownerId });
++      }
+       return Threads.getTelegramTopicTargetsPath(
+         undefined,
+         configStore.getActiveProfileName(),
+@@ -310,7 +336,8 @@ export default function (pi: Pi.ExtensionAPI) {
+     updateStatus: statusRuntime.updateStatus,
+     getStatusState: statusRuntime.getStatusState,
+     async persistSnapshot(snapshot) {
+-      threadStore.setStatusSnapshot(snapshot);
++      // Durable thread state must not contain ephemeral lock/bus credentials.
++      if (!options.threadStatePath) threadStore.setStatusSnapshot(snapshot);
+       await threadStore.persist();
+     },
+   });
+@@ -851,6 +878,7 @@ export default function (pi: Pi.ExtensionAPI) {
+       },
+       getAllowedUserId: configStore.getAllowedUserId,
+       instanceId: telegramInstanceId,
++      leaderThreadName: options.leaderThreadName,
+       getCwd(ctx) {
+         return typeof ctx.cwd === "string" ? ctx.cwd : undefined;
+       },
+@@ -1072,4 +1100,47 @@ export default function (pi: Pi.ExtensionAPI) {
+     updateStatus,
+     recordRuntimeEvent,
+   });
++
++  options.bindRuntime?.({
++    acquireOwnedTransport() {
++      const ctx = telegramSessionContextStore.get();
++      const generation = telegramSessionContextStore.getGeneration();
++      const epoch = lockRuntime.getOwnedLeaderEpoch();
++      const ownerId = configStore.getAllowedUserId();
++      const token = configStore.getBotToken();
++      const botId = Number(token?.split(":")[0]);
++      const masterTarget = telegramBusLeaderState.getTarget();
++      if (!ctx || !ownerId || !token || !Number.isSafeInteger(botId) || !masterTarget?.threadId ||
++          epoch === undefined || !lockRuntime.owns() ||
++          configStore.getActiveProfileName() ||
++          threadStore.getBotState().threadMode !== "enabled") return undefined;
++      const isActive = () => telegramSessionContextStore.isCurrent(ctx, generation) &&
++        lockRuntime.owns() && lockRuntime.getOwnedLeaderEpoch() === epoch &&
++        configStore.getAllowedUserId() === ownerId && configStore.getBotToken() === token &&
++        !configStore.getActiveProfileName() &&
++        threadStore.getBotState().threadMode === "enabled";
++      return {
++        botId, ownerId,
++        masterTarget,
++        isActive,
++        async call<T>(method: string, body: Record<string, unknown>): Promise<T> {
++          if (!isActive()) throw new Error("Telegram transport ownership expired");
++          if (!["createForumTopic", "editForumTopic", "closeForumTopic",
++                "reopenForumTopic", "sendMessage"].includes(method) ||
++              body.chat_id !== ownerId) {
++            throw new Error("Host integration target or method is not authorized");
++          }
++          const signal = AbortSignal.timeout(20_000);
++          return telegramApiRuntime.call<T>(method, body, {
++            // Only explicit 429 rejections may retry; ambiguous commits never do.
++            retrySafety: "non-idempotent", maxAttempts: 3, signal,
++            async sleep(ms) {
++              await delay(ms, undefined, { signal });
++              if (!isActive()) throw new Error("Telegram transport ownership expired");
++            },
++          });
++        },
++      };
++    },
++  });
+ }
+diff --git a/lib/bus-leader.ts b/lib/bus-leader.ts
+index 5b533ff..155fe3d 100644
+--- a/lib/bus-leader.ts
++++ b/lib/bus-leader.ts
+@@ -58,6 +58,7 @@ function formatTelegramBusInstanceLabel(input: {
+ export interface TelegramBusLeaderTargetProvisionerDeps<TContext> {
+   getAllowedUserId: () => number | undefined;
+   instanceId: string;
++  leaderThreadName?: string;
+   getCwd?: (ctx: TContext) => string | undefined;
+   getTelegramProfile?: () => string | undefined;
+   shouldForceFreshUnnamed?: () => boolean;
+@@ -169,6 +170,7 @@ export interface TelegramBusLeaderRuntimeAssemblyDeps<TContext> {
+   >;
+   getAllowedUserId: () => number | undefined;
+   instanceId: string;
++  leaderThreadName?: string;
+   getCwd?: (ctx: TContext) => string | undefined;
+   getTelegramProfile?: () => string | undefined;
+   shouldForceFreshUnnamed?: () => boolean;
+@@ -209,6 +211,7 @@ export function createTelegramBusLeaderRuntimeAssembly<TContext>(
+     provisionLeaderTarget: createTelegramBusLeaderTargetProvisioner({
+       ...provisionerPorts,
+       instanceId: deps.instanceId,
++      leaderThreadName: deps.leaderThreadName,
+       getCwd: deps.getCwd,
+       getTelegramProfile: deps.getTelegramProfile,
+       shouldForceFreshUnnamed: deps.shouldForceFreshUnnamed,
+@@ -772,6 +775,22 @@ export function createTelegramBusLeaderTargetProvisioner<TContext>(
+       throw new Error("Telegram leader target provisioning lost ownership.");
+     }
+     if (!ownTarget) return;
++    if (deps.leaderThreadName && ownTarget.threadName !== deps.leaderThreadName) {
++      const name = deps.leaderThreadName;
++      const invalid = Threads.getTelegramTopicThreadNameValidationError(name, ownTarget.slot);
++      if (invalid) throw new Error(invalid);
++      await deps.callApi("editForumTopic", {
++        chat_id: ownTarget.target.chatId,
++        message_thread_id: ownTarget.target.threadId,
++        name,
++      });
++      if (deps.getCurrentLeaderEpoch && deps.getCurrentLeaderEpoch() !== leaderEpoch) {
++        throw new Error("Telegram leader rename lost ownership");
++      }
++      deps.topicTargetStore.renameByTarget(ownTarget.target, name);
++      await deps.topicTargetStore.persist();
++      ownTarget.threadName = name;
++    }
+     deps.setLeaderTarget({
+       target: ownTarget.target,
+       slot: ownTarget.slot,

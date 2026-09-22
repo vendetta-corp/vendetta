@@ -10,6 +10,7 @@ mod input;
 mod keys;
 mod mcp;
 mod mcp_control;
+mod mcp_messages;
 mod notifications;
 mod preview;
 mod tabs;

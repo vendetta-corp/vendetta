@@ -76,8 +76,9 @@ An existing tmux server is required.
 
 | Tool | Behavior |
 | --- | --- |
-| `list_agents` | List detected agents with connection-local handles, states, projects, and pane locations. Linked panes are deduplicated. |
+| `list_agents` | List detected agents with connection-local handles, states, projects, pane locations, and stable conversation/process keys. Linked panes are deduplicated. |
 | `read_agent` | Read up to 2,000 terminal lines (default 200), bounded to 256 KiB. This is terminal output, not a complete conversation transcript. |
+| `read_agent_messages` | Read new completed assistant text from an exact OMP/Codex conversation. Omit `cursor` to establish a baseline without replaying history; pass the returned cursor to continue. |
 | `send_message` | Paste literal prompt text and press Enter on an idle or waiting (`input`) agent. A receipt means submitted, not completed. |
 | `interrupt_agent` | Send Ctrl+C to a running, idle, or waiting agent without closing its window. |
 | `create_agent` | Launch Codex, omp, Claude Code, or OpenCode in a new detached tmux session, using `provider`, an existing absolute `cwd`, and a unique `project` session name. No initial prompt or permission-bypass flags. |
@@ -90,6 +91,22 @@ server lifetime, pane/root process, agent PID/start time, provider, and conversa
 Refresh the list after a restart or conversation switch; raw pane IDs cannot be used
 as write targets. Requests are serialized, so a wait delays subsequent calls on
 that connection until it finishes. Closing the MCP connection leaves workers running.
+
+`conversation_key` identifies the tmux socket, provider, and conversation across
+process/server restarts. Before a session ID is known it falls back to `process_key`,
+which includes server/boot identity and PID/start time. These keys are for topic
+correlation, not write authorization; commands still require fresh opaque handles.
+
+`read_agent_messages` accepts handles from `list_agents` or `list_history`, and an
+already-listed conversation remains readable after its process exits. Cursors are
+bound to that exact conversation and file, survive MCP reconnection, and never
+accept arbitrary file paths. Only completed OMP assistant text and Codex
+`final_answer` text are returned—not user messages, thinking, tools, or redraws.
+Results are marked `untrusted`, with at most 64 messages and 256 KiB of text per
+batch. Continue while `has_more` is true; large replies use stable part IDs without
+losing text. A replaced/truncated transcript sets `reset` and establishes a fresh
+baseline; a missing transcript errors without advancing. Records over 16 MiB
+error explicitly. Other providers return `supported: false`.
 
 Suggested master-agent instruction:
 
@@ -139,10 +156,13 @@ Set up these local components before using the launcher:
 
 - Clone the companion to `${XDG_DATA_HOME:-~/.local/share}/muxscope/oh-my-pi-telegram`,
   check out the revision above, and run `npm ci --ignore-scripts` there.
+  Apply `integrations/telegram-topics.patch` to that pinned checkout before loading
+  the adapter (`git -C /path/to/oh-my-pi-telegram apply /path/to/muxscope/integrations/telegram-topics.patch`).
 - Install `integrations/omp-master` and `integrations/omp-master-telegram-setup`
   as executable files in `~/.local/bin`.
-- Install `integrations/omp-master-telegram.ts` in
-  `${XDG_DATA_HOME:-~/.local/share}/muxscope/`, beside the companion checkout.
+- Install `integrations/omp-master-telegram.ts`, `integrations/telegram-mcp.ts`,
+  and `integrations/telegram-topics.ts` in
+  `${XDG_DATA_HOME:-~/.local/share}/muxscope/`, beside the patched companion checkout.
   Python 3, `pass-cli`, and a user-owned tmpfs `XDG_RUNTIME_DIR` are required.
 - Put the Muxscope MCP definition from the section above in
   `~/.omp/profiles/muxscope-master/agent/mcp.json`, **not** the default-profile or
@@ -216,6 +236,59 @@ tool approvals; provider safety checks and worker approval dialogs remain
 interactive. Telegram bot chats are not end-to-end encrypted. Bot creation,
 owner/token pairing, and a real Telegram round trip are operator steps; an
 unconfigured companion remains disconnected.
+
+#### Automatic worker topics
+
+Enable **Topics** for the dedicated bot in **@BotFather**. The companion detects
+the capability change; until then the master remains available in the ordinary
+private chat and worker-topic routing stays inactive.
+
+The master owns the only bot credentials and Telegram poller. Its native topic is
+named **Master**. Muxscope discovers other agents on the configured tmux socket
+and creates one topic per conversation, named `project / conversation title`.
+Titles update as conversations are named. Exited topics are closed, never deleted;
+resuming the same conversation reopens and rebinds its existing topic. A temporary
+process-only identity upgrades when the provider session ID becomes available.
+Duplicate live conversation identities block routing rather than guessing.
+
+In a worker topic:
+
+- Plain text goes directly to that exact worker only while idle or waiting for
+  input; it does not become a Master prompt. Busy workers reject the message.
+- `/status` reports activity; `/read` returns a clearly labelled untrusted terminal
+  snapshot; `/stop` interrupts a running worker without closing its pane.
+- Approvals and unknown states block input/interrupts. Review provider approvals
+  interactively in the worker terminal. Unknown slash commands, edited messages,
+  media, service events, bots, other senders, and non-private chats are not forwarded.
+- OMP/Codex completed replies and state changes return to the topic. Discovery
+  starts at a transcript baseline, not the conversation's old backlog. Other
+  providers get labelled snapshots only on later idle/input transitions.
+
+Topic output is plain text, split safely to 4,000 UTF-16 units with link previews
+disabled. Successful reply-chunk progress is checkpointed without storing its
+text. Ambiguous create/send/interrupt outcomes pause that topic rather than replaying
+an operation. Warnings appear in the Master terminal; inspect Telegram and the
+worker before recovering pending metadata. Explicit rate-limit rejections use the
+companion's bounded retry logic, with ownership checked again before retrying.
+
+Private `agent/telegram-native-<bot>-<owner>.json` and
+`agent/telegram-workers-<bot>-<owner>.json` files preserve topic bindings and cursors.
+They contain metadata, not bot tokens, prompts, replies, or live MCP handles.
+Corrupt or mismatched worker metadata fails closed without creating a replacement
+map. Runtime locks and bus credentials remain in tmpfs. No worker Telegram
+extension or model provider change is needed.
+
+Validation for this integration:
+
+```sh
+bun test tests/omp.test.ts tests/telegram-mcp.test.ts tests/telegram-topics.test.ts
+python3 tests/tmux_mcp.py
+bun tests/telegram_companion_smoke.ts /path/to/oh-my-pi-telegram
+```
+
+The companion smoke uses a synthetic Bot API and isolated state to check Master
+topic reuse, exact ownership, safe retries, and credential-free persistence. A
+real bot still needs its Topics capability enabled for live lifecycle verification.
 
 #### Start the master with tmux
 

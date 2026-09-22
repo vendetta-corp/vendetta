@@ -17,7 +17,7 @@ import time
 
 BINARY = Path(__file__).resolve().parents[1] / 'target/release/muxscope'
 PROVIDERS = ('codex', 'omp', 'claude', 'opencode', 'gemini', 'aider')
-TOOLS = {'list_agents', 'read_agent', 'send_message', 'interrupt_agent',
+TOOLS = {'list_agents', 'read_agent', 'read_agent_messages', 'send_message', 'interrupt_agent',
          'create_agent', 'list_history', 'resume_agent', 'wait_for_agent'}
 
 
@@ -120,7 +120,12 @@ def main():
         launch_log = temp / 'launches.jsonl'
         workdir = temp / 'project with spaces #{pane_id}; literal'
         workdir.mkdir()
-        env.update(XDG_STATE_HOME=str(state), PATH=str(fake_bin) + os.pathsep + env['PATH'])
+        custom_sessions = workdir / 'custom transcripts outside provider roots'
+        custom_sessions.mkdir()
+        env.update(
+            XDG_STATE_HOME=str(state),
+            PATH=str(fake_bin) + os.pathsep + env['PATH'],
+        )
         # Never override HOME/CODEX_HOME or touch actual provider session files.
         fixture = temp / 'raw.py'
         raw_body = '''ctypes.CDLL(None).prctl(15, provider.encode(), 0, 0, 0)
@@ -155,6 +160,24 @@ with open(received, 'ab', buffering=0) as log:
                             'scratch.write_text(json.dumps(hook))\n'
                             'scratch.replace(path)\n' + raw_body)
             fake.chmod(0o755)
+        message_fixture = temp / 'message-omp.py'
+        message_fixture.write_text(
+            'import ctypes, json, os, pathlib, sys, time\n'
+            'session_id, hooks, ready = sys.argv[1:]\n'
+            'ctypes.CDLL(None).prctl(15, b"omp", 0, 0, 0)\n'
+            'pid = os.getpid()\n'
+            'start = pathlib.Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[19]\n'
+            'hook = dict(provider="omp", pid=pid, process_start=start, session_id=session_id,\n'
+            '            state="idle", detail="Fixture ready", updated_ms=int(time.time()*1000))\n'
+            'path = pathlib.Path(hooks) / (str(pid) + ".json")\n'
+            'scratch = path.with_suffix(".tmp")\n'
+            'scratch.write_text(json.dumps(hook))\n'
+            'scratch.replace(path)\n'
+            'pathlib.Path(ready).write_text(str(pid))\n'
+            'while True:\n'
+            '    time.sleep(1)\n'
+        )
+        message_fixture.chmod(0o755)
 
         def tmux(*args):
             return subprocess.check_output([*prefix, *args], env=env, text=True,
@@ -247,6 +270,12 @@ with open(received, 'ab', buffering=0) as log:
                 agents = call('list_agents')['agents']
                 by_provider = {agent['provider']: agent for agent in agents}
                 assert set(by_provider) == set(PROVIDERS), agents
+                key_fields = [(agent['conversation_key'], agent['process_key']) for agent in agents]
+                assert all(isinstance(conversation, str) and conversation
+                           and isinstance(process, str) and process
+                           for conversation, process in key_fields), agents
+                assert len({conversation for conversation, _ in key_fields}) == len(agents), agents
+                assert len({process for _, process in key_fields}) == len(agents), agents
                 for provider, agent in by_provider.items():
                     assert agent['pane'] == panes[provider] and agent['pid'] == records[provider]['pid'], agent
                     assert agent['state'] == 'idle' and agent['session_id'] == f'fixture-{provider}', agent
@@ -262,14 +291,52 @@ with open(received, 'ab', buffering=0) as log:
                 other_rpc = Rpc(socket, env, stderr, drain)
                 try:
                     other_rpc.initialize()
+                    peer_result = other_rpc.request('tools/call', {
+                        'name': 'list_agents', 'arguments': {},
+                    })
+                    assert not peer_result.get('isError'), peer_result
+                    peer_agents = json.loads(peer_result['content'][0]['text'])['agents']
+                    peer_by_key = {
+                        (agent['provider'], agent['pid'], agent['session_id']): agent
+                        for agent in peer_agents
+                    }
+                    for agent in agents:
+                        peer = peer_by_key[(agent['provider'], agent['pid'], agent['session_id'])]
+                        assert peer['conversation_key'] == agent['conversation_key'], peer
+                        assert peer['process_key'] == agent['process_key'], peer
                     rejected = other_rpc.request('tools/call', {
                         'name': 'send_message', 'arguments': {'id': handle, 'text': 'wrong connection'},
                     })
                     assert rejected.get('isError') is True, rejected
                 finally:
                     other_rpc.close()
+                records['aider']['session_id'] = ''
+                set_state('aider', 'idle')
+                no_session = wait_for(
+                    lambda: next(
+                        (
+                            agent for agent in call('list_agents')['agents']
+                            if agent['provider'] == 'aider' and agent['pid'] == records['aider']['pid']
+                            and agent['session_id'] == ''
+                        ),
+                        None,
+                    ),
+                    'empty-session fixture was not rediscovered',
+                )
+                assert no_session['conversation_key'] == no_session['process_key'], no_session
+                assert no_session['process_key'] == by_provider['aider']['process_key'], no_session
+                records['aider']['session_id'] = 'fixture-aider'
+                set_state('aider', 'idle')
+                restored_session = wait_for(
+                    lambda: next((agent for agent in call('list_agents')['agents']
+                                  if agent['provider'] == 'aider'
+                                  and agent['session_id'] == 'fixture-aider'), None),
+                    'known-session fixture was not rediscovered',
+                )
+                assert restored_session['process_key'] == no_session['process_key'], restored_session
+                assert restored_session['conversation_key'] == by_provider['aider']['conversation_key'], restored_session
                 assert focus() == original_focus
-                print('PASS initialize, tool discovery, all-provider list/read, opaque handles, bounded reads')
+                print('PASS initialize, tool discovery, stable conversation/process keys, all-provider list/read, opaque handles, bounded reads')
 
                 for forbidden in ('', ' \t\n', 'escape\x1b[31m', 'control\x03', 'carriage\rreturn'):
                     call('send_message', {'id': handle, 'text': forbidden}, error=True)
@@ -339,10 +406,229 @@ with open(received, 'ab', buffering=0) as log:
                     call('create_agent', invalid, error=True)
                 assert len(launches()) == 4, 'invalid creation launched a process'
                 print('PASS detached creation, exact argv/cwd/target, discovery, collision and invalid-argument rejection')
-
                 server = tmux('display-message', '-p', '#{socket_path},#{pid}')
                 server += ',' + process_start(server.rsplit(',', 1)[1])
                 server += ',' + Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+
+                def omp_line(message_id, parent_id, role, content, stop_reason=None):
+                    message = {'role': role, 'content': content}
+                    if stop_reason is not None:
+                        message['stopReason'] = stop_reason
+                    return json.dumps({
+                        'type': 'message',
+                        'id': message_id,
+                        'parentId': parent_id,
+                        'timestamp': '2026-09-22T00:00:00.000Z',
+                        'message': message,
+                    }) + '\n'
+
+                message_cases = []
+                for suffix in ('a', 'b'):
+                    session_id = f'{temp.name}-omp-messages-{suffix}'
+                    session_file = custom_sessions / f'literal transcript {suffix}.jsonl'
+                    ready = temp / f'messages-{suffix}.ready'
+                    session_file.write_text(
+                        json.dumps({
+                            'type': 'session',
+                            'version': 1,
+                            'id': session_id,
+                            'timestamp': '2026-09-22T00:00:00.000Z',
+                            'cwd': str(workdir),
+                        }) + '\n'
+                        + omp_line(
+                            f'{suffix}-old-user', None, 'user',
+                            [{'type': 'text', 'text': f'PRIVATE_OLD_USER_{suffix}'}],
+                        )
+                        + omp_line(
+                            f'{suffix}-old-final', f'{suffix}-old-user', 'assistant',
+                            [{'type': 'text', 'text': f'PRIVATE_OLD_REPLY_{suffix}'}],
+                            'stop',
+                        )
+                    )
+                    pane = tmux(
+                        'new-window', '-d', '-t', 'fixtures:', '-n', f'messages-{suffix}',
+                        '-P', '-F', '#{pane_id}', sys.executable, str(message_fixture),
+                        session_id, str(hooks), str(ready),
+                    )
+                    wait_for(ready.exists, f'OMP transcript fixture {suffix} did not start')
+                    pid = int(ready.read_text())
+                    message_cases.append({
+                        'suffix': suffix,
+                        'session_id': session_id,
+                        'session_file': session_file,
+                        'pane': pane,
+                        'pid': pid,
+                        'process_start': process_start(pid),
+                    })
+                atomic_json(
+                    history / 'message-fixtures.json',
+                    [
+                        dict(
+                            server=server,
+                            pane=case['pane'],
+                            tmux_session=tmux('display-message', '-p', '-t', case['pane'], '#{session_id}'),
+                            provider='omp',
+                            pid=case['pid'],
+                            process_start=case['process_start'],
+                            session_id=case['session_id'],
+                            cwd=str(workdir),
+                            session_file=str(case['session_file']),
+                            state='idle',
+                            detail='Fixture archive',
+                            updated_ms=int(time.time() * 1000),
+                            title=f'Messages {case["suffix"]}',
+                            project='fixtures',
+                            tab=f'messages-{case["suffix"]}',
+                        )
+                        for case in message_cases
+                    ],
+                )
+                wait_for(
+                    lambda: all(
+                        any(
+                            agent['provider'] == 'omp'
+                            and agent['session_id'] == case['session_id']
+                            for agent in call('list_agents')['agents']
+                        )
+                        for case in message_cases
+                    ),
+                    'OMP transcript fixtures were not discoverable',
+                )
+                message_agents = {
+                    agent['session_id']: agent
+                    for agent in call('list_agents')['agents']
+                    if agent['session_id'] in {case['session_id'] for case in message_cases}
+                }
+                assert len(message_agents) == len(message_cases), message_agents
+                unsupported = call('read_agent_messages', {'id': by_provider['claude']['id']})
+                assert unsupported['supported'] is False
+                assert unsupported['messages'] == [] and unsupported['untrusted'] is True, unsupported
+
+                first = message_cases[0]
+                second = message_cases[1]
+                first_handle = message_agents[first['session_id']]['id']
+                second_handle = message_agents[second['session_id']]['id']
+                first_baseline = call('read_agent_messages', {'id': first_handle})
+                second_baseline = call('read_agent_messages', {'id': second_handle})
+                for baseline in (first_baseline, second_baseline):
+                    assert baseline['supported'] is True
+                    assert baseline['messages'] == []
+                    assert baseline['untrusted'] is True
+                    assert isinstance(baseline['cursor'], str) and baseline['cursor'], baseline
+                    assert 'PRIVATE_OLD_' not in json.dumps(baseline), baseline
+                first_cursor = first_baseline['cursor']
+                second_cursor = second_baseline['cursor']
+                saved_second = second['session_file'].read_bytes()
+                second['session_file'].unlink()
+                call(
+                    'read_agent_messages',
+                    {'id': second_handle, 'cursor': second_cursor},
+                    error=True,
+                )
+                second['session_file'].write_bytes(saved_second)
+                call(
+                    'read_agent_messages',
+                    {'id': first_handle, 'cursor': second_cursor},
+                    error=True,
+                )
+                call(
+                    'read_agent_messages',
+                    {'id': first_handle, 'cursor': 'foreign-cursor'},
+                    error=True,
+                )
+                # A newly authorized handle in another MCP connection can
+                # continue the exact same conversation/file cursor.
+                reconnect = Rpc(socket, env, stderr, drain)
+                try:
+                    reconnect.initialize()
+                    peers = reconnect.request('tools/call', {
+                        'name': 'list_agents', 'arguments': {},
+                    })['structuredContent']['agents']
+                    peer = next(agent for agent in peers
+                                if agent['session_id'] == first['session_id'])
+                    assert peer['id'] != first_handle, peer
+                    continued = reconnect.request('tools/call', {
+                        'name': 'read_agent_messages',
+                        'arguments': {'id': peer['id'], 'cursor': first_cursor},
+                    })
+                    assert not continued.get('isError'), continued
+                    assert continued['structuredContent']['cursor'] == first_cursor, continued
+                    assert continued['structuredContent']['messages'] == [], continued
+                finally:
+                    reconnect.close()
+
+                with first['session_file'].open('a') as stream:
+                    stream.write(omp_line(
+                        'a-private-user', 'a-old-final', 'user',
+                        [{'type': 'text', 'text': 'PRIVATE_USER_PROMPT'}],
+                    ))
+                    stream.write(omp_line(
+                        'a-private-tool', 'a-private-user', 'assistant',
+                        [
+                            {'type': 'thinking', 'thinking': 'PRIVATE_THINKING'},
+                            {'type': 'toolCall', 'id': 'tool-1', 'name': 'shell',
+                             'arguments': {'command': 'PRIVATE_TOOL_ARGUMENT'}},
+                        ],
+                        'toolUse',
+                    ))
+                    stream.write(omp_line(
+                        'a-final-one', 'a-private-tool', 'assistant',
+                        [{'type': 'text', 'text': 'VISIBLE_FINAL_ONE'}],
+                        'stop',
+                    ))
+                first_delta = call(
+                    'read_agent_messages',
+                    {'id': first_handle, 'cursor': first_cursor},
+                )
+                assert [message['id'] for message in first_delta['messages']] == ['a-final-one'], first_delta
+                assert [message['text'] for message in first_delta['messages']] == ['VISIBLE_FINAL_ONE'], first_delta
+                assert 'PRIVATE_' not in json.dumps(first_delta), first_delta
+                first_cursor = first_delta['cursor']
+
+                partial = omp_line(
+                    'a-final-two', 'a-final-one', 'assistant',
+                    [{'type': 'text', 'text': 'VISIBLE_FINAL_TWO'}],
+                    'length',
+                )
+                with first['session_file'].open('a') as stream:
+                    stream.write(partial[:-1])
+                pending = call(
+                    'read_agent_messages',
+                    {'id': first_handle, 'cursor': first_cursor},
+                )
+                assert pending['messages'] == [] and pending['cursor'] == first_cursor, pending
+                with first['session_file'].open('a') as stream:
+                    stream.write('\n')
+                second_delta = call(
+                    'read_agent_messages',
+                    {'id': first_handle, 'cursor': first_cursor},
+                )
+                assert [message['id'] for message in second_delta['messages']] == ['a-final-two'], second_delta
+                assert [message['text'] for message in second_delta['messages']] == ['VISIBLE_FINAL_TWO'], second_delta
+                first_cursor = second_delta['cursor']
+
+                with first['session_file'].open('a') as stream:
+                    stream.write(omp_line(
+                        'a-final-after-exit', 'a-final-two', 'assistant',
+                        [{'type': 'text', 'text': 'VISIBLE_AFTER_EXIT'}],
+                        'stop',
+                    ))
+                tmux('kill-pane', '-t', first['pane'])
+                wait_for(
+                    lambda: not Path(f'/proc/{first["pid"]}').exists(),
+                    'OMP transcript fixture did not exit',
+                )
+                exited_delta = call(
+                    'read_agent_messages',
+                    {'id': first_handle, 'cursor': first_cursor},
+                )
+                assert [message['id'] for message in exited_delta['messages']] == ['a-final-after-exit'], exited_delta
+                assert [message['text'] for message in exited_delta['messages']] == ['VISIBLE_AFTER_EXIT'], exited_delta
+                assert exited_delta['untrusted'] is True
+                tmux('kill-pane', '-t', second['pane'])
+                print('PASS OMP final-text extraction, baseline cursor, partial records, foreign cursors, unsupported providers, and exited-handle reads')
+
+
                 transcript = workdir / 'omp session ; literal.jsonl'
                 transcript.write_text('owned transcript sentinel\n')
                 cases = [('codex', '', ['resume', 'archive-codex']),
