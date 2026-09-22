@@ -527,22 +527,6 @@ fn append_progress(provider: &str, value: &Value, text: &mut String) {
     let (message, block_type) = match provider {
         "omp" if value["type"] == "message" => {
             let message = &value["message"];
-            if message["role"] == "toolResult"
-                && message["toolCallId"]
-                    .as_str()
-                    .is_some_and(|id| !id.is_empty() && id.len() <= MAX_MESSAGE_ID_BYTES)
-            {
-                append_tool_progress(
-                    text,
-                    if message["isError"] == true {
-                        "failed"
-                    } else {
-                        "finished"
-                    },
-                    &message["toolName"],
-                );
-                return;
-            }
             let Some(content) = message["content"].as_array() else {
                 return;
             };
@@ -560,24 +544,6 @@ fn append_progress(provider: &str, value: &Value, text: &mut String) {
         }
         "codex" if value["type"] == "response_item" => {
             let message = &value["payload"];
-            match message["type"].as_str() {
-                Some("function_call" | "custom_tool_call") => {
-                    append_tool_progress(text, "started", &message["name"]);
-                    return;
-                }
-                Some("function_call_output" | "custom_tool_call_output") => {
-                    if message["call_id"]
-                        .as_str()
-                        .is_some_and(|id| !id.is_empty() && id.len() <= MAX_MESSAGE_ID_BYTES)
-                    {
-                        // Codex output records carry the call ID, not the tool name.
-                        // Report completion without interpreting their output.
-                        append_progress_suffix(text, "\n\nTool finished.");
-                    }
-                    return;
-                }
-                _ => {}
-            }
             if message["type"] != "message"
                 || message["role"] != "assistant"
                 || message["phase"] != "commentary"
@@ -606,27 +572,6 @@ fn append_progress(provider: &str, value: &Value, text: &mut String) {
         }
         append_progress_suffix(text, part);
     }
-    if provider == "omp" {
-        for block in content.iter().filter(|block| block["type"] == "toolCall") {
-            append_tool_progress(text, "started", &block["name"]);
-        }
-    }
-}
-
-fn append_tool_progress(text: &mut String, action: &str, name: &Value) {
-    let Some(name) = name.as_str().filter(|name| {
-        !name.is_empty()
-            && name.len() <= 128
-            && name
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || b"_.:-".contains(&byte))
-    }) else {
-        return;
-    };
-    append_progress_suffix(text, "\n\nTool ");
-    append_progress_suffix(text, action);
-    append_progress_suffix(text, ": ");
-    append_progress_suffix(text, name);
 }
 
 fn append_progress_suffix(text: &mut String, part: &str) {
@@ -1511,11 +1456,19 @@ mod tests {
             false,
         )
         .unwrap();
-        assert_eq!(
-            tools.text,
-            "\n\nTool started: read\n\nTool finished: read\n\nTool started: write\n\nTool failed: write"
-        );
+        assert!(tools.text.is_empty());
         assert_eq!(tools.turn_id, first.turn_id);
+        write!(file, "{}", progress_comment("Continued commentary")).unwrap();
+        let continued = read_progress(
+            "omp",
+            "tool-progress",
+            "conversation",
+            Some(file.path()),
+            Some(&tools.cursor),
+            false,
+        )
+        .unwrap();
+        assert_eq!(continued.text, "\n\nContinued commentary");
         write!(
             file,
             "{}",
@@ -1531,7 +1484,7 @@ mod tests {
             "tool-progress",
             "conversation",
             Some(file.path()),
-            Some(&tools.cursor),
+            Some(&continued.cursor),
             false,
         )
         .unwrap();
@@ -1544,7 +1497,7 @@ mod tests {
     }
 
     #[test]
-    fn progress_codex_reports_function_activity_without_arguments_or_output() {
+    fn progress_codex_excludes_function_activity_arguments_and_output() {
         let dir = tempfile::tempdir().unwrap();
         let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
         write!(file, "{}", codex_header("tool-progress", dir.path())).unwrap();
@@ -1596,10 +1549,7 @@ mod tests {
             false,
         )
         .unwrap();
-        assert_eq!(
-            tools.text,
-            "\n\nTool started: exec_command\n\nTool finished.\n\nTool started: apply_patch\n\nTool finished."
-        );
+        assert!(tools.text.is_empty());
         let unchanged = read_progress(
             "codex",
             "tool-progress",
