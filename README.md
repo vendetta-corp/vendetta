@@ -148,14 +148,17 @@ them interactively yourself. Workers outside the selected tmux server and in-pro
 subagents are not independently controllable. Muxscope does not keep the master
 model running automatically; its normal client turn/tool loop provides supervision.
 
-### Telegram messaging
+### Telegram and Discord messaging
 
-Muxscope owns Telegram inside the **existing notification worker process**. Start
-it with `muxscope notify start`; there is no additional Telegram daemon, OMP plugin,
+Muxscope owns both transports inside the **existing notification worker process**.
+Start it with `muxscope notify start`; there is no additional daemon, OMP plugin,
 or MCP subprocess. Closing the chooser or stopping Master does not stop messaging.
-Desktop/ntfy delivery keeps its existing configuration and runs independently of
-the messaging thread. `muxscope notify status` reports messaging health;
+Telegram, Discord, and desktop/ntfy delivery run independently; either messaging
+transport can be configured alone or both together. `muxscope notify status`
+reports aggregate messaging health; a failed transport does not stop the other.
 `muxscope notify stop` stops the shared worker cleanly.
+
+#### Telegram setup
 
 Enable **Topics** for your bot in **@BotFather**, then configure Muxscope:
 
@@ -179,9 +182,79 @@ Muxscope does not write a Telegram credential file or pass the token in command
 arguments. Rotate it in the credential source and restart the notification worker.
 Stop any other poller for that bot before enabling this one.
 
+#### Discord setup
+
+Create a Discord application and bot in the
+[Developer Portal](https://discord.com/developers/applications). Enable its
+**Message Content Intent**. Invite the bot to your server, then create a dedicated
+**text channel** visible only to you and the bot (server administrators can still
+access it). Threads inherit their parent channel's visibility; Muxscope does not
+change channel permissions. Do not use a public channel for private agent output.
+
+Grant the bot **View Channel**, **Read Message History**, **Send Messages**,
+**Create Public Threads**, **Send Messages in Threads**, **Manage Threads**, and
+**Attach Files** in that channel. Enable Discord's Developer Mode to copy your
+user, server, and channel IDs. IDs must be quoted decimal strings:
+
+```toml
+[messaging]
+socket = "/tmp/tmux-1000/default"
+# master_project = "muxscope-master"
+
+[messaging.discord]
+owner_id = "123456789012345678"
+guild_id = "234567890123456789"
+channel_id = "345678901234567890"
+token_env = "MUXSCOPE_DISCORD_TOKEN"
+# Alternatively use pass_item = "pass://SHARE_ID/ITEM_ID", never both.
+```
+
+Use a **bot token**, not a user-account token. Export it before starting the worker,
+or put it in the selected Proton Pass item's password. Credentials stay in memory.
+No inbound HTTP endpoint is required: Discord events arrive over an outbound
+[Gateway connection](https://docs.discord.com/developers/events/gateway).
+Restart the notification worker after changing configuration.
+
+Each conversation gets a bot-owned thread under this exact channel. Only the
+configured owner can issue commands or answer questions; DMs, other servers,
+other channels, other people's threads, bots, webhooks, and message edits are
+not agent input. Root-channel text targets the optional unique Master.
+Send `/help`, `/agents`, `/status`, `/read`, `/stop`, `/delete`, and `/photo <path>`
+as **ordinary message text**, not registered Discord application commands.
+`/delete` retains the same exact-process shutdown and no-replay guards as Telegram;
+manually deleting a Discord thread never authorizes agent termination.
+
+Discord supports the same native OMP/OpenCode question choices, multiple selection,
+custom answers, OMP notes, cancellation, accepted-answer receipts, and stale-answer
+guards. Large menus use select controls. For a custom answer or note, use Discord's
+**Reply** action on the bot's exact reply prompt. Resolved menus lose their controls.
+
+Attach JPEG/PNG/WebP images with optional text, or send a Discord **voice message**
+after enabling `[messaging.transcription]` below. Replying to your voice messages
+includes their transcription as quoted context; replying to your or this bot's
+images includes the referenced image and caption. The same download limits,
+target revalidation, ordered two-image submission, and confirmed transcription
+echoes apply. Ordinary audio-file uploads are not voice messages.
+
+Discord replies use native Markdown and split within its **2,000 UTF-16-unit**
+message limit. Progress keeps the newest text within that limit; final answers
+remain separate. Snapshots and notices stay literal. Mentions never notify users
+or roles, and link previews are suppressed. Discord auto-archived, unlocked threads
+can be reopened when sending; Muxscope's agent archive/resume identity remains local.
+Locked threads fail closed.
+
+Discord checkpoints are isolated by bot, owner, server, and parent channel:
+`messaging-discord-<account-scope>-<owner>.json` in the notification state directory.
+Gateway sessions and message/attachment contents are not persisted. Reconnecting
+resumes an available Gateway session; a fresh worker establishes a new Gateway
+session rather than replaying channel history. Messages sent while the worker is
+offline are not backfilled. Uncertain mutations are never retried automatically.
+
+#### Shared conversation behavior
+
 **OMP, Codex, Claude Code, OpenCode, Gemini CLI, and Aider** on `messaging.socket`
-are routed. Unknown providers are not routed. Telegram is the first transport; conversation
-bindings and routing use a platform-neutral boundary, with no Discord adapter yet.
+are routed on both platforms. They share the same commands, exact-identity
+guards, transcript delivery, native question handling, image paths, and transcription.
 
 Each conversation gets a topic named `▶ project / conversation title`. The leading
 symbol comes from observed agent state: `▶` running, `✓` ready/finished, `?` pending
@@ -231,7 +304,7 @@ topic name to that agent, regardless of provider; it does not own Telegram.
   the final submission check. Pending questions, approvals, unknown state,
   restarted agents, and ambiguous targets reject ordinary input. Review
   provider safety checks interactively in the terminal; messaging never approves
-  them. Bots, other senders, non-private chats, edits, unsupported media, and
+  them. Bots, other senders, out-of-scope chats/channels, edits, unsupported media, and
   service events are not forwarded.
 - **OMP and Codex:** completed assistant replies come from the exact transcript,
   not screen scraping. User messages, thinking, and tool output are excluded.
@@ -244,7 +317,7 @@ topic name to that agent, regardless of provider; it does not own Telegram.
   contents. Restarting the worker does not repeat an unchanged completion; a
   replacement process establishes a new terminal baseline.
 
-Replies use `pulldown-cmark` and Telegram formatting entities for bold, links,
+Telegram replies use `pulldown-cmark` and formatting entities for bold, links,
 inline code, and fenced code blocks. Long replies split at safe Unicode boundaries
 while retaining formatting. Snapshots/notices stay literal and link previews are
 disabled. HTTP requests run in-process with bounded deadlines; only explicit
@@ -256,8 +329,9 @@ It contains only confirmed, user-visible assistant commentary from the exact
 conversation transcript. Tool activity notices, private reasoning, tool output,
 and arguments are not exported.
 Updates are throttled to about once every two seconds. The message keeps the
-newest text within **4,000 UTF-16 units**, including its header, and stays plain
-text. The completed answer is sent separately with the usual formatting and images.
+newest text within **4,000 UTF-16 units on Telegram** or **2,000 on Discord**,
+including its header and formatting escapes, and stays literal.
+The completed answer is sent separately with the usual formatting and images.
 OMP's in-turn transcript rewrites preserve progress and final-reply cursors only
 when the last consumed, identified record is found unchanged and unambiguous within
 the bounded recovery scan. Unknown replacements still baseline without replay.
@@ -279,8 +353,8 @@ labelled terminal snapshots. This feature does not require an extension reload.
 | Claude Code, Gemini CLI, Aider | Answer in the provider terminal | Private file, caption, and exact local path | Use `/photo <path>` |
 
 Question buttons are bound to the exact process, session, topic, question, and
-current page. Custom answers and OMP notes use Telegram's reply prompt: reply to
-that prompt, not an unrelated message. Local answers win normally; stale buttons
+current page. Custom answers and OMP notes use a bot reply prompt: reply to
+that exact prompt using your client's Reply action. Local answers win normally; stale buttons
 and old question replies cannot become new agent prompts. Question content and
 answers stay in memory, not the messaging checkpoint. Provider permission dialogs
 are never exposed as answerable questions.
@@ -289,7 +363,7 @@ menu messages; the question text stays visible. Answering locally also clears th
 buttons on the next scan. Only message IDs are checkpointed, so cleanup survives a
 worker restart without storing questions or answers. Failed or uncertain answers
 keep their controls; uncertain keyboard edits are not replayed.
-Telegram answers also receive a persistent plain-text receipt showing the question
+Accepted answers also receive a persistent plain-text receipt showing the question
 and accepted choices, custom answers, and notes (or cancellation). The receipt is
 sent only after native acceptance, not for rejected or uncertain answers. Receipt
 text is never checkpointed; uncertain receipt delivery never resubmits the answer
@@ -301,7 +375,7 @@ and **64 million pixels**. For non-native providers, the acknowledgement explici
 identifies file/path delivery rather than claiming a native attachment. Cached
 files have private permissions, random names, a 24-hour retention period, and a
 128 MiB/256-file limit; a full cache rejects new files rather than deleting fresh
-ones. Photo captions are never interpreted as Telegram commands.
+ones. Photo captions are never interpreted as messaging commands.
 
 Reply directly to an image in the same chat/topic to include the actual image
 and its original caption as quoted context alongside your new message. This
@@ -330,8 +404,8 @@ Muxscope retains the checkpoint instead of submitting the image or answer again.
 
 #### Voice prompts
 
-Telegram voice notes can become ordinary text prompts for any supported agent.
-Enable transcription separately from the Telegram adapter:
+Telegram voice notes and Discord voice messages can become ordinary text prompts
+for any supported agent. Enable transcription separately from either adapter:
 
 ```toml
 [messaging.transcription]
@@ -348,12 +422,12 @@ transcriber: mono 24 kHz WAV is sent to ChatGPT's **undocumented Codex Desktop
 transcription endpoint**, not the paid OpenAI Audio API or CLIProxyAPI. Subscription
 access and endpoint compatibility are required; there is no paid fallback.
 
-Send a voice note in the exact agent topic, or in the root chat for the configured
-unique Master. Voice notes are limited to **20 MiB and five minutes**, decoded
+Send a voice message in the exact agent topic/thread, or in the root chat/channel
+for the configured unique Master. Voice messages are limited to **20 MiB and five minutes**, decoded
 without persistent recording files, and transcribed within the configured deadline
 (1–120 seconds, default 60). Audio is sent to OpenAI for transcription; Muxscope
 does not persist recordings or transcripts locally. Transcription runs in the existing
-messaging worker, so other messaging work waits while a note is processed.
+messaging worker; other work on that transport waits, but the other transport remains independent.
 
 Reply directly to one of your voice notes in the same chat/topic to include its
 transcription as quoted context alongside your new text, voice note, or photo.
@@ -363,7 +437,7 @@ submitted; the new message is never sent without its voice context.
 
 After the agent confirms prompt submission, Muxscope posts the exact transcription
 back as plain text in the same topic (or root chat), labelled “Voice message sent
-to agent,” so it remains in Telegram history. Failed or uncertain submissions
+to agent,” so it remains in that platform's history. Failed or uncertain submissions
 do not produce a sent-transcript message. An uncertain echo delivery is not replayed
 and never causes the prompt to be submitted again.
 
@@ -371,26 +445,27 @@ The target may be idle, ready, or running, but must have no pending question or
 approval. Identity and state are checked again after transcription; a changed
 agent receives nothing.
 Voice cannot answer question menus or approve provider actions. Spoken slash
-commands are literal prompt text, never Telegram bot commands. Download,
+commands are literal prompt text, never messaging commands. Download,
 transcription, or validation failures submit nothing; uncertain input receipts
 retain the existing no-replay checkpoint.
 
 Transcription is a transport-independent `Audio`/`Transcriber` interface. OpenAI
-is the implemented backend; a future ElevenLabs backend or Discord adapter can
-reuse the same guarded prompt path without depending on Telegram.
+is the implemented backend; Telegram and Discord reuse the same guarded prompt
+path. A future ElevenLabs backend does not need transport-specific routing.
 
-Private state lives in
-`${XDG_STATE_HOME:-~/.local/state}/muxscope/notifications/messaging-telegram-<bot>-<owner>.json`.
+Private state lives in `${XDG_STATE_HOME:-~/.local/state}/muxscope/notifications/`,
+using `messaging-telegram-<bot>-<owner>.json` for Telegram and separately scoped
+`messaging-discord-<account-scope>-<owner>.json` files for Discord.
 It contains destination bindings, transcript cursors, update offsets, and delivery
 checkpoints—not credentials, prompts, replies, or live MCP handles. Corrupt,
 foreign-scope, symlinked, or externally changed state fails closed. An uncertain
 operation pauses its destination without blocking unrelated topics. Stop the
-worker and inspect Telegram plus the exact agent terminal before repairing a pending
+worker and inspect the affected platform plus the exact agent terminal before repairing a pending
 checkpoint; do not clear it merely to force a retry. Diagnostics are in the same
 directory's `worker.log`.
 
-Telegram bot chats are **not end-to-end encrypted**. This is configuration
-separation, not a sandbox against other processes running as your Linux user.
+Telegram bot chats and Discord bot channels are **not end-to-end encrypted**.
+This is configuration separation, not a sandbox against other processes running as your Linux user.
 Avoid requesting snapshots of unrelated private terminal content.
 
 #### Optional dedicated OMP Master

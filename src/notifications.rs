@@ -224,7 +224,7 @@ fn ensure_enabled(settings: &Settings) -> Result<()> {
 }
 
 fn ensure_worker_enabled(config: &Config) -> Result<()> {
-    if config.messaging.telegram.is_none() {
+    if !config.messaging.enabled() {
         ensure_enabled(&config.notifications)?;
     }
     Ok(())
@@ -537,7 +537,7 @@ fn run(
         ready: false,
         desktop: settings.desktop,
         ntfy: settings.ntfy.is_some(),
-        messaging: messaging.telegram.as_ref().map(|_| "starting".into()),
+        messaging: messaging.enabled().then(|| "starting".into()),
     };
     paths.save("status.json", &state)?;
     let dispatcher = Dispatcher::new(&settings)?;

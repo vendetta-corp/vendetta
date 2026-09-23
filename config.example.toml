@@ -51,9 +51,19 @@ include_title = false # Opt in to sending conversation titles, which may be priv
 # owner_id = 123456789
 # pass_item = "pass://SHARE_ID/ITEM_ID" # Token in the selected item's password.
 # token_env = "MUXSCOPE_TELEGRAM_TOKEN" # Alternative to pass_item, never both.
+# Optional Discord, alone or alongside Telegram. Use a private-to-owner text channel.
+# Enable Message Content Intent; allow thread creation/management and attachments.
+# [messaging.discord]
+# owner_id = "123456789012345678" # IDs are quoted decimal strings.
+# guild_id = "234567890123456789"
+# channel_id = "345678901234567890"
+# token_env = "MUXSCOPE_DISCORD_TOKEN"
+# pass_item = "pass://SHARE_ID/ITEM_ID" # Alternative to token_env, never both.
+# One bot-owned thread per conversation; ordinary /help text lists all commands.
+# Discord progress/replies fit 2,000 UTF-16 units; mentions and previews suppressed.
 # Optional voice-to-text, shared across messaging transports. Requires ffmpeg.
 # Uses the existing Codex subscription login, not paid OpenAI API credentials.
-# Confirmed voice submissions echo their transcription into the same Telegram history.
+# Confirmed voice submissions echo their transcription into the originating history.
 # Replies to same-chat/topic voice notes include their transcription as context.
 # [messaging.transcription]
 # provider = "openai"

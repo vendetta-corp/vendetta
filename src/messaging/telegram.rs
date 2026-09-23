@@ -1199,7 +1199,7 @@ fn wait_until(deadline: Instant, stop: &AtomicBool) -> Result<()> {
     }
 }
 
-fn load_pass(item: &str, stop: &AtomicBool) -> Result<String> {
+pub(super) fn load_pass(item: &str, stop: &AtomicBool) -> Result<String> {
     let valid = item.strip_prefix("pass://").is_some_and(|item| {
         let mut parts = item.split('/');
         matches!((parts.next(), parts.next(), parts.next()), (Some(share), Some(item), None)

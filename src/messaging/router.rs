@@ -1660,7 +1660,7 @@ impl Router {
             } else {
                 let path = self.media.put(&image)?;
                 prompt = format!(
-                    "{prompt}{}Telegram photo delivered as a private local image file (not a native attachment): {}\nRead it with your image/file tool. The file expires after 24 hours; native provider permissions still apply.",
+                    "{prompt}{}Messaging photo delivered as a private local image file (not a native attachment): {}\nRead it with your image/file tool. The file expires after 24 hours; native provider permissions still apply.",
                     if prompt.is_empty() { "" } else { "\n\n" },
                     serde_json::to_string(&path)?
                 );

@@ -1,3 +1,4 @@
+mod discord;
 mod photo_cache;
 mod questions;
 mod replies;
@@ -18,6 +19,7 @@ pub struct Settings {
     pub socket: Option<PathBuf>,
     pub master_project: String,
     pub telegram: Option<TelegramSettings>,
+    pub discord: Option<DiscordSettings>,
     pub(crate) transcription: Option<crate::transcription::Settings>,
 }
 
@@ -29,11 +31,27 @@ pub struct TelegramSettings {
     pub pass_item: Option<String>,
 }
 
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DiscordSettings {
+    pub owner_id: String,
+    pub guild_id: String,
+    pub channel_id: String,
+    pub token_env: Option<String>,
+    pub pass_item: Option<String>,
+}
+
+impl Settings {
+    pub(crate) fn enabled(&self) -> bool {
+        self.telegram.is_some() || self.discord.is_some()
+    }
+}
+
 pub fn validate(settings: &Settings) -> Result<()> {
     if let Some(transcription) = &settings.transcription {
         crate::transcription::validate(transcription)?;
     }
-    if let Some(telegram) = &settings.telegram {
+    if settings.enabled() {
         ensure!(
             settings
                 .socket
@@ -41,6 +59,8 @@ pub fn validate(settings: &Settings) -> Result<()> {
                 .is_some_and(|path| path.is_absolute()),
             "messaging.socket must be an absolute tmux socket path"
         );
+    }
+    if let Some(telegram) = &settings.telegram {
         ensure!(
             telegram.owner_id > 0,
             "messaging.telegram.owner_id must be positive"
@@ -67,6 +87,41 @@ pub fn validate(settings: &Settings) -> Result<()> {
                         .iter()
                         .all(|part| !part.is_empty() && !part.chars().any(char::is_whitespace)),
                 "messaging.telegram.pass_item must identify one Proton Pass item"
+            );
+        }
+    }
+    if let Some(discord) = &settings.discord {
+        for (field, value) in [
+            ("owner_id", &discord.owner_id),
+            ("guild_id", &discord.guild_id),
+            ("channel_id", &discord.channel_id),
+        ] {
+            ensure!(
+                value
+                    .parse::<u64>()
+                    .is_ok_and(|id| id > 0 && id.to_string() == *value),
+                "messaging.discord.{field} must be a canonical positive Discord ID string"
+            );
+        }
+        ensure!(
+            discord.token_env.is_some() != discord.pass_item.is_some(),
+            "Configure exactly one of messaging.discord.token_env or pass_item"
+        );
+        if let Some(name) = &discord.token_env {
+            ensure!(
+                !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'),
+                "Invalid messaging Discord token environment variable"
+            );
+        }
+        if let Some(item) = &discord.pass_item {
+            let mut pieces = item.strip_prefix("pass://").unwrap_or_default().split('/');
+            ensure!(
+                matches!((pieces.next(), pieces.next(), pieces.next()),
+                    (Some(share), Some(item), None)
+                    if !share.is_empty() && !item.is_empty()
+                        && !share.chars().any(char::is_whitespace)
+                        && !item.chars().any(char::is_whitespace)),
+                "messaging.discord.pass_item must identify one Proton Pass item"
             );
         }
     }
@@ -184,70 +239,117 @@ use std::{
 
 pub(crate) struct Runtime {
     stop: Arc<AtomicBool>,
+    workers: Vec<Worker>,
+}
+
+struct Worker {
     health: Arc<AtomicU8>,
-    thread: Option<JoinHandle<()>>,
+    thread: JoinHandle<()>,
+}
+
+enum Backend {
+    Telegram(TelegramSettings),
+    Discord(DiscordSettings),
+}
+
+impl Backend {
+    fn name(&self) -> &'static str {
+        match self {
+            Self::Telegram(_) => "telegram",
+            Self::Discord(_) => "discord",
+        }
+    }
+
+    fn connect(&self, stop: Arc<AtomicBool>) -> Result<Box<dyn Transport>> {
+        match self {
+            Self::Telegram(config) => Ok(Box::new(telegram::Telegram::connect(config, stop)?)),
+            Self::Discord(config) => Ok(Box::new(discord::Discord::connect(config, stop)?)),
+        }
+    }
 }
 
 impl Runtime {
     pub(crate) fn start(settings: Settings, directory: PathBuf) -> Result<Option<Self>> {
         validate(&settings)?;
-        let Some(config) = settings.telegram else {
+        if !settings.enabled() {
             return Ok(None);
-        };
+        }
         let socket = settings.socket.expect("validated messaging socket");
-        let stop = Arc::new(AtomicBool::new(false));
-        let health = Arc::new(AtomicU8::new(0));
-        let shutdown = stop.clone();
-        let status = health.clone();
-        let thread = thread::Builder::new()
-            .name("messaging".into())
-            .spawn(move || {
-                while !shutdown.load(Ordering::Acquire) {
-                    let connected = (|| -> Result<router::Router> {
-                        let transport = telegram::Telegram::connect(&config, shutdown.clone())?;
-                        let path = directory.join(format!(
-                            "messaging-{}-{}-{}.json",
-                            transport.platform(), transport.account(), transport.owner()
-                        ));
-                        let control = crate::mcp_control::Control::new(
-                            crate::tmux::Tmux::new(Some(socket.clone()))?
-                        );
-                        let transcriber = settings.transcription.as_ref()
-                            .map(crate::transcription::create).transpose()?;
-                        router::Router::new(path, control, Box::new(transport),
-                            settings.master_project.clone(), shutdown.clone(), transcriber)
-                    })();
-                    match connected {
-                        Ok(mut router) => {
-                            while !shutdown.load(Ordering::Acquire) {
-                                let next = if router.tick().is_ok() { 1 } else { 2 };
-                                if status.swap(next, Ordering::Release) != next && next == 2 {
-                                    eprintln!("Messaging unavailable or blocked; preserving delivery checkpoints");
+        let mut runtime = Self {
+            stop: Arc::new(AtomicBool::new(false)),
+            workers: Vec::new(),
+        };
+        let backends = settings
+            .telegram
+            .map(Backend::Telegram)
+            .into_iter()
+            .chain(settings.discord.map(Backend::Discord));
+        for backend in backends {
+            let health = Arc::new(AtomicU8::new(0));
+            let shutdown = runtime.stop.clone();
+            let status = health.clone();
+            let directory = directory.clone();
+            let socket = socket.clone();
+            let transcription = settings.transcription.clone();
+            let master_project = settings.master_project.clone();
+            let name = backend.name();
+            let thread = thread::Builder::new()
+                .name(format!("messaging-{name}"))
+                .spawn(move || {
+                    while !shutdown.load(Ordering::Acquire) {
+                        let connected = (|| -> Result<router::Router> {
+                            let transport = backend.connect(shutdown.clone())?;
+                            let path = directory.join(format!(
+                                "messaging-{}-{}-{}.json",
+                                transport.platform(), transport.account(), transport.owner()
+                            ));
+                            let control = crate::mcp_control::Control::new(
+                                crate::tmux::Tmux::new(Some(socket.clone()))?
+                            );
+                            let transcriber = transcription.as_ref()
+                                .map(crate::transcription::create).transpose()?;
+                            router::Router::new(path, control, transport,
+                                master_project.clone(), shutdown.clone(), transcriber)
+                        })();
+                        match connected {
+                            Ok(mut router) => {
+                                while !shutdown.load(Ordering::Acquire) {
+                                    let next = if router.tick().is_ok() { 1 } else { 2 };
+                                    if status.swap(next, Ordering::Release) != next && next == 2 {
+                                        eprintln!("{name} messaging unavailable or blocked; preserving delivery checkpoints");
+                                    }
+                                    thread::park_timeout(Duration::from_millis(500));
                                 }
-                                thread::park_timeout(Duration::from_millis(500));
                             }
-                        }
-                        Err(_) => {
-                            if status.swap(2, Ordering::Release) != 2 {
-                                eprintln!("Messaging connection or state unavailable; check credentials and private messaging state");
+                            Err(_) => {
+                                if status.swap(2, Ordering::Release) != 2 {
+                                    eprintln!("{name} messaging connection or state unavailable; check credentials and private messaging state");
+                                }
+                                thread::park_timeout(Duration::from_secs(5));
                             }
-                            thread::park_timeout(Duration::from_secs(5));
                         }
                     }
-                }
-            })?;
-        Ok(Some(Self {
-            stop,
-            health,
-            thread: Some(thread),
-        }))
+                })?;
+            runtime.workers.push(Worker { health, thread });
+        }
+        Ok(Some(runtime))
     }
 
     pub(crate) fn status(&self) -> &str {
-        match self.health.load(Ordering::Acquire) {
-            0 => "starting",
-            1 => "running",
-            _ => "unavailable or blocked",
+        if self
+            .workers
+            .iter()
+            .any(|worker| worker.health.load(Ordering::Acquire) == 2)
+        {
+            "unavailable or blocked"
+        } else if self
+            .workers
+            .iter()
+            .any(|worker| worker.health.load(Ordering::Acquire) == 0)
+        {
+            "starting"
+        } else {
+            "running"
         }
     }
 }
@@ -255,9 +357,54 @@ impl Runtime {
 impl Drop for Runtime {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
-        if let Some(thread) = self.thread.take() {
-            thread.thread().unpark();
-            let _ = thread.join();
+        for worker in &self.workers {
+            worker.thread.thread().unpark();
         }
+        for worker in self.workers.drain(..) {
+            let _ = worker.thread.join();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn discord_settings() -> Settings {
+        Settings {
+            socket: Some("/tmp/muxscope-discord-test.sock".into()),
+            discord: Some(DiscordSettings {
+                owner_id: "123456789012345678".into(),
+                guild_id: "234567890123456789".into(),
+                channel_id: "345678901234567890".into(),
+                token_env: Some("MUXSCOPE_DISCORD_TEST_TOKEN".into()),
+                pass_item: None,
+            }),
+            ..Settings::default()
+        }
+    }
+
+    #[test]
+    fn discord_configuration_requires_exact_scope_and_one_credential_source() {
+        let mut settings = discord_settings();
+        validate(&settings).unwrap();
+        settings.socket = None;
+        assert!(validate(&settings).is_err());
+        settings.socket = Some("relative.sock".into());
+        assert!(validate(&settings).is_err());
+        settings = discord_settings();
+        for id in ["0", "-1", "01", "../123", "18446744073709551616"] {
+            settings.discord.as_mut().unwrap().channel_id = id.into();
+            assert!(validate(&settings).is_err(), "{id}");
+        }
+        settings = discord_settings();
+        settings.discord.as_mut().unwrap().pass_item = Some("pass://share/item".into());
+        assert!(validate(&settings).is_err());
+        settings.discord.as_mut().unwrap().token_env = None;
+        validate(&settings).unwrap();
+        settings.discord.as_mut().unwrap().pass_item = Some("pass://share/item/other".into());
+        assert!(validate(&settings).is_err());
+        settings.discord.as_mut().unwrap().pass_item = None;
+        assert!(validate(&settings).is_err());
     }
 }
