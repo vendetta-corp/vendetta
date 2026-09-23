@@ -11,12 +11,44 @@ fn units(text: &str) -> usize {
     text.encode_utf16().count()
 }
 
-fn escaped_units(character: char) -> usize {
-    character.len_utf16() + usize::from(character.is_ascii_punctuation())
+// Discord's inline delimiters, not CommonMark's entire punctuation alphabet.
+// Block markers are special only at a line boundary (including indentation).
+// See Discord's "Markdown Text 101" headers, subtext, lists and block quotes.
+fn needs_escape(out: &str, character: char, next: Option<char>) -> bool {
+    if matches!(
+        character,
+        '\\' | '*' | '_' | '~' | '`' | '|' | '[' | ']' | '<'
+    ) {
+        return true;
+    }
+    if !matches!(character, '#' | '-' | '>' | '.') {
+        return false;
+    }
+    let line = out
+        .rsplit('\n')
+        .next()
+        .unwrap_or("")
+        .trim_start_matches([' ', '\t']);
+    if character == '.' {
+        return !line.is_empty()
+            && line.bytes().all(|byte| byte.is_ascii_digit())
+            && next.is_some_and(char::is_whitespace);
+    }
+    line.is_empty()
+        && next.is_some_and(|next| {
+            next.is_whitespace()
+                || (character == '#' && next == '#')
+                || (character == '-' && next == '#')
+                || (character == '>' && next == '>')
+        })
 }
 
-fn escape_character(out: &mut String, character: char) {
-    if character.is_ascii_punctuation() {
+fn escaped_units(character: char, escape: bool) -> usize {
+    character.len_utf16() + usize::from(escape)
+}
+
+fn escape_character(out: &mut String, character: char, escape: bool) {
+    if escape {
         out.push('\\');
     }
     out.push(character);
@@ -24,8 +56,10 @@ fn escape_character(out: &mut String, character: char) {
 
 fn escaped(text: &str) -> String {
     let mut result = String::with_capacity(text.len());
-    for character in text.chars() {
-        escape_character(&mut result, character);
+    let mut characters = text.chars().peekable();
+    while let Some(character) = characters.next() {
+        let escape = needs_escape(&result, character, characters.peek().copied());
+        escape_character(&mut result, character, escape);
     }
     result
 }
@@ -46,14 +80,20 @@ fn literal(text: &str, prefix: &str) -> Vec<Rendered> {
     let mut content = prefix.clone();
     let mut count = prefix_units;
     let mut result = Vec::new();
-    for character in text.chars() {
-        let size = escaped_units(character);
+    let mut characters = text.chars().peekable();
+    while let Some(character) = characters.next() {
+        let next = characters.peek().copied();
+        let mut escape = needs_escape(&content, character, next);
+        let mut size = escaped_units(character, escape);
         if count + size > MAX_UNITS {
             result.push(message(content));
             content = prefix.clone();
             count = prefix_units;
+            // A chunk boundary can turn an ordinary hyphen/hash into a block marker.
+            escape = needs_escape(&content, character, next);
+            size = escaped_units(character, escape);
         }
-        escape_character(&mut content, character);
+        escape_character(&mut content, character, escape);
         count += size;
     }
     if count > prefix_units {
@@ -154,25 +194,20 @@ impl Markdown {
         self.pending_breaks = 0;
         if self.seen_text {
             for _ in self.trailing_breaks..count {
-                self.character('\n', false);
+                self.character('\n', false, None);
             }
         }
     }
 
-    fn character(&mut self, character: char, raw: bool) {
-        let size = if raw {
-            character.len_utf16()
-        } else {
-            escaped_units(character)
-        };
+    fn character(&mut self, character: char, raw: bool, next: Option<char>) {
+        let mut escape = !raw && needs_escape(&self.content, character, next);
+        let mut size = escaped_units(character, escape);
         if self.count + self.closing + size > MAX_UNITS {
             self.flush();
+            escape = !raw && needs_escape(&self.content, character, next);
+            size = escaped_units(character, escape);
         }
-        if raw {
-            self.content.push(character);
-        } else {
-            escape_character(&mut self.content, character);
-        }
+        escape_character(&mut self.content, character, escape);
         self.count += size;
         self.has_text = true;
         self.seen_text = true;
@@ -184,10 +219,15 @@ impl Markdown {
     }
 
     fn text(&mut self, text: &str, raw: bool) {
+        self.text_followed_by(text, raw, None);
+    }
+
+    fn text_followed_by(&mut self, text: &str, raw: bool, following: Option<char>) {
         if !text.is_empty() {
             self.breaks();
-            for character in text.chars() {
-                self.character(character, raw);
+            let mut characters = text.chars().peekable();
+            while let Some(character) = characters.next() {
+                self.character(character, raw, characters.peek().copied().or(following));
             }
         }
     }
@@ -267,7 +307,8 @@ fn markdown(text: &str) -> Vec<Rendered> {
     let mut code: Option<(String, String)> = None;
     let options =
         Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS | Options::ENABLE_TABLES;
-    for event in Parser::new_ext(text, options) {
+    let mut events = Parser::new_ext(text, options).peekable();
+    while let Some(event) = events.next() {
         match event {
             Event::Start(tag) => {
                 let end = tag.to_end();
@@ -348,7 +389,16 @@ fn markdown(text: &str) -> Vec<Rendered> {
                 if let Some((_, body)) = &mut code {
                     body.push_str(&text);
                 } else {
-                    out.text(&text, false);
+                    // CommonMark may split an escaped list delimiter from the
+                    // whitespace following it into a separate text event.
+                    let following = match events.peek() {
+                        Some(Event::Text(text) | Event::Html(text) | Event::InlineHtml(text)) => {
+                            text.chars().next()
+                        }
+                        Some(Event::SoftBreak | Event::HardBreak) => Some('\n'),
+                        _ => None,
+                    };
+                    out.text_followed_by(&text, false, following);
                 }
             }
             Event::Code(text) => out.code(&text, None),
@@ -382,15 +432,23 @@ pub(super) fn render_progress(text: &str) -> Rendered {
     let mut count = units(&content);
     let mut start = text.len();
     for (index, character) in text.char_indices().rev() {
-        let size = escaped_units(character);
+        // Bound the tail before its new line-start context is known. Each scalar
+        // needs at most one escape; ordinary punctuation needs none.
+        let escape = matches!(
+            character,
+            '\\' | '*' | '_' | '~' | '`' | '|' | '[' | ']' | '<' | '#' | '-' | '>' | '.'
+        );
+        let size = escaped_units(character, escape);
         if count + size > MAX_UNITS {
             break;
         }
         count += size;
         start = index;
     }
-    for character in text[start..].chars() {
-        escape_character(&mut content, character);
+    let mut characters = text[start..].chars().peekable();
+    while let Some(character) = characters.next() {
+        let escape = needs_escape(&content, character, characters.peek().copied());
+        escape_character(&mut content, character, escape);
     }
     message(content)
 }
@@ -499,13 +557,31 @@ mod tests {
 
     fn unescape(text: &str) -> String {
         let mut result = String::new();
-        let mut characters = text.chars();
+        let mut characters = text.chars().peekable();
         while let Some(character) = characters.next() {
-            result.push(if character == '\\' {
-                characters.next().unwrap()
+            if character == '\\'
+                && characters.peek().is_some_and(|next| {
+                    matches!(
+                        next,
+                        '\\' | '*'
+                            | '_'
+                            | '~'
+                            | '`'
+                            | '|'
+                            | '['
+                            | ']'
+                            | '<'
+                            | '#'
+                            | '-'
+                            | '>'
+                            | '.'
+                    )
+                })
+            {
+                result.push(characters.next().unwrap());
             } else {
-                character
-            });
+                result.push(character);
+            }
         }
         result
     }
@@ -560,8 +636,7 @@ mod tests {
                 assert!(units(text) <= MAX_UNITS);
                 assert_eq!(part.payload["allowed_mentions"], json!({"parse": []}));
                 assert_eq!(part.payload["flags"], 4);
-                assert!(!text.contains("<@"));
-                for (index, _) in text.match_indices('@') {
+                for (index, _) in text.match_indices('<') {
                     assert!(text[..index].ends_with('\\'));
                 }
                 assert!(!text.contains("```"));
@@ -575,6 +650,127 @@ mod tests {
                 });
             }
             assert_eq!(recovered, source);
+        }
+    }
+
+    #[test]
+    fn ordinary_notices_do_not_display_punctuation_backslashes() {
+        for source in [
+            "This update could not be completed and will not be replayed. If input, interrupt, shutdown, topic deletion, or delivery was attempted, its outcome may be uncertain. Inspect the agent terminal before retrying; unresolved topics remain blocked.",
+            "This agent topic is blocked by an uncertain operation or superseded identity. Nothing was sent. Inspect its terminal and messaging state before recovery.",
+            "Image attachments could not be safely loaded. This reply's text is preserved; no images from it were sent. Use /photo with an exact local image path to request a file explicitly.",
+            "Discord HTTP failure (500); not retried; outcome may be uncertain",
+            "Version 1.2, src/main.rs: failed; re-check it! a + b = c @here",
+        ] {
+            for format in [Format::Plain, Format::Markdown] {
+                let rendered = render(source, format);
+                assert_eq!(rendered.iter().map(content).collect::<String>(), source);
+            }
+            let question = render(source, Format::Question);
+            assert_eq!(
+                content(&question[0]),
+                format!("{}{source}", super::super::super::QUESTION_PREFIX)
+            );
+            assert_eq!(
+                content(&render_progress(source)),
+                format!("Agent is running.\n\n{source}")
+            );
+        }
+    }
+
+    #[test]
+    fn literal_block_markers_stay_text_on_every_line() {
+        let source = "# heading\n## heading\n-# subtext\n  - item\n* item\n1. item\n  23. item\n> quote\n>>> quote\n[link](https://example.com)\n**bold** __underline__ ~~strike~~ ||spoiler|| `code`\nC:\\temp\\file";
+        let rendered = render(source, Format::Plain);
+        let text = content(&rendered[0]);
+        assert_eq!(unescape(text), source);
+        for marker in [
+            "\\# heading",
+            "\\## heading",
+            "\\-# subtext",
+            "  \\- item",
+            "\\* item",
+            "1\\. item",
+            "  23\\. item",
+            "\\> quote",
+            "\\>>> quote",
+            "\\[link\\](https://example.com)",
+            "\\*\\*bold\\*\\*",
+            "\\_\\_underline\\_\\_",
+            "\\~\\~strike\\~\\~",
+            "\\|\\|spoiler\\|\\|",
+            "\\`code\\`",
+        ] {
+            assert!(text.contains(marker), "{marker}");
+        }
+        assert_eq!(unescape(r"ordinary\q\;"), r"ordinary\q\;");
+    }
+
+    #[test]
+    fn chunk_boundaries_cannot_activate_block_syntax_or_split_escapes() {
+        for suffix in [
+            "- item",
+            "# heading",
+            "> quote",
+            "1. item",
+            "**bold**",
+            "\\🦀",
+        ] {
+            for padding in [MAX_UNITS - 2, MAX_UNITS - 1, MAX_UNITS] {
+                let source = format!("{}{suffix}", "x".repeat(padding));
+                for format in [Format::Plain, Format::Question] {
+                    let rendered = render(&source, format);
+                    let mut recovered = String::new();
+                    for part in &rendered {
+                        let text = content(part);
+                        assert!(units(text) <= MAX_UNITS);
+                        let body = if matches!(format, Format::Question) {
+                            text.strip_prefix(super::super::super::QUESTION_PREFIX)
+                                .unwrap()
+                        } else {
+                            text
+                        };
+                        assert!(!body.starts_with("- "));
+                        assert!(!body.starts_with("# "));
+                        assert!(!body.starts_with("> "));
+                        assert!(!body.starts_with("1. "));
+                        recovered.push_str(&unescape(body));
+                    }
+                    assert_eq!(recovered, source);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn question_prefixes_remain_exact_across_chunks() {
+        let prefix = super::super::super::QUESTION_REPLY_PREFIX;
+        let source = format!("{prefix}Write a note, or /cancel.");
+        assert_eq!(content(&render(&source, Format::Plain)[0]), source);
+        let question = render(&"*literal* 🦀".repeat(400), Format::Question);
+        for part in question {
+            assert!(content(&part).starts_with(super::super::super::QUESTION_PREFIX));
+            assert!(units(content(&part)) <= MAX_UNITS);
+        }
+    }
+
+    #[test]
+    fn markdown_literal_text_does_not_reactivate_escaped_block_markers() {
+        for (source, visible, protected) in [
+            (r"\# heading", "# heading", r"\# heading"),
+            (r"\- item", "- item", r"\- item"),
+            (r"1\. item", "1. item", r"1\. item"),
+            (r"\> quote", "> quote", r"\> quote"),
+            (
+                r"\[link](https://example.com)",
+                "[link](https://example.com)",
+                r"\[link\]",
+            ),
+        ] {
+            let rendered = render(source, Format::Markdown);
+            let text = rendered.iter().map(content).collect::<String>();
+            assert_eq!(unescape(&text), visible);
+            assert!(text.contains(protected));
         }
     }
 
