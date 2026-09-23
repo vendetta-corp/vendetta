@@ -15,8 +15,9 @@ Provider approval prompts require explicit human interaction in the provider ter
 never approve or bypass them through messages or interrupts. send_message is allowed only \
 when the agent state is idle, input, or running and no structured question is pending. \
 Use require_idle for input that must not reach a running agent. Questions \
-must use their native UI, never blind terminal typing. A successful send is a delivery \
-receipt, not task completion. Read or wait and inspect the result before deciding what to do next. Do not \
+must use their native UI, never blind terminal typing. submitted=true is a delivery \
+receipt, not task completion; submitted=false with rejected=true confirms no terminal submission \
+was attempted. Read or wait and inspect the result before deciding what to do next. Do not \
 blindly retry sends, interrupts, closes, creates, or resumes after an error or timeout: inspect \
 current state first because an action may already have happened. close_agent requires explicit \
 owner authorization to terminate the exact selected agent, including when running or awaiting a \
@@ -424,7 +425,7 @@ fn tools() -> Vec<Value> {
         ),
         tool(
             "send_message",
-            "Submit a literal prompt (up to 64 KiB) to an idle, input, or running agent without interrupting it. List and read first. Set require_idle=true to reject running targets. Never submit approval responses. Approval, unknown, own-ancestor and ambiguous panes are blocked. Returns a delivery receipt, NOT completion. Do not blindly retry.",
+            "Submit a literal prompt (up to 64 KiB) to an idle, input, or running agent without interrupting it. List and read first. Set require_idle=true to reject running targets. Never submit approval responses. Approval, unknown, own-ancestor and ambiguous panes are blocked. submitted=true confirms delivery, NOT completion; submitted=false with rejected=true confirms rejection before terminal submission. Other errors may be uncertain. Do not blindly retry.",
             json!({"id": id, "text": {"type": "string", "minLength": 1}, "require_idle": {"type": "boolean", "default": false}}),
             &["id", "text"],
             false,

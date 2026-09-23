@@ -328,7 +328,9 @@ while True:
                 assert {a['provider']: a['id'] for a in call('list_agents')['agents']} == {
                     p: a['id'] for p, a in by_provider.items()}, 'list changed live handles'
                 for raw_id in (panes['codex'], str(records['codex']['pid']), 'fixture-codex'):
-                    call('send_message', {'id': raw_id, 'text': 'must not arrive'}, error=True)
+                    assert call('send_message', {'id': raw_id, 'text': 'must not arrive'}) == {
+                        'id': raw_id, 'submitted': False, 'rejected': True,
+                    }
                     assert call('close_agent', {'id': raw_id}) == {
                         'id': raw_id, 'terminated': False, 'rejected': True,
                     }
@@ -353,7 +355,10 @@ while True:
                     rejected = other_rpc.request('tools/call', {
                         'name': 'send_message', 'arguments': {'id': handle, 'text': 'wrong connection'},
                     })
-                    assert rejected.get('isError') is True, rejected
+                    assert not rejected.get('isError'), rejected
+                    assert rejected['structuredContent'] == {
+                        'id': handle, 'submitted': False, 'rejected': True,
+                    }, rejected
                 finally:
                     other_rpc.close()
                 records['aider']['session_id'] = ''
@@ -385,7 +390,9 @@ while True:
                 print('PASS initialize, tool discovery, stable conversation/process keys, all-provider list/read, opaque handles, bounded reads')
 
                 for forbidden in ('', ' \t\n', 'escape\x1b[31m', 'control\x03', 'carriage\rreturn'):
-                    call('send_message', {'id': handle, 'text': forbidden}, error=True)
+                    assert call('send_message', {'id': handle, 'text': forbidden}) == {
+                        'id': handle, 'submitted': False, 'rejected': True,
+                    }
                 assert logs['codex'].read_bytes() == b'', 'invalid prompts reached the terminal'
                 message = 'literal ; $(never-run) "quotes" 界\nsecond line'
                 call('send_message', {'id': handle, 'text': message})
@@ -397,12 +404,16 @@ while True:
                 wait_for(lambda: logs['codex'].read_bytes() == expected, 'waiting agent did not receive answer')
                 for state_name in ('approval', 'unknown'):
                     set_state('codex', state_name)
-                    call('send_message', {'id': handle, 'text': 'forbidden'}, error=True)
+                    assert call('send_message', {'id': handle, 'text': 'forbidden'}) == {
+                        'id': handle, 'submitted': False, 'rejected': True,
+                    }
                     if state_name in ('approval', 'unknown'):
                         call('interrupt_agent', {'id': handle}, error=True)
                     assert logs['codex'].read_bytes() == expected, f'{state_name} guard sent input'
                 set_state('codex', 'running')
-                call('send_message', {'id': handle, 'text': 'forbidden', 'require_idle': True}, error=True)
+                assert call('send_message', {'id': handle, 'text': 'forbidden', 'require_idle': True}) == {
+                    'id': handle, 'submitted': False, 'rejected': True,
+                }
                 assert logs['codex'].read_bytes() == expected, 'idle-only input reached a running agent'
                 call('send_message', {'id': handle, 'text': 'while running'})
                 expected += b'\x1b[200~while running\x1b[201~\r'
@@ -413,6 +424,33 @@ while True:
                 wait_for(lambda: logs['codex'].read_bytes() == expected, 'interrupt did not send exactly Ctrl+C')
                 assert all(logs[p].read_bytes() == b'' for p in PROVIDERS if p != 'codex'), 'unrelated pane received input'
                 print('PASS exact literal prompt/Enter, waiting input, guarded states, interrupt, unrelated panes')
+
+                native_directory = hooks / 'interactive'
+                hooks.chmod(0o700)
+                native_directory.mkdir(mode=0o700)
+                native_socket = native_directory / (
+                    f'omp-{records["omp"]["pid"]}-{records["omp"]["process_start"]}.sock'
+                )
+                native_socket.write_text('owned invalid socket fixture')
+                native_socket.chmod(0o600)
+                try:
+                    receipt = call('send_message', {
+                        'id': by_provider['omp']['id'], 'text': 'must not bypass inspection',
+                    })
+                    assert receipt['submitted'] is False and receipt['rejected'] is True, receipt
+                    assert logs['omp'].read_bytes() == b'', 'failed native inspection sent input'
+                finally:
+                    native_socket.unlink()
+                records['omp']['question_pending'] = True
+                set_state('omp', 'input')
+                receipt = call('send_message', {
+                    'id': by_provider['omp']['id'], 'text': 'must not answer a question',
+                })
+                assert receipt['submitted'] is False and receipt['rejected'] is True, receipt
+                assert logs['omp'].read_bytes() == b'', 'ordinary input reached a native question'
+                records['omp']['question_pending'] = False
+                set_state('omp', 'idle')
+                print('PASS native inspection failures reject before any terminal input')
 
                 set_state('codex', 'idle')
                 before = time.monotonic()
@@ -432,9 +470,12 @@ while True:
                 replacement = temp / 'replacement-input'
                 tmux('respawn-pane', '-k', '-t', panes['codex'], sys.executable, str(fixture), 'codex', str(replacement))
                 wait_for(replacement.exists, 'replacement fixture did not start')
-                for tool, extra in (('read_agent', {}), ('send_message', {'text': 'stale'}),
+                for tool, extra in (('read_agent', {}),
                                     ('interrupt_agent', {}), ('wait_for_agent', {'timeout_seconds': 0})):
                     call(tool, {'id': handle, **extra}, error=True)
+                assert call('send_message', {'id': handle, 'text': 'stale'}) == {
+                    'id': handle, 'submitted': False, 'rejected': True,
+                }
                 assert call('close_agent', {'id': handle}) == {
                     'id': handle, 'terminated': False, 'rejected': True,
                 }

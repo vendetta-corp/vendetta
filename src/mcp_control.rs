@@ -569,38 +569,46 @@ impl Control {
             }
             "send_message" => {
                 let args: Send = serde_json::from_value(arguments)?;
-                ensure!(
-                    !args.text.trim().is_empty() && args.text.len() <= 64 * 1024,
-                    "text must contain 1..65536 bytes"
-                );
-                ensure!(
-                    !args
-                        .text
-                        .chars()
-                        .any(|c| c.is_control() && c != '\n' && c != '\t'),
-                    "Control characters are not allowed in prompts"
-                );
-                let (pane, agent) = self.writable(&args.id, !args.require_idle)?;
-                ensure!(
-                    !agent.question_pending,
-                    "Structured questions must be answered through their native dialog"
-                );
-                let start = &self
-                    .agents
-                    .get(&args.id)
-                    .context("Agent identity unavailable")?
-                    .start;
-                ensure!(
-                    crate::interactive::inspect(&agent, start)?
-                        .is_none_or(|inspection| inspection.question.is_none()),
-                    "Structured questions must be answered through their native dialog"
-                );
-                let target = Target::new(&pane)?;
-                let (_, agent) = self.writable(&args.id, !args.require_idle)?;
-                ensure!(
-                    !agent.question_pending,
-                    "A structured question opened before prompt submission"
-                );
+                let ready: Result<Target> = (|| {
+                    ensure!(
+                        !args.text.trim().is_empty() && args.text.len() <= 64 * 1024,
+                        "text must contain 1..65536 bytes"
+                    );
+                    ensure!(
+                        !args
+                            .text
+                            .chars()
+                            .any(|c| c.is_control() && c != '\n' && c != '\t'),
+                        "Control characters are not allowed in prompts"
+                    );
+                    let (pane, agent) = self.writable(&args.id, !args.require_idle)?;
+                    ensure!(
+                        !agent.question_pending,
+                        "Structured questions must be answered through their native dialog"
+                    );
+                    let start = &self
+                        .agents
+                        .get(&args.id)
+                        .context("Agent identity unavailable")?
+                        .start;
+                    ensure!(
+                        crate::interactive::inspect(&agent, start)?
+                            .is_none_or(|inspection| inspection.question.is_none()),
+                        "Structured questions must be answered through their native dialog"
+                    );
+                    let target = Target::new(&pane)?;
+                    let (_, agent) = self.writable(&args.id, !args.require_idle)?;
+                    ensure!(
+                        !agent.question_pending,
+                        "A structured question opened before prompt submission"
+                    );
+                    Ok(target)
+                })();
+                // All checks above are read-only. Unlike a failure after submit
+                // starts, their rejection cannot leave uncertain terminal input.
+                let Ok(target) = ready else {
+                    return Ok(json!({"id":args.id,"submitted":false,"rejected":true}));
+                };
                 target.submit(&self.tmux, &args.text)?;
                 Ok(json!({"id":args.id,"submitted":true,"completed":false}))
             }

@@ -2394,7 +2394,7 @@ impl Router {
         {
             self.state.topics[index].pending = None;
             self.save()?;
-            return self.notice(&update.destination, "The agent changed before accepting the photo. Nothing was submitted; inspect /status before retrying.");
+            return self.notice(&update.destination, "The agent did not accept this prompt. Nothing was submitted. Check /status or its terminal before retrying.");
         }
         ensure!(
             receipt["id"] == current.id && receipt["submitted"] == true,
@@ -3316,6 +3316,7 @@ mod tests {
         after_read: Option<Vec<Value>>,
         fail_discovery: bool,
         fail_input: bool,
+        reject_input: bool,
         fail_create: bool,
         groups_projects: bool,
         group_creates: Vec<String>,
@@ -4941,6 +4942,9 @@ mod tests {
                 }
                 "send_message" | "send_image" => {
                     ensure!(!harness.fail_input, "paste receipt lost");
+                    if harness.reject_input {
+                        return Ok(json!({"id":args["id"],"submitted":false,"rejected":true}));
+                    }
                     Ok(json!({"id":args["id"],"submitted":true,"completed":false}))
                 }
                 "interrupt_agent" => {
@@ -5956,6 +5960,49 @@ mod tests {
         assert!(
             !checkpoint.contains("private first prompt")
                 && !checkpoint.contains("private second prompt")
+        );
+    }
+
+    #[test]
+    fn rejected_history_input_does_not_block_new_prompts_or_replay_after_restart() {
+        let (directory, harness, mut router) = fixture("idle");
+        router.tick().unwrap();
+        let destination = router.state.topics[0].destination.clone().unwrap();
+        harness.lock().reject_input = true;
+        harness.lock().rich_updates.push(historical_update(
+            1,
+            destination.clone(),
+            101,
+            "rejected private input",
+        ));
+        router.tick().unwrap();
+        assert!(router.state.topics[0].pending.is_none());
+        drop(router);
+        harness.lock().reject_input = false;
+        harness.lock().rich_updates = vec![
+            historical_update(2, destination.clone(), 101, "rejected private input"),
+            historical_update(3, destination, 102, "new private input"),
+        ];
+        let mut router = open(
+            directory.path().join("state.json"),
+            harness.clone(),
+            "",
+            Arc::new(AtomicBool::new(false)),
+        );
+        router.tick().unwrap();
+        let calls = mutations(&harness);
+        assert_eq!(
+            calls
+                .iter()
+                .map(|(_, args)| args["text"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            ["rejected private input", "new private input"]
+        );
+        assert!(router.state.topics[0].pending.is_none());
+        let checkpoint = fs::read_to_string(directory.path().join("state.json")).unwrap();
+        assert!(
+            !checkpoint.contains("rejected private input")
+                && !checkpoint.contains("new private input")
         );
     }
 

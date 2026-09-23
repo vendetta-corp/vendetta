@@ -38,7 +38,7 @@ For a binary-only installation, use `cargo build --release --locked` and copy `t
 
 Open **`/hooks` in Codex** to review and trust the new Muxscope hooks. Codex skips new hook definitions until they are trusted. Existing running Codex sessions appear immediately through process and transcript discovery.
 
-Restart omp or use **`/reload`** to load its extension. Running, completed, and `ask` question states come from lifecycle events. Interactive and headless root sessions (including `-p --mode json` and RPC) publish status; in-process task agents cannot overwrite their root's record. Separately launched omp subprocesses publish their own status under their own PID. Native permission dialogs require an omp release that emits `tool_approval_requested` and `tool_approval_resolved`. When extensions are disabled, Muxscope can still detect the process but cannot receive its lifecycle events.
+Restart omp and resume your conversation to load an installed or upgraded extension. OMP's session `/reload` does not reload extension code. Running, completed, and `ask` question states come from lifecycle events. Interactive and headless root sessions (including `-p --mode json` and RPC) publish status; in-process task agents cannot overwrite their root's record. Separately launched omp subprocesses publish their own status under their own PID. Native permission dialogs require an omp release that emits `tool_approval_requested` and `tool_approval_resolved`. When extensions are disabled, Muxscope can still detect the process but cannot receive its lifecycle events.
 
 Claude Code: `muxscope install-claude` merges observer hooks into `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR/settings.json`). Start a new Claude Code session and review the hooks through `/hooks`; Muxscope does not bypass trust or approval controls. Hooks observe prompts starting, tool execution, questions, permission requests, turn completion, and session lifecycle. Subagent events do not overwrite the root session's status.
 
@@ -47,8 +47,9 @@ OpenCode: `muxscope install-opencode` installs `muxscope.ts` under `~/.config/op
 OpenCode's server plugin API does not report ordinary per-client session navigation. Status follows the latest root-session activation (or explicit API session selection); passive updates from older sessions do not replace it.
 
 The same omp/OpenCode integrations provide the optional local question/image
-bridge used by Telegram. Reload omp or restart OpenCode after upgrading the
-integration. Native omp questions require version 18.1.14 or newer; OpenCode
+bridge used by Telegram and Discord. Restart omp/OpenCode after upgrading the
+integration; restarting only Muxscope does not load it into an existing agent.
+Native omp questions require version 18.1.14 or newer; OpenCode
 requires its v2 SDK question/session APIs. If these APIs are unavailable, status
 observation continues but native question/image submission fails closed.
 
@@ -91,7 +92,7 @@ An existing tmux server is required.
 | `list_agents` | List detected agents with connection-local handles, states, projects, pane locations, and stable conversation/process keys. Linked panes are deduplicated. |
 | `read_agent` | Read up to 2,000 terminal lines (default 200), bounded to 256 KiB. This is terminal output, not a complete conversation transcript. |
 | `read_agent_messages` | Read new completed assistant text from an exact OMP/Codex conversation. Omit `cursor` to establish a baseline without replaying history; pass the returned cursor to continue. |
-| `send_message` | Paste literal prompt text and press Enter on an idle, waiting (`input`), or running agent without sending an interrupt. Set `require_idle = true` to reject running targets. A receipt means submitted, not completed. |
+| `send_message` | Paste literal prompt text and press Enter on an idle, waiting (`input`), or running agent without sending an interrupt. Set `require_idle = true` to reject running targets. `submitted = true` means submitted, not completed. `submitted = false, rejected = true` confirms rejection before terminal submission; an error after submission starts remains uncertain. |
 | `interrupt_agent` | Send Ctrl+C to a running, idle, or waiting agent without closing its window. |
 | `close_agent` | With explicit owner authorization, send SIGTERM once to the exact pinned agent PID and wait up to five seconds for confirmed exit. Does not signal other processes or remove conversation files. Direct-exec tmux panes may end naturally; shell-hosted panes remain. No escalation or automatic retry. |
 | `create_agent` | Launch Codex, omp, Claude Code, or OpenCode in a new detached tmux session, using `provider`, an existing absolute `cwd`, and a unique `project` session name. No initial prompt or permission-bypass flags. |
@@ -356,6 +357,10 @@ topic name to that agent, regardless of provider; it does not own Telegram.
   unique, live configured Master.
   Text and its submit key are delivered in one terminal input burst, so OMP's
   large-paste menu cannot consume the submit key and leave an unsent draft.
+  Read-only preflight failures, including unavailable native question inspection,
+  return a confirmed rejection without retaining an uncertain-input checkpoint.
+  The rejected message is not replayed; a new owner message is required after
+  resolving the cause. Errors after terminal submission starts remain uncertain.
 - Voice and photo input use the same idle/ready/running policy as text, including
   the final submission check. Pending questions, approvals, unknown state,
   restarted agents, and ambiguous targets reject ordinary input. Review
