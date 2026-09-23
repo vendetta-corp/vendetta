@@ -215,6 +215,16 @@ pub(crate) struct Rendered {
     pub payload: Value,
 }
 
+/// A metadata rename never shares the agent-input uncertainty checkpoint.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RenameOutcome {
+    Applied,
+    /// The platform explicitly rejected the mutation; retry no sooner than this delay.
+    Deferred(Duration),
+    /// A mutation was attempted but its result could not be confirmed.
+    Uncertain,
+}
+
 pub(crate) trait Transport: Send {
     fn platform(&self) -> &str;
     fn account(&self) -> &str;
@@ -230,7 +240,10 @@ pub(crate) trait Transport: Send {
     fn groups_projects(&self) -> bool;
     fn create_group(&mut self, project: &str) -> Result<String>;
     fn create(&mut self, name: &str, group: Option<&str>) -> Result<Destination>;
-    fn rename(&mut self, destination: &Destination, name: &str) -> Result<()>;
+    /// Errors guarantee that no rename mutation was attempted.
+    fn rename(&mut self, destination: &Destination, name: &str) -> Result<RenameOutcome>;
+    /// Read-only confirmation; unsupported platforms return false.
+    fn confirm_rename(&mut self, destination: &Destination, name: &str) -> Result<bool>;
     fn delete_topic(&mut self, destination: &Destination) -> Result<()>;
     fn render(&self, text: &str, format: Format) -> Result<Vec<Rendered>>;
     fn render_progress(&self, text: &str) -> Result<Rendered>;

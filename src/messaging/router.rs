@@ -1,5 +1,5 @@
 use super::{
-    Destination, Format, HistoryCursor, Incoming, Transport,
+    Destination, Format, HistoryCursor, Incoming, RenameOutcome, Transport,
     photo_cache::Cache,
     questions::{Action, Draft},
 };
@@ -29,6 +29,7 @@ const UPDATES_PER_TICK: usize = 16;
 const PAGES_PER_TICK: usize = 4;
 const CHUNKS_PER_DRAIN: usize = 16;
 const MAX_QUESTION_MENUS: usize = 128;
+const RENAME_RECHECK: Duration = Duration::from_secs(30);
 // Linux flags, matching the notification worker's no-follow state handling.
 const NOFOLLOW: i32 = 0x20000;
 const NONBLOCK: i32 = 0x800;
@@ -101,7 +102,6 @@ enum Pending {
     Interrupt { sequence: i64 },
     Terminate { sequence: i64 },
     DeleteTopic { sequence: i64 },
-    Rename,
     // Historical receipts stay blocked until explicitly inspected; private-chat
     // archive/resume no longer issues these unsupported remote operations.
     Close,
@@ -109,6 +109,13 @@ enum Pending {
     // An imported uncertain notice or incompatible partial delivery remains blocked.
     Notice,
     Blocked,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct RenameIntent {
+    // None means the attempted target is unknown, not permission to try a new name.
+    name: Option<String>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -159,6 +166,10 @@ struct Topic {
     session_known: bool,
     destination: Option<Destination>,
     name: String,
+    #[serde(default)]
+    rename: Option<RenameIntent>,
+    #[serde(default)]
+    rename_after_ms: Option<i64>,
     closed: bool,
     #[serde(default)]
     deleted: bool,
@@ -502,6 +513,16 @@ impl State {
                         .as_ref()
                         .is_none_or(|cursor| cursor.len() <= 8192),
                 "Invalid or duplicate agent topic metadata"
+            );
+            ensure!(
+                topic.rename_after_ms.is_none_or(|after| after >= 0)
+                    && topic.rename.as_ref().is_none_or(|intent| {
+                        topic.destination.is_some()
+                            && intent.name.as_deref().is_none_or(|name| {
+                                bounded(name, 512) && name.encode_utf16().count() <= 128
+                            })
+                    }),
+                "Invalid cosmetic rename checkpoint"
             );
             ensure!(
                 topic.question_id.as_ref().is_none_or(|id| id.len() == 32
@@ -1553,7 +1574,7 @@ impl Router {
             for agent in &agents {
                 let name = topic_name(agent, master == Some(agent.id.as_str()));
                 lines.push(format!(
-                    "{} [{}] — {}{}",
+                    "{} [{}] — {}{}{}",
                     name,
                     agent.provider,
                     state_label(agent.state),
@@ -1561,6 +1582,13 @@ impl Router {
                         ""
                     } else {
                         " (ambiguous; blocked)"
+                    },
+                    if self.state.topics.iter().any(|topic| {
+                        topic.conversation_key == agent.conversation_key && topic.rename.is_some()
+                    }) {
+                        " (topic title uncertain; routing unaffected)"
+                    } else {
+                        ""
                     }
                 ));
             }
@@ -2137,6 +2165,8 @@ impl Router {
             pending: Some(Pending::Create),
             destination: None,
             name: topic_name(agent, master),
+            rename: None,
+            rename_after_ms: None,
             closed: false,
             deleted: false,
             superseded: false,
@@ -2192,27 +2222,114 @@ impl Router {
     }
 
     fn rename_topic(&mut self, index: usize, name: String) -> Result<()> {
+        self.active()?;
         ensure!(
             self.state.topics[index].pending.is_none(),
             "Topic has an uncertain operation"
         );
-        // Compare final, length-bounded names, not underlying title/spinner changes.
-        if self.state.topics[index].name.trim() == name.trim() {
+        // Cosmetic uncertainty never owns the input/reply checkpoint. An unknown
+        // attempted target cannot be verified and must never issue another rename.
+        if self.state.topics[index]
+            .rename
+            .as_ref()
+            .is_some_and(|intent| intent.name.is_none())
+        {
+            return Ok(());
+        }
+        // Compare final, length-bounded names before allocating or reading the clock.
+        if self.state.topics[index].rename.is_none()
+            && self.state.topics[index].name.trim() == name.trim()
+        {
+            return Ok(());
+        }
+        let now = i64::try_from(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)?
+                .as_millis(),
+        )?;
+        if self.state.topics[index]
+            .rename_after_ms
+            .is_some_and(|after| now < after)
+        {
             return Ok(());
         }
         let destination = self.state.topics[index]
             .destination
             .clone()
             .context("Agent topic is unbound")?;
-        self.state.topics[index].pending = Some(Pending::Rename);
+        if let Some(target) = self.state.topics[index]
+            .rename
+            .as_ref()
+            .and_then(|intent| intent.name.clone())
+        {
+            // Persist the read throttle before querying, including across restart.
+            self.state.topics[index].rename_after_ms =
+                Some(now.saturating_add(RENAME_RECHECK.as_millis() as i64));
+            self.save()?;
+            self.active()?;
+            match self.transport.confirm_rename(&destination, &target) {
+                Ok(true) => {
+                    self.state.topics[index].name = target;
+                    self.state.topics[index].rename = None;
+                    self.state.topics[index].rename_after_ms = None;
+                    self.save()?;
+                }
+                Ok(false) => {}
+                Err(_) => {
+                    eprintln!(
+                        "Topic title confirmation failed; rename remains uncertain, routing continues"
+                    );
+                }
+            }
+            return self.active();
+        }
+        self.state.topics[index].rename = Some(RenameIntent {
+            name: Some(name.clone()),
+        });
+        self.state.topics[index].rename_after_ms =
+            Some(now.saturating_add(RENAME_RECHECK.as_millis() as i64));
         self.save()?;
         self.active()?;
-        self.transport
-            .rename(&destination, &name)
-            .map_err(|_| anyhow::anyhow!("Topic rename outcome is uncertain"))?;
-        self.state.topics[index].name = name;
-        self.state.topics[index].pending = None;
-        self.save()
+        match self.transport.rename(&destination, &name) {
+            Ok(RenameOutcome::Applied) => {
+                self.state.topics[index].name = name;
+                self.state.topics[index].rename = None;
+                self.state.topics[index].rename_after_ms = None;
+                self.save()?;
+            }
+            Ok(RenameOutcome::Deferred(delay)) => {
+                // An explicit rejection is safe to retry, using the latest desired
+                // name rather than replaying the rejected target after the delay.
+                let delay = delay.max(Duration::from_secs(1));
+                // Anchor retry_after to receipt time, not the earlier dispatch;
+                // round up milliseconds and freeze rather than truncate overflow.
+                let after = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .ok()
+                    .and_then(|received| {
+                        i64::try_from(
+                            received
+                                .saturating_add(delay)
+                                .as_nanos()
+                                .div_ceil(1_000_000),
+                        )
+                        .ok()
+                    })
+                    .unwrap_or(i64::MAX);
+                self.state.topics[index].rename = None;
+                self.state.topics[index].rename_after_ms = Some(after);
+                self.save()?;
+            }
+            Ok(RenameOutcome::Uncertain) => {}
+            Err(_) => {
+                // Transport errors guarantee dispatch never happened. Keep the
+                // cooldown, but do not leave a false uncertain mutation receipt.
+                self.state.topics[index].rename = None;
+                self.save()?;
+                eprintln!("Topic title update failed before dispatch; routing continues");
+            }
+        }
+        self.active()
     }
 
     fn sync_topic(&mut self, index: usize, agent: &Agent, master: bool) -> Result<()> {
@@ -2674,6 +2791,14 @@ mod tests {
         send_attempts: usize,
         creates: usize,
         renamed: Vec<String>,
+        rename_outcomes: std::collections::VecDeque<RenameOutcome>,
+        fail_rename_read: bool,
+        rename_reads: usize,
+        confirmed_names: Vec<String>,
+        remote_name: Option<String>,
+        fail_confirm: bool,
+        break_store_on_rename: Option<PathBuf>,
+        stop_after_rename: Option<Arc<AtomicBool>>,
         deleted_topics: Vec<Destination>,
         fail_delete: bool,
         fail_close: bool,
@@ -2807,9 +2932,27 @@ mod tests {
                 .unwrap_or_else(|| group.map(str::to_owned));
             Ok(destination)
         }
-        fn rename(&mut self, _destination: &Destination, name: &str) -> Result<()> {
-            self.0.lock().renamed.push(name.into());
-            Ok(())
+        fn rename(&mut self, _destination: &Destination, name: &str) -> Result<RenameOutcome> {
+            let mut harness = self.0.lock();
+            harness.rename_reads += 1;
+            ensure!(!harness.fail_rename_read, "pre-dispatch read failed");
+            harness.renamed.push(name.into());
+            if let Some(path) = &harness.break_store_on_rename {
+                fs::write(path, b"external repair in progress").unwrap();
+            }
+            if let Some(stop) = &harness.stop_after_rename {
+                stop.store(true, Ordering::Release);
+            }
+            Ok(harness
+                .rename_outcomes
+                .pop_front()
+                .unwrap_or(RenameOutcome::Applied))
+        }
+        fn confirm_rename(&mut self, _destination: &Destination, name: &str) -> Result<bool> {
+            let mut harness = self.0.lock();
+            harness.confirmed_names.push(name.into());
+            ensure!(!harness.fail_confirm, "confirmation read failed");
+            Ok(harness.remote_name.as_deref() == Some(name))
         }
         fn delete_topic(&mut self, destination: &Destination) -> Result<()> {
             let mut harness = self.0.lock();
@@ -3532,6 +3675,346 @@ mod tests {
         harness.lock().agents[0]["title"] = json!("New title ");
         router.tick().unwrap();
         assert_eq!(harness.lock().renamed.len(), 1);
+    }
+
+    #[test]
+    fn uncertain_rename_routes_input_and_final_replies_once_across_restart() {
+        let (directory, harness, mut router) = fixture("idle");
+        router.tick().unwrap();
+        let confirmed = router.state.topics[0].name.clone();
+        {
+            let mut harness = harness.lock();
+            harness.agents[0]["title"] = json!("New title");
+            harness.rename_outcomes.push_back(RenameOutcome::Uncertain);
+            harness.batches.insert(
+                Some("baseline".into()),
+                batch("finished", &[("reply", "final reply")], false),
+            );
+        }
+        update(&mut router, &harness, 1, "private prompt", false);
+        router.tick().unwrap();
+        assert_eq!(mutations(&harness).len(), 1);
+        assert_eq!(replies(&harness), ["final reply"]);
+        assert_eq!(router.state.topics[0].name, confirmed);
+        assert!(router.state.topics[0].pending.is_none());
+        drop(router);
+        let mut resumed = open(
+            directory.path().join("state.json"),
+            harness.clone(),
+            "",
+            Arc::new(AtomicBool::new(false)),
+        );
+        resumed.tick().unwrap();
+        resumed.state.topics[0].rename_after_ms = Some(0);
+        resumed.tick().unwrap();
+        resumed.tick().unwrap();
+        assert_eq!(harness.lock().renamed, ["✓ project / New title"]);
+        assert_eq!(harness.lock().confirmed_names, ["✓ project / New title"]);
+        assert_eq!(mutations(&harness).len(), 1);
+        assert_eq!(replies(&harness), ["final reply"]);
+        update(&mut resumed, &harness, 2, "/agents", false);
+        resumed.tick().unwrap();
+        assert!(harness.lock().sent.iter().any(|message| {
+            message["text"].as_str().is_some_and(|text| {
+                text.contains("topic title uncertain") && !text.contains("private prompt")
+            })
+        }));
+    }
+
+    #[test]
+    fn unknown_rename_target_never_reads_or_replays_and_lifecycle_continues() {
+        let (directory, harness, mut router) = fixture("idle");
+        router.tick().unwrap();
+        router.state.topics[0].rename = Some(RenameIntent { name: None });
+        router.save().unwrap();
+        drop(router);
+        let mut resumed = open(
+            directory.path().join("state.json"),
+            harness.clone(),
+            "",
+            Arc::new(AtomicBool::new(false)),
+        );
+        {
+            let mut harness = harness.lock();
+            harness.agents[0]["id"] = json!("replacement");
+            harness.agents[0]["process_key"] = json!("replacement-process");
+            harness.agents[0]["title"] = json!("Changed title");
+        }
+        update(&mut resumed, &harness, 1, "new owner input", false);
+        resumed.tick().unwrap();
+        assert_eq!(mutations(&harness)[0].1["id"], "replacement");
+        assert_eq!(resumed.state.topics[0].process_key, "replacement-process");
+        harness.lock().agents.clear();
+        harness.lock().batches.insert(
+            Some("baseline".into()),
+            batch("finished", &[("reply", "last reply")], false),
+        );
+        resumed.tick().unwrap();
+        resumed.tick().unwrap();
+        assert!(resumed.state.topics[0].closed);
+        assert_eq!(replies(&harness), ["last reply"]);
+        harness.lock().agents.push(agent("idle"));
+        resumed.tick().unwrap();
+        assert!(!resumed.state.topics[0].closed);
+        assert!(harness.lock().renamed.is_empty());
+        assert!(harness.lock().confirmed_names.is_empty());
+        let persisted: Value =
+            serde_json::from_slice(&fs::read(directory.path().join("state.json")).unwrap())
+                .unwrap();
+        assert_eq!(persisted["topics"][0]["rename"], json!({"name":null}));
+        assert!(persisted["topics"][0]["pending"].is_null());
+    }
+
+    #[test]
+    fn confirmed_rename_uses_only_read_and_clears_exact_target() {
+        let (_directory, harness, mut router) = fixture("idle");
+        router.tick().unwrap();
+        {
+            let mut harness = harness.lock();
+            harness.agents[0]["title"] = json!("New title");
+            harness.rename_outcomes.push_back(RenameOutcome::Uncertain);
+        }
+        router.tick().unwrap();
+        router.state.topics[0].rename_after_ms = Some(0);
+        harness.lock().remote_name = Some("✓ project / New title".into());
+        router.tick().unwrap();
+        router.tick().unwrap();
+        assert_eq!(harness.lock().renamed.len(), 1);
+        assert_eq!(harness.lock().confirmed_names, ["✓ project / New title"]);
+        assert_eq!(router.state.topics[0].name, "✓ project / New title");
+        assert!(router.state.topics[0].rename.is_none());
+    }
+
+    #[test]
+    fn failed_rename_confirmation_is_throttled_without_blocking_delivery() {
+        let (directory, harness, mut router) = fixture("idle");
+        router.tick().unwrap();
+        router.state.topics[0].rename = Some(RenameIntent {
+            name: Some("✓ project / Earlier title".into()),
+        });
+        harness.lock().fail_confirm = true;
+        update(&mut router, &harness, 1, "first input", false);
+        router.tick().unwrap();
+        router.tick().unwrap();
+        drop(router);
+        let mut resumed = open(
+            directory.path().join("state.json"),
+            harness.clone(),
+            "",
+            Arc::new(AtomicBool::new(false)),
+        );
+        update(&mut resumed, &harness, 2, "second input", false);
+        resumed.tick().unwrap();
+        assert_eq!(mutations(&harness).len(), 2);
+        assert_eq!(
+            harness.lock().confirmed_names,
+            ["✓ project / Earlier title"]
+        );
+        assert!(harness.lock().renamed.is_empty());
+        assert!(resumed.state.topics[0].rename.is_some());
+    }
+
+    #[test]
+    fn deferred_rename_routes_and_uses_latest_name_after_durable_cooldown() {
+        let (directory, harness, mut router) = fixture("idle");
+        router.tick().unwrap();
+        {
+            let mut harness = harness.lock();
+            harness.agents[0]["title"] = json!("Rejected title");
+            harness
+                .rename_outcomes
+                .push_back(RenameOutcome::Deferred(Duration::from_secs(60)));
+            harness.batches.insert(
+                Some("baseline".into()),
+                batch("finished", &[("reply", "rate limited final")], false),
+            );
+        }
+        update(&mut router, &harness, 1, "input while rate limited", false);
+        router.tick().unwrap();
+        assert!(router.state.topics[0].rename.is_none());
+        assert_eq!(replies(&harness), ["rate limited final"]);
+        assert_eq!(mutations(&harness).len(), 1);
+        drop(router);
+        let mut resumed = open(
+            directory.path().join("state.json"),
+            harness.clone(),
+            "",
+            Arc::new(AtomicBool::new(false)),
+        );
+        harness.lock().agents[0]["title"] = json!("Latest title");
+        resumed.tick().unwrap();
+        assert_eq!(harness.lock().renamed, ["✓ project / Rejected title"]);
+        resumed.state.topics[0].rename_after_ms = Some(0);
+        resumed.tick().unwrap();
+        assert_eq!(
+            harness.lock().renamed,
+            ["✓ project / Rejected title", "✓ project / Latest title"]
+        );
+        assert!(harness.lock().confirmed_names.is_empty());
+        assert_eq!(resumed.state.topics[0].name, "✓ project / Latest title");
+    }
+
+    #[test]
+    fn rename_read_failure_before_dispatch_does_not_poison_routing() {
+        let (_directory, harness, mut router) = fixture("idle");
+        router.tick().unwrap();
+        {
+            let mut harness = harness.lock();
+            harness.agents[0]["title"] = json!("New title");
+            harness.fail_rename_read = true;
+        }
+        update(
+            &mut router,
+            &harness,
+            1,
+            "input despite read failure",
+            false,
+        );
+        router.tick().unwrap();
+        router.tick().unwrap();
+        assert_eq!(mutations(&harness).len(), 1);
+        assert_eq!(harness.lock().rename_reads, 1);
+        assert!(harness.lock().renamed.is_empty());
+        assert!(router.state.topics[0].pending.is_none());
+        assert!(router.state.topics[0].rename.is_none());
+        harness.lock().fail_rename_read = false;
+        router.state.topics[0].rename_after_ms = Some(0);
+        router.tick().unwrap();
+        assert_eq!(harness.lock().renamed, ["✓ project / New title"]);
+    }
+
+    #[test]
+    fn rename_persistence_failure_prevents_further_side_effects() {
+        for after_dispatch in [false, true] {
+            let (directory, harness, mut router) = fixture("idle");
+            router.tick().unwrap();
+            let attempts = harness.lock().send_attempts;
+            let path = directory.path().join("state.json");
+            harness.lock().agents[0]["title"] = json!("New title");
+            if after_dispatch {
+                harness.lock().break_store_on_rename = Some(path);
+            } else {
+                fs::write(path, b"external repair in progress").unwrap();
+            }
+            harness.lock().batches.insert(
+                Some("baseline".into()),
+                batch("finished", &[("reply", "must not send")], false),
+            );
+            update(&mut router, &harness, 1, "must not submit", false);
+            assert!(router.tick().is_err());
+            assert!(router.tick().is_err());
+            assert!(router.store.broken);
+            assert_eq!(harness.lock().renamed.len(), usize::from(after_dispatch));
+            assert_eq!(harness.lock().send_attempts, attempts);
+            assert!(harness.lock().confirmed_names.is_empty());
+            assert!(mutations(&harness).is_empty());
+        }
+    }
+
+    #[test]
+    fn stop_after_rename_prevents_delivery_and_input() {
+        let (_directory, harness, mut router) = fixture("idle");
+        router.tick().unwrap();
+        harness.lock().agents[0]["title"] = json!("New title");
+        harness.lock().stop_after_rename = Some(router.stop.clone());
+        update(&mut router, &harness, 1, "must not submit", false);
+        let attempts = harness.lock().send_attempts;
+        assert!(router.tick().is_err());
+        assert_eq!(harness.lock().renamed.len(), 1);
+        assert_eq!(harness.lock().send_attempts, attempts);
+        assert!(mutations(&harness).is_empty());
+    }
+
+    #[test]
+    fn cosmetic_intent_never_overwrites_uncertain_input_or_reply() {
+        for pending in [
+            Pending::Input { sequence: 1 },
+            Pending::Reply {
+                message_id: "reply".into(),
+                chunk: 0,
+            },
+        ] {
+            let (_directory, harness, mut router) = fixture("idle");
+            router.tick().unwrap();
+            let expected = serde_json::to_value(&pending).unwrap();
+            router.state.topics[0].pending = Some(pending);
+            router.state.topics[0].rename = Some(RenameIntent {
+                name: Some("✓ project / Previous title".into()),
+            });
+            router.save().unwrap();
+            harness.lock().agents[0]["title"] = json!("New title");
+            update(&mut router, &harness, 2, "must not submit", false);
+            assert!(router.tick().is_err());
+            assert!(
+                router
+                    .rename_topic(0, "✓ project / New title".into())
+                    .is_err()
+            );
+            assert_eq!(
+                serde_json::to_value(&router.state.topics[0].pending).unwrap(),
+                expected
+            );
+            assert!(harness.lock().renamed.is_empty());
+            assert!(harness.lock().confirmed_names.is_empty());
+            assert!(mutations(&harness).is_empty());
+            assert!(replies(&harness).is_empty());
+        }
+    }
+
+    #[test]
+    fn uncertain_title_keeps_native_question_controls_working() {
+        let (_directory, harness, mut router) = fixture("input");
+        router.tick().unwrap();
+        router.state.topics[0].rename = Some(RenameIntent { name: None });
+        pending_question(&harness);
+        router.tick().unwrap();
+        let destination = router.state.topics[0].destination.clone().unwrap();
+        let data = button(&harness, "2");
+        click(&harness, 1, destination.clone(), &data);
+        router.tick().unwrap();
+        click(&harness, 2, destination, &data);
+        router.tick().unwrap();
+        assert_eq!(native_answers(&harness).len(), 1);
+        assert_eq!(
+            native_answers(&harness)[0]["answers"][0]["selected_options"],
+            json!(["Choice B sentinel"])
+        );
+        assert!(harness.lock().renamed.is_empty());
+        assert!(mutations(&harness).is_empty());
+        assert!(router.state.topics[0].pending.is_none());
+        assert!(router.state.topics[0].rename.is_some());
+    }
+
+    #[test]
+    fn unrepresentable_rename_deferral_never_retries_early() {
+        let (directory, harness, mut router) = fixture("idle");
+        router.tick().unwrap();
+        harness.lock().agents[0]["title"] = json!("Rate limited title");
+        harness
+            .lock()
+            .rename_outcomes
+            .push_back(RenameOutcome::Deferred(Duration::MAX));
+        router.tick().unwrap();
+        drop(router);
+        let mut resumed = open(
+            directory.path().join("state.json"),
+            harness.clone(),
+            "",
+            Arc::new(AtomicBool::new(false)),
+        );
+        harness.lock().agents[0]["title"] = json!("Latest title");
+        update(
+            &mut resumed,
+            &harness,
+            1,
+            "input during long deferral",
+            false,
+        );
+        resumed.tick().unwrap();
+        assert_eq!(harness.lock().renamed, ["✓ project / Rate limited title"]);
+        assert_eq!(mutations(&harness).len(), 1);
+        assert_eq!(resumed.state.topics[0].rename_after_ms, Some(i64::MAX));
+        assert!(resumed.state.topics[0].rename.is_none());
     }
 
     #[test]

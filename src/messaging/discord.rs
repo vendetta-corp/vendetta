@@ -1,6 +1,6 @@
 use super::{
     Callback, Destination, DiscordSettings, Format, HistoryCursor, Incoming, RemotePhoto,
-    RemoteVoice, Rendered, ReplyPhoto, Transport,
+    RemoteVoice, RenameOutcome, Rendered, ReplyPhoto, Transport,
 };
 use crate::media::{Image, MAX_IMAGE_BYTES};
 use crate::transcription::{Audio, MAX_AUDIO_BYTES, MAX_AUDIO_SECONDS};
@@ -31,6 +31,7 @@ const MAX_CALLBACKS: usize = 64;
 const MEMORY_LIFETIME: Duration = Duration::from_secs(14 * 60);
 const MAX_CONTENT: usize = 2000;
 const MAX_RETRY_AFTER: Duration = Duration::from_secs(3);
+const UNKNOWN_RATE_LIMIT_DELAY: Duration = Duration::from_secs(60);
 const HISTORY_INTERVAL: Duration = Duration::from_secs(1);
 const MAX_DIRTY: usize = 64;
 const VIEW_CHANNEL: u64 = 1 << 10;
@@ -271,11 +272,19 @@ impl Discord {
         let deadline = Instant::now() + self.timeout();
         let url = format!("{}{path}", self.endpoint());
         let authorization = format!("Bot {}", self.token);
-        let mut retried = false;
+        let mut retried = None;
         loop {
-            check_stop(&self.stop)?;
             let remaining = deadline.saturating_duration_since(Instant::now());
-            ensure!(!remaining.is_zero(), "Discord operation deadline exceeded");
+            check_stop(&self.stop).map_err(|error| match retried {
+                Some(delay) => RateLimited(delay).into(),
+                None => error,
+            })?;
+            if remaining.is_zero() {
+                return Err(match retried {
+                    Some(delay) => RateLimited(delay).into(),
+                    None => anyhow!("Discord operation deadline exceeded"),
+                });
+            }
             let response = if matches!(method, "GET" | "DELETE") {
                 let request = if method == "GET" {
                     self.agent.get(&url)
@@ -334,7 +343,7 @@ impl Discord {
     fn response_with_retry(
         &self,
         response: std::result::Result<ureq::http::Response<ureq::Body>, ureq::Error>,
-        retried: &mut bool,
+        retried: &mut Option<Duration>,
         deadline: Instant,
     ) -> Result<Option<Value>> {
         match self.response(response) {
@@ -343,20 +352,24 @@ impl Discord {
                 let Some(RateLimited(delay)) = error.downcast_ref::<RateLimited>() else {
                     return Err(error);
                 };
-                ensure!(
-                    !*retried && *delay <= MAX_RETRY_AFTER && Instant::now() + *delay < deadline,
-                    "Discord rate limit exceeds bounded retry window; not retried"
-                );
+                if retried.is_some()
+                    || *delay > MAX_RETRY_AFTER
+                    || Instant::now() + *delay >= deadline
+                {
+                    return Err(error);
+                }
                 let until = Instant::now() + *delay;
                 while Instant::now() < until {
-                    check_stop(&self.stop)?;
+                    if self.stop.load(Ordering::Relaxed) {
+                        return Err(error);
+                    }
                     thread::sleep(
                         until
                             .saturating_duration_since(Instant::now())
                             .min(Duration::from_millis(25)),
                     );
                 }
-                *retried = true;
+                *retried = Some(*delay);
                 Ok(None)
             }
         }
@@ -377,26 +390,29 @@ impl Discord {
                     .and_then(|text| text.parse::<f64>().ok())
                     .and_then(retry_duration)
             });
-            let envelope: Value = response
+            let envelope: Option<Value> = response
                 .body_mut()
                 .with_config()
                 .limit(MAX_RESPONSE)
                 .read_json()
-                .map_err(|_| anyhow!("Discord malformed rate limit response; not retried"))?;
-            let mut delay = envelope["retry_after"]
-                .as_f64()
-                .and_then(retry_duration)
-                .ok_or_else(|| anyhow!("Discord invalid rate limit delay; not retried"))?;
-            ensure!(
-                envelope["global"].is_boolean(),
-                "Discord invalid rate limit response; not retried"
-            );
-            if let Some(header_delay) = header_delay {
-                delay = delay
-                    .max(header_delay.ok_or_else(|| {
-                        anyhow!("Discord invalid rate limit header; not retried")
-                    })?);
-            }
+                .ok();
+            let delay = envelope
+                .as_ref()
+                .and_then(|envelope| envelope["retry_after"].as_f64().and_then(retry_duration));
+            let valid_envelope = envelope
+                .as_ref()
+                .is_some_and(|envelope| envelope["global"].is_boolean());
+            // An explicit 429 rejects the mutation even if its body or retry
+            // metadata is unreadable. Defer conservatively; never replay it
+            // immediately or misclassify that rejection as an uncertain write.
+            let delay = match (delay, header_delay) {
+                (Some(delay), None) if valid_envelope => delay,
+                (Some(delay), Some(Some(header))) if valid_envelope => delay.max(header),
+                (delay, header) => delay
+                    .unwrap_or(UNKNOWN_RATE_LIMIT_DELAY)
+                    .max(header.flatten().unwrap_or(UNKNOWN_RATE_LIMIT_DELAY))
+                    .max(UNKNOWN_RATE_LIMIT_DELAY),
+            };
             return Err(RateLimited(delay).into());
         }
         if matches!(status, 403 | 404) {
@@ -1430,32 +1446,50 @@ impl Transport for Discord {
         })
     }
 
-    fn rename(&mut self, destination: &Destination, name: &str) -> Result<()> {
+    fn rename(&mut self, destination: &Destination, name: &str) -> Result<RenameOutcome> {
         let name = channel_name(name)?;
         let metadata = self.pin_metadata(destination, true)?;
         if channel_name_matches(&metadata["name"], &name) {
-            return Ok(());
+            return Ok(RenameOutcome::Applied);
         }
+        check_stop(&self.stop)?;
         let channel = destination
             .thread
             .as_deref()
             .expect("conversation was pinned");
-        let renamed = self.request(
+        let renamed = match self.request(
             "PATCH",
             &format!("/channels/{channel}"),
             Some(&json!({"name": name})),
             true,
-        )?;
-        self.check_conversation(
-            &renamed,
-            channel,
-            destination.group.as_deref().expect("pinned group"),
-        )?;
-        ensure!(
-            channel_name_matches(&renamed["name"], &name),
-            "Discord channel rename unconfirmed; not retried"
-        );
-        Ok(())
+        ) {
+            Ok(renamed) => renamed,
+            Err(error) => {
+                return Ok(match error.downcast_ref::<RateLimited>() {
+                    Some(RateLimited(delay)) => RenameOutcome::Deferred(*delay),
+                    None => RenameOutcome::Uncertain,
+                });
+            }
+        };
+        let confirmed = self
+            .check_conversation(
+                &renamed,
+                channel,
+                destination.group.as_deref().expect("pinned group"),
+            )
+            .is_ok()
+            && channel_name_matches(&renamed["name"], &name);
+        Ok(if confirmed {
+            RenameOutcome::Applied
+        } else {
+            RenameOutcome::Uncertain
+        })
+    }
+
+    fn confirm_rename(&mut self, destination: &Destination, name: &str) -> Result<bool> {
+        let name = channel_name(name)?;
+        let metadata = self.pin_metadata(destination, true)?;
+        Ok(channel_name_matches(&metadata["name"], &name))
     }
 
     fn delete_topic(&mut self, destination: &Destination) -> Result<()> {
@@ -1591,7 +1625,7 @@ impl Transport for Discord {
         );
         let suffix = format!("\r\n--{boundary}--\r\n");
         let deadline = Instant::now() + self.timeout();
-        let mut retried = false;
+        let mut retried = None;
         loop {
             check_stop(&self.stop)?;
             let remaining = deadline.saturating_duration_since(Instant::now());
@@ -1704,8 +1738,9 @@ fn check_stop(stop: &AtomicBool) -> Result<()> {
 }
 
 fn retry_duration(seconds: f64) -> Option<Duration> {
-    (seconds.is_finite() && (0.0..=3.0).contains(&seconds))
-        .then(|| Duration::from_secs_f64(seconds))
+    (seconds.is_finite() && seconds >= 0.0)
+        // Unrepresentable hints stay deferred rather than being shortened.
+        .then(|| Duration::try_from_secs_f64(seconds).unwrap_or(Duration::MAX))
 }
 
 fn snowflake(value: &str) -> bool {
@@ -3917,11 +3952,23 @@ mod tests {
             }
         });
         let mut client = server.connect();
-        client.rename(&destination(), "▶ Проект / 日本語").unwrap();
-        client.rename(&destination(), "▶ проект-日本語").unwrap();
+        assert!(matches!(
+            client.rename(&destination(), "▶ Проект / 日本語").unwrap(),
+            RenameOutcome::Applied
+        ));
+        assert!(matches!(
+            client.rename(&destination(), "▶ проект-日本語").unwrap(),
+            RenameOutcome::Applied
+        ));
         assert_eq!(*current.lock(), "▶ ПРОЕКТ 日本語");
-        client.rename(&destination(), "? Проект / 日本語").unwrap();
-        client.rename(&destination(), "? проект-日本語").unwrap();
+        assert!(matches!(
+            client.rename(&destination(), "? Проект / 日本語").unwrap(),
+            RenameOutcome::Applied
+        ));
+        assert!(matches!(
+            client.rename(&destination(), "? проект-日本語").unwrap(),
+            RenameOutcome::Applied
+        ));
         assert_eq!(*current.lock(), "❓ ПРОЕКТ 日本語");
         let mutations = server
             .requests()
@@ -4286,7 +4333,15 @@ mod tests {
 
     #[test]
     fn renamed_channel_receipt_cannot_change_ownership_or_privacy() {
-        for key in ["topic", "permission_overwrites"] {
+        for key in [
+            "id",
+            "guild_id",
+            "parent_id",
+            "type",
+            "name",
+            "topic",
+            "permission_overwrites",
+        ] {
             let server = Server::new(move |request| {
                 if request.method == "PATCH" && request.path == "/channels/300" {
                     let mut metadata = conversation_metadata();
@@ -4298,7 +4353,10 @@ mod tests {
                 }
             });
             let mut client = server.connect();
-            assert!(client.rename(&destination(), "new title").is_err());
+            assert!(matches!(
+                client.rename(&destination(), "new title").unwrap(),
+                RenameOutcome::Uncertain
+            ));
             let mutations = server
                 .requests()
                 .into_iter()
@@ -4306,6 +4364,242 @@ mod tests {
                 .collect::<Vec<_>>();
             assert_eq!(mutations.len(), 1);
             assert_eq!(mutations[0].method, "PATCH");
+        }
+    }
+
+    #[test]
+    fn rejected_renames_defer_without_blocking_messages_or_fresh_renames() {
+        for (failure, expected_delay, rejected_patches) in [
+            ("long", Duration::from_secs(600), 1),
+            ("repeated", Duration::ZERO, 2),
+            ("malformed", UNKNOWN_RATE_LIMIT_DELAY, 1),
+            ("invalid-delay", UNKNOWN_RATE_LIMIT_DELAY, 1),
+            ("oversized-delay", Duration::MAX, 1),
+        ] {
+            let mut patches = 0;
+            let server = Server::new(move |request| {
+                if request.method == "PATCH" && request.path == "/channels/300" {
+                    patches += 1;
+                    if patches <= rejected_patches {
+                        return match failure {
+                            "malformed" => Reply {
+                                status: 429,
+                                ..Reply::bytes(
+                                    b"private malformed receipt".to_vec(),
+                                    "application/json",
+                                )
+                            },
+                            _ => Reply {
+                                status: 429,
+                                ..Reply::json(json!({
+                                    "retry_after": match failure {
+                                        "long" => 600.0,
+                                        "repeated" => 0.0,
+                                        "oversized-delay" => 1e30,
+                                        _ => -1.0,
+                                    },
+                                    "global": false,
+                                }))
+                            },
+                        };
+                    }
+                }
+                ordinary_reply(request)
+            });
+            let mut client = server.connect();
+            let outcome = client.rename(&destination(), "new title").unwrap();
+            assert!(
+                matches!(outcome, RenameOutcome::Deferred(delay) if delay == expected_delay),
+                "{failure}"
+            );
+            let requests = server.requests();
+            assert_eq!(
+                requests
+                    .iter()
+                    .filter(|request| request.method == "PATCH")
+                    .count(),
+                rejected_patches,
+                "{failure}"
+            );
+            let message = client
+                .render("still live", Format::Plain)
+                .unwrap()
+                .remove(0);
+            client.send(&destination(), &message).unwrap();
+            assert!(matches!(
+                client.rename(&destination(), "latest title").unwrap(),
+                RenameOutcome::Applied
+            ));
+            let requests = server.requests();
+            let patch = requests
+                .iter()
+                .find(|request| request.method == "PATCH")
+                .unwrap();
+            assert_eq!(patch.json()["name"], "latest-title");
+            assert_eq!(
+                requests
+                    .iter()
+                    .filter(|request| request.method == "PATCH")
+                    .count(),
+                1
+            );
+        }
+    }
+
+    #[test]
+    fn rename_preflight_failure_does_not_send_or_poison_a_fresh_attempt() {
+        let mut failed = false;
+        let server = Server::new(move |request| {
+            if request.method == "GET" && request.path == "/channels/300" && !failed {
+                failed = true;
+                return Reply {
+                    status: 503,
+                    ..Reply::json(json!({"message": "private upstream failure"}))
+                };
+            }
+            ordinary_reply(request)
+        });
+        let mut client = server.connect();
+        let error = client
+            .rename(&destination(), "new title")
+            .unwrap_err()
+            .to_string();
+        assert!(!error.contains("private upstream failure"));
+        assert!(
+            server
+                .requests()
+                .iter()
+                .all(|request| request.method == "GET")
+        );
+        assert!(matches!(
+            client.rename(&destination(), "new title").unwrap(),
+            RenameOutcome::Applied
+        ));
+        assert_eq!(
+            server
+                .requests()
+                .iter()
+                .filter(|request| request.method == "PATCH")
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn dropped_rename_receipt_is_uncertain_and_confirmed_only_by_reading() {
+        let mut current = conversation_metadata();
+        let server = Server::new(move |request| {
+            if request.path == "/channels/300" {
+                if request.method == "PATCH" {
+                    current["name"] = request.json()["name"].clone();
+                    return Reply {
+                        disconnect: true,
+                        ..Reply::json(Value::Null)
+                    };
+                }
+                if request.method == "GET" {
+                    return Reply::json(current.clone());
+                }
+            }
+            ordinary_reply(request)
+        });
+        let mut client = server.connect();
+        assert!(matches!(
+            client.rename(&destination(), "▶ Проект / 日本語").unwrap(),
+            RenameOutcome::Uncertain
+        ));
+        assert_eq!(
+            server
+                .requests()
+                .iter()
+                .filter(|request| request.method == "PATCH")
+                .count(),
+            1
+        );
+        assert!(
+            client
+                .confirm_rename(&destination(), "▶ ПРОЕКТ 日本語")
+                .unwrap()
+        );
+        assert!(
+            !client
+                .confirm_rename(&destination(), "different title")
+                .unwrap()
+        );
+        assert!(
+            server
+                .requests()
+                .iter()
+                .all(|request| request.method == "GET")
+        );
+    }
+
+    #[test]
+    fn rename_confirmation_requires_exact_current_private_group_and_channel() {
+        for (path, key) in [
+            ("/channels/250", "id"),
+            ("/channels/250", "permission_overwrites"),
+            ("/channels/300", "id"),
+            ("/channels/300", "guild_id"),
+            ("/channels/300", "parent_id"),
+            ("/channels/300", "topic"),
+            ("/channels/300", "permission_overwrites"),
+        ] {
+            let server = Server::new(move |request| {
+                if request.method == "GET" && request.path == path {
+                    let mut metadata = if path == "/channels/250" {
+                        project_category()
+                    } else {
+                        conversation_metadata()
+                    };
+                    metadata[key] = Value::Null;
+                    return Reply::json(metadata);
+                }
+                ordinary_reply(request)
+            });
+            let mut client = server.connect();
+            assert!(
+                client.confirm_rename(&destination(), "topic").is_err(),
+                "{path} {key}"
+            );
+            assert!(
+                server
+                    .requests()
+                    .iter()
+                    .all(|request| request.method == "GET")
+            );
+        }
+    }
+
+    #[test]
+    fn unconfirmed_rename_response_never_replays_the_patch() {
+        for failure in ["invalid", "server-error"] {
+            let server = Server::new(move |request| {
+                if request.method == "PATCH" && request.path == "/channels/300" {
+                    return if failure == "invalid" {
+                        Reply::bytes(b"private invalid receipt".to_vec(), "application/json")
+                    } else {
+                        Reply {
+                            status: 503,
+                            ..Reply::json(Value::Null)
+                        }
+                    };
+                }
+                ordinary_reply(request)
+            });
+            let mut client = server.connect();
+            assert!(matches!(
+                client.rename(&destination(), "new title").unwrap(),
+                RenameOutcome::Uncertain
+            ));
+            assert_eq!(
+                server
+                    .requests()
+                    .iter()
+                    .filter(|request| request.method == "PATCH")
+                    .count(),
+                1
+            );
         }
     }
 }

@@ -1,6 +1,6 @@
 use super::{
-    Callback, Destination, Format, Incoming, RemotePhoto, RemoteVoice, Rendered, ReplyPhoto,
-    TelegramSettings, Transport,
+    Callback, Destination, Format, Incoming, RemotePhoto, RemoteVoice, RenameOutcome, Rendered,
+    ReplyPhoto, TelegramSettings, Transport,
 };
 use crate::media::{Image, MAX_IMAGE_BYTES};
 use crate::transcription::{Audio, MAX_AUDIO_BYTES, MAX_AUDIO_SECONDS};
@@ -492,14 +492,18 @@ impl Transport for Telegram {
         })
     }
 
-    fn rename(&mut self, destination: &Destination, name: &str) -> Result<()> {
+    fn rename(&mut self, destination: &Destination, name: &str) -> Result<RenameOutcome> {
         let mut payload = self.destination(destination, true)?;
         payload["name"] = json!(topic_name(name)?);
-        ensure!(
-            self.request("editForumTopic", &payload)? == true,
-            "Telegram editForumTopic invalid success response; outcome may be uncertain"
-        );
-        Ok(())
+        Ok(match self.request("editForumTopic", &payload) {
+            Ok(Value::Bool(true)) => RenameOutcome::Applied,
+            _ => RenameOutcome::Uncertain,
+        })
+    }
+
+    fn confirm_rename(&mut self, _destination: &Destination, _name: &str) -> Result<bool> {
+        // Bot API has no read-only method to retrieve a private-chat topic's name.
+        Ok(false)
     }
 
     fn delete_topic(&mut self, destination: &Destination) -> Result<()> {
@@ -1587,6 +1591,31 @@ mod tests {
     }
 
     #[test]
+    fn lost_rename_receipt_is_uncertain_and_cannot_be_confirmed_or_replayed() {
+        let server = Server::new(vec![
+            identity(),
+            Reply {
+                disconnect: true,
+                ..Reply::json(200, json!({"ok": true, "result": true}))
+            },
+        ]);
+        let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
+        assert_eq!(
+            bot.rename(&destination(), "updated name").unwrap(),
+            RenameOutcome::Uncertain
+        );
+        assert!(!bot.confirm_rename(&destination(), "updated name").unwrap());
+        assert_eq!(
+            server
+                .requests()
+                .iter()
+                .map(|request| request.0.as_str())
+                .collect::<Vec<_>>(),
+            ["getMe", "editForumTopic"]
+        );
+    }
+
+    #[test]
     fn lifecycle_and_send_cannot_escape_owner_or_topic() {
         let server = Server::new(vec![
             identity(),
@@ -1598,7 +1627,10 @@ mod tests {
         let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
         let topic = bot.create("work", None).unwrap();
         assert_eq!(topic, destination());
-        bot.rename(&topic, "renamed").unwrap();
+        assert_eq!(
+            bot.rename(&topic, "renamed").unwrap(),
+            RenameOutcome::Applied
+        );
         let mut rendered = bot
             .render("<b>literal</b>", Format::Plain)
             .unwrap()

@@ -489,9 +489,17 @@ using `messaging-telegram-<bot>-<owner>.json` for Telegram and separately scoped
 It contains destination bindings, transcript and Discord history cursors, update
 offsets, and delivery checkpoints—not credentials, prompts, replies, or live MCP handles. Corrupt,
 foreign-scope, symlinked, or externally changed state fails closed. An uncertain
-operation pauses its destination without blocking unrelated topics. Stop the
-worker and inspect the affected platform plus the exact agent terminal before repairing a pending
-checkpoint; do not clear it merely to force a retry. Diagnostics are in the same
+input, delivery, or lifecycle operation pauses its destination without blocking
+unrelated topics. Cosmetic name updates have separate checkpoints: an unconfirmed
+rename freezes further name changes, not prompts, replies, questions, or lifecycle
+tracking. `/agents` marks title uncertainty. Discord can confirm a known attempted
+name through read-only checks; unknown targets remain frozen without a retry.
+Explicit Discord rate-limit rejections defer the latest desired name until the
+server's retry deadline rather than making the channel unusable.
+
+Stop the worker and inspect the affected platform plus the exact agent terminal
+before repairing a pending checkpoint; do not clear it merely to force a retry.
+Diagnostics are in the same
 directory's `worker.log`.
 
 Telegram bot chats and Discord bot channels are **not end-to-end encrypted**.
