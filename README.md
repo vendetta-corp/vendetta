@@ -329,8 +329,14 @@ Send a voice note in the exact agent topic, or in the root chat for the configur
 unique Master. Voice notes are limited to **20 MiB and five minutes**, decoded
 without persistent recording files, and transcribed within the configured deadline
 (1–120 seconds, default 60). Audio is sent to OpenAI for transcription; Muxscope
-does not persist recordings or transcripts. Transcription runs in the existing
+does not persist recordings or transcripts locally. Transcription runs in the existing
 messaging worker, so other messaging work waits while a note is processed.
+
+After the agent confirms prompt submission, Muxscope posts the exact transcription
+back as plain text in the same topic (or root chat), labelled “Voice message sent
+to agent,” so it remains in Telegram history. Failed or uncertain submissions
+do not produce a sent-transcript message. An uncertain echo delivery is not replayed
+and never causes the prompt to be submitted again.
 
 The target must be idle and have no pending question or approval. Identity and
 readiness are checked again after transcription; a changed agent receives nothing.

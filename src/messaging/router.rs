@@ -1651,6 +1651,12 @@ impl Router {
         );
         self.state.topics[index].pending = None;
         self.save()?;
+        if update.voice.is_some() {
+            self.notice(
+                &update.destination,
+                &format!("Voice message sent to agent:\n\n{prompt}"),
+            )?;
+        }
         if file_delivery {
             self.notice(&update.destination, "Photo and caption delivered as a private local file reference, not a native attachment. The agent must open it with its own image/file tool; the file expires after 24 hours.")?;
         }
@@ -2657,6 +2663,19 @@ mod tests {
             );
             assert_eq!(harness.lock().voice_downloads, 1);
             assert_eq!(harness.lock().transcriptions, 1);
+            let echoes: Vec<_> = harness
+                .lock()
+                .sent
+                .iter()
+                .filter(|message| {
+                    message["text"]
+                        .as_str()
+                        .is_some_and(|text| text.ends_with("\n\n/stop"))
+                })
+                .cloned()
+                .collect();
+            assert_eq!(echoes.len(), 1);
+            assert_eq!(echoes[0]["markdown"], false);
         }
     }
 
@@ -2768,11 +2787,43 @@ mod tests {
     }
 
     #[test]
+    fn uncertain_voice_echo_never_resubmits_or_persists_the_transcript() {
+        let (directory, harness, mut router) = voice_fixture("idle", "private echo **literal**");
+        router.tick().unwrap();
+        let next_send = harness.lock().send_attempts + 1;
+        harness.lock().fail_send_at = Some(next_send);
+        queue_voice(&router, &harness, 1);
+        assert!(router.tick().is_err());
+        assert_eq!(mutations(&harness).len(), 1);
+        assert!(router.state.topics[0].pending.is_none());
+        assert_eq!(router.state.notices.len(), 1);
+        let attempts = harness.lock().send_attempts;
+        let checkpoint = fs::read_to_string(directory.path().join("state.json")).unwrap();
+        assert!(!checkpoint.contains("private echo"));
+        drop(router);
+        let mut resumed = open(
+            directory.path().join("state.json"),
+            harness.clone(),
+            "",
+            Arc::new(AtomicBool::new(false)),
+        );
+        let _ = resumed.tick();
+        assert_eq!(mutations(&harness).len(), 1);
+        assert_eq!(harness.lock().send_attempts, attempts);
+        assert_eq!(harness.lock().transcriptions, 1);
+    }
+
+    #[test]
     fn uncertain_voice_input_preserves_checkpoint_without_audio_text_or_replay() {
         let (directory, harness, mut router) = voice_fixture("idle", "private transcript sentinel");
         queue_voice(&router, &harness, 1);
         harness.lock().fail_input = true;
         assert!(router.tick().is_err());
+        assert!(!harness.lock().sent.iter().any(|message| {
+            message["text"]
+                .as_str()
+                .is_some_and(|text| text.contains("private transcript sentinel"))
+        }));
         let checkpoint = fs::read_to_string(directory.path().join("state.json")).unwrap();
         for private in [
             "private transcript sentinel",

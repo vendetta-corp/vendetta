@@ -56,6 +56,10 @@ credentials, or network is required. Optional messaging is explicitly configured
   transcription. Spoken commands are literal prompts, never bot commands or
   question answers. Keep audio/transcripts out of checkpoints and persistent
   files, bound bytes/duration/deadlines, and never retry uncertain input.
+  After confirmed voice prompt submission, echo the exact transcription as plain
+  text to its original messaging destination for chat history. Never echo failed
+  or uncertain submissions as sent, persist the text locally, or replay an
+  uncertain echo or its already submitted prompt.
   OpenAI transcription reuses Codex subscription auth without paid fallback;
   test real transcription only with owned synthetic audio.
   OMP/Codex replies use exact transcripts; other providers use explicitly untrusted
