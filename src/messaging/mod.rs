@@ -150,6 +150,8 @@ pub(crate) trait Transport: Send {
     ) -> Result<()>;
     fn clear_keyboard(&mut self, destination: &Destination, message_id: &str) -> Result<()>;
     fn download(&mut self, photo: &RemotePhoto) -> Result<crate::media::Image>;
+    /// Errors are displayed to the owner: return sanitized diagnostics only,
+    /// never credential URLs, file identifiers, response bodies, or audio content.
     fn download_voice(&mut self, voice: &RemoteVoice) -> Result<crate::transcription::Audio>;
     fn send_image(
         &mut self,

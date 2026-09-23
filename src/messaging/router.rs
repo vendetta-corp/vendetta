@@ -1527,10 +1527,10 @@ impl Router {
             };
             let audio = match self.transport.download_voice(voice) {
                 Ok(audio) => audio,
-                Err(_) => {
+                Err(error) => {
                     return self.notice(
                         &update.destination,
-                        "Voice download or audio validation failed. Nothing was submitted.",
+                        &format!("Voice download or audio validation failed: {error}. Nothing was submitted."),
                     );
                 }
             };
