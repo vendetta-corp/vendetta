@@ -186,15 +186,22 @@ Stop any other poller for that bot before enabling this one.
 
 Create a Discord application and bot in the
 [Developer Portal](https://discord.com/developers/applications). Enable its
-**Message Content Intent**. Invite the bot to your server, then create a dedicated
-**text channel** visible only to you and the bot (server administrators can still
-access it). Threads inherit their parent channel's visibility; Muxscope does not
-change channel permissions. Do not use a public channel for private agent output.
+**Message Content Intent**. Invite the bot to your server, then create a private
+**Agents category** and a **#control text channel** inside it.
 
-Grant the bot **View Channel**, **Read Message History**, **Send Messages**,
-**Create Public Threads**, **Send Messages in Threads**, **Manage Threads**, and
-**Attach Files** in that channel. Enable Discord's Developer Mode to copy your
-user, server, and channel IDs. IDs must be quoted decimal strings:
+For the category, deny **View Channel** to `@everyone` and explicitly allow it
+for your user and the bot as individual members. Do not allow other roles or members
+to view it. Sync the control channel's permissions with the category. Muxscope
+checks these restrictions before using a destination; server administrators can
+still bypass them. It never changes existing category or channel permissions.
+
+Grant the bot **Manage Channels**, **View Channel**, **Read Message History**,
+**Send Messages**, and **Attach Files**. No Administrator permission is needed.
+New conversation channels copy the category's permission overwrites. Discord only
+allows the bot to copy permissions it holds at guild level, so keep the category's
+overwrites minimal rather than granting unrelated privileges.
+Enable Discord's Developer Mode to copy your user, server, category, and control
+channel IDs. IDs must be quoted decimal strings:
 
 ```toml
 [messaging]
@@ -204,6 +211,7 @@ socket = "/tmp/tmux-1000/default"
 [messaging.discord]
 owner_id = "123456789012345678"
 guild_id = "234567890123456789"
+category_id = "456789012345678901"
 channel_id = "345678901234567890"
 token_env = "MUXSCOPE_DISCORD_TOKEN"
 # Alternatively use pass_item = "pass://SHARE_ID/ITEM_ID", never both.
@@ -215,14 +223,21 @@ No inbound HTTP endpoint is required: Discord events arrive over an outbound
 [Gateway connection](https://docs.discord.com/developers/events/gateway).
 Restart the notification worker after changing configuration.
 
-Each conversation gets a bot-owned thread under this exact channel. Only the
-configured owner can issue commands or answer questions; DMs, other servers,
-other channels, other people's threads, bots, webhooks, and message edits are
-not agent input. Root-channel text targets the optional unique Master.
+Each conversation gets a separate text channel under this exact category. Muxscope
+records its channel ID and sets an ownership marker in its topic; keep that marker
+intact. Only recorded channels with the exact ownership scope and private permissions
+can be managed. Moving a channel, changing its marker, or exposing it to others
+makes it unavailable rather than authorizing Muxscope to repair or adopt it.
+Channel names preserve Unicode titles and status symbols, with lowercase text and
+hyphenated separators. Identity is always the channel ID, never the name.
+
+Only the configured owner can issue commands or answer questions. DMs, other
+servers, unrelated channels, bots, webhooks, and message edits are not agent input.
+Control-channel text targets the optional unique Master.
 Send `/help`, `/agents`, `/status`, `/read`, `/stop`, `/delete`, and `/photo <path>`
 as **ordinary message text**, not registered Discord application commands.
 `/delete` retains the same exact-process shutdown and no-replay guards as Telegram;
-manually deleting a Discord thread never authorizes agent termination.
+manually deleting a Discord channel never authorizes agent termination.
 
 Discord supports the same native OMP/OpenCode question choices, multiple selection,
 custom answers, OMP notes, cancellation, accepted-answer receipts, and stale-answer
@@ -239,21 +254,20 @@ echoes apply. Ordinary audio-file uploads are not voice messages.
 Discord replies use native Markdown and split within its **2,000 UTF-16-unit**
 message limit. Progress keeps the newest text within that limit; final answers
 remain separate. Snapshots and notices stay literal. Mentions never notify users
-or roles, and link previews are suppressed. Discord auto-archived, unlocked threads
-can be reopened when sending; Muxscope's agent archive/resume identity remains local.
-Locked threads fail closed.
+or roles, and link previews are suppressed. Conversation channels remain visible
+when agents exit; Muxscope's archive/resume identity remains local.
 
-Discord checkpoints are isolated by bot, owner, server, and parent channel:
+Discord checkpoints are isolated by bot, owner, server, category, and control channel:
 `messaging-discord-<account-scope>-<owner>.json` in the notification state directory.
-Discord saves a message-ID cursor for the configured channel and each bound agent
-thread. After downtime or reconnect, bounded history reads recover newer owner
-messages in order through the same identity, question, media, and deletion guards.
+Discord saves a message-ID cursor for the control channel and each bound conversation
+channel. After downtime or reconnect, bounded history reads recover newer owner
+messages in order per channel through the same identity, question, media, and deletion guards.
 Cursors are saved with the router's update claim before dispatch, so consumed or
 uncertain operations are never replayed. Deleted topics are never scanned.
 
 The first scan of a destination without a cursor—including an existing installation
 upgrading to history recovery—baselines its current history rather than executing
-old messages. Newly created agent threads are tracked from creation. The bot needs
+old messages. Newly created conversation channels are tracked from creation. The bot needs
 **Read Message History** permission. Deleted messages and transient button clicks
 cannot be recovered from history; stale question answers never become ordinary
 prompts. Gateway sessions and message/attachment contents are not persisted.
@@ -430,7 +444,7 @@ transcriber: mono 24 kHz WAV is sent to ChatGPT's **undocumented Codex Desktop
 transcription endpoint**, not the paid OpenAI Audio API or CLIProxyAPI. Subscription
 access and endpoint compatibility are required; there is no paid fallback.
 
-Send a voice message in the exact agent topic/thread, or in the root chat/channel
+Send a voice message in the exact agent topic/channel, or in the root chat/control channel
 for the configured unique Master. Voice messages are limited to **20 MiB and five minutes**, decoded
 without persistent recording files, and transcribed within the configured deadline
 (1–120 seconds, default 60). Audio is sent to OpenAI for transcription; Muxscope

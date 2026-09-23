@@ -36,6 +36,7 @@ pub struct TelegramSettings {
 pub struct DiscordSettings {
     pub owner_id: String,
     pub guild_id: String,
+    pub category_id: String,
     pub channel_id: String,
     pub token_env: Option<String>,
     pub pass_item: Option<String>,
@@ -94,6 +95,7 @@ pub fn validate(settings: &Settings) -> Result<()> {
         for (field, value) in [
             ("owner_id", &discord.owner_id),
             ("guild_id", &discord.guild_id),
+            ("category_id", &discord.category_id),
             ("channel_id", &discord.channel_id),
         ] {
             ensure!(
@@ -103,6 +105,10 @@ pub fn validate(settings: &Settings) -> Result<()> {
                 "messaging.discord.{field} must be a canonical positive Discord ID string"
             );
         }
+        ensure!(
+            discord.category_id != discord.channel_id,
+            "messaging.discord.category_id and channel_id must be distinct"
+        );
         ensure!(
             discord.token_env.is_some() != discord.pass_item.is_some(),
             "Configure exactly one of messaging.discord.token_env or pass_item"
@@ -132,6 +138,7 @@ pub fn validate(settings: &Settings) -> Result<()> {
 #[serde(deny_unknown_fields)]
 pub(crate) struct Destination {
     pub channel: String,
+    /// Bound conversation destination: Telegram topic or Discord text channel.
     pub thread: Option<String>,
 }
 
@@ -393,6 +400,7 @@ mod tests {
             discord: Some(DiscordSettings {
                 owner_id: "123456789012345678".into(),
                 guild_id: "234567890123456789".into(),
+                category_id: "456789012345678901".into(),
                 channel_id: "345678901234567890".into(),
                 token_env: Some("MUXSCOPE_DISCORD_TEST_TOKEN".into()),
                 pass_item: None,
@@ -414,6 +422,13 @@ mod tests {
             settings.discord.as_mut().unwrap().channel_id = id.into();
             assert!(validate(&settings).is_err(), "{id}");
         }
+        settings = discord_settings();
+        settings.discord.as_mut().unwrap().category_id = "0".into();
+        assert!(validate(&settings).is_err());
+        settings = discord_settings();
+        settings.discord.as_mut().unwrap().category_id =
+            settings.discord.as_ref().unwrap().channel_id.clone();
+        assert!(validate(&settings).is_err());
         settings = discord_settings();
         settings.discord.as_mut().unwrap().pass_item = Some("pass://share/item".into());
         assert!(validate(&settings).is_err());
