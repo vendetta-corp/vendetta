@@ -425,7 +425,12 @@ impl Transport for Telegram {
         &self.owner
     }
 
-    fn poll(&mut self, offset: Option<i64>) -> Result<Vec<Incoming>> {
+    fn poll(
+        &mut self,
+        offset: Option<i64>,
+        _destinations: &[Destination],
+        _history: &[super::HistoryCursor],
+    ) -> Result<Vec<Incoming>> {
         let mut payload = json!({"timeout": 2, "limit": 100, "allowed_updates": []});
         if let Some(offset) = offset {
             // Negative offsets explicitly discard Telegram's pending queue.
@@ -449,6 +454,10 @@ impl Transport for Telegram {
             .collect::<Result<Vec<_>>>()?;
         incoming.sort_by_key(|update| update.sequence);
         Ok(incoming)
+    }
+
+    fn created_cursor(&self, _destination: &Destination) -> Option<super::HistoryCursor> {
+        None
     }
 
     fn create(&mut self, name: &str) -> Result<Destination> {
@@ -758,6 +767,7 @@ fn decode_update(update: &Value, owner: i64, account: &str) -> Result<Incoming> 
         .map(|id| id.to_string());
     let mut incoming = Incoming {
         sequence,
+        history: None,
         destination: Destination { channel, thread },
         authorized: false,
         text: None,
@@ -1531,7 +1541,7 @@ mod tests {
             Reply::json(200, json!({"ok": true, "result": []})),
         ]);
         let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
-        let updates = bot.poll(None).unwrap();
+        let updates = bot.poll(None, &[], &[]).unwrap();
         assert_eq!(
             updates
                 .iter()
@@ -1547,7 +1557,7 @@ mod tests {
                 .iter()
                 .all(|update| !update.authorized && update.text.is_none())
         );
-        bot.poll(Some(20)).unwrap();
+        bot.poll(Some(20), &[], &[]).unwrap();
         let requests = server.requests();
         assert!(requests[1].1.get("offset").is_none());
         assert_eq!(requests[2].1["offset"], 20);
@@ -2015,7 +2025,7 @@ mod tests {
         let server = Server::new(vec![identity()]);
         let stop = Arc::new(AtomicBool::new(false));
         let mut bot = server.connect(stop.clone());
-        assert!(bot.poll(Some(-1)).is_err());
+        assert!(bot.poll(Some(-1), &[], &[]).is_err());
         stop.store(true, Ordering::Relaxed);
         assert!(bot.create("topic").is_err());
         assert_eq!(server.requests().len(), 1);
@@ -2382,7 +2392,7 @@ mod tests {
             ),
         ]);
         let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
-        let updates = bot.poll(None).unwrap();
+        let updates = bot.poll(None, &[], &[]).unwrap();
         assert_eq!(updates.len(), 4);
         for incoming in &updates {
             assert!(incoming.authorized);
@@ -2670,7 +2680,7 @@ mod tests {
             Reply::json(200, json!({"ok": true, "result": updates})),
         ]);
         let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
-        let updates = bot.poll(None).unwrap();
+        let updates = bot.poll(None, &[], &[]).unwrap();
         for update in &updates[..3] {
             assert!(update.authorized);
             assert_eq!(update.destination, destination());
@@ -2718,7 +2728,7 @@ mod tests {
             Reply::json(200, json!({"ok": true, "result": updates})),
         ]);
         let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
-        let updates = bot.poll(None).unwrap();
+        let updates = bot.poll(None, &[], &[]).unwrap();
         assert!(updates[0].authorized);
         assert_eq!(updates[0].destination, destination());
         assert_eq!(updates[0].callback.as_ref().unwrap().data, "opaque");
@@ -2765,7 +2775,7 @@ mod tests {
             Reply::json(200, json!({"ok":true,"result":updates})),
         ]);
         let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
-        let updates = bot.poll(None).unwrap();
+        let updates = bot.poll(None, &[], &[]).unwrap();
         for index in [0, 7] {
             assert!(updates[index].authorized);
             assert_eq!(updates[index].reply_to.as_deref(), Some("8"));

@@ -34,8 +34,14 @@ pub(super) struct Gateway {
 }
 
 impl Gateway {
-    pub(super) fn start(url: String, token: String, stop: Arc<AtomicBool>) -> Result<Self> {
-        Self::start_with(url, token, stop, Options::default())
+    pub(super) fn start(
+        url: String,
+        token: String,
+        stop: Arc<AtomicBool>,
+        owner: String,
+        guild: String,
+    ) -> Result<Self> {
+        Self::start_with(url, token, stop, owner, guild, Options::default())
     }
 
     #[cfg(test)]
@@ -43,12 +49,16 @@ impl Gateway {
         url: String,
         token: String,
         stop: Arc<AtomicBool>,
+        owner: String,
+        guild: String,
         callback_base: String,
     ) -> Result<Self> {
         Self::start_with(
             url,
             token,
             stop,
+            owner,
+            guild,
             Options {
                 allow_loopback: true,
                 callback_base,
@@ -64,6 +74,8 @@ impl Gateway {
         url: String,
         token: String,
         external: Arc<AtomicBool>,
+        owner: String,
+        guild: String,
         options: Options,
     ) -> Result<Self> {
         let url = gateway_url(&url, options.allow_loopback)?;
@@ -71,6 +83,20 @@ impl Gateway {
             !token.is_empty() && token.len() <= 512 && !token.chars().any(char::is_whitespace),
             "Discord Gateway credential is invalid"
         );
+        ensure!(
+            [&owner, &guild].into_iter().all(|id| {
+                !id.is_empty()
+                    && id.len() <= 20
+                    && id.bytes().all(|byte| byte.is_ascii_digit())
+                    && id.parse::<u64>().is_ok_and(|id| id > 0)
+            }),
+            "Discord Gateway owner or guild scope is invalid"
+        );
+        let identity = Identity {
+            token,
+            owner,
+            guild,
+        };
         let queue = Arc::new(Mutex::new(Queue::default()));
         let stop = Arc::new(AtomicBool::new(false));
         let worker_stop = Stop {
@@ -81,7 +107,7 @@ impl Gateway {
         let thread = thread::Builder::new()
             .name("muxscope-discord-gateway".into())
             .spawn(move || {
-                if let Err(error) = run(&url, &token, &worker_stop, &worker_queue, &options) {
+                if let Err(error) = run(&url, &identity, &worker_stop, &worker_queue, &options) {
                     // All errors in this module are local fixed descriptions. Never
                     // attach socket/HTTP errors, payloads, session IDs, or URLs.
                     if let Ok(mut queue) = worker_queue.lock() {
@@ -187,6 +213,33 @@ impl Stop {
             thread::park_timeout(left.min(IO_SLICE));
         }
         false
+    }
+}
+
+struct Identity {
+    token: String,
+    owner: String,
+    guild: String,
+}
+
+impl Identity {
+    fn admits(&self, event: &Value, session: &Session) -> bool {
+        let data = &event["d"];
+        let user = match event["t"].as_str() {
+            Some("MESSAGE_CREATE") => &data["author"],
+            Some("INTERACTION_CREATE")
+                if data["type"].as_u64() == Some(3)
+                    && session.application.is_some()
+                    && data["application_id"].as_str() == session.application.as_deref() =>
+            {
+                &data["member"]["user"]
+            }
+            _ => return false,
+        };
+        data["guild_id"].as_str() == Some(self.guild.as_str())
+            && user["id"].as_str() == Some(self.owner.as_str())
+            && matches!(user.get("bot"), None | Some(Value::Bool(false)))
+            && data.get("webhook_id").is_none_or(Value::is_null)
     }
 }
 
@@ -479,8 +532,8 @@ fn acknowledge(agent: &ureq::Agent, event: &Value, session: &Session, options: &
         "{}/interactions/{id}/{token}/callback",
         options.callback_base
     );
-    // Type 6 only defers the component response. It neither authorizes a user nor
-    // edits a menu. Owner, guild, channel, and callback validation remain upstream.
+    // Admission already bound the owner, guild, and application. Type 6 only
+    // defers the response; authoritative channel and callback checks stay upstream.
     // No retry, redirect, pooled-connection replay, response body, or diagnostics.
     agent
         .post(&url)
@@ -494,7 +547,7 @@ fn acknowledge(agent: &ureq::Agent, event: &Value, session: &Session, options: &
 
 fn connection(
     socket: &mut Socket,
-    token: &str,
+    identity: &Identity,
     stop: &Stop,
     queue: &Mutex<Queue>,
     session: &mut Session,
@@ -573,7 +626,7 @@ fn connection(
                 let interval = Duration::from_millis(millis);
                 heartbeat = Some(Heartbeat::new(interval, Instant::now(), jitter(interval)));
                 let authentication = if session.resumable() {
-                    json!({"op": 6, "d": {"token": token, "session_id": session.id, "seq": session.sequence}})
+                    json!({"op": 6, "d": {"token": identity.token, "session_id": session.id, "seq": session.sequence}})
                 } else {
                     let now = Instant::now();
                     identifies
@@ -585,7 +638,7 @@ fn connection(
                     // Count the attempt before writing: an uncertain IDENTIFY counts.
                     identifies.push_back(now);
                     *session = Session::default();
-                    json!({"op": 2, "d": {"token": token, "intents": INTENTS,
+                    json!({"op": 2, "d": {"token": identity.token, "intents": INTENTS,
                         "properties": {"os": std::env::consts::OS, "browser": "muxscope", "device": "muxscope"}}})
                 };
                 if send(socket, authentication).is_err() {
@@ -632,7 +685,7 @@ fn connection(
                     .ok_or_else(|| anyhow!("Discord Gateway dispatch type is invalid"))?;
                 let resumed = kind == "RESUMED";
                 let interaction = kind == "INTERACTION_CREATE";
-                let routed = interaction || kind == "MESSAGE_CREATE";
+                let routed = identity.admits(&event, session);
                 let ready = if kind == "READY" {
                     ensure!(
                         !authenticated && !session.resumable(),
@@ -666,7 +719,7 @@ fn connection(
                     );
                     None
                 };
-                if interaction {
+                if routed && interaction {
                     event["_muxscope_ack"] =
                         Value::Bool(acknowledge(&agent, &event, session, options));
                 }
@@ -676,8 +729,8 @@ fn connection(
                         .map_err(|_| anyhow!("Discord Gateway queue failed"))?
                         .push(event, bytes + 32, options.capacity)?;
                 }
-                // Ignored metadata is consumed internally. Routed events must
-                // enter the queue before the resume cursor can advance.
+                // Metadata and out-of-scope events are consumed without retention.
+                // Admitted events must enter the queue before the cursor advances.
                 session.sequence = Some(sequence);
                 if let Some((id, application, url)) = ready {
                     session.id = Some(id);
@@ -699,7 +752,13 @@ fn connection(
     }
 }
 
-fn run(url: &str, token: &str, stop: &Stop, queue: &Mutex<Queue>, options: &Options) -> Result<()> {
+fn run(
+    url: &str,
+    identity: &Identity,
+    stop: &Stop,
+    queue: &Mutex<Queue>,
+    options: &Options,
+) -> Result<()> {
     let mut session = Session::default();
     let mut identifies = VecDeque::new();
     let mut failures = 0u32;
@@ -722,7 +781,7 @@ fn run(url: &str, token: &str, stop: &Stop, queue: &Mutex<Queue>, options: &Opti
         let action = match connect(destination, stop) {
             Ok(mut socket) => connection(
                 &mut socket,
-                token,
+                identity,
                 stop,
                 queue,
                 &mut session,
@@ -839,11 +898,15 @@ mod tests {
         );
     }
 
+    fn message_event(sequence: u64, id: &str) -> Value {
+        json!({"op": 0, "t": "MESSAGE_CREATE", "s": sequence, "d": {
+            "id": id, "content": "synthetic", "guild_id": "123", "channel_id": "456",
+            "author": {"id": "7", "bot": false}
+        }})
+    }
+
     fn message(socket: &mut ServerSocket, sequence: u64, id: &str) {
-        server_send(
-            socket,
-            json!({"op": 0, "t": "MESSAGE_CREATE", "s": sequence, "d": {"id": id, "content": "synthetic"}}),
-        );
+        server_send(socket, message_event(sequence, id));
     }
 
     fn hold(mut socket: ServerSocket, done: mpsc::Receiver<()>) {
@@ -877,6 +940,8 @@ mod tests {
             url.into(),
             "synthetic-token".into(),
             Arc::new(AtomicBool::new(false)),
+            "7".into(),
+            "123".into(),
             "http://127.0.0.1:1/api/v10".into(),
         )
         .unwrap()
@@ -1048,6 +1113,8 @@ mod tests {
             url,
             "synthetic-token".into(),
             Arc::new(AtomicBool::new(false)),
+            "7".into(),
+            "123".into(),
             Options {
                 allow_loopback: true,
                 capacity: 2,
@@ -1117,6 +1184,8 @@ mod tests {
             url,
             "synthetic-token".into(),
             external.clone(),
+            "7".into(),
+            "123".into(),
             "http://127.0.0.1:1".into(),
         )
         .unwrap();
@@ -1130,7 +1199,106 @@ mod tests {
     }
 
     #[test]
-    fn synthetic_component_ack_precedes_queue_and_checks_application() {
+    fn synthetic_unrelated_message_flood_preserves_heartbeat_resume_and_owner_queue() {
+        let (listener, url) = listener();
+        let server_url = url.clone();
+        let (done, finished) = mpsc::channel();
+        let (recovered, recovery) = mpsc::channel();
+        let server = thread::spawn(move || {
+            let mut socket = accept(&listener);
+            hello(&mut socket, 10_000);
+            receive_op(&mut socket, 2);
+            ready(&mut socket, &server_url, 1, "scoped-session");
+            for sequence in 2..=601 {
+                let mut event = message_event(sequence, "unrelated");
+                if sequence % 2 == 0 {
+                    event["d"]["author"]["id"] = json!("8");
+                } else {
+                    event["d"]["guild_id"] = json!("124");
+                }
+                server_send(&mut socket, event);
+            }
+            server_send(&mut socket, json!({"op": 1, "d": null}));
+            loop {
+                let heartbeat = receive_op(&mut socket, 1);
+                server_send(&mut socket, json!({"op": 11}));
+                if heartbeat["d"] == 601 {
+                    break;
+                }
+            }
+            server_send(&mut socket, json!({"op": 7}));
+            let mut resumed = accept(&listener);
+            hello(&mut resumed, 10_000);
+            assert_eq!(receive_op(&mut resumed, 6)["d"]["seq"], 601);
+            let mut unrelated = message_event(602, "unrelated-after-resume");
+            unrelated["d"]["author"]["id"] = json!("8");
+            server_send(&mut resumed, unrelated);
+            server_send(
+                &mut resumed,
+                json!({"op": 0, "s": 603, "t": "RESUMED", "d": {}}),
+            );
+            message(&mut resumed, 604, "owner-after-flood");
+            recovered.send(()).unwrap();
+            hold(resumed, finished);
+        });
+        let mut gateway = test_gateway(&url);
+        // Do not drain during the flood: public traffic must not consume capacity.
+        recovery.recv_timeout(Duration::from_secs(3)).unwrap();
+        let events = collect(&mut gateway, 1);
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0]["d"]["id"], "owner-after-flood");
+        assert!(gateway.drain(16).unwrap().is_empty());
+        drop(gateway);
+        let _ = done.send(());
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn message_admission_rejects_missing_or_nonhuman_scope() {
+        let identity = Identity {
+            token: "synthetic-token".into(),
+            owner: "7".into(),
+            guild: "123".into(),
+        };
+        let session = Session::default();
+        let valid = message_event(2, "owner");
+        assert!(identity.admits(&valid, &session));
+        for (path, value) in [
+            ("/d/author", Value::Null),
+            ("/d/author/id", json!(7)),
+            ("/d/author/bot", json!(true)),
+            ("/d/author/bot", json!("false")),
+            ("/d/guild_id", Value::Null),
+        ] {
+            let mut event = valid.clone();
+            *event.pointer_mut(path).unwrap() = value;
+            assert!(!identity.admits(&event, &session), "{path}");
+        }
+        let mut webhook = valid;
+        webhook["d"]["webhook_id"] = json!("99");
+        assert!(!identity.admits(&webhook, &session));
+    }
+
+    #[test]
+    fn invalid_configured_scope_cannot_start_listener() {
+        for invalid in ["", "0", "-1", " 7", "7 ", "owner", "18446744073709551616"] {
+            for (owner, guild) in [(invalid, "123"), ("7", invalid)] {
+                assert!(
+                    Gateway::start(
+                        "wss://gateway.discord.gg".into(),
+                        "synthetic-token".into(),
+                        Arc::new(AtomicBool::new(false)),
+                        owner.into(),
+                        guild.into(),
+                    )
+                    .is_err()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn synthetic_component_ack_precedes_queue_and_rejects_untrusted_scope() {
         let http = TcpListener::bind("127.0.0.1:0").unwrap();
         http.set_nonblocking(true).unwrap();
         let base = format!("http://{}/api/v10", http.local_addr().unwrap());
@@ -1193,28 +1361,55 @@ mod tests {
             hello(&mut socket, 10_000);
             receive_op(&mut socket, 2);
             ready(&mut socket, &server_url, 1, "ack-session");
-            for (sequence, application) in [(2, "42"), (3, "wrong-app")] {
-                server_send(
-                    &mut socket,
-                    json!({"op": 0, "t": "INTERACTION_CREATE", "s": sequence, "d": {
-                        "type": 3, "application_id": application, "id": "77", "token": "synthetic-interaction-token",
-                        "data": {"custom_id": "synthetic"}
-                    }}),
-                );
+            let component = json!({"op": 0, "t": "INTERACTION_CREATE", "s": 2, "d": {
+                "type": 3, "application_id": "42", "id": "77",
+                "token": "synthetic-interaction-token", "guild_id": "123",
+                "member": {"user": {"id": "7", "bot": false}},
+                "data": {"custom_id": "synthetic"}
+            }});
+            let rejected = [
+                ("/d/member/user/id", json!("8")),
+                ("/d/guild_id", json!("124")),
+                ("/d/member/user/bot", json!(true)),
+                ("/d/member/user/bot", json!("false")),
+                ("/d/member", Value::Null),
+                ("/d/guild_id", Value::Null),
+                ("/d/application_id", json!("43")),
+                ("/d/type", json!(2)),
+            ];
+            let mut sequence = 2;
+            for (path, value) in rejected {
+                let mut event = component.clone();
+                event["s"] = json!(sequence);
+                event["d"]["id"] = json!("78");
+                *event.pointer_mut(path).unwrap() = value;
+                server_send(&mut socket, event);
+                sequence += 1;
             }
+            let mut webhook = component.clone();
+            webhook["s"] = json!(sequence);
+            webhook["d"]["id"] = json!("78");
+            webhook["d"]["webhook_id"] = json!("99");
+            server_send(&mut socket, webhook);
+            let mut owner = component;
+            owner["s"] = json!(sequence + 1);
+            server_send(&mut socket, owner);
             hold(socket, finished);
         });
         let mut gateway = Gateway::start_for_test(
             url,
             "synthetic-token".into(),
             Arc::new(AtomicBool::new(false)),
+            "7".into(),
+            "123".into(),
             base,
         )
         .unwrap();
-        let events = collect(&mut gateway, 2);
+        let events = collect(&mut gateway, 1);
         observed.recv_timeout(Duration::from_secs(1)).unwrap();
         assert_eq!(events[0]["_muxscope_ack"], true);
-        assert_eq!(events[1]["_muxscope_ack"], false);
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0]["d"]["id"], "77");
         drop(gateway);
         let _ = done.send(());
         server.join().unwrap();
@@ -1244,6 +1439,8 @@ mod tests {
             url,
             "synthetic-token".into(),
             Arc::new(AtomicBool::new(false)),
+            "7".into(),
+            "123".into(),
             Options {
                 allow_loopback: true,
                 capacity: 1,

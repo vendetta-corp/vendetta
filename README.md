@@ -245,10 +245,18 @@ Locked threads fail closed.
 
 Discord checkpoints are isolated by bot, owner, server, and parent channel:
 `messaging-discord-<account-scope>-<owner>.json` in the notification state directory.
-Gateway sessions and message/attachment contents are not persisted. Reconnecting
-resumes an available Gateway session; a fresh worker establishes a new Gateway
-session rather than replaying channel history. Messages sent while the worker is
-offline are not backfilled. Uncertain mutations are never retried automatically.
+Discord saves a message-ID cursor for the configured channel and each bound agent
+thread. After downtime or reconnect, bounded history reads recover newer owner
+messages in order through the same identity, question, media, and deletion guards.
+Cursors are saved with the router's update claim before dispatch, so consumed or
+uncertain operations are never replayed. Deleted topics are never scanned.
+
+The first scan of a destination without a cursor—including an existing installation
+upgrading to history recovery—baselines its current history rather than executing
+old messages. Newly created agent threads are tracked from creation. The bot needs
+**Read Message History** permission. Deleted messages and transient button clicks
+cannot be recovered from history; stale question answers never become ordinary
+prompts. Gateway sessions and message/attachment contents are not persisted.
 
 #### Shared conversation behavior
 
@@ -456,8 +464,8 @@ path. A future ElevenLabs backend does not need transport-specific routing.
 Private state lives in `${XDG_STATE_HOME:-~/.local/state}/muxscope/notifications/`,
 using `messaging-telegram-<bot>-<owner>.json` for Telegram and separately scoped
 `messaging-discord-<account-scope>-<owner>.json` files for Discord.
-It contains destination bindings, transcript cursors, update offsets, and delivery
-checkpoints—not credentials, prompts, replies, or live MCP handles. Corrupt,
+It contains destination bindings, transcript and Discord history cursors, update
+offsets, and delivery checkpoints—not credentials, prompts, replies, or live MCP handles. Corrupt,
 foreign-scope, symlinked, or externally changed state fails closed. An uncertain
 operation pauses its destination without blocking unrelated topics. Stop the
 worker and inspect the affected platform plus the exact agent terminal before repairing a pending

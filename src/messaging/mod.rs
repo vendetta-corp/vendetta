@@ -135,10 +135,20 @@ pub(crate) struct Destination {
     pub thread: Option<String>,
 }
 
+/// A consumed platform message ID, never message contents or a transient callback.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct HistoryCursor {
+    pub destination: Destination,
+    pub message_id: u64,
+}
+
 #[derive(Clone)]
 pub(crate) struct Incoming {
     pub sequence: i64,
     pub destination: Destination,
+    /// Persisted atomically with the router's claim, before any owner action.
+    pub history: Option<HistoryCursor>,
     /// The adapter verifies the configured owner's identity and allowed chat context.
     pub authorized: bool,
     /// None when this update carries a photo, voice note, or question-button callback.
@@ -199,7 +209,14 @@ pub(crate) trait Transport: Send {
     fn platform(&self) -> &str;
     fn account(&self) -> &str;
     fn owner(&self) -> &str;
-    fn poll(&mut self, offset: Option<i64>) -> Result<Vec<Incoming>>;
+    fn poll(
+        &mut self,
+        offset: Option<i64>,
+        destinations: &[Destination],
+        history: &[HistoryCursor],
+    ) -> Result<Vec<Incoming>>;
+    /// Initial history boundary for a newly created topic, saved with its binding.
+    fn created_cursor(&self, destination: &Destination) -> Option<HistoryCursor>;
     fn create(&mut self, name: &str) -> Result<Destination>;
     fn rename(&mut self, destination: &Destination, name: &str) -> Result<()>;
     fn delete_topic(&mut self, destination: &Destination) -> Result<()>;

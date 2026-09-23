@@ -1,5 +1,5 @@
 use super::{
-    Destination, Format, Incoming, Transport,
+    Destination, Format, HistoryCursor, Incoming, Transport,
     photo_cache::Cache,
     questions::{Action, Draft},
 };
@@ -206,6 +206,8 @@ struct State {
     account: String,
     owner: String,
     offset: Option<i64>,
+    #[serde(default)]
+    history: Vec<HistoryCursor>,
     update: Option<UpdateClaim>,
     notices: Vec<NoticeIntent>,
     topics: Vec<Topic>,
@@ -531,6 +533,29 @@ impl State {
                 _ => {}
             }
         }
+        ensure!(
+            self.history.len() <= MAX_TOPICS + 1,
+            "Too many history cursors"
+        );
+        let mut history_destinations = HashSet::new();
+        for cursor in &self.history {
+            let destination = (&cursor.destination.channel, &cursor.destination.thread);
+            ensure!(
+                cursor.message_id > 0
+                    && valid_destination(&cursor.destination)
+                    && history_destinations.insert(destination)
+                    && (cursor.destination.thread.is_none() || destinations.contains(&destination)),
+                "Invalid or duplicate history cursor"
+            );
+        }
+        ensure!(
+            self.history
+                .iter()
+                .filter(|cursor| cursor.destination.thread.is_none())
+                .count()
+                <= 1,
+            "Multiple root history cursors"
+        );
         Ok(())
     }
 }
@@ -622,6 +647,7 @@ impl Router {
             account: transport.account().into(),
             owner: transport.owner().into(),
             offset: None,
+            history: Vec::new(),
             update: None,
             notices: Vec::new(),
             topics: Vec::new(),
@@ -643,6 +669,47 @@ impl Router {
             media,
             next_media_cleanup: Instant::now() + Duration::from_secs(60),
         })
+    }
+
+    fn record_history(&mut self, cursor: &HistoryCursor) -> Result<bool> {
+        ensure!(
+            cursor.message_id > 0
+                && valid_destination(&cursor.destination)
+                && (cursor.destination.thread.is_none()
+                    || self
+                        .state
+                        .topics
+                        .iter()
+                        .any(|topic| topic.destination.as_ref() == Some(&cursor.destination))),
+            "Invalid incoming history cursor"
+        );
+        if let Some(previous) = self
+            .state
+            .history
+            .iter_mut()
+            .find(|previous| previous.destination == cursor.destination)
+        {
+            if cursor.message_id <= previous.message_id {
+                return Ok(false);
+            }
+            previous.message_id = cursor.message_id;
+        } else {
+            ensure!(
+                self.state.history.len() < MAX_TOPICS + 1,
+                "Too many history cursors"
+            );
+            ensure!(
+                cursor.destination.thread.is_some()
+                    || !self
+                        .state
+                        .history
+                        .iter()
+                        .any(|previous| previous.destination.thread.is_none()),
+                "History root changed"
+            );
+            self.state.history.push(cursor.clone());
+        }
+        Ok(true)
     }
 
     fn active(&self) -> Result<()> {
@@ -1293,9 +1360,16 @@ impl Router {
             self.save()?;
         }
         self.active()?;
+        let destinations: Vec<_> = self
+            .state
+            .topics
+            .iter()
+            .filter(|topic| !topic.deleted)
+            .filter_map(|topic| topic.destination.clone())
+            .collect();
         let mut updates = self
             .transport
-            .poll(self.state.offset)
+            .poll(self.state.offset, &destinations, &self.state.history)
             .map_err(|_| anyhow::anyhow!("Messaging update poll failed"))?;
         updates.sort_by_key(|update| update.sequence);
         for update in updates.into_iter().take(UPDATES_PER_TICK) {
@@ -1312,6 +1386,17 @@ impl Router {
                 .sequence
                 .checked_add(1)
                 .context("Messaging update sequence exhausted")?;
+            if let Some(cursor) = &update.history {
+                ensure!(
+                    cursor.destination == update.destination,
+                    "History receipt destination mismatch"
+                );
+                if !self.record_history(cursor)? {
+                    self.state.offset = Some(next);
+                    self.save()?;
+                    continue;
+                }
+            }
             self.state.offset = Some(next);
             let owned_update = update.authorized
                 && valid_destination(&update.destination)
@@ -1961,7 +2046,15 @@ impl Router {
                         .any(|topic| topic.destination.as_ref() == Some(&destination)),
                 "Invalid or duplicate created destination; creation will not be replayed"
             );
+            let cursor = self.transport.created_cursor(&destination);
             self.state.topics[index].destination = Some(destination);
+            if let Some(cursor) = cursor {
+                ensure!(
+                    Some(&cursor.destination) == self.state.topics[index].destination.as_ref(),
+                    "Created history cursor destination mismatch"
+                );
+                self.record_history(&cursor)?;
+            }
             self.state.topics[index].pending = None;
             self.save()?;
         }
@@ -2490,7 +2583,12 @@ mod tests {
         fn owner(&self) -> &str {
             "owner"
         }
-        fn poll(&mut self, offset: Option<i64>) -> Result<Vec<Incoming>> {
+        fn poll(
+            &mut self,
+            offset: Option<i64>,
+            _destinations: &[Destination],
+            _history: &[HistoryCursor],
+        ) -> Result<Vec<Incoming>> {
             let harness = self.0.lock();
             let text = harness
                 .updates
@@ -2498,6 +2596,7 @@ mod tests {
                 .filter(|(sequence, _, _, _)| offset.is_none_or(|offset| *sequence >= offset))
                 .map(|(sequence, text, destination, authorized)| Incoming {
                     sequence: *sequence,
+                    history: None,
                     text: Some(text.clone()),
                     destination: destination.clone(),
                     authorized: *authorized,
@@ -2517,6 +2616,9 @@ mod tests {
                         .cloned(),
                 )
                 .collect())
+        }
+        fn created_cursor(&self, _destination: &Destination) -> Option<HistoryCursor> {
+            None
         }
         fn create(&mut self, _name: &str) -> Result<Destination> {
             let mut harness = self.0.lock();
@@ -3601,6 +3703,186 @@ mod tests {
             .collect()
     }
 
+    fn historical_update(
+        sequence: i64,
+        destination: Destination,
+        message_id: u64,
+        text: &str,
+    ) -> Incoming {
+        let mut update = rich_update(sequence, destination.clone());
+        update.text = Some(text.into());
+        update.history = Some(HistoryCursor {
+            destination,
+            message_id,
+        });
+        update
+    }
+
+    #[test]
+    fn history_receipts_deduplicate_after_restart_without_skipping_new_input() {
+        let (directory, harness, mut router) = fixture("idle");
+        router.tick().unwrap();
+        let destination = router.state.topics[0].destination.clone().unwrap();
+        harness.lock().rich_updates.push(historical_update(
+            1,
+            destination.clone(),
+            101,
+            "private first prompt",
+        ));
+        router.tick().unwrap();
+        assert_eq!(mutations(&harness).len(), 1);
+        drop(router);
+        let mut router = open(
+            directory.path().join("state.json"),
+            harness.clone(),
+            "",
+            Arc::new(AtomicBool::new(false)),
+        );
+        harness.lock().rich_updates = vec![historical_update(
+            2,
+            destination.clone(),
+            101,
+            "private first prompt",
+        )];
+        router.tick().unwrap();
+        assert_eq!(
+            mutations(&harness).len(),
+            1,
+            "same platform message replayed with a new local sequence"
+        );
+        harness.lock().rich_updates.push(historical_update(
+            3,
+            destination,
+            102,
+            "private second prompt",
+        ));
+        router.tick().unwrap();
+        let calls = mutations(&harness);
+        assert_eq!(
+            calls
+                .iter()
+                .map(|(_, args)| args["text"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            ["private first prompt", "private second prompt"]
+        );
+        let checkpoint = fs::read_to_string(directory.path().join("state.json")).unwrap();
+        assert!(
+            !checkpoint.contains("private first prompt")
+                && !checkpoint.contains("private second prompt")
+        );
+    }
+
+    #[test]
+    fn uncertain_history_submission_never_replays_or_unblocks_on_restart() {
+        let (directory, harness, mut router) = fixture("idle");
+        router.tick().unwrap();
+        let destination = router.state.topics[0].destination.clone().unwrap();
+        harness.lock().fail_input = true;
+        harness.lock().rich_updates.push(historical_update(
+            1,
+            destination.clone(),
+            101,
+            "uncertain private input",
+        ));
+        assert!(router.tick().is_err());
+        assert_eq!(mutations(&harness).len(), 1);
+        drop(router);
+        harness.lock().fail_input = false;
+        harness.lock().rich_updates = vec![
+            historical_update(2, destination.clone(), 101, "uncertain private input"),
+            historical_update(3, destination, 102, "must not bypass uncertainty"),
+        ];
+        let mut router = open(
+            directory.path().join("state.json"),
+            harness.clone(),
+            "",
+            Arc::new(AtomicBool::new(false)),
+        );
+        assert!(router.tick().is_err());
+        assert_eq!(mutations(&harness).len(), 1);
+        assert!(matches!(
+            router.state.topics[0].pending,
+            Some(Pending::Input { sequence: 1 })
+        ));
+    }
+
+    #[test]
+    fn claimed_history_message_is_not_replayed_after_interrupted_delivery() {
+        let (directory, harness, mut router) = fixture("idle");
+        router.tick().unwrap();
+        let destination = router.state.topics[0].destination.clone().unwrap();
+        // Model a crash after the atomic claim save and before a known input receipt.
+        router
+            .record_history(&HistoryCursor {
+                destination: destination.clone(),
+                message_id: 101,
+            })
+            .unwrap();
+        router.state.offset = Some(2);
+        router.state.update = Some(UpdateClaim {
+            sequence: 1,
+            destination: destination.clone(),
+        });
+        router.save().unwrap();
+        drop(router);
+        harness.lock().rich_updates.push(historical_update(
+            2,
+            destination,
+            101,
+            "must never replay interrupted input",
+        ));
+        let mut router = open(
+            directory.path().join("state.json"),
+            harness.clone(),
+            "",
+            Arc::new(AtomicBool::new(false)),
+        );
+        assert!(router.tick().is_err());
+        router.tick().unwrap();
+        assert!(mutations(&harness).is_empty());
+        assert!(
+            harness
+                .lock()
+                .sent
+                .iter()
+                .any(|message| message.to_string().contains("will not be replayed"))
+        );
+    }
+
+    #[test]
+    fn history_baseline_suppresses_existing_messages_without_losing_new_input() {
+        let (_directory, harness, mut router) = fixture("idle");
+        router.tick().unwrap();
+        let destination = router.state.topics[0].destination.clone().unwrap();
+        let mut baseline = historical_update(1, destination.clone(), 100, "");
+        baseline.authorized = false;
+        baseline.text = None;
+        harness.lock().rich_updates.push(baseline);
+        router.tick().unwrap();
+        harness.lock().rich_updates.push(historical_update(
+            2,
+            destination.clone(),
+            99,
+            "old history",
+        ));
+        router.tick().unwrap();
+        assert!(mutations(&harness).is_empty());
+        harness.lock().rich_updates.push(historical_update(
+            3,
+            destination,
+            101,
+            "new owner message",
+        ));
+        router.tick().unwrap();
+        assert_eq!(
+            mutations(&harness)
+                .iter()
+                .map(|(_, args)| args["text"].clone())
+                .collect::<Vec<_>>(),
+            vec![json!("new owner message")]
+        );
+    }
+
     #[test]
     fn successful_chunk_is_checkpointed_during_cooperative_shutdown() {
         let (directory, harness, mut router) = fixture("idle");
@@ -4171,6 +4453,7 @@ mod tests {
     fn rich_update(sequence: i64, destination: Destination) -> Incoming {
         Incoming {
             sequence,
+            history: None,
             destination,
             authorized: true,
             text: None,

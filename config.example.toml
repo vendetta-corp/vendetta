@@ -60,6 +60,8 @@ include_title = false # Opt in to sending conversation titles, which may be priv
 # token_env = "MUXSCOPE_DISCORD_TOKEN"
 # pass_item = "pass://SHARE_ID/ITEM_ID" # Alternative to token_env, never both.
 # One bot-owned thread per conversation; ordinary /help text lists all commands.
+# New owner messages recover after downtime; first scans baseline existing history.
+# Grant Read Message History. Deleted messages and offline button clicks cannot recover.
 # Discord progress/replies fit 2,000 UTF-16 units; mentions and previews suppressed.
 # Optional voice-to-text, shared across messaging transports. Requires ffmpeg.
 # Uses the existing Codex subscription login, not paid OpenAI API credentials.

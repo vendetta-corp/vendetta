@@ -1,6 +1,6 @@
 use super::{
-    Callback, Destination, DiscordSettings, Format, Incoming, RemotePhoto, RemoteVoice, Rendered,
-    ReplyPhoto, Transport,
+    Callback, Destination, DiscordSettings, Format, HistoryCursor, Incoming, RemotePhoto,
+    RemoteVoice, Rendered, ReplyPhoto, Transport,
 };
 use crate::media::{Image, MAX_IMAGE_BYTES};
 use crate::transcription::{Audio, MAX_AUDIO_BYTES, MAX_AUDIO_SECONDS};
@@ -31,6 +31,19 @@ const MAX_CALLBACKS: usize = 64;
 const MEMORY_LIFETIME: Duration = Duration::from_secs(14 * 60);
 const MAX_CONTENT: usize = 2000;
 const MAX_RETRY_AFTER: Duration = Duration::from_secs(3);
+const HISTORY_INTERVAL: Duration = Duration::from_secs(1);
+const MAX_DIRTY: usize = 64;
+
+#[derive(Debug)]
+struct RejectedScope(&'static str);
+
+impl std::fmt::Display for RejectedScope {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.0)
+    }
+}
+
+impl std::error::Error for RejectedScope {}
 
 #[derive(Debug)]
 struct RateLimited(Duration);
@@ -79,6 +92,10 @@ pub(crate) struct Discord {
     raw: VecDeque<Value>,
     pending: VecDeque<Incoming>,
     next_sequence: i64,
+    dirty: VecDeque<String>,
+    sweep_index: usize,
+    prefer_dirty: bool,
+    next_history: Instant,
     files: HashMap<String, FileReference>,
     interactions: HashMap<String, Interaction>,
     nonce: u64,
@@ -121,6 +138,8 @@ impl Discord {
             url.to_owned(),
             client.token.clone(),
             client.stop.clone(),
+            client.owner.clone(),
+            client.guild.clone(),
         )?);
         Ok(client)
     }
@@ -155,6 +174,10 @@ impl Discord {
             raw: VecDeque::new(),
             pending: VecDeque::new(),
             next_sequence: 0,
+            dirty: VecDeque::new(),
+            sweep_index: 0,
+            prefer_dirty: true,
+            next_history: Instant::now(),
             files: HashMap::new(),
             interactions: HashMap::new(),
             nonce: RandomState::new().hash_one(0_u8),
@@ -365,6 +388,9 @@ impl Discord {
             }
             return Err(RateLimited(delay).into());
         }
+        if matches!(status, 403 | 404) {
+            return Err(RejectedScope("Discord resource is missing or inaccessible").into());
+        }
         ensure!(
             (200..300).contains(&status),
             "Discord HTTP failure ({status}); not retried; outcome may be uncertain"
@@ -380,13 +406,13 @@ impl Discord {
             .map_err(|_| anyhow!("Discord invalid or oversized response; outcome may be uncertain"))
     }
 
-    fn pin_parent(&self) -> Result<()> {
+    fn pin_parent(&self) -> Result<Value> {
         let parent = self.request("GET", &format!("/channels/{}", self.channel), None, true)?;
         ensure!(
             parent["id"] == self.channel && parent["guild_id"] == self.guild && parent["type"] == 0,
-            "Discord configured channel is not the exact guild text channel"
+            RejectedScope("Discord configured channel is not the exact guild text channel")
         );
-        Ok(())
+        Ok(parent)
     }
 
     fn check_thread(&self, metadata: &Value, id: &str) -> Result<()> {
@@ -399,7 +425,9 @@ impl Discord {
                 && metadata["owner_id"] == self.bot
                 && metadata["thread_metadata"]["archived"].is_boolean()
                 && metadata["thread_metadata"]["locked"].is_boolean(),
-            "Discord thread is not an exact bot-owned thread under the configured channel"
+            RejectedScope(
+                "Discord thread is not an exact bot-owned thread under the configured channel"
+            )
         );
         Ok(())
     }
@@ -410,25 +438,39 @@ impl Discord {
         require_thread: bool,
         writable: bool,
     ) -> Result<String> {
+        self.pin_metadata(destination, require_thread, writable)?;
+        Ok(destination
+            .thread
+            .as_ref()
+            .unwrap_or(&destination.channel)
+            .clone())
+    }
+
+    fn pin_metadata(
+        &self,
+        destination: &Destination,
+        require_thread: bool,
+        writable: bool,
+    ) -> Result<Value> {
         ensure!(
             destination.channel == self.channel,
-            "Discord destination is outside the configured channel"
+            RejectedScope("Discord destination is outside the configured channel")
         );
         ensure!(
             !require_thread || destination.thread.is_some(),
-            "Discord topic operation requires a thread"
+            RejectedScope("Discord topic operation requires a thread")
         );
         if let Some(id) = &destination.thread {
             ensure!(
                 snowflake(id) && id != &self.channel,
-                "Invalid Discord thread ID"
+                RejectedScope("Invalid Discord thread ID")
             );
         }
-        self.pin_parent()?;
+        let parent = self.pin_parent()?;
         let Some(id) = &destination.thread else {
-            return Ok(self.channel.clone());
+            return Ok(parent);
         };
-        let metadata = self.request("GET", &format!("/channels/{id}"), None, true)?;
+        let mut metadata = self.request("GET", &format!("/channels/{id}"), None, true)?;
         self.check_thread(&metadata, id)?;
         if writable {
             ensure!(
@@ -448,9 +490,10 @@ impl Discord {
                         && updated["thread_metadata"]["locked"] == false,
                     "Discord thread resume unconfirmed; not retried"
                 );
+                metadata = updated;
             }
         }
-        Ok(id.clone())
+        Ok(metadata)
     }
 
     fn check_message(
@@ -462,7 +505,9 @@ impl Discord {
         let id = message["id"]
             .as_str()
             .filter(|id| snowflake(id))
-            .ok_or_else(|| anyhow!("Discord invalid message receipt; outcome may be uncertain"))?;
+            .ok_or(RejectedScope(
+                "Discord invalid message receipt; outcome may be uncertain",
+            ))?;
         ensure!(
             expected.is_none_or(|expected| id == expected)
                 && message["channel_id"] == channel
@@ -472,13 +517,15 @@ impl Discord {
                 && message["author"]["id"] == self.bot
                 && message["author"]["bot"] == true
                 && message.get("webhook_id").is_none(),
-            "Discord message is not an exact bot-authored receipt; outcome may be uncertain"
+            RejectedScope(
+                "Discord message is not an exact bot-authored receipt; outcome may be uncertain"
+            )
         );
         Ok(id.to_owned())
     }
 
     fn pin_message(&self, channel: &str, id: &str) -> Result<Value> {
-        ensure!(snowflake(id), "Invalid Discord message ID");
+        ensure!(snowflake(id), RejectedScope("Invalid Discord message ID"));
         let message = self.request(
             "GET",
             &format!("/channels/{channel}/messages/{id}"),
@@ -576,9 +623,6 @@ impl Discord {
             || message["sticker_items"]
                 .as_array()
                 .is_some_and(|items| !items.is_empty())
-            || message
-                .get("edited_timestamp")
-                .is_some_and(|value| !value.is_null())
         {
             return None;
         }
@@ -627,7 +671,7 @@ impl Discord {
         }
     }
 
-    fn decode(&mut self, event: &Value) -> Result<Option<Incoming>> {
+    fn decode(&mut self, event: &Value, pinned: Option<&str>) -> Result<Option<Incoming>> {
         let kind = event["t"].as_str().unwrap_or_default();
         if !matches!(kind, "MESSAGE_CREATE" | "INTERACTION_CREATE") {
             return Ok(None);
@@ -656,8 +700,12 @@ impl Discord {
             thread: (channel != self.channel).then(|| channel.to_owned()),
         };
         // Channel metadata is authoritative; gateway-supplied parent IDs are never trusted.
-        if self.pin(&destination, false, false).is_err() {
-            return Ok(None);
+        if pinned != Some(channel) {
+            match self.pin(&destination, false, false) {
+                Ok(_) => {}
+                Err(error) if error.is::<RejectedScope>() => return Ok(None),
+                Err(error) => return Err(error),
+            }
         }
         let mut incoming = Incoming {
             sequence: 0,
@@ -670,6 +718,7 @@ impl Discord {
             reply_voice: None,
             reply_photo: None,
             callback: None,
+            history: None,
         };
         if interaction {
             if data["type"] != 3
@@ -714,7 +763,8 @@ impl Discord {
             }
             let message = match self.pin_message(channel, message_id) {
                 Ok(message) => message,
-                Err(_) => return Ok(None),
+                Err(error) if error.is::<RejectedScope>() => return Ok(None),
+                Err(error) => return Err(error),
             };
             if !has_control(&message, custom_id, selected) {
                 return Ok(None);
@@ -734,7 +784,11 @@ impl Discord {
                 message_id: message_id.to_owned(),
             });
         } else {
-            if !data["id"].as_str().is_some_and(snowflake) {
+            if !data["id"].as_str().is_some_and(snowflake)
+                || data
+                    .get("edited_timestamp")
+                    .is_some_and(|value| !value.is_null())
+            {
                 return Ok(None);
             }
             let Some(content) = self.content(data, channel, false) else {
@@ -754,8 +808,25 @@ impl Discord {
                 {
                     return Ok(None);
                 }
-                // Missing/deleted references must never turn into contextless input.
-                let reply = &data["referenced_message"];
+                // Missing means Discord did not fetch it; null means deleted.
+                // Only retry readonly lookup failures, never send without reply context.
+                let fetched;
+                let reply = match data.get("referenced_message") {
+                    Some(reply) => reply,
+                    None => {
+                        fetched = match self.request(
+                            "GET",
+                            &format!("/channels/{channel}/messages/{id}"),
+                            None,
+                            true,
+                        ) {
+                            Ok(reply) => reply,
+                            Err(error) if error.is::<RejectedScope>() => return Ok(None),
+                            Err(error) => return Err(error),
+                        };
+                        &fetched
+                    }
+                };
                 if reply["id"] != id
                     || reply["channel_id"] != channel
                     || reply
@@ -802,6 +873,156 @@ impl Discord {
             incoming.voice = content.voice;
         }
         Ok(Some(incoming))
+    }
+
+    fn enqueue(&mut self, mut incoming: Incoming) -> Result<()> {
+        incoming.sequence = self.next_sequence;
+        self.next_sequence = self
+            .next_sequence
+            .checked_add(1)
+            .filter(|next| *next < i64::MAX)
+            .ok_or_else(|| anyhow!("Discord local update sequence exhausted"))?;
+        self.pending.push_back(incoming);
+        Ok(())
+    }
+
+    fn cursor_update(destination: &Destination, message_id: u64) -> Incoming {
+        Incoming {
+            sequence: 0,
+            destination: destination.clone(),
+            authorized: false,
+            text: None,
+            reply_to: None,
+            photo: None,
+            voice: None,
+            reply_voice: None,
+            reply_photo: None,
+            callback: None,
+            history: Some(HistoryCursor {
+                destination: destination.clone(),
+                message_id,
+            }),
+        }
+    }
+
+    fn mark_dirty(&mut self, channel: &str) {
+        if self.dirty.len() < MAX_DIRTY && !self.dirty.iter().any(|id| id == channel) {
+            self.dirty.push_back(channel.to_owned());
+        }
+    }
+
+    fn scan_history(
+        &mut self,
+        destination: &Destination,
+        history: &[HistoryCursor],
+        limit: usize,
+    ) -> Result<()> {
+        let metadata = match self.pin_metadata(destination, false, false) {
+            Ok(metadata) => metadata,
+            Err(error) if error.is::<RejectedScope>() => return Ok(()),
+            Err(error) => return Err(error),
+        };
+        let channel = destination
+            .thread
+            .as_deref()
+            .unwrap_or(&destination.channel);
+        let cursor = history
+            .iter()
+            .find(|cursor| cursor.destination == *destination);
+        let path = match cursor {
+            Some(cursor) => {
+                ensure!(cursor.message_id > 0, "Invalid Discord history cursor");
+                format!(
+                    "/channels/{channel}/messages?limit={limit}&after={}",
+                    cursor.message_id
+                )
+            }
+            None => format!("/channels/{channel}/messages?limit=1"),
+        };
+        let response = match self.request("GET", &path, None, true) {
+            Ok(response) => response,
+            Err(error) if error.is::<RejectedScope>() => return Ok(()),
+            Err(error) => return Err(error),
+        };
+        let mut messages = response
+            .as_array()
+            .filter(|messages| messages.len() <= if cursor.is_some() { limit } else { 1 })
+            .ok_or_else(|| anyhow!("Discord invalid history page"))?
+            .iter()
+            .map(|message| {
+                let id = message["id"]
+                    .as_str()
+                    .filter(|id| snowflake(id))
+                    .and_then(|id| id.parse::<u64>().ok())
+                    .ok_or_else(|| anyhow!("Discord invalid history message ID"))?;
+                ensure!(
+                    message["channel_id"] == channel,
+                    "Discord history message does not match its verified channel"
+                );
+                Ok((id, message))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        // Discord returns the nearest page AFTER the cursor, newest-first.
+        // discord.py's history _after_strategy advances to data[0] and reverses
+        // the page. Sorting numerically here preserves that oldest-first contract.
+        messages.sort_unstable_by_key(|(id, _)| *id);
+        if cursor.is_none() {
+            let metadata_head = match metadata.get("last_message_id") {
+                None | Some(Value::Null) => None,
+                Some(value) => Some(
+                    value
+                        .as_str()
+                        .filter(|id| snowflake(id))
+                        .and_then(|id| id.parse::<u64>().ok())
+                        .ok_or_else(|| anyhow!("Discord invalid channel history head"))?,
+                ),
+            };
+            // Missing READ_MESSAGE_HISTORY also yields an empty page. A known
+            // head remains a safe baseline even if that message was deleted.
+            let head = messages
+                .last()
+                .map(|(id, _)| *id)
+                .or(metadata_head)
+                .unwrap_or_else(|| {
+                    channel
+                        .parse::<u64>()
+                        .expect("pinned channel is a snowflake")
+                });
+            self.enqueue(Self::cursor_update(destination, head))?;
+            // The baseline must be acknowledged before any subsequent read.
+            self.mark_dirty(channel);
+            return Ok(());
+        }
+        let cursor = cursor.expect("baseline returned above");
+        ensure!(
+            messages.windows(2).all(|pair| pair[0].0 < pair[1].0)
+                && messages
+                    .first()
+                    .is_none_or(|(id, _)| *id > cursor.message_id),
+            "Discord history page does not advance the cursor"
+        );
+        if messages.len() == limit {
+            self.mark_dirty(channel);
+        }
+        for (id, message) in messages {
+            let mut message = message.clone();
+            // REST Message objects normally omit guild_id. The channel was
+            // verified above; an explicitly mismatched guild is never normalized.
+            if message.get("guild_id").is_none() {
+                message["guild_id"] = json!(self.guild);
+            }
+            let event = json!({"t": "MESSAGE_CREATE", "d": message});
+            let receipt = Self::cursor_update(destination, id);
+            let incoming = match self.decode(&event, Some(channel))? {
+                Some(mut incoming) => {
+                    incoming.history = receipt.history;
+                    incoming
+                }
+                None => receipt,
+            };
+            self.enqueue(incoming)?;
+        }
+        Ok(())
     }
 
     fn download_file(
@@ -900,7 +1121,12 @@ impl Transport for Discord {
         &self.owner
     }
 
-    fn poll(&mut self, offset: Option<i64>) -> Result<Vec<Incoming>> {
+    fn poll(
+        &mut self,
+        offset: Option<i64>,
+        destinations: &[Destination],
+        history: &[HistoryCursor],
+    ) -> Result<Vec<Incoming>> {
         check_stop(&self.stop)?;
         self.expire_memory();
         let offset = offset.unwrap_or(0);
@@ -908,7 +1134,26 @@ impl Transport for Discord {
             (0..i64::MAX).contains(&offset),
             "Invalid Discord local polling offset"
         );
-        self.pending.retain(|incoming| incoming.sequence >= offset);
+        let root = Destination {
+            channel: self.channel.clone(),
+            thread: None,
+        };
+        let mut targets = vec![&root];
+        for destination in destinations {
+            if destination.channel == self.channel
+                && destination
+                    .thread
+                    .as_deref()
+                    .is_none_or(|id| snowflake(id) && id != self.channel)
+                && !targets.contains(&destination)
+            {
+                targets.push(destination);
+            }
+        }
+        // Dropped/deleted bindings cannot survive in memory as dispatchable work.
+        self.pending.retain(|incoming| {
+            incoming.sequence >= offset && targets.contains(&&incoming.destination)
+        });
         self.files.retain(|id, _| {
             self.pending
                 .iter()
@@ -923,33 +1168,100 @@ impl Transport for Discord {
             })
         });
         self.next_sequence = self.next_sequence.max(offset);
-        if self.pending.is_empty()
-            && self.raw.is_empty()
-            && let Some(gateway) = &mut self.gateway
-        {
-            self.raw.extend(gateway.drain(MAX_POLL)?);
+        if !self.pending.is_empty() {
+            return Ok(self.pending.iter().cloned().collect());
         }
-        while self.pending.len() < MAX_POLL {
-            let Some(event) = self.raw.pop_front() else {
-                break;
-            };
-            if let Some(mut incoming) = self.decode(&event)? {
-                incoming.sequence = self.next_sequence;
-                self.next_sequence = self
-                    .next_sequence
-                    .checked_add(1)
-                    .filter(|next| *next < i64::MAX)
-                    .ok_or_else(|| anyhow!("Discord local update sequence exhausted"))?;
-                self.pending.push_back(incoming);
+        let mut failure = None;
+        if let Some(gateway) = &mut self.gateway {
+            match gateway.drain(MAX_POLL.saturating_sub(self.raw.len())) {
+                Ok(events) => self.raw.extend(events),
+                Err(error) => failure = Some(error),
             }
         }
-        // Failed decoding must not retain signed URLs or exhaust the bounded media table.
+        self.dirty.retain(|channel| {
+            targets
+                .iter()
+                .any(|target| target.thread.as_ref().unwrap_or(&target.channel) == channel)
+        });
+        // Half the batch is reserved for callbacks; the other half for history.
+        // Retrying only readonly validation retains the already-ACKed raw event.
+        for _ in 0..self.raw.len().min(MAX_POLL) {
+            if self.pending.len() >= MAX_POLL / 2 {
+                break;
+            }
+            let event = self.raw.pop_front().expect("bounded by raw length");
+            let channel = event["d"]["channel_id"].as_str().unwrap_or_default();
+            if !targets
+                .iter()
+                .any(|target| target.thread.as_deref().unwrap_or(&target.channel) == channel)
+            {
+                continue;
+            }
+            if event["t"] == "MESSAGE_CREATE" {
+                if event["d"]["guild_id"] == self.guild
+                    && event["d"]["author"]["id"] == self.owner
+                    && event["d"]["author"]["bot"] != true
+                    && event["d"].get("webhook_id").is_none()
+                {
+                    self.mark_dirty(channel);
+                }
+                continue;
+            }
+            if event["t"] != "INTERACTION_CREATE" {
+                continue;
+            }
+            match self.decode(&event, None) {
+                Ok(Some(incoming)) => self.enqueue(incoming)?,
+                Ok(None) => {}
+                Err(error) => {
+                    self.raw.push_back(event);
+                    failure.get_or_insert(error);
+                }
+            }
+        }
+        if Instant::now() >= self.next_history || !self.dirty.is_empty() {
+            let dirty = self.prefer_dirty.then(|| self.dirty.pop_front()).flatten();
+            let target = match dirty.as_deref().and_then(|channel| {
+                targets
+                    .iter()
+                    .find(|target| target.thread.as_deref().unwrap_or(&target.channel) == channel)
+            }) {
+                Some(target) => *target,
+                None => {
+                    let target = targets[self.sweep_index % targets.len()];
+                    self.sweep_index = (self.sweep_index + 1) % targets.len();
+                    target
+                }
+            };
+            self.prefer_dirty = !self.prefer_dirty;
+            self.next_history = Instant::now() + HISTORY_INTERVAL;
+            let channel = target.thread.as_ref().unwrap_or(&target.channel);
+            self.dirty.retain(|id| id != channel);
+            if let Err(error) = self.scan_history(target, history, MAX_POLL - self.pending.len()) {
+                failure.get_or_insert(error);
+            }
+        }
         self.files.retain(|id, _| {
             self.pending
                 .iter()
                 .any(|incoming| file_ids(incoming).any(|file| file == id))
         });
+        if let Some(error) = failure {
+            return Err(error);
+        }
         Ok(self.pending.iter().cloned().collect())
+    }
+
+    fn created_cursor(&self, destination: &Destination) -> Option<HistoryCursor> {
+        (destination.channel == self.channel).then_some(())?;
+        let id = destination
+            .thread
+            .as_deref()
+            .filter(|id| snowflake(id) && *id != self.channel)?;
+        Some(HistoryCursor {
+            destination: destination.clone(),
+            message_id: id.parse().ok()?,
+        })
     }
 
     fn create(&mut self, name: &str) -> Result<Destination> {
@@ -1389,6 +1701,7 @@ fn question_controls(message: &Value) -> bool {
 mod tests {
     use super::*;
     use base64::Engine;
+    use parking_lot::Mutex;
     use std::{
         io::{ErrorKind, Write},
         net::{TcpListener, TcpStream},
@@ -1444,6 +1757,7 @@ mod tests {
         requests: mpsc::Receiver<Request>,
         stop: Arc<AtomicBool>,
         worker: Option<thread::JoinHandle<()>>,
+        messages: Arc<Mutex<Vec<Value>>>,
     }
 
     impl Server {
@@ -1454,6 +1768,8 @@ mod tests {
             let (sender, requests) = mpsc::channel();
             let stop = Arc::new(AtomicBool::new(false));
             let stopping = stop.clone();
+            let messages = Arc::new(Mutex::new(Vec::new()));
+            let stored = messages.clone();
             let worker = thread::spawn(move || {
                 while !stopping.load(Ordering::Relaxed) {
                     let (mut stream, _) = match listener.accept() {
@@ -1473,7 +1789,42 @@ mod tests {
                     let Some(request) = read_request(&mut stream) else {
                         continue;
                     };
-                    let reply = handler(&request);
+                    let mut reply = handler(&request);
+                    if reply.status == 404
+                        && request.method == "GET"
+                        && let Some((route, query)) = request.path.split_once("/messages?")
+                    {
+                        let channel = route.strip_prefix("/channels/").unwrap();
+                        let values = query
+                            .split('&')
+                            .filter_map(|part| part.split_once('='))
+                            .collect::<HashMap<_, _>>();
+                        let limit: usize = values["limit"].parse().unwrap();
+                        let after = values.get("after").map(|id| id.parse::<u64>().unwrap());
+                        let mut page = stored
+                            .lock()
+                            .iter()
+                            .filter(|message: &&Value| {
+                                message["channel_id"] == channel
+                                    && after.is_none_or(|after| {
+                                        message["id"].as_str().unwrap().parse::<u64>().unwrap()
+                                            > after
+                                    })
+                            })
+                            .cloned()
+                            .collect::<Vec<_>>();
+                        page.sort_by_key(|message| {
+                            message["id"].as_str().unwrap().parse::<u64>().unwrap()
+                        });
+                        if after.is_some() {
+                            page.truncate(limit);
+                            page.reverse();
+                        } else {
+                            page.reverse();
+                            page.truncate(limit);
+                        }
+                        reply = Reply::json(json!(page));
+                    }
                     sender.send(request).unwrap();
                     if reply.disconnect {
                         continue;
@@ -1501,6 +1852,7 @@ mod tests {
                 requests,
                 stop,
                 worker: Some(worker),
+                messages,
             }
         }
 
@@ -1512,6 +1864,17 @@ mod tests {
                 "synthetic.bot.token",
             )
             .unwrap()
+        }
+
+        fn push(&self, client: &mut Discord, event: Value) {
+            if event["t"] == "MESSAGE_CREATE" {
+                let mut message = event["d"].clone();
+                if message["guild_id"] == "100" {
+                    message.as_object_mut().unwrap().remove("guild_id");
+                }
+                self.messages.lock().push(message);
+            }
+            client.push_event_for_test(event);
         }
 
         fn requests(&self) -> Vec<Request> {
@@ -1591,11 +1954,26 @@ mod tests {
             thread: None,
         }
     }
+    fn history() -> Vec<HistoryCursor> {
+        vec![
+            HistoryCursor {
+                destination: root(),
+                message_id: 200,
+            },
+            HistoryCursor {
+                destination: destination(),
+                message_id: 300,
+            },
+        ]
+    }
     fn message(id: &str, channel: &str, author: &str, content: &str) -> Value {
-        json!({"id": id, "channel_id": channel, "guild_id": "100", "type": 0,
+        json!({"id": id, "channel_id": channel, "type": 0, "edited_timestamp": null,
             "author": {"id": author, "bot": author == "123"}, "content": content, "attachments": [], "components": [], "flags": 0})
     }
-    fn dispatch(message: Value) -> Value {
+    fn dispatch(mut message: Value) -> Value {
+        if message.get("guild_id").is_none() {
+            message["guild_id"] = json!("100");
+        }
         json!({"t": "MESSAGE_CREATE", "s": 900, "d": message})
     }
     fn menu() -> Value {
@@ -1767,31 +2145,545 @@ mod tests {
     }
 
     #[test]
+    fn created_thread_recovers_first_owner_message_before_initial_scan() {
+        let server = Server::new(ordinary_reply);
+        let mut client = server.connect();
+        let target = client.create("new conversation").unwrap();
+        let saved = [client.created_cursor(&target).unwrap()];
+        drop(client);
+        let first = message("401", "300", "42", "first owner prompt");
+        server.messages.lock().push(first.clone());
+        let mut restarted = server.connect();
+        restarted.push_event_for_test(dispatch(first));
+        let recovered = restarted.poll(None, &[target], &saved).unwrap();
+        assert_eq!(recovered[0].text.as_deref(), Some("first owner prompt"));
+        assert!(recovered[0].authorized);
+    }
+
+    #[test]
+    fn history_baselines_current_head_and_waits_for_ack_before_reading_new_input() {
+        let server = Server::new(ordinary_reply);
+        server.messages.lock().extend([
+            message("400", "200", "42", "/new old"),
+            message("401", "200", "42", "old prompt"),
+        ]);
+        let mut client = server.connect();
+        let baseline = client.poll(Some(70), &[], &[]).unwrap();
+        assert_eq!(baseline.len(), 1);
+        assert!(!baseline[0].authorized);
+        assert_eq!(
+            baseline[0].history,
+            Some(HistoryCursor {
+                destination: root(),
+                message_id: 401
+            })
+        );
+        server
+            .messages
+            .lock()
+            .push(message("402", "200", "42", "/new recovered"));
+        let before = server.requests();
+        assert!(
+            before
+                .iter()
+                .any(|request| request.path == "/channels/200/messages?limit=1")
+        );
+        assert_eq!(
+            client.poll(Some(70), &[], &[]).unwrap()[0].history,
+            baseline[0].history
+        );
+        assert!(server.requests().is_empty());
+        let saved = [baseline[0].history.clone().unwrap()];
+        let recovered = client.poll(Some(71), &[], &saved).unwrap();
+        assert_eq!(recovered[0].text.as_deref(), Some("/new recovered"));
+        assert_eq!(recovered[0].history.as_ref().unwrap().message_id, 402);
+        let mut restarted = server.connect();
+        let saved = [recovered[0].history.clone().unwrap()];
+        assert!(restarted.poll(Some(72), &[], &saved).unwrap().is_empty());
+    }
+
+    #[test]
+    fn history_empty_root_and_existing_thread_baseline_without_replaying_old_input() {
+        let server = Server::new(ordinary_reply);
+        server
+            .messages
+            .lock()
+            .push(message("401", "300", "42", "pre-enable prompt"));
+        let mut client = server.connect();
+        let empty = client.poll(None, &[destination()], &[]).unwrap();
+        assert_eq!(empty[0].history.as_ref().unwrap().message_id, 200);
+        let mut saved = vec![empty[0].history.clone().unwrap()];
+        client.push_event_for_test(dispatch(message("401", "300", "42", "wakeup only")));
+        let baseline = client.poll(Some(1), &[destination()], &saved).unwrap();
+        assert_eq!(baseline[0].history.as_ref().unwrap().message_id, 401);
+        assert!(!baseline[0].authorized);
+        saved.push(baseline[0].history.clone().unwrap());
+        let mut restarted = server.connect();
+        restarted.push_event_for_test(dispatch(message("401", "300", "42", "never gateway input")));
+        assert!(
+            restarted
+                .poll(None, &[destination()], &saved)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn history_pages_past_one_hundred_and_restart_resumes_at_partial_ack() {
+        let server = Server::new(ordinary_reply);
+        server.messages.lock().extend(
+            (401..=525).map(|id| message(&id.to_string(), "200", "42", &format!("prompt {id}"))),
+        );
+        let mut client = server.connect();
+        let saved = [HistoryCursor {
+            destination: root(),
+            message_id: 400,
+        }];
+        let first = client.poll(Some(50), &[], &saved).unwrap();
+        assert_eq!(
+            first
+                .iter()
+                .map(|item| item.history.as_ref().unwrap().message_id)
+                .collect::<Vec<_>>(),
+            (401..=416).collect::<Vec<_>>()
+        );
+        let mut saved = [first[7].history.clone().unwrap()];
+        server.requests();
+        let remainder = client.poll(Some(58), &[], &saved).unwrap();
+        assert_eq!(remainder[0].history.as_ref().unwrap().message_id, 409);
+        assert_eq!(remainder[0].sequence, 58);
+        assert!(
+            server.requests().is_empty(),
+            "unacknowledged batch must not refetch"
+        );
+        drop(client);
+        let mut client = server.connect();
+        let mut offset = Some(90);
+        let mut ids = Vec::new();
+        loop {
+            let batch = client.poll(offset, &[], &saved).unwrap();
+            if batch.is_empty() {
+                break;
+            }
+            for item in &batch {
+                assert!(item.authorized);
+                ids.push(item.history.as_ref().unwrap().message_id);
+            }
+            let last = batch.last().unwrap();
+            saved[0] = last.history.clone().unwrap();
+            offset = Some(last.sequence + 1);
+            // Duplicate live deliveries only request another canonical REST scan.
+            client.push_event_for_test(dispatch(message("409", "200", "42", "must not dispatch")));
+        }
+        assert_eq!(ids, (409..=525).collect::<Vec<_>>());
+        assert_eq!(saved[0].message_id, 525);
+        assert!(
+            server
+                .requests()
+                .iter()
+                .filter(|request| request.path.contains("/messages?"))
+                .all(|request| request.path.contains("&after="))
+        );
+    }
+
+    #[test]
+    fn history_missing_reference_is_fetched_and_edited_reference_does_not_edit_new_input() {
+        let server = Server::new(|request| {
+            if request.path == "/channels/300/messages/400" {
+                let mut progress = message("400", "300", "123", "Muxscope question\\:\nChoose");
+                progress["edited_timestamp"] = json!("2026-09-20T00:00:00Z");
+                Reply::json(progress)
+            } else {
+                ordinary_reply(request)
+            }
+        });
+        let mut client = server.connect();
+        let mut current = reply_to(message("401", "300", "42", "new answer"), menu());
+        current
+            .as_object_mut()
+            .unwrap()
+            .remove("referenced_message");
+        server.push(&mut client, dispatch(current.clone()));
+        current["id"] = json!("402");
+        current["edited_timestamp"] = json!("2026-09-21T00:00:00Z");
+        server.push(&mut client, dispatch(current));
+        let incoming = client.poll(None, &[destination()], &history()).unwrap();
+        assert_eq!(incoming[0].reply_to.as_deref(), Some("400"));
+        assert_eq!(incoming[0].text.as_deref(), Some("new answer"));
+        assert!(
+            !incoming[1].authorized,
+            "edited top-level input remains rejected"
+        );
+        assert_eq!(incoming[1].history.as_ref().unwrap().message_id, 402);
+        assert_eq!(
+            server
+                .requests()
+                .iter()
+                .filter(|request| request.path == "/channels/300/messages/400")
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn history_read_outage_and_missing_reference_outage_preserve_unread_cursor() {
+        for reference in [false, true] {
+            let mut failed = false;
+            let server = Server::new(move |request| {
+                let failing = if reference {
+                    request.path == "/channels/300/messages/400"
+                } else {
+                    request.path.contains("/channels/300/messages?")
+                };
+                if failing && !failed {
+                    failed = true;
+                    Reply {
+                        status: 503,
+                        ..Reply::json(Value::Null)
+                    }
+                } else {
+                    ordinary_reply(request)
+                }
+            });
+            let mut client = server.connect();
+            let mut current = message("401", "300", "42", "retry readonly recovery");
+            if reference {
+                current = reply_to(current, menu());
+                current
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("referenced_message");
+            }
+            server.push(&mut client, dispatch(current.clone()));
+            assert!(client.poll(None, &[destination()], &history()).is_err());
+            assert!(client.pending.is_empty());
+            assert!(client.files.is_empty());
+            let mut restarted = server.connect();
+            restarted.push_event_for_test(dispatch(current));
+            let recovered = restarted
+                .poll(Some(100), &[destination()], &history())
+                .unwrap();
+            assert_eq!(
+                recovered[0].text.as_deref(),
+                Some("retry readonly recovery")
+            );
+            assert_eq!(recovered[0].history.as_ref().unwrap().message_id, 401);
+            assert_eq!(recovered[0].reply_to.as_deref(), reference.then_some("400"));
+        }
+    }
+
+    #[test]
+    fn callback_readonly_pin_failures_retain_raw_event_without_reack_or_mutation_replay() {
+        for failed_path in ["/channels/300", "/channels/300/messages/400"] {
+            let mut failed = false;
+            let server = Server::new(move |request| {
+                if request.method == "GET" && request.path == failed_path && !failed {
+                    failed = true;
+                    Reply {
+                        status: 503,
+                        ..Reply::json(Value::Null)
+                    }
+                } else {
+                    ordinary_reply(request)
+                }
+            });
+            let mut client = server.connect();
+            client.push_event_for_test(interaction());
+            assert!(client.poll(None, &[destination()], &history()).is_err());
+            assert_eq!(client.raw.len(), 1);
+            let recovered = client.poll(None, &[destination()], &history()).unwrap();
+            assert_eq!(recovered[0].callback.as_ref().unwrap().id, "700");
+            assert!(recovered[0].history.is_none());
+            client.answer_callback("700", "Accepted").unwrap();
+            assert!(
+                client
+                    .poll(
+                        Some(recovered[0].sequence + 1),
+                        &[destination()],
+                        &history()
+                    )
+                    .unwrap()
+                    .is_empty()
+            );
+            let requests = server.requests();
+            assert!(
+                !requests
+                    .iter()
+                    .any(|request| request.path.starts_with("/interactions/"))
+            );
+            assert_eq!(
+                requests
+                    .iter()
+                    .filter(|request| request.path.starts_with("/webhooks/"))
+                    .count(),
+                1
+            );
+        }
+    }
+
+    #[test]
+    fn history_excludes_deleted_unbound_and_foreign_destinations_without_mutating_archives() {
+        let server = Server::new(|request| {
+            if request.path == "/channels/300" {
+                let mut archived = thread_metadata();
+                archived["thread_metadata"]["archived"] = json!(true);
+                Reply::json(archived)
+            } else if request.path == "/channels/301" {
+                let mut foreign = thread_metadata();
+                foreign["id"] = json!("301");
+                foreign["parent_id"] = json!("999");
+                Reply::json(foreign)
+            } else {
+                ordinary_reply(request)
+            }
+        });
+        let mut client = server.connect();
+        server
+            .messages
+            .lock()
+            .push(message("401", "300", "42", "archived input"));
+        client.push_event_for_test(dispatch(message("401", "300", "42", "wake")));
+        let recovered = client.poll(None, &[destination()], &history()).unwrap();
+        assert_eq!(recovered[0].text.as_deref(), Some("archived input"));
+        // Removing a binding discards even the not-yet-acknowledged in-memory input.
+        assert!(client.poll(None, &[], &history()).unwrap().is_empty());
+        let foreign = Destination {
+            channel: "200".into(),
+            thread: Some("301".into()),
+        };
+        let mut restarted = server.connect();
+        restarted.push_event_for_test(dispatch(message("401", "301", "42", "foreign")));
+        assert!(
+            restarted
+                .poll(None, &[foreign], &history())
+                .unwrap()
+                .is_empty()
+        );
+        let mut restarted = server.connect();
+        restarted.push_event_for_test(dispatch(message("401", "302", "42", "deleted")));
+        let missing = Destination {
+            channel: "200".into(),
+            thread: Some("302".into()),
+        };
+        assert!(
+            restarted
+                .poll(None, &[missing], &history())
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            server
+                .requests()
+                .iter()
+                .all(|request| request.method == "GET")
+        );
+    }
+
+    #[test]
+    fn history_round_robin_and_callbacks_progress_despite_continuously_dirty_root() {
+        let server = Server::new(|request| {
+            if request.path == "/channels/301" {
+                let mut metadata = thread_metadata();
+                metadata["id"] = json!("301");
+                Reply::json(metadata)
+            } else {
+                ordinary_reply(request)
+            }
+        });
+        let second = Destination {
+            channel: "200".into(),
+            thread: Some("301".into()),
+        };
+        let destinations = [destination(), second.clone()];
+        let mut saved = history();
+        saved.push(HistoryCursor {
+            destination: second,
+            message_id: 301,
+        });
+        server
+            .messages
+            .lock()
+            .extend((401..=480).map(|id| message(&id.to_string(), "200", "42", "busy root")));
+        server.messages.lock().extend([
+            message("501", "300", "42", "quiet thread"),
+            message("502", "301", "42", "another quiet thread"),
+        ]);
+        let mut client = server.connect();
+        let mut offset = None;
+        let mut seen = Vec::new();
+        for iteration in 0..8 {
+            client.push_event_for_test(dispatch(message("480", "200", "42", "hint")));
+            if iteration == 2 {
+                client.push_event_for_test(interaction());
+            }
+            let batch = client.poll(offset, &destinations, &saved).unwrap();
+            for item in &batch {
+                if let Some(cursor) = &item.history {
+                    saved
+                        .iter_mut()
+                        .find(|stored| stored.destination == cursor.destination)
+                        .unwrap()
+                        .message_id = cursor.message_id;
+                }
+                if let Some(text) = &item.text {
+                    seen.push(text.clone());
+                }
+                if item.callback.is_some() {
+                    seen.push("callback".into());
+                }
+                offset = Some(item.sequence + 1);
+            }
+        }
+        assert!(seen.iter().any(|text| text == "quiet thread"));
+        assert!(seen.iter().any(|text| text == "another quiet thread"));
+        assert!(seen.iter().any(|text| text == "callback"));
+    }
+
+    #[test]
+    fn partial_history_read_failure_cannot_acknowledge_past_the_undelivered_reply() {
+        let mut failed = false;
+        let server = Server::new(move |request| {
+            if request.path == "/channels/300/messages/400" && !failed {
+                failed = true;
+                Reply {
+                    status: 503,
+                    ..Reply::json(Value::Null)
+                }
+            } else {
+                ordinary_reply(request)
+            }
+        });
+        let mut client = server.connect();
+        server.push(&mut client, dispatch(message("401", "300", "42", "first")));
+        let mut reply = reply_to(message("402", "300", "42", "second"), menu());
+        reply.as_object_mut().unwrap().remove("referenced_message");
+        server.push(&mut client, dispatch(reply));
+        assert!(client.poll(Some(20), &[destination()], &history()).is_err());
+        let held = client.poll(Some(20), &[destination()], &history()).unwrap();
+        assert_eq!(held.len(), 1);
+        assert_eq!(held[0].history.as_ref().unwrap().message_id, 401);
+        let mut saved = history();
+        saved[1] = held[0].history.clone().unwrap();
+        client.push_event_for_test(dispatch(message("402", "300", "42", "hint")));
+        // The round-robin turn may visit root first; the hint remains queued.
+        let mut recovered = client.poll(Some(21), &[destination()], &saved).unwrap();
+        if recovered.is_empty() {
+            recovered = client.poll(Some(21), &[destination()], &saved).unwrap();
+        }
+        assert_eq!(recovered[0].text.as_deref(), Some("second"));
+        assert_eq!(recovered[0].history.as_ref().unwrap().message_id, 402);
+        assert_eq!(recovered[0].reply_to.as_deref(), Some("400"));
+    }
+
+    #[test]
+    fn missing_history_permission_baselines_metadata_head_and_existing_cursor_never_jumps() {
+        let visible = Arc::new(AtomicBool::new(false));
+        let readable = visible.clone();
+        let server = Server::new(move |request| {
+            if request.path == "/channels/200" {
+                let mut metadata = parent();
+                metadata["last_message_id"] = json!("450");
+                Reply::json(metadata)
+            } else if request.path.contains("/messages?") && !readable.load(Ordering::Relaxed) {
+                Reply::json(json!([]))
+            } else {
+                ordinary_reply(request)
+            }
+        });
+        server.messages.lock().extend([
+            message("440", "200", "42", "old pre-enable prompt"),
+            message("450", "200", "42", "old latest prompt"),
+        ]);
+        let mut client = server.connect();
+        let baseline = client.poll(None, &[], &[]).unwrap();
+        assert_eq!(baseline[0].history.as_ref().unwrap().message_id, 450);
+        assert!(!baseline[0].authorized);
+        let mut established = server.connect();
+        let old_cursor = [HistoryCursor {
+            destination: root(),
+            message_id: 430,
+        }];
+        assert!(established.poll(None, &[], &old_cursor).unwrap().is_empty());
+        visible.store(true, Ordering::Relaxed);
+        server
+            .messages
+            .lock()
+            .push(message("451", "200", "42", "new prompt"));
+        let recovered = client
+            .poll(Some(1), &[], &[baseline[0].history.clone().unwrap()])
+            .unwrap();
+        assert_eq!(recovered.len(), 1);
+        assert_eq!(recovered[0].text.as_deref(), Some("new prompt"));
+        // Existing pre-outage cursors still recover unread old messages.
+        established.push_event_for_test(dispatch(message("451", "200", "42", "hint")));
+        let recovered = established.poll(None, &[], &old_cursor).unwrap();
+        assert_eq!(
+            recovered
+                .iter()
+                .map(|item| item.history.as_ref().unwrap().message_id)
+                .collect::<Vec<_>>(),
+            vec![440, 450, 451]
+        );
+    }
+
+    #[test]
+    fn malformed_metadata_history_head_does_not_create_a_guessed_baseline() {
+        let server = Server::new(|request| {
+            if request.path == "/channels/200" {
+                let mut metadata = parent();
+                metadata["last_message_id"] = json!("0450");
+                Reply::json(metadata)
+            } else {
+                ordinary_reply(request)
+            }
+        });
+        let mut client = server.connect();
+        assert!(client.poll(None, &[], &[]).is_err());
+        assert!(client.pending.is_empty());
+    }
+
+    #[test]
     fn poll_assigns_local_offsets_and_preserves_pending_and_overflow() {
         let server = Server::new(ordinary_reply);
         let mut client = server.connect();
         for index in 0..20 {
-            client.push_event_for_test(dispatch(message(
-                &(400 + index).to_string(),
-                "200",
-                "42",
-                &index.to_string(),
-            )));
+            server.push(
+                &mut client,
+                dispatch(message(
+                    &(400 + index).to_string(),
+                    "200",
+                    "42",
+                    &index.to_string(),
+                )),
+            );
         }
-        let first = client.poll(Some(17)).unwrap();
+        let first = client.poll(Some(17), &[destination()], &history()).unwrap();
         assert_eq!(
             first.iter().map(|item| item.sequence).collect::<Vec<_>>(),
             (17..33).collect::<Vec<_>>()
         );
-        assert_eq!(client.poll(Some(17)).unwrap()[0].text.as_deref(), Some("0"));
-        let next = client.poll(Some(33)).unwrap();
+        assert_eq!(
+            client.poll(Some(17), &[destination()], &history()).unwrap()[0]
+                .text
+                .as_deref(),
+            Some("0")
+        );
+        let mut saved = history();
+        saved[0].message_id = 415;
+        let next = client.poll(Some(33), &[destination()], &saved).unwrap();
         assert_eq!(
             next.iter().map(|item| item.sequence).collect::<Vec<_>>(),
             vec![33, 34, 35, 36]
         );
         assert_eq!(next[0].text.as_deref(), Some("16"));
-        assert!(client.poll(Some(37)).unwrap().is_empty());
-        assert!(client.poll(Some(-1)).is_err());
+        saved[0].message_id = 419;
+        assert!(
+            client
+                .poll(Some(37), &[destination()], &saved)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(client.poll(Some(-1), &[destination()], &saved).is_err());
     }
 
     #[test]
@@ -1816,10 +2708,10 @@ mod tests {
         let mut wrong_guild = base.clone();
         wrong_guild["guild_id"] = json!("101");
         let mut dm = base.clone();
-        dm.as_object_mut().unwrap().remove("guild_id");
+        dm["channel_id"] = Value::Null;
         let mut webhook = base.clone();
         webhook["webhook_id"] = json!("42");
-        for event in [
+        for (index, mut event) in [
             message("401", "300", "43", "outsider"),
             message("401", "300", "123", "bot"),
             message("401", "301", "42", "foreign-parent"),
@@ -1829,10 +2721,19 @@ mod tests {
             dm,
             webhook,
             base,
-        ] {
-            client.push_event_for_test(dispatch(event));
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            event["id"] = json!((401 + index).to_string());
+            server.push(&mut client, dispatch(event));
         }
-        let incoming = client.poll(None).unwrap();
+        let incoming = client
+            .poll(None, &[destination()], &history())
+            .unwrap()
+            .into_iter()
+            .filter(|item| item.authorized)
+            .collect::<Vec<_>>();
         assert_eq!(incoming.len(), 1);
         assert_eq!(incoming[0].text.as_deref(), Some("owned"));
         assert_eq!(incoming[0].destination, destination());
@@ -1943,18 +2844,22 @@ mod tests {
         reference["attachments"] = json!([attachment("501", "image/png", png().len())]);
         let mut current = message("402", "300", "42", "current caption");
         current["attachments"] = json!([attachment("502", "image/png", png().len())]);
-        client.push_event_for_test(dispatch(reply_to(current, reference)));
+        server.push(&mut client, dispatch(reply_to(current, reference)));
         let mut reference = message("403", "300", "42", "");
         reference["flags"] = json!(8192);
         let mut audio = attachment("503", "audio/wav", wav().len());
         audio["duration_secs"] = json!(0.5);
         reference["attachments"] = json!([audio]);
-        client.push_event_for_test(dispatch(reply_to(
-            message("404", "300", "42", "about this"),
-            reference.clone(),
-        )));
-        client.push_event_for_test(dispatch(reference));
-        let incoming = client.poll(None).unwrap();
+        server.push(
+            &mut client,
+            dispatch(reply_to(
+                message("404", "300", "42", "about this"),
+                reference.clone(),
+            )),
+        );
+        reference["id"] = json!("405");
+        server.push(&mut client, dispatch(reference));
+        let incoming = client.poll(None, &[destination()], &history()).unwrap();
         assert_eq!(incoming.len(), 3);
         let first = &incoming[0];
         assert_eq!(first.text.as_deref(), Some("current caption"));
@@ -2043,10 +2948,17 @@ mod tests {
             .unwrap()
             .remove("content");
         cases.push(missing_content);
-        for case in cases {
-            client.push_event_for_test(dispatch(case));
+        for (index, mut case) in cases.into_iter().enumerate() {
+            case["id"] = json!((402 + index).to_string());
+            server.push(&mut client, dispatch(case));
         }
-        assert!(client.poll(None).unwrap().is_empty());
+        assert!(
+            client
+                .poll(None, &[destination()], &history())
+                .unwrap()
+                .iter()
+                .all(|item| !item.authorized)
+        );
     }
 
     #[test]
@@ -2063,25 +2975,31 @@ mod tests {
             "https://cdn.discordapp.com/attachments/300/999/file",
             "https://cdn.discordapp.com/attachments/300/501/file#fragment",
         ];
-        for url in bad_urls {
+        for (index, url) in bad_urls.into_iter().enumerate() {
             let mut file = base.clone();
             file["url"] = json!(url);
-            let mut current = message("402", "300", "42", "not contextless");
+            let mut current = message(&(402 + index).to_string(), "300", "42", "not contextless");
             current["attachments"] = json!([file]);
-            client.push_event_for_test(dispatch(current));
+            server.push(&mut client, dispatch(current));
         }
         let mut oversized = base.clone();
         oversized["size"] = json!(MAX_IMAGE_BYTES + 1);
-        let mut current = message("402", "300", "42", "not contextless");
+        let mut current = message("450", "300", "42", "not contextless");
         current["attachments"] = json!([oversized]);
-        client.push_event_for_test(dispatch(current));
-        let mut voice = message("403", "300", "42", "");
+        server.push(&mut client, dispatch(current));
+        let mut voice = message("451", "300", "42", "");
         voice["flags"] = json!(8192);
         let mut file = attachment("501", "audio/ogg", 100);
         file["duration_secs"] = json!(MAX_AUDIO_SECONDS + 1);
         voice["attachments"] = json!([file]);
-        client.push_event_for_test(dispatch(voice));
-        assert!(client.poll(None).unwrap().is_empty());
+        server.push(&mut client, dispatch(voice));
+        assert!(
+            client
+                .poll(None, &[destination()], &history())
+                .unwrap()
+                .iter()
+                .all(|item| !item.authorized)
+        );
         assert!(client.files.is_empty());
     }
 
@@ -2110,8 +3028,8 @@ mod tests {
             let mut client = server.connect();
             let mut current = message("401", "300", "42", "");
             current["attachments"] = json!([attachment("501", "image/png", png().len())]);
-            client.push_event_for_test(dispatch(current));
-            let incoming = client.poll(None).unwrap();
+            server.push(&mut client, dispatch(current));
+            let incoming = client.poll(None, &[destination()], &history()).unwrap();
             let photo = incoming[0].photo.as_ref().unwrap();
             client.request_timeout = Duration::from_millis(75);
             assert!(client.download(photo).is_err());
@@ -2144,13 +3062,18 @@ mod tests {
         let mut wrong_message = interaction();
         wrong_message["d"]["message"]["author"]["id"] = json!("42");
         for event in [no_ack, wrong_owner, webhook, stale, wrong_message] {
-            client.push_event_for_test(event);
+            server.push(&mut client, event);
         }
-        assert!(client.poll(None).unwrap().is_empty());
+        assert!(
+            client
+                .poll(None, &[destination()], &history())
+                .unwrap()
+                .is_empty()
+        );
         let mut selected = interaction();
         selected["d"]["data"] = json!({"component_type": 3, "custom_id": rendering::SELECT_ID, "values": ["q:nonce:0:pick-0:1"]});
-        client.push_event_for_test(selected);
-        let incoming = client.poll(None).unwrap();
+        server.push(&mut client, selected);
+        let incoming = client.poll(None, &[destination()], &history()).unwrap();
         assert_eq!(
             incoming[0].callback.as_ref().unwrap().data,
             "q:nonce:0:pick-0:1"
@@ -2193,11 +3116,11 @@ mod tests {
             "123",
             rendered.payload["content"].as_str().unwrap(),
         );
-        client.push_event_for_test(dispatch(reply_to(
-            message("401", "300", "42", "my answer"),
-            question,
-        )));
-        let incoming = client.poll(None).unwrap();
+        server.push(
+            &mut client,
+            dispatch(reply_to(message("401", "300", "42", "my answer"), question)),
+        );
+        let incoming = client.poll(None, &[destination()], &history()).unwrap();
         assert_eq!(incoming[0].reply_to.as_deref(), Some("400"));
         assert_eq!(incoming[0].text.as_deref(), Some("my answer"));
     }
@@ -2233,8 +3156,14 @@ mod tests {
                 .unwrap_err()
                 .to_string();
             assert!(!error.contains("secret") && !error.contains("synthetic.bot.token"));
-            client.push_event_for_test(interaction());
-            assert_eq!(client.poll(None).unwrap().len(), 1);
+            server.push(&mut client, interaction());
+            assert_eq!(
+                client
+                    .poll(None, &[destination()], &history())
+                    .unwrap()
+                    .len(),
+                1
+            );
             assert!(client.answer_callback("700", "accepted").is_err());
             assert!(client.answer_callback("700", "accepted again").is_err());
             let requests = server.requests();
@@ -2338,8 +3267,8 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("guild_id");
-        client.push_event_for_test(dispatch(current));
-        let incoming = client.poll(None).unwrap();
+        server.push(&mut client, dispatch(current));
+        let incoming = client.poll(None, &[destination()], &history()).unwrap();
         assert_eq!(incoming[0].reply_to.as_deref(), Some("400"));
         assert_eq!(incoming[0].text.as_ref().unwrap().len(), 4000);
         assert!(
@@ -2360,15 +3289,26 @@ mod tests {
         let mut client = server.connect();
         let mut current = message("401", "300", "42", "");
         current["attachments"] = json!([attachment("501", "image/png", png().len())]);
-        client.push_event_for_test(dispatch(current));
-        let first = client.poll(Some(17)).unwrap();
+        server.push(&mut client, dispatch(current));
+        let first = client.poll(Some(17), &[destination()], &history()).unwrap();
         let id = first[0].photo.as_ref().unwrap().id.clone();
         assert_eq!(
-            client.poll(Some(17)).unwrap()[0].photo.as_ref().unwrap().id,
+            client.poll(Some(17), &[destination()], &history()).unwrap()[0]
+                .photo
+                .as_ref()
+                .unwrap()
+                .id,
             id
         );
         assert!(client.files.contains_key(&id));
-        assert!(client.poll(Some(18)).unwrap().is_empty());
+        let mut saved = history();
+        saved[1].message_id = 401;
+        assert!(
+            client
+                .poll(Some(18), &[destination()], &saved)
+                .unwrap()
+                .is_empty()
+        );
         assert!(!client.files.contains_key(&id));
     }
 
