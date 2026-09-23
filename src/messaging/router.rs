@@ -186,6 +186,8 @@ struct Topic {
     progress: Vec<Progress>,
     pending: Option<Pending>,
     #[serde(default)]
+    retired_input: Option<RetiredInput>,
+    #[serde(default)]
     question_id: Option<String>,
     #[serde(default)]
     question_pending: bool,
@@ -203,6 +205,13 @@ struct Topic {
     project: String,
     #[serde(default)]
     title: String,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct RetiredInput {
+    process_key: String,
+    sequence: i64,
 }
 
 #[derive(Clone, Default, Deserialize, Serialize)]
@@ -631,6 +640,14 @@ impl State {
                             .is_none_or(|id| bounded(id, 256))
                         && (running.uncertain || running.message_id.is_some()),
                     "Invalid running-message checkpoint"
+                );
+            }
+            if let Some(retired) = &topic.retired_input {
+                ensure!(
+                    bounded(&retired.process_key, 8192)
+                        && retired.sequence >= 0
+                        && self.offset.is_some_and(|offset| retired.sequence < offset),
+                    "Invalid retired input checkpoint"
                 );
             }
             match &topic.destination {
@@ -2648,6 +2665,29 @@ impl Router {
                 self.state.topics[index].provider == agent.provider,
                 "Conversation provider changed; routing is blocked"
             );
+            let topic = &mut self.state.topics[index];
+            if let Some(Pending::Input { sequence }) = topic.pending
+                && topic.session_known
+                && !agent.session_id.is_empty()
+                && !topic.superseded
+                && !topic.closing
+                && self.state.offset.is_some_and(|offset| sequence < offset)
+                && crate::mcp_control::replaced_process_exited(
+                    &topic.process_key,
+                    &agent.process_key,
+                )
+            {
+                // The old request stays consumed and its outcome stays unknown.
+                // Only future owner input may reach the exact resumed conversation.
+                // Keep the latest retired receipt; offset/history retain all older
+                // no-replay watermarks without an unbounded operation journal.
+                topic.retired_input = Some(RetiredInput {
+                    process_key: topic.process_key.clone(),
+                    sequence,
+                });
+                topic.pending = None;
+                self.save()?;
+            }
             return Ok(());
         }
         // Transcript-backed providers need a conversation identity before a topic
@@ -2668,6 +2708,7 @@ impl Router {
             process_key: agent.process_key.clone(),
             session_known: !agent.session_id.is_empty(),
             pending: Some(Pending::Create),
+            retired_input: None,
             destination: None,
             name: if self.transport.status_root().is_some() {
                 stable_topic_name(agent, master)
@@ -6004,6 +6045,126 @@ mod tests {
             !checkpoint.contains("rejected private input")
                 && !checkpoint.contains("new private input")
         );
+    }
+
+    #[test]
+    fn exited_input_process_recovers_without_replay_or_manual_checkpoint_cleanup() {
+        struct OwnedProcess(std::process::Child);
+        impl Drop for OwnedProcess {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+        let mut old = OwnedProcess(
+            std::process::Command::new("sleep")
+                .arg("30")
+                .spawn()
+                .unwrap(),
+        );
+        let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap();
+        let server = format!("/tmp/recovery.sock,1,1,{}", boot.trim());
+        let old_key = crate::mcp_control::process_key(
+            &server,
+            "omp",
+            old.0.id(),
+            &crate::codex::process_start(old.0.id()),
+        );
+        let new_key = crate::mcp_control::process_key(
+            &server,
+            "omp",
+            std::process::id(),
+            &crate::codex::process_start(std::process::id()),
+        );
+        let (directory, harness, mut router) = fixture("idle");
+        harness.lock().agents[0]["process_key"] = json!(old_key);
+        router.tick().unwrap();
+        let destination = router.state.topics[0].destination.clone().unwrap();
+        harness.lock().fail_input = true;
+        harness.lock().rich_updates.push(historical_update(
+            1,
+            destination.clone(),
+            101,
+            "uncertain private prompt",
+        ));
+        assert!(router.tick().is_err());
+        harness.lock().fail_input = false;
+        harness.lock().agents[0]["process_key"] = json!(new_key);
+        harness.lock().agents[0]["id"] = json!("resumed-handle");
+        let _ = router.tick();
+        assert!(matches!(
+            router.state.topics[0].pending,
+            Some(Pending::Input { sequence: 1 })
+        ));
+        assert!(router.state.topics[0].retired_input.is_none());
+        old.0.kill().unwrap();
+        old.0.wait().unwrap();
+        let _ = router.tick();
+        assert!(router.state.topics[0].pending.is_none());
+        router.tick().unwrap();
+        let retired = router.state.topics[0].retired_input.as_ref().unwrap();
+        assert_eq!(retired.process_key, old_key);
+        assert_eq!(retired.sequence, 1);
+        assert_eq!(
+            router.state.topics[0].destination.as_ref(),
+            Some(&destination)
+        );
+        drop(router);
+        harness.lock().rich_updates = vec![
+            historical_update(2, destination.clone(), 101, "uncertain private prompt"),
+            historical_update(3, destination, 102, "new independent prompt"),
+        ];
+        let mut router = open(
+            directory.path().join("state.json"),
+            harness.clone(),
+            "",
+            Arc::new(AtomicBool::new(false)),
+        );
+        router.tick().unwrap();
+        let calls = mutations(&harness);
+        assert_eq!(calls.len(), 2);
+        assert_eq!(calls[1].1["id"], "resumed-handle");
+        assert_eq!(calls[1].1["text"], "new independent prompt");
+        assert!(router.state.topics[0].pending.is_none());
+        let checkpoint = fs::read_to_string(directory.path().join("state.json")).unwrap();
+        assert!(!checkpoint.contains("uncertain private prompt"));
+        assert!(!checkpoint.contains("new independent prompt"));
+    }
+
+    #[test]
+    fn process_replacement_never_retires_shutdown_delivery_or_interrupt_uncertainty() {
+        let pid = std::process::id();
+        let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap();
+        let server = format!("/tmp/recovery.sock,1,1,{}", boot.trim());
+        let previous = crate::mcp_control::process_key(&server, "omp", pid, "1");
+        let current =
+            crate::mcp_control::process_key(&server, "omp", pid, &crate::codex::process_start(pid));
+        for pending in [
+            Pending::Interrupt { sequence: 1 },
+            Pending::Terminate { sequence: 1 },
+            Pending::DeleteTopic { sequence: 1 },
+            Pending::Reply {
+                message_id: "uncertain-final".into(),
+                chunk: 0,
+            },
+            Pending::Notice,
+        ] {
+            let (_directory, harness, mut router) = fixture("idle");
+            harness.lock().agents[0]["process_key"] = json!(previous);
+            router.tick().unwrap();
+            router.state.offset = Some(2);
+            router.state.topics[0].pending = Some(pending.clone());
+            router.save().unwrap();
+            harness.lock().agents[0]["process_key"] = json!(current);
+            update(&mut router, &harness, 2, "must remain blocked", false);
+            let _ = router.tick();
+            assert!(mutations(&harness).is_empty());
+            assert_eq!(
+                serde_json::to_value(&router.state.topics[0].pending).unwrap(),
+                serde_json::to_value(Some(pending)).unwrap()
+            );
+            assert!(router.state.topics[0].retired_input.is_none());
+        }
     }
 
     #[test]

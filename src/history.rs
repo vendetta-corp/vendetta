@@ -161,7 +161,7 @@ impl Entry {
     }
 }
 
-fn process_exited(pid: u32, start: &str) -> bool {
+pub(crate) fn process_exited(pid: u32, start: &str) -> bool {
     let current = crate::codex::process_start(pid);
     if current.is_empty() {
         fs::metadata(format!("/proc/{pid}"))
@@ -181,7 +181,7 @@ fn boot_id() -> &'static str {
     &BOOT
 }
 
-fn server_parts(server: &str) -> Option<(&str, u32, &str, Option<&str>)> {
+pub(crate) fn server_parts(server: &str) -> Option<(&str, u32, &str, Option<&str>)> {
     let (prefix, last) = server.rsplit_once(',')?;
     let (prefix, start, boot) = if last.parse::<u64>().is_ok() {
         (prefix, last, None)

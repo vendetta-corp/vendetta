@@ -361,6 +361,13 @@ topic name to that agent, regardless of provider; it does not own Telegram.
   return a confirmed rejection without retaining an uncertain-input checkpoint.
   The rejected message is not replayed; a new owner message is required after
   resolving the cause. Errors after terminal submission starts remain uncertain.
+  If that exact conversation resumes in a new process, Muxscope automatically
+  retires an old uncertain input only after confirming the old process exited.
+  The old message is never resent or claimed successful: its latest retired
+  receipt and consumed-message watermarks remain recorded, while new owner
+  messages can use the replacement process. A missing discovery result alone
+  is not proof of exit. Other uncertain operations (shutdown, deletion,
+  interrupts, or message delivery) remain blocked.
 - Voice and photo input use the same idle/ready/running policy as text, including
   the final submission check. Pending questions, approvals, unknown state,
   restarted agents, and ambiguous targets reject ordinary input. Review

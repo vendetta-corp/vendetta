@@ -43,9 +43,64 @@ fn serialized_key(kind: &str, values: &[&str]) -> String {
     key
 }
 
-fn process_key(server: &str, provider: &str, pid: u32, start: &str) -> String {
+pub(crate) fn process_key(server: &str, provider: &str, pid: u32, start: &str) -> String {
     let pid = pid.to_string();
     serialized_key("process", &[server, provider, &pid, start])
+}
+
+fn process_identity(key: &str) -> Option<(&str, &str, u32, &str)> {
+    let mut rest = key.strip_prefix("muxscope:process:v1")?;
+    let mut parts = [""; 4];
+    for part in &mut parts {
+        let (length, value) = rest.strip_prefix('/')?.split_once(':')?;
+        let (value, remaining) = value.split_at_checked(length.parse().ok()?)?;
+        *part = value;
+        rest = remaining;
+    }
+    let pid = parts[2].parse::<u32>().ok()?;
+    let start = parts[3].parse::<u64>().ok()?;
+    (rest.is_empty()
+        && !parts[1].is_empty()
+        && pid > 0
+        && start > 0
+        && parts[2..]
+            .iter()
+            .all(|part| !part.starts_with('0') && part.bytes().all(|byte| byte.is_ascii_digit())))
+    .then_some((parts[0], parts[1], pid, parts[3]))
+}
+
+/// A new handle or disappearing discovery result is not proof of process exit.
+/// Both keys must name the same provider/socket, and the replacement must be live.
+pub(crate) fn replaced_process_exited(previous: &str, current: &str) -> bool {
+    let Some((old_server, old_provider, old_pid, old_start)) = process_identity(previous) else {
+        return false;
+    };
+    let Some((server, provider, pid, start)) = process_identity(current) else {
+        return false;
+    };
+    let Some((old_socket, _, _, Some(old_boot))) = history::server_parts(old_server) else {
+        return false;
+    };
+    let Some((socket, _, _, Some(boot))) = history::server_parts(server) else {
+        return false;
+    };
+    let valid_boot = |value: &str| {
+        value.len() == 36
+            && value.bytes().enumerate().all(|(index, byte)| {
+                if matches!(index, 8 | 13 | 18 | 23) {
+                    byte == b'-'
+                } else {
+                    byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)
+                }
+            })
+    };
+    previous != current
+        && old_provider == provider
+        && old_socket == socket
+        && valid_boot(old_boot)
+        && valid_boot(boot)
+        && codex::process_start(pid) == start
+        && (old_boot != boot || history::process_exited(old_pid, old_start))
 }
 
 fn conversation_key(
@@ -862,6 +917,40 @@ fn empty(value: &Value) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn replacement_recovery_requires_exact_live_and_exited_process_evidence() {
+        let pid = std::process::id();
+        let start = codex::process_start(pid);
+        let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap();
+        let server = format!("/tmp/socket,1,1,{}", boot.trim());
+        let current = process_key(&server, "omp", pid, &start);
+        let replaced = process_key(&server, "omp", pid, "1");
+        assert!(!replaced_process_exited(&current, &current));
+        assert!(replaced_process_exited(&replaced, &current));
+        let changed_server = format!("/tmp/socket,2,2,{}", boot.trim());
+        assert!(!replaced_process_exited(
+            &current,
+            &process_key(&changed_server, "omp", pid, &start)
+        ));
+        for invalid in [
+            format!("{replaced}/extra"),
+            "muxscope:process:v1/999999:missing".into(),
+            process_key("/tmp/socket,1,1", "omp", pid, "1"),
+            process_key("/tmp/socket,1,1,invalid-boot", "omp", pid, "1"),
+            process_key(&server, "codex", pid, "1"),
+            process_key(&format!("/tmp/other,1,1,{}", boot.trim()), "omp", pid, "1"),
+            process_key(&server, "omp", pid, &format!("0{start}")),
+            process_key(&server, "omp", pid, &format!("+{start}")),
+            serialized_key("process", &[&server, "omp", &format!("0{pid}"), &start]),
+        ] {
+            assert!(!replaced_process_exited(&invalid, &current), "{invalid}");
+        }
+        assert!(!replaced_process_exited(
+            &replaced,
+            &process_key(&server, "omp", pid, "2")
+        ));
+    }
 
     #[test]
     fn conversation_keys_follow_socket_and_session_not_process_lifetime() {
