@@ -1125,7 +1125,7 @@ impl Router {
             }
             return Ok(pending);
         };
-        if update.photo.is_some() || update.voice.is_some() {
+        if update.photo.is_some() || update.voice.is_some() || update.reply_voice.is_some() {
             self.notice(&update.destination, "Photos and voice notes are not structured question answers. Answer or cancel this question first, then send the attachment.")?;
             return Ok(true);
         }
@@ -1361,6 +1361,7 @@ impl Router {
         let command = (update.photo.is_none()
             && update.callback.is_none()
             && update.voice.is_none()
+            && update.reply_voice.is_none()
             && update.reply_to.is_none()
             && text.trim().starts_with('/'))
         .then(|| text.trim());
@@ -1553,9 +1554,13 @@ impl Router {
                 "Agent changed while baselining; input was not sent"
             );
         }
-        let mut file_delivery = false;
-        let mut prompt = text.to_owned();
-        if let Some(voice) = &update.voice {
+        let mut voice_transcript = None;
+        let mut reply_transcript = None;
+        for (voice, transcript) in [
+            (&update.voice, &mut voice_transcript),
+            (&update.reply_voice, &mut reply_transcript),
+        ] {
+            let Some(voice) = voice else { continue };
             let Some(transcriber) = self.transcriber.as_mut() else {
                 return self.notice(&update.destination, "Voice transcription is not configured. Enable messaging.transcription before sending voice prompts.");
             };
@@ -1569,13 +1574,13 @@ impl Router {
                     );
                 }
             };
-            prompt = match transcriber.transcribe(audio, &self.stop) {
+            let result = match transcriber.transcribe(audio, &self.stop) {
                 Ok(text) => text,
                 Err(_) => return self.notice(&update.destination, "Voice transcription failed. Check the configured transcription service and subscription login, then retry. Nothing was submitted."),
             };
-            if prompt.trim().is_empty()
-                || prompt.len() > 65536
-                || prompt
+            if result.trim().is_empty()
+                || result.len() > 65536
+                || result
                     .chars()
                     .any(|ch| ch.is_control() && ch != '\n' && ch != '\t')
             {
@@ -1594,7 +1599,11 @@ impl Router {
             {
                 return self.notice(&update.destination, "Agent changed or started a question while transcribing. The voice prompt was not submitted.");
             }
+            *transcript = Some(result);
         }
+        let mut file_delivery = false;
+        let text = voice_transcript.as_deref().unwrap_or(text);
+        let mut prompt = text.to_owned();
         let image = if let Some(photo) = &update.photo {
             let image = self.transport.download(photo).map_err(|_| {
                 anyhow::anyhow!("Photo download or image validation failed; nothing was submitted")
@@ -1630,6 +1639,15 @@ impl Router {
         } else {
             None
         };
+        if let Some(transcript) = reply_transcript {
+            prompt = format!(
+                "Replied-to voice message (transcribed, quoted context):\n{}\n\nCurrent message:\n{prompt}",
+                serde_json::to_string(&transcript)?
+            );
+        }
+        if prompt.len() > 65536 {
+            return self.notice(&update.destination, "Your message and voice reply context exceed 65536 UTF-8 bytes. Nothing was submitted.");
+        }
         self.state.topics[index].pending = Some(Pending::Input {
             sequence: update.sequence,
         });
@@ -1637,7 +1655,7 @@ impl Router {
         self.active()?;
         let receipt = if let Some(image) = &image {
             self.control
-                .send_image(&current.id, image, text)
+                .send_image(&current.id, image, &prompt)
                 .map_err(|_| anyhow::anyhow!("Native photo input outcome is uncertain"))?
         } else {
             self.call("send_message", json!({"id": current.id, "text": prompt}))?
@@ -1656,10 +1674,10 @@ impl Router {
         );
         self.state.topics[index].pending = None;
         self.save()?;
-        if update.voice.is_some() {
+        if let Some(transcript) = voice_transcript {
             self.notice(
                 &update.destination,
-                &format!("Voice message sent to agent:\n\n{prompt}"),
+                &format!("Voice message sent to agent:\n\n{transcript}"),
             )?;
         }
         if file_delivery {
@@ -2448,6 +2466,7 @@ mod tests {
                     authorized: *authorized,
                     photo: None,
                     voice: None,
+                    reply_voice: None,
                     callback: None,
                     reply_to: None,
                 });
@@ -2644,6 +2663,97 @@ mod tests {
             duration: 1,
         });
         harness.lock().rich_updates.push(incoming);
+    }
+
+    #[test]
+    fn voice_reply_includes_transcription_and_literal_current_message_once() {
+        let (directory, harness, mut router) =
+            voice_fixture("running", "private quoted voice sentinel");
+        queue_voice(&router, &harness, 1);
+        {
+            let mut harness = harness.lock();
+            let update = &mut harness.rich_updates[0];
+            update.reply_voice = update.voice.take();
+            update.text = Some("/stop".into());
+        }
+        router.tick().unwrap();
+        router.tick().unwrap();
+        let sent = mutations(&harness);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].0, "send_message");
+        let prompt = sent[0].1["text"].as_str().unwrap();
+        assert!(prompt.contains("private quoted voice sentinel"));
+        assert!(prompt.ends_with("/stop"));
+        assert_eq!(harness.lock().transcriptions, 1);
+        let checkpoint = fs::read_to_string(directory.path().join("state.json")).unwrap();
+        assert!(!checkpoint.contains("private quoted voice sentinel"));
+        assert!(!checkpoint.contains("private-voice-file"));
+    }
+
+    #[test]
+    fn voice_reply_photo_keeps_quoted_context_in_the_native_caption() {
+        let (_directory, harness, mut router) =
+            voice_fixture("running", "Voice describing the picture");
+        queue_voice(&router, &harness, 1);
+        {
+            let mut harness = harness.lock();
+            harness.native_images.insert("live-a".into());
+            harness.photos.insert("image".into(), image_bytes());
+            let update = &mut harness.rich_updates[0];
+            update.reply_voice = update.voice.take();
+            update.text = Some("Compare this image.".into());
+            update.photo = Some(super::super::RemotePhoto {
+                id: "image".into(),
+                unique_id: "unique".into(),
+                size: None,
+            });
+        }
+        router.tick().unwrap();
+        let harness = harness.lock();
+        let images: Vec<_> = harness
+            .calls
+            .iter()
+            .filter(|(name, _)| name == "send_image")
+            .collect();
+        assert_eq!(images.len(), 1);
+        let caption = images[0].1["text"].as_str().unwrap();
+        assert!(caption.contains("Voice describing the picture"));
+        assert!(caption.ends_with("Compare this image."));
+        assert_eq!(
+            STANDARD
+                .decode(images[0].1["data"].as_str().unwrap())
+                .unwrap(),
+            image_bytes()
+        );
+    }
+
+    #[test]
+    fn voice_reply_failures_never_send_the_current_message_without_context() {
+        for failure in ["transcription", "replacement", "combined-limit"] {
+            let transcript = if failure == "combined-limit" {
+                "x".repeat(65520)
+            } else {
+                "Original voice".into()
+            };
+            let (_directory, harness, mut router) = voice_fixture("running", &transcript);
+            queue_voice(&router, &harness, 1);
+            {
+                let mut harness = harness.lock();
+                let update = &mut harness.rich_updates[0];
+                update.reply_voice = update.voice.take();
+                update.text = Some("Reply referring to the voice".into());
+                harness.fail_transcription = failure == "transcription";
+                if failure == "replacement" {
+                    let mut replacement = agent("running");
+                    replacement["conversation_key"] = json!("replacement");
+                    harness.after_transcription = Some(vec![replacement]);
+                }
+            }
+            let _ = router.tick();
+            let _ = router.tick();
+            assert!(mutations(&harness).is_empty(), "{failure}");
+            assert_eq!(harness.lock().transcriptions, 1, "{failure}");
+        }
     }
 
     #[test]
@@ -3960,6 +4070,7 @@ mod tests {
             text: None,
             photo: None,
             voice: None,
+            reply_voice: None,
             callback: None,
             reply_to: None,
         }

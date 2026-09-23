@@ -56,6 +56,10 @@ credentials, or network is required. Optional messaging is explicitly configured
   revalidate after transcription. Spoken commands are literal prompts, never bot
   commands or question answers. Keep audio/transcripts out of checkpoints and
   persistent files, bound bytes/duration/deadlines, and never retry uncertain input.
+  Replies to owner-authored voice notes in the same chat/topic include a separate
+  quoted transcription alongside the current message. Revalidate after each
+  transcription, bound the combined prompt, and never submit a contextless reply
+  on failure. Reply context is not a question answer or a Telegram command.
   After confirmed voice prompt submission, echo the exact transcription as plain
   text to its original messaging destination for chat history. Never echo failed
   or uncertain submissions as sent, persist the text locally, or replay an

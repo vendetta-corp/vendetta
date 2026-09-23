@@ -764,6 +764,7 @@ fn decode_update(update: &Value, owner: i64, account: &str) -> Result<Incoming> 
         reply_to: None,
         photo: None,
         voice: None,
+        reply_voice: None,
         callback: None,
     };
     // An update has one event. Unknown, edited, service, and mixed events fail
@@ -822,6 +823,22 @@ fn decode_update(update: &Value, owner: i64, account: &str) -> Result<Incoming> 
         && let Some((text, photo, voice)) = message_content(message, false)
     {
         let reply = &message["reply_to_message"];
+        if reply.get("voice").is_some() {
+            if reply["from"]["id"].as_i64() != Some(owner)
+                || reply["from"]["is_bot"] != false
+                || reply["chat"]["id"].as_i64() != Some(owner)
+                || reply["chat"]["type"] != "private"
+                || reply.get("message_thread_id") != message.get("message_thread_id")
+                || !reply["message_id"].as_i64().is_some_and(|id| id > 0)
+                || !reply["date"].as_i64().is_some_and(|date| date > 0)
+            {
+                return Ok(incoming);
+            }
+            let Some((None, None, Some(voice))) = message_content(reply, false) else {
+                return Ok(incoming);
+            };
+            incoming.reply_voice = Some(voice);
+        }
         if reply["from"]["is_bot"] == true
             && reply["from"]["id"]
                 .as_i64()
@@ -2048,6 +2065,49 @@ mod tests {
 
     fn voice() -> RemoteVoice {
         remote_voice(&voice_message()["voice"]).unwrap()
+    }
+
+    #[test]
+    fn voice_reply_retains_the_referenced_note_separately_from_new_text() {
+        let mut reply = message();
+        reply["message_id"] = json!(2);
+        reply["text"] = json!("Explain this recording.");
+        reply["reply_to_message"] = voice_message();
+        let incoming = decode_update(&json!({"update_id":1,"message":reply}), 42, "123").unwrap();
+        assert!(incoming.authorized);
+        assert_eq!(incoming.text.as_deref(), Some("Explain this recording."));
+        assert_eq!(
+            incoming.reply_voice.as_ref().map(|voice| voice.id.as_str()),
+            Some("voice-file")
+        );
+        assert!(incoming.voice.is_none());
+        assert!(incoming.reply_to.is_none());
+    }
+
+    #[test]
+    fn voice_reply_rejects_foreign_context_and_malformed_audio_without_text_fallback() {
+        for boundary in [
+            "sender", "bot", "chat", "topic", "mixed", "duration", "edited",
+        ] {
+            let mut original = voice_message();
+            match boundary {
+                "sender" => original["from"]["id"] = json!(43),
+                "bot" => original["from"]["is_bot"] = json!(true),
+                "chat" => original["chat"]["id"] = json!(43),
+                "topic" => original["message_thread_id"] = json!(99),
+                "mixed" => original["text"] = json!("Not an audio-only note"),
+                "duration" => original["voice"]["duration"] = json!(MAX_AUDIO_SECONDS + 1),
+                "edited" => original["edit_date"] = json!(123),
+                _ => unreachable!(),
+            }
+            let mut reply = message();
+            reply["reply_to_message"] = original;
+            let incoming =
+                decode_update(&json!({"update_id":1,"message":reply}), 42, "123").unwrap();
+            assert!(!incoming.authorized, "{boundary}");
+            assert!(incoming.reply_voice.is_none(), "{boundary}");
+            assert!(incoming.text.is_none(), "{boundary}");
+        }
     }
 
     fn voice_file_info() -> Value {

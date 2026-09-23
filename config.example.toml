@@ -51,6 +51,7 @@ include_title = false # Opt in to sending conversation titles, which may be priv
 # Optional voice-to-text, shared across messaging transports. Requires ffmpeg.
 # Uses the existing Codex subscription login, not paid OpenAI API credentials.
 # Confirmed voice submissions echo their transcription into the same Telegram history.
+# Replies to same-chat/topic voice notes include their transcription as context.
 # [messaging.transcription]
 # provider = "openai"
 # auth_file = "/home/you/.codex/auth.json" # Default: $CODEX_HOME/auth.json or ~/.codex/auth.json.

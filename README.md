@@ -332,6 +332,12 @@ without persistent recording files, and transcribed within the configured deadli
 does not persist recordings or transcripts locally. Transcription runs in the existing
 messaging worker, so other messaging work waits while a note is processed.
 
+Reply directly to one of your voice notes in the same chat/topic to include its
+transcription as quoted context alongside your new text, voice note, or photo.
+The referenced audio is transcribed on demand. The combined prompt is limited
+to 65,536 UTF-8 bytes. If transcription or target validation fails, nothing is
+submitted; the new message is never sent without its voice context.
+
 After the agent confirms prompt submission, Muxscope posts the exact transcription
 back as plain text in the same topic (or root chat), labelled “Voice message sent
 to agent,” so it remains in Telegram history. Failed or uncertain submissions

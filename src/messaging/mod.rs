@@ -92,6 +92,8 @@ pub(crate) struct Incoming {
     pub reply_to: Option<String>,
     pub photo: Option<RemotePhoto>,
     pub voice: Option<RemoteVoice>,
+    /// Replied-to voice note, verified as owner-authored in the same chat/topic.
+    pub reply_voice: Option<RemoteVoice>,
     pub callback: Option<Callback>,
 }
 
