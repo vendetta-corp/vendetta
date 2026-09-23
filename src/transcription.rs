@@ -457,6 +457,7 @@ fn validate_ogg(bytes: &[u8]) -> Result<()> {
     let mut serial = None;
     let mut sequence = 0u32;
     let mut ended = false;
+    let mut unfinished_packet = false;
     while offset < bytes.len() {
         ensure!(
             !ended
@@ -477,6 +478,9 @@ fn validate_ogg(bytes: &[u8]) -> Result<()> {
             .sum();
         let end = payload + size;
         ensure!(end <= bytes.len(), "Audio Ogg page is truncated");
+        if segments > 0 {
+            unfinished_packet = bytes[payload - 1] == 255;
+        }
         let page_serial = u32::from_le_bytes(bytes[offset + 14..offset + 18].try_into().unwrap());
         let page_sequence = u32::from_le_bytes(bytes[offset + 18..offset + 22].try_into().unwrap());
         let flags = bytes[offset + 5];
@@ -506,7 +510,12 @@ fn validate_ogg(bytes: &[u8]) -> Result<()> {
         ended = flags & 4 != 0;
         offset = end;
     }
-    ensure!(ended, "Audio Ogg stream is incomplete");
+    // Recorders can omit EOS even when all pages and packets are complete.
+    // Keep framing checks here; the bounded decoder validates the codec/CRC.
+    ensure!(
+        sequence > 1 && !unfinished_packet,
+        "Audio Ogg stream has no payload or ends inside a packet"
+    );
     Ok(())
 }
 
@@ -1112,6 +1121,45 @@ mod tests {
         assert!(append_pcm(&mut maximum, &[0, 0]).is_err());
         finish_wav(&mut maximum).unwrap();
         assert!(Audio::from_bytes(maximum).is_ok());
+    }
+
+    fn opus_without_eos() -> Vec<u8> {
+        // Owned 100 ms silent Opus recording, with EOS cleared and its CRC recomputed.
+        base64::engine::general_purpose::STANDARD.decode(
+            "T2dnUwACAAAAAAAAAACyG8RuAAAAAKbvbXsBE09wdXNIZWFkAQE4AYC7AAAAAABPZ2dTAAAAAAAAAAAAALIbxG4BAAAAlAN8hQE8T3B1c1RhZ3MMAAAATGF2ZjYzLjEuMTAxAQAAABwAAABlbmNvZGVyPUxhdmM2My4xLjEwMSBsaWJvcHVzT2dnUwAA+BMAAAAAAACyG8RuAgAAAHbgxX4GAwMDAwMD+P/++P/++P/++P/++P/++P/+"
+        ).unwrap()
+    }
+
+    #[test]
+    fn complete_opus_without_eos_preserves_truncation_checks() {
+        let recording = opus_without_eos();
+        Audio::from_bytes(recording.clone()).unwrap();
+        let mut truncated = recording.clone();
+        truncated.pop();
+        assert!(Audio::from_bytes(truncated).is_err());
+        let mut unfinished = recording;
+        // Last page starts at 135; change its final packet to a complete
+        // 255-byte segment without the next segment that terminates the packet.
+        unfinished[167] = 255;
+        unfinished.extend_from_slice(&[0; 252]);
+        assert!(Audio::from_bytes(unfinished.clone()).is_err());
+        unfinished[140] |= 4;
+        assert!(Audio::from_bytes(unfinished).is_err());
+    }
+
+    #[test]
+    #[ignore = "requires local ffmpeg with fd protocol; synthetic audio only, no network"]
+    fn ffmpeg_decodes_complete_opus_without_eos() {
+        let decoded = normalize(
+            Audio::from_bytes(opus_without_eos()).unwrap(),
+            &AtomicBool::new(false),
+            Instant::now() + NORMALIZE_TIMEOUT,
+        )
+        .unwrap();
+        // Without EOS trim metadata, six 20 ms packets minus the 6.5 ms
+        // Opus preskip decode to 2,724 mono samples at 24 kHz.
+        assert_eq!(decoded.len(), 44 + 2724 * 2);
+        assert!(decoded[44..].iter().all(|sample| *sample == 0));
     }
 
     #[test]
