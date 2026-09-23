@@ -183,9 +183,10 @@ are routed. Unknown providers are not routed. Telegram is the first transport; c
 bindings and routing use a platform-neutral boundary, with no Discord adapter yet.
 
 Each agent conversation gets a topic named `project / conversation title`. Titles
-update only when the length-limited, trimmed name differs; exited topics close
-without deletion. A provider's stable conversation
-ID reopens its existing topic on resume; process-only identities upgrade when an
+update only when the length-limited, trimmed name differs. Exited conversations
+are archived in Muxscope without deleting or closing the Telegram topic: Telegram's
+close/reopen methods support supergroups, not private-chat topics. A provider's
+stable conversation ID reactivates its existing topic on resume; process-only identities upgrade when an
 exact session ID becomes available. Aider retains process-only identity, so a
 restart creates a new topic. Duplicate identities block routing rather than
 guessing. A uniquely matching `master_project` assigns the **Master** role and

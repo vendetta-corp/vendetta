@@ -99,6 +99,8 @@ enum Pending {
     Input { sequence: i64 },
     Interrupt { sequence: i64 },
     Rename,
+    // Historical receipts stay blocked until explicitly inspected; private-chat
+    // archive/resume no longer issues these unsupported remote operations.
     Close,
     Reopen,
     // An imported uncertain notice or incompatible partial delivery remains blocked.
@@ -1795,15 +1797,8 @@ impl Router {
             .clone()
             .context("Agent topic is unbound")?;
         if self.state.topics[index].closed {
-            self.state.topics[index].pending = Some(Pending::Reopen);
-            self.save()?;
-            self.active()?;
-            self.transport
-                .set_closed(&destination, false)
-                .map_err(|_| anyhow::anyhow!("Topic reopen outcome is uncertain"))?;
             self.state.topics[index].closed = false;
             self.state.topics[index].closing = false;
-            self.state.topics[index].pending = None;
             self.save()?;
             self.notice(&destination, "Agent resumed in this conversation.")?;
         }
@@ -2067,14 +2062,7 @@ impl Router {
             self.save()?;
             self.notice(&destination, "Agent is no longer live. This conversation is archived and will reopen if it resumes.")?;
         }
-        self.state.topics[index].pending = Some(Pending::Close);
-        self.save()?;
-        self.active()?;
-        self.transport
-            .set_closed(&destination, true)
-            .map_err(|_| anyhow::anyhow!("Topic close outcome is uncertain"))?;
         self.state.topics[index].closed = true;
-        self.state.topics[index].pending = None;
         self.save()?;
         self.handles.remove(&key);
         self.live_text.remove(&key);
@@ -2232,7 +2220,6 @@ mod tests {
         send_attempts: usize,
         creates: usize,
         renamed: Vec<String>,
-        closed: Vec<bool>,
     }
 
     struct FakeTransport(Arc<Mutex<Harness>>);
@@ -2308,10 +2295,6 @@ mod tests {
         }
         fn rename(&mut self, _destination: &Destination, name: &str) -> Result<()> {
             self.0.lock().renamed.push(name.into());
-            Ok(())
-        }
-        fn set_closed(&mut self, _destination: &Destination, closed: bool) -> Result<()> {
-            self.0.lock().closed.push(closed);
             Ok(())
         }
         fn render(&self, text: &str, format: Format) -> Result<Vec<super::super::Rendered>> {
@@ -3204,7 +3187,7 @@ mod tests {
                 "final-0", "final-1", "final-2", "final-3", "final-4", "final-5"
             ]
         );
-        assert_eq!(harness.lock().closed, [true]);
+        assert!(router.state.topics[0].closed);
     }
 
     #[test]
@@ -3318,7 +3301,7 @@ mod tests {
         assert_eq!(router.state.topics[0].cursor, cursor);
         assert_eq!(router.state.topics[0].destination, destination);
         assert_eq!(harness.lock().creates, 1);
-        assert_eq!(harness.lock().closed, [true, false]);
+        assert!(!router.state.topics[0].closed);
         assert_eq!(harness.lock().renamed, ["project / Resumed worker"]);
     }
 
@@ -3328,7 +3311,7 @@ mod tests {
         router.tick().unwrap();
         harness.lock().fail_discovery = true;
         assert!(router.tick().is_err());
-        assert!(harness.lock().closed.is_empty());
+        assert!(!router.state.topics[0].closed);
         {
             let mut harness = harness.lock();
             harness.fail_discovery = false;
@@ -3339,7 +3322,7 @@ mod tests {
         update(&mut router, &harness, 1, "ambiguous input", false);
         assert!(router.tick().is_err());
         assert!(mutations(&harness).is_empty());
-        assert!(harness.lock().closed.is_empty());
+        assert!(!router.state.topics[0].closed);
     }
 
     #[test]
@@ -4035,6 +4018,46 @@ mod tests {
                 .sent
                 .iter()
                 .any(|value| value["text"] == "Still deliver the final")
+        );
+    }
+
+    #[test]
+    fn private_topic_survives_quit_restart_and_resume_without_lifecycle_rpc() {
+        let (directory, harness, mut router) = fixture("idle");
+        router.tick().unwrap();
+        let destination = router.state.topics[0].destination.clone();
+        let cursor = router.state.topics[0].cursor.clone();
+        harness.lock().agents.clear();
+        router.tick().unwrap();
+        assert!(router.state.topics[0].closed);
+        assert!(router.state.topics[0].pending.is_none());
+        drop(router);
+        let mut resumed_agent = agent("idle");
+        resumed_agent["id"] = json!("resumed");
+        resumed_agent["process_key"] = json!("new-process");
+        harness.lock().agents = vec![resumed_agent];
+        let mut router = open(
+            directory.path().join("state.json"),
+            harness.clone(),
+            "",
+            Arc::new(AtomicBool::new(false)),
+        );
+        router.tick().unwrap();
+        assert!(!router.state.topics[0].closed);
+        assert!(!router.state.topics[0].closing);
+        assert_eq!(router.state.topics[0].destination, destination);
+        assert_eq!(router.state.topics[0].cursor, cursor);
+        assert_eq!(harness.lock().creates, 1);
+        update(&mut router, &harness, 1, "new prompt after resume", false);
+        router.tick().unwrap();
+        assert_eq!(
+            mutations(&harness),
+            vec![(
+                "send_message".into(),
+                json!({
+                    "id":"resumed","text":"new prompt after resume"
+                })
+            )]
         );
     }
 }

@@ -34,6 +34,8 @@ credentials, or network is required. Optional messaging is explicitly configured
   an OMP Telegram plugin. Route all six recognized providers with exact identity.
   Master is an optional agent role, not the owner of the transport. Preserve topic
   IDs, cursors, owner pinning, private metadata, and uncertain-delivery checkpoints.
+  Private-chat topic archive/resume is local routing state: preserve the topic
+  and never call Telegram's supergroup-only close/reopen methods.
   Never replay uncertain mutations or approve provider dialogs. Test with owned
   agents and synthetic Bot API credentials; never send test inputs to user agents.
   Voice transcription is transport-independent and opt-in. Download only for an

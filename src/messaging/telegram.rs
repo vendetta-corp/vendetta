@@ -480,20 +480,6 @@ impl Transport for Telegram {
         Ok(())
     }
 
-    fn set_closed(&mut self, destination: &Destination, closed: bool) -> Result<()> {
-        let payload = self.destination(destination, true)?;
-        let method = if closed {
-            "closeForumTopic"
-        } else {
-            "reopenForumTopic"
-        };
-        ensure!(
-            self.request(method, &payload)? == true,
-            "Telegram topic lifecycle invalid success response; outcome may be uncertain"
-        );
-        Ok(())
-    }
-
     fn render(&self, text: &str, format: Format) -> Result<Vec<Rendered>> {
         Ok(rendering::render(text, format))
     }
@@ -1518,16 +1504,12 @@ mod tests {
             identity(),
             Reply::json(200, json!({"ok": true, "result": {"message_thread_id": 7}})),
             Reply::json(200, json!({"ok": true, "result": true})),
-            Reply::json(200, json!({"ok": true, "result": true})),
-            Reply::json(200, json!({"ok": true, "result": true})),
             sent(),
         ]);
         let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
         let topic = bot.create("work").unwrap();
         assert_eq!(topic, destination());
         bot.rename(&topic, "renamed").unwrap();
-        bot.set_closed(&topic, true).unwrap();
-        bot.set_closed(&topic, false).unwrap();
         let mut rendered = bot
             .render("<b>literal</b>", Format::Plain)
             .unwrap()
@@ -1542,21 +1524,13 @@ mod tests {
         };
         assert!(bot.send(&forbidden, &rendered).is_err());
         assert!(bot.rename(&forbidden, "not allowed").is_err());
-        assert!(bot.set_closed(&forbidden, true).is_err());
         let requests = server.requests();
         assert_eq!(
             requests
                 .iter()
                 .map(|request| request.0.as_str())
                 .collect::<Vec<_>>(),
-            [
-                "getMe",
-                "createForumTopic",
-                "editForumTopic",
-                "closeForumTopic",
-                "reopenForumTopic",
-                "sendMessage"
-            ]
+            ["getMe", "createForumTopic", "editForumTopic", "sendMessage"]
         );
         assert!(
             requests[1..]
@@ -1568,8 +1542,8 @@ mod tests {
                 .iter()
                 .all(|(_, payload)| payload["message_thread_id"] == 7)
         );
-        assert_eq!(requests[5].1["text"], "<b>literal</b>");
-        assert!(requests[5].1.get("parse_mode").is_none());
+        assert_eq!(requests[3].1["text"], "<b>literal</b>");
+        assert!(requests[3].1.get("parse_mode").is_none());
     }
 
     #[test]
