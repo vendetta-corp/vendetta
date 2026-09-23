@@ -302,7 +302,7 @@ impl Telegram {
 
     fn destination(&self, destination: &Destination, require_thread: bool) -> Result<Value> {
         ensure!(
-            destination.channel == self.owner,
+            destination.channel == self.owner && destination.group.is_none(),
             "Telegram destination is not the configured owner"
         );
         let mut payload = json!({"chat_id": self.owner_id});
@@ -460,7 +460,19 @@ impl Transport for Telegram {
         None
     }
 
-    fn create(&mut self, name: &str) -> Result<Destination> {
+    fn groups_projects(&self) -> bool {
+        false
+    }
+
+    fn create_group(&mut self, _project: &str) -> Result<String> {
+        bail!("Telegram does not use project categories")
+    }
+
+    fn create(&mut self, name: &str, group: Option<&str>) -> Result<Destination> {
+        ensure!(
+            group.is_none(),
+            "Telegram topics cannot use project categories"
+        );
         let result = self.request(
             "createForumTopic",
             &json!({"chat_id": self.owner_id, "name": topic_name(name)?}),
@@ -476,6 +488,7 @@ impl Transport for Telegram {
         Ok(Destination {
             channel: self.owner.clone(),
             thread: Some(thread.to_string()),
+            group: None,
         })
     }
 
@@ -768,7 +781,11 @@ fn decode_update(update: &Value, owner: i64, account: &str) -> Result<Incoming> 
     let mut incoming = Incoming {
         sequence,
         history: None,
-        destination: Destination { channel, thread },
+        destination: Destination {
+            channel,
+            thread,
+            group: None,
+        },
         authorized: false,
         text: None,
         reply_to: None,
@@ -1511,6 +1528,7 @@ mod tests {
         Destination {
             channel: "42".to_owned(),
             thread: Some("7".to_owned()),
+            group: None,
         }
     }
 
@@ -1578,7 +1596,7 @@ mod tests {
             Reply::json(200, json!({"ok": true, "result": true})),
         ]);
         let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
-        let topic = bot.create("work").unwrap();
+        let topic = bot.create("work", None).unwrap();
         assert_eq!(topic, destination());
         bot.rename(&topic, "renamed").unwrap();
         let mut rendered = bot
@@ -1593,6 +1611,7 @@ mod tests {
         let forbidden = Destination {
             channel: "900".to_owned(),
             thread: topic.thread.clone(),
+            group: None,
         };
         assert!(bot.send(&forbidden, &rendered).is_err());
         assert!(bot.rename(&forbidden, "not allowed").is_err());
@@ -1600,7 +1619,8 @@ mod tests {
         assert!(
             bot.delete_topic(&Destination {
                 channel: "42".into(),
-                thread: None
+                thread: None,
+                group: None,
             })
             .is_err()
         );
@@ -1934,7 +1954,7 @@ mod tests {
         ] {
             let server = Server::new(vec![identity(), reply]);
             let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
-            assert!(bot.create("topic").is_err());
+            assert!(bot.create("topic", None).is_err());
             assert_eq!(
                 server
                     .requests()
@@ -1981,12 +2001,12 @@ mod tests {
         };
         let server = Server::new(vec![identity(), limited(0), limited(0)]);
         let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
-        assert!(bot.create("topic").is_err());
+        assert!(bot.create("topic", None).is_err());
         assert_eq!(server.requests().len(), 3);
         let server = Server::new(vec![identity(), limited(60)]);
         let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
         let start = Instant::now();
-        assert!(bot.create("topic").is_err());
+        assert!(bot.create("topic", None).is_err());
         assert!(start.elapsed() < Duration::from_secs(2));
         assert_eq!(server.requests().len(), 2);
     }
@@ -2027,7 +2047,7 @@ mod tests {
         let mut bot = server.connect(stop.clone());
         assert!(bot.poll(Some(-1), &[], &[]).is_err());
         stop.store(true, Ordering::Relaxed);
-        assert!(bot.create("topic").is_err());
+        assert!(bot.create("topic", None).is_err());
         assert_eq!(server.requests().len(), 1);
     }
 
@@ -3078,6 +3098,7 @@ mod tests {
         let foreign = Destination {
             channel: "43".to_owned(),
             thread: Some("7".to_owned()),
+            group: None,
         };
         assert!(bot.send_image(&foreign, &image, None).is_err());
         assert!(

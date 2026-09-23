@@ -488,14 +488,61 @@ impl Discord {
         Ok((category, control))
     }
 
-    fn check_conversation(&self, metadata: &Value, id: &str) -> Result<()> {
+    fn check_group_id(&self, id: &str) -> Result<()> {
+        ensure!(
+            snowflake(id) && id != self.category && id != self.channel,
+            RejectedScope("Invalid Discord project category ID")
+        );
+        Ok(())
+    }
+
+    fn check_group(&self, metadata: &Value, id: &str) -> Result<()> {
+        self.check_group_id(id)?;
+        ensure!(
+            metadata["id"] == id && metadata["guild_id"] == self.guild && metadata["type"] == 4,
+            RejectedScope("Discord project category does not match its exact guild scope")
+        );
+        self.check_private(metadata)
+    }
+
+    fn pin_group(&self, id: &str) -> Result<Value> {
+        self.check_group_id(id)?;
+        let metadata = self.request("GET", &format!("/channels/{id}"), None, true)?;
+        self.check_group(&metadata, id)?;
+        Ok(metadata)
+    }
+
+    fn check_destination(&self, destination: &Destination) -> Result<()> {
+        ensure!(
+            destination.channel == self.channel,
+            RejectedScope("Discord destination is outside the configured control channel")
+        );
+        match (&destination.thread, &destination.group) {
+            (None, None) => Ok(()),
+            (Some(id), Some(group)) => {
+                self.check_group_id(group)?;
+                ensure!(
+                    snowflake(id) && id != &self.channel && id != &self.category && id != group,
+                    RejectedScope("Invalid Discord conversation channel ID")
+                );
+                Ok(())
+            }
+            _ => Err(
+                RejectedScope("Discord destination has no exact project category binding").into(),
+            ),
+        }
+    }
+
+    fn check_conversation(&self, metadata: &Value, id: &str, group: &str) -> Result<()> {
+        self.check_group_id(group)?;
         ensure!(
             snowflake(id)
                 && id != self.channel
                 && id != self.category
+                && id != group
                 && metadata["id"] == id
                 && metadata["guild_id"] == self.guild
-                && metadata["parent_id"] == self.category
+                && metadata["parent_id"] == group
                 && metadata["type"] == 0
                 && metadata["topic"] == self.ownership_topic,
             RejectedScope("Discord conversation channel does not match its exact ownership scope")
@@ -513,28 +560,24 @@ impl Discord {
     }
 
     fn pin_metadata(&self, destination: &Destination, require_conversation: bool) -> Result<Value> {
-        ensure!(
-            destination.channel == self.channel,
-            RejectedScope("Discord destination is outside the configured control channel")
-        );
+        self.check_destination(destination)?;
         ensure!(
             !require_conversation || destination.thread.is_some(),
             RejectedScope("Discord conversation operation cannot target the control channel")
         );
-        if let Some(id) = &destination.thread {
-            ensure!(
-                snowflake(id) && id != &self.channel && id != &self.category,
-                RejectedScope("Invalid Discord conversation channel ID")
-            );
-        }
         let (_, control) = self.pin_scope()?;
         let Some(id) = &destination.thread else {
             return Ok(control);
         };
+        let group = destination
+            .group
+            .as_deref()
+            .expect("conversation group was checked");
+        self.pin_group(group)?;
         // The router supplies recorded outbound bindings; poll filters inbound
         // IDs against that same state. A matching topic alone never adopts a channel.
         let metadata = self.request("GET", &format!("/channels/{id}"), None, true)?;
-        self.check_conversation(&metadata, id)?;
+        self.check_conversation(&metadata, id, group)?;
         Ok(metadata)
     }
 
@@ -713,7 +756,12 @@ impl Discord {
         }
     }
 
-    fn decode(&mut self, event: &Value, pinned: Option<&str>) -> Result<Option<Incoming>> {
+    fn decode(
+        &mut self,
+        event: &Value,
+        destination: &Destination,
+        pinned: bool,
+    ) -> Result<Option<Incoming>> {
         let kind = event["t"].as_str().unwrap_or_default();
         if !matches!(kind, "MESSAGE_CREATE" | "INTERACTION_CREATE") {
             return Ok(None);
@@ -737,13 +785,18 @@ impl Discord {
         let Some(channel) = data["channel_id"].as_str().filter(|id| snowflake(id)) else {
             return Ok(None);
         };
-        let destination = Destination {
-            channel: self.channel.clone(),
-            thread: (channel != self.channel).then(|| channel.to_owned()),
-        };
-        // Channel metadata is authoritative; gateway-supplied parent IDs are never trusted.
-        if pinned != Some(channel) {
-            match self.pin(&destination, false) {
+        if self.check_destination(destination).is_err()
+            || destination
+                .thread
+                .as_deref()
+                .unwrap_or(&destination.channel)
+                != channel
+        {
+            return Ok(None);
+        }
+        // Only the router's saved binding supplies the project; event metadata cannot adopt one.
+        if !pinned {
+            match self.pin(destination, false) {
                 Ok(_) => {}
                 Err(error) if error.is::<RejectedScope>() => return Ok(None),
                 Err(error) => return Err(error),
@@ -815,7 +868,7 @@ impl Discord {
                 id.to_owned(),
                 Interaction {
                     token: token.to_owned(),
-                    destination,
+                    destination: destination.clone(),
                     message_id: message_id.to_owned(),
                     expires: Instant::now() + MEMORY_LIFETIME,
                 },
@@ -1055,7 +1108,7 @@ impl Discord {
             }
             let event = json!({"t": "MESSAGE_CREATE", "d": message});
             let receipt = Self::cursor_update(destination, id);
-            let incoming = match self.decode(&event, Some(channel))? {
+            let incoming = match self.decode(&event, destination, true)? {
                 Some(mut incoming) => {
                     incoming.history = receipt.history;
                     incoming
@@ -1179,16 +1232,11 @@ impl Transport for Discord {
         let root = Destination {
             channel: self.channel.clone(),
             thread: None,
+            group: None,
         };
         let mut targets = vec![&root];
         for destination in destinations {
-            if destination.channel == self.channel
-                && destination
-                    .thread
-                    .as_deref()
-                    .is_none_or(|id| snowflake(id) && id != self.channel && id != self.category)
-                && !targets.contains(&destination)
-            {
+            if self.check_destination(destination).is_ok() && !targets.contains(&destination) {
                 targets.push(destination);
             }
         }
@@ -1233,12 +1281,12 @@ impl Transport for Discord {
             }
             let event = self.raw.pop_front().expect("bounded by raw length");
             let channel = event["d"]["channel_id"].as_str().unwrap_or_default();
-            if !targets
+            let Some(destination) = targets
                 .iter()
-                .any(|target| target.thread.as_deref().unwrap_or(&target.channel) == channel)
-            {
+                .find(|target| target.thread.as_deref().unwrap_or(&target.channel) == channel)
+            else {
                 continue;
-            }
+            };
             if event["t"] == "MESSAGE_CREATE" {
                 if event["d"]["guild_id"] == self.guild
                     && event["d"]["author"]["id"] == self.owner
@@ -1252,7 +1300,7 @@ impl Transport for Discord {
             if event["t"] != "INTERACTION_CREATE" {
                 continue;
             }
-            match self.decode(&event, None) {
+            match self.decode(&event, destination, false) {
                 Ok(Some(incoming)) => self.enqueue(incoming)?,
                 Ok(None) => {}
                 Err(error) => {
@@ -1295,7 +1343,7 @@ impl Transport for Discord {
     }
 
     fn created_cursor(&self, destination: &Destination) -> Option<HistoryCursor> {
-        (destination.channel == self.channel).then_some(())?;
+        self.check_destination(destination).ok()?;
         let id = destination
             .thread
             .as_deref()
@@ -1306,16 +1354,61 @@ impl Transport for Discord {
         })
     }
 
-    fn create(&mut self, name: &str) -> Result<Destination> {
-        let name = channel_name(name)?;
+    fn groups_projects(&self) -> bool {
+        true
+    }
+
+    fn create_group(&mut self, project: &str) -> Result<String> {
+        let name = category_name(project)?;
         let (category, _) = self.pin_scope()?;
         let created = self.request(
             "POST",
             &format!("/guilds/{}/channels", self.guild),
             Some(&json!({
                 "name": name,
+                "type": 4,
+                "permission_overwrites": category["permission_overwrites"]
+            })),
+            true,
+        )?;
+        let id = created["id"]
+            .as_str()
+            .filter(|id| snowflake(id))
+            .ok_or_else(|| anyhow!("Discord project category creation unconfirmed; not retried"))?;
+        self.check_group(&created, id)?;
+        // Permission overwrites are an unordered set; both lists were validated above.
+        let expected = category["permission_overwrites"]
+            .as_array()
+            .expect("verified category");
+        let returned = created["permission_overwrites"]
+            .as_array()
+            .expect("verified receipt");
+        ensure!(
+            created["name"] == name
+                && returned.len() == expected.len()
+                && expected
+                    .iter()
+                    .all(|overwrite| returned.contains(overwrite)),
+            "Discord project category creation unconfirmed; not retried"
+        );
+        Ok(id.to_owned())
+    }
+
+    fn create(&mut self, name: &str, group: Option<&str>) -> Result<Destination> {
+        let name = channel_name(name)?;
+        let group = group.ok_or(RejectedScope(
+            "Discord conversation requires a project category",
+        ))?;
+        self.check_group_id(group)?;
+        self.pin_scope()?;
+        let category = self.pin_group(group)?;
+        let created = self.request(
+            "POST",
+            &format!("/guilds/{}/channels", self.guild),
+            Some(&json!({
+                "name": name,
                 "type": 0,
-                "parent_id": self.category,
+                "parent_id": group,
                 "topic": self.ownership_topic,
                 "permission_overwrites": category["permission_overwrites"]
             })),
@@ -1325,7 +1418,7 @@ impl Transport for Discord {
             .as_str()
             .filter(|id| snowflake(id))
             .ok_or_else(|| anyhow!("Discord channel creation unconfirmed; not retried"))?;
-        self.check_conversation(&created, id)?;
+        self.check_conversation(&created, id, group)?;
         ensure!(
             channel_name_matches(&created["name"], &name),
             "Discord channel creation name unconfirmed; not retried"
@@ -1333,6 +1426,7 @@ impl Transport for Discord {
         Ok(Destination {
             channel: self.channel.clone(),
             thread: Some(id.to_owned()),
+            group: Some(group.to_owned()),
         })
     }
 
@@ -1352,7 +1446,11 @@ impl Transport for Discord {
             Some(&json!({"name": name})),
             true,
         )?;
-        self.check_conversation(&renamed, channel)?;
+        self.check_conversation(
+            &renamed,
+            channel,
+            destination.group.as_deref().expect("pinned group"),
+        )?;
         ensure!(
             channel_name_matches(&renamed["name"], &name),
             "Discord channel rename unconfirmed; not retried"
@@ -1364,7 +1462,11 @@ impl Transport for Discord {
         // The router calls this only after exact owner /delete and confirmed agent termination.
         let channel = self.pin(destination, true)?;
         let deleted = self.request("DELETE", &format!("/channels/{channel}"), None, true)?;
-        self.check_conversation(&deleted, &channel)
+        self.check_conversation(
+            &deleted,
+            &channel,
+            destination.group.as_deref().expect("pinned group"),
+        )
     }
 
     fn render(&self, text: &str, format: Format) -> Result<Vec<Rendered>> {
@@ -1632,6 +1734,14 @@ fn callback_data(value: &str) -> bool {
 
 fn valid_content(value: &str) -> bool {
     !value.contains('\0') && value.encode_utf16().take(MAX_CONTENT + 1).count() <= MAX_CONTENT
+}
+
+fn category_name(project: &str) -> Result<String> {
+    ensure!(
+        !project.trim().is_empty() && !project.chars().any(char::is_control),
+        "Invalid Discord project category name"
+    );
+    Ok(project.chars().take(100).collect())
 }
 
 fn channel_name(value: &str) -> Result<String> {
@@ -2052,12 +2162,16 @@ mod tests {
         json!({"id": "150", "guild_id": "100", "type": 4,
             "permission_overwrites": overwrites()})
     }
+    fn project_category() -> Value {
+        json!({"id": "250", "guild_id": "100", "type": 4, "name": "Project / 日本語",
+            "permission_overwrites": overwrites()})
+    }
     fn parent() -> Value {
         json!({"id": "200", "guild_id": "100", "type": 0, "parent_id": "150",
             "permission_overwrites": overwrites()})
     }
     fn conversation_metadata() -> Value {
-        json!({"id": "300", "guild_id": "100", "parent_id": "150", "type": 0,
+        json!({"id": "300", "guild_id": "100", "parent_id": "250", "type": 0,
             "name": "topic", "topic": "muxscope:channels:123:42:100:150:200",
             "permission_overwrites": overwrites()})
     }
@@ -2065,12 +2179,14 @@ mod tests {
         Destination {
             channel: "200".into(),
             thread: Some("300".into()),
+            group: Some("250".into()),
         }
     }
     fn root() -> Destination {
         Destination {
             channel: "200".into(),
             thread: None,
+            group: None,
         }
     }
     fn history() -> Vec<HistoryCursor> {
@@ -2114,9 +2230,16 @@ mod tests {
         match (request.method.as_str(), request.path.as_str()) {
             ("GET", "/users/@me") => Reply::json(json!({"id": "123", "bot": true})),
             ("GET", "/channels/150") => Reply::json(category()),
+            ("GET", "/channels/250") => Reply::json(project_category()),
             ("GET", "/channels/200") => Reply::json(parent()),
             ("GET", "/channels/300") | ("DELETE", "/channels/300") => {
                 Reply::json(conversation_metadata())
+            }
+            ("POST", "/guilds/100/channels") if request.json()["type"] == 4 => {
+                let mut metadata = project_category();
+                metadata["name"] = request.json()["name"].clone();
+                metadata["permission_overwrites"] = request.json()["permission_overwrites"].clone();
+                Reply::json(metadata)
             }
             ("POST", "/guilds/100/channels") | ("PATCH", "/channels/300") => {
                 let mut metadata = conversation_metadata();
@@ -2188,7 +2311,7 @@ mod tests {
         let server = Server::new(ordinary_reply);
         let mut client = server.connect();
         assert_eq!(client.account(), "channels:123:42:100:150:200");
-        let target = client.create("topic").unwrap();
+        let target = client.create("topic", Some("250")).unwrap();
         assert_eq!(target, destination());
         client.rename(&target, &"a".repeat(128)).unwrap();
         let mut rendered = client
@@ -2239,7 +2362,7 @@ mod tests {
         assert_eq!(
             created,
             json!({
-                "name": "topic", "type": 0, "parent_id": "150",
+                "name": "topic", "type": 0, "parent_id": "250",
                 "topic": "muxscope:channels:123:42:100:150:200",
                 "permission_overwrites": overwrites()
             })
@@ -2281,7 +2404,7 @@ mod tests {
     fn created_channel_recovers_first_owner_message_before_initial_scan() {
         let server = Server::new(ordinary_reply);
         let mut client = server.connect();
-        let target = client.create("new conversation").unwrap();
+        let target = client.create("new conversation", Some("250")).unwrap();
         let saved = [client.created_cursor(&target).unwrap()];
         drop(client);
         let first = message("401", "300", "42", "first owner prompt");
@@ -2579,6 +2702,7 @@ mod tests {
         let foreign = Destination {
             channel: "200".into(),
             thread: Some("301".into()),
+            group: Some("250".into()),
         };
         let mut restarted = server.connect();
         restarted.push_event_for_test(dispatch(message("401", "301", "42", "foreign")));
@@ -2593,6 +2717,7 @@ mod tests {
         let missing = Destination {
             channel: "200".into(),
             thread: Some("302".into()),
+            group: Some("250".into()),
         };
         assert!(
             restarted
@@ -2622,6 +2747,7 @@ mod tests {
         let second = Destination {
             channel: "200".into(),
             thread: Some("301".into()),
+            group: Some("250".into()),
         };
         let destinations = [destination(), second.clone()];
         let mut saved = history();
@@ -3435,29 +3561,300 @@ mod tests {
             Destination {
                 channel: "201".into(),
                 thread: None,
+                group: None,
             },
             Destination {
                 channel: "200".into(),
                 thread: Some("0300".into()),
+                group: Some("250".into()),
             },
             Destination {
                 channel: "200".into(),
                 thread: Some("200".into()),
+                group: Some("250".into()),
             },
             Destination {
                 channel: "200".into(),
                 thread: Some("150".into()),
+                group: Some("250".into()),
+            },
+            Destination {
+                group: Some("250".into()),
+                ..root()
+            },
+            Destination {
+                group: None,
+                ..destination()
+            },
+            Destination {
+                group: Some("150".into()),
+                ..destination()
+            },
+            Destination {
+                group: Some("200".into()),
+                ..destination()
+            },
+            Destination {
+                group: Some("0250".into()),
+                ..destination()
+            },
+            Destination {
+                thread: Some("250".into()),
+                ..destination()
             },
         ] {
             assert!(client.send(&target, &rendered).is_err());
         }
         assert!(client.delete_topic(&root()).is_err());
         assert!(client.rename(&root(), "must remain control").is_err());
+        for group in [None, Some("150"), Some("200"), Some("0250")] {
+            assert!(client.create("topic", group).is_err());
+        }
         assert!(
             server
                 .requests()
                 .iter()
                 .all(|request| request.method == "GET")
+        );
+    }
+
+    #[test]
+    fn project_creation_preserves_display_name_and_private_setup_permissions() {
+        let mut private = overwrites();
+        private
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"id": "800", "type": 0, "allow": "0", "deny": "3072"}));
+        let expected = private.clone();
+        let server = Server::new(move |request| {
+            if request.path == "/channels/150" {
+                let mut metadata = category();
+                metadata["permission_overwrites"] = private.clone();
+                Reply::json(metadata)
+            } else if request.method == "POST" && request.path == "/guilds/100/channels" {
+                let mut metadata = project_category();
+                metadata["name"] = request.json()["name"].clone();
+                metadata["permission_overwrites"] = private.clone();
+                metadata["permission_overwrites"]
+                    .as_array_mut()
+                    .unwrap()
+                    .reverse();
+                Reply::json(metadata)
+            } else {
+                ordinary_reply(request)
+            }
+        });
+        let mut client = server.connect();
+        assert!(client.groups_projects());
+        assert_eq!(client.create_group("Project / 日本語").unwrap(), "250");
+        let mutations = server
+            .requests()
+            .into_iter()
+            .filter(|request| request.method != "GET")
+            .collect::<Vec<_>>();
+        assert_eq!(mutations.len(), 1);
+        assert_eq!(mutations[0].path, "/guilds/100/channels");
+        assert_eq!(
+            mutations[0].json(),
+            json!({
+                "name": "Project / 日本語", "type": 4, "permission_overwrites": expected
+            })
+        );
+        for invalid in ["", " \t ", "project\nname", "nul\0name"] {
+            assert!(client.create_group(invalid).is_err());
+        }
+        assert!(server.requests().is_empty());
+    }
+
+    #[test]
+    fn colliding_project_display_names_never_adopt_an_existing_category() {
+        let mut next = 250;
+        let server = Server::new(move |request| {
+            if request.method == "POST" && request.path == "/guilds/100/channels" {
+                let mut metadata = project_category();
+                metadata["id"] = json!(next.to_string());
+                metadata["name"] = request.json()["name"].clone();
+                next += 1;
+                Reply::json(metadata)
+            } else {
+                ordinary_reply(request)
+            }
+        });
+        let mut client = server.connect();
+        let prefix = "日".repeat(100);
+        let first = client.create_group(&format!("{prefix}a")).unwrap();
+        let second = client.create_group(&format!("{prefix}b")).unwrap();
+        assert_eq!((first.as_str(), second.as_str()), ("250", "251"));
+        let requests = server.requests();
+        let creations = requests
+            .iter()
+            .filter(|request| request.method == "POST")
+            .collect::<Vec<_>>();
+        assert_eq!(creations.len(), 2);
+        assert_eq!(creations[0].json()["name"], prefix);
+        assert_eq!(creations[1].json()["name"], prefix);
+        assert!(
+            !requests
+                .iter()
+                .any(|request| request.method == "GET" && request.path == "/guilds/100/channels")
+        );
+    }
+
+    #[test]
+    fn project_creation_rejects_unconfirmed_identity_privacy_and_name_without_replay() {
+        let mut cases = vec![
+            ("id", json!("0250")),
+            ("id", json!("150")),
+            ("id", json!("200")),
+            ("id", Value::Null),
+            ("guild_id", json!("101")),
+            ("type", json!(0)),
+            ("name", json!("different project")),
+        ];
+        cases.extend(
+            unsafe_overwrites()
+                .into_iter()
+                .map(|value| ("permission_overwrites", value)),
+        );
+        let mut changed = overwrites();
+        changed[0]["deny"] = json!("3072");
+        cases.push(("permission_overwrites", changed));
+        for (key, value) in cases {
+            let server = Server::new(move |request| {
+                if request.method == "POST" && request.path == "/guilds/100/channels" {
+                    let mut metadata = project_category();
+                    metadata[key] = value.clone();
+                    Reply::json(metadata)
+                } else {
+                    ordinary_reply(request)
+                }
+            });
+            let mut client = server.connect();
+            assert!(client.create_group("Project / 日本語").is_err(), "{key}");
+            let mutations = server
+                .requests()
+                .into_iter()
+                .filter(|request| request.method != "GET")
+                .collect::<Vec<_>>();
+            assert_eq!(mutations.len(), 1, "{key}");
+            assert_eq!(mutations[0].method, "POST");
+            assert_eq!(mutations[0].path, "/guilds/100/channels");
+        }
+    }
+
+    #[test]
+    fn uncertain_project_creation_is_not_replayed_or_deleted() {
+        for failure in ["disconnect", "invalid", "server-error"] {
+            let server = Server::new(move |request| {
+                if request.method == "POST" && request.path == "/guilds/100/channels" {
+                    match failure {
+                        "disconnect" => Reply {
+                            disconnect: true,
+                            ..Reply::json(Value::Null)
+                        },
+                        "invalid" => Reply::bytes(b"private response".to_vec(), "application/json"),
+                        _ => Reply {
+                            status: 503,
+                            ..Reply::json(Value::Null)
+                        },
+                    }
+                } else {
+                    ordinary_reply(request)
+                }
+            });
+            let mut client = server.connect();
+            let error = client
+                .create_group("Project / 日本語")
+                .unwrap_err()
+                .to_string();
+            assert!(!error.contains("private response"));
+            let mutations = server
+                .requests()
+                .into_iter()
+                .filter(|request| request.method != "GET")
+                .collect::<Vec<_>>();
+            assert_eq!(mutations.len(), 1);
+            assert_eq!(mutations[0].method, "POST");
+        }
+    }
+
+    #[test]
+    fn project_category_identity_is_pinned_without_name_adoption() {
+        for (key, value) in [
+            ("id", json!("251")),
+            ("guild_id", json!("101")),
+            ("type", json!(0)),
+        ] {
+            let server = Server::new(move |request| {
+                if request.path == "/channels/250" {
+                    let mut metadata = project_category();
+                    metadata[key] = value.clone();
+                    Reply::json(metadata)
+                } else {
+                    ordinary_reply(request)
+                }
+            });
+            let mut client = server.connect();
+            assert!(client.create("topic", Some("250")).is_err());
+            let rendered = client.render("private", Format::Plain).unwrap().remove(0);
+            assert!(client.send(&destination(), &rendered).is_err());
+            client.push_event_for_test(interaction());
+            client.mark_dirty("300");
+            assert!(
+                client
+                    .poll(None, &[destination()], &history())
+                    .unwrap()
+                    .is_empty()
+            );
+            assert!(
+                server
+                    .requests()
+                    .iter()
+                    .all(|request| request.method == "GET")
+            );
+        }
+    }
+
+    #[test]
+    fn history_and_callbacks_use_saved_group_not_event_metadata_or_category_name() {
+        let server = Server::new(|request| {
+            if request.path == "/channels/251" {
+                let mut metadata = project_category();
+                metadata["id"] = json!("251");
+                Reply::json(metadata)
+            } else {
+                ordinary_reply(request)
+            }
+        });
+        let mut client = server.connect();
+        let wrong = Destination {
+            group: Some("251".into()),
+            ..destination()
+        };
+        let rendered = client.render("private", Format::Plain).unwrap().remove(0);
+        assert!(client.send(&wrong, &rendered).is_err());
+        let mut event = interaction();
+        event["d"]["parent_id"] = json!("251");
+        event["d"]["channel"] = json!({"id": "300", "parent_id": "251"});
+        client.push_event_for_test(event.clone());
+        client.mark_dirty("300");
+        assert!(client.poll(None, &[wrong], &history()).unwrap().is_empty());
+        client.push_event_for_test(event);
+        let incoming = client.poll(None, &[destination()], &history()).unwrap();
+        assert_eq!(incoming.len(), 1);
+        assert_eq!(incoming[0].destination, destination());
+        assert_eq!(client.interactions["700"].destination, destination());
+        server.push(
+            &mut client,
+            dispatch(message("401", "300", "42", "bound input")),
+        );
+        client.prefer_dirty = true;
+        let incoming = client.poll(Some(1), &[destination()], &history()).unwrap();
+        assert_eq!(incoming.len(), 1);
+        assert_eq!(incoming[0].destination, destination());
+        assert_eq!(
+            incoming[0].history.as_ref().unwrap().destination,
+            destination()
         );
     }
 
@@ -3470,8 +3867,8 @@ mod tests {
             .push(json!({"id": "800", "type": 0, "allow": "0", "deny": "3072"}));
         let expected = restrictive.clone();
         let server = Server::new(move |request| {
-            if request.path == "/channels/150" {
-                let mut metadata = category();
+            if request.path == "/channels/250" {
+                let mut metadata = project_category();
                 metadata["permission_overwrites"] = restrictive.clone();
                 Reply::json(metadata)
             } else if request.method == "POST" && request.path == "/guilds/100/channels" {
@@ -3485,7 +3882,10 @@ mod tests {
             }
         });
         let mut client = server.connect();
-        assert_eq!(client.create("✓ Проект / 日本語").unwrap(), destination());
+        assert_eq!(
+            client.create("✓ Проект / 日本語", Some("250")).unwrap(),
+            destination()
+        );
         let requests = server.requests();
         let payload = requests
             .iter()
@@ -3494,7 +3894,7 @@ mod tests {
             .json();
         assert_eq!(payload["permission_overwrites"], expected);
         assert_eq!(payload["name"], "✓-проект-日本語");
-        assert_eq!(payload["parent_id"], "150");
+        assert_eq!(payload["parent_id"], "250");
         assert_eq!(payload["type"], 0);
     }
 
@@ -3539,7 +3939,7 @@ mod tests {
         }
         assert_eq!(channel_name(&"日".repeat(128)).unwrap(), "日".repeat(100));
         for invalid in ["", " \t ", "private\nname", "nul\0name"] {
-            assert!(client.create(invalid).is_err());
+            assert!(client.create(invalid, Some("250")).is_err());
         }
         assert!(server.requests().is_empty());
     }
@@ -3591,7 +3991,12 @@ mod tests {
 
     #[test]
     fn nonprivate_or_malformed_permissions_fail_closed_on_every_channel_boundary() {
-        for path in ["/channels/150", "/channels/200", "/channels/300"] {
+        for path in [
+            "/channels/150",
+            "/channels/200",
+            "/channels/250",
+            "/channels/300",
+        ] {
             for permissions in unsafe_overwrites() {
                 let changed = Arc::new(AtomicBool::new(false));
                 let active = changed.clone();
@@ -3600,6 +4005,7 @@ mod tests {
                         let mut metadata = match path {
                             "/channels/150" => category(),
                             "/channels/200" => parent(),
+                            "/channels/250" => project_category(),
                             _ => conversation_metadata(),
                         };
                         metadata["permission_overwrites"] = permissions.clone();
@@ -3615,7 +4021,10 @@ mod tests {
                 assert!(client.rename(&destination(), "new name").is_err(), "{path}");
                 assert!(client.delete_topic(&destination()).is_err(), "{path}");
                 if path != "/channels/300" {
-                    assert!(client.create("private").is_err(), "{path}");
+                    assert!(client.create("private", Some("250")).is_err(), "{path}");
+                }
+                if matches!(path, "/channels/150" | "/channels/200") {
+                    assert!(client.create_group("Project").is_err(), "{path}");
                     assert!(client.send(&root(), &rendered).is_err(), "{path}");
                     assert!(
                         Discord::connect_for_test(
@@ -3676,7 +4085,10 @@ mod tests {
             });
             let mut client = server.connect();
             changed.store(true, Ordering::Relaxed);
-            assert!(client.create("private").is_err(), "{path} {key}");
+            assert!(
+                client.create("private", Some("250")).is_err(),
+                "{path} {key}"
+            );
             assert!(client.delete_topic(&destination()).is_err(), "{path} {key}");
             assert!(
                 client
@@ -3710,6 +4122,8 @@ mod tests {
             ("id", json!("301")),
             ("guild_id", json!("101")),
             ("parent_id", json!("200")),
+            ("parent_id", json!("150")),
+            ("parent_id", json!("251")),
             ("type", json!(11)),
             ("type", json!(4)),
             ("topic", Value::Null),
@@ -3788,6 +4202,8 @@ mod tests {
             ("id", json!("150")),
             ("type", json!(11)),
             ("parent_id", json!("200")),
+            ("parent_id", json!("150")),
+            ("parent_id", json!("251")),
             ("guild_id", json!("101")),
             ("topic", json!("unrelated")),
             ("permission_overwrites", json!([])),
@@ -3803,7 +4219,7 @@ mod tests {
                 }
             });
             let mut client = server.connect();
-            assert!(client.create("topic").is_err(), "{key}");
+            assert!(client.create("topic", Some("250")).is_err(), "{key}");
             let mutations = server
                 .requests()
                 .into_iter()
@@ -3845,7 +4261,7 @@ mod tests {
                 }
             });
             let mut client = server.connect();
-            let error = client.create("topic").unwrap_err().to_string();
+            let error = client.create("topic", Some("250")).unwrap_err().to_string();
             assert!(!error.contains("private invalid response"));
             assert!(client.delete_topic(&destination()).is_err());
             // An absent Gateway channel event never deletes or recreates anything.

@@ -140,6 +140,9 @@ pub(crate) struct Destination {
     pub channel: String,
     /// Bound conversation destination: Telegram topic or Discord text channel.
     pub thread: Option<String>,
+    /// Exact owning project category for a grouped conversation destination.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
 }
 
 /// A consumed platform message ID, never message contents or a transient callback.
@@ -224,7 +227,9 @@ pub(crate) trait Transport: Send {
     ) -> Result<Vec<Incoming>>;
     /// Initial history boundary for a newly created topic, saved with its binding.
     fn created_cursor(&self, destination: &Destination) -> Option<HistoryCursor>;
-    fn create(&mut self, name: &str) -> Result<Destination>;
+    fn groups_projects(&self) -> bool;
+    fn create_group(&mut self, project: &str) -> Result<String>;
+    fn create(&mut self, name: &str, group: Option<&str>) -> Result<Destination>;
     fn rename(&mut self, destination: &Destination, name: &str) -> Result<()>;
     fn delete_topic(&mut self, destination: &Destination) -> Result<()>;
     fn render(&self, text: &str, format: Format) -> Result<Vec<Rendered>>;

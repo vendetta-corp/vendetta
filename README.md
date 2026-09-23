@@ -187,7 +187,7 @@ Stop any other poller for that bot before enabling this one.
 Create a Discord application and bot in the
 [Developer Portal](https://discord.com/developers/applications). Enable its
 **Message Content Intent**. Invite the bot to your server, then create a private
-**Agents category** and a **#control text channel** inside it.
+**Agents setup category** and a **#control text channel** inside it.
 
 For the category, deny **View Channel** to `@everyone` and explicitly allow it
 for your user and the bot as individual members. Do not allow other roles or members
@@ -197,9 +197,10 @@ still bypass them. It never changes existing category or channel permissions.
 
 Grant the bot **Manage Channels**, **View Channel**, **Read Message History**,
 **Send Messages**, and **Attach Files**. No Administrator permission is needed.
-New conversation channels copy the category's permission overwrites. Discord only
-allows the bot to copy permissions it holds at guild level, so keep the category's
-overwrites minimal rather than granting unrelated privileges.
+Muxscope creates a separate private category for each exact tmux project name,
+copying the setup category's permission overwrites. Conversation channels copy
+their project category's overwrites. Discord only allows the bot to copy permissions
+it holds at guild level, so keep overwrites minimal rather than granting unrelated privileges.
 Enable Discord's Developer Mode to copy your user, server, category, and control
 channel IDs. IDs must be quoted decimal strings:
 
@@ -211,7 +212,7 @@ socket = "/tmp/tmux-1000/default"
 [messaging.discord]
 owner_id = "123456789012345678"
 guild_id = "234567890123456789"
-category_id = "456789012345678901"
+category_id = "456789012345678901" # Setup/privacy template category, containing #control.
 channel_id = "345678901234567890"
 token_env = "MUXSCOPE_DISCORD_TOKEN"
 # Alternatively use pass_item = "pass://SHARE_ID/ITEM_ID", never both.
@@ -223,11 +224,18 @@ No inbound HTTP endpoint is required: Discord events arrive over an outbound
 [Gateway connection](https://docs.discord.com/developers/events/gateway).
 Restart the notification worker after changing configuration.
 
-Each conversation gets a separate text channel under this exact category. Muxscope
-records its channel ID and sets an ownership marker in its topic; keep that marker
-intact. Only recorded channels with the exact ownership scope and private permissions
-can be managed. Moving a channel, changing its marker, or exposing it to others
-makes it unavailable rather than authorizing Muxscope to repair or adopt it.
+Each conversation gets a separate text channel in its project's category; `#control`
+stays in the configured setup category. Category IDs are recorded against exact
+project names and reused after restart. Display-name collisions never merge projects
+or authorize adopting an existing category. Uncertain category creation is
+checkpointed and never replayed; it blocks that project, not unrelated projects.
+
+Muxscope records each channel's exact project category and sets an ownership marker
+in its topic; keep that marker intact. Only recorded channels with the exact ownership
+scope and private permissions can be managed. Moving a channel out of its recorded
+category, changing its marker, or exposing it to others makes it unavailable rather
+than authorizing Muxscope to repair or adopt it. Existing conversation bindings remain
+authoritative on resume; empty project categories are not automatically deleted.
 Channel names preserve Unicode titles and status symbols, with lowercase text and
 hyphenated separators. Identity is always the channel ID, never the name.
 
@@ -257,7 +265,7 @@ remain separate. Snapshots and notices stay literal. Mentions never notify users
 or roles, and link previews are suppressed. Conversation channels remain visible
 when agents exit; Muxscope's archive/resume identity remains local.
 
-Discord checkpoints are isolated by bot, owner, server, category, and control channel:
+Discord checkpoints are isolated by bot, owner, server, setup category, and control channel:
 `messaging-discord-<account-scope>-<owner>.json` in the notification state directory.
 Discord saves a message-ID cursor for the control channel and each bound conversation
 channel. After downtime or reconnect, bounded history reads recover newer owner

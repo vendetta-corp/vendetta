@@ -23,6 +23,7 @@ use std::{
 
 const MAX_STATE_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_TOPICS: usize = 4096;
+const MAX_PROJECTS: usize = 4096;
 const TOPICS_PER_TICK: usize = 8;
 const UPDATES_PER_TICK: usize = 16;
 const PAGES_PER_TICK: usize = 4;
@@ -197,6 +198,13 @@ struct NoticeIntent {
     chunk: usize,
 }
 
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct ProjectGroup {
+    project: String,
+    id: Option<String>,
+}
+
 /// Versioned platform-neutral metadata. Text and opaque Control handles never enter it.
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -206,6 +214,8 @@ struct State {
     account: String,
     owner: String,
     offset: Option<i64>,
+    #[serde(default)]
+    projects: Vec<ProjectGroup>,
     #[serde(default)]
     history: Vec<HistoryCursor>,
     update: Option<UpdateClaim>,
@@ -405,6 +415,10 @@ fn valid_destination(destination: &Destination) -> bool {
             .thread
             .as_deref()
             .is_none_or(|thread| bounded(thread, 256))
+        && destination
+            .group
+            .as_deref()
+            .is_none_or(|group| destination.thread.is_some() && bounded(group, 256))
 }
 
 impl State {
@@ -420,11 +434,38 @@ impl State {
             "Messaging state scope/version mismatch; it was not overwritten"
         );
         ensure!(
-            self.offset.is_none_or(|offset| offset >= 0) && self.topics.len() <= MAX_TOPICS,
+            self.offset.is_none_or(|offset| offset >= 0)
+                && self.topics.len() <= MAX_TOPICS
+                && self.projects.len() <= MAX_PROJECTS
+                && (transport.groups_projects() || self.projects.is_empty()),
             "Invalid messaging state limits"
         );
+        let mut projects = HashSet::new();
+        let mut groups = HashSet::new();
+        for group in &self.projects {
+            ensure!(
+                bounded(&group.project, 8192)
+                    && projects.insert(&group.project)
+                    && group
+                        .id
+                        .as_deref()
+                        .is_none_or(|id| { bounded(id, 256) && groups.insert(id) }),
+                "Invalid or duplicate project group"
+            );
+        }
+        let valid_destination = |destination: &Destination| {
+            valid_destination(destination)
+                && if transport.groups_projects() && destination.thread.is_some() {
+                    destination
+                        .group
+                        .as_deref()
+                        .is_some_and(|id| groups.contains(id))
+                } else {
+                    destination.group.is_none()
+                }
+        };
         let mut keys = HashSet::new();
-        let mut destinations = HashSet::new();
+        let mut destinations = HashMap::new();
         if let Some(update) = &self.update {
             ensure!(
                 update.sequence >= 0
@@ -490,7 +531,9 @@ impl State {
                 Some(destination) => ensure!(
                     valid_destination(destination)
                         && destination.thread.is_some()
-                        && destinations.insert((&destination.channel, &destination.thread)),
+                        && destinations
+                            .insert((&destination.channel, &destination.thread), destination)
+                            .is_none(),
                     "Invalid or duplicate messaging destination"
                 ),
                 None => ensure!(
@@ -533,6 +576,24 @@ impl State {
                 _ => {}
             }
         }
+        if transport.groups_projects() {
+            let bound_destination = |destination: &Destination| {
+                destination.thread.is_none()
+                    || destinations
+                        .get(&(&destination.channel, &destination.thread))
+                        .is_some_and(|bound| **bound == *destination)
+            };
+            ensure!(
+                self.update
+                    .as_ref()
+                    .is_none_or(|update| { bound_destination(&update.destination) })
+                    && self
+                        .notices
+                        .iter()
+                        .all(|notice| bound_destination(&notice.destination)),
+                "Unbound or mismatched project conversation destination"
+            );
+        }
         ensure!(
             self.history.len() <= MAX_TOPICS + 1,
             "Too many history cursors"
@@ -544,7 +605,10 @@ impl State {
                 cursor.message_id > 0
                     && valid_destination(&cursor.destination)
                     && history_destinations.insert(destination)
-                    && (cursor.destination.thread.is_none() || destinations.contains(&destination)),
+                    && (cursor.destination.thread.is_none()
+                        || destinations
+                            .get(&destination)
+                            .is_some_and(|bound| { **bound == cursor.destination })),
                 "Invalid or duplicate history cursor"
             );
         }
@@ -651,6 +715,7 @@ impl Router {
             update: None,
             notices: Vec::new(),
             topics: Vec::new(),
+            projects: Vec::new(),
         });
         state.validate(transport.as_ref())?;
         Ok(Self {
@@ -671,10 +736,24 @@ impl Router {
         })
     }
 
+    fn valid_incoming_destination(&self, destination: &Destination) -> bool {
+        valid_destination(destination)
+            && if self.transport.groups_projects() && destination.thread.is_some() {
+                destination.group.is_some()
+                    && self
+                        .state
+                        .topics
+                        .iter()
+                        .any(|topic| topic.destination.as_ref() == Some(destination))
+            } else {
+                destination.group.is_none()
+            }
+    }
+
     fn record_history(&mut self, cursor: &HistoryCursor) -> Result<bool> {
         ensure!(
             cursor.message_id > 0
-                && valid_destination(&cursor.destination)
+                && self.valid_incoming_destination(&cursor.destination)
                 && (cursor.destination.thread.is_none()
                     || self
                         .state
@@ -1399,7 +1478,7 @@ impl Router {
             }
             self.state.offset = Some(next);
             let owned_update = update.authorized
-                && valid_destination(&update.destination)
+                && self.valid_incoming_destination(&update.destination)
                 && (update.photo.is_some()
                     || update.voice.is_some()
                     || update.callback.is_some()
@@ -1938,6 +2017,50 @@ impl Router {
         self.save()
     }
 
+    fn project_group(&mut self, project: &str) -> Result<Option<String>> {
+        if !self.transport.groups_projects() {
+            return Ok(None);
+        }
+        ensure!(bounded(project, 8192), "Invalid agent project identity");
+        if let Some(group) = self
+            .state
+            .projects
+            .iter()
+            .find(|group| group.project == project)
+        {
+            return group.id.clone().map(Some).context(
+                "Project category creation outcome is uncertain; it will not be replayed",
+            );
+        }
+        ensure!(
+            self.state.projects.len() < MAX_PROJECTS,
+            "Messaging project limit reached"
+        );
+        self.state.projects.push(ProjectGroup {
+            project: project.into(),
+            id: None,
+        });
+        self.save()?;
+        self.active()?;
+        let id = self.transport.create_group(project).map_err(|_| {
+            anyhow::anyhow!(
+                "Project category creation outcome is uncertain; it will not be replayed"
+            )
+        })?;
+        ensure!(
+            bounded(&id, 256)
+                && !self
+                    .state
+                    .projects
+                    .iter()
+                    .any(|group| group.id.as_ref() == Some(&id)),
+            "Invalid or duplicate project category receipt; creation will not be replayed"
+        );
+        self.state.projects.last_mut().expect("claimed project").id = Some(id.clone());
+        self.save()?;
+        Ok(Some(id))
+    }
+
     fn adopt(&mut self, agent: &Agent, master: bool) -> Result<()> {
         if self.state.topics.iter().any(|topic| {
             topic.deleted
@@ -2004,6 +2127,8 @@ impl Router {
             self.state.topics.len() < MAX_TOPICS,
             "Messaging topic limit reached"
         );
+        let group = self.project_group(&agent.project)?;
+        self.active()?;
         self.state.topics.push(Topic {
             provider: agent.provider.clone(),
             conversation_key: agent.conversation_key.clone(),
@@ -2032,18 +2157,23 @@ impl Router {
             self.active()?;
             let destination = self
                 .transport
-                .create(&self.state.topics[index].name)
+                .create(&self.state.topics[index].name, group.as_deref())
                 .map_err(|_| {
                     anyhow::anyhow!("Topic creation outcome is uncertain; it will not be replayed")
                 })?;
             ensure!(
                 valid_destination(&destination)
                     && destination.thread.is_some()
+                    && destination.group == group
                     && !self
                         .state
                         .topics
                         .iter()
-                        .any(|topic| topic.destination.as_ref() == Some(&destination)),
+                        .filter_map(|topic| topic.destination.as_ref())
+                        .any(|bound| {
+                            bound.channel == destination.channel
+                                && bound.thread == destination.thread
+                        }),
                 "Invalid or duplicate created destination; creation will not be replayed"
             );
             let cursor = self.transport.created_cursor(&destination);
@@ -2509,6 +2639,13 @@ mod tests {
         fail_discovery: bool,
         fail_input: bool,
         fail_create: bool,
+        groups_projects: bool,
+        group_creates: Vec<String>,
+        fail_group: Option<String>,
+        group_receipt: Option<String>,
+        destination_group: Option<Option<String>>,
+        group_state_path: Option<PathBuf>,
+        stop_after_group: Option<Arc<AtomicBool>>,
         fail_send_at: Option<usize>,
         stop_on_read: Option<Arc<AtomicBool>>,
         stop_after_send: Option<Arc<AtomicBool>>,
@@ -2620,11 +2757,55 @@ mod tests {
         fn created_cursor(&self, _destination: &Destination) -> Option<HistoryCursor> {
             None
         }
-        fn create(&mut self, _name: &str) -> Result<Destination> {
+        fn groups_projects(&self) -> bool {
+            self.0.lock().groups_projects
+        }
+        fn create_group(&mut self, project: &str) -> Result<String> {
             let mut harness = self.0.lock();
+            let path = harness.group_state_path.as_ref().expect("group state path");
+            let state: State = serde_json::from_slice(&fs::read(path)?).unwrap();
+            assert!(
+                state
+                    .projects
+                    .iter()
+                    .any(|group| group.project == project && group.id.is_none())
+            );
+            harness.group_creates.push(project.into());
+            if let Some(stop) = &harness.stop_after_group {
+                stop.store(true, Ordering::Release);
+            }
+            ensure!(
+                harness.fail_group.as_deref() != Some(project),
+                "lost category receipt"
+            );
+            Ok(harness
+                .group_receipt
+                .clone()
+                .unwrap_or_else(|| format!("group-{}", harness.group_creates.len())))
+        }
+        fn create(&mut self, _name: &str, group: Option<&str>) -> Result<Destination> {
+            let mut harness = self.0.lock();
+            if harness.groups_projects {
+                let path = harness.group_state_path.as_ref().expect("group state path");
+                let state: State = serde_json::from_slice(&fs::read(path)?).unwrap();
+                assert!(group.is_some());
+                assert!(
+                    state
+                        .projects
+                        .iter()
+                        .any(|entry| entry.id.as_deref() == group)
+                );
+            } else {
+                assert!(group.is_none());
+            }
             harness.creates += 1;
             ensure!(!harness.fail_create, "lost create receipt");
-            Ok(destination(Some(&harness.creates.to_string())))
+            let mut destination = destination(Some(&harness.creates.to_string()));
+            destination.group = harness
+                .destination_group
+                .clone()
+                .unwrap_or_else(|| group.map(str::to_owned));
+            Ok(destination)
         }
         fn rename(&mut self, _destination: &Destination, name: &str) -> Result<()> {
             self.0.lock().renamed.push(name.into());
@@ -2767,6 +2948,7 @@ mod tests {
         Destination {
             channel: "owner".into(),
             thread: thread.map(str::to_owned),
+            group: None,
         }
     }
 
@@ -3668,6 +3850,314 @@ mod tests {
             Arc::new(AtomicBool::new(false)),
         );
         (directory, harness, router)
+    }
+
+    fn project_agent(project: &str, identity: &str) -> Value {
+        let mut value = agent("idle");
+        value["project"] = json!(project);
+        value["id"] = json!(format!("live-{identity}"));
+        value["process_key"] = json!(format!("process-{identity}"));
+        value["conversation_key"] = json!(format!("conversation-{identity}"));
+        value["session_id"] = json!(format!("session-{identity}"));
+        value
+    }
+
+    fn grouped_fixture() -> (TempDir, Arc<Mutex<Harness>>, Router) {
+        let (directory, harness, router) = fixture("idle");
+        {
+            let mut harness = harness.lock();
+            harness.groups_projects = true;
+            harness.group_state_path = Some(directory.path().join("state.json"));
+        }
+        (directory, harness, router)
+    }
+
+    #[test]
+    fn exact_projects_reuse_categories_without_merging_equal_display_names() {
+        let (_directory, harness, mut router) = grouped_fixture();
+        // Category display names truncate to 100 characters, not project identities.
+        let prefix = "p".repeat(100);
+        let first = format!("{prefix}-one");
+        let second = format!("{prefix}-two");
+        harness.lock().agents = vec![
+            project_agent(&first, "a"),
+            project_agent(&first, "b"),
+            project_agent(&second, "c"),
+        ];
+        router.tick().unwrap();
+        let destinations: Vec<_> = router
+            .state
+            .topics
+            .iter()
+            .map(|topic| topic.destination.as_ref().unwrap())
+            .collect();
+        assert_eq!(destinations[0].group, destinations[1].group);
+        assert_ne!(destinations[0].thread, destinations[1].thread);
+        assert_ne!(destinations[0].group, destinations[2].group);
+        assert_eq!(harness.lock().group_creates, [first, second]);
+    }
+
+    #[test]
+    fn project_categories_and_conversation_bindings_survive_restart() {
+        let (directory, harness, mut router) = grouped_fixture();
+        router.tick().unwrap();
+        let bound = router.state.topics[0].destination.clone().unwrap();
+        router
+            .record_history(&HistoryCursor {
+                destination: bound.clone(),
+                message_id: 42,
+            })
+            .unwrap();
+        router.save().unwrap();
+        drop(router);
+        {
+            let mut harness = harness.lock();
+            // The saved binding, not a changed live project, owns this conversation.
+            harness.agents[0]["project"] = json!("renamed-project");
+            harness.agents.push(project_agent("project", "b"));
+        }
+        let mut router = open(
+            directory.path().join("state.json"),
+            harness.clone(),
+            "",
+            Arc::new(AtomicBool::new(false)),
+        );
+        router.tick().unwrap();
+        assert_eq!(router.state.topics[0].destination.as_ref(), Some(&bound));
+        assert_eq!(
+            router.state.topics[1].destination.as_ref().unwrap().group,
+            bound.group
+        );
+        assert_eq!(router.state.history[0].destination, bound);
+        assert_eq!(router.state.history[0].message_id, 42);
+        assert_eq!(harness.lock().group_creates, ["project"]);
+        assert_eq!(harness.lock().creates, 2);
+    }
+
+    #[test]
+    fn confirmed_category_receipt_survives_shutdown_before_channel_creation() {
+        let (directory, harness, mut router) = grouped_fixture();
+        harness.lock().stop_after_group = Some(router.stop.clone());
+        assert!(router.tick().is_err());
+        assert_eq!(harness.lock().creates, 0);
+        drop(router);
+        harness.lock().stop_after_group = None;
+        let mut router = open(
+            directory.path().join("state.json"),
+            harness.clone(),
+            "",
+            Arc::new(AtomicBool::new(false)),
+        );
+        router.tick().unwrap();
+        assert_eq!(harness.lock().group_creates, ["project"]);
+        assert_eq!(harness.lock().creates, 1);
+        assert_eq!(
+            router.state.topics[0]
+                .destination
+                .as_ref()
+                .unwrap()
+                .group
+                .as_deref(),
+            Some("group-1")
+        );
+    }
+
+    #[test]
+    fn uncertain_category_never_replays_and_other_projects_keep_routing() {
+        let (directory, harness, mut router) = grouped_fixture();
+        {
+            let mut harness = harness.lock();
+            harness.fail_group = Some("project".into());
+            harness.agents.push(project_agent("healthy", "b"));
+        }
+        assert!(router.tick().is_err());
+        assert_eq!(harness.lock().group_creates, ["project", "healthy"]);
+        assert_eq!(harness.lock().creates, 1);
+        assert!(router.state.projects[0].id.is_none());
+        let healthy = router.state.topics[0].destination.clone().unwrap();
+        drop(router);
+        harness.lock().fail_group = None;
+        let mut router = open(
+            directory.path().join("state.json"),
+            harness.clone(),
+            "",
+            Arc::new(AtomicBool::new(false)),
+        );
+        harness
+            .lock()
+            .rich_updates
+            .push(historical_update(1, healthy, 5, "healthy input"));
+        assert!(router.tick().is_err());
+        assert!(router.tick().is_err());
+        assert_eq!(harness.lock().group_creates, ["project", "healthy"]);
+        assert_eq!(harness.lock().creates, 1);
+        assert_eq!(mutations(&harness).len(), 1);
+    }
+
+    #[test]
+    fn interrupted_category_intent_blocks_its_project_after_restart() {
+        let (directory, harness, mut router) = grouped_fixture();
+        router.state.projects.push(ProjectGroup {
+            project: "project".into(),
+            id: None,
+        });
+        router.save().unwrap();
+        drop(router);
+        let mut router = open(
+            directory.path().join("state.json"),
+            harness.clone(),
+            "",
+            Arc::new(AtomicBool::new(false)),
+        );
+        assert!(router.tick().is_err());
+        assert!(harness.lock().group_creates.is_empty());
+        assert_eq!(harness.lock().creates, 0);
+    }
+
+    #[test]
+    fn invalid_category_receipts_remain_uncertain_without_creating_channels() {
+        for receipt in [
+            "".to_owned(),
+            "x".repeat(257),
+            "bad\nid".to_owned(),
+            "group-1".to_owned(),
+        ] {
+            let (directory, harness, mut router) = grouped_fixture();
+            router.tick().unwrap();
+            {
+                let mut harness = harness.lock();
+                harness.group_receipt = Some(receipt);
+                harness.agents.push(project_agent("other", "b"));
+            }
+            assert!(router.tick().is_err());
+            assert!(router.state.projects[1].id.is_none());
+            drop(router);
+            harness.lock().group_receipt = None;
+            let mut router = open(
+                directory.path().join("state.json"),
+                harness.clone(),
+                "",
+                Arc::new(AtomicBool::new(false)),
+            );
+            assert!(router.tick().is_err());
+            assert_eq!(harness.lock().group_creates, ["project", "other"]);
+            assert_eq!(harness.lock().creates, 1);
+        }
+    }
+
+    #[test]
+    fn mismatched_channel_group_receipt_is_never_bound_or_replayed() {
+        let (directory, harness, mut router) = grouped_fixture();
+        harness.lock().destination_group = Some(Some("bogus".into()));
+        assert!(router.tick().is_err());
+        assert!(router.state.topics[0].destination.is_none());
+        drop(router);
+        harness.lock().destination_group = None;
+        let mut router = open(
+            directory.path().join("state.json"),
+            harness.clone(),
+            "",
+            Arc::new(AtomicBool::new(false)),
+        );
+        assert!(router.tick().is_err());
+        assert_eq!(harness.lock().group_creates, ["project"]);
+        assert_eq!(harness.lock().creates, 1);
+    }
+
+    #[test]
+    fn grouped_state_rejects_bogus_bindings_and_ungrouped_transports() {
+        let (_directory, harness, mut router) = grouped_fixture();
+        router.tick().unwrap();
+        let valid = serde_json::to_value(&router.state).unwrap();
+        let bound = router.state.topics[0].destination.clone().unwrap();
+        let mut malformed = Vec::new();
+        for group in [Value::Null, json!("unknown")] {
+            let mut state = valid.clone();
+            state["topics"][0]["destination"]["group"] = group;
+            malformed.push(state);
+        }
+        for registry in [
+            json!([{"project":"project","id":null}]),
+            json!([{"project":"","id":"group-1"}]),
+            json!([{"project":"bad\nproject","id":"group-1"}]),
+            json!([{"project":"x".repeat(8193),"id":"group-1"}]),
+            json!([{"project":"project","id":"group-1"},{"project":"project","id":"group-2"}]),
+            json!([{"project":"project","id":"group-1"},{"project":"other","id":"group-1"}]),
+        ] {
+            let mut state = valid.clone();
+            state["projects"] = registry;
+            malformed.push(state);
+        }
+        let mut root = destination(None);
+        root.group = bound.group.clone();
+        let mut state = valid.clone();
+        state["history"] = json!([{"destination":root,"message_id":1}]);
+        malformed.push(state);
+        let mut wrong_group = bound.clone();
+        wrong_group.group = Some("group-2".into());
+        for field in ["history", "notices", "update"] {
+            let mut state = valid.clone();
+            state["projects"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"project":"other","id":"group-2"}));
+            state[field] = match field {
+                "history" => json!([{"destination":wrong_group,"message_id":1}]),
+                "notices" => json!([{"destination":wrong_group,"chunk":0}]),
+                _ => {
+                    state["offset"] = json!(2);
+                    json!({"destination":wrong_group,"sequence":1})
+                }
+            };
+            malformed.push(state);
+        }
+        for value in malformed {
+            let state: State = serde_json::from_value(value).unwrap();
+            assert!(state.validate(router.transport.as_ref()).is_err());
+        }
+        harness.lock().groups_projects = false;
+        assert!(router.state.validate(router.transport.as_ref()).is_err());
+        router.state.projects.clear();
+        assert!(router.state.validate(router.transport.as_ref()).is_err());
+        router.state.topics[0].destination.as_mut().unwrap().group = None;
+        router.state.validate(router.transport.as_ref()).unwrap();
+    }
+
+    #[test]
+    fn incoming_conversation_without_exact_group_cannot_control_the_agent() {
+        let (_directory, harness, mut router) = grouped_fixture();
+        router.tick().unwrap();
+        let bound = router.state.topics[0].destination.clone().unwrap();
+        let mut flat = bound.clone();
+        flat.group = None;
+        let mut wrong = bound.clone();
+        wrong.group = Some("unknown".into());
+        harness.lock().updates = vec![
+            (1, "do not submit flat".into(), flat, true),
+            (2, "do not submit wrong".into(), wrong, true),
+        ];
+        router.tick().unwrap();
+        assert!(mutations(&harness).is_empty());
+        assert!(router.state.update.is_none());
+        harness
+            .lock()
+            .updates
+            .push((3, "submit exact".into(), bound, true));
+        router.tick().unwrap();
+        assert_eq!(mutations(&harness).len(), 1);
+    }
+
+    #[test]
+    fn external_state_change_prevents_category_creation() {
+        let (directory, harness, mut router) = grouped_fixture();
+        let path = directory.path().join("state.json");
+        fs::write(&path, b"external repair in progress").unwrap();
+        assert!(router.tick().is_err());
+        assert!(harness.lock().group_creates.is_empty());
+        assert_eq!(harness.lock().creates, 0);
+        assert_eq!(fs::read(&path).unwrap(), b"external repair in progress");
+        assert!(router.tick().is_err());
+        assert!(harness.lock().group_creates.is_empty());
     }
 
     fn update(
