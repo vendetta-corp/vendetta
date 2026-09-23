@@ -182,8 +182,14 @@ Stop any other poller for that bot before enabling this one.
 are routed. Unknown providers are not routed. Telegram is the first transport; conversation
 bindings and routing use a platform-neutral boundary, with no Discord adapter yet.
 
-Each agent conversation gets a topic named `project / conversation title`. Titles
-update only when the length-limited, trimmed name differs. Exited conversations
+Each conversation gets a topic named `▶ project / conversation title`. The leading
+symbol comes from observed agent state: `▶` running, `✓` ready/finished, `?` pending
+question, `⚠` approval, `○` unknown, and `■` exited. Completion changes the title
+without waiting for another user message. Readiness is shown in the title instead
+of sending automatic “Agent is waiting for input” or idle notices; final replies
+and native question menus stay separate. OMP's embedded prompt/spinner markers
+are removed. Titles update only when the length-limited, trimmed name differs.
+Exited conversations
 are archived in Muxscope without deleting or closing the Telegram topic: Telegram's
 close/reopen methods support supergroups, not private-chat topics. A provider's
 stable conversation ID reactivates its existing topic on resume; process-only identities upgrade when an

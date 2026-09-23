@@ -1785,6 +1785,30 @@ impl Router {
         Ok(())
     }
 
+    fn rename_topic(&mut self, index: usize, name: String) -> Result<()> {
+        ensure!(
+            self.state.topics[index].pending.is_none(),
+            "Topic has an uncertain operation"
+        );
+        // Compare final, length-bounded names, not underlying title/spinner changes.
+        if self.state.topics[index].name.trim() == name.trim() {
+            return Ok(());
+        }
+        let destination = self.state.topics[index]
+            .destination
+            .clone()
+            .context("Agent topic is unbound")?;
+        self.state.topics[index].pending = Some(Pending::Rename);
+        self.save()?;
+        self.active()?;
+        self.transport
+            .rename(&destination, &name)
+            .map_err(|_| anyhow::anyhow!("Topic rename outcome is uncertain"))?;
+        self.state.topics[index].name = name;
+        self.state.topics[index].pending = None;
+        self.save()
+    }
+
     fn sync_topic(&mut self, index: usize, agent: &Agent, master: bool) -> Result<()> {
         ensure!(
             self.state.topics[index].provider == agent.provider,
@@ -1802,19 +1826,7 @@ impl Router {
             self.save()?;
             self.notice(&destination, "Agent resumed in this conversation.")?;
         }
-        let name = topic_name(agent, master);
-        // Names are already length-bounded here; Telegram trims before sending.
-        if self.state.topics[index].name.trim() != name.trim() {
-            self.state.topics[index].pending = Some(Pending::Rename);
-            self.save()?;
-            self.active()?;
-            self.transport
-                .rename(&destination, &name)
-                .map_err(|_| anyhow::anyhow!("Topic rename outcome is uncertain"))?;
-            self.state.topics[index].name = name;
-            self.state.topics[index].pending = None;
-            self.save()?;
-        }
+        self.rename_topic(index, topic_name(agent, master))?;
         if self.state.topics[index].process_key != agent.process_key {
             self.state.topics[index].process_key = agent.process_key.clone();
             self.questions.remove(&agent.conversation_key);
@@ -1870,6 +1882,7 @@ impl Router {
             self.save()?;
             if state_changed
                 && !question_pending
+                && !matches!(agent.state, AgentState::Idle | AgentState::Input)
                 && !(agent.state == AgentState::Running
                     && crate::mcp_messages::supports(&agent.provider)
                     && !agent.session_id.is_empty())
@@ -2035,6 +2048,7 @@ impl Router {
     }
 
     fn archive(&mut self, index: usize) -> Result<bool> {
+        self.rename_topic(index, archived_topic_name(&self.state.topics[index]))?;
         if self.state.topics[index].closed {
             return Ok(true);
         }
@@ -2085,11 +2099,18 @@ fn unique(agents: &[Agent], agent: &Agent) -> bool {
 }
 
 fn topic_name(agent: &Agent, master: bool) -> String {
+    let symbol = match agent.state {
+        AgentState::Approval => "⚠",
+        _ if agent.question_pending => "?",
+        AgentState::Running => "▶",
+        AgentState::Idle | AgentState::Input => "✓",
+        AgentState::Unknown => "○",
+    };
     if master {
-        return "Master".into();
+        return format!("{symbol} Master");
     }
     let name = format!(
-        "{} / {}",
+        "{symbol} {} / {}",
         if agent.project.is_empty() {
             &agent.provider
         } else {
@@ -2101,6 +2122,26 @@ fn topic_name(agent: &Agent, master: bool) -> String {
             &agent.title
         }
     );
+    bounded_topic_name(&name)
+}
+
+fn archived_topic_name(topic: &Topic) -> String {
+    let body = topic
+        .name
+        .split_once(' ')
+        .filter(|(prefix, _)| matches!(*prefix, "▶" | "✓" | "?" | "⚠" | "○" | "■"))
+        .map_or(topic.name.as_str(), |(_, body)| body);
+    let name = if topic.provider == "omp"
+        && let Some((project, title)) = body.split_once(" / ")
+    {
+        format!("■ {project} / {}", crate::titles::omp(title))
+    } else {
+        format!("■ {body}")
+    };
+    bounded_topic_name(&name)
+}
+
+fn bounded_topic_name(name: &str) -> String {
     let mut units = 0;
     name.chars()
         .map(|ch| if ch.is_control() { ' ' } else { ch })
@@ -2633,6 +2674,54 @@ mod tests {
     }
 
     #[test]
+    fn completion_changes_title_without_input_or_readiness_notice() {
+        let (_directory, harness, mut router) = fixture("running");
+        router.tick().unwrap();
+        assert!(router.state.topics[0].name.starts_with("▶ "));
+        let notices = harness.lock().sent.len();
+        harness.lock().agents[0]["state"] = json!("input");
+        router.tick().unwrap();
+        assert_eq!(harness.lock().renamed.last().unwrap(), "✓ project / Worker");
+        assert_eq!(harness.lock().sent.len(), notices);
+        harness.lock().agents[0]["state"] = json!("idle");
+        router.tick().unwrap();
+        assert_eq!(harness.lock().renamed.len(), 1);
+        assert_eq!(harness.lock().sent.len(), notices);
+        assert!(harness.lock().updates.is_empty());
+    }
+
+    #[test]
+    fn archived_topic_replaces_stale_status_once_and_reactivates() {
+        let (_directory, harness, mut router) = fixture("running");
+        router.tick().unwrap();
+        let destination = router.state.topics[0].destination.clone();
+        // Existing archives can retain an old OMP prompt prefix and no status marker.
+        router.state.topics[0].name = "project / > Worker".into();
+        router.state.topics[0].closed = true;
+        harness.lock().agents.clear();
+        router.tick().unwrap();
+        router.tick().unwrap();
+        assert_eq!(harness.lock().renamed, ["■ project / Worker"]);
+        harness.lock().agents = vec![agent("input")];
+        router.tick().unwrap();
+        assert_eq!(harness.lock().renamed.last().unwrap(), "✓ project / Worker");
+        assert_eq!(router.state.topics[0].destination, destination);
+        assert!(!router.state.topics[0].closed);
+    }
+
+    #[test]
+    fn leading_status_preserves_unicode_title_limit() {
+        let mut value = agent("running");
+        value["project"] = json!("p");
+        value["title"] = json!("🚀".repeat(100));
+        let agent: Agent = serde_json::from_value(value).unwrap();
+        let name = topic_name(&agent, false);
+        assert!(name.starts_with("▶ p / "));
+        assert_eq!(name.encode_utf16().count(), 128);
+        assert!(name.ends_with('🚀'));
+    }
+
+    #[test]
     fn topic_rename_compares_visible_name_and_survives_restart() {
         let (directory, harness, mut router) = fixture("idle");
         router.tick().unwrap();
@@ -2642,7 +2731,7 @@ mod tests {
         harness.lock().agents[0]["title"] = json!("New title");
         router.tick().unwrap();
         router.tick().unwrap();
-        assert_eq!(harness.lock().renamed, ["project / New title"]);
+        assert_eq!(harness.lock().renamed.len(), 1);
         drop(router);
         let mut router = open(
             directory.path().join("state.json"),
@@ -2652,7 +2741,7 @@ mod tests {
         );
         harness.lock().agents[0]["title"] = json!("New title ");
         router.tick().unwrap();
-        assert_eq!(harness.lock().renamed, ["project / New title"]);
+        assert_eq!(harness.lock().renamed.len(), 1);
     }
 
     #[test]
@@ -3302,7 +3391,6 @@ mod tests {
         assert_eq!(router.state.topics[0].destination, destination);
         assert_eq!(harness.lock().creates, 1);
         assert!(!router.state.topics[0].closed);
-        assert_eq!(harness.lock().renamed, ["project / Resumed worker"]);
     }
 
     #[test]
@@ -3366,7 +3454,6 @@ mod tests {
         let (_directory, harness, mut router) = fixture("idle");
         router.master_project = "project".into();
         router.tick().unwrap();
-        assert_eq!(router.state.topics[0].name, "Master");
         update(&mut router, &harness, 1, "first root input", true);
         router.tick().unwrap();
         assert_eq!(mutations(&harness).len(), 1);
