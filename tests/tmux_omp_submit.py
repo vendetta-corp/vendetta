@@ -35,6 +35,8 @@ def main():
     assert args.omp, 'Install OMP or pass --omp /path/to/omp'
     tmux_mcp.BINARY = args.binary.resolve()
     requests = []
+    held = threading.Event()
+    release = threading.Event()
 
     class Model(http.server.BaseHTTPRequestHandler):
         def log_message(self, *_args):
@@ -44,6 +46,9 @@ def main():
             assert self.path == '/v1/chat/completions', self.path
             requests.append(json.loads(self.rfile.read(int(self.headers['Content-Length']))))
             reply = f'OWNED_SUBMISSION_CONFIRMED_{len(requests)}'
+            if len(requests) == 4:
+                held.set()
+                assert release.wait(30), 'Running submission fixture was not released'
             self.send_response(200)
             self.send_header('Content-Type', 'text/event-stream')
             self.end_headers()
@@ -137,9 +142,34 @@ def main():
                     assert not subprocess.check_output(tmux + ['list-buffers'], env=env).strip(), \
                         'Temporary paste buffer leaked'
                     print(f'PASS real OMP submission {number}: exact text, one turn, rendered reply')
+                agent = wait_for(idle, 'OMP did not become ready for the running-input check')
+                call('send_message', {'id': agent['id'], 'text': 'Start the owned held response.'})
+                assert held.wait(10), 'Owned model request did not start'
+                running = wait_for(lambda: next((item for item in call('list_agents')['agents']
+                                                 if item['state'] == 'running'), None),
+                                   'OMP did not report running')
+                steering = 'Owned running steering prompt.'
+                receipt = call('send_message', {'id': running['id'], 'text': steering})
+                assert receipt['submitted'], receipt
+                release.set()
+                wait_for(lambda: len(requests) == 5, 'OMP did not consume the running prompt')
+                user = next(message for message in reversed(requests[4]['messages'])
+                            if message['role'] == 'user')
+                content = user['content']
+                texts = [content] if isinstance(content, str) else [
+                    block['text'] for block in content if block.get('type') == 'text']
+                # OMP adds its native interjection envelope around running input.
+                assert any((text == steering or text.endswith('\n' + steering))
+                           and text.count(steering) == 1 for text in texts), \
+                    'Running prompt was changed or duplicated'
+                wait_for(lambda: 'OWNED_SUBMISSION_CONFIRMED_5' in screen(),
+                         'OMP did not render the running prompt response')
+                assert len(requests) == 5, 'Running prompt was replayed'
+                print('PASS real running OMP: normal prompt submission, exact model input, rendered reply')
                 rpc.close()
                 rpc = None
         finally:
+            release.set()
             if rpc:
                 rpc.close()
             subprocess.run(tmux + ['kill-session', '-t', target], env=env,

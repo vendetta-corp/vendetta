@@ -349,12 +349,19 @@ with open(received, 'ab', buffering=0) as log:
                 call('send_message', {'id': handle, 'text': 'answer'})
                 expected += b'\x1b[200~answer\x1b[201~\r'
                 wait_for(lambda: logs['codex'].read_bytes() == expected, 'waiting agent did not receive answer')
-                for state_name in ('approval', 'unknown', 'running'):
+                for state_name in ('approval', 'unknown'):
                     set_state('codex', state_name)
                     call('send_message', {'id': handle, 'text': 'forbidden'}, error=True)
                     if state_name in ('approval', 'unknown'):
                         call('interrupt_agent', {'id': handle}, error=True)
                     assert logs['codex'].read_bytes() == expected, f'{state_name} guard sent input'
+                set_state('codex', 'running')
+                call('send_message', {'id': handle, 'text': 'forbidden', 'require_idle': True}, error=True)
+                assert logs['codex'].read_bytes() == expected, 'idle-only input reached a running agent'
+                call('send_message', {'id': handle, 'text': 'while running'})
+                expected += b'\x1b[200~while running\x1b[201~\r'
+                wait_for(lambda: logs['codex'].read_bytes() == expected,
+                         'running prompt was not delivered normally without an interrupt')
                 call('interrupt_agent', {'id': handle})
                 expected += b'\x03'
                 wait_for(lambda: logs['codex'].read_bytes() == expected, 'interrupt did not send exactly Ctrl+C')

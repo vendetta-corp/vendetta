@@ -39,6 +39,9 @@ credentials, or network is required. Optional messaging is explicitly configured
   Topic status symbols lead the name and use observed agent state, not terminal
   title markers. Completion updates readiness without another owner message or
   a redundant idle/input notice; archived titles must lose their running marker.
+  Plain text uses normal prompt submission even while running, never an automatic
+  interrupt. Preserve question, approval, identity, and ambiguity guards. Voice
+  and photo prompts remain idle-only through the final control-layer check.
   Never replay uncertain mutations or approve provider dialogs. Test with owned
   agents and synthetic Bot API credentials; never send test inputs to user agents.
   Voice transcription is transport-independent and opt-in. Download only for an

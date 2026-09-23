@@ -103,6 +103,8 @@ struct ReadProgress {
 struct Send {
     id: String,
     text: String,
+    #[serde(default)]
+    require_idle: bool,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -283,7 +285,7 @@ impl Control {
         bail!("Agent closed or restarted; refresh list_agents")
     }
 
-    fn writable(&mut self, id: &str, interrupt: bool) -> Result<(Pane, Agent)> {
+    fn writable(&mut self, id: &str, allow_running: bool) -> Result<(Pane, Agent)> {
         let (pane, agent) = self.resolve(id)?;
         ensure!(
             pane.agents.len() == 1,
@@ -312,8 +314,8 @@ impl Control {
         }
         ensure!(
             matches!(agent.state, State::Idle | State::Input)
-                || (interrupt && agent.state == State::Running),
-            "Agent is {:?}; approval or unknown states require human interaction, running agents must be interrupted first",
+                || (allow_running && agent.state == State::Running),
+            "Agent is {:?}; approval or unknown states require human interaction, and this operation may require an idle agent",
             agent.state
         );
         let stat = fs::read_to_string(format!("/proc/{}/stat", agent.pid))?;
@@ -540,7 +542,7 @@ impl Control {
                         .any(|c| c.is_control() && c != '\n' && c != '\t'),
                     "Control characters are not allowed in prompts"
                 );
-                let (pane, agent) = self.writable(&args.id, false)?;
+                let (pane, agent) = self.writable(&args.id, !args.require_idle)?;
                 ensure!(
                     !agent.question_pending,
                     "Structured questions must be answered through their native dialog"
@@ -556,7 +558,7 @@ impl Control {
                     "Structured questions must be answered through their native dialog"
                 );
                 let target = Target::new(&pane)?;
-                let (_, agent) = self.writable(&args.id, false)?;
+                let (_, agent) = self.writable(&args.id, !args.require_idle)?;
                 ensure!(
                     !agent.question_pending,
                     "A structured question opened before prompt submission"

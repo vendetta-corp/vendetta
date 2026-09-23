@@ -91,7 +91,7 @@ An existing tmux server is required.
 | `list_agents` | List detected agents with connection-local handles, states, projects, pane locations, and stable conversation/process keys. Linked panes are deduplicated. |
 | `read_agent` | Read up to 2,000 terminal lines (default 200), bounded to 256 KiB. This is terminal output, not a complete conversation transcript. |
 | `read_agent_messages` | Read new completed assistant text from an exact OMP/Codex conversation. Omit `cursor` to establish a baseline without replaying history; pass the returned cursor to continue. |
-| `send_message` | Paste literal prompt text and press Enter on an idle or waiting (`input`) agent. A receipt means submitted, not completed. |
+| `send_message` | Paste literal prompt text and press Enter on an idle, waiting (`input`), or running agent without sending an interrupt. Set `require_idle = true` to reject running targets. A receipt means submitted, not completed. |
 | `interrupt_agent` | Send Ctrl+C to a running, idle, or waiting agent without closing its window. |
 | `create_agent` | Launch Codex, omp, Claude Code, or OpenCode in a new detached tmux session, using `provider`, an existing absolute `cwd`, and a unique `project` session name. No initial prompt or permission-bypass flags. |
 | `list_history` | List up to 256 tracked live/archived conversations with explicit `exited` and connection-local history handles. |
@@ -203,12 +203,15 @@ topic name to that agent, regardless of provider; it does not own Telegram.
   read-only, untrusted terminal snapshot; `/stop` interrupts a running agent.
 - `/photo <path>` exports an image from a live agent's project without sending
   agent input. Use an absolute path or a path relative to its working directory.
-- Plain text in a topic goes directly to that exact agent only while idle or ready
-  for a new prompt, never into an active structured question. Root-chat text targets
-  only a unique, live configured Master.
+- Plain text in a topic goes directly to that exact agent while idle, ready, or
+  running, using the provider's normal prompt submission without an interrupt.
+  It never enters an active structured question. Root-chat text targets only a
+  unique, live configured Master.
   Text and its submit key are delivered in one terminal input burst, so OMP's
   large-paste menu cannot consume the submit key and leave an unsent draft.
-- Busy, approval, unknown, restarted, or ambiguous targets reject input. Review
+- Voice and photo input still require an idle/ready agent, including the final
+  submission check. Approval, unknown, restarted, or ambiguous targets reject
+  ordinary input. Review
   provider safety checks interactively in the terminal; messaging never approves
   them. Bots, other senders, non-private chats, edits, unsupported media, and
   service events are not forwarded.

@@ -31,7 +31,7 @@ const MAX_QUESTION_MENUS: usize = 128;
 // Linux flags, matching the notification worker's no-follow state handling.
 const NOFOLLOW: i32 = 0x20000;
 const NONBLOCK: i32 = 0x800;
-const HELP: &str = "Agent messaging commands:\n/agents — list live agents and providers\n/help — show this menu\n/status — inspect the selected agent's state\n/read — read an untrusted terminal snapshot\n/photo <path> — send an exact local image file back to this topic\n/stop — interrupt a running agent (never approve a prompt)\n\nSend text or a JPEG/PNG/WebP photo (up to 8 MiB) in an agent topic. With transcription configured, voice notes (up to 20 MiB and five minutes) become text prompts; spoken commands stay literal. OMP/OpenCode use native images; other providers receive a private file reference. Answer native OMP/OpenCode questions with buttons, Other, and OMP notes, not voice. Root messages target only a unique configured Master. Provider approvals remain local; busy agents must finish or be interrupted first.";
+const HELP: &str = "Agent messaging commands:\n/agents — list live agents and providers\n/help — show this menu\n/status — inspect the selected agent's state\n/read — read an untrusted terminal snapshot\n/photo <path> — send an exact local image file back to this topic\n/stop — interrupt a running agent (never approve a prompt)\n\nSend text or a JPEG/PNG/WebP photo (up to 8 MiB) in an agent topic. Text reaches running agents through normal prompt submission without an interrupt. Voice and photo input require an idle/ready agent. With transcription configured, voice notes (up to 20 MiB and five minutes) become text prompts; spoken commands stay literal. OMP/OpenCode use native images; other providers receive a private file reference. Answer native OMP/OpenCode questions with buttons, Other, and OMP notes, not voice. Root messages target only a unique configured Master. Provider approvals remain local.";
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -1494,8 +1494,9 @@ impl Router {
         if self.question_update(index, &current, update)? {
             return Ok(());
         }
-        if current.state == AgentState::Running {
-            return self.notice(&update.destination, "Agent is busy. Your message was not sent. Wait for its reply or use /stop to interrupt.");
+        let require_idle = update.voice.is_some() || update.photo.is_some();
+        if require_idle && current.state == AgentState::Running {
+            return self.notice(&update.destination, "Voice and photo input require an idle agent. Wait for its reply or send a text message instead.");
         }
         if text.len() > 65536
             || text
@@ -1517,7 +1518,10 @@ impl Router {
             ensure!(
                 fresh.id == current.id
                     && fresh.process_key == current.process_key
-                    && matches!(fresh.state, AgentState::Idle | AgentState::Input),
+                    && fresh.conversation_key == current.conversation_key
+                    && !fresh.question_pending
+                    && (matches!(fresh.state, AgentState::Idle | AgentState::Input)
+                        || (!require_idle && fresh.state == AgentState::Running)),
                 "Agent changed while baselining; input was not sent"
             );
         }
@@ -1601,7 +1605,10 @@ impl Router {
                 .send_image(&current.id, image, text)
                 .map_err(|_| anyhow::anyhow!("Native photo input outcome is uncertain"))?
         } else {
-            self.call("send_message", json!({"id": current.id, "text": prompt}))?
+            self.call(
+                "send_message",
+                json!({"id": current.id, "text": prompt, "require_idle": require_idle}),
+            )?
         };
         if receipt["id"] == current.id
             && receipt["submitted"] == false
@@ -2523,7 +2530,7 @@ mod tests {
                 vec![(
                     "send_message".into(),
                     json!({
-                        "id":"live-a", "text":"/stop"
+                        "id":"live-a", "text":"/stop", "require_idle":true
                     })
                 )]
             );
@@ -2926,8 +2933,31 @@ mod tests {
     }
 
     #[test]
+    fn running_text_is_submitted_once_without_interrupting() {
+        let (_directory, harness, mut router) = fixture("running");
+        router.tick().unwrap();
+        router.state.topics[0].cursor = None;
+        update(
+            &mut router,
+            &harness,
+            1,
+            "Continue with this additional instruction.",
+            false,
+        );
+        router.tick().unwrap();
+        router.tick().unwrap();
+        let sent = mutations(&harness);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].0, "send_message");
+        assert_eq!(
+            sent[0].1["text"],
+            "Continue with this additional instruction."
+        );
+    }
+
+    #[test]
     fn terminal_snapshot_races_and_unknown_states_do_not_authorize_input() {
-        for state in ["approval", "unknown", "running"] {
+        for state in ["approval", "unknown"] {
             let (_directory, harness, mut router) = fixture(state);
             harness.lock().agents[0]["provider"] = json!("gemini");
             router.tick().unwrap();
@@ -3165,10 +3195,10 @@ mod tests {
 
     #[test]
     fn input_rechecks_state_and_identity_after_untrusted_read() {
-        for race in ["approval", "unknown", "running", "restart", "duplicate"] {
+        for race in ["approval", "unknown", "restart", "duplicate"] {
             let (_directory, harness, mut router) = fixture("idle");
             router.tick().unwrap();
-            let mut changed = agent(if matches!(race, "approval" | "unknown" | "running") {
+            let mut changed = agent(if matches!(race, "approval" | "unknown") {
                 race
             } else {
                 "idle"
@@ -4172,7 +4202,7 @@ mod tests {
             vec![(
                 "send_message".into(),
                 json!({
-                    "id":"resumed","text":"new prompt after resume"
+                    "id":"resumed","text":"new prompt after resume","require_idle":false
                 })
             )]
         );
