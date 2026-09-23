@@ -39,9 +39,9 @@ credentials, or network is required. Optional messaging is explicitly configured
   Topic status symbols lead the name and use observed agent state, not terminal
   title markers. Completion updates readiness without another owner message or
   a redundant idle/input notice; archived titles must lose their running marker.
-  Plain text uses normal prompt submission even while running, never an automatic
-  interrupt. Preserve question, approval, identity, and ambiguity guards. Voice
-  and photo prompts remain idle-only through the final control-layer check.
+  Text, voice, and photo prompts use normal submission while idle, ready, or
+  running, never a separate automatic interrupt. Preserve question, approval,
+  identity, ambiguity, and uncertain-delivery guards through final submission.
   Only an explicit owner /delete in a bound topic may terminate its exact agent
   and delete that topic. Pin the process with pidfd, revalidate identity, send
   SIGTERM once, and require confirmed exit before deleting the topic. Preserve
@@ -52,10 +52,10 @@ credentials, or network is required. Optional messaging is explicitly configured
   Never replay uncertain mutations or approve provider dialogs. Test with owned
   agents and synthetic Bot API credentials; never send test inputs to user agents.
   Voice transcription is transport-independent and opt-in. Download only for an
-  authorized exact idle target with no question or approval; revalidate after
-  transcription. Spoken commands are literal prompts, never bot commands or
-  question answers. Keep audio/transcripts out of checkpoints and persistent
-  files, bound bytes/duration/deadlines, and never retry uncertain input.
+  authorized exact idle, ready, or running target with no question or approval;
+  revalidate after transcription. Spoken commands are literal prompts, never bot
+  commands or question answers. Keep audio/transcripts out of checkpoints and
+  persistent files, bound bytes/duration/deadlines, and never retry uncertain input.
   After confirmed voice prompt submission, echo the exact transcription as plain
   text to its original messaging destination for chat history. Never echo failed
   or uncertain submissions as sent, persist the text locally, or replay an

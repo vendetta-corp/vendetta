@@ -82,7 +82,7 @@ export default function muxscope(pi: ExtensionAPI) {
   let generation = new AbortController();
   let serial = Promise.resolve();
   let asks = 0;
-  let imageSubmitted = false;
+  let imageReserved = false;
   let pending: { question: Question; toolCallId: string; ctx: ExtensionContext; accept: (request: Request) => void } | undefined;
 
   function identity(): Identity | null {
@@ -202,8 +202,7 @@ export default function muxscope(pi: ExtensionAPI) {
       ...(typeof pi.sendUserMessage !== "function" ? {} : { image: async (request: Request) => {
         const current = identity();
         if (!current || current.session_id !== request.identity.session_id) throw rejection("stale_identity");
-        if (!context || !context.isIdle() || active || asks || pending || questions.size || approvals.size
-          || imageSubmitted || context.hasPendingMessages?.()) throw rejection("busy");
+        if (!context || asks || pending || questions.size || approvals.size || imageReserved) throw rejection("busy");
         if (!request.image) throw rejection("invalid_request");
         const target = context;
         const model = target.model;
@@ -213,17 +212,18 @@ export default function muxscope(pi: ExtensionAPI) {
             || !await target.modelRegistry.getApiKey(model, session)) throw rejection("unavailable");
         } catch (error) { throw preflightRejection(error); }
         // Credentials may resolve asynchronously (OAuth). Revalidate immediately
-        // before the void SDK call, including races with local turns and switches.
+        // before the void SDK call, including races with questions and switches.
         if (context !== target || lifecycle.aborted || target.model !== model
           || identity()?.session_id !== request.identity.session_id) throw rejection("stale_identity");
-        if (!target.isIdle() || active || asks || pending || questions.size || approvals.size
-          || imageSubmitted || target.hasPendingMessages?.()) throw rejection("busy");
-        // Reserve only after model/auth readiness. The void API can begin image
-        // preprocessing while still idle, so only lifecycle settlement releases it.
-        imageSubmitted = true;
+        if (asks || pending || questions.size || approvals.size || imageReserved) throw rejection("busy");
+        // Reserve during dispatch and retain the reservation if enqueueing throws.
+        // Successful calls use the native queue, not a whole-turn bridge lock.
+        // Omitted delivery mode matches Enter: start idle, steer while running.
+        imageReserved = true;
         try {
           pi.sendUserMessage([{ type: "text", text: request.text ?? "" },
             { type: "image", data: request.image.data, mimeType: request.image.mime_type }]);
+          imageReserved = false;
         } catch {
           // A void native call may throw after enqueueing. Keep its reservation.
           throw new Error("internal");
@@ -297,7 +297,7 @@ export default function muxscope(pi: ExtensionAPI) {
     host[ownerKey] = owner;
     session = ctx.sessionManager.getSessionId();
     context = ctx;
-    imageSubmitted = false;
+    imageReserved = false;
     try {
       const stat = readFileSync(`/proc/${process.pid}/stat`, "utf8");
       processStart = stat.slice(stat.lastIndexOf(")") + 1).trim().split(/\s+/)[19] ?? "";
@@ -322,7 +322,7 @@ export default function muxscope(pi: ExtensionAPI) {
   pi.on("agent_end", (event, ctx) => {
     if (!root(ctx)) return;
     invalidate();
-    imageSubmitted = false;
+    imageReserved = false;
     active = false;
     questions.clear(); approvals.clear();
     const last = event.messages.findLast((message) => message.role === "assistant");

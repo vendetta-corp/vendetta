@@ -221,9 +221,9 @@ topic name to that agent, regardless of provider; it does not own Telegram.
   unique, live configured Master.
   Text and its submit key are delivered in one terminal input burst, so OMP's
   large-paste menu cannot consume the submit key and leave an unsent draft.
-- Voice and photo input still require an idle/ready agent, including the final
-  submission check. Approval, unknown, restarted, or ambiguous targets reject
-  ordinary input. Review
+- Voice and photo input use the same idle/ready/running policy as text, including
+  the final submission check. Pending questions, approvals, unknown state,
+  restarted agents, and ambiguous targets reject ordinary input. Review
   provider safety checks interactively in the terminal; messaging never approves
   them. Bots, other senders, non-private chats, edits, unsupported media, and
   service events are not forwarded.
@@ -338,8 +338,9 @@ to agent,” so it remains in Telegram history. Failed or uncertain submissions
 do not produce a sent-transcript message. An uncertain echo delivery is not replayed
 and never causes the prompt to be submitted again.
 
-The target must be idle and have no pending question or approval. Identity and
-readiness are checked again after transcription; a changed agent receives nothing.
+The target may be idle, ready, or running, but must have no pending question or
+approval. Identity and state are checked again after transcription; a changed
+agent receives nothing.
 Voice cannot answer question menus or approve provider actions. Spoken slash
 commands are literal prompt text, never Telegram bot commands. Download,
 transcription, or validation failures submit nothing; uncertain input receipts

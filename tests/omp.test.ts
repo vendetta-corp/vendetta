@@ -132,6 +132,7 @@ async function interactiveFixture() {
   const handlers = new Map<string, Function>();
   const calls: NativeCall[] = [];
   const messages: unknown[] = [];
+  const deliveries: Array<Parameters<ExtensionAPI["sendUserMessage"]>[1]> = [];
   let definition: ToolDefinition | undefined;
   let sessionId = "root";
   let idle = true;
@@ -156,7 +157,10 @@ async function interactiveFixture() {
     on: (event: string, handler: Function) => handlers.set(event, handler),
     getAllTools: () => [{ name: "ask", description: "Native ask description", parameters: schema, sourceInfo: { source: "builtin" } }],
     registerTool: (tool: ToolDefinition) => { definition = tool; },
-    sendUserMessage: (content: unknown) => { messages.push(content); },
+    sendUserMessage: (content: unknown, options?: Parameters<ExtensionAPI["sendUserMessage"]>[1]) => {
+      messages.push(content);
+      deliveries.push(options);
+    },
   };
   const emit = async (name: string, event = {}, context = ctx) => handlers.get(name)!(event, context);
   extension(api as unknown as ExtensionAPI);
@@ -174,7 +178,7 @@ async function interactiveFixture() {
     finally { await emit("tool_execution_end", { toolName: "ask", toolCallId: id }, context); }
   };
   return {
-    dir, path, stateFile, address, request, ask, emit, calls, messages, ctx, api,
+    dir, path, stateFile, address, request, ask, emit, calls, messages, deliveries, ctx, api,
     aborts: () => aborted,
     setIdle: (value: boolean) => { idle = value; },
     switchSession: async (id: string) => {
@@ -318,7 +322,7 @@ test("omp remote cancel aborts the operation while root switches and children ca
   } finally { await f.close(); }
 });
 
-test("omp oversized dialogs remain local and photos submit only as idle native image turns", async () => {
+test("omp keeps dialogs local and delivers successive idle and running photos through the native queue", async () => {
   const f = await interactiveFixture();
   const image = { mime_type: "image/png", data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jbe0AAAAASUVORK5CYII=" };
   try {
@@ -327,9 +331,6 @@ test("omp oversized dialogs remain local and photos submit only as idle native i
     expect((await f.request({ op: "image", image, text: "must not answer ask" })).error).toBe("busy");
     f.calls[0].resolve({ content: [{ type: "text", text: "local-only answer" }], details: {} });
     await local;
-    f.setIdle(false);
-    expect((await f.request({ op: "image", image })).error).toBe("busy");
-    f.setIdle(true);
     await f.emit("tool_approval_requested", { toolCallId: "permission" });
     expect((await f.request({ op: "image", image })).error).toBe("busy");
     await f.emit("tool_approval_resolved", { toolCallId: "permission" });
@@ -339,15 +340,30 @@ test("omp oversized dialogs remain local and photos submit only as idle native i
       { type: "text", text: " Original caption\nunchanged " },
       { type: "image", data: image.data, mimeType: image.mime_type },
     ]]);
-    expect((await f.request({ op: "image", image })).error).toBe("busy");
+    f.setIdle(false);
+    await f.emit("agent_start");
+    f.ctx.hasPendingMessages = () => true;
+    const runningCaptions = ["/literal caption\nnot a command", " Another running photo "];
+    for (const text of runningCaptions) {
+      expect((await f.request({ op: "image", image, text })).submitted).toBe(true);
+    }
+    expect(f.messages.slice(1)).toEqual(runningCaptions.map(text => [
+      { type: "text", text },
+      { type: "image", data: image.data, mimeType: image.mime_type },
+    ]));
+    expect(f.deliveries).toEqual([
+      undefined, undefined, undefined,
+    ]);
+    expect(f.aborts()).toBe(0);
     expect(readFileSync(f.stateFile, "utf8")).not.toContain("Original caption");
   } finally { await f.close(); }
 });
 
-test("omp image exceptions after submission remain unknown even when matching a rejection code", async () => {
+test.each([true, false])("omp retains uncertain image reservations without replay (idle=%s)", async idle => {
   const f = await interactiveFixture();
   const image = { mime_type: "image/png", data: "iVBORw0KGgo=" };
   try {
+    f.setIdle(idle);
     f.api.sendUserMessage = content => {
       f.messages.push(content);
       throw new Error("busy");
@@ -378,7 +394,7 @@ test("omp missing model or credentials rejects before reserving image input and 
   } finally { await f.close(); }
 });
 
-test("omp rechecks local activity after asynchronous image credentials resolve", async () => {
+test("omp accepts activity beginning while asynchronous image credentials resolve through normal native delivery", async () => {
   const f = await interactiveFixture();
   const entered = Promise.withResolvers<void>();
   const credentials = Promise.withResolvers<string>();
@@ -386,11 +402,48 @@ test("omp rechecks local activity after asynchronous image credentials resolve",
     f.ctx.modelRegistry.getApiKey = () => { entered.resolve(); return credentials.promise; };
     const result = f.request({ op: "image", image: { mime_type: "image/png", data: "iVBORw0KGgo=" } });
     await entered.promise;
+    f.setIdle(false);
     await f.emit("agent_start");
     credentials.resolve("fixture-key");
-    expect(await result).toMatchObject({ ok: false, rejected: true, error: "busy" });
-    expect(f.messages).toEqual([]);
+    expect(await result).toMatchObject({ ok: true, submitted: true });
+    expect(f.messages).toEqual([[
+      { type: "text", text: "" },
+      { type: "image", data: "iVBORw0KGgo=", mimeType: "image/png" },
+    ]]);
+    expect(f.deliveries).toEqual([undefined]);
+    expect(f.aborts()).toBe(0);
   } finally { credentials.resolve("fixture-key"); await f.close(); }
+});
+
+test.each(["question", "approval", "session", "model"])("omp rejects %s races during image credential readiness", async race => {
+  const f = await interactiveFixture();
+  const entered = Promise.withResolvers<void>();
+  const credentials = Promise.withResolvers<string>();
+  let question: Promise<unknown> | undefined;
+  try {
+    f.setIdle(false);
+    await f.emit("agent_start");
+    f.ctx.modelRegistry.getApiKey = () => { entered.resolve(); return credentials.promise; };
+    const result = f.request({ op: "image", image: { mime_type: "image/png", data: "iVBORw0KGgo=" } });
+    await entered.promise;
+    if (race === "question") question = f.ask(choice);
+    else if (race === "approval") await f.emit("tool_approval_requested", { toolCallId: "permission" });
+    else if (race === "session") await f.switchSession("other-root");
+    else f.ctx.model = { id: "other-model", provider: "fixture" };
+    credentials.resolve("fixture-key");
+    expect(await result).toMatchObject({
+      ok: false, rejected: true, error: race === "question" || race === "approval" ? "busy" : "stale_identity",
+    });
+    expect(f.messages).toEqual([]);
+    expect(f.aborts()).toBe(0);
+  } finally {
+    credentials.resolve("fixture-key");
+    if (question) {
+      f.calls[0].resolve({ content: [{ type: "text", text: "Local answer" }], details: {} });
+      await question;
+    }
+    await f.close();
+  }
 });
 
 test("private bridge refuses unsafe directories and preserves existing socket-path files", async () => {

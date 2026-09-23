@@ -31,7 +31,7 @@ const MAX_QUESTION_MENUS: usize = 128;
 // Linux flags, matching the notification worker's no-follow state handling.
 const NOFOLLOW: i32 = 0x20000;
 const NONBLOCK: i32 = 0x800;
-const HELP: &str = "Agent messaging commands:\n/agents — list live agents and providers\n/help — show this menu\n/status — inspect the selected agent's state\n/read — read an untrusted terminal snapshot\n/photo <path> — send an exact local image file back to this topic\n/stop — interrupt a running agent (never approve a prompt)\n/delete — terminate this topic's exact agent, then delete the topic and its messages\n\nSend text or a JPEG/PNG/WebP photo (up to 8 MiB) in an agent topic. Text reaches running agents through normal prompt submission without an interrupt. Voice and photo input require an idle/ready agent. With transcription configured, voice notes (up to 20 MiB and five minutes) become text prompts; spoken commands stay literal. OMP/OpenCode use native images; other providers receive a private file reference. Answer native OMP/OpenCode questions with buttons, Other, and OMP notes, not voice. Root messages target only a unique configured Master. Provider approvals remain local. /delete works only inside a bound topic, not the root chat or a question reply.";
+const HELP: &str = "Agent messaging commands:\n/agents — list live agents and providers\n/help — show this menu\n/status — inspect the selected agent's state\n/read — read an untrusted terminal snapshot\n/photo <path> — send an exact local image file back to this topic\n/stop — interrupt a running agent (never approve a prompt)\n/delete — terminate this topic's exact agent, then delete the topic and its messages\n\nSend text or a JPEG/PNG/WebP photo (up to 8 MiB) in an agent topic. Text, voice, and photos reach idle, ready, or running agents through normal prompt submission, without sending a separate interrupt. Questions, approvals, unknown state, and changed identities still block input. With transcription configured, voice notes (up to 20 MiB and five minutes) become text prompts; spoken commands stay literal. OMP/OpenCode use native images; other providers receive a private file reference. Answer native OMP/OpenCode questions with buttons, Other, and OMP notes, not voice. Root messages target only a unique configured Master. Provider approvals remain local. /delete works only inside a bound topic, not the root chat or a question reply.";
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -983,7 +983,10 @@ impl Router {
 
     fn question_state(&mut self, agent: &Agent) -> Result<QuestionState> {
         if !matches!(agent.provider.as_str(), "omp" | "opencode")
-            || !matches!(agent.state, AgentState::Idle | AgentState::Input)
+            || !matches!(
+                agent.state,
+                AgentState::Idle | AgentState::Input | AgentState::Running
+            )
         {
             return Ok(QuestionState {
                 id: agent.id.clone(),
@@ -1521,10 +1524,6 @@ impl Router {
         if self.question_update(index, &current, update)? {
             return Ok(());
         }
-        let require_idle = update.voice.is_some() || update.photo.is_some();
-        if require_idle && current.state == AgentState::Running {
-            return self.notice(&update.destination, "Voice and photo input require an idle agent. Wait for its reply or send a text message instead.");
-        }
         if text.len() > 65536
             || text
                 .chars()
@@ -1547,8 +1546,10 @@ impl Router {
                     && fresh.process_key == current.process_key
                     && fresh.conversation_key == current.conversation_key
                     && !fresh.question_pending
-                    && (matches!(fresh.state, AgentState::Idle | AgentState::Input)
-                        || (!require_idle && fresh.state == AgentState::Running)),
+                    && matches!(
+                        fresh.state,
+                        AgentState::Idle | AgentState::Input | AgentState::Running
+                    ),
                 "Agent changed while baselining; input was not sent"
             );
         }
@@ -1583,7 +1584,10 @@ impl Router {
             let fresh = self.target(&key, root)?;
             if fresh.id != current.id
                 || fresh.process_key != current.process_key
-                || !matches!(fresh.state, AgentState::Idle | AgentState::Input)
+                || !matches!(
+                    fresh.state,
+                    AgentState::Idle | AgentState::Input | AgentState::Running
+                )
                 || fresh.conversation_key != current.conversation_key
                 || fresh.question_pending
                 || self.question_state(&fresh)?.question.is_some()
@@ -1599,7 +1603,11 @@ impl Router {
             ensure!(
                 fresh.id == current.id
                     && fresh.process_key == current.process_key
-                    && matches!(fresh.state, AgentState::Idle | AgentState::Input)
+                    && fresh.conversation_key == current.conversation_key
+                    && matches!(
+                        fresh.state,
+                        AgentState::Idle | AgentState::Input | AgentState::Running
+                    )
                     && !fresh.question_pending,
                 "Agent changed while downloading the photo; nothing was submitted"
             );
@@ -1632,10 +1640,7 @@ impl Router {
                 .send_image(&current.id, image, text)
                 .map_err(|_| anyhow::anyhow!("Native photo input outcome is uncertain"))?
         } else {
-            self.call(
-                "send_message",
-                json!({"id": current.id, "text": prompt, "require_idle": require_idle}),
-            )?
+            self.call("send_message", json!({"id": current.id, "text": prompt}))?
         };
         if receipt["id"] == current.id
             && receipt["submitted"] == false
@@ -2657,7 +2662,7 @@ mod tests {
                 vec![(
                     "send_message".into(),
                     json!({
-                        "id":"live-a", "text":"/stop", "require_idle":true
+                        "id":"live-a", "text":"/stop"
                     })
                 )]
             );
@@ -2680,18 +2685,44 @@ mod tests {
     }
 
     #[test]
+    fn voice_accepts_running_transition_and_subsequent_running_prompts() {
+        let (_directory, harness, mut router) =
+            voice_fixture("idle", "Continue with this voice instruction");
+        harness.lock().after_transcription = Some(vec![agent("running")]);
+        queue_voice(&router, &harness, 1);
+        router.tick().unwrap();
+        queue_voice(&router, &harness, 2);
+        router.tick().unwrap();
+        let sent = mutations(&harness);
+        assert_eq!(sent.len(), 2);
+        assert!(sent.iter().all(|(name, args)| name == "send_message"
+            && args["text"] == "Continue with this voice instruction"));
+        assert_eq!(harness.lock().transcriptions, 2);
+        assert_eq!(
+            harness
+                .lock()
+                .sent
+                .iter()
+                .filter(|message| message["text"]
+                    .as_str()
+                    .is_some_and(|text| text.ends_with("\n\nContinue with this voice instruction")))
+                .count(),
+            2
+        );
+    }
+
+    #[test]
     fn rejected_voice_never_downloads_or_transcribes_private_audio() {
         for boundary in [
             "disabled",
             "unauthorized",
             "mixed",
-            "running",
             "approval",
             "unknown",
             "question",
             "stale-question",
         ] {
-            let state = if matches!(boundary, "running" | "approval" | "unknown") {
+            let state = if matches!(boundary, "approval" | "unknown") {
                 boundary
             } else {
                 "idle"
@@ -2720,7 +2751,7 @@ mod tests {
         for race in [
             "restart",
             "conversation",
-            "running",
+            "unknown",
             "approval",
             "question",
             "native-question",
@@ -2738,7 +2769,7 @@ mod tests {
                     changed["conversation_key"] = json!("replacement-conversation");
                     changed["session_id"] = json!("replacement-session");
                 }
-                "running" | "approval" => changed["state"] = json!(race),
+                "unknown" | "approval" => changed["state"] = json!(race),
                 "question" => changed["question_pending"] = json!(true),
                 "native-question" => {
                     pending_question(&harness);
@@ -4141,8 +4172,8 @@ mod tests {
 
     #[test]
     fn photo_captions_are_not_commands_and_file_delivery_is_private() {
-        let (directory, harness, mut router) = fixture("idle");
-        let mut other = agent("idle");
+        let (directory, harness, mut router) = fixture("running");
+        let mut other = agent("running");
         other["id"] = json!("live-b");
         other["provider"] = json!("claude");
         other["conversation_key"] = json!("conversation-b");
@@ -4506,7 +4537,7 @@ mod tests {
             vec![(
                 "send_message".into(),
                 json!({
-                    "id":"resumed","text":"new prompt after resume","require_idle":false
+                    "id":"resumed","text":"new prompt after resume"
                 })
             )]
         );

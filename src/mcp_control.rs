@@ -376,7 +376,7 @@ impl Control {
         image: &crate::media::Image,
         text: &str,
     ) -> Result<Value> {
-        let (_, agent) = match self.writable(id, false) {
+        let (_, agent) = match self.writable(id, true) {
             Ok(target) => target,
             Err(_) => return Ok(json!({"id":id,"submitted":false,"rejected":true})),
         };

@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import socket as socket_module
 import subprocess
 import tempfile
 import threading
@@ -46,10 +47,10 @@ def main():
             assert self.path == '/v1/chat/completions', self.path
             requests.append(json.loads(self.rfile.read(int(self.headers['Content-Length']))))
             reply = f'OWNED_SUBMISSION_CONFIRMED_{len(requests)}'
-            if len(requests) in (4, 6):
+            if len(requests) in (4, 6, 8):
                 held.set()
                 assert release.wait(30), 'Running submission fixture was not released'
-                if len(requests) == 6:
+                if len(requests) == 8:
                     return
             self.send_response(200)
             self.send_header('Content-Type', 'text/event-stream')
@@ -75,7 +76,7 @@ def main():
         (directory / 'agent/models.yml').write_text(json.dumps({'providers': {'muxscope-smoke': {
             'baseUrl': f'http://127.0.0.1:{server.server_port}/v1', 'apiKey': 'owned-synthetic-key',
             'api': 'openai-completions', 'models': [{
-                'id': 'fixture', 'name': 'Owned local fixture', 'reasoning': False, 'input': ['text'],
+                'id': 'fixture', 'name': 'Owned local fixture', 'reasoning': False, 'input': ['text', 'image'],
                 'cost': {'input': 0, 'output': 0, 'cacheRead': 0, 'cacheWrite': 0},
                 'contextWindow': 128000, 'maxTokens': 8192,
             }],
@@ -168,6 +169,44 @@ def main():
                          'OMP did not render the running prompt response')
                 assert len(requests) == 5, 'Running prompt was replayed'
                 print('PASS real running OMP: normal prompt submission, exact model input, rendered reply')
+                agent = wait_for(idle, 'OMP did not become ready for photo verification')
+                held.clear()
+                release.clear()
+                call('send_message', {'id': agent['id'], 'text': 'Start the owned image response.'})
+                assert held.wait(10), 'Owned image request did not start'
+                wait_for(lambda: any(item['id'] == agent['id'] and item['state'] == 'running'
+                                     for item in call('list_agents')['agents']),
+                         'OMP did not report running before photo input')
+                start = tmux_mcp.process_start(agent['pid'])
+                bridge = directory / 'state/muxscope/interactive' / f'omp-{agent["pid"]}-{start}.sock'
+                wait_for(bridge.exists, 'Native OMP image bridge did not start')
+                photo = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII='
+                caption = 'Owned running photo caption.'
+                with socket_module.socket(socket_module.AF_UNIX) as connection:
+                    connection.settimeout(10)
+                    connection.connect(str(bridge))
+                    connection.sendall((json.dumps({
+                        'v': 1, 'identity': {'provider': 'omp', 'pid': agent['pid'],
+                                             'process_start': start, 'session_id': agent['session_id']},
+                        'op': 'image', 'image': {'mime_type': 'image/png', 'data': photo},
+                        'text': caption,
+                    }) + '\n').encode())
+                    with connection.makefile('rb') as response:
+                        receipt = json.loads(response.readline())
+                assert receipt.get('ok') and receipt.get('submitted'), receipt
+                release.set()
+                wait_for(lambda: len(requests) == 7, 'Running image did not reach the native model request')
+                content = next(message['content'] for message in reversed(requests[6]['messages'])
+                               if message['role'] == 'user')
+                assert isinstance(content, list), 'Image was converted to plain text'
+                assert any(block.get('type') == 'text' and block['text'].endswith(caption)
+                           for block in content), 'Native image caption was lost'
+                images = [block['image_url']['url'] for block in content if block.get('type') == 'image_url']
+                assert len(images) == 1 and images[0].startswith('data:image/'), \
+                    'Native image was lost or duplicated'
+                wait_for(lambda: 'OWNED_SUBMISSION_CONFIRMED_7' in screen(),
+                         'OMP did not render the running image response')
+                print('PASS real running OMP photo: native image and caption reach model once')
                 agent = wait_for(idle, 'OMP did not become ready for shutdown verification')
                 transcripts = {path: path.stat().st_size
                                for path in (directory / 'sessions').rglob('*.jsonl')}

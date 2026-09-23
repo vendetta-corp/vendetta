@@ -16,7 +16,7 @@ type Signal = {
   state: string; activity: Activity; detail: string; updated_ms: number;
 };
 type Session = {
-  active: boolean; completed: boolean; failed: boolean; detail: string;
+  active: boolean; completed: boolean; failed: boolean; detail: string; imageReserved: boolean;
   approvals: Set<string>; questions: Set<string>;
 };
 type Observation = {
@@ -231,20 +231,30 @@ const muxscope: Plugin = async ({ client, directory }) => {
       await queue;
       const current = sessions.get(session);
       if (!matches(request.identity) || revision !== generation) throw rejection("stale_identity");
-      if (!current || current.active || current.approvals.size || current.questions.size
-        || requests.some(item => item.sessionID === session)
-        || !status.data || status.data[session] && status.data[session].type !== "idle")
+      if (!current || current.imageReserved || current.approvals.size || current.questions.size
+        || requests.some(item => item.sessionID === session))
         throw rejection("busy");
+      // Native status omits idle sessions. Busy/retry sessions accept ordinary
+      // prompts too; unknown or malformed status must still fail closed.
+      const statuses: unknown = status.data;
+      if (!record(statuses) || Array.isArray(statuses)) throw rejection("unavailable");
+      const nativeStatus = statuses[session];
+      if (nativeStatus !== undefined && (!record(nativeStatus) || Array.isArray(nativeStatus)
+        || nativeStatus.type !== "idle" && nativeStatus.type !== "busy" && nativeStatus.type !== "retry"))
+        throw rejection("unavailable");
       const parts: NonNullable<Parameters<OpencodeClient["session"]["promptAsync"]>[0]["parts"]> = [];
       if (request.text) parts.push({ type: "text", text: request.text });
       parts.push({ type: "file", mime: request.image.mime_type,
         url: `data:${request.image.mime_type};base64,${request.image.data}` });
-      // Reserve idle state until native lifecycle events arrive.
+      // Keep uncertain submissions reserved independently of running state.
+      // promptAsync adds this message to the native loop without cancelling it.
+      current.imageReserved = true;
       current.active = true; current.completed = false; current.failed = false; current.detail = "Working";
       publish();
       dispatched = true;
       await bounded(signal => api.session.promptAsync({ sessionID: session, directory, parts },
         { signal, throwOnError: true }));
+      current.imageReserved = false;
     } catch (error) {
       throw dispatched ? new Error("internal") : preflightRejection(error);
     } finally { mutating = false; }
@@ -388,7 +398,7 @@ const muxscope: Plugin = async ({ client, directory }) => {
     if (!await isRoot(event.session) || disposed) return;
     let current = sessions.get(event.session);
     if (!current) {
-      current = { active: false, completed: false, failed: false, detail: "Ready for a prompt",
+      current = { active: false, completed: false, failed: false, detail: "Ready for a prompt", imageReserved: false,
         approvals: new Set(), questions: new Set() };
       sessions.set(event.session, current);
     }
@@ -409,6 +419,7 @@ const muxscope: Plugin = async ({ client, directory }) => {
         } else {
           current.completed ||= current.active;
           current.active = false;
+          current.imageReserved = false;
           current.approvals.clear(); current.questions.clear();
           if (!current.failed) current.detail = current.completed ? "Turn complete · ready for you" : "Ready for a prompt";
         }
@@ -420,6 +431,7 @@ const muxscope: Plugin = async ({ client, directory }) => {
       case "question.rejected": current.questions.delete(event.request!); break;
       case "session.error":
         current.active = false; current.completed = true; current.failed = true;
+        current.imageReserved = false;
         current.approvals.clear(); current.questions.clear();
         current.detail = "Agent error · needs attention";
         break;
