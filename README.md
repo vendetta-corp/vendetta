@@ -93,6 +93,7 @@ An existing tmux server is required.
 | `read_agent_messages` | Read new completed assistant text from an exact OMP/Codex conversation. Omit `cursor` to establish a baseline without replaying history; pass the returned cursor to continue. |
 | `send_message` | Paste literal prompt text and press Enter on an idle, waiting (`input`), or running agent without sending an interrupt. Set `require_idle = true` to reject running targets. A receipt means submitted, not completed. |
 | `interrupt_agent` | Send Ctrl+C to a running, idle, or waiting agent without closing its window. |
+| `close_agent` | With explicit owner authorization, send SIGTERM once to the exact pinned agent PID and wait up to five seconds for confirmed exit. Does not signal other processes or remove conversation files. Direct-exec tmux panes may end naturally; shell-hosted panes remain. No escalation or automatic retry. |
 | `create_agent` | Launch Codex, omp, Claude Code, or OpenCode in a new detached tmux session, using `provider`, an existing absolute `cwd`, and a unique `project` session name. No initial prompt or permission-bypass flags. |
 | `list_history` | List up to 256 tracked live/archived conversations with explicit `exited` and connection-local history handles. |
 | `resume_agent` | Restore an exited conversation using its recorded provider/session/location and Muxscope's normal safe restore rules. |
@@ -201,6 +202,17 @@ topic name to that agent, regardless of provider; it does not own Telegram.
 - `/agents` lists live agents with their providers; `/help` explains the commands. Neither requires Master.
 - `/status` reports the selected agent's state; `/read` returns a labelled,
   read-only, untrusted terminal snapshot; `/stop` interrupts a running agent.
+- `/delete` in a bound topic terminates its exact live agent, waits for confirmed
+  exit, then deletes the Telegram topic and all its messages. This can abandon
+  running work; send it as a normal message, not a reply to a question. It never
+  answers approval dialogs or removes local conversation files. The root chat
+  cannot be deleted. An already exited or superseded conversation loses only its
+  topic; a different conversation using its old process is not terminated.
+  Deleted conversations remain suppressed across worker restarts and local resumes.
+  Rejected or unconfirmed shutdown leaves the topic intact. Uncertain shutdown or
+  topic deletion is checkpointed and never replayed automatically.
+  Telegram's built-in Delete action is not connected to agent shutdown: the
+  [Bot API exposes no topic-deleted update](https://core.telegram.org/bots/api#update).
 - `/photo <path>` exports an image from a live agent's project without sending
   agent input. Use an absolute path or a path relative to its working directory.
 - Plain text in a topic goes directly to that exact agent while idle, ready, or

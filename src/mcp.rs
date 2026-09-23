@@ -17,8 +17,12 @@ when the agent state is idle, input, or running and no structured question is pe
 Use require_idle for input that must not reach a running agent. Questions \
 must use their native UI, never blind terminal typing. A successful send is a delivery \
 receipt, not task completion. Read or wait and inspect the result before deciding what to do next. Do not \
-blindly retry sends, interrupts, creates, or resumes after an error or timeout: inspect \
-current state first because an action may already have happened. create_agent and \
+blindly retry sends, interrupts, closes, creates, or resumes after an error or timeout: inspect \
+current state first because an action may already have happened. close_agent requires explicit \
+owner authorization to terminate the exact selected agent, including when running or awaiting a \
+question or approval; it never answers dialogs. A close error is uncertain: never replay it. \
+Only terminated=true confirms exit. close_agent sends SIGTERM only to the pinned agent PID, \
+not its shell, pane, window, process group, or conversation files. create_agent and \
 resume_agent return exact tmux targets; call list_agents after startup to discover handles. \
 Calls are serialized; wait_for_agent blocks this connection for up to 30 seconds (default \
 10). Cancellation notifications do not interrupt an in-flight call. Closing stdin stops \
@@ -304,6 +308,7 @@ impl Protocol {
                         | "read_agent_messages"
                         | "send_message"
                         | "interrupt_agent"
+                        | "close_agent"
                         | "create_agent"
                         | "list_history"
                         | "resume_agent"
@@ -429,6 +434,15 @@ fn tools() -> Vec<Value> {
         tool(
             "interrupt_agent",
             "Interrupt an agent in running, input or idle state. Approval, unknown, own-ancestor and ambiguous panes are blocked. An interrupt can abandon in-progress work; inspect before retrying.",
+            json!({"id": id}),
+            &["id"],
+            false,
+            true,
+            false,
+        ),
+        tool(
+            "close_agent",
+            "Destructively terminate the exact selected agent only with explicit owner authorization. May abandon running work, questions, or approvals without answering any dialog. Pins the agent process and sends SIGTERM only to that PID, never its shell, process group, or unrelated processes. Does not delete panes, windows, or conversation files; direct-exec panes may end naturally on process exit. Stale, ambiguous, own-ancestor, non-agent, and non-foreground targets return terminated=false,rejected=true without signaling. Returns terminated=true only after exit is confirmed within 5 seconds. Errors after signaling are uncertain; never replay the close or escalate.",
             json!({"id": id}),
             &["id"],
             false,

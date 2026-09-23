@@ -137,6 +137,7 @@ pub(crate) trait Transport: Send {
     fn poll(&mut self, offset: Option<i64>) -> Result<Vec<Incoming>>;
     fn create(&mut self, name: &str) -> Result<Destination>;
     fn rename(&mut self, destination: &Destination, name: &str) -> Result<()>;
+    fn delete_topic(&mut self, destination: &Destination) -> Result<()>;
     fn render(&self, text: &str, format: Format) -> Result<Vec<Rendered>>;
     fn render_progress(&self, text: &str) -> Result<Rendered>;
     fn send(&mut self, destination: &Destination, message: &Rendered) -> Result<()>;

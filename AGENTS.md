@@ -42,6 +42,13 @@ credentials, or network is required. Optional messaging is explicitly configured
   Plain text uses normal prompt submission even while running, never an automatic
   interrupt. Preserve question, approval, identity, and ambiguity guards. Voice
   and photo prompts remain idle-only through the final control-layer check.
+  Only an explicit owner /delete in a bound topic may terminate its exact agent
+  and delete that topic. Pin the process with pidfd, revalidate identity, send
+  SIGTERM once, and require confirmed exit before deleting the topic. Preserve
+  other processes, shells, and conversation files; direct-exec panes may end
+  naturally. Never infer termination authority from Telegram errors or native
+  topic deletion. Keep deletion tombstones and uncertain shutdown/delete intents
+  across restarts; never recreate deleted topics or replay uncertain operations.
   Never replay uncertain mutations or approve provider dialogs. Test with owned
   agents and synthetic Bot API credentials; never send test inputs to user agents.
   Voice transcription is transport-independent and opt-in. Download only for an

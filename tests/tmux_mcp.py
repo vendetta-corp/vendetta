@@ -18,7 +18,7 @@ import time
 BINARY = Path(__file__).resolve().parents[1] / 'target/release/muxscope'
 PROVIDERS = ('codex', 'omp', 'claude', 'opencode', 'gemini', 'aider')
 TOOLS = {'list_agents', 'read_agent', 'read_agent_messages', 'send_message', 'interrupt_agent',
-         'create_agent', 'list_history', 'resume_agent', 'wait_for_agent'}
+         'close_agent', 'create_agent', 'list_history', 'resume_agent', 'wait_for_agent'}
 
 
 def process_start(pid):
@@ -178,6 +178,49 @@ with open(received, 'ab', buffering=0) as log:
             '    time.sleep(1)\n'
         )
         message_fixture.chmod(0o755)
+        close_fixture = temp / 'close-agent.py'
+        close_fixture.write_text('''import ctypes, json, os, pathlib, signal, subprocess, sys, time
+mode, hooks, ready, signals, socket, binary = sys.argv[1:]
+ctypes.CDLL(None).prctl(15, b"bash" if mode == "shell" else b"omp", 0, 0, 0)
+if mode == "background":
+    os.setpgid(0, 0)
+pid = os.getpid()
+start = pathlib.Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[19]
+hook = dict(provider="omp", pid=pid, process_start=start, session_id=pathlib.Path(ready).name,
+            state=mode if mode in ("running", "approval") else "input" if mode == "question" else "idle",
+            question_pending=mode == "question", detail="Owned close fixture", updated_ms=int(time.time()*1000))
+path = pathlib.Path(hooks) / (str(pid) + ".json")
+path.write_text(json.dumps(hook))
+def terminated(signum, frame):
+    with open(signals, "ab", buffering=0) as log:
+        log.write(b"T")
+    if mode != "ignore":
+        raise SystemExit(0)
+signal.signal(signal.SIGTERM, terminated)
+if mode == "ambiguous":
+    subprocess.Popen([sys.executable, __file__, "idle", hooks, ready + ".child",
+                      signals + ".child", socket, binary])
+if mode == "ancestor":
+    child = subprocess.Popen([binary, "--socket", socket, "mcp"],
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    def request(sequence, method, params):
+        child.stdin.write(json.dumps(dict(jsonrpc="2.0", id=sequence, method=method, params=params)) + "\\n")
+        child.stdin.flush()
+        return json.loads(child.stdout.readline())["result"]
+    request(1, "initialize", dict(protocolVersion="2025-11-25", capabilities={},
+                                 clientInfo=dict(name="owned-ancestor", version="1")))
+    child.stdin.write(json.dumps(dict(jsonrpc="2.0", method="notifications/initialized")) + "\\n")
+    child.stdin.flush()
+    agents = request(2, "tools/call", dict(name="list_agents", arguments={}))["structuredContent"]["agents"]
+    own = next(agent for agent in agents if agent["pid"] == pid)
+    result = request(3, "tools/call", dict(name="close_agent", arguments=dict(id=own["id"])))
+    pathlib.Path(ready + ".ancestor").write_text(json.dumps(dict(id=own["id"], result=result)))
+    child.stdin.close()
+    child.wait(timeout=5)
+pathlib.Path(ready).write_text(str(pid))
+while True:
+    time.sleep(1)
+''')
 
         def tmux(*args):
             return subprocess.check_output([*prefix, *args], env=env, text=True,
@@ -286,6 +329,9 @@ with open(received, 'ab', buffering=0) as log:
                     p: a['id'] for p, a in by_provider.items()}, 'list changed live handles'
                 for raw_id in (panes['codex'], str(records['codex']['pid']), 'fixture-codex'):
                     call('send_message', {'id': raw_id, 'text': 'must not arrive'}, error=True)
+                    assert call('close_agent', {'id': raw_id}) == {
+                        'id': raw_id, 'terminated': False, 'rejected': True,
+                    }
                 for lines in (0, 2001):
                     call('read_agent', {'id': handle, 'lines': lines}, error=True)
                 other_rpc = Rpc(socket, env, stderr, drain)
@@ -389,8 +435,11 @@ with open(received, 'ab', buffering=0) as log:
                 for tool, extra in (('read_agent', {}), ('send_message', {'text': 'stale'}),
                                     ('interrupt_agent', {}), ('wait_for_agent', {'timeout_seconds': 0})):
                     call(tool, {'id': handle, **extra}, error=True)
+                assert call('close_agent', {'id': handle}) == {
+                    'id': handle, 'terminated': False, 'rejected': True,
+                }
                 assert replacement.read_bytes() == b'', 'stale handle reached replacement process'
-                print('PASS stale process handles cannot read, send, interrupt, or wait on a replacement')
+                print('PASS stale process handles cannot read, send, interrupt, close, or wait on a replacement')
 
                 for provider in PROVIDERS[:4]:
                     count = len(launches())
@@ -674,6 +723,92 @@ with open(received, 'ab', buffering=0) as log:
                 assert focus() == original_focus
                 assert all(logs[p].read_bytes() == b'' for p in PROVIDERS if p != 'codex')
                 print('PASS archived native resume argv/cwd/target for every supported provider, no focus changes')
+
+                def close_case(mode):
+                    ready = temp / f'close-{mode}.ready'
+                    signals = temp / f'close-{mode}.signals'
+                    survived = temp / f'close-{mode}.shell'
+                    pane = tmux(
+                        'new-window', '-d', '-t', 'fixtures:', '-n', f'close-{mode}',
+                        '-P', '-F', '#{pane_id}', 'bash', '--noprofile', '--norc', '-c',
+                        'after=$1; shift; "$@"; printf survived > "$after"; while IFS= read -r line; do :; done',
+                        'close-shell', str(survived), sys.executable, str(close_fixture),
+                        mode, str(hooks), str(ready), str(signals), socket, str(BINARY),
+                    )
+                    wait_for(ready.exists, f'{mode} close fixture did not start')
+                    pid = int(ready.read_text())
+                    agent = wait_for(
+                        lambda: next((agent for agent in call('list_agents')['agents']
+                                      if agent['pid'] == pid), None),
+                        f'{mode} close fixture was not discovered',
+                    )
+                    return agent, pane, ready, signals, survived
+
+                for mode in ('running', 'question', 'approval'):
+                    agent, pane, ready, signals, survived = close_case(mode)
+                    if mode == 'question':
+                        assert agent['question_pending'] is True, agent
+                    else:
+                        assert agent['state'] == mode, agent
+                    shell = int(tmux('display-message', '-p', '-t', pane, '#{pane_pid}'))
+                    assert shell != agent['pid']
+                    shell_start = process_start(shell)
+                    panes_before = tmux('list-panes', '-a', '-F', '#{window_id}:#{pane_id}:#{pane_pid}')
+                    peers = {entry['pid']: process_start(entry['pid'])
+                             for entry in call('list_agents')['agents'] if entry['pid'] != agent['pid']}
+                    assert call('close_agent', {'id': agent['id']}) == {
+                        'id': agent['id'], 'terminated': True,
+                    }
+                    wait_for(survived.exists, 'close did not return control to the surviving shell')
+                    assert not Path(f'/proc/{agent["pid"]}').exists(), 'terminated receipt preceded process exit'
+                    assert signals.read_bytes() == b'T', 'close did not send exactly one SIGTERM'
+                    assert process_start(shell) == shell_start, 'close replaced or killed the shell'
+                    assert tmux('list-panes', '-a', '-F', '#{window_id}:#{pane_id}:#{pane_pid}') == panes_before
+                    assert all(process_start(pid) == start for pid, start in peers.items()), 'close killed an unrelated agent'
+                    assert transcript.read_text() == 'owned transcript sentinel\n', 'close changed a conversation file'
+                    assert all(logs[p].read_bytes() == b'' for p in PROVIDERS if p != 'codex')
+                    assert call('close_agent', {'id': agent['id']}) == {
+                        'id': agent['id'], 'terminated': False, 'rejected': True,
+                    }
+                print('PASS exact SIGTERM closes running/question/approval agents; shells, panes, windows, peers, transcripts and dialogs preserved')
+
+                for mode in ('ambiguous', 'background', 'shell', 'ancestor', 'session'):
+                    agent, pane, ready, signals, survived = close_case(mode)
+                    if mode == 'ambiguous':
+                        wait_for(
+                            lambda: len([entry for entry in call('list_agents')['agents']
+                                         if entry['pane'] == pane]) == 2,
+                            'ambiguous pane did not expose both agents',
+                        )
+                    if mode == 'ancestor':
+                        ancestor = json.loads(Path(str(ready) + '.ancestor').read_text())
+                        assert not ancestor['result'].get('isError'), ancestor
+                        assert ancestor['result']['structuredContent'] == {
+                            'id': ancestor['id'], 'terminated': False, 'rejected': True,
+                        }, ancestor
+                    else:
+                        if mode == 'session':
+                            hook_path = hooks / f'{agent["pid"]}.json'
+                            hook = json.loads(hook_path.read_text())
+                            hook['session_id'] += '-replacement'
+                            hook['updated_ms'] += 1
+                            atomic_json(hook_path, hook)
+                        assert call('close_agent', {'id': agent['id']}) == {
+                            'id': agent['id'], 'terminated': False, 'rejected': True,
+                        }
+                    assert process_start(agent['pid']), f'{mode} rejection killed the agent'
+                    assert not signals.exists() and not survived.exists(), f'{mode} rejection signaled the target'
+                print('PASS ambiguous, background, shell, own-ancestor and replaced-session closes reject without signaling')
+
+                agent, pane, ready, signals, survived = close_case('ignore')
+                before = time.monotonic()
+                call('close_agent', {'id': agent['id']}, error=True)
+                elapsed = time.monotonic() - before
+                assert 4.5 <= elapsed < 9, f'close ignored bounded exit wait: {elapsed}'
+                assert process_start(agent['pid']), 'close escalated after SIGTERM was ignored'
+                assert signals.read_bytes() == b'T', 'close replayed an uncertain signal'
+                assert not survived.exists(), 'timeout falsely reported a terminated agent'
+                print('PASS unconfirmed exit returns an error within the deadline without retry or escalation')
 
                 survivors = tmux('list-panes', '-a', '-F', '#{pane_id}:#{pane_pid}')
                 rpc.close()

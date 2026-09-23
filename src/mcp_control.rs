@@ -12,8 +12,11 @@ use serde_json::{Value, json};
 use std::{
     collections::HashMap,
     fmt::Write as _,
-    fs,
-    os::unix::fs::PermissionsExt,
+    fs, io,
+    os::{
+        fd::{AsRawFd, FromRawFd, OwnedFd},
+        unix::fs::PermissionsExt,
+    },
     path::{Path, PathBuf},
     thread,
     time::{Duration, Instant},
@@ -285,7 +288,7 @@ impl Control {
         bail!("Agent closed or restarted; refresh list_agents")
     }
 
-    fn writable(&mut self, id: &str, allow_running: bool) -> Result<(Pane, Agent)> {
+    fn controllable(&mut self, id: &str) -> Result<(Pane, Agent)> {
         let (pane, agent) = self.resolve(id)?;
         ensure!(
             pane.agents.len() == 1,
@@ -299,24 +302,24 @@ impl Control {
             "Agent has exited into a shell"
         );
         let mut parent = std::process::id();
+        let mut ancestry_complete = false;
         for _ in 0..128 {
             ensure!(
                 parent != agent.pid && parent != pane.pid,
                 "Cannot control the master agent's own terminal"
             );
-            let Some((next, _)) = processes.get(&parent) else {
-                break;
-            };
-            if *next == parent {
+            if parent == 0 {
+                ancestry_complete = true;
                 break;
             }
-            parent = *next;
+            parent = processes
+                .get(&parent)
+                .context("Cannot establish control process ancestry")?
+                .0;
         }
         ensure!(
-            matches!(agent.state, State::Idle | State::Input)
-                || (allow_running && agent.state == State::Running),
-            "Agent is {:?}; approval or unknown states require human interaction, and this operation may require an idle agent",
-            agent.state
+            ancestry_complete,
+            "Cannot establish control process ancestry"
         );
         let stat = fs::read_to_string(format!("/proc/{}/stat", agent.pid))?;
         let fields: Vec<_> = stat
@@ -330,6 +333,41 @@ impl Control {
             "Agent does not own the foreground terminal"
         );
         Ok((pane, agent))
+    }
+
+    fn writable(&mut self, id: &str, allow_running: bool) -> Result<(Pane, Agent)> {
+        let (pane, agent) = self.controllable(id)?;
+        ensure!(
+            matches!(agent.state, State::Idle | State::Input)
+                || (allow_running && agent.state == State::Running),
+            "Agent is {:?}; approval or unknown states require human interaction, and this operation may require an idle agent",
+            agent.state
+        );
+        Ok((pane, agent))
+    }
+
+    fn close_agent(&mut self, id: &str) -> Result<Value> {
+        let rejected = || json!({"id":id,"terminated":false,"rejected":true});
+        let (_, agent) = match self.controllable(id) {
+            Ok(target) => target,
+            Err(_) => return Ok(rejected()),
+        };
+        let identity = self.agents.get(id).context("Agent identity unavailable")?;
+        if identity.executable.as_os_str().is_empty() {
+            return Ok(rejected());
+        }
+        let process = match AgentProcess::pin(agent.pid) {
+            Ok(process) => process,
+            Err(_) => return Ok(rejected()),
+        };
+        // The pidfd pins a process, not its session or terminal. Refresh all
+        // identity, ambiguity, ancestor and foreground checks after opening it.
+        if self.controllable(id).is_err() {
+            return Ok(rejected());
+        }
+        process.terminate()?;
+        process.wait_for_exit(Duration::from_secs(5))?;
+        Ok(json!({"id":id,"terminated":true}))
     }
 
     pub(crate) fn send_image(
@@ -575,6 +613,10 @@ impl Control {
                 )?;
                 Ok(json!({"id":args.id,"interrupt_sent":true}))
             }
+            "close_agent" => {
+                let args: Id = serde_json::from_value(arguments)?;
+                self.close_agent(&args.id)
+            }
             "create_agent" => {
                 let args: Create = serde_json::from_value(arguments)?;
                 ensure!(
@@ -714,6 +756,89 @@ impl Control {
                 }
             }
             _ => bail!("Unknown tool: {name}"),
+        }
+    }
+}
+
+struct AgentProcess(OwnedFd);
+
+impl AgentProcess {
+    fn pin(pid: u32) -> io::Result<Self> {
+        unsafe extern "C" {
+            fn pidfd_open(pid: i32, flags: u32) -> i32;
+        }
+        let pid = i32::try_from(pid).map_err(io::Error::other)?;
+        // pidfd_open atomically sets CLOEXEC and never signals the target.
+        let fd = unsafe { pidfd_open(pid, 0) };
+        if fd < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // This newly opened descriptor has one owner on every return path.
+        Ok(Self(unsafe { OwnedFd::from_raw_fd(fd) }))
+    }
+
+    fn terminate(&self) -> Result<()> {
+        unsafe extern "C" {
+            fn pidfd_send_signal(
+                pidfd: i32,
+                signal: i32,
+                info: *const std::ffi::c_void,
+                flags: u32,
+            ) -> i32;
+        }
+        // SIGTERM targets only the pinned PID, never the terminal's process
+        // group. Do not retry even if the syscall reports an interrupted call.
+        if unsafe { pidfd_send_signal(self.0.as_raw_fd(), 15, std::ptr::null(), 0) } < 0 {
+            return Err(io::Error::last_os_error())
+                .context("Agent termination failed; outcome is uncertain, do not retry");
+        }
+        Ok(())
+    }
+
+    fn wait_for_exit(&self, timeout: Duration) -> Result<()> {
+        #[repr(C)]
+        struct PollFd {
+            fd: i32,
+            events: i16,
+            revents: i16,
+        }
+        unsafe extern "C" {
+            fn poll(fds: *mut PollFd, count: std::ffi::c_ulong, timeout: i32) -> i32;
+        }
+        let deadline = Instant::now() + timeout;
+        let mut fd = PollFd {
+            fd: self.0.as_raw_fd(),
+            events: 1, // POLLIN: the pinned process has exited.
+            revents: 0,
+        };
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            ensure!(
+                !remaining.is_zero(),
+                "Agent exit was not confirmed before the deadline; outcome is uncertain, do not retry"
+            );
+            let milliseconds = remaining.as_millis().max(1).min(i32::MAX as u128) as i32;
+            let result = unsafe { poll(&mut fd, 1, milliseconds) };
+            if result < 0 {
+                let error = io::Error::last_os_error();
+                if error.kind() == io::ErrorKind::Interrupted {
+                    continue;
+                }
+                return Err(error).context(
+                    "Agent exit could not be observed; outcome is uncertain, do not retry",
+                );
+            }
+            if result > 0 {
+                ensure!(
+                    fd.revents & (8 | 32) == 0, // POLLERR | POLLNVAL
+                    "Agent exit could not be observed; outcome is uncertain, do not retry"
+                );
+                // POLLHUP also confirms exit when the process was reaped.
+                if fd.revents & (1 | 16) != 0 {
+                    return Ok(());
+                }
+                bail!("Unexpected agent exit observation; outcome is uncertain, do not retry");
+            }
         }
     }
 }

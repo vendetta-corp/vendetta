@@ -31,7 +31,7 @@ const MAX_QUESTION_MENUS: usize = 128;
 // Linux flags, matching the notification worker's no-follow state handling.
 const NOFOLLOW: i32 = 0x20000;
 const NONBLOCK: i32 = 0x800;
-const HELP: &str = "Agent messaging commands:\n/agents — list live agents and providers\n/help — show this menu\n/status — inspect the selected agent's state\n/read — read an untrusted terminal snapshot\n/photo <path> — send an exact local image file back to this topic\n/stop — interrupt a running agent (never approve a prompt)\n\nSend text or a JPEG/PNG/WebP photo (up to 8 MiB) in an agent topic. Text reaches running agents through normal prompt submission without an interrupt. Voice and photo input require an idle/ready agent. With transcription configured, voice notes (up to 20 MiB and five minutes) become text prompts; spoken commands stay literal. OMP/OpenCode use native images; other providers receive a private file reference. Answer native OMP/OpenCode questions with buttons, Other, and OMP notes, not voice. Root messages target only a unique configured Master. Provider approvals remain local.";
+const HELP: &str = "Agent messaging commands:\n/agents — list live agents and providers\n/help — show this menu\n/status — inspect the selected agent's state\n/read — read an untrusted terminal snapshot\n/photo <path> — send an exact local image file back to this topic\n/stop — interrupt a running agent (never approve a prompt)\n/delete — terminate this topic's exact agent, then delete the topic and its messages\n\nSend text or a JPEG/PNG/WebP photo (up to 8 MiB) in an agent topic. Text reaches running agents through normal prompt submission without an interrupt. Voice and photo input require an idle/ready agent. With transcription configured, voice notes (up to 20 MiB and five minutes) become text prompts; spoken commands stay literal. OMP/OpenCode use native images; other providers receive a private file reference. Answer native OMP/OpenCode questions with buttons, Other, and OMP notes, not voice. Root messages target only a unique configured Master. Provider approvals remain local. /delete works only inside a bound topic, not the root chat or a question reply.";
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -98,6 +98,8 @@ enum Pending {
     Reply { message_id: String, chunk: usize },
     Input { sequence: i64 },
     Interrupt { sequence: i64 },
+    Terminate { sequence: i64 },
+    DeleteTopic { sequence: i64 },
     Rename,
     // Historical receipts stay blocked until explicitly inspected; private-chat
     // archive/resume no longer issues these unsupported remote operations.
@@ -157,6 +159,8 @@ struct Topic {
     destination: Option<Destination>,
     name: String,
     closed: bool,
+    #[serde(default)]
+    deleted: bool,
     #[serde(default)]
     superseded: bool,
     #[serde(default)]
@@ -512,7 +516,12 @@ impl State {
                 );
             }
             match &topic.pending {
-                Some(Pending::Input { sequence } | Pending::Interrupt { sequence }) => {
+                Some(
+                    Pending::Input { sequence }
+                    | Pending::Interrupt { sequence }
+                    | Pending::Terminate { sequence }
+                    | Pending::DeleteTopic { sequence },
+                ) => {
                     ensure!(*sequence >= 0, "Invalid mutation update sequence")
                 }
                 Some(Pending::Reply { message_id, chunk }) => ensure!(
@@ -1313,7 +1322,7 @@ impl Router {
                 self.active()?;
                 // A separate notice intent never replaces an unresolved topic mutation.
                 if !self.notice_pending(&update.destination) {
-                    let _ = self.notice(&update.destination, "This update could not be completed and will not be replayed. If an input, interrupt, or delivery was attempted, its outcome may be uncertain. Inspect the agent terminal before retrying; unresolved topics remain blocked.");
+                    let _ = self.notice(&update.destination, "This update could not be completed and will not be replayed. If input, interrupt, shutdown, topic deletion, or delivery was attempted, its outcome may be uncertain. Inspect the agent terminal before retrying; unresolved topics remain blocked.");
                 }
             }
             self.active()?;
@@ -1328,6 +1337,14 @@ impl Router {
     }
 
     fn handle(&mut self, update: &Incoming) -> Result<()> {
+        if self
+            .state
+            .topics
+            .iter()
+            .any(|topic| topic.deleted && topic.destination.as_ref() == Some(&update.destination))
+        {
+            return Ok(());
+        }
         ensure!(
             !self.notice_pending(&update.destination),
             "This destination has an uncertain notice delivery"
@@ -1372,11 +1389,16 @@ impl Router {
             return self.notice(&update.destination, &lines.join("\n"));
         }
         if photo_path.is_none()
-            && command.is_some_and(|command| !matches!(command, "/status" | "/read" | "/stop"))
+            && command.is_some_and(|command| {
+                !matches!(command, "/status" | "/read" | "/stop" | "/delete")
+            })
         {
             return self.notice(&update.destination, HELP);
         }
         let root = update.destination.thread.is_none();
+        if root && command == Some("/delete") {
+            return self.notice(&update.destination, "Use /delete inside the exact agent topic you want to remove. The root chat cannot be deleted.");
+        }
         let key = if root {
             let agents = self.discover()?;
             let Some(master) = self.master(&agents) else {
@@ -1401,8 +1423,13 @@ impl Router {
         else {
             return self.notice(&update.destination, "The selected agent topic is not ready yet. Nothing was sent; retry after it appears.");
         };
-        if self.state.topics[index].pending.is_some() || self.state.topics[index].superseded {
+        if self.state.topics[index].pending.is_some()
+            || (self.state.topics[index].superseded && command != Some("/delete"))
+        {
             return self.notice(&update.destination, "This agent topic is blocked by an uncertain operation or superseded identity. Nothing was sent. Inspect its terminal and messaging state before recovery.");
+        }
+        if command == Some("/delete") {
+            return self.delete_topic(index, update.sequence);
         }
         let agent = self.target(&key, root)?;
         let snapshot = self.read_snapshot(&agent)?;
@@ -1656,6 +1683,7 @@ impl Router {
             let index = (self.next_topic + step) % count;
             if self.state.topics[index].pending.is_some()
                 || self.state.topics[index].superseded
+                || self.state.topics[index].deleted
                 || self.state.topics[index]
                     .destination
                     .as_ref()
@@ -1694,7 +1722,87 @@ impl Router {
         Ok(())
     }
 
+    fn delete_topic(&mut self, index: usize, sequence: i64) -> Result<()> {
+        let destination = self.state.topics[index]
+            .destination
+            .clone()
+            .context("Agent topic is unbound")?;
+        let key = self.state.topics[index].conversation_key.clone();
+        let agents = self.discover()?;
+        let matches: Vec<_> = agents
+            .iter()
+            .filter(|agent| agent.conversation_key == key)
+            .collect();
+        ensure!(
+            matches.len() <= 1,
+            "Agent identity is ambiguous; nothing was deleted"
+        );
+        if !self.state.topics[index].superseded {
+            if let Some(agent) = matches.first() {
+                ensure!(
+                    unique(&agents, agent)
+                        && agent.process_key == self.state.topics[index].process_key
+                        && agent.provider == self.state.topics[index].provider,
+                    "Agent identity changed; nothing was deleted"
+                );
+                self.state.topics[index].pending = Some(Pending::Terminate { sequence });
+                self.save()?;
+                let receipt = self.call("close_agent", json!({"id": agent.id}))?;
+                if receipt["id"] == agent.id
+                    && receipt["terminated"] == false
+                    && receipt["rejected"] == true
+                {
+                    self.state.topics[index].pending = None;
+                    self.save()?;
+                    return self.notice(&destination, "Agent shutdown was rejected because its exact target could not be safely controlled. The topic was not deleted.");
+                }
+                ensure!(
+                    receipt["id"] == agent.id && receipt["terminated"] == true,
+                    "Agent termination outcome is uncertain; the topic was not deleted"
+                );
+            } else {
+                ensure!(
+                    !agents.iter().any(|agent| {
+                        agent.process_key == self.state.topics[index].process_key
+                            && agent.session_id.is_empty()
+                    }),
+                    "Agent conversation identity is unavailable; nothing was deleted"
+                );
+            }
+        }
+        self.state.topics[index].pending = Some(Pending::DeleteTopic { sequence });
+        self.save()?;
+        self.active()?;
+        self.transport.delete_topic(&destination).map_err(|_| {
+            anyhow::anyhow!("Topic deletion outcome is uncertain; it will not be replayed")
+        })?;
+        let topic = &mut self.state.topics[index];
+        topic.deleted = true;
+        topic.closed = true;
+        topic.closing = false;
+        topic.pending = None;
+        topic.progress.clear();
+        topic.running = None;
+        topic.question_id = None;
+        topic.question_pending = false;
+        topic.question_menus.clear();
+        self.questions.remove(&key);
+        self.handles.remove(&key);
+        self.live_text.remove(&key);
+        self.state.update = None;
+        self.save()
+    }
+
     fn adopt(&mut self, agent: &Agent, master: bool) -> Result<()> {
+        if self.state.topics.iter().any(|topic| {
+            topic.deleted
+                && (topic.conversation_key == agent.conversation_key
+                    || (!topic.session_known
+                        && !topic.superseded
+                        && topic.process_key == agent.process_key))
+        }) {
+            return Ok(());
+        }
         let exact = self
             .state
             .topics
@@ -1754,6 +1862,7 @@ impl Router {
             destination: None,
             name: topic_name(agent, master),
             closed: false,
+            deleted: false,
             superseded: false,
             closing: false,
             state: None,
@@ -2269,6 +2378,11 @@ mod tests {
         send_attempts: usize,
         creates: usize,
         renamed: Vec<String>,
+        deleted_topics: Vec<Destination>,
+        fail_delete: bool,
+        fail_close: bool,
+        reject_close: bool,
+        lifecycle: Vec<&'static str>,
     }
 
     struct FakeTransport(Arc<Mutex<Harness>>);
@@ -2344,6 +2458,13 @@ mod tests {
         }
         fn rename(&mut self, _destination: &Destination, name: &str) -> Result<()> {
             self.0.lock().renamed.push(name.into());
+            Ok(())
+        }
+        fn delete_topic(&mut self, destination: &Destination) -> Result<()> {
+            let mut harness = self.0.lock();
+            harness.deleted_topics.push(destination.clone());
+            harness.lifecycle.push("deleted");
+            ensure!(!harness.fail_delete, "lost topic deletion receipt");
             Ok(())
         }
         fn render(&self, text: &str, format: Format) -> Result<Vec<super::super::Rendered>> {
@@ -2696,6 +2817,124 @@ mod tests {
         assert_eq!(harness.lock().renamed.len(), 1);
         assert_eq!(harness.lock().sent.len(), notices);
         assert!(harness.lock().updates.is_empty());
+    }
+
+    #[test]
+    fn delete_terminates_before_removing_topic_and_stays_deleted_after_restart() {
+        let (directory, harness, mut router) = fixture("running");
+        router.tick().unwrap();
+        let destination = router.state.topics[0].destination.clone().unwrap();
+        update(&mut router, &harness, 1, "/delete", false);
+        router.tick().unwrap();
+        assert_eq!(harness.lock().lifecycle, ["terminated", "deleted"]);
+        assert_eq!(harness.lock().deleted_topics, [destination]);
+        assert!(harness.lock().agents.is_empty());
+        drop(router);
+        // Even rediscovery of this conversation must not recreate the topic.
+        harness.lock().agents = vec![agent("idle")];
+        let mut router = open(
+            directory.path().join("state.json"),
+            harness.clone(),
+            "",
+            Arc::new(AtomicBool::new(false)),
+        );
+        router.tick().unwrap();
+        update(&mut router, &harness, 2, "/help", false);
+        let sent = harness.lock().send_attempts;
+        router.tick().unwrap();
+        assert_eq!(harness.lock().creates, 1);
+        assert_eq!(harness.lock().lifecycle, ["terminated", "deleted"]);
+        assert_eq!(harness.lock().send_attempts, sent);
+    }
+
+    #[test]
+    fn deletion_does_not_replay_uncertain_termination_or_topic_removal() {
+        for fail_close in [true, false] {
+            let (directory, harness, mut router) = fixture("running");
+            router.tick().unwrap();
+            harness.lock().fail_close = fail_close;
+            harness.lock().fail_delete = !fail_close;
+            update(&mut router, &harness, 1, "/delete", false);
+            assert!(router.tick().is_err());
+            assert_eq!(
+                harness.lock().deleted_topics.len(),
+                usize::from(!fail_close)
+            );
+            drop(router);
+            let mut router = open(
+                directory.path().join("state.json"),
+                harness.clone(),
+                "",
+                Arc::new(AtomicBool::new(false)),
+            );
+            let _ = router.tick();
+            update(&mut router, &harness, 2, "/delete", false);
+            let _ = router.tick();
+            assert_eq!(
+                harness
+                    .lock()
+                    .calls
+                    .iter()
+                    .filter(|(name, _)| name == "close_agent")
+                    .count(),
+                1
+            );
+            assert_eq!(
+                harness.lock().deleted_topics.len(),
+                usize::from(!fail_close)
+            );
+            assert!(router.state.topics[0].pending.is_some());
+        }
+    }
+
+    #[test]
+    fn deleting_old_topic_never_terminates_a_different_conversation() {
+        let (_directory, harness, mut router) = fixture("idle");
+        router.tick().unwrap();
+        let old_destination = router.state.topics[0].destination.clone().unwrap();
+        let mut replacement = agent("running");
+        replacement["id"] = json!("replacement");
+        replacement["session_id"] = json!("different-session");
+        replacement["conversation_key"] = json!("different-conversation");
+        harness.lock().agents = vec![replacement];
+        update(&mut router, &harness, 1, "/delete", false);
+        router.tick().unwrap();
+        assert_eq!(harness.lock().lifecycle, ["deleted"]);
+        assert_eq!(harness.lock().deleted_topics, [old_destination]);
+        assert_eq!(harness.lock().agents[0]["id"], "replacement");
+        assert!(
+            !harness
+                .lock()
+                .calls
+                .iter()
+                .any(|(name, _)| name == "close_agent")
+        );
+    }
+
+    #[test]
+    fn root_unauthorized_and_rejected_deletions_preserve_process_and_topic() {
+        let (_directory, harness, mut router) = fixture("running");
+        router.tick().unwrap();
+        router.master_project = "project".into();
+        update(&mut router, &harness, 1, "/delete", true);
+        router.tick().unwrap();
+        update(&mut router, &harness, 2, "/delete", false);
+        harness.lock().updates.last_mut().unwrap().3 = false;
+        router.tick().unwrap();
+        assert!(
+            harness
+                .lock()
+                .calls
+                .iter()
+                .all(|(name, _)| name != "close_agent")
+        );
+        harness.lock().reject_close = true;
+        update(&mut router, &harness, 3, "/delete", false);
+        router.tick().unwrap();
+        assert!(harness.lock().lifecycle.is_empty());
+        assert!(harness.lock().deleted_topics.is_empty());
+        assert_eq!(harness.lock().agents[0]["id"], "live-a");
+        assert!(router.state.topics[0].pending.is_none());
     }
 
     #[test]
@@ -3060,6 +3299,15 @@ mod tests {
                     Ok(json!({"id":args["id"],"submitted":true,"completed":false}))
                 }
                 "interrupt_agent" => Ok(json!({"id":args["id"],"interrupt_sent":true})),
+                "close_agent" => {
+                    ensure!(!harness.fail_close, "termination receipt lost");
+                    if harness.reject_close {
+                        return Ok(json!({"id":args["id"],"terminated":false,"rejected":true}));
+                    }
+                    harness.agents.retain(|agent| agent["id"] != args["id"]);
+                    harness.lifecycle.push("terminated");
+                    Ok(json!({"id":args["id"],"terminated":true}))
+                }
                 _ => bail!("Unexpected control operation"),
             }
         }));
@@ -3113,7 +3361,12 @@ mod tests {
             .lock()
             .calls
             .iter()
-            .filter(|(name, _)| matches!(name.as_str(), "send_message" | "interrupt_agent"))
+            .filter(|(name, _)| {
+                matches!(
+                    name.as_str(),
+                    "send_message" | "interrupt_agent" | "close_agent"
+                )
+            })
             .cloned()
             .collect()
     }

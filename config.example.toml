@@ -33,6 +33,8 @@ include_title = false # Opt in to sending conversation titles, which may be priv
 # Topic titles start with ▶ running / ✓ ready / ■ exited; no automatic ready notices.
 # Text also reaches running agents normally, without an interrupt.
 # Voice/photo input still requires idle/ready; questions and approvals remain guarded.
+# /delete in a topic terminates its exact agent, then removes the topic/messages.
+# Native Telegram Delete is not observed; uncertain deletions are never retried.
 # Progress keeps the newest 4,000 UTF-16 units; no tool activity notices,
 # reasoning, tool arguments, or tool output.
 # OMP/OpenCode questions and image input use the installed native integrations.

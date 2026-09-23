@@ -46,9 +46,11 @@ def main():
             assert self.path == '/v1/chat/completions', self.path
             requests.append(json.loads(self.rfile.read(int(self.headers['Content-Length']))))
             reply = f'OWNED_SUBMISSION_CONFIRMED_{len(requests)}'
-            if len(requests) == 4:
+            if len(requests) in (4, 6):
                 held.set()
                 assert release.wait(30), 'Running submission fixture was not released'
+                if len(requests) == 6:
+                    return
             self.send_response(200)
             self.send_header('Content-Type', 'text/event-stream')
             self.end_headers()
@@ -166,6 +168,24 @@ def main():
                          'OMP did not render the running prompt response')
                 assert len(requests) == 5, 'Running prompt was replayed'
                 print('PASS real running OMP: normal prompt submission, exact model input, rendered reply')
+                agent = wait_for(idle, 'OMP did not become ready for shutdown verification')
+                transcripts = {path: path.stat().st_size
+                               for path in (directory / 'sessions').rglob('*.jsonl')}
+                assert transcripts, 'OMP did not persist its owned conversation'
+                held.clear()
+                release.clear()
+                call('send_message', {'id': agent['id'], 'text': 'Start the owned shutdown check.'})
+                assert held.wait(10), 'Owned shutdown request did not start'
+                wait_for(lambda: any(item['id'] == agent['id'] and item['state'] == 'running'
+                                     for item in call('list_agents')['agents']),
+                         'OMP did not report running before shutdown')
+                assert call('close_agent', {'id': agent['id']})['terminated'] is True
+                release.set()
+                wait_for(lambda: not Path(f'/proc/{agent["pid"]}').exists(),
+                         'OMP process survived shutdown')
+                assert all(path.exists() and path.stat().st_size >= size
+                           for path, size in transcripts.items()), 'Shutdown removed conversation data'
+                print('PASS real running OMP: confirmed process exit with conversation files preserved')
                 rpc.close()
                 rpc = None
         finally:

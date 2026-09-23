@@ -480,6 +480,20 @@ impl Transport for Telegram {
         Ok(())
     }
 
+    fn delete_topic(&mut self, destination: &Destination) -> Result<()> {
+        let payload = self.destination(destination, true)?;
+        ensure!(
+            self.request_body_with_retry(
+                "deleteForumTopic",
+                RequestBody::Json(&payload),
+                self.deadline(),
+                false,
+            )? == true,
+            "Telegram deleteForumTopic invalid success response; outcome may be uncertain"
+        );
+        Ok(())
+    }
+
     fn render(&self, text: &str, format: Format) -> Result<Vec<Rendered>> {
         Ok(rendering::render(text, format))
     }
@@ -1505,6 +1519,7 @@ mod tests {
             Reply::json(200, json!({"ok": true, "result": {"message_thread_id": 7}})),
             Reply::json(200, json!({"ok": true, "result": true})),
             sent(),
+            Reply::json(200, json!({"ok": true, "result": true})),
         ]);
         let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
         let topic = bot.create("work").unwrap();
@@ -1518,19 +1533,34 @@ mod tests {
         rendered.payload["message_thread_id"] = json!(900);
         rendered.payload["parse_mode"] = json!("HTML");
         bot.send(&topic, &rendered).unwrap();
+        bot.delete_topic(&topic).unwrap();
         let forbidden = Destination {
             channel: "900".to_owned(),
             thread: topic.thread.clone(),
         };
         assert!(bot.send(&forbidden, &rendered).is_err());
         assert!(bot.rename(&forbidden, "not allowed").is_err());
+        assert!(bot.delete_topic(&forbidden).is_err());
+        assert!(
+            bot.delete_topic(&Destination {
+                channel: "42".into(),
+                thread: None
+            })
+            .is_err()
+        );
         let requests = server.requests();
         assert_eq!(
             requests
                 .iter()
                 .map(|request| request.0.as_str())
                 .collect::<Vec<_>>(),
-            ["getMe", "createForumTopic", "editForumTopic", "sendMessage"]
+            [
+                "getMe",
+                "createForumTopic",
+                "editForumTopic",
+                "sendMessage",
+                "deleteForumTopic"
+            ]
         );
         assert!(
             requests[1..]
@@ -1544,6 +1574,37 @@ mod tests {
         );
         assert_eq!(requests[3].1["text"], "<b>literal</b>");
         assert!(requests[3].1.get("parse_mode").is_none());
+    }
+
+    #[test]
+    fn topic_deletion_never_retries_a_failed_request() {
+        for reply in [
+            Reply::json(
+                429,
+                json!({"ok":false,"error_code":429,"parameters":{"retry_after":1}}),
+            ),
+            Reply {
+                disconnect: true,
+                ..Reply::json(200, json!({"ok":true,"result":true}))
+            },
+            Reply::json(200, json!({"ok":true,"result":false})),
+        ] {
+            let server = Server::new(vec![
+                identity(),
+                reply,
+                Reply::json(200, json!({"ok":true,"result":true})),
+            ]);
+            let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
+            assert!(bot.delete_topic(&destination()).is_err());
+            assert_eq!(
+                server
+                    .requests()
+                    .iter()
+                    .filter(|(name, _)| name == "deleteForumTopic")
+                    .count(),
+                1
+            );
+        }
     }
 
     #[test]
