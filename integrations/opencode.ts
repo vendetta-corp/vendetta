@@ -223,7 +223,7 @@ const muxscope: Plugin = async ({ client, directory }) => {
     let dispatched = false;
     try {
       await queue;
-      if (!matches(request.identity) || !request.image) throw rejection("stale_identity");
+      if (!matches(request.identity) || !request.images) throw rejection("stale_identity");
       const revision = generation;
       const api = await sdk();
       const status = await bounded(signal => api.session.status({ directory }, { signal, throwOnError: true }));
@@ -244,8 +244,10 @@ const muxscope: Plugin = async ({ client, directory }) => {
         throw rejection("unavailable");
       const parts: NonNullable<Parameters<OpencodeClient["session"]["promptAsync"]>[0]["parts"]> = [];
       if (request.text) parts.push({ type: "text", text: request.text });
-      parts.push({ type: "file", mime: request.image.mime_type,
-        url: `data:${request.image.mime_type};base64,${request.image.data}` });
+      for (const image of request.images) {
+        parts.push({ type: "file", mime: image.mime_type,
+          url: `data:${image.mime_type};base64,${image.data}` });
+      }
       // Keep uncertain submissions reserved independently of running state.
       // promptAsync adds this message to the native loop without cancelling it.
       current.imageReserved = true;

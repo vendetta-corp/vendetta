@@ -328,14 +328,14 @@ test("omp keeps dialogs local and delivers successive idle and running photos th
   try {
     const local = f.ask({ questions: [{ ...choice.questions[0], options: [{ label: "x".repeat(129) }] }] });
     expect((await f.request({ op: "inspect" })).question).toBeNull();
-    expect((await f.request({ op: "image", image, text: "must not answer ask" })).error).toBe("busy");
+    expect((await f.request({ op: "image", images: [image], text: "must not answer ask" })).error).toBe("busy");
     f.calls[0].resolve({ content: [{ type: "text", text: "local-only answer" }], details: {} });
     await local;
     await f.emit("tool_approval_requested", { toolCallId: "permission" });
-    expect((await f.request({ op: "image", image })).error).toBe("busy");
+    expect((await f.request({ op: "image", images: [image] })).error).toBe("busy");
     await f.emit("tool_approval_resolved", { toolCallId: "permission" });
-    expect((await f.request({ op: "image", image: { ...image, mime_type: "image/jpeg" } })).error).toBe("invalid_request");
-    expect((await f.request({ op: "image", image, text: " Original caption\nunchanged " })).submitted).toBe(true);
+    expect((await f.request({ op: "image", images: [{ ...image, mime_type: "image/jpeg" }] })).error).toBe("invalid_request");
+    expect((await f.request({ op: "image", images: [image], text: " Original caption\nunchanged " })).submitted).toBe(true);
     expect(f.messages).toEqual([[
       { type: "text", text: " Original caption\nunchanged " },
       { type: "image", data: image.data, mimeType: image.mime_type },
@@ -343,13 +343,15 @@ test("omp keeps dialogs local and delivers successive idle and running photos th
     f.setIdle(false);
     await f.emit("agent_start");
     f.ctx.hasPendingMessages = () => true;
+    const second = { mime_type: "image/jpeg", data: "/9j/2Q==" };
     const runningCaptions = ["/literal caption\nnot a command", " Another running photo "];
     for (const text of runningCaptions) {
-      expect((await f.request({ op: "image", image, text })).submitted).toBe(true);
+      expect((await f.request({ op: "image", images: [image, second], text })).submitted).toBe(true);
     }
     expect(f.messages.slice(1)).toEqual(runningCaptions.map(text => [
       { type: "text", text },
       { type: "image", data: image.data, mimeType: image.mime_type },
+      { type: "image", data: second.data, mimeType: second.mime_type },
     ]));
     expect(f.deliveries).toEqual([
       undefined, undefined, undefined,
@@ -368,9 +370,47 @@ test.each([true, false])("omp retains uncertain image reservations without repla
       f.messages.push(content);
       throw new Error("busy");
     };
-    expect(await f.request({ op: "image", image })).toMatchObject({ ok: false, error: "internal", rejected: false });
-    expect(await f.request({ op: "image", image })).toMatchObject({ ok: false, error: "busy", rejected: true });
-    expect(f.messages).toHaveLength(1);
+    const images = [image, { mime_type: "image/jpeg", data: "/9j/2Q==" }];
+    expect(await f.request({ op: "image", images })).toMatchObject({ ok: false, error: "internal", rejected: false });
+    expect(await f.request({ op: "image", images })).toMatchObject({ ok: false, error: "busy", rejected: true });
+    expect(f.messages).toEqual([[
+      { type: "text", text: "" },
+      ...images.map(image => ({ type: "image", data: image.data, mimeType: image.mime_type })),
+    ]]);
+  } finally { await f.close(); }
+});
+
+test("omp rejects invalid or legacy batches atomically and accepts the full aggregate byte limit", async () => {
+  const f = await interactiveFixture();
+  const image = { mime_type: "image/png", data: "iVBORw0KGgo=" };
+  const bytes = Buffer.alloc(8 * 1024 * 1024);
+  Buffer.from(image.data, "base64").copy(bytes);
+  const maximum = { ...image, data: bytes.toString("base64") };
+  const oversized = { ...image, data: Buffer.concat([bytes, Buffer.from([0])]).toString("base64") };
+  try {
+    const invalid = [
+      { image }, { images: [image], image }, {}, { images: null }, { images: [] },
+      { images: [image, image, image] }, { images: [image, null] },
+      { images: [image, { ...image, mime_type: "image/jpeg" }] },
+      { images: [image, { ...image, data: "" }] },
+      { images: [image, { ...image, data: "iVBORw0KGgo" }] },
+      { images: [image, { ...image, data: "iVBORw0KGgp=" }] },
+      { images: [image, { ...image, data: "iVBORw0KGgo=", extra: true }] },
+      { images: [image, oversized] }, { images: [maximum, oversized] },
+      { images: [image], text: "é".repeat(32 * 1024 + 1) },
+    ];
+    for (const payload of invalid) {
+      expect(await f.request({ op: "image", ...payload } as Omit<Request, "v" | "identity">))
+        .toMatchObject({ ok: false, error: "invalid_request", rejected: true });
+    }
+    expect(f.messages).toEqual([]);
+    expect(await f.request({ op: "image", images: [maximum, maximum], text: "x".repeat(64 * 1024) }))
+      .toMatchObject({ ok: true, submitted: true });
+    expect(f.messages).toEqual([[
+      { type: "text", text: "x".repeat(64 * 1024) },
+      { type: "image", data: maximum.data, mimeType: maximum.mime_type },
+      { type: "image", data: maximum.data, mimeType: maximum.mime_type },
+    ]]);
   } finally { await f.close(); }
 });
 
@@ -380,16 +420,16 @@ test("omp missing model or credentials rejects before reserving image input and 
   try {
     const model = f.ctx.model;
     f.ctx.model = undefined;
-    expect(await f.request({ op: "image", image })).toMatchObject({ ok: false, rejected: true, error: "unavailable" });
+    expect(await f.request({ op: "image", images: [image] })).toMatchObject({ ok: false, rejected: true, error: "unavailable" });
     f.ctx.model = model;
     f.ctx.modelRegistry.getApiKey = async () => undefined;
-    expect(await f.request({ op: "image", image })).toMatchObject({ ok: false, rejected: true, error: "unavailable" });
+    expect(await f.request({ op: "image", images: [image] })).toMatchObject({ ok: false, rejected: true, error: "unavailable" });
     expect(f.messages).toEqual([]);
     f.ctx.modelRegistry.getApiKey = async (_model, session) => {
       expect(session).toBe("root");
       return "fixture-key";
     };
-    expect(await f.request({ op: "image", image })).toMatchObject({ ok: true, submitted: true });
+    expect(await f.request({ op: "image", images: [image] })).toMatchObject({ ok: true, submitted: true });
     expect(f.messages).toHaveLength(1);
   } finally { await f.close(); }
 });
@@ -400,7 +440,7 @@ test("omp accepts activity beginning while asynchronous image credentials resolv
   const credentials = Promise.withResolvers<string>();
   try {
     f.ctx.modelRegistry.getApiKey = () => { entered.resolve(); return credentials.promise; };
-    const result = f.request({ op: "image", image: { mime_type: "image/png", data: "iVBORw0KGgo=" } });
+    const result = f.request({ op: "image", images: [{ mime_type: "image/png", data: "iVBORw0KGgo=" }] });
     await entered.promise;
     f.setIdle(false);
     await f.emit("agent_start");
@@ -424,7 +464,7 @@ test.each(["question", "approval", "session", "model"])("omp rejects %s races du
     f.setIdle(false);
     await f.emit("agent_start");
     f.ctx.modelRegistry.getApiKey = () => { entered.resolve(); return credentials.promise; };
-    const result = f.request({ op: "image", image: { mime_type: "image/png", data: "iVBORw0KGgo=" } });
+    const result = f.request({ op: "image", images: [{ mime_type: "image/png", data: "iVBORw0KGgo=" }] });
     await entered.promise;
     if (race === "question") question = f.ask(choice);
     else if (race === "approval") await f.emit("tool_approval_requested", { toolCallId: "permission" });

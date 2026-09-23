@@ -292,6 +292,18 @@ files have private permissions, random names, a 24-hour retention period, and a
 128 MiB/256-file limit; a full cache rejects new files rather than deleting fresh
 ones. Photo captions are never interpreted as Telegram commands.
 
+Reply directly to an image in the same chat/topic to include the actual image
+and its original caption as quoted context alongside your new message. This
+works for your images and images sent by this bot, including JPEG/PNG/WebP
+documents. Your reply can be text, a voice note, or another image.
+
+When another image is attached, the referenced image comes first and the new
+image second. OMP/OpenCode receive both in **one native submission**; other
+providers receive labelled private file references in one prompt. A submission
+contains at most two images, **16 MiB total**, with the existing per-image limits.
+If either image cannot be downloaded or the target changes, neither is submitted.
+Reload OMP (`/reload`) or restart OpenCode after updating the native integrations.
+
 Outgoing image discovery reads whole completed assistant replies, excludes code
 blocks, and never scans tool output or terminal snapshots. OMP inline images and
 verified session blobs are supported, along with explicit local image links;

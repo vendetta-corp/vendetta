@@ -558,13 +558,15 @@ impl Backend {
         }
     }
 
-    fn send_image(&mut self, id: &str, image: &Image, text: &str) -> Result<Value> {
+    fn send_image(&mut self, id: &str, images: &[Image], text: &str) -> Result<Value> {
         match self {
-            Self::Direct(control) => control.send_image(id, image, text),
+            Self::Direct(control) => control.send_image(id, images, text),
             Self::Script(script) => script(
                 "send_image",
                 json!({
-                    "id":id,"text":text,"mime_type":image.mime(),"data":STANDARD.encode(image.bytes()),
+                    "id":id,"text":text,"images":images.iter().map(|image|
+                        json!({"mime_type":image.mime(),"data":STANDARD.encode(image.bytes())})
+                    ).collect::<Vec<_>>(),
                 }),
             ),
         }
@@ -1125,7 +1127,11 @@ impl Router {
             }
             return Ok(pending);
         };
-        if update.photo.is_some() || update.voice.is_some() || update.reply_voice.is_some() {
+        if update.photo.is_some()
+            || update.voice.is_some()
+            || update.reply_voice.is_some()
+            || update.reply_photo.is_some()
+        {
             self.notice(&update.destination, "Photos and voice notes are not structured question answers. Answer or cancel this question first, then send the attachment.")?;
             return Ok(true);
         }
@@ -1362,6 +1368,7 @@ impl Router {
             && update.callback.is_none()
             && update.voice.is_none()
             && update.reply_voice.is_none()
+            && update.reply_photo.is_none()
             && update.reply_to.is_none()
             && text.trim().starts_with('/'))
         .then(|| text.trim());
@@ -1604,7 +1611,25 @@ impl Router {
         let mut file_delivery = false;
         let text = voice_transcript.as_deref().unwrap_or(text);
         let mut prompt = text.to_owned();
-        let image = if let Some(photo) = &update.photo {
+        if let Some(reply) = &update.reply_photo {
+            prompt = format!(
+                "Image 1 is the replied-to image. Original caption (quoted):\n{}\n\nCurrent message{}:\n{prompt}",
+                serde_json::to_string(reply.caption.as_deref().unwrap_or_default())?,
+                if update.photo.is_some() {
+                    " (image 2 is attached)"
+                } else {
+                    ""
+                },
+            );
+        }
+        let mut images = Vec::new();
+        for photo in [
+            update.reply_photo.as_ref().map(|reply| &reply.photo),
+            update.photo.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
+        {
             let image = self.transport.download(photo).map_err(|_| {
                 anyhow::anyhow!("Photo download or image validation failed; nothing was submitted")
             })?;
@@ -1625,20 +1650,17 @@ impl Router {
                 if !inspection.images_supported || inspection.question.is_some() {
                     return self.notice(&update.destination, "Native photo input is unavailable or a question is active. Reload the installed provider integration, then retry; no file-path fallback was used.");
                 }
-                Some(image)
+                images.push(image);
             } else {
                 let path = self.media.put(&image)?;
                 prompt = format!(
-                    "{text}{}Telegram photo delivered as a private local image file (not a native attachment): {}\nRead it with your image/file tool. The file expires after 24 hours; native provider permissions still apply.",
-                    if text.is_empty() { "" } else { "\n\n" },
+                    "{prompt}{}Telegram photo delivered as a private local image file (not a native attachment): {}\nRead it with your image/file tool. The file expires after 24 hours; native provider permissions still apply.",
+                    if prompt.is_empty() { "" } else { "\n\n" },
                     serde_json::to_string(&path)?
                 );
                 file_delivery = true;
-                None
             }
-        } else {
-            None
-        };
+        }
         if let Some(transcript) = reply_transcript {
             prompt = format!(
                 "Replied-to voice message (transcribed, quoted context):\n{}\n\nCurrent message:\n{prompt}",
@@ -1646,16 +1668,19 @@ impl Router {
             );
         }
         if prompt.len() > 65536 {
-            return self.notice(&update.destination, "Your message and voice reply context exceed 65536 UTF-8 bytes. Nothing was submitted.");
+            return self.notice(
+                &update.destination,
+                "Your message and reply context exceed 65536 UTF-8 bytes. Nothing was submitted.",
+            );
         }
         self.state.topics[index].pending = Some(Pending::Input {
             sequence: update.sequence,
         });
         self.save()?;
         self.active()?;
-        let receipt = if let Some(image) = &image {
+        let receipt = if !images.is_empty() {
             self.control
-                .send_image(&current.id, image, &prompt)
+                .send_image(&current.id, &images, &prompt)
                 .map_err(|_| anyhow::anyhow!("Native photo input outcome is uncertain"))?
         } else {
             self.call("send_message", json!({"id": current.id, "text": prompt}))?
@@ -2467,6 +2492,7 @@ mod tests {
                     photo: None,
                     voice: None,
                     reply_voice: None,
+                    reply_photo: None,
                     callback: None,
                     reply_to: None,
                 });
@@ -2721,7 +2747,7 @@ mod tests {
         assert!(caption.ends_with("Compare this image."));
         assert_eq!(
             STANDARD
-                .decode(images[0].1["data"].as_str().unwrap())
+                .decode(images[0].1["images"][0]["data"].as_str().unwrap())
                 .unwrap(),
             image_bytes()
         );
@@ -4071,6 +4097,7 @@ mod tests {
             photo: None,
             voice: None,
             reply_voice: None,
+            reply_photo: None,
             callback: None,
             reply_to: None,
         }
@@ -4330,7 +4357,9 @@ mod tests {
         assert_eq!(native["id"], "live-a");
         assert_eq!(native["text"], "/stop");
         assert_eq!(
-            STANDARD.decode(native["data"].as_str().unwrap()).unwrap(),
+            STANDARD
+                .decode(native["images"][0]["data"].as_str().unwrap())
+                .unwrap(),
             image_bytes()
         );
         let prompt = &harness
@@ -4355,6 +4384,133 @@ mod tests {
         );
         let checkpoint = fs::read_to_string(directory.path().join("state.json")).unwrap();
         assert!(!checkpoint.contains("sentinel") && !checkpoint.contains(cached.to_str().unwrap()));
+    }
+
+    #[test]
+    fn image_reply_keeps_both_images_and_caption_in_one_submission() {
+        for provider in ["omp", "claude"] {
+            let (directory, harness, mut router) = fixture("running");
+            let current = STANDARD.decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC").unwrap();
+            {
+                let mut state = harness.lock();
+                state.agents[0]["provider"] = json!(provider);
+                state.native_images.insert("live-a".into());
+                state.photos.insert("referenced".into(), image_bytes());
+                state.photos.insert("current".into(), current.clone());
+            }
+            router.tick().unwrap();
+            let mut incoming = rich_update(1, router.state.topics[0].destination.clone().unwrap());
+            incoming.text = Some("/stop".into());
+            incoming.reply_photo = Some(super::super::ReplyPhoto {
+                photo: super::super::RemotePhoto {
+                    id: "referenced".into(),
+                    unique_id: "original-id".into(),
+                    size: None,
+                },
+                caption: Some("private original caption".into()),
+            });
+            incoming.photo = Some(super::super::RemotePhoto {
+                id: "current".into(),
+                unique_id: "current-id".into(),
+                size: None,
+            });
+            harness.lock().rich_updates.push(incoming.clone());
+            router.tick().unwrap();
+            router.tick().unwrap();
+            let calls = harness.lock().calls.clone();
+            let submissions: Vec<_> = calls
+                .iter()
+                .filter(|(name, _)| {
+                    matches!(
+                        name.as_str(),
+                        "send_image" | "send_message" | "interrupt_agent"
+                    )
+                })
+                .collect();
+            assert_eq!(submissions.len(), 1);
+            let (name, payload) = submissions[0];
+            let prompt = payload["text"].as_str().unwrap();
+            assert!(prompt.contains("private original caption") && prompt.contains("/stop"));
+            if provider == "omp" {
+                assert_eq!(name, "send_image");
+                let received: Vec<_> = payload["images"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|image| STANDARD.decode(image["data"].as_str().unwrap()).unwrap())
+                    .collect();
+                assert_eq!(received, vec![image_bytes(), current]);
+            } else {
+                assert_eq!(name, "send_message");
+                let files: Vec<_> = fs::read_dir(directory.path().join("state.media"))
+                    .unwrap()
+                    .map(|file| file.unwrap().path())
+                    .collect();
+                assert_eq!(files.len(), 2);
+                for path in files {
+                    assert!(prompt.contains(&serde_json::to_string(&path).unwrap()));
+                    assert_eq!(fs::metadata(&path).unwrap().mode() & 0o777, 0o600);
+                }
+            }
+            let checkpoint = fs::read_to_string(directory.path().join("state.json")).unwrap();
+            assert!(!checkpoint.contains("private original caption"));
+            assert!(!checkpoint.contains("original-id"));
+            incoming.sequence = 2;
+            harness.lock().photos.remove("referenced");
+            harness.lock().rich_updates.push(incoming);
+            let _ = router.tick();
+            assert_eq!(
+                harness
+                    .lock()
+                    .calls
+                    .iter()
+                    .filter(|(name, _)| matches!(
+                        name.as_str(),
+                        "send_image" | "send_message" | "interrupt_agent"
+                    ))
+                    .count(),
+                1,
+                "Missing reply image must not submit the new image alone"
+            );
+        }
+    }
+
+    #[test]
+    fn image_reply_with_voice_uses_the_transcribed_reply_as_native_caption() {
+        let (_directory, harness, mut router) =
+            voice_fixture("running", "Describe the highlighted area");
+        queue_voice(&router, &harness, 1);
+        {
+            let mut state = harness.lock();
+            state.native_images.insert("live-a".into());
+            state.photos.insert("referenced".into(), image_bytes());
+            state.rich_updates[0].reply_photo = Some(super::super::ReplyPhoto {
+                photo: super::super::RemotePhoto {
+                    id: "referenced".into(),
+                    unique_id: "original-id".into(),
+                    size: None,
+                },
+                caption: Some("Original diagram".into()),
+            });
+        }
+        router.tick().unwrap();
+        let state = harness.lock();
+        let submissions: Vec<_> = state
+            .calls
+            .iter()
+            .filter(|(name, _)| name == "send_image")
+            .collect();
+        assert_eq!(submissions.len(), 1);
+        let prompt = submissions[0].1["text"].as_str().unwrap();
+        assert!(prompt.contains("Original diagram"));
+        assert!(prompt.ends_with("Describe the highlighted area"));
+        assert_eq!(submissions[0].1["images"].as_array().unwrap().len(), 1);
+        assert!(state.sent.iter().any(|message| {
+            message["text"].as_str().is_some_and(|text| {
+                text.ends_with("\n\nDescribe the highlighted area")
+                    && !text.contains("Original diagram")
+            })
+        }));
     }
 
     #[test]

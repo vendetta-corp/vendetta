@@ -94,6 +94,8 @@ pub(crate) struct Incoming {
     pub voice: Option<RemoteVoice>,
     /// Replied-to voice note, verified as owner-authored in the same chat/topic.
     pub reply_voice: Option<RemoteVoice>,
+    /// Replied-to image and caption, verified as owner- or this-bot-authored in the same chat/topic.
+    pub reply_photo: Option<ReplyPhoto>,
     pub callback: Option<Callback>,
 }
 
@@ -102,6 +104,12 @@ pub(crate) struct RemotePhoto {
     pub id: String,
     pub unique_id: String,
     pub size: Option<u64>,
+}
+
+#[derive(Clone)]
+pub(crate) struct ReplyPhoto {
+    pub photo: RemotePhoto,
+    pub caption: Option<String>,
 }
 
 #[derive(Clone)]

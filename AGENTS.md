@@ -60,6 +60,11 @@ credentials, or network is required. Optional messaging is explicitly configured
   quoted transcription alongside the current message. Revalidate after each
   transcription, bound the combined prompt, and never submit a contextless reply
   on failure. Reply context is not a question answer or a Telegram command.
+  Image replies may reference owner- or configured-bot-authored images in the same
+  chat/topic. Preserve the referenced image, quoted caption, and current input.
+  Submit native images as one ordered batch (reference first, current image second),
+  limited to two images, 8 MiB each and 16 MiB total. Validate all before dispatch;
+  never send partial batches or use file-path fallback for native providers.
   After confirmed voice prompt submission, echo the exact transcription as plain
   text to its original messaging destination for chat history. Never echo failed
   or uncertain submissions as sent, persist the text locally, or replay an

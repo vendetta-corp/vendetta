@@ -373,7 +373,7 @@ impl Control {
     pub(crate) fn send_image(
         &mut self,
         id: &str,
-        image: &crate::media::Image,
+        images: &[crate::media::Image],
         text: &str,
     ) -> Result<Value> {
         let (_, agent) = match self.writable(id, true) {
@@ -388,7 +388,7 @@ impl Control {
             .get(id)
             .context("Agent identity unavailable")?
             .start;
-        match crate::interactive::send_image(&agent, start, image, text) {
+        match crate::interactive::send_image(&agent, start, images, text) {
             Ok(()) => Ok(json!({"id":id,"submitted":true,"completed":false})),
             Err(error) if crate::interactive::rejected(&error) => {
                 Ok(json!({"id":id,"submitted":false,"rejected":true}))

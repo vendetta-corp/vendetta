@@ -16,7 +16,7 @@ export type Answer = { id: string; selected_options: string[]; custom_input?: st
 export type Request = {
   v: 1; identity: Identity; op: "inspect" | "answer" | "image";
   question_id?: string; answers?: Answer[]; cancel?: boolean;
-  image?: { mime_type: string; data: string }; text?: string;
+  images?: Array<{ mime_type: string; data: string }>; text?: string;
 };
 export type Inspection = { question: Question | null; images_supported: boolean };
 export type InteractiveBridge = { close(): void };
@@ -27,7 +27,7 @@ type Options = {
   image?: (request: Request) => Promise<void>;
 };
 
-const MAX_BODY = 12 * 1024 * 1024;
+const MAX_BODY = 24 * 1024 * 1024;
 type RejectionCode = "stale_identity" | "stale_question" | "invalid_question" | "invalid_answer" | "invalid_request" | "busy" | "unsupported" | "unavailable";
 const rejectionKey = Symbol.for("muxscope.interactive.rejection");
 const rejectionHost = globalThis as typeof globalThis & {
@@ -76,18 +76,26 @@ function validRequest(value: unknown): value is Request {
         && (answer.custom_input === undefined || text(answer.custom_input, 16 * 1024))
         && (answer.note === undefined || text(answer.note, 16 * 1024)));
   }
-  if (value.op !== "image" || !keys(value, ["v", "identity", "op", "image", "text"])
-    || !record(value.image) || !keys(value.image, ["mime_type", "data"])
-    || !["image/png", "image/jpeg", "image/webp"].includes(value.image.mime_type as string)
-    || !text(value.image.data, Math.ceil(8 * 1024 * 1024 / 3) * 4)
-    || !value.image.data.length || value.image.data.length % 4 !== 0
-    || !/^[A-Za-z0-9+/]+={0,2}$/.test(value.image.data)
+  if (value.op !== "image" || !keys(value, ["v", "identity", "op", "images", "text"])
+    || !Array.isArray(value.images) || value.images.length < 1 || value.images.length > 2
     || (value.text !== undefined && !text(value.text, 64 * 1024))) return false;
-  const data = Buffer.from(value.image.data, "base64");
-  if (!data.length || data.length > 8 * 1024 * 1024 || data.toString("base64") !== value.image.data) return false;
-  return value.image.mime_type === "image/png" ? data.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
-    : value.image.mime_type === "image/jpeg" ? data[0] === 255 && data[1] === 216 && data[2] === 255
-    : data.toString("ascii", 0, 4) === "RIFF" && data.toString("ascii", 8, 12) === "WEBP";
+  let bytes = 0;
+  for (const image of value.images) {
+    if (!record(image) || !keys(image, ["mime_type", "data"])
+      || !["image/png", "image/jpeg", "image/webp"].includes(image.mime_type as string)
+      || !text(image.data, Math.ceil(8 * 1024 * 1024 / 3) * 4)
+      || !image.data.length || image.data.length % 4 !== 0
+      || !/^[A-Za-z0-9+/]+={0,2}$/.test(image.data)) return false;
+    const data = Buffer.from(image.data, "base64");
+    if (!data.length || data.length > 8 * 1024 * 1024 || data.toString("base64") !== image.data) return false;
+    bytes += data.length;
+    if (bytes > 16 * 1024 * 1024) return false;
+    const valid = image.mime_type === "image/png" ? data.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
+      : image.mime_type === "image/jpeg" ? data[0] === 255 && data[1] === 216 && data[2] === 255
+      : data.toString("ascii", 0, 4) === "RIFF" && data.toString("ascii", 8, 12) === "WEBP";
+    if (!valid) return false;
+  }
+  return true;
 }
 
 /** Reject unrepresentable dialogs rather than silently changing their meaning. */

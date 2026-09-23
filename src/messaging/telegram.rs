@@ -1,6 +1,6 @@
 use super::{
-    Callback, Destination, Format, Incoming, RemotePhoto, RemoteVoice, Rendered, TelegramSettings,
-    Transport,
+    Callback, Destination, Format, Incoming, RemotePhoto, RemoteVoice, Rendered, ReplyPhoto,
+    TelegramSettings, Transport,
 };
 use crate::media::{Image, MAX_IMAGE_BYTES};
 use crate::transcription::{Audio, MAX_AUDIO_BYTES, MAX_AUDIO_SECONDS};
@@ -765,6 +765,7 @@ fn decode_update(update: &Value, owner: i64, account: &str) -> Result<Incoming> 
         photo: None,
         voice: None,
         reply_voice: None,
+        reply_photo: None,
         callback: None,
     };
     // An update has one event. Unknown, edited, service, and mixed events fail
@@ -838,6 +839,34 @@ fn decode_update(update: &Value, owner: i64, account: &str) -> Result<Incoming> 
                 return Ok(incoming);
             };
             incoming.reply_voice = Some(voice);
+        }
+        // Presence matters: invalid referenced media must not become a new text turn.
+        if reply.get("photo").is_some() || reply.get("document").is_some() {
+            let bot = reply["from"]["is_bot"] == true
+                && reply["from"]["id"]
+                    .as_i64()
+                    .map(|id| id.to_string())
+                    .as_deref()
+                    == Some(account);
+            let owner =
+                reply["from"]["id"].as_i64() == Some(owner) && reply["from"]["is_bot"] == false;
+            if (!owner && !bot)
+                || reply["chat"]["id"] != message["chat"]["id"]
+                || reply["chat"]["type"] != "private"
+                || reply.get("message_thread_id") != message.get("message_thread_id")
+                || (reply["is_topic_message"] == true && incoming.destination.thread.is_none())
+                || !reply["message_id"].as_i64().is_some_and(|id| id > 0)
+                || !reply["date"].as_i64().is_some_and(|date| date > 0)
+            {
+                return Ok(incoming);
+            }
+            let Some((caption, Some(photo), None)) = message_content(reply, bot) else {
+                return Ok(incoming);
+            };
+            incoming.reply_photo = Some(ReplyPhoto {
+                photo,
+                caption: caption.map(str::to_owned),
+            });
         }
         if reply["from"]["is_bot"] == true
             && reply["from"]["id"]
@@ -2065,6 +2094,213 @@ mod tests {
 
     fn voice() -> RemoteVoice {
         remote_voice(&voice_message()["voice"]).unwrap()
+    }
+
+    #[test]
+    fn photo_reply_retains_owner_image_and_caption_separately_from_new_text() {
+        let mut original = photo_message();
+        original["caption"] = json!("Original image description");
+        let mut reply = message();
+        reply["text"] = json!("Explain the highlighted part.");
+        reply["reply_to_message"] = original;
+        let incoming = decode_update(&json!({"update_id":1,"message":reply}), 42, "123").unwrap();
+        assert!(incoming.authorized);
+        assert_eq!(
+            incoming.text.as_deref(),
+            Some("Explain the highlighted part.")
+        );
+        let referenced = incoming.reply_photo.unwrap();
+        assert_eq!(referenced.photo.id, "original");
+        assert_eq!(referenced.photo.unique_id, "unique");
+        assert_eq!(
+            referenced.caption.as_deref(),
+            Some("Original image description")
+        );
+        assert!(incoming.photo.is_none() && incoming.reply_voice.is_none());
+        assert!(incoming.reply_to.is_none());
+    }
+
+    #[test]
+    fn photo_reply_retains_this_bots_image_and_a_distinct_new_image() {
+        let mut original = photo_message();
+        original["from"] = json!({"id":123,"is_bot":true});
+        original["caption"] = json!("Generated image");
+        original["reply_markup"] = json!({"inline_keyboard":[]});
+        let mut reply = photo_message();
+        reply["photo"][1]["file_id"] = json!("new-image");
+        reply["caption"] = json!("Compare these images.");
+        reply["reply_to_message"] = original;
+        let incoming = decode_update(&json!({"update_id":1,"message":reply}), 42, "123").unwrap();
+        assert!(incoming.authorized);
+        assert_eq!(incoming.text.as_deref(), Some("Compare these images."));
+        assert_eq!(incoming.photo.unwrap().id, "new-image");
+        let referenced = incoming.reply_photo.unwrap();
+        assert_eq!(referenced.photo.id, "original");
+        assert_eq!(referenced.caption.as_deref(), Some("Generated image"));
+        assert!(incoming.reply_to.is_none());
+    }
+
+    #[test]
+    fn photo_replies_accept_supported_image_documents_and_absent_captions() {
+        for mime in ["image/jpeg", "image/png", "image/webp"] {
+            let mut original = message();
+            original.as_object_mut().unwrap().remove("text");
+            original["document"] = file_info("documents/image");
+            original["document"]["mime_type"] = json!(mime);
+            original["document"]["thumbnail"] = photo_size("not-the-image", 64, 64);
+            original["caption"] = json!("Document description");
+            let mut reply = message();
+            reply["reply_to_message"] = original;
+            let incoming =
+                decode_update(&json!({"update_id":1,"message":reply}), 42, "123").unwrap();
+            assert!(incoming.authorized, "{mime}");
+            let referenced = incoming.reply_photo.unwrap();
+            assert_eq!(referenced.photo.id, "original", "{mime}");
+            assert_eq!(referenced.caption.as_deref(), Some("Document description"));
+            assert_eq!(incoming.text.as_deref(), Some("owner request"));
+        }
+        let mut reply = message();
+        reply.as_object_mut().unwrap().remove("message_thread_id");
+        let mut original = photo_message();
+        original
+            .as_object_mut()
+            .unwrap()
+            .remove("message_thread_id");
+        reply["reply_to_message"] = original;
+        let incoming = decode_update(&json!({"update_id":1,"message":reply}), 42, "123").unwrap();
+        assert!(incoming.authorized);
+        assert!(incoming.reply_photo.unwrap().caption.is_none());
+    }
+
+    #[test]
+    fn photo_reply_rejects_foreign_or_malformed_context_without_new_input_fallback() {
+        for boundary in [
+            "sender",
+            "foreign_bot",
+            "owner_bot",
+            "bot_nonbot",
+            "chat",
+            "chat_type",
+            "topic",
+            "missing_topic",
+            "message_id",
+            "date",
+            "edited",
+            "service",
+            "mixed_text",
+            "mixed_voice",
+            "mixed_document",
+            "null_photo",
+            "empty_photo",
+            "dimensions",
+            "file_id",
+            "unique_id",
+            "size",
+            "caption_type",
+            "caption_size",
+            "unsupported_document",
+            "null_document",
+        ] {
+            let mut original = photo_message();
+            match boundary {
+                "sender" => original["from"]["id"] = json!(43),
+                "foreign_bot" => original["from"] = json!({"id":999,"is_bot":true}),
+                "owner_bot" => original["from"]["is_bot"] = json!(true),
+                "bot_nonbot" => original["from"] = json!({"id":123,"is_bot":false}),
+                "chat" => original["chat"]["id"] = json!(43),
+                "chat_type" => original["chat"]["type"] = json!("supergroup"),
+                "topic" => original["message_thread_id"] = json!(99),
+                "missing_topic" => {
+                    original
+                        .as_object_mut()
+                        .unwrap()
+                        .remove("message_thread_id");
+                }
+                "message_id" => original["message_id"] = json!(0),
+                "date" => original["date"] = json!(0),
+                "edited" => original["edit_date"] = json!(123),
+                "service" => original["forum_topic_created"] = json!({"name":"topic"}),
+                "mixed_text" => original["text"] = json!("Ambiguous image"),
+                "mixed_voice" => original["voice"] = voice_message()["voice"].clone(),
+                "mixed_document" => original["document"] = file_info("documents/image"),
+                "null_photo" => original["photo"] = Value::Null,
+                "empty_photo" => original["photo"] = json!([]),
+                "dimensions" => original["photo"][1]["width"] = json!(0),
+                "file_id" => original["photo"][1]["file_id"] = json!(""),
+                "unique_id" => original["photo"][1]["file_unique_id"] = json!(""),
+                "size" => original["photo"][1]["file_size"] = json!(MAX_IMAGE_BYTES + 1),
+                "caption_type" => original["caption"] = json!(42),
+                "caption_size" => original["caption"] = json!("x".repeat(1025)),
+                "unsupported_document" | "null_document" => {
+                    original.as_object_mut().unwrap().remove("photo");
+                    original["document"] = if boundary == "null_document" {
+                        Value::Null
+                    } else {
+                        let mut document = file_info("documents/file.pdf");
+                        document["mime_type"] = json!("application/pdf");
+                        document
+                    };
+                }
+                _ => unreachable!(),
+            }
+            let mut reply = photo_message();
+            reply["caption"] = json!("Must not submit this image or caption alone.");
+            reply["reply_to_message"] = original;
+            let incoming =
+                decode_update(&json!({"update_id":1,"message":reply}), 42, "123").unwrap();
+            assert!(!incoming.authorized, "{boundary}");
+            assert!(incoming.reply_photo.is_none(), "{boundary}");
+            assert!(
+                incoming.photo.is_none() && incoming.text.is_none(),
+                "{boundary}"
+            );
+        }
+    }
+
+    #[test]
+    fn nested_photo_context_cannot_authorize_outer_input_or_supply_indirect_media() {
+        for boundary in ["sender", "bot", "chat", "missing_content", "service"] {
+            let mut reply = message();
+            reply["reply_to_message"] = photo_message();
+            match boundary {
+                "sender" => reply["from"]["id"] = json!(43),
+                "bot" => reply["from"]["is_bot"] = json!(true),
+                "chat" => reply["chat"]["id"] = json!(43),
+                "missing_content" => {
+                    reply.as_object_mut().unwrap().remove("text");
+                }
+                "service" => reply["forum_topic_created"] = json!({"name":"topic"}),
+                _ => unreachable!(),
+            }
+            let incoming =
+                decode_update(&json!({"update_id":1,"message":reply}), 42, "123").unwrap();
+            assert!(!incoming.authorized, "{boundary}");
+            assert!(
+                incoming.reply_photo.is_none() && incoming.text.is_none(),
+                "{boundary}"
+            );
+        }
+        let mut reply = message();
+        reply["reply_to_message"] = message();
+        reply["reply_to_message"]["reply_to_message"] = photo_message();
+        let incoming = decode_update(&json!({"update_id":1,"message":reply}), 42, "123").unwrap();
+        assert!(incoming.authorized);
+        assert_eq!(incoming.text.as_deref(), Some("owner request"));
+        assert!(incoming.reply_photo.is_none());
+    }
+
+    #[test]
+    fn image_question_replies_preserve_question_identity_for_stale_reply_guards() {
+        let mut question = photo_message();
+        question["from"] = json!({"id":123,"is_bot":true});
+        question["reply_markup"] =
+            json!({"inline_keyboard":[[{"text":"One","callback_data":"q:nonce"}]]});
+        let mut reply = message();
+        reply["reply_to_message"] = question;
+        let incoming = decode_update(&json!({"update_id":1,"message":reply}), 42, "123").unwrap();
+        assert!(incoming.authorized);
+        assert_eq!(incoming.reply_to.as_deref(), Some("8"));
+        assert_eq!(incoming.reply_photo.unwrap().photo.id, "original");
     }
 
     #[test]

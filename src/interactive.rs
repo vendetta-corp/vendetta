@@ -16,7 +16,7 @@ use std::{
 
 const MAX_QUESTION_BYTES: usize = 64 * 1024;
 const MAX_RESPONSE_BYTES: usize = 128 * 1024;
-const MAX_REQUEST_BYTES: usize = 12 * 1024 * 1024;
+const MAX_REQUEST_BYTES: usize = 24 * 1024 * 1024;
 const MAX_ANSWER_TEXT: usize = 16 * 1024;
 const MAX_ID_BYTES: usize = 4096;
 const TIMEOUT: Duration = Duration::from_secs(3);
@@ -255,7 +255,7 @@ enum Operation<'a> {
         cancel: bool,
     },
     Image {
-        image: ImagePayload<'a>,
+        images: &'a [ImagePayload<'a>],
         text: &'a str,
     },
 }
@@ -263,7 +263,7 @@ enum Operation<'a> {
 #[derive(Serialize)]
 struct ImagePayload<'a> {
     mime_type: &'a str,
-    data: &'a str,
+    data: String,
 }
 
 fn supported(provider: &str) -> bool {
@@ -328,11 +328,11 @@ pub(crate) fn answer(
         .answer(question_id, answers, cancel)
 }
 
-pub(crate) fn send_image(agent: &Agent, start: &str, image: &Image, text: &str) -> Result<()> {
+pub(crate) fn send_image(agent: &Agent, start: &str, images: &[Image], text: &str) -> Result<()> {
     directory()
         .and_then(|directory| Client::new(agent, start, directory))
         .map_err(|_| rejection("Native image target is unavailable"))?
-        .send_image(image, text)
+        .send_image(images, text)
 }
 
 struct Client {
@@ -442,8 +442,17 @@ impl Client {
         Ok(())
     }
 
-    fn send_image(&self, image: &Image, text: &str) -> Result<()> {
+    fn send_image(&self, images: &[Image], text: &str) -> Result<()> {
         let preflight = || -> Result<()> {
+            ensure!(
+                (1..=2).contains(&images.len())
+                    && images
+                        .iter()
+                        .map(|image| image.bytes().len())
+                        .sum::<usize>()
+                        <= 16 * 1024 * 1024,
+                "Native image input requires 1–2 images totaling at most 16 MiB"
+            );
             ensure!(
                 text.len() <= MAX_QUESTION_BYTES,
                 "Native image caption exceeds limit"
@@ -458,13 +467,16 @@ impl Client {
             Ok(())
         };
         preflight().map_err(|_| rejection("Native image input is not ready"))?;
-        let encoded = base64::engine::general_purpose::STANDARD.encode(image.bytes());
+        let payloads: Vec<_> = images
+            .iter()
+            .map(|image| ImagePayload {
+                mime_type: image.mime(),
+                data: base64::engine::general_purpose::STANDARD.encode(image.bytes()),
+            })
+            .collect();
         let response = self
             .exchange(Operation::Image {
-                image: ImagePayload {
-                    mime_type: image.mime(),
-                    data: &encoded,
-                },
+                images: &payloads,
                 text,
             })?
             .ok_or_else(|| anyhow!("Native interaction is unavailable"))?;
@@ -1312,28 +1324,58 @@ mod tests {
     }
 
     #[test]
-    fn delivers_image_bytes_and_caption_with_native_acknowledgement() {
+    fn delivers_image_batches_and_caption_with_one_native_acknowledgement() {
+        for count in [1, 2] {
+            let fixture = Fixture::new();
+            let server = fixture.serve(vec![
+                fixture.response(None, None),
+                fixture.response(None, Some(true)),
+            ]);
+            let mut images = vec![image()];
+            if count == 2 {
+                let mut bytes = image().bytes().to_vec();
+                bytes.push(0);
+                images.push(Image::from_bytes(bytes).unwrap());
+            }
+            fixture
+                .client
+                .send_image(&images, "Caption with \"quotes\"\nand Unicode é")
+                .unwrap();
+            let requests = server.join().unwrap();
+            assert_eq!(requests.len(), 2);
+            assert_eq!(requests[1]["op"], "image");
+            assert!(requests[1].get("image").is_none());
+            let submitted = requests[1]["images"].as_array().unwrap();
+            assert_eq!(submitted.len(), images.len());
+            for (payload, image) in submitted.iter().zip(&images) {
+                assert_eq!(payload["mime_type"], image.mime());
+                let bytes = base64::engine::general_purpose::STANDARD
+                    .decode(payload["data"].as_str().unwrap())
+                    .unwrap();
+                assert_eq!(bytes, image.bytes());
+            }
+            assert_eq!(
+                requests[1]["text"],
+                "Caption with \"quotes\"\nand Unicode é"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_image_batches_and_captions_before_dispatch() {
         let fixture = Fixture::new();
-        let server = fixture.serve(vec![
-            fixture.response(None, None),
-            fixture.response(None, Some(true)),
-        ]);
-        let image = image();
-        fixture
-            .client
-            .send_image(&image, "Caption with \"quotes\"\nand Unicode é")
-            .unwrap();
-        let requests = server.join().unwrap();
-        assert_eq!(requests[1]["op"], "image");
-        assert_eq!(requests[1]["image"]["mime_type"], "image/png");
-        let bytes = base64::engine::general_purpose::STANDARD
-            .decode(requests[1]["image"]["data"].as_str().unwrap())
-            .unwrap();
-        assert_eq!(bytes, image.bytes());
-        assert_eq!(
-            requests[1]["text"],
-            "Caption with \"quotes\"\nand Unicode é"
-        );
+        for images in [vec![], vec![image(), image(), image()]] {
+            assert!(rejected(
+                &fixture.client.send_image(&images, "").unwrap_err()
+            ));
+        }
+        assert!(rejected(
+            &fixture
+                .client
+                .send_image(&[image()], &"x".repeat(64 * 1024 + 1))
+                .unwrap_err()
+        ));
+        fixture.no_dispatch();
     }
 
     #[test]
@@ -1344,7 +1386,7 @@ mod tests {
                 fixture.response(if pending { Some(question()) } else { None }, None);
             response["images_supported"] = json!(pending);
             let server = fixture.serve(vec![response]);
-            assert!(fixture.client.send_image(&image(), "").is_err());
+            assert!(fixture.client.send_image(&[image()], "").is_err());
             server.join().unwrap();
             fixture.no_dispatch();
         }
@@ -1353,7 +1395,7 @@ mod tests {
             fixture.response(None, None),
             fixture.response(None, None),
         ]);
-        assert!(fixture.client.send_image(&image(), "").is_err());
+        assert!(fixture.client.send_image(&[image(), image()], "").is_err());
         server.join().unwrap();
     }
 }

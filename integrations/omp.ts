@@ -203,7 +203,7 @@ export default function muxscope(pi: ExtensionAPI) {
         const current = identity();
         if (!current || current.session_id !== request.identity.session_id) throw rejection("stale_identity");
         if (!context || asks || pending || questions.size || approvals.size || imageReserved) throw rejection("busy");
-        if (!request.image) throw rejection("invalid_request");
+        if (!request.images) throw rejection("invalid_request");
         const target = context;
         const model = target.model;
         const lifecycle = generation.signal;
@@ -222,7 +222,7 @@ export default function muxscope(pi: ExtensionAPI) {
         imageReserved = true;
         try {
           pi.sendUserMessage([{ type: "text", text: request.text ?? "" },
-            { type: "image", data: request.image.data, mimeType: request.image.mime_type }]);
+            ...request.images.map(image => ({ type: "image" as const, data: image.data, mimeType: image.mime_type }))]);
           imageReserved = false;
         } catch {
           // A void native call may throw after enqueueing. Keep its reservation.

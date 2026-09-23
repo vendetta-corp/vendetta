@@ -475,10 +475,12 @@ test("opencode sends images and literal captions to the same idle or running nat
   await withPlugin(async ({ emit, rpc, native, state }) => {
     await emit("session.created", { info: { id: "root" } });
     const image = { mime_type: "image/png", data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jB1sAAAAASUVORK5CYII=" };
-    const request = { op: "image" as const, image, text: "/literal caption\nWhat is in this image?" };
+    const second = { mime_type: "image/jpeg", data: "/9j/2Q==" };
+    const request = { op: "image" as const, images: [image], text: "/literal caption\nWhat is in this image?" };
     expect(await rpc(request)).toMatchObject({ ok: true, submitted: true });
     // A native busy status is safe even before the observer receives its event.
     native.statuses.root = { type: "busy" };
+    request.images.push(second);
     expect(await rpc(request)).toMatchObject({ ok: true, submitted: true });
     await emit("session.status", { sessionID: "root", status: { type: "retry" } });
     native.statuses.root = { type: "retry" };
@@ -490,7 +492,30 @@ test("opencode sends images and literal captions to the same idle or running nat
         { type: "file", mime: image.mime_type, url: `data:${image.mime_type};base64,${image.data}` },
       ] },
     };
-    expect(native.calls.filter(call => call.method === "POST")).toEqual([submission, submission, submission]);
+    const batch = {
+      ...submission, body: { parts: [...submission.body.parts,
+        { type: "file", mime: second.mime_type, url: `data:${second.mime_type};base64,${second.data}` },
+      ] },
+    };
+    expect(native.calls.filter(call => call.method === "POST")).toEqual([submission, batch, batch]);
+  });
+});
+
+test("opencode rejects invalid and legacy image batches before native API dispatch", async () => {
+  await withPlugin(async ({ emit, rpc, native }) => {
+    await emit("session.created", { info: { id: "root" } });
+    const image = { mime_type: "image/png", data: "iVBORw0KGgo=" };
+    const invalid = [
+      { image }, { images: [image], image }, { images: [] },
+      { images: [image, image, image] },
+      { images: [image, { ...image, mime_type: "image/jpeg" }] },
+      { images: [image, { ...image, data: "not base64" }] },
+    ];
+    for (const payload of invalid) {
+      expect(await rpc({ op: "image", ...payload }))
+        .toMatchObject({ ok: false, error: "invalid_request", rejected: true });
+    }
+    expect(native.calls).toEqual([]);
   });
 });
 
@@ -499,7 +524,7 @@ test("opencode blocks images for native and observed questions and permissions w
     await emit("session.created", { info: { id: "root" } });
     await emit("session.status", { sessionID: "root", status: { type: "busy" } });
     native.statuses.root = { type: "busy" };
-    const request = { op: "image" as const, image: { mime_type: "image/png", data: "iVBORw0KGgo=" } };
+    const request = { op: "image" as const, images: [{ mime_type: "image/png", data: "iVBORw0KGgo=" }] };
     pending.set("question", nativeQuestion());
     expect(await rpc(request)).toMatchObject({ ok: false, error: "busy", rejected: true });
     pending.clear();
@@ -523,7 +548,7 @@ test.each(["approval", "question", "switch", "turn-end"] as const)(
       const entered = Promise.withResolvers<void>();
       const release = Promise.withResolvers<Response>();
       native.list = () => { entered.resolve(); return release.promise; };
-      const sending = rpc({ op: "image", image: { mime_type: "image/png", data: "iVBORw0KGgo=" } });
+      const sending = rpc({ op: "image", images: [{ mime_type: "image/png", data: "iVBORw0KGgo=" }] });
       await entered.promise;
       if (change === "approval") await emit("permission.asked", { sessionID: "root", id: "approval" });
       if (change === "question") await emit("question.asked", { sessionID: "root", id: "question" });
@@ -543,7 +568,7 @@ test("opencode accepts an idle-to-running race without interrupting the native t
       await emit("session.status", { sessionID: "root", status: { type: "busy" } });
       return Response.json([]);
     };
-    expect(await rpc({ op: "image", image: { mime_type: "image/png", data: "iVBORw0KGgo=" } }))
+    expect(await rpc({ op: "image", images: [{ mime_type: "image/png", data: "iVBORw0KGgo=" }] }))
       .toMatchObject({ ok: true, submitted: true });
     expect(native.calls.filter(call => call.method === "POST").map(call => call.path))
       .toEqual(["/session/root/prompt_async"]);
@@ -555,7 +580,7 @@ test.each([null, [], { root: null }, { root: {} }, { root: { type: "unknown" } }
     await withPlugin(async ({ emit, rpc, native }) => {
       await emit("session.created", { info: { id: "root" } });
       native.status = async () => Response.json(status);
-      expect(await rpc({ op: "image", image: { mime_type: "image/png", data: "iVBORw0KGgo=" } }))
+      expect(await rpc({ op: "image", images: [{ mime_type: "image/png", data: "iVBORw0KGgo=" }] }))
         .toMatchObject({ ok: false, error: "unavailable", rejected: true });
       expect(native.calls.some(call => call.method === "POST")).toBe(false);
     });
@@ -566,7 +591,7 @@ test("opencode rejects unavailable native image status before dispatch", async (
   await withPlugin(async ({ emit, rpc, native }) => {
     await emit("session.created", { info: { id: "root" } });
     native.status = async () => { throw new Error("PRIVATE STATUS ERROR"); };
-    expect(await rpc({ op: "image", image: { mime_type: "image/png", data: "iVBORw0KGgo=" } }))
+    expect(await rpc({ op: "image", images: [{ mime_type: "image/png", data: "iVBORw0KGgo=" }] }))
       .toMatchObject({ ok: false, error: "unavailable", rejected: true });
     expect(native.calls.some(call => call.method === "POST")).toBe(false);
   });
@@ -612,7 +637,8 @@ test.each(["answer", "image"] as const)("opencode retains an unknown %s outcome 
     native.mutation = () => { accepted.resolve(); return receipt.promise; };
     const request = op === "answer"
       ? { op, question_id: question.id, cancel: true }
-      : { op, image: { mime_type: "image/png", data: "iVBORw0KGgo=" }, text: "PRIVATE CAPTION" };
+      : { op, images: [{ mime_type: "image/png", data: "iVBORw0KGgo=" },
+        { mime_type: "image/jpeg", data: "/9j/2Q==" }], text: "PRIVATE CAPTION" };
     const result = rpc(request);
     await accepted.promise;
     try {
@@ -638,7 +664,8 @@ test.each(["answer", "image"] as const)("opencode does not classify matching-str
     native.mutation = async () => { throw new Error("stale_question"); };
     const request = op === "answer"
       ? { op, question_id: question.id, cancel: true }
-      : { op, image: { mime_type: "image/png", data: "iVBORw0KGgo=" } };
+      : { op, images: [{ mime_type: "image/png", data: "iVBORw0KGgo=" },
+        { mime_type: "image/jpeg", data: "/9j/2Q==" }] };
     expect(await rpc(request)).toMatchObject({ ok: false, error: "internal", rejected: false });
     if (op === "image") {
       await emit("session.status", { sessionID: "root", status: { type: "busy" } });

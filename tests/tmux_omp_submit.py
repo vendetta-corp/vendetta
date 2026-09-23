@@ -1,16 +1,19 @@
 #!/usr/bin/env python3
 """Check MCP prompt submission in real OMP with owned tmux and loopback model traffic."""
 import argparse
+import base64
 import http.server
 import json
 import os
 from pathlib import Path
 import shutil
 import socket as socket_module
+import struct
 import subprocess
 import tempfile
 import threading
 import time
+import zlib
 
 import tmux_mcp
 
@@ -180,15 +183,25 @@ def main():
                 start = tmux_mcp.process_start(agent['pid'])
                 bridge = directory / 'state/muxscope/interactive' / f'omp-{agent["pid"]}-{start}.sock'
                 wait_for(bridge.exists, 'Native OMP image bridge did not start')
-                photo = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII='
-                caption = 'Owned running photo caption.'
+                def photo(color):
+                    def chunk(kind, data):
+                        return struct.pack('>I', len(data)) + kind + data + struct.pack(
+                            '>I', zlib.crc32(kind + data))
+                    header = struct.pack('>IIBBBBB', 8, 8, 8, 2, 0, 0, 0)
+                    pixels = (b'\0' + bytes(color) * 8) * 8
+                    png = b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', header) + chunk(
+                        b'IDAT', zlib.compress(pixels)) + chunk(b'IEND', b'')
+                    return {'mime_type': 'image/png', 'data': base64.b64encode(png).decode()}
+
+                photos = [photo((255, 0, 0)), photo((0, 0, 255))]
+                caption = 'Original red photo caption.\nCompare with the new blue photo.'
                 with socket_module.socket(socket_module.AF_UNIX) as connection:
                     connection.settimeout(10)
                     connection.connect(str(bridge))
                     connection.sendall((json.dumps({
                         'v': 1, 'identity': {'provider': 'omp', 'pid': agent['pid'],
                                              'process_start': start, 'session_id': agent['session_id']},
-                        'op': 'image', 'image': {'mime_type': 'image/png', 'data': photo},
+                        'op': 'image', 'images': photos,
                         'text': caption,
                     }) + '\n').encode())
                     with connection.makefile('rb') as response:
@@ -202,11 +215,13 @@ def main():
                 assert any(block.get('type') == 'text' and block['text'].endswith(caption)
                            for block in content), 'Native image caption was lost'
                 images = [block['image_url']['url'] for block in content if block.get('type') == 'image_url']
-                assert len(images) == 1 and images[0].startswith('data:image/'), \
-                    'Native image was lost or duplicated'
+                assert len(images) == 2 and all(image.startswith('data:image/') for image in images), \
+                    'Native image batch was lost, split, or duplicated'
+                assert images[0] != images[1], 'Native batch lost the distinct second image'
                 wait_for(lambda: 'OWNED_SUBMISSION_CONFIRMED_7' in screen(),
                          'OMP did not render the running image response')
-                print('PASS real running OMP photo: native image and caption reach model once')
+                assert len(requests) == 7, 'Native image batch was replayed'
+                print('PASS real running OMP photo batch: two distinct images and caption reach model once')
                 agent = wait_for(idle, 'OMP did not become ready for shutdown verification')
                 transcripts = {path: path.stat().st_size
                                for path in (directory / 'sessions').rglob('*.jsonl')}
