@@ -1991,6 +1991,8 @@ fn status_url(value: &str, guild: &str) -> bool {
 fn status_text(value: &Value, limit: usize, guild: &str) -> Result<String> {
     let text = value
         .as_str()
+        // Discord strips surrounding whitespace from native embed text.
+        .map(str::trim)
         .ok_or_else(|| anyhow!("Discord status text is missing"))?;
     ensure!(
         !text.is_empty() && !text.contains('\0') && text.encode_utf16().count() <= limit,
@@ -2841,6 +2843,63 @@ mod tests {
             assert!(client.create_status(&destination(), &bad).is_err());
         }
         assert!(server.requests().is_empty());
+    }
+
+    #[test]
+    fn dashboard_receipt_trimming_does_not_lose_creation_or_repeat_edits() {
+        use super::super::presentation::{self, StatusEntry, StatusKind};
+        let stored = Arc::new(Mutex::new(None::<Value>));
+        let received = stored.clone();
+        let server = Server::new(move |request| {
+            if request.method == "POST" && request.path == "/channels/200/messages" {
+                let payload = request.json();
+                let mut receipt =
+                    message("400", "200", "123", payload["content"].as_str().unwrap());
+                receipt["embeds"] = payload["embeds"].clone();
+                receipt["components"] = payload["components"].clone();
+                receipt["flags"] = payload["flags"].clone();
+                let description = receipt["embeds"][0]["description"]
+                    .as_str()
+                    .unwrap()
+                    .trim()
+                    .to_owned();
+                receipt["embeds"][0]["description"] = json!(description);
+                receipt["embeds"][0]["type"] = json!("rich");
+                receipt["embeds"][0]["content_scan_version"] = json!(0);
+                receipt["pinned"] = json!(true);
+                *received.lock() = Some(receipt.clone());
+                return Reply::json(receipt);
+            }
+            if request.method == "GET" && request.path == "/channels/200/messages/400" {
+                return Reply::json(received.lock().clone().unwrap());
+            }
+            ordinary_reply(request)
+        });
+        let mut client = server.connect();
+        let rendered = presentation::dashboard(&[StatusEntry {
+            project: "project".into(),
+            title: "Conversation".into(),
+            provider: "omp".into(),
+            kind: StatusKind::Ready,
+            updated_ms: 0,
+            channel_url: "https://discord.com/channels/100/300".into(),
+            latest_url: None,
+            control_token: None,
+            can_stop: false,
+        }])
+        .remove(0);
+        assert_eq!(
+            client.create_status(&root(), &rendered).unwrap(),
+            StatusCreateOutcome::Created("400".into())
+        );
+        assert!(client.reconcile_status(&root(), "400", &rendered).unwrap());
+        let writes: Vec<_> = server
+            .requests()
+            .into_iter()
+            .filter(|request| request.method != "GET")
+            .collect();
+        assert_eq!(writes.len(), 1);
+        assert_eq!(writes[0].method, "POST");
     }
 
     #[test]
