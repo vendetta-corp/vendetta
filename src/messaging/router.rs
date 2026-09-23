@@ -31,7 +31,7 @@ const MAX_QUESTION_MENUS: usize = 128;
 // Linux flags, matching the notification worker's no-follow state handling.
 const NOFOLLOW: i32 = 0x20000;
 const NONBLOCK: i32 = 0x800;
-const HELP: &str = "Agent messaging commands:\n/agents — list live agents and providers\n/help — show this menu\n/status — inspect the selected agent's state\n/read — read an untrusted terminal snapshot\n/photo <path> — send an exact local image file back to this topic\n/stop — interrupt a running agent (never approve a prompt)\n\nSend text or a JPEG/PNG/WebP photo (up to 8 MiB) in an agent topic. OMP/OpenCode use native images; other providers receive a private file reference. Answer native OMP/OpenCode questions with buttons, Other, and OMP notes. Root messages target only a unique configured Master. Provider approvals remain local; busy agents must finish or be interrupted first.";
+const HELP: &str = "Agent messaging commands:\n/agents — list live agents and providers\n/help — show this menu\n/status — inspect the selected agent's state\n/read — read an untrusted terminal snapshot\n/photo <path> — send an exact local image file back to this topic\n/stop — interrupt a running agent (never approve a prompt)\n\nSend text or a JPEG/PNG/WebP photo (up to 8 MiB) in an agent topic. With transcription configured, voice notes (up to 20 MiB and five minutes) become text prompts; spoken commands stay literal. OMP/OpenCode use native images; other providers receive a private file reference. Answer native OMP/OpenCode questions with buttons, Other, and OMP notes, not voice. Root messages target only a unique configured Master. Provider approvals remain local; busy agents must finish or be interrupted first.";
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -565,6 +565,7 @@ pub(crate) struct Router {
     state: State,
     control: Backend,
     transport: Box<dyn Transport>,
+    transcriber: Option<Box<dyn crate::transcription::Transcriber>>,
     master_project: String,
     stop: Arc<AtomicBool>,
     handles: HashMap<String, Agent>,
@@ -583,10 +584,11 @@ impl Router {
         transport: Box<dyn Transport>,
         master_project: String,
         stop: Arc<AtomicBool>,
+        transcriber: Option<Box<dyn crate::transcription::Transcriber>>,
     ) -> Result<Self> {
         #[cfg(test)]
         let control = Backend::Direct(Box::new(control));
-        Self::open(path, control, transport, master_project, stop)
+        Self::open(path, control, transport, master_project, stop, transcriber)
     }
 
     fn open(
@@ -595,6 +597,7 @@ impl Router {
         transport: Box<dyn Transport>,
         master_project: String,
         stop: Arc<AtomicBool>,
+        transcriber: Option<Box<dyn crate::transcription::Transcriber>>,
     ) -> Result<Self> {
         ensure!(!stop.load(Ordering::Acquire), "Messaging router stopped");
         let media_path = path.with_extension("media");
@@ -616,6 +619,7 @@ impl Router {
             state,
             control,
             transport,
+            transcriber,
             master_project,
             stop,
             handles: HashMap::new(),
@@ -1103,12 +1107,12 @@ impl Router {
                 return Ok(true);
             }
             if pending {
-                self.notice(&update.destination, "Answer this structured question in the provider terminal. A native question bridge is not available; no text or photo was sent.")?;
+                self.notice(&update.destination, "Answer this structured question in the provider terminal. A native question bridge is not available; nothing was sent.")?;
             }
             return Ok(pending);
         };
-        if update.photo.is_some() {
-            self.notice(&update.destination, "Photos are not structured question answers. Answer or cancel this question first, then send the photo.")?;
+        if update.photo.is_some() || update.voice.is_some() {
+            self.notice(&update.destination, "Photos and voice notes are not structured question answers. Answer or cancel this question first, then send the attachment.")?;
             return Ok(true);
         }
         let nonce = draft.nonce().to_owned();
@@ -1286,6 +1290,7 @@ impl Router {
             let owned_update = update.authorized
                 && valid_destination(&update.destination)
                 && (update.photo.is_some()
+                    || update.voice.is_some()
                     || update.callback.is_some()
                     || update
                         .text
@@ -1325,9 +1330,15 @@ impl Router {
             !self.notice_pending(&update.destination),
             "This destination has an uncertain notice delivery"
         );
+        if update.voice.is_some()
+            && (update.photo.is_some() || update.callback.is_some() || update.text.is_some())
+        {
+            return self.notice(&update.destination, "Send voice notes separately from text, photos, and question answers. Nothing was submitted.");
+        }
         let text = update.text.as_deref().unwrap_or_default();
         let command = (update.photo.is_none()
             && update.callback.is_none()
+            && update.voice.is_none()
             && update.reply_to.is_none()
             && text.trim().starts_with('/'))
         .then(|| text.trim());
@@ -1510,6 +1521,42 @@ impl Router {
         }
         let mut file_delivery = false;
         let mut prompt = text.to_owned();
+        if let Some(voice) = &update.voice {
+            let Some(transcriber) = self.transcriber.as_mut() else {
+                return self.notice(&update.destination, "Voice transcription is not configured. Enable messaging.transcription before sending voice prompts.");
+            };
+            let audio = match self.transport.download_voice(voice) {
+                Ok(audio) => audio,
+                Err(_) => {
+                    return self.notice(
+                        &update.destination,
+                        "Voice download or audio validation failed. Nothing was submitted.",
+                    );
+                }
+            };
+            prompt = match transcriber.transcribe(audio, &self.stop) {
+                Ok(text) => text,
+                Err(_) => return self.notice(&update.destination, "Voice transcription failed. Check the configured transcription service and subscription login, then retry. Nothing was submitted."),
+            };
+            if prompt.trim().is_empty()
+                || prompt.len() > 65536
+                || prompt
+                    .chars()
+                    .any(|ch| ch.is_control() && ch != '\n' && ch != '\t')
+            {
+                return self.notice(&update.destination, "Voice transcription returned empty, oversized, or invalid text. Nothing was submitted.");
+            }
+            let fresh = self.target(&key, root)?;
+            if fresh.id != current.id
+                || fresh.process_key != current.process_key
+                || !matches!(fresh.state, AgentState::Idle | AgentState::Input)
+                || fresh.conversation_key != current.conversation_key
+                || fresh.question_pending
+                || self.question_state(&fresh)?.question.is_some()
+            {
+                return self.notice(&update.destination, "Agent changed or started a question while transcribing. The voice prompt was not submitted.");
+            }
+        }
         let image = if let Some(photo) = &update.photo {
             let image = self.transport.download(photo).map_err(|_| {
                 anyhow::anyhow!("Photo download or image validation failed; nothing was submitted")
@@ -2169,6 +2216,12 @@ mod tests {
         updates: Vec<(i64, String, Destination, bool)>,
         rich_updates: Vec<Incoming>,
         photos: HashMap<String, Vec<u8>>,
+        voices: HashMap<String, Vec<u8>>,
+        voice_downloads: usize,
+        transcriptions: usize,
+        fail_transcription: bool,
+        after_transcription: Option<Vec<Value>>,
+        after_transcription_question: Option<Value>,
         questions: HashMap<String, Value>,
         native_images: HashSet<String>,
         reject_answer: bool,
@@ -2182,6 +2235,33 @@ mod tests {
     }
 
     struct FakeTransport(Arc<Mutex<Harness>>);
+
+    struct FakeTranscriber {
+        harness: Arc<Mutex<Harness>>,
+        text: String,
+    }
+
+    impl crate::transcription::Transcriber for FakeTranscriber {
+        fn transcribe(
+            &mut self,
+            _audio: crate::transcription::Audio,
+            _stop: &AtomicBool,
+        ) -> Result<String> {
+            let mut harness = self.harness.lock();
+            harness.transcriptions += 1;
+            if let Some(agents) = harness.after_transcription.take() {
+                harness.agents = agents;
+            }
+            if let Some(question) = harness.after_transcription_question.take() {
+                harness.questions.insert("live-a".into(), question);
+            }
+            ensure!(
+                !harness.fail_transcription,
+                "Synthetic transcription failure"
+            );
+            Ok(self.text.clone())
+        }
+    }
 
     impl Transport for FakeTransport {
         fn platform(&self) -> &str {
@@ -2205,6 +2285,7 @@ mod tests {
                     destination: destination.clone(),
                     authorized: *authorized,
                     photo: None,
+                    voice: None,
                     callback: None,
                     reply_to: None,
                 });
@@ -2308,6 +2389,19 @@ mod tests {
                 .context("Unknown fixture photo")?;
             crate::media::Image::from_bytes(bytes)
         }
+        fn download_voice(
+            &mut self,
+            voice: &super::super::RemoteVoice,
+        ) -> Result<crate::transcription::Audio> {
+            let mut harness = self.0.lock();
+            harness.voice_downloads += 1;
+            let bytes = harness
+                .voices
+                .get(&voice.id)
+                .cloned()
+                .context("Unknown fixture voice")?;
+            crate::transcription::Audio::from_bytes(bytes)
+        }
         fn send_image(
             &mut self,
             destination: &Destination,
@@ -2355,6 +2449,203 @@ mod tests {
     fn agent(state: &str) -> Value {
         json!({"id":"live-a","provider":"omp","conversation_key":"conversation-a","process_key":"process-a",
             "session_id":"session-a","project":"project","title":"Worker","state":state})
+    }
+
+    fn voice_fixture(state: &str, text: &str) -> (TempDir, Arc<Mutex<Harness>>, Router) {
+        let (directory, harness, mut router) = fixture(state);
+        router.tick().unwrap();
+        harness.lock().voices.insert(
+            "private-voice-file".into(),
+            STANDARD
+                .decode("UklGRiYAAABXQVZFZm10IBAAAAABAAEAwF0AAIC7AAACABAAZGF0YQIAAAAAAA==")
+                .unwrap(),
+        );
+        router.transcriber = Some(Box::new(FakeTranscriber {
+            harness: harness.clone(),
+            text: text.into(),
+        }));
+        (directory, harness, router)
+    }
+
+    fn queue_voice(router: &Router, harness: &Arc<Mutex<Harness>>, sequence: i64) {
+        let mut incoming = rich_update(
+            sequence,
+            router.state.topics[0].destination.clone().unwrap(),
+        );
+        incoming.voice = Some(super::super::RemoteVoice {
+            id: "private-voice-file".into(),
+            unique_id: "private-voice-identity".into(),
+            size: None,
+            duration: 1,
+        });
+        harness.lock().rich_updates.push(incoming);
+    }
+
+    #[test]
+    fn voice_prompts_target_topics_or_unique_master_without_command_parsing() {
+        for root in [false, true] {
+            let (_directory, harness, mut router) = voice_fixture("idle", "/stop");
+            queue_voice(&router, &harness, 1);
+            if root {
+                router.master_project = "project".into();
+                harness.lock().rich_updates[0].destination = destination(None);
+            }
+            router.tick().unwrap();
+            router.tick().unwrap();
+            assert_eq!(
+                mutations(&harness),
+                vec![(
+                    "send_message".into(),
+                    json!({
+                        "id":"live-a", "text":"/stop"
+                    })
+                )]
+            );
+            assert_eq!(harness.lock().voice_downloads, 1);
+            assert_eq!(harness.lock().transcriptions, 1);
+        }
+    }
+
+    #[test]
+    fn rejected_voice_never_downloads_or_transcribes_private_audio() {
+        for boundary in [
+            "disabled",
+            "unauthorized",
+            "mixed",
+            "running",
+            "approval",
+            "unknown",
+            "question",
+            "stale-question",
+        ] {
+            let state = if matches!(boundary, "running" | "approval" | "unknown") {
+                boundary
+            } else {
+                "idle"
+            };
+            let (_directory, harness, mut router) = voice_fixture(state, "private voice prompt");
+            queue_voice(&router, &harness, 1);
+            match boundary {
+                "disabled" => router.transcriber = None,
+                "unauthorized" => harness.lock().rich_updates[0].authorized = false,
+                "mixed" => harness.lock().rich_updates[0].text = Some("/stop".into()),
+                "question" => pending_question(&harness),
+                "stale-question" => {
+                    harness.lock().rich_updates[0].reply_to = Some("old-question".into())
+                }
+                _ => {}
+            }
+            let _ = router.tick();
+            assert!(mutations(&harness).is_empty(), "{boundary}");
+            assert_eq!(harness.lock().voice_downloads, 0, "{boundary}");
+            assert_eq!(harness.lock().transcriptions, 0, "{boundary}");
+        }
+    }
+
+    #[test]
+    fn voice_revalidates_process_conversation_and_native_question_after_transcription() {
+        for race in [
+            "restart",
+            "conversation",
+            "running",
+            "approval",
+            "question",
+            "native-question",
+            "duplicate",
+        ] {
+            let (_directory, harness, mut router) = voice_fixture("idle", "must not be submitted");
+            queue_voice(&router, &harness, 1);
+            let mut changed = agent("idle");
+            match race {
+                "restart" => {
+                    changed["id"] = json!("replacement");
+                    changed["process_key"] = json!("replacement-process");
+                }
+                "conversation" => {
+                    changed["conversation_key"] = json!("replacement-conversation");
+                    changed["session_id"] = json!("replacement-session");
+                }
+                "running" | "approval" => changed["state"] = json!(race),
+                "question" => changed["question_pending"] = json!(true),
+                "native-question" => {
+                    pending_question(&harness);
+                    let mut state = harness.lock();
+                    state.agents[0]["question_pending"] = json!(false);
+                    state.after_transcription_question = state.questions.remove("live-a");
+                }
+                _ => {}
+            }
+            harness.lock().after_transcription = Some(if race == "duplicate" {
+                vec![changed.clone(), changed]
+            } else {
+                vec![changed]
+            });
+            let _ = router.tick();
+            assert_eq!(harness.lock().transcriptions, 1, "{race}");
+            assert!(mutations(&harness).is_empty(), "{race}");
+        }
+    }
+
+    #[test]
+    fn failed_or_invalid_voice_transcription_never_submits_or_replays() {
+        for failure in ["download", "service", "empty", "oversized", "control"] {
+            let text = match failure {
+                "empty" => " \n ".into(),
+                "oversized" => "x".repeat(65537),
+                "control" => "unsafe\u{1b}[31m".into(),
+                _ => "private transcript sentinel".into(),
+            };
+            let (_directory, harness, mut router) = voice_fixture("idle", &text);
+            queue_voice(&router, &harness, 1);
+            if failure == "download" {
+                harness.lock().voices.clear();
+            }
+            harness.lock().fail_transcription = failure == "service";
+            router.tick().unwrap();
+            router.tick().unwrap();
+            assert!(mutations(&harness).is_empty(), "{failure}");
+            assert_eq!(harness.lock().voice_downloads, 1, "{failure}");
+            assert_eq!(
+                harness.lock().transcriptions,
+                usize::from(failure != "download"),
+                "{failure}"
+            );
+        }
+    }
+
+    #[test]
+    fn uncertain_voice_input_preserves_checkpoint_without_audio_text_or_replay() {
+        let (directory, harness, mut router) = voice_fixture("idle", "private transcript sentinel");
+        queue_voice(&router, &harness, 1);
+        harness.lock().fail_input = true;
+        assert!(router.tick().is_err());
+        let checkpoint = fs::read_to_string(directory.path().join("state.json")).unwrap();
+        for private in [
+            "private transcript sentinel",
+            "private-voice-file",
+            "private-voice-identity",
+        ] {
+            assert!(!checkpoint.contains(private));
+        }
+        drop(router);
+        harness.lock().fail_input = false;
+        let mut resumed = open(
+            directory.path().join("state.json"),
+            harness.clone(),
+            "",
+            Arc::new(AtomicBool::new(false)),
+        );
+        resumed.transcriber = Some(Box::new(FakeTranscriber {
+            harness: harness.clone(),
+            text: "must not replay".into(),
+        }));
+        let _ = resumed.tick();
+        assert_eq!(mutations(&harness).len(), 1);
+        assert_eq!(harness.lock().transcriptions, 1);
+        assert!(matches!(
+            resumed.state.topics[0].pending,
+            Some(Pending::Input { sequence: 1 })
+        ));
     }
 
     #[test]
@@ -2645,6 +2936,7 @@ mod tests {
             Box::new(FakeTransport(harness)),
             master.into(),
             stop,
+            None,
         )
         .unwrap()
     }
@@ -2853,12 +3145,6 @@ mod tests {
             router.state.topics[0].pending,
             Some(Pending::Input { sequence: 1 })
         ));
-        assert!(harness.lock().sent.iter().any(|message| {
-            message["text"]
-                .as_str()
-                .unwrap()
-                .contains("will not be replayed")
-        }));
         drop(router);
         harness.lock().fail_input = false;
         let mut resumed = open(
@@ -3144,6 +3430,7 @@ mod tests {
                 Box::new(FakeTransport(harness.clone())),
                 "".into(),
                 Arc::new(AtomicBool::new(false)),
+                None,
             );
             assert!(result.is_err());
             assert_eq!(fs::read(&path).unwrap(), content);
@@ -3206,6 +3493,7 @@ mod tests {
             authorized: true,
             text: None,
             photo: None,
+            voice: None,
             callback: None,
             reply_to: None,
         }

@@ -19,6 +19,7 @@ mod preview;
 mod tabs;
 mod titles;
 mod tmux;
+mod transcription;
 mod ui;
 mod visibility;
 

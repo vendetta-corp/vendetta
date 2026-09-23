@@ -17,6 +17,7 @@ credentials, or network is required. Optional messaging is explicitly configured
 - `src/mcp_control.rs` and `src/mcp_messages.rs`: exact agent control and completed transcript replies.
 - `src/interactive.rs` and `integrations/.muxscope/interactive.ts`: exact-process native question/image IPC.
 - `src/media.rs` and `src/messaging/photo_cache.rs`: validated image bytes and private bounded input files.
+- `src/transcription.rs`: transport-independent bounded audio decoding and subscription-backed transcription.
 - `src/desktop.rs`: owned Kitty layer panel, active Hyprland terminal matching, and geometry.
 - `src/visibility.rs`: chooser lifetime records and visibility per client/window.
 - `src/history.rs`: bounded lifecycle journals, deduplication, server identity, and observed fallback.
@@ -35,6 +36,13 @@ credentials, or network is required. Optional messaging is explicitly configured
   IDs, cursors, owner pinning, private metadata, and uncertain-delivery checkpoints.
   Never replay uncertain mutations or approve provider dialogs. Test with owned
   agents and synthetic Bot API credentials; never send test inputs to user agents.
+  Voice transcription is transport-independent and opt-in. Download only for an
+  authorized exact idle target with no question or approval; revalidate after
+  transcription. Spoken commands are literal prompts, never bot commands or
+  question answers. Keep audio/transcripts out of checkpoints and persistent
+  files, bound bytes/duration/deadlines, and never retry uncertain input.
+  OpenAI transcription reuses Codex subscription auth without paid fallback;
+  test real transcription only with owned synthetic audio.
   OMP/Codex replies use exact transcripts; other providers use explicitly untrusted
   terminal snapshots, never presented as parsed assistant replies. Baseline startup
   and replacement processes without replaying old terminal contents.

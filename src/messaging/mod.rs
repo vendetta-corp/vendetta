@@ -18,6 +18,7 @@ pub struct Settings {
     pub socket: Option<PathBuf>,
     pub master_project: String,
     pub telegram: Option<TelegramSettings>,
+    pub(crate) transcription: Option<crate::transcription::Settings>,
 }
 
 #[derive(Clone, Deserialize)]
@@ -29,6 +30,9 @@ pub struct TelegramSettings {
 }
 
 pub fn validate(settings: &Settings) -> Result<()> {
+    if let Some(transcription) = &settings.transcription {
+        crate::transcription::validate(transcription)?;
+    }
     if let Some(telegram) = &settings.telegram {
         ensure!(
             settings
@@ -82,11 +86,12 @@ pub(crate) struct Incoming {
     pub destination: Destination,
     /// The adapter verifies the configured owner's identity and allowed chat context.
     pub authorized: bool,
-    /// None when this update carries a photo or a question-button callback.
+    /// None when this update carries a photo, voice note, or question-button callback.
     pub text: Option<String>,
     /// Exact bot-authored question prompt being replied to, verified by the adapter.
     pub reply_to: Option<String>,
     pub photo: Option<RemotePhoto>,
+    pub voice: Option<RemoteVoice>,
     pub callback: Option<Callback>,
 }
 
@@ -95,6 +100,14 @@ pub(crate) struct RemotePhoto {
     pub id: String,
     pub unique_id: String,
     pub size: Option<u64>,
+}
+
+#[derive(Clone)]
+pub(crate) struct RemoteVoice {
+    pub id: String,
+    pub unique_id: String,
+    pub size: Option<u64>,
+    pub duration: u32,
 }
 
 #[derive(Clone)]
@@ -137,6 +150,7 @@ pub(crate) trait Transport: Send {
     ) -> Result<()>;
     fn clear_keyboard(&mut self, destination: &Destination, message_id: &str) -> Result<()>;
     fn download(&mut self, photo: &RemotePhoto) -> Result<crate::media::Image>;
+    fn download_voice(&mut self, voice: &RemoteVoice) -> Result<crate::transcription::Audio>;
     fn send_image(
         &mut self,
         destination: &Destination,
@@ -186,8 +200,10 @@ impl Runtime {
                         let control = crate::mcp_control::Control::new(
                             crate::tmux::Tmux::new(Some(socket.clone()))?
                         );
+                        let transcriber = settings.transcription.as_ref()
+                            .map(crate::transcription::create).transpose()?;
                         router::Router::new(path, control, Box::new(transport),
-                            settings.master_project.clone(), shutdown.clone())
+                            settings.master_project.clone(), shutdown.clone(), transcriber)
                     })();
                     match connected {
                         Ok(mut router) => {

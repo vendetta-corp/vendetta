@@ -1,7 +1,9 @@
 use super::{
-    Callback, Destination, Format, Incoming, RemotePhoto, Rendered, TelegramSettings, Transport,
+    Callback, Destination, Format, Incoming, RemotePhoto, RemoteVoice, Rendered, TelegramSettings,
+    Transport,
 };
 use crate::media::{Image, MAX_IMAGE_BYTES};
+use crate::transcription::{Audio, MAX_AUDIO_BYTES, MAX_AUDIO_SECONDS};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use serde_json::{Value, json};
 use std::{
@@ -181,6 +183,16 @@ impl Telegram {
         body: RequestBody<'_>,
         deadline: Instant,
     ) -> Result<Value> {
+        self.request_body_with_retry(method, body, deadline, true)
+    }
+
+    fn request_body_with_retry(
+        &self,
+        method: &'static str,
+        body: RequestBody<'_>,
+        deadline: Instant,
+        allow_retry: bool,
+    ) -> Result<Value> {
         let mut retried = false;
         let url = format!("{}/bot{}/{method}", self.endpoint(), self.token);
         loop {
@@ -242,7 +254,7 @@ impl Telegram {
             {
                 let delay = envelope["parameters"]["retry_after"].as_u64();
                 let delay = match delay {
-                    Some(delay) if delay <= MAX_RETRY_AFTER && !retried => {
+                    Some(delay) if allow_retry && delay <= MAX_RETRY_AFTER && !retried => {
                         Duration::from_secs(delay)
                     }
                     _ => bail!("Telegram {method} rate limited; not retried"),
@@ -319,6 +331,86 @@ impl Telegram {
             "Telegram send invalid success response; outcome may be uncertain"
         );
         Ok(())
+    }
+
+    fn download_file(
+        &self,
+        id: &str,
+        unique_id: &str,
+        size: Option<u64>,
+        limit: usize,
+        allow_retry: bool,
+    ) -> Result<Vec<u8>> {
+        ensure!(
+            opaque(id, MAX_FILE_ID)
+                && opaque(unique_id, MAX_FILE_ID)
+                && size.is_none_or(|size| size <= limit as u64),
+            "Invalid or oversized Telegram file reference"
+        );
+        let deadline = self.deadline();
+        let payload = json!({"file_id": id});
+        let file = self.request_body_with_retry(
+            "getFile",
+            RequestBody::Json(&payload),
+            deadline,
+            allow_retry,
+        )?;
+        let (_, returned_unique_id, _) = file_reference(&file, limit)
+            .ok_or_else(|| anyhow!("Telegram returned an invalid or oversized file"))?;
+        ensure!(
+            returned_unique_id == unique_id,
+            "Telegram returned a different file"
+        );
+        let path = file["file_path"]
+            .as_str()
+            .filter(|path| valid_file_path(path))
+            .ok_or_else(|| anyhow!("Telegram returned an invalid file path"))?;
+        check_stop(&self.stop)?;
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        ensure!(!remaining.is_zero(), "Telegram operation deadline exceeded");
+        let url = format!("{}/file/bot{}/{path}", self.endpoint(), self.token);
+        let request = self
+            .agent
+            .get(&url)
+            .config()
+            .timeout_global(Some(remaining));
+        #[cfg(test)]
+        let request = if self.endpoint.is_some() {
+            request.https_only(false).proxy(None)
+        } else {
+            request
+        };
+        let mut response = request
+            .build()
+            .call()
+            .map_err(|_| anyhow!("Telegram file download transport failure"))?;
+        ensure!(
+            response.status().as_u16() == 200,
+            "Telegram file download HTTP failure"
+        );
+        if let Some(length) = response.headers().get("content-length") {
+            ensure!(
+                length
+                    .to_str()
+                    .ok()
+                    .and_then(|length| length.parse::<u64>().ok())
+                    .is_some_and(|length| length <= limit as u64),
+                "Telegram file download exceeds size limit"
+            );
+        }
+        // ureq's limit is exclusive: reserve an EOF probe byte, then enforce the bound.
+        let bytes = response
+            .body_mut()
+            .with_config()
+            .limit(limit as u64 + 1)
+            .read_to_vec()
+            .map_err(|_| anyhow!("Telegram file download invalid or oversized response"))?;
+        check_stop(&self.stop)?;
+        ensure!(
+            bytes.len() <= limit,
+            "Telegram file download exceeds size limit"
+        );
+        Ok(bytes)
     }
 }
 
@@ -527,67 +619,27 @@ impl Transport for Telegram {
     }
 
     fn download(&mut self, photo: &RemotePhoto) -> Result<Image> {
+        Image::from_bytes(self.download_file(
+            &photo.id,
+            &photo.unique_id,
+            photo.size,
+            MAX_IMAGE_BYTES,
+            true,
+        )?)
+    }
+
+    fn download_voice(&mut self, voice: &RemoteVoice) -> Result<Audio> {
         ensure!(
-            opaque(&photo.id, MAX_FILE_ID)
-                && opaque(&photo.unique_id, MAX_FILE_ID)
-                && photo.size.is_none_or(|size| size <= MAX_IMAGE_BYTES as u64),
-            "Invalid or oversized Telegram image reference"
+            voice.duration > 0 && voice.duration <= MAX_AUDIO_SECONDS,
+            "Invalid or oversized Telegram voice duration"
         );
-        let deadline = self.deadline();
-        let payload = json!({"file_id": photo.id});
-        let file = self.request_body("getFile", RequestBody::Json(&payload), deadline)?;
-        let returned = remote_photo(&file)
-            .ok_or_else(|| anyhow!("Telegram returned an invalid or oversized file"))?;
-        ensure!(
-            returned.unique_id == photo.unique_id,
-            "Telegram returned a different file"
-        );
-        let path = file["file_path"]
-            .as_str()
-            .filter(|path| valid_file_path(path))
-            .ok_or_else(|| anyhow!("Telegram returned an invalid file path"))?;
-        check_stop(&self.stop)?;
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        ensure!(!remaining.is_zero(), "Telegram operation deadline exceeded");
-        let url = format!("{}/file/bot{}/{path}", self.endpoint(), self.token);
-        let request = self
-            .agent
-            .get(&url)
-            .config()
-            .timeout_global(Some(remaining));
-        #[cfg(test)]
-        let request = if self.endpoint.is_some() {
-            request.https_only(false).proxy(None)
-        } else {
-            request
-        };
-        let mut response = request
-            .build()
-            .call()
-            .map_err(|_| anyhow!("Telegram image download transport failure"))?;
-        ensure!(
-            response.status().as_u16() == 200,
-            "Telegram image download HTTP failure"
-        );
-        if let Some(length) = response.headers().get("content-length") {
-            ensure!(
-                length
-                    .to_str()
-                    .ok()
-                    .and_then(|length| length.parse::<u64>().ok())
-                    .is_some_and(|length| length <= MAX_IMAGE_BYTES as u64),
-                "Telegram image download exceeds size limit"
-            );
-        }
-        // ureq's limit is exclusive: reserve an EOF probe byte, then enforce the image bound.
-        let bytes = response
-            .body_mut()
-            .with_config()
-            .limit(MAX_IMAGE_BYTES as u64 + 1)
-            .read_to_vec()
-            .map_err(|_| anyhow!("Telegram image download invalid or oversized response"))?;
-        check_stop(&self.stop)?;
-        Image::from_bytes(bytes)
+        Audio::from_bytes(self.download_file(
+            &voice.id,
+            &voice.unique_id,
+            voice.size,
+            MAX_AUDIO_BYTES,
+            false,
+        )?)
     }
 
     fn send_image(
@@ -711,6 +763,7 @@ fn decode_update(update: &Value, owner: i64, account: &str) -> Result<Incoming> 
         text: None,
         reply_to: None,
         photo: None,
+        voice: None,
         callback: None,
     };
     // An update has one event. Unknown, edited, service, and mixed events fail
@@ -766,7 +819,7 @@ fn decode_update(update: &Value, owner: i64, account: &str) -> Result<Incoming> 
         }
     } else if message["from"]["id"].as_i64() == Some(owner)
         && message["from"]["is_bot"] == false
-        && let Some((text, photo)) = message_content(message, false)
+        && let Some((text, photo, voice)) = message_content(message, false)
     {
         let reply = &message["reply_to_message"];
         if reply["from"]["is_bot"] == true
@@ -804,6 +857,7 @@ fn decode_update(update: &Value, owner: i64, account: &str) -> Result<Incoming> 
         incoming.authorized = true;
         incoming.text = text.map(str::to_owned);
         incoming.photo = photo;
+        incoming.voice = voice;
     }
     Ok(incoming)
 }
@@ -811,7 +865,7 @@ fn decode_update(update: &Value, owner: i64, account: &str) -> Result<Incoming> 
 fn message_content(
     message: &Value,
     bot_message: bool,
-) -> Option<(Option<&str>, Option<RemotePhoto>)> {
+) -> Option<(Option<&str>, Option<RemotePhoto>, Option<RemoteVoice>)> {
     // Deliberately exclude edit_date, service fields, other media and sender_chat.
     if !message.as_object()?.keys().all(|key| {
         matches!(
@@ -835,6 +889,7 @@ fn message_content(
                 | "effect_id"
                 | "photo"
                 | "document"
+                | "voice"
                 | "caption"
                 | "caption_entities"
                 | "show_caption_above_media"
@@ -844,6 +899,29 @@ fn message_content(
     }) {
         return None;
     }
+    // A native voice note is never a text command, image caption, or callback.
+    // Check key presence, not value, so malformed/mixed voice cannot fall through.
+    if let Some(voice) = message.get("voice") {
+        if bot_message
+            || [
+                "text",
+                "entities",
+                "photo",
+                "document",
+                "caption",
+                "caption_entities",
+                "show_caption_above_media",
+                "has_media_spoiler",
+                "media_group_id",
+                "link_preview_options",
+            ]
+            .iter()
+            .any(|key| message.get(*key).is_some())
+        {
+            return None;
+        }
+        return Some((None, None, Some(remote_voice(voice)?)));
+    }
     match (
         message.get("text"),
         message.get("photo"),
@@ -851,8 +929,11 @@ fn message_content(
     ) {
         (Some(text), None, None) if message.get("caption").is_none() => {
             let text = text.as_str()?;
-            (!text.is_empty() && text.encode_utf16().count() <= rendering::MAX_UNITS)
-                .then_some((Some(text), None))
+            (!text.is_empty() && text.encode_utf16().count() <= rendering::MAX_UNITS).then_some((
+                Some(text),
+                None,
+                None,
+            ))
         }
         (None, photo, document) if photo.is_some() != document.is_some() => {
             let caption = match message.get("caption") {
@@ -892,13 +973,59 @@ fn message_content(
                 }
                 document
             };
-            Some((caption, Some(remote_photo(file)?)))
+            Some((caption, Some(remote_photo(file)?), None))
         }
         _ => None,
     }
 }
 
 fn remote_photo(file: &Value) -> Option<RemotePhoto> {
+    let (id, unique_id, size) = file_reference(file, MAX_IMAGE_BYTES)?;
+    Some(RemotePhoto {
+        id: id.to_owned(),
+        unique_id: unique_id.to_owned(),
+        size,
+    })
+}
+
+fn remote_voice(file: &Value) -> Option<RemoteVoice> {
+    if !file.as_object()?.keys().all(|key| {
+        matches!(
+            key.as_str(),
+            "file_id" | "file_unique_id" | "duration" | "mime_type" | "file_size"
+        )
+    }) {
+        return None;
+    }
+    if let Some(mime) = file.get("mime_type")
+        && !matches!(
+            mime.as_str(),
+            Some(
+                "audio/ogg"
+                    | "audio/opus"
+                    | "audio/mpeg"
+                    | "audio/mp4"
+                    | "audio/x-m4a"
+                    | "audio/wav"
+                    | "audio/x-wav"
+            )
+        )
+    {
+        return None;
+    }
+    let duration = file["duration"]
+        .as_u64()
+        .filter(|duration| *duration > 0 && *duration <= u64::from(MAX_AUDIO_SECONDS))?;
+    let (id, unique_id, size) = file_reference(file, MAX_AUDIO_BYTES)?;
+    Some(RemoteVoice {
+        id: id.to_owned(),
+        unique_id: unique_id.to_owned(),
+        size,
+        duration: duration as u32,
+    })
+}
+
+fn file_reference(file: &Value, limit: usize) -> Option<(&str, &str, Option<u64>)> {
     let id = file["file_id"]
         .as_str()
         .filter(|id| opaque(id, MAX_FILE_ID))?;
@@ -906,17 +1033,10 @@ fn remote_photo(file: &Value) -> Option<RemotePhoto> {
         .as_str()
         .filter(|id| opaque(id, MAX_FILE_ID))?;
     let size = match file.get("file_size") {
-        Some(size) => Some(
-            size.as_u64()
-                .filter(|size| *size <= MAX_IMAGE_BYTES as u64)?,
-        ),
+        Some(size) => Some(size.as_u64().filter(|size| *size <= limit as u64)?),
         None => None,
     };
-    Some(RemotePhoto {
-        id: id.to_owned(),
-        unique_id: unique_id.to_owned(),
-        size,
-    })
+    Some((id, unique_id, size))
 }
 
 fn opaque(value: &str, limit: usize) -> bool {
@@ -1860,6 +1980,319 @@ mod tests {
         message["reply_markup"] =
             json!({"inline_keyboard": [[{"text": "Choose", "callback_data": "opaque"}]]});
         json!({"id": "query", "from": {"id": 42, "is_bot": false}, "message": message, "chat_instance": "instance", "data": "opaque"})
+    }
+
+    fn wav() -> Vec<u8> {
+        let length = 24_000_u32 * 2;
+        let mut bytes = Vec::with_capacity(length as usize + 44);
+        bytes.extend_from_slice(b"RIFF");
+        bytes.extend_from_slice(&(length + 36).to_le_bytes());
+        bytes.extend_from_slice(b"WAVEfmt ");
+        bytes.extend_from_slice(&16_u32.to_le_bytes());
+        bytes.extend_from_slice(&1_u16.to_le_bytes());
+        bytes.extend_from_slice(&1_u16.to_le_bytes());
+        bytes.extend_from_slice(&24_000_u32.to_le_bytes());
+        bytes.extend_from_slice(&48_000_u32.to_le_bytes());
+        bytes.extend_from_slice(&2_u16.to_le_bytes());
+        bytes.extend_from_slice(&16_u16.to_le_bytes());
+        bytes.extend_from_slice(b"data");
+        bytes.extend_from_slice(&length.to_le_bytes());
+        bytes.resize(length as usize + 44, 0);
+        bytes
+    }
+
+    fn voice_message() -> Value {
+        let mut message = message();
+        message.as_object_mut().unwrap().remove("text");
+        message["voice"] = json!({
+            "file_id": "voice-file", "file_unique_id": "voice-unique",
+            "duration": 1, "mime_type": "audio/ogg", "file_size": 1024
+        });
+        message
+    }
+
+    fn voice() -> RemoteVoice {
+        remote_voice(&voice_message()["voice"]).unwrap()
+    }
+
+    fn voice_file_info() -> Value {
+        json!({
+            "file_id": "rotated-voice-file", "file_unique_id": "voice-unique",
+            "file_size": wav().len(), "file_path": "voice/note.wav"
+        })
+    }
+
+    #[test]
+    fn polling_accepts_native_owner_voice_without_interpreting_content() {
+        let mut unspecified = voice_message();
+        unspecified["voice"]
+            .as_object_mut()
+            .unwrap()
+            .remove("mime_type");
+        unspecified["voice"]
+            .as_object_mut()
+            .unwrap()
+            .remove("file_size");
+        let mut bounded = voice_message();
+        bounded["voice"]["duration"] = json!(MAX_AUDIO_SECONDS);
+        bounded["voice"]["file_size"] = json!(MAX_AUDIO_BYTES);
+        let mut root = voice_message();
+        root.as_object_mut().unwrap().remove("message_thread_id");
+        let server = Server::new(vec![
+            identity(),
+            Reply::json(
+                200,
+                json!({"ok": true, "result": [
+                    {"update_id": 10, "message": voice_message()},
+                    {"update_id": 11, "message": unspecified},
+                    {"update_id": 12, "message": bounded},
+                    {"update_id": 13, "message": root}
+                ]}),
+            ),
+        ]);
+        let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
+        let updates = bot.poll(None).unwrap();
+        assert_eq!(updates.len(), 4);
+        for incoming in &updates {
+            assert!(incoming.authorized);
+            assert_eq!(incoming.destination.channel, "42");
+            assert!(incoming.text.is_none());
+            assert!(incoming.photo.is_none());
+            assert!(incoming.callback.is_none());
+            assert_eq!(incoming.voice.as_ref().unwrap().id, "voice-file");
+            assert_eq!(incoming.voice.as_ref().unwrap().unique_id, "voice-unique");
+        }
+        assert_eq!(updates[0].destination, destination());
+        assert_eq!(updates[0].voice.as_ref().unwrap().duration, 1);
+        assert_eq!(updates[0].voice.as_ref().unwrap().size, Some(1024));
+        assert_eq!(updates[1].voice.as_ref().unwrap().size, None);
+        assert_eq!(
+            updates[2].voice.as_ref().unwrap().duration,
+            MAX_AUDIO_SECONDS
+        );
+        assert_eq!(
+            updates[2].voice.as_ref().unwrap().size,
+            Some(MAX_AUDIO_BYTES as u64)
+        );
+        assert!(updates[3].destination.thread.is_none());
+    }
+
+    #[test]
+    fn voice_authorization_and_mixed_payloads_fail_closed() {
+        let mut variants = Vec::new();
+        for (key, value) in [
+            ("text", json!("/approve")),
+            ("photo", json!([photo_size("photo", 1, 1)])),
+            (
+                "document",
+                json!({"file_id": "document", "mime_type": "image/png"}),
+            ),
+            ("caption", json!("/approve")),
+            ("entities", json!([])),
+            ("caption_entities", json!([])),
+            ("callback_query", callback_query()),
+            ("forum_topic_created", json!({"name": "service"})),
+            ("sender_chat", json!({"id": 42})),
+            ("reply_markup", json!({"inline_keyboard": []})),
+            ("edit_date", json!(2)),
+            ("message_thread_id", json!(0)),
+        ] {
+            let mut message = voice_message();
+            message[key] = value;
+            variants.push(message);
+        }
+        for (field, key, value) in [
+            ("from", "id", json!(43)),
+            ("from", "is_bot", json!(true)),
+            ("chat", "id", json!(43)),
+            ("chat", "type", json!("supergroup")),
+        ] {
+            let mut message = voice_message();
+            message[field][key] = value;
+            variants.push(message);
+        }
+        let mut malformed_with_command = message();
+        malformed_with_command["text"] = json!("/approve");
+        malformed_with_command["voice"] = Value::Null;
+        variants.push(malformed_with_command);
+        let mut updates: Vec<_> = variants
+            .into_iter()
+            .map(|message| json!({"update_id": 1, "message": message}))
+            .collect();
+        let mut callback = callback_query();
+        callback["message"] = voice_message();
+        callback["message"]["from"] = json!({"id": 123, "is_bot": true});
+        updates.push(json!({"update_id": 1, "callback_query": callback}));
+        updates.push(
+            json!({"update_id": 1, "message": voice_message(), "callback_query": callback_query()}),
+        );
+        for update in updates {
+            let incoming = decode_update(&update, 42, "123").unwrap();
+            assert!(!incoming.authorized, "{update}");
+            assert!(
+                incoming.text.is_none()
+                    && incoming.voice.is_none()
+                    && incoming.photo.is_none()
+                    && incoming.callback.is_none()
+            );
+        }
+    }
+
+    #[test]
+    fn voice_metadata_rejects_invalid_identifiers_types_and_bounds() {
+        for (key, value) in [
+            ("file_id", json!("")),
+            ("file_id", json!("x".repeat(MAX_FILE_ID + 1))),
+            ("file_unique_id", json!("foreign\nid")),
+            ("file_unique_id", Value::Null),
+            ("duration", json!(0)),
+            ("duration", json!(-1)),
+            ("duration", json!(1.5)),
+            ("duration", json!(MAX_AUDIO_SECONDS + 1)),
+            ("file_size", json!(MAX_AUDIO_BYTES + 1)),
+            ("file_size", json!(-1)),
+            ("file_size", json!("1024")),
+            ("mime_type", json!("image/png")),
+            ("mime_type", Value::Null),
+            ("extra", json!("untrusted")),
+        ] {
+            let mut message = voice_message();
+            message["voice"][key] = value;
+            let incoming =
+                decode_update(&json!({"update_id": 1, "message": message}), 42, "123").unwrap();
+            assert!(!incoming.authorized && incoming.voice.is_none() && incoming.text.is_none());
+        }
+    }
+
+    #[test]
+    fn voice_downloads_pin_unique_identity_and_reject_non_audio() {
+        let server = Server::new(vec![
+            identity(),
+            file_reply(voice_file_info()),
+            Reply::bytes(wav()),
+            file_reply(voice_file_info()),
+            Reply::bytes(b"/approve".to_vec()),
+        ]);
+        let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
+        bot.download_voice(&voice()).unwrap();
+        assert!(bot.download_voice(&voice()).is_err());
+        let requests = server.requests();
+        assert_eq!(
+            requests[1],
+            ("getFile".to_owned(), json!({"file_id": "voice-file"}))
+        );
+        let raw: Vec<_> = server.raw_requests.try_iter().collect();
+        assert_eq!(
+            raw[2].0,
+            format!("/file/bot{}/voice/note.wav", test_token())
+        );
+        assert!(raw[2].1.starts_with("GET ") && raw[2].2.is_empty());
+        for (key, value) in [
+            ("file_unique_id", json!("foreign")),
+            ("file_id", json!("")),
+            ("file_size", json!(MAX_AUDIO_BYTES + 1)),
+            ("file_path", json!("../secret")),
+            ("file_path", json!("https://foreign/voice.ogg")),
+            ("file_path", json!("voice/%2e%2e/secret")),
+        ] {
+            let mut info = voice_file_info();
+            info[key] = value;
+            let server = Server::new(vec![identity(), file_reply(info)]);
+            let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
+            let error = format!("{:#}", bot.download_voice(&voice()).err().unwrap());
+            assert!(
+                !error.contains(&test_token())
+                    && !error.contains("http")
+                    && !error.contains("secret")
+            );
+            assert_eq!(server.requests().len(), 2);
+        }
+    }
+
+    #[test]
+    fn voice_download_enforces_reference_and_stream_bounds() {
+        let server = Server::new(vec![identity()]);
+        let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
+        let mut invalid = voice();
+        invalid.duration = 0;
+        assert!(bot.download_voice(&invalid).is_err());
+        invalid.duration = MAX_AUDIO_SECONDS + 1;
+        assert!(bot.download_voice(&invalid).is_err());
+        invalid.duration = 1;
+        invalid.size = Some(MAX_AUDIO_BYTES as u64 + 1);
+        assert!(bot.download_voice(&invalid).is_err());
+        assert_eq!(server.requests().len(), 1);
+        for chunked in [false, true] {
+            let server = Server::new(vec![
+                identity(),
+                file_reply(voice_file_info()),
+                Reply {
+                    chunked,
+                    ..Reply::bytes(vec![0; MAX_AUDIO_BYTES + 1])
+                },
+            ]);
+            let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
+            assert!(bot.download_voice(&voice()).is_err());
+            assert_eq!(server.requests().len(), 3);
+        }
+    }
+
+    #[test]
+    fn voice_download_never_retries_or_exposes_private_errors() {
+        let server = Server::new(vec![
+            identity(),
+            Reply::json(
+                429,
+                json!({"ok": false, "error_code": 429, "parameters": {"retry_after": 0}}),
+            ),
+        ]);
+        let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
+        assert!(bot.download_voice(&voice()).is_err());
+        assert_eq!(server.requests().len(), 2);
+        let marker = "private-voice-response";
+        for reply in [
+            Reply {
+                status: 302,
+                headers: "Location: http://127.0.0.1:1/stolen\r\n".to_owned(),
+                ..Reply::bytes(marker.as_bytes().to_vec())
+            },
+            Reply {
+                status: 500,
+                ..Reply::bytes(marker.as_bytes().to_vec())
+            },
+            Reply {
+                disconnect: true,
+                ..Reply::bytes(Vec::new())
+            },
+            Reply {
+                delay: Duration::from_secs(3),
+                ..Reply::bytes(wav())
+            },
+        ] {
+            let server = Server::new(vec![identity(), file_reply(voice_file_info()), reply]);
+            let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
+            bot.request_timeout = Duration::from_millis(100);
+            let start = Instant::now();
+            let error = format!("{:#}", bot.download_voice(&voice()).err().unwrap());
+            assert!(
+                !error.contains(marker)
+                    && !error.contains(&test_token())
+                    && !error.contains("http")
+            );
+            assert!(start.elapsed() < Duration::from_secs(2));
+            assert_eq!(server.requests().len(), 3);
+        }
+        let stop = Arc::new(AtomicBool::new(false));
+        let server = Server::new(vec![
+            identity(),
+            Reply {
+                stop: Some(stop.clone()),
+                ..file_reply(voice_file_info())
+            },
+        ]);
+        let mut bot = server.connect(stop);
+        assert!(bot.download_voice(&voice()).is_err());
+        assert_eq!(server.requests().len(), 2);
     }
 
     #[test]

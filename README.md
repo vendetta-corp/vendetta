@@ -283,6 +283,44 @@ turn. OMP requires a configured model and API key before dispatch. If a native
 mutation has an uncertain outcome, inspect the provider terminal before recovery;
 Muxscope retains the checkpoint instead of submitting the image or answer again.
 
+#### Voice prompts
+
+Telegram voice notes can become ordinary text prompts for any supported agent.
+Enable transcription separately from the Telegram adapter:
+
+```toml
+[messaging.transcription]
+provider = "openai"
+timeout_seconds = 60
+# language = "en" # Optional; otherwise detected automatically.
+# auth_file = "/home/you/.codex/auth.json"
+```
+
+Install `ffmpeg` and sign in with `codex login`. Muxscope reuses that subscription
+login from `auth_file`, `$CODEX_HOME/auth.json`, or `~/.codex/auth.json`; it does not
+copy, refresh, or overwrite credentials. This follows the local Hyprwisper desktop
+transcriber: mono 24 kHz WAV is sent to ChatGPT's **undocumented Codex Desktop
+transcription endpoint**, not the paid OpenAI Audio API or CLIProxyAPI. Subscription
+access and endpoint compatibility are required; there is no paid fallback.
+
+Send a voice note in the exact agent topic, or in the root chat for the configured
+unique Master. Voice notes are limited to **20 MiB and five minutes**, decoded
+without persistent recording files, and transcribed within the configured deadline
+(1–120 seconds, default 60). Audio is sent to OpenAI for transcription; Muxscope
+does not persist recordings or transcripts. Transcription runs in the existing
+messaging worker, so other messaging work waits while a note is processed.
+
+The target must be idle and have no pending question or approval. Identity and
+readiness are checked again after transcription; a changed agent receives nothing.
+Voice cannot answer question menus or approve provider actions. Spoken slash
+commands are literal prompt text, never Telegram bot commands. Download,
+transcription, or validation failures submit nothing; uncertain input receipts
+retain the existing no-replay checkpoint.
+
+Transcription is a transport-independent `Audio`/`Transcriber` interface. OpenAI
+is the implemented backend; a future ElevenLabs backend or Discord adapter can
+reuse the same guarded prompt path without depending on Telegram.
+
 Private state lives in
 `${XDG_STATE_HOME:-~/.local/state}/muxscope/notifications/messaging-telegram-<bot>-<owner>.json`.
 It contains destination bindings, transcript cursors, update offsets, and delivery
