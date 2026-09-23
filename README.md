@@ -289,6 +289,11 @@ menu messages; the question text stays visible. Answering locally also clears th
 buttons on the next scan. Only message IDs are checkpointed, so cleanup survives a
 worker restart without storing questions or answers. Failed or uncertain answers
 keep their controls; uncertain keyboard edits are not replayed.
+Telegram answers also receive a persistent plain-text receipt showing the question
+and accepted choices, custom answers, and notes (or cancellation). The receipt is
+sent only after native acceptance, not for rejected or uncertain answers. Receipt
+text is never checkpointed; uncertain receipt delivery never resubmits the answer
+or replays the receipt.
 
 Send a photo or JPEG/PNG/WebP image document with an optional caption. Muxscope
 checks downloaded format headers and dimensions, with limits of **8 MiB per image**

@@ -94,6 +94,10 @@ credentials, or network is required. Optional messaging is explicitly configured
   Track question-menu receipts and remove their buttons after accepted answers,
   cancellation, or local resolution. Preserve failed/uncertain answer controls;
   keyboard cleanup must never replay an answer or an uncertain edit.
+  After confirmed Telegram question answers, send a plain-text receipt showing
+  the question and accepted selections/custom answers/notes, or cancellation.
+  Never claim rejected/uncertain answers were accepted, persist receipt text, or
+  replay an uncertain receipt or its already accepted native answer.
   Export only explicit final assistant images/links or owner-requested `/photo`
   files, never tool-viewed images or terminal references. Preserve whole-Markdown
   context across reply chunks, private cache bounds, and uncertain image receipts.

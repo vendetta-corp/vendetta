@@ -107,38 +107,47 @@ impl Draft {
         Ok(json!({ "text": text, "callback_data": data }))
     }
 
+    pub(crate) fn submitted_summary(&self) -> String {
+        let mut text = String::from("Question answered.\n");
+        self.render_answers(&mut text);
+        text
+    }
+
+    fn render_answers(&self, text: &mut String) {
+        for (index, (item, selection)) in self
+            .question
+            .questions
+            .iter()
+            .zip(&self.selections)
+            .enumerate()
+        {
+            text.push_str(&format!("\nQuestion {}\n", index + 1));
+            if let Some(header) = &item.header {
+                text.push_str(header);
+                text.push('\n');
+            }
+            text.push_str(&item.question);
+            text.push('\n');
+            for (option, selected) in item.options.iter().zip(&selection.options) {
+                if *selected {
+                    text.push_str("Choice: ");
+                    text.push_str(&option.label);
+                    text.push('\n');
+                }
+            }
+            if !selection.options.iter().any(|selected| *selected) && selection.custom.is_none() {
+                text.push_str("No choices selected.\n");
+            }
+            Self::render_extra(text, selection);
+        }
+    }
+
     pub(crate) fn render(&self) -> Result<(String, Value)> {
         let mut text = String::new();
         let mut rows = Vec::new();
         if self.page == self.selections.len() {
             text.push_str("Review answers\n");
-            for (index, (item, selection)) in self
-                .question
-                .questions
-                .iter()
-                .zip(&self.selections)
-                .enumerate()
-            {
-                text.push_str(&format!("\nQuestion {}\n", index + 1));
-                if let Some(header) = &item.header {
-                    text.push_str(header);
-                    text.push('\n');
-                }
-                text.push_str(&item.question);
-                text.push('\n');
-                for (option, selected) in item.options.iter().zip(&selection.options) {
-                    if *selected {
-                        text.push_str("Choice: ");
-                        text.push_str(&option.label);
-                        text.push('\n');
-                    }
-                }
-                if !selection.options.iter().any(|selected| *selected) && selection.custom.is_none()
-                {
-                    text.push_str("No choices selected.\n");
-                }
-                Self::render_extra(&mut text, selection);
-            }
+            self.render_answers(&mut text);
             rows.push(vec![
                 self.button("Back".into(), "back", None)?,
                 self.button("Submit".into(), "submit", None)?,
@@ -574,6 +583,12 @@ mod tests {
         assert_eq!(answers[0].custom_input.as_deref(), Some("my alternative"));
         assert_eq!(answers[0].note.as_deref(), Some("my reason"));
         assert!(answers[1].selected_options.is_empty());
+        let receipt = draft.submitted_summary();
+        assert!(receipt.contains("Choice: Beta"));
+        assert!(!receipt.contains("Choice: Alpha"));
+        assert!(receipt.contains("Custom answer: my alternative"));
+        assert!(receipt.contains("Note: my reason"));
+        assert!(receipt.contains("No choices selected."));
     }
 
     #[test]

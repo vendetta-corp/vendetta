@@ -1226,6 +1226,14 @@ impl Router {
                     self.sync_question(index, agent, true)?;
                     return Ok(true);
                 }
+                let summary = if cancel {
+                    "Question cancelled.".to_owned()
+                } else {
+                    self.questions
+                        .get(key)
+                        .context("Accepted question draft is unavailable")?
+                        .submitted_summary()
+                };
                 self.state.topics[index].pending = None;
                 self.state.topics[index].question_id = None;
                 self.state.topics[index].question_pending = false;
@@ -1242,9 +1250,7 @@ impl Router {
                         "Answer submitted."
                     },
                 );
-                if update.callback.is_none() {
-                    self.notice(&update.destination, "Question answer submitted.")?;
-                }
+                self.notice(&update.destination, &summary)?;
             }
         }
         Ok(true)
@@ -4221,6 +4227,25 @@ mod tests {
             native_answers(&harness)[0]["answers"][0]["selected_options"],
             json!(["Choice B sentinel"])
         );
+        let receipts: Vec<_> = harness
+            .lock()
+            .sent
+            .iter()
+            .filter(|message| {
+                message["text"]
+                    .as_str()
+                    .is_some_and(|text| text.contains("Choice: Choice B sentinel"))
+            })
+            .cloned()
+            .collect();
+        assert_eq!(receipts.len(), 1);
+        assert!(
+            !receipts[0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("Choice A sentinel")
+        );
+        assert_eq!(receipts[0]["markdown"], false);
         assert!(mutations(&harness).is_empty());
         click(&harness, 3, destination, &data);
         router.tick().unwrap();
@@ -4336,6 +4361,35 @@ mod tests {
     }
 
     #[test]
+    fn uncertain_answer_receipt_never_resubmits_or_persists_choices() {
+        let (directory, harness, mut router) = fixture("input");
+        pending_question(&harness);
+        router.tick().unwrap();
+        let destination = router.state.topics[0].destination.clone().unwrap();
+        let data = button(&harness, "1");
+        let next_send = harness.lock().send_attempts + 1;
+        harness.lock().fail_send_at = Some(next_send);
+        click(&harness, 1, destination, &data);
+        assert!(router.tick().is_err());
+        assert_eq!(native_answers(&harness).len(), 1);
+        assert!(router.state.topics[0].pending.is_none());
+        assert_eq!(router.state.notices.len(), 1);
+        let checkpoint = fs::read_to_string(directory.path().join("state.json")).unwrap();
+        assert!(!checkpoint.contains("sentinel"));
+        let attempts = harness.lock().send_attempts;
+        drop(router);
+        let mut resumed = open(
+            directory.path().join("state.json"),
+            harness.clone(),
+            "",
+            Arc::new(AtomicBool::new(false)),
+        );
+        let _ = resumed.tick();
+        assert_eq!(native_answers(&harness).len(), 1);
+        assert_eq!(harness.lock().send_attempts, attempts);
+    }
+
+    #[test]
     fn uncertain_question_answer_survives_restart_without_replay() {
         let (directory, harness, mut router) = fixture("input");
         pending_question(&harness);
@@ -4346,6 +4400,11 @@ mod tests {
         click(&harness, 1, destination.clone(), &data);
         assert!(router.tick().is_err());
         assert!(harness.lock().cleared_keyboards.is_empty());
+        assert!(!harness.lock().sent.iter().any(|message| {
+            message["text"]
+                .as_str()
+                .is_some_and(|text| text.contains("Choice: Choice A sentinel"))
+        }));
         assert!(matches!(
             router.state.topics[0].pending,
             Some(Pending::Input { .. })
@@ -4374,6 +4433,11 @@ mod tests {
         click(&harness, 1, destination.clone(), &data);
         router.tick().unwrap();
         assert!(harness.lock().cleared_keyboards.is_empty());
+        assert!(!harness.lock().sent.iter().any(|message| {
+            message["text"]
+                .as_str()
+                .is_some_and(|text| text.contains("Choice: Choice A sentinel"))
+        }));
         assert!(router.state.topics[0].pending.is_none());
         harness.lock().reject_answer = false;
         click(&harness, 2, destination, &data);
