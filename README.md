@@ -196,7 +196,8 @@ checks these restrictions before using a destination; server administrators can
 still bypass them. It never changes existing category or channel permissions.
 
 Grant the bot **Manage Channels**, **View Channel**, **Read Message History**,
-**Send Messages**, and **Attach Files**. No Administrator permission is needed.
+**Send Messages**, **Attach Files**, **Embed Links**, and **Pin Messages**.
+No Administrator or Manage Messages permission is needed.
 Muxscope creates a separate private category for each exact tmux project name,
 copying the setup category's permission overwrites. Conversation channels copy
 their project category's overwrites. Discord only allows the bot to copy permissions
@@ -236,8 +237,33 @@ scope and private permissions can be managed. Moving a channel out of its record
 category, changing its marker, or exposing it to others makes it unavailable rather
 than authorizing Muxscope to repair or adopt it. Existing conversation bindings remain
 authoritative on resume; empty project categories are not automatically deleted.
-Channel names preserve Unicode titles and status symbols, with lowercase text and
-hyphenated separators. Identity is always the channel ID, never the name.
+Channel names preserve Unicode, with lowercase text and hyphenated separators.
+Names are stable after creation: agent state and changing conversation titles do
+not rename channels. Identity is always the channel ID, never the name.
+
+Each conversation has a **pinned status card** with its current title, provider,
+project, observed state, and last activity. **Open latest reply** links to the
+latest confirmed final text receipt; before a text reply or after an image-only
+final, **Open channel** is the fallback. **Refresh** only refreshes the display,
+including blocked, approval, and exited states. **Stop** interrupts only the exact
+currently running process after revalidating its identity and question/approval
+guards; it never terminates an agent or approves a provider prompt.
+
+The pinned **agent dashboard** in `#control` lists conversations with channel
+links, grouped by project within attention, running, ready, and exited sections.
+Large dashboards split into bounded pages without dropping conversations.
+Surplus pages become inactive rather than being deleted. Pins are shortcuts, not
+sticky headers; Discord text channels have no separate sidebar status badge.
+Progress and final answers remain ordinary, separate conversation messages.
+
+Status cards retain their exact bot-message IDs across restart. Known messages
+are read before state-setting edits or pinning, so failed display updates recover
+without replaying agent commands. Missing messages are recreated only after a
+confirmed message-level 404 in the verified private channel. A new message with
+an uncertain creation outcome is not reposted automatically; explicit rate-limit
+rejections defer creation until the server deadline. Display failures never own
+the input/reply checkpoint or disable agent routing. Missing **Pin Messages**
+permission prevents pinning; grant it before enabling this Discord presentation.
 
 Only the configured owner can issue commands or answer questions. DMs, other
 servers, unrelated channels, bots, webhooks, and message edits are not agent input.
@@ -286,7 +312,7 @@ prompts. Gateway sessions and message/attachment contents are not persisted.
 are routed on both platforms. They share the same commands, exact-identity
 guards, transcript delivery, native question handling, image paths, and transcription.
 
-Each conversation gets a topic named `▶ project / conversation title`. The leading
+On Telegram, each conversation gets a topic named `▶ project / conversation title`. The leading
 symbol comes from observed agent state: `▶` running, `✓` ready/finished, `?` pending
 question, `⚠` approval, `○` unknown, and `■` exited. Completion changes the title
 without waiting for another user message. Readiness is shown in the title instead
@@ -490,12 +516,10 @@ It contains destination bindings, transcript and Discord history cursors, update
 offsets, and delivery checkpoints—not credentials, prompts, replies, or live MCP handles. Corrupt,
 foreign-scope, symlinked, or externally changed state fails closed. An uncertain
 input, delivery, or lifecycle operation pauses its destination without blocking
-unrelated topics. Cosmetic name updates have separate checkpoints: an unconfirmed
-rename freezes further name changes, not prompts, replies, questions, or lifecycle
-tracking. `/agents` marks title uncertainty. Discord can confirm a known attempted
-name through read-only checks; unknown targets remain frozen without a retry.
-Explicit Discord rate-limit rejections defer the latest desired name until the
-server's retry deadline rather than making the channel unusable.
+unrelated topics. Telegram's cosmetic name updates have separate checkpoints:
+an unconfirmed rename freezes further name changes, not prompts, replies,
+questions, or lifecycle tracking. Discord uses the independent status-message
+receipts described above, rather than status-driven channel renames.
 
 Stop the worker and inspect the affected platform plus the exact agent terminal
 before repairing a pending checkpoint; do not clear it merely to force a retry.

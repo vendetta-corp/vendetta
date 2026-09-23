@@ -40,9 +40,17 @@ credentials, or network is required. Optional messaging is explicitly configured
   processes must not create orphan topics or duplicates during identity loss.
   Preserve existing bindings and process-only provider promotion. Never merge
   distinct conversations by project/title.
-  Topic status symbols lead the name and use observed agent state, not terminal
-  title markers. Completion updates readiness without another owner message or
-  a redundant idle/input notice; archived titles must lose their running marker.
+  Telegram topic status symbols lead the name and use observed agent state, not
+  terminal title markers. Completion updates readiness without another owner
+  message or a redundant idle/input notice; archived Telegram titles must lose
+  their running marker. Discord channel names stay stable after creation.
+  Discord status lives in pinned native cards and a project-grouped control
+  dashboard. Keep display receipts independent of input/reply checkpoints,
+  reconcile known messages by exact bot-message ID, and never replay uncertain
+  message creation. Preserve all entries across bounded dashboard pages.
+  Refresh is read-only, including blocked/approval/exited states. Stop buttons
+  bind to the exact card and process, revalidate identity/questions/approvals,
+  and use the existing durable interrupt path; never terminate or approve.
   Text, voice, and photo prompts use normal submission while idle, ready, or
   running, never a separate automatic interrupt. Preserve question, approval,
   identity, ambiguity, and uncertain-delivery guards through final submission.

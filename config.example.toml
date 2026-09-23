@@ -54,7 +54,8 @@ include_title = false # Opt in to sending conversation titles, which may be priv
 # Optional Discord, alone or alongside Telegram: private setup category and control channel.
 # Deny @everyone View Channel; explicitly allow only your user and the bot as members.
 # Sync control-channel permissions to the category. Enable Message Content Intent.
-# Grant bot Manage Channels, View Channel, Read Message History, Send Messages, Attach Files.
+# Grant bot Manage Channels, View Channel, Read Message History, Send Messages,
+# Attach Files, Embed Links, and Pin Messages. No Administrator permission is needed.
 # [messaging.discord]
 # owner_id = "123456789012345678" # IDs are quoted decimal strings.
 # guild_id = "234567890123456789"
@@ -64,6 +65,9 @@ include_title = false # Opt in to sending conversation titles, which may be priv
 # pass_item = "pass://SHARE_ID/ITEM_ID" # Alternative to token_env, never both.
 # One private category per exact tmux project; one owned text channel per conversation.
 # Recorded category IDs survive restart; uncertain creation is never replayed.
+# Channel names stay stable; pinned cards show state/title, Refresh, Stop, and latest-reply links.
+# A pinned #control dashboard groups every conversation by project and activity.
+# Display receipts are separate from agent-input/reply uncertainty checkpoints.
 # Ordinary /help text lists all commands.
 # New owner messages recover after downtime; first scans baseline existing history.
 # Grant Read Message History. Deleted messages and offline button clicks cannot recover.

@@ -1,5 +1,6 @@
 mod discord;
 mod photo_cache;
+mod presentation;
 mod questions;
 mod replies;
 pub(crate) mod router;
@@ -225,6 +226,13 @@ pub(crate) enum RenameOutcome {
     Uncertain,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum StatusCreateOutcome {
+    Created(String),
+    Deferred(Duration),
+    Uncertain,
+}
+
 pub(crate) trait Transport: Send {
     fn platform(&self) -> &str;
     fn account(&self) -> &str;
@@ -244,6 +252,30 @@ pub(crate) trait Transport: Send {
     fn rename(&mut self, destination: &Destination, name: &str) -> Result<RenameOutcome>;
     /// Read-only confirmation; unsupported platforms return false.
     fn confirm_rename(&mut self, destination: &Destination, name: &str) -> Result<bool>;
+    /// Optional native status presentation. Ordinary transports retain topic titles.
+    fn status_root(&self) -> Option<Destination> {
+        None
+    }
+    fn status_link(&self, _destination: &Destination, _message_id: Option<&str>) -> Option<String> {
+        None
+    }
+    /// Errors guarantee no message creation was attempted.
+    fn create_status(
+        &mut self,
+        _destination: &Destination,
+        _message: &Rendered,
+    ) -> Result<StatusCreateOutcome> {
+        anyhow::bail!("Native status presentation is not supported by this transport")
+    }
+    /// Read and reconcile the owned display; false means confirmed message absence.
+    fn reconcile_status(
+        &mut self,
+        _destination: &Destination,
+        _message_id: &str,
+        _message: &Rendered,
+    ) -> Result<bool> {
+        anyhow::bail!("Native status presentation is not supported by this transport")
+    }
     fn delete_topic(&mut self, destination: &Destination) -> Result<()>;
     fn render(&self, text: &str, format: Format) -> Result<Vec<Rendered>>;
     fn render_progress(&self, text: &str) -> Result<Rendered>;

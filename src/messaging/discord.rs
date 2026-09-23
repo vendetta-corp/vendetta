@@ -1,12 +1,13 @@
 use super::{
     Callback, Destination, DiscordSettings, Format, HistoryCursor, Incoming, RemotePhoto,
-    RemoteVoice, RenameOutcome, Rendered, ReplyPhoto, Transport,
+    RemoteVoice, RenameOutcome, Rendered, ReplyPhoto, StatusCreateOutcome, Transport,
 };
 use crate::media::{Image, MAX_IMAGE_BYTES};
 use crate::transcription::{Audio, MAX_AUDIO_BYTES, MAX_AUDIO_SECONDS};
 use anyhow::{Result, anyhow, bail, ensure};
 use serde_json::{Value, json};
 use std::{
+    cell::Cell,
     collections::{HashMap, VecDeque, hash_map::RandomState},
     hash::BuildHasher,
     io::Read,
@@ -58,6 +59,17 @@ impl std::fmt::Display for RateLimited {
 
 impl std::error::Error for RateLimited {}
 
+#[derive(Debug)]
+struct MissingStatus;
+
+impl std::fmt::Display for MissingStatus {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("Discord status message is absent")
+    }
+}
+
+impl std::error::Error for MissingStatus {}
+
 struct FileReference {
     url: String,
     unique_id: String,
@@ -104,6 +116,9 @@ pub(crate) struct Discord {
     interactions: HashMap<String, Interaction>,
     nonce: u64,
     next_file: u64,
+    status_mode: Cell<bool>,
+    status_after: Cell<Option<Instant>>,
+    status_suspended: Cell<bool>,
     #[cfg(test)]
     endpoint: Option<String>,
     #[cfg(test)]
@@ -193,6 +208,9 @@ impl Discord {
             interactions: HashMap::new(),
             nonce: RandomState::new().hash_one(0_u8),
             next_file: 0,
+            status_mode: Cell::new(false),
+            status_after: Cell::new(None),
+            status_suspended: Cell::new(false),
             #[cfg(test)]
             endpoint: None,
             #[cfg(test)]
@@ -269,6 +287,27 @@ impl Discord {
         payload: Option<&Value>,
         authenticated: bool,
     ) -> Result<Value> {
+        self.request_inner(method, path, payload, authenticated, false)
+    }
+
+    fn request_inner(
+        &self,
+        method: &str,
+        path: &str,
+        payload: Option<&Value>,
+        authenticated: bool,
+        missing_status: bool,
+    ) -> Result<Value> {
+        ensure!(
+            !self.status_mode.get() || !self.status_suspended.get(),
+            "Discord cosmetic rate-limit deadline is unrepresentable"
+        );
+        if self.status_mode.get()
+            && let Some(until) = self.status_after.get()
+            && until > Instant::now()
+        {
+            return Err(RateLimited(until.saturating_duration_since(Instant::now())).into());
+        }
         let deadline = Instant::now() + self.timeout();
         let url = format!("{}{path}", self.endpoint());
         let authorization = format!("Bot {}", self.token);
@@ -309,11 +348,13 @@ impl Discord {
                 request.build().call()
             } else {
                 ensure!(
-                    matches!(method, "POST" | "PATCH"),
+                    matches!(method, "POST" | "PATCH" | "PUT"),
                     "Invalid Discord HTTP method"
                 );
                 let request = if method == "POST" {
                     self.agent.post(&url)
+                } else if method == "PUT" {
+                    self.agent.put(&url)
                 } else {
                     self.agent.patch(&url)
                 };
@@ -334,6 +375,37 @@ impl Discord {
                 };
                 request.build().send_json(payload.unwrap_or(&Value::Null))
             };
+            if self.status_mode.get() {
+                if let Ok(response) = &response {
+                    if response
+                        .headers()
+                        .get("x-ratelimit-remaining")
+                        .and_then(|v| v.to_str().ok())
+                        == Some("0")
+                    {
+                        let delay = response
+                            .headers()
+                            .get("x-ratelimit-reset-after")
+                            .and_then(|v| v.to_str().ok())
+                            .and_then(|v| v.parse::<f64>().ok())
+                            .and_then(retry_duration)
+                            .unwrap_or(UNKNOWN_RATE_LIMIT_DELAY);
+                        self.defer_status(delay);
+                    }
+                    if missing_status && response.status().as_u16() == 404 {
+                        return Err(MissingStatus.into());
+                    }
+                }
+                let result = self.response(response);
+                if let Err(error) = &result {
+                    let delay = error
+                        .downcast_ref::<RateLimited>()
+                        .map(|limited| limited.0)
+                        .unwrap_or(Duration::from_secs(5));
+                    self.defer_status(delay);
+                }
+                return result;
+            }
             if let Some(result) = self.response_with_retry(response, &mut retried, deadline)? {
                 return Ok(result);
             }
@@ -652,6 +724,34 @@ impl Discord {
         Ok(payload)
     }
 
+    fn defer_status(&self, delay: Duration) {
+        match Instant::now().checked_add(delay) {
+            Some(until) => self
+                .status_after
+                .set(self.status_after.get().max(Some(until))),
+            None => self.status_suspended.set(true),
+        }
+    }
+
+    fn status_operation<T>(&self, operation: impl FnOnce(&Self) -> Result<T>) -> Result<T> {
+        ensure!(
+            !self.status_suspended.get(),
+            "Discord cosmetic rate-limit deadline is unrepresentable"
+        );
+        self.status_mode.set(true);
+        let result = operation(self);
+        self.status_mode.set(false);
+        result
+    }
+
+    fn status_payload(&self, message: &Rendered) -> Result<Value> {
+        ensure!(
+            message.payload["_muxscope_status"] == true,
+            "Untrusted Discord status payload"
+        );
+        canonical_status(&message.payload, &self.guild)
+    }
+
     fn expire_memory(&mut self) {
         let now = Instant::now();
         self.files.retain(|_, file| file.expires > now);
@@ -877,7 +977,9 @@ impl Discord {
                 Err(error) if error.is::<RejectedScope>() => return Ok(None),
                 Err(error) => return Err(error),
             };
-            if !has_control(&message, custom_id, selected) {
+            if !has_control(&message, custom_id, selected)
+                || (status_callback(selected) && canonical_status(&message, &self.guild).is_err())
+            {
                 return Ok(None);
             }
             self.interactions.insert(
@@ -1222,6 +1324,122 @@ impl Discord {
 }
 
 impl Transport for Discord {
+    fn status_root(&self) -> Option<Destination> {
+        Some(Destination {
+            channel: self.channel.clone(),
+            thread: None,
+            group: None,
+        })
+    }
+
+    fn status_link(&self, destination: &Destination, message_id: Option<&str>) -> Option<String> {
+        self.check_destination(destination).ok()?;
+        if message_id.is_some_and(|id| !snowflake(id)) {
+            return None;
+        }
+        let channel = destination
+            .thread
+            .as_deref()
+            .unwrap_or(&destination.channel);
+        let mut link = format!("https://discord.com/channels/{}/{channel}", self.guild);
+        if let Some(id) = message_id {
+            link.push('/');
+            link.push_str(id);
+        }
+        Some(link)
+    }
+
+    // Err is strictly preflight: no POST has been attempted. Once dispatched,
+    // only an explicit rate-limit rejection permits another creation attempt.
+    fn create_status(
+        &mut self,
+        destination: &Destination,
+        message: &Rendered,
+    ) -> Result<StatusCreateOutcome> {
+        let desired = self.status_payload(message)?;
+        self.status_operation(|this| {
+            let channel = this.pin(destination, false)?;
+            let mut payload = desired.clone();
+            payload["flags"] = json!(1 << 12);
+            let receipt = match this.request(
+                "POST",
+                &format!("/channels/{channel}/messages"),
+                Some(&payload),
+                true,
+            ) {
+                Ok(receipt) => receipt,
+                Err(error) => {
+                    return Ok(match error.downcast_ref::<RateLimited>() {
+                        Some(RateLimited(delay)) => {
+                            let remaining = this
+                                .status_after
+                                .get()
+                                .map(|until| until.saturating_duration_since(Instant::now()))
+                                .unwrap_or_default();
+                            StatusCreateOutcome::Deferred((*delay).max(remaining))
+                        }
+                        None => StatusCreateOutcome::Uncertain,
+                    });
+                }
+            };
+            let Ok(id) = this.check_message(&receipt, &channel, None) else {
+                return Ok(StatusCreateOutcome::Uncertain);
+            };
+            if !status_matches(&receipt, &desired, &this.guild) {
+                return Ok(StatusCreateOutcome::Uncertain);
+            }
+            // The router must durably record this ID before any pin operation.
+            Ok(StatusCreateOutcome::Created(id))
+        })
+    }
+
+    fn reconcile_status(
+        &mut self,
+        destination: &Destination,
+        message_id: &str,
+        message: &Rendered,
+    ) -> Result<bool> {
+        ensure!(
+            snowflake(message_id),
+            RejectedScope("Invalid Discord status message ID")
+        );
+        let desired = self.status_payload(message)?;
+        self.status_operation(|this| {
+            let channel = this.pin(destination, false)?;
+            let path = format!("/channels/{channel}/messages/{message_id}");
+            let current = match this.request_inner("GET", &path, None, true, true) {
+                Ok(value) => value,
+                Err(error) if error.is::<MissingStatus>() => return Ok(false),
+                Err(error) => return Err(error),
+            };
+            this.check_message(&current, &channel, Some(message_id))?;
+            ensure!(
+                status_footer(&current),
+                RejectedScope("Discord message is not an owned status card")
+            );
+            if !status_matches(&current, &desired, &this.guild) {
+                let mut payload = desired.clone();
+                payload["flags"] = json!(0);
+                let receipt = this.request("PATCH", &path, Some(&payload), true)?;
+                this.check_message(&receipt, &channel, Some(message_id))?;
+                ensure!(
+                    status_matches(&receipt, &desired, &this.guild),
+                    "Discord status edit receipt does not match"
+                );
+            }
+            if current["pinned"] != true {
+                let receipt = this.request(
+                    "PUT",
+                    &format!("/channels/{channel}/messages/pins/{message_id}"),
+                    None,
+                    true,
+                )?;
+                ensure!(receipt.is_null(), "Discord status pin receipt is invalid");
+            }
+            Ok(true)
+        })
+    }
+
     fn platform(&self) -> &str {
         "discord"
     }
@@ -1759,7 +1977,194 @@ fn safe_token(value: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
 }
 
+fn status_url(value: &str, guild: &str) -> bool {
+    let Some(path) = value.strip_prefix("https://discord.com/channels/") else {
+        return false;
+    };
+    let mut parts = path.split('/');
+    parts.next() == Some(guild)
+        && parts.next().is_some_and(snowflake)
+        && parts.next().is_none_or(snowflake)
+        && parts.next().is_none()
+}
+
+fn status_text(value: &Value, limit: usize, guild: &str) -> Result<String> {
+    let text = value
+        .as_str()
+        .ok_or_else(|| anyhow!("Discord status text is missing"))?;
+    ensure!(
+        !text.is_empty() && !text.contains('\0') && text.encode_utf16().count() <= limit,
+        "Discord status text exceeds limits"
+    );
+    for word in
+        text.split(|c: char| c.is_whitespace() || matches!(c, '(' | ')' | '[' | ']' | '<' | '>'))
+    {
+        if word.contains("://") {
+            ensure!(
+                status_url(word, guild),
+                "Discord status contains an external URL"
+            );
+        }
+    }
+    Ok(text.to_owned())
+}
+
+fn status_footer(message: &Value) -> bool {
+    message["embeds"].as_array().is_some_and(|embeds| {
+        !embeds.is_empty()
+            && embeds.iter().all(|embed| {
+                matches!(
+                    embed["footer"]["text"].as_str(),
+                    Some("Muxscope agent status" | "Muxscope agent dashboard")
+                )
+            })
+    })
+}
+
+fn canonical_status(message: &Value, guild: &str) -> Result<Value> {
+    let content = status_text(&message["content"], MAX_CONTENT, guild)?;
+    ensure!(status_footer(message), "Discord status footer is missing");
+    let source = message["embeds"]
+        .as_array()
+        .ok_or_else(|| anyhow!("Discord status embeds missing"))?;
+    ensure!(source.len() <= 10, "Discord status has too many embeds");
+    let mut embeds = Vec::with_capacity(source.len());
+    let mut total = 0;
+    for source in source {
+        let mut embed = json!({});
+        for (key, limit) in [("title", 256), ("description", 4096)] {
+            if let Some(value) = source.get(key) {
+                let text = status_text(value, limit, guild)?;
+                total += text.encode_utf16().count();
+                embed[key] = json!(text);
+            }
+        }
+        if let Some(color) = source.get("color") {
+            ensure!(
+                color.as_u64().is_some_and(|color| color <= 0xffffff),
+                "Invalid Discord status color"
+            );
+            embed["color"] = color.clone();
+        }
+        let footer = status_text(&source["footer"]["text"], 2048, guild)?;
+        total += footer.encode_utf16().count();
+        embed["footer"] = json!({"text": footer});
+        if let Some(fields) = source.get("fields") {
+            let fields = fields
+                .as_array()
+                .ok_or_else(|| anyhow!("Invalid Discord status fields"))?;
+            ensure!(fields.len() <= 25, "Too many Discord status fields");
+            let mut safe_fields = Vec::with_capacity(fields.len());
+            for field in fields {
+                let name = status_text(&field["name"], 256, guild)?;
+                let value = status_text(&field["value"], 1024, guild)?;
+                total += name.encode_utf16().count() + value.encode_utf16().count();
+                let inline = match field.get("inline") {
+                    Some(value) => value
+                        .as_bool()
+                        .ok_or_else(|| anyhow!("Invalid status field inline"))?,
+                    None => false,
+                };
+                safe_fields.push(json!({"name": name, "value": value, "inline": inline}));
+            }
+            if !safe_fields.is_empty() {
+                embed["fields"] = json!(safe_fields);
+            }
+        }
+        embeds.push(embed);
+    }
+    ensure!(
+        total <= 6000,
+        "Discord status embeds exceed aggregate text limit"
+    );
+    let mut rows = Vec::new();
+    if let Some(components) = message.get("components") {
+        let components = components
+            .as_array()
+            .ok_or_else(|| anyhow!("Invalid Discord status rows"))?;
+        ensure!(components.len() <= 5, "Too many Discord status rows");
+        for row in components {
+            ensure!(row["type"] == 1, "Invalid Discord status action row");
+            let buttons = row["components"]
+                .as_array()
+                .ok_or_else(|| anyhow!("Invalid Discord status buttons"))?;
+            ensure!(
+                !buttons.is_empty() && buttons.len() <= 5,
+                "Invalid Discord status row size"
+            );
+            let mut safe_buttons = Vec::with_capacity(buttons.len());
+            for button in buttons {
+                ensure!(button["type"] == 2, "Invalid Discord status component");
+                let label = status_text(&button["label"], 80, guild)?;
+                let disabled = match button.get("disabled") {
+                    Some(value) => value
+                        .as_bool()
+                        .ok_or_else(|| anyhow!("Invalid status button disabled"))?,
+                    None => false,
+                };
+                let style = button["style"]
+                    .as_u64()
+                    .ok_or_else(|| anyhow!("Invalid status button style"))?;
+                let mut safe =
+                    json!({"type": 2, "style": style, "label": label, "disabled": disabled});
+                if style == 5 {
+                    let url = button["url"]
+                        .as_str()
+                        .filter(|url| status_url(url, guild))
+                        .ok_or_else(|| anyhow!("Invalid Discord status link"))?;
+                    ensure!(
+                        button.get("custom_id").is_none(),
+                        "Status link has a custom action"
+                    );
+                    safe["url"] = json!(url);
+                } else {
+                    ensure!(
+                        (1..=4).contains(&style) && button.get("url").is_none(),
+                        "Invalid status action style"
+                    );
+                    let id = button["custom_id"]
+                        .as_str()
+                        .filter(|id| status_callback(id))
+                        .ok_or_else(|| anyhow!("Invalid Discord status action"))?;
+                    ensure!(
+                        message["embeds"].as_array().is_some_and(|embeds| embeds
+                            .iter()
+                            .all(|e| e["footer"]["text"] == "Muxscope agent status")),
+                        "Dashboard cannot contain agent controls"
+                    );
+                    safe["custom_id"] = json!(id);
+                }
+                safe_buttons.push(safe);
+            }
+            rows.push(json!({"type": 1, "components": safe_buttons}));
+        }
+    }
+    Ok(
+        json!({"content": content, "embeds": embeds, "components": rows,
+        "allowed_mentions": {"parse": []}}),
+    )
+}
+
+fn status_matches(receipt: &Value, desired: &Value, guild: &str) -> bool {
+    receipt["flags"].as_u64().unwrap_or(0) & 4 == 0
+        && canonical_status(receipt, guild).is_ok_and(|current| current == *desired)
+}
+
 fn callback_data(value: &str) -> bool {
+    status_callback(value) || question_callback(value)
+}
+
+fn status_callback(value: &str) -> bool {
+    let mut parts = value.split(':');
+    parts.next() == Some("s")
+        && parts
+            .next()
+            .is_some_and(|token| token.len() == 32 && token.bytes().all(|b| b.is_ascii_hexdigit()))
+        && matches!(parts.next(), Some("refresh" | "stop"))
+        && parts.next().is_none()
+}
+
+fn question_callback(value: &str) -> bool {
     value.starts_with("q:")
         && value.len() <= 64
         && value
@@ -1912,6 +2317,9 @@ fn valid_cdn_url(value: &str, channel: &str, attachment: &str) -> bool {
 }
 
 fn has_control(message: &Value, custom_id: &str, selected: &str) -> bool {
+    if status_callback(selected) && (custom_id != selected || !status_footer(message)) {
+        return false;
+    }
     message["components"].as_array().is_some_and(|rows| {
         rows.iter().any(|row| {
             row["type"] == 1
@@ -1940,7 +2348,7 @@ fn question_controls(message: &Value) -> bool {
                 components.iter().any(|component| {
                     component["custom_id"]
                         .as_str()
-                        .is_some_and(|id| callback_data(id) || id == rendering::SELECT_ID)
+                        .is_some_and(|id| question_callback(id) || id == rendering::SELECT_ID)
                 })
             })
         })
@@ -2308,6 +2716,445 @@ mod tests {
                 status: 404,
                 ..Reply::json(json!({"message": "not found"}))
             },
+        }
+    }
+
+    #[test]
+    fn status_creation_distinguishes_preflight_deferral_and_uncertain_dispatch() {
+        for case in ["rate", "disconnect", "server-error"] {
+            let server = Server::new(move |request| {
+                if request.method == "POST" && request.path == "/channels/300/messages" {
+                    return match case {
+                        "rate" => Reply {
+                            status: 429,
+                            extra_headers: "Retry-After: 7200\r\n".into(),
+                            ..Reply::json(json!({"retry_after": 3600, "global": false}))
+                        },
+                        "disconnect" => Reply {
+                            disconnect: true,
+                            ..Reply::json(Value::Null)
+                        },
+                        _ => Reply {
+                            status: 503,
+                            ..Reply::json(Value::Null)
+                        },
+                    };
+                }
+                ordinary_reply(request)
+            });
+            let mut client = server.connect();
+            match client
+                .create_status(&destination(), &status_rendered())
+                .unwrap()
+            {
+                StatusCreateOutcome::Deferred(delay) => {
+                    assert_eq!(case, "rate");
+                    assert!(delay >= Duration::from_secs(7200));
+                }
+                StatusCreateOutcome::Uncertain => assert_ne!(case, "rate"),
+                StatusCreateOutcome::Created(_) => panic!("Rejected creation claimed a receipt"),
+            }
+            assert_eq!(
+                server
+                    .requests()
+                    .iter()
+                    .filter(|r| r.method == "POST")
+                    .count(),
+                1
+            );
+            // A second invocation while cooling down fails before dispatch.
+            assert!(
+                client
+                    .create_status(&destination(), &status_rendered())
+                    .is_err()
+            );
+            assert!(server.requests().is_empty());
+        }
+    }
+
+    fn status_rendered() -> Rendered {
+        Rendered {
+            payload: json!({
+                "_muxscope_status": true, "content": "Agent status",
+                "embeds": [{"title": "Synthetic session", "color": 123,
+                    "fields": [{"name": "State", "value": "Running"}],
+                    "footer": {"text": "Muxscope agent status"}}],
+                "components": [{"type": 1, "components": [
+                    {"type": 2, "style": 5, "label": "Latest", "url": "https://discord.com/channels/100/300/399"},
+                    {"type": 2, "style": 2, "label": "Refresh", "custom_id": "s:0123456789abcdef0123456789abcdef:refresh"}
+                ]}]
+            }),
+        }
+    }
+
+    fn status_receipt(payload: &Value) -> Value {
+        let mut receipt = message("400", "300", "123", "Agent status");
+        for key in ["content", "embeds", "components", "flags"] {
+            if let Some(value) = payload.get(key) {
+                receipt[key] = value.clone();
+            }
+        }
+        receipt["embeds"][0]["type"] = json!("rich");
+        receipt["embeds"][0]["fields"][0]["inline"] = json!(false);
+        receipt["pinned"] = json!(true);
+        receipt
+    }
+
+    #[test]
+    fn status_create_whitelists_visible_embeds_and_never_pins() {
+        let server = Server::new(|request| {
+            if request.method == "POST" && request.path == "/channels/300/messages" {
+                return Reply::json(status_receipt(&request.json()));
+            }
+            ordinary_reply(request)
+        });
+        let mut client = server.connect();
+        let mut rendered = status_rendered();
+        rendered.payload["attachments"] = json!([{"id": "foreign"}]);
+        rendered.payload["message_reference"] = json!({"message_id": "900"});
+        rendered.payload["embeds"][0]["url"] = json!("https://evil.example");
+        assert!(
+            matches!(client.create_status(&destination(), &rendered).unwrap(),
+            StatusCreateOutcome::Created(id) if id == "400")
+        );
+        let requests = server.requests();
+        let writes: Vec<_> = requests.iter().filter(|r| r.method != "GET").collect();
+        assert_eq!(writes.len(), 1);
+        let sent = writes[0].json();
+        assert_eq!(sent["flags"], 4096);
+        assert_eq!(sent["allowed_mentions"], json!({"parse": []}));
+        assert!(sent.get("attachments").is_none());
+        assert!(sent.get("message_reference").is_none());
+        assert!(sent["embeds"][0].get("url").is_none());
+        for (pointer, value) in [
+            ("/content", json!("x".repeat(2001))),
+            ("/embeds/0/title", json!("x".repeat(257))),
+            ("/embeds/0/fields/0/value", json!("x".repeat(1025))),
+            (
+                "/components/0/components/0/url",
+                json!("https://discord.com/channels/999/300"),
+            ),
+            ("/components/0/components/1/custom_id", json!("s:bad:stop")),
+        ] {
+            let mut bad = status_rendered();
+            *bad.payload.pointer_mut(pointer).unwrap() = value;
+            assert!(client.create_status(&destination(), &bad).is_err());
+        }
+        assert!(server.requests().is_empty());
+    }
+
+    #[test]
+    fn status_reconcile_updates_once_and_canonical_defaults_do_not_reedit() {
+        let mut stored = status_receipt(&status_rendered().payload);
+        stored["content"] = json!("Old status");
+        stored["pinned"] = json!(false);
+        let server =
+            Server::new(
+                move |request| match (request.method.as_str(), request.path.as_str()) {
+                    ("GET", "/channels/300/messages/400") => Reply::json(stored.clone()),
+                    ("PATCH", "/channels/300/messages/400") => {
+                        stored = status_receipt(&request.json());
+                        stored["pinned"] = json!(false);
+                        Reply::json(stored.clone())
+                    }
+                    ("PUT", "/channels/300/messages/pins/400") => {
+                        stored["pinned"] = json!(true);
+                        Reply {
+                            status: 204,
+                            ..Reply::json(Value::Null)
+                        }
+                    }
+                    _ => ordinary_reply(request),
+                },
+            );
+        let mut client = server.connect();
+        assert!(
+            client
+                .reconcile_status(&destination(), "400", &status_rendered())
+                .unwrap()
+        );
+        let requests = server.requests();
+        assert_eq!(requests.iter().filter(|r| r.method == "PATCH").count(), 1);
+        assert_eq!(requests.iter().filter(|r| r.method == "PUT").count(), 1);
+        assert!(
+            client
+                .reconcile_status(&destination(), "400", &status_rendered())
+                .unwrap()
+        );
+        assert!(server.requests().iter().all(|r| r.method == "GET"));
+    }
+
+    #[test]
+    fn status_uncertain_edit_recovers_by_read_without_replaying_patch() {
+        let mut stored = status_receipt(&status_rendered().payload);
+        stored["content"] = json!("Old");
+        let server =
+            Server::new(
+                move |request| match (request.method.as_str(), request.path.as_str()) {
+                    ("GET", "/channels/300/messages/400") => Reply::json(stored.clone()),
+                    ("PATCH", "/channels/300/messages/400") => {
+                        stored = status_receipt(&request.json());
+                        Reply {
+                            disconnect: true,
+                            ..Reply::json(Value::Null)
+                        }
+                    }
+                    _ => ordinary_reply(request),
+                },
+            );
+        let mut client = server.connect();
+        assert!(
+            client
+                .reconcile_status(&destination(), "400", &status_rendered())
+                .is_err()
+        );
+        assert_eq!(
+            server
+                .requests()
+                .iter()
+                .filter(|r| r.method == "PATCH")
+                .count(),
+            1
+        );
+        client.status_after.set(None);
+        assert!(
+            client
+                .reconcile_status(&destination(), "400", &status_rendered())
+                .unwrap()
+        );
+        assert!(server.requests().iter().all(|r| r.method == "GET"));
+    }
+
+    #[test]
+    fn status_creation_rejects_forged_or_divergent_receipts_without_pinning() {
+        for case in ["author", "channel", "guild", "content", "hidden", "webhook"] {
+            // A checked but divergent receipt is still an uncertain creation.
+            let server = Server::new(move |request| {
+                if request.method == "POST" && request.path == "/channels/300/messages" {
+                    let mut receipt = status_receipt(&request.json());
+                    match case {
+                        "author" => receipt["author"]["id"] = json!("42"),
+                        "channel" => receipt["channel_id"] = json!("301"),
+                        "guild" => receipt["guild_id"] = json!("999"),
+                        "content" => receipt["content"] = json!("Other message"),
+                        "hidden" => receipt["flags"] = json!(4),
+                        "webhook" => receipt["webhook_id"] = json!("123"),
+                        _ => unreachable!(),
+                    }
+                    return Reply::json(receipt);
+                }
+                ordinary_reply(request)
+            });
+            let mut client = server.connect();
+            assert!(matches!(
+                client
+                    .create_status(&destination(), &status_rendered())
+                    .unwrap(),
+                StatusCreateOutcome::Uncertain
+            ));
+            let requests = server.requests();
+            assert_eq!(requests.iter().filter(|r| r.method == "POST").count(), 1);
+            assert!(!requests.iter().any(|r| r.method == "PUT"));
+        }
+    }
+
+    #[test]
+    fn status_aggregate_limits_and_dashboard_action_policy_are_enforced() {
+        let mut rendered = status_rendered();
+        rendered.payload["embeds"][0]["description"] = json!("x".repeat(4096));
+        rendered.payload["embeds"][0]["fields"] = json!([
+            {"name": "A", "value": "x".repeat(1024)},
+            {"name": "B", "value": "x".repeat(1024)}
+        ]);
+        assert!(canonical_status(&rendered.payload, "100").is_err());
+        let mut rendered = status_rendered();
+        rendered.payload["embeds"][0]["footer"]["text"] = json!("Muxscope agent dashboard");
+        assert!(canonical_status(&rendered.payload, "100").is_err());
+        rendered.payload["components"] = json!([]);
+        rendered.payload["embeds"][0]["description"] =
+            json!("[Session](https://discord.com/channels/100/300)");
+        assert!(canonical_status(&rendered.payload, "100").is_ok());
+        rendered.payload["embeds"][0]["description"] = json!("[Session](https://evil.example/)");
+        assert!(canonical_status(&rendered.payload, "100").is_err());
+    }
+
+    #[test]
+    fn status_missing_is_distinct_from_forbidden_and_scope_failures() {
+        for code in [403, 404] {
+            let server = Server::new(move |request| {
+                if request.path == "/channels/300/messages/400" {
+                    return Reply {
+                        status: code,
+                        ..Reply::json(Value::Null)
+                    };
+                }
+                ordinary_reply(request)
+            });
+            let mut client = server.connect();
+            let result = client.reconcile_status(&destination(), "400", &status_rendered());
+            if code == 404 {
+                assert!(!result.unwrap());
+            } else {
+                assert!(result.unwrap_err().is::<RejectedScope>());
+            }
+            assert!(server.requests().iter().all(|r| r.method == "GET"));
+        }
+        for (path, pointer, replacement) in [
+            ("/channels/300/messages/400", "/author/id", json!("42")),
+            ("/channels/300/messages/400", "/id", json!("401")),
+            ("/channels/300/messages/400", "/guild_id", json!("999")),
+            ("/channels/300", "/parent_id", json!("999")),
+            ("/channels/300", "/permission_overwrites", json!([])),
+            ("/channels/250", "/guild_id", json!("999")),
+        ] {
+            let server = Server::new(move |request| {
+                if request.path == path {
+                    let mut value = if path.contains("/messages/") {
+                        status_receipt(&status_rendered().payload)
+                    } else if path == "/channels/250" {
+                        project_category()
+                    } else {
+                        conversation_metadata()
+                    };
+                    value[pointer.trim_start_matches('/')] = replacement.clone();
+                    if pointer == "/author/id" {
+                        value["author"]["id"] = replacement.clone();
+                    }
+                    return Reply::json(value);
+                }
+                ordinary_reply(request)
+            });
+            let mut client = server.connect();
+            assert!(
+                client
+                    .reconcile_status(&destination(), "400", &status_rendered())
+                    .unwrap_err()
+                    .is::<RejectedScope>()
+            );
+            assert!(server.requests().iter().all(|r| r.method == "GET"));
+        }
+    }
+
+    #[test]
+    fn status_unchanged_native_defaults_need_no_edit_and_preserve_success_rate_hints() {
+        let server = Server::new(|request| {
+            if request.path == "/channels/300/messages/400" && request.method == "GET" {
+                return Reply {
+                    extra_headers: "X-RateLimit-Remaining: 0\r\nX-RateLimit-Reset-After: 3600\r\n"
+                        .into(),
+                    ..Reply::json(status_receipt(&status_rendered().payload))
+                };
+            }
+            ordinary_reply(request)
+        });
+        let mut client = server.connect();
+        assert!(
+            client
+                .reconcile_status(&destination(), "400", &status_rendered())
+                .unwrap()
+        );
+        assert!(server.requests().iter().all(|r| r.method == "GET"));
+        assert!(
+            client
+                .reconcile_status(&destination(), "400", &status_rendered())
+                .is_err()
+        );
+        assert!(server.requests().is_empty());
+        client.defer_status(Duration::MAX);
+        client.status_after.set(None);
+        assert!(
+            client
+                .reconcile_status(&destination(), "400", &status_rendered())
+                .is_err()
+        );
+        assert!(server.requests().is_empty());
+        assert!(client.pin(&destination(), false).is_ok());
+    }
+
+    #[test]
+    fn status_long_rate_limits_defer_ticks_without_blocking_core_delivery() {
+        let server = Server::new(|request| {
+            if request.path == "/channels/300/messages/400" && request.method == "GET" {
+                return Reply {
+                    status: 429,
+                    extra_headers: "Retry-After: 7200\r\n".into(),
+                    ..Reply::json(json!({"retry_after": 3600, "global": false}))
+                };
+            }
+            ordinary_reply(request)
+        });
+        let mut client = server.connect();
+        assert!(
+            client
+                .reconcile_status(&destination(), "400", &status_rendered())
+                .unwrap_err()
+                .is::<RateLimited>()
+        );
+        assert!(
+            client
+                .status_after
+                .get()
+                .unwrap()
+                .saturating_duration_since(Instant::now())
+                > Duration::from_secs(7100)
+        );
+        server.requests();
+        assert!(
+            client
+                .reconcile_status(&destination(), "400", &status_rendered())
+                .is_err()
+        );
+        assert!(
+            client
+                .create_status(&destination(), &status_rendered())
+                .is_err()
+        );
+        assert!(server.requests().is_empty());
+        assert!(client.pin(&destination(), false).is_ok());
+        assert!(!server.requests().is_empty());
+    }
+
+    #[test]
+    fn status_callbacks_require_current_native_control_and_verified_owner_scope() {
+        for case in ["valid", "stale", "nonowner", "spoofed", "guild", "privacy"] {
+            let server = Server::new(move |request| {
+                if request.path == "/channels/300/messages/400" {
+                    let mut current = status_receipt(&status_rendered().payload);
+                    if case == "stale" {
+                        current["components"] = json!([]);
+                    }
+                    if case == "spoofed" {
+                        current["author"]["id"] = json!("42");
+                    }
+                    return Reply::json(current);
+                }
+                if case == "privacy" && request.path == "/channels/300" {
+                    let mut metadata = conversation_metadata();
+                    metadata["permission_overwrites"] = json!([]);
+                    return Reply::json(metadata);
+                }
+                ordinary_reply(request)
+            });
+            let mut client = server.connect();
+            let mut event = interaction();
+            event["d"]["message"] = status_receipt(&status_rendered().payload);
+            event["d"]["data"]["custom_id"] = json!("s:0123456789abcdef0123456789abcdef:refresh");
+            if case == "nonowner" {
+                event["d"]["member"]["user"]["id"] = json!("43");
+            }
+            if case == "guild" {
+                event["d"]["guild_id"] = json!("999");
+            }
+            let incoming = client.decode(&event, &destination(), false).unwrap();
+            assert_eq!(incoming.is_some(), case == "valid");
+            if let Some(incoming) = incoming {
+                assert!(incoming.text.is_none());
+                assert_eq!(
+                    incoming.callback.unwrap().data,
+                    "s:0123456789abcdef0123456789abcdef:refresh"
+                );
+            }
+            assert!(server.requests().iter().all(|r| r.method == "GET"));
         }
     }
 

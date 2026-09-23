@@ -193,6 +193,45 @@ struct Topic {
     question_menus: Vec<String>,
     #[serde(default)]
     running: Option<RunningMessage>,
+    #[serde(default)]
+    card: Option<StatusReceipt>,
+    #[serde(default)]
+    control: Option<StatusControl>,
+    #[serde(default)]
+    latest_reply: Option<String>,
+    #[serde(default)]
+    project: String,
+    #[serde(default)]
+    title: String,
+}
+
+#[derive(Clone, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct StatusReceipt {
+    message_id: Option<String>,
+    creating: bool,
+    #[serde(default)]
+    retry_after_ms: Option<i64>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct StatusControl {
+    process_key: String,
+    token: String,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct DashboardPage {
+    destination: Destination,
+    receipt: StatusReceipt,
+}
+
+struct StatusCache {
+    fingerprint: String,
+    next_read: Instant,
+    retry_after: Instant,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -232,6 +271,8 @@ struct State {
     update: Option<UpdateClaim>,
     notices: Vec<NoticeIntent>,
     topics: Vec<Topic>,
+    #[serde(default)]
+    dashboard: Vec<DashboardPage>,
 }
 
 #[derive(PartialEq, Eq)]
@@ -451,6 +492,50 @@ impl State {
                 && (transport.groups_projects() || self.projects.is_empty()),
             "Invalid messaging state limits"
         );
+        ensure!(
+            self.dashboard.len() <= MAX_TOPICS * 4,
+            "Too many dashboard receipts"
+        );
+        let valid_receipt = |receipt: &StatusReceipt| {
+            receipt
+                .message_id
+                .as_deref()
+                .is_none_or(|id| bounded(id, 256))
+                && !(receipt.creating && receipt.message_id.is_some())
+                && receipt.retry_after_ms.is_none_or(|after| after >= 0)
+                && !(receipt.creating && receipt.retry_after_ms.is_some())
+        };
+        for page in &self.dashboard {
+            ensure!(
+                valid_destination(&page.destination)
+                    && page.destination.thread.is_none()
+                    && valid_receipt(&page.receipt),
+                "Invalid dashboard receipt"
+            );
+            if let Some(root) = transport.status_root() {
+                ensure!(page.destination == root, "Dashboard destination changed");
+            }
+        }
+        for topic in &self.topics {
+            ensure!(
+                topic.card.as_ref().is_none_or(valid_receipt)
+                    && topic
+                        .latest_reply
+                        .as_deref()
+                        .is_none_or(|id| bounded(id, 256))
+                    && topic.project.len() <= 8192
+                    && topic.title.len() <= 8192
+                    && topic.control.as_ref().is_none_or(|control| {
+                        bounded(&control.process_key, 8192)
+                            && control.token.len() == 32
+                            && control
+                                .token
+                                .bytes()
+                                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+                    }),
+                "Invalid status identity metadata"
+            );
+        }
         let mut projects = HashSet::new();
         let mut groups = HashSet::new();
         for group in &self.projects {
@@ -698,6 +783,9 @@ pub(crate) struct Router {
     live_text: HashMap<String, LiveText>,
     media: Cache,
     next_media_cleanup: Instant,
+    status_cache: HashMap<String, StatusCache>,
+    next_card: usize,
+    next_dashboard: usize,
 }
 
 impl Router {
@@ -737,6 +825,7 @@ impl Router {
             notices: Vec::new(),
             topics: Vec::new(),
             projects: Vec::new(),
+            dashboard: Vec::new(),
         });
         state.validate(transport.as_ref())?;
         Ok(Self {
@@ -754,6 +843,9 @@ impl Router {
             live_text: HashMap::new(),
             media,
             next_media_cleanup: Instant::now() + Duration::from_secs(60),
+            status_cache: HashMap::new(),
+            next_card: 0,
+            next_dashboard: 0,
         })
     }
 
@@ -1529,6 +1621,13 @@ impl Router {
             self.state.update = None;
             self.save()?;
         }
+        // Display operations never preempt input or final delivery, and their
+        // uncertainty is independent of agent mutation checkpoints.
+        if self.transport.status_root().is_some() {
+            let observed = self.discover();
+            let _ = self.sync_status(observed.as_deref().ok());
+            self.active()?;
+        }
         ensure!(
             !failed,
             "Messaging reconciliation or owner update failed; retained intents and cursors were not replayed"
@@ -1536,7 +1635,423 @@ impl Router {
         Ok(())
     }
 
+    fn status_callback(&mut self, update: &Incoming) -> Result<()> {
+        self.active()?;
+        ensure!(
+            update.authorized && self.transport.status_root().is_some(),
+            "Unauthorized status control"
+        );
+        let callback = update
+            .callback
+            .as_ref()
+            .context("Missing status callback")?;
+        let mut fields = callback.data.split(':');
+        ensure!(fields.next() == Some("s"), "Invalid status control");
+        let token = fields.next().context("Missing control token")?;
+        let action = fields.next().context("Missing control action")?;
+        ensure!(
+            fields.next().is_none() && matches!(action, "refresh" | "stop"),
+            "Invalid control action"
+        );
+        let index = self
+            .state
+            .topics
+            .iter()
+            .position(|topic| {
+                topic.destination.as_ref() == Some(&update.destination)
+                    && topic
+                        .card
+                        .as_ref()
+                        .and_then(|card| card.message_id.as_deref())
+                        == Some(callback.message_id.as_str())
+                    && topic.control.as_ref().is_some_and(|control| {
+                        control.token == token && control.process_key == topic.process_key
+                    })
+            })
+            .context("Stale status card")?;
+        let topic = &self.state.topics[index];
+        ensure!(!topic.deleted, "Deleted status card");
+        if action == "refresh" {
+            // This only requests display observation. Blocked, exited, and
+            // approval states must remain inspectable without agent control.
+            self.status_cache.remove(&format!("card:{index}"));
+            self.next_card = index;
+            self.callback_notice(update, "Refreshing observed status; no input was sent.");
+            return Ok(());
+        }
+        ensure!(
+            !topic.superseded
+                && topic.pending.is_none()
+                && !topic.question_pending
+                && !self.notice_pending(&update.destination),
+            "Status control is blocked"
+        );
+        let key = topic.conversation_key.clone();
+        let process = topic.process_key.clone();
+        let agent = self.target(&key, false)?;
+        ensure!(
+            agent.process_key == process
+                && !agent.question_pending
+                && !matches!(agent.state, AgentState::Approval | AgentState::Unknown),
+            "Status identity or state changed"
+        );
+        ensure!(
+            !self.sync_question(index, &agent, false)?,
+            "Question is pending"
+        );
+        self.read_snapshot(&agent)?;
+        let current = self.target(&key, false)?;
+        ensure!(
+            current.id == agent.id
+                && current.process_key == process
+                && !current.question_pending
+                && !matches!(current.state, AgentState::Approval | AgentState::Unknown)
+                && !self.sync_question(index, &current, false)?,
+            "Status identity or state changed"
+        );
+        ensure!(current.state == AgentState::Running, "Agent is not running");
+        self.interrupt(index, update.sequence, &current)?;
+        self.callback_notice(update, "Interrupt sent; no prompt was approved.");
+        self.status_cache.remove(&format!("card:{index}"));
+        self.next_card = index;
+        Ok(())
+    }
+
+    fn interrupt(&mut self, index: usize, sequence: i64, agent: &Agent) -> Result<()> {
+        self.state.topics[index].pending = Some(Pending::Interrupt { sequence });
+        self.save()?;
+        let receipt = self.call("interrupt_agent", json!({"id": agent.id}))?;
+        ensure!(
+            receipt["id"] == agent.id && receipt["interrupt_sent"] == true,
+            "Invalid agent interrupt receipt; outcome is uncertain"
+        );
+        self.state.topics[index].pending = None;
+        self.save()
+    }
+
+    fn status_due(&self, key: &str, checksum: &str) -> bool {
+        self.status_cache.get(key).is_none_or(|cache| {
+            Instant::now() >= cache.retry_after
+                && (cache.fingerprint != checksum || Instant::now() >= cache.next_read)
+        })
+    }
+
+    fn sync_status_message(
+        &mut self,
+        dashboard: bool,
+        index: usize,
+        destination: &Destination,
+        rendered: &super::Rendered,
+        checksum: String,
+    ) -> Result<()> {
+        self.active()?;
+        let key = format!("{}:{index}", if dashboard { "dashboard" } else { "card" });
+        let mut receipt = if dashboard {
+            self.state.dashboard[index].receipt.clone()
+        } else {
+            self.state.topics[index].card.clone().unwrap_or_default()
+        };
+        let result = (|| -> Result<()> {
+            if let Some(after) = receipt.retry_after_ms {
+                let now = i64::try_from(
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)?
+                        .as_millis(),
+                )?;
+                ensure!(
+                    after != i64::MAX && now >= after,
+                    "Status creation cooldown is active"
+                );
+            }
+            if let Some(id) = &receipt.message_id {
+                if self.transport.reconcile_status(destination, id, rendered)? {
+                    return Ok(());
+                }
+                // Only a confirmed missing message clears its exact receipt.
+                receipt = StatusReceipt::default();
+            }
+            ensure!(!receipt.creating, "Status creation outcome is uncertain");
+            receipt.creating = true;
+            receipt.retry_after_ms = None;
+            self.set_status_receipt(dashboard, index, receipt.clone());
+            self.save()?;
+            self.active()?;
+            let id = match self.transport.create_status(destination, rendered) {
+                Ok(super::StatusCreateOutcome::Created(id)) => id,
+                Ok(super::StatusCreateOutcome::Uncertain) => {
+                    bail!("Status creation outcome is uncertain");
+                }
+                Ok(super::StatusCreateOutcome::Deferred(delay)) => {
+                    self.defer_status_creation(dashboard, index, receipt, delay)?;
+                    bail!("Status creation deferred");
+                }
+                Err(error) => {
+                    // The transport guarantees that no POST was dispatched.
+                    self.defer_status_creation(dashboard, index, receipt, Duration::from_secs(3))?;
+                    return Err(error);
+                }
+            };
+            ensure!(bounded(&id, 256), "Invalid status creation receipt");
+            receipt.message_id = Some(id.clone());
+            receipt.creating = false;
+            self.set_status_receipt(dashboard, index, receipt);
+            self.save()?;
+            self.active()?;
+            ensure!(
+                self.transport
+                    .reconcile_status(destination, &id, rendered)?,
+                "Created status disappeared"
+            );
+            Ok(())
+        })();
+        let now = Instant::now();
+        self.status_cache.insert(
+            key,
+            StatusCache {
+                fingerprint: if result.is_ok() {
+                    checksum
+                } else {
+                    String::new()
+                },
+                next_read: now + Duration::from_secs(30),
+                retry_after: now + Duration::from_secs(3),
+            },
+        );
+        result
+    }
+
+    fn defer_status_creation(
+        &mut self,
+        dashboard: bool,
+        index: usize,
+        mut receipt: StatusReceipt,
+        delay: Duration,
+    ) -> Result<()> {
+        // Anchor to response receipt time, round up, and freeze on overflow.
+        // Persist the entire server deadline so restart cannot shorten it.
+        receipt.retry_after_ms = Some(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .ok()
+                .and_then(|received| {
+                    i64::try_from(
+                        received
+                            .saturating_add(delay)
+                            .as_nanos()
+                            .div_ceil(1_000_000),
+                    )
+                    .ok()
+                })
+                .unwrap_or(i64::MAX),
+        );
+        receipt.creating = false;
+        self.set_status_receipt(dashboard, index, receipt);
+        self.save()
+    }
+
+    fn set_status_receipt(&mut self, dashboard: bool, index: usize, receipt: StatusReceipt) {
+        if dashboard {
+            self.state.dashboard[index].receipt = receipt;
+        } else {
+            self.state.topics[index].card = Some(receipt);
+        }
+    }
+
+    fn sync_status(&mut self, agents: Option<&[Agent]>) -> Result<()> {
+        use super::presentation::{self, StatusEntry, StatusKind};
+        self.active()?;
+        let root = self
+            .transport
+            .status_root()
+            .context("Missing status root")?;
+        let mut entries = Vec::new();
+        let mut changed = false;
+        for index in 0..self.state.topics.len() {
+            let topic = &self.state.topics[index];
+            if topic.deleted || topic.destination.is_none() {
+                continue;
+            }
+            let destination = topic.destination.clone().unwrap();
+            let observed = agents.and_then(|agents| {
+                agents.iter().find(|agent| {
+                    agent.conversation_key == topic.conversation_key
+                        && agent.provider == topic.provider
+                        && agent.process_key == topic.process_key
+                        && unique(agents, agent)
+                })
+            });
+            let uncertain =
+                topic.pending.is_some() || topic.superseded || self.notice_pending(&destination);
+            let project = destination
+                .group
+                .as_deref()
+                .and_then(|id| {
+                    self.state
+                        .projects
+                        .iter()
+                        .find(|group| group.id.as_deref() == Some(id))
+                })
+                .map(|group| group.project.as_str())
+                .or_else(|| observed.map(|agent| agent.project.as_str()));
+            let topic = &mut self.state.topics[index];
+            if let Some(project) = project
+                && !topic.project.chars().eq(project.chars().take(2048))
+            {
+                topic.project = project.chars().take(2048).collect();
+                changed = true;
+            }
+            if let Some(agent) = observed {
+                if !topic.title.chars().eq(agent.title.chars().take(2048)) {
+                    topic.title = agent.title.chars().take(2048).collect();
+                    changed = true;
+                }
+                if topic
+                    .control
+                    .as_ref()
+                    .is_none_or(|control| control.process_key != agent.process_key)
+                {
+                    let mut bytes = [0; 16];
+                    File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+                    topic.control = Some(StatusControl {
+                        process_key: agent.process_key.clone(),
+                        token: bytes.iter().map(|byte| format!("{byte:02x}")).collect(),
+                    });
+                    changed = true;
+                }
+            }
+            let kind = if uncertain {
+                StatusKind::Blocked
+            } else if let Some(agent) = observed {
+                if agent.state == AgentState::Approval {
+                    StatusKind::Approval
+                } else if agent.question_pending || topic.question_pending {
+                    StatusKind::Question
+                } else {
+                    match agent.state {
+                        AgentState::Running => StatusKind::Running,
+                        AgentState::Idle | AgentState::Input => StatusKind::Ready,
+                        _ => StatusKind::Unknown,
+                    }
+                }
+            } else if agents.is_some_and(|agents| {
+                !agents.iter().any(|agent| {
+                    agent.conversation_key == topic.conversation_key
+                        || agent.process_key == topic.process_key
+                })
+            }) {
+                StatusKind::Exited
+            } else {
+                StatusKind::Unknown
+            };
+            let controls = observed.filter(|agent| {
+                !uncertain
+                    && !agent.question_pending
+                    && !topic.question_pending
+                    && !matches!(agent.state, AgentState::Approval | AgentState::Unknown)
+            });
+            entries.push((
+                index,
+                StatusEntry {
+                    project: topic.project.clone(),
+                    title: if topic.title.is_empty() {
+                        topic.name.clone()
+                    } else {
+                        topic.title.clone()
+                    },
+                    provider: topic.provider.clone(),
+                    kind,
+                    updated_ms: observed
+                        .map_or(topic.observed_ms.unwrap_or(0), |agent| agent.updated_ms),
+                    channel_url: self
+                        .transport
+                        .status_link(&destination, None)
+                        .context("Invalid status channel link")?,
+                    latest_url: topic
+                        .latest_reply
+                        .as_deref()
+                        .and_then(|id| self.transport.status_link(&destination, Some(id))),
+                    control_token: topic
+                        .control
+                        .as_ref()
+                        .filter(|control| control.process_key == topic.process_key)
+                        .map(|control| control.token.clone()),
+                    can_stop: controls.is_some_and(|agent| agent.state == AgentState::Running),
+                },
+            ));
+        }
+        if changed {
+            self.save()?;
+        }
+        // Round-robin scan skips unchanged cards without issuing any network IO.
+        let start = entries.partition_point(|(index, _)| *index < self.next_card);
+        for step in 0..entries.len() {
+            let (index, entry) = &entries[(start + step) % entries.len()];
+            let index = *index;
+            let rendered = presentation::card(entry);
+            let checksum = fingerprint(std::slice::from_ref(&rendered), &[])?;
+            if !self.status_due(&format!("card:{index}"), &checksum) {
+                continue;
+            }
+            self.next_card = index + 1;
+            let destination = self.state.topics[index].destination.clone().unwrap();
+            let _ = self.sync_status_message(false, index, &destination, &rendered, checksum);
+            self.active()?;
+            break;
+        }
+        let entries: Vec<_> = entries.into_iter().map(|(_, entry)| entry).collect();
+        let mut pages = presentation::dashboard(&entries);
+        let first_url = self
+            .state
+            .dashboard
+            .first()
+            .and_then(|page| page.receipt.message_id.as_deref())
+            .and_then(|id| self.transport.status_link(&root, Some(id)));
+        while pages.len() < self.state.dashboard.len() {
+            // Retain and clear old pages instead of deleting a remotely uncertain action.
+            pages.push(presentation::inactive_dashboard(first_url.as_deref()));
+        }
+        while self.state.dashboard.len() < pages.len() {
+            self.state.dashboard.push(DashboardPage {
+                destination: root.clone(),
+                receipt: StatusReceipt::default(),
+            });
+        }
+        for step in 0..pages.len() {
+            let index = (self.next_dashboard + step) % pages.len();
+            ensure!(
+                self.state.dashboard[index].destination == root,
+                "Dashboard root changed"
+            );
+            let checksum = fingerprint(std::slice::from_ref(&pages[index]), &[])?;
+            if !self.status_due(&format!("dashboard:{index}"), &checksum) {
+                continue;
+            }
+            self.next_dashboard = index + 1;
+            let _ = self.sync_status_message(true, index, &root, &pages[index], checksum);
+            self.active()?;
+            break;
+        }
+        Ok(())
+    }
+
     fn handle(&mut self, update: &Incoming) -> Result<()> {
+        if update
+            .callback
+            .as_ref()
+            .is_some_and(|callback| callback.data.starts_with("s:"))
+        {
+            let result = self.status_callback(update);
+            if result.is_err() {
+                self.callback_notice(
+                    update,
+                    "Status control rejected; inspect the current card and agent terminal.",
+                );
+            }
+            self.active()?;
+            // Rejected display controls get only an ephemeral acknowledgment;
+            // they must never become text input or an uncertain notice.
+            return Ok(());
+        }
         if self
             .state
             .topics
@@ -1711,17 +2226,7 @@ impl Router {
                     "Agent is not running; no interrupt was sent.",
                 );
             }
-            self.state.topics[index].pending = Some(Pending::Interrupt {
-                sequence: update.sequence,
-            });
-            self.save()?;
-            let receipt = self.call("interrupt_agent", json!({"id": current.id}))?;
-            ensure!(
-                receipt["id"] == current.id && receipt["interrupt_sent"] == true,
-                "Invalid agent interrupt receipt; outcome is uncertain"
-            );
-            self.state.topics[index].pending = None;
-            self.save()?;
+            self.interrupt(index, update.sequence, &current)?;
             return self.notice(
                 &update.destination,
                 "Interrupt sent. This does not approve any terminal prompt.",
@@ -2164,7 +2669,11 @@ impl Router {
             session_known: !agent.session_id.is_empty(),
             pending: Some(Pending::Create),
             destination: None,
-            name: topic_name(agent, master),
+            name: if self.transport.status_root().is_some() {
+                stable_topic_name(agent, master)
+            } else {
+                topic_name(agent, master)
+            },
             rename: None,
             rename_after_ms: None,
             closed: false,
@@ -2180,6 +2689,11 @@ impl Router {
             question_pending: false,
             question_menus: Vec::new(),
             running: None,
+            card: None,
+            control: None,
+            latest_reply: None,
+            project: String::new(),
+            title: String::new(),
         });
         self.save()?;
         let index = self.state.topics.len() - 1;
@@ -2223,6 +2737,9 @@ impl Router {
 
     fn rename_topic(&mut self, index: usize, name: String) -> Result<()> {
         self.active()?;
+        if self.transport.status_root().is_some() {
+            return Ok(());
+        }
         ensure!(
             self.state.topics[index].pending.is_none(),
             "Topic has an uncertain operation"
@@ -2537,7 +3054,17 @@ impl Router {
                     self.save()?;
                     self.active()?;
                     let delivery = if let Some(part) = parts.get(chunk) {
-                        self.transport.send(&destination, part)
+                        if self.transport.status_root().is_some() {
+                            self.transport
+                                .send_tracked(&destination, part)
+                                .and_then(|id| {
+                                    ensure!(bounded(&id, 256), "Invalid final message receipt");
+                                    self.state.topics[index].latest_reply = Some(id);
+                                    Ok(())
+                                })
+                        } else {
+                            self.transport.send(&destination, part)
+                        }
                     } else {
                         self.transport
                             .send_image(&destination, &images[chunk - parts.len()], None)
@@ -2547,6 +3074,11 @@ impl Router {
                             "Agent reply delivery outcome is uncertain; it will not be replayed"
                         )
                     })?;
+                    if parts.is_empty() && self.transport.status_root().is_some() {
+                        // Images have no tracked receipt; a newer image-only final
+                        // must not advertise an older text final as the latest reply.
+                        self.state.topics[index].latest_reply = None;
+                    }
                     self.state.topics[index].progress[progress_index].chunks = chunk + 1;
                     self.state.topics[index].pending = None;
                     self.save()?;
@@ -2619,6 +3151,25 @@ fn unique(agents: &[Agent], agent: &Agent) -> bool {
             .count()
             == 1
         && agents.iter().filter(|other| other.id == agent.id).count() == 1
+}
+
+fn stable_topic_name(agent: &Agent, master: bool) -> String {
+    if master {
+        return "Master".into();
+    }
+    bounded_topic_name(&format!(
+        "{} / {}",
+        if agent.project.is_empty() {
+            &agent.provider
+        } else {
+            &agent.project
+        },
+        if agent.title.is_empty() {
+            &agent.provider
+        } else {
+            &agent.title
+        }
+    ))
 }
 
 fn topic_name(agent: &Agent, master: bool) -> String {
@@ -2751,6 +3302,16 @@ mod tests {
 
     #[derive(Default)]
     struct Harness {
+        status_enabled: bool,
+        status_creates: Vec<(Destination, Value)>,
+        status_reads: Vec<(Destination, String, Value)>,
+        fail_status_create: bool,
+        fail_status_before_dispatch: bool,
+        defer_status_create: Option<Duration>,
+        fail_status_read: bool,
+        missing_status: bool,
+        status_state_path: Option<PathBuf>,
+        fail_interrupt: bool,
         agents: Vec<Value>,
         after_read: Option<Vec<Value>>,
         fail_discovery: bool,
@@ -2836,6 +3397,90 @@ mod tests {
     }
 
     impl Transport for FakeTransport {
+        fn status_root(&self) -> Option<Destination> {
+            self.0.lock().status_enabled.then(|| destination(None))
+        }
+        fn status_link(
+            &self,
+            destination: &Destination,
+            message_id: Option<&str>,
+        ) -> Option<String> {
+            self.0.lock().status_enabled.then(|| {
+                format!(
+                    "https://discord.com/channels/1/{}{}",
+                    destination.thread.as_deref().unwrap_or("2"),
+                    message_id.map(|id| format!("/{id}")).unwrap_or_default()
+                )
+            })
+        }
+        fn create_status(
+            &mut self,
+            destination: &Destination,
+            message: &super::super::Rendered,
+        ) -> Result<super::super::StatusCreateOutcome> {
+            let mut harness = self.0.lock();
+            if let Some(path) = &harness.status_state_path {
+                let state: State = serde_json::from_slice(&fs::read(path)?)?;
+                let receipt = if destination.thread.is_some() {
+                    state
+                        .topics
+                        .iter()
+                        .find(|topic| topic.destination.as_ref() == Some(destination))
+                        .and_then(|topic| topic.card.as_ref())
+                        .unwrap()
+                } else {
+                    &state
+                        .dashboard
+                        .iter()
+                        .find(|page| page.receipt.creating)
+                        .unwrap()
+                        .receipt
+                };
+                assert!(receipt.creating && receipt.message_id.is_none());
+            }
+            harness
+                .status_creates
+                .push((destination.clone(), message.payload.clone()));
+            ensure!(
+                !harness.fail_status_before_dispatch,
+                "Status request not dispatched"
+            );
+            if let Some(delay) = harness.defer_status_create {
+                return Ok(super::super::StatusCreateOutcome::Deferred(delay));
+            }
+            if harness.fail_status_create {
+                return Ok(super::super::StatusCreateOutcome::Uncertain);
+            }
+            Ok(super::super::StatusCreateOutcome::Created(format!(
+                "status-{}",
+                harness.status_creates.len()
+            )))
+        }
+        fn reconcile_status(
+            &mut self,
+            destination: &Destination,
+            id: &str,
+            message: &super::super::Rendered,
+        ) -> Result<bool> {
+            let mut harness = self.0.lock();
+            if let Some(path) = &harness.status_state_path {
+                let state: State = serde_json::from_slice(&fs::read(path)?)?;
+                assert!(
+                    state
+                        .topics
+                        .iter()
+                        .filter_map(|topic| topic.card.as_ref())
+                        .chain(state.dashboard.iter().map(|page| &page.receipt))
+                        .any(|receipt| receipt.message_id.as_deref() == Some(id)
+                            && !receipt.creating)
+                );
+            }
+            harness
+                .status_reads
+                .push((destination.clone(), id.into(), message.payload.clone()));
+            ensure!(!harness.fail_status_read, "Status read unavailable");
+            Ok(!std::mem::take(&mut harness.missing_status))
+        }
         fn platform(&self) -> &str {
             "fake"
         }
@@ -2962,6 +3607,9 @@ mod tests {
             Ok(())
         }
         fn render(&self, text: &str, format: Format) -> Result<Vec<super::super::Rendered>> {
+            if self.0.lock().status_enabled && text.trim().is_empty() {
+                return Ok(Vec::new());
+            }
             let (parts, markdown): (Vec<_>, _) = match format {
                 Format::Plain | Format::Question => (vec![text], false),
                 Format::Markdown => (text.split('|').collect(), true),
@@ -4295,7 +4943,17 @@ mod tests {
                     ensure!(!harness.fail_input, "paste receipt lost");
                     Ok(json!({"id":args["id"],"submitted":true,"completed":false}))
                 }
-                "interrupt_agent" => Ok(json!({"id":args["id"],"interrupt_sent":true})),
+                "interrupt_agent" => {
+                    if let Some(path) = &harness.status_state_path {
+                        let state: State = serde_json::from_slice(&fs::read(path)?)?;
+                        assert!(matches!(
+                            state.topics[0].pending,
+                            Some(Pending::Interrupt { .. })
+                        ));
+                    }
+                    ensure!(!harness.fail_interrupt, "Lost interrupt receipt");
+                    Ok(json!({"id":args["id"],"interrupt_sent":true}))
+                }
                 "close_agent" => {
                     ensure!(!harness.fail_close, "termination receipt lost");
                     if harness.reject_close {
@@ -4333,6 +4991,562 @@ mod tests {
             Arc::new(AtomicBool::new(false)),
         );
         (directory, harness, router)
+    }
+
+    fn status_click(router: &Router, action: &str) -> Incoming {
+        let topic = &router.state.topics[0];
+        let mut update = rich_update(500, topic.destination.clone().unwrap());
+        update.callback = Some(super::super::Callback {
+            id: "status-callback".into(),
+            data: format!("s:{}:{action}", topic.control.as_ref().unwrap().token),
+            message_id: topic.card.as_ref().unwrap().message_id.clone().unwrap(),
+        });
+        update
+    }
+
+    #[test]
+    fn status_names_stay_stable_and_old_rename_intents_are_untouched() {
+        let (_directory, harness, mut router) = fixture("idle");
+        harness.lock().status_enabled = true;
+        router.tick().unwrap();
+        assert_eq!(router.state.topics[0].name, "project / Worker");
+        router.state.topics[0].rename = Some(RenameIntent {
+            name: Some("old uncertain title".into()),
+        });
+        harness.lock().agents[0]["state"] = json!("running");
+        router.tick().unwrap();
+        assert!(harness.lock().renamed.is_empty());
+        assert_eq!(
+            router.state.topics[0]
+                .rename
+                .as_ref()
+                .unwrap()
+                .name
+                .as_deref(),
+            Some("old uncertain title")
+        );
+        let idle: Agent = serde_json::from_value(agent("idle")).unwrap();
+        let running: Agent = serde_json::from_value(agent("running")).unwrap();
+        assert_eq!(
+            stable_topic_name(&idle, false),
+            stable_topic_name(&running, false)
+        );
+        assert_ne!(topic_name(&idle, false), topic_name(&running, false));
+    }
+
+    #[test]
+    fn uncertain_status_creates_survive_restart_without_blocking_input() {
+        let (directory, harness, mut router) = fixture("idle");
+        {
+            let mut h = harness.lock();
+            h.status_enabled = true;
+            h.fail_status_create = true;
+        }
+        router.tick().unwrap();
+        assert!(router.state.topics[0].pending.is_none());
+        assert!(router.state.topics[0].card.as_ref().unwrap().creating);
+        let attempts = harness.lock().status_creates.len();
+        let destination = router.state.topics[0].destination.clone().unwrap();
+        drop(router);
+        let mut router = open(
+            directory.path().join("state.json"),
+            harness.clone(),
+            "",
+            Arc::new(AtomicBool::new(false)),
+        );
+        harness
+            .lock()
+            .updates
+            .push((10, "normal input".into(), destination, true));
+        router.tick().unwrap();
+        assert_eq!(harness.lock().status_creates.len(), attempts);
+        assert!(
+            harness
+                .lock()
+                .calls
+                .iter()
+                .any(|(name, args)| name == "send_message" && args["text"] == "normal input")
+        );
+    }
+
+    #[test]
+    fn known_status_receipts_are_read_after_restart_and_missing_only_recreates() {
+        let (directory, harness, mut router) = fixture("idle");
+        harness.lock().status_enabled = true;
+        router.tick().unwrap();
+        let attempts = harness.lock().status_creates.len();
+        drop(router);
+        let mut router = open(
+            directory.path().join("state.json"),
+            harness.clone(),
+            "",
+            Arc::new(AtomicBool::new(false)),
+        );
+        harness.lock().status_reads.clear();
+        router.tick().unwrap();
+        assert_eq!(harness.lock().status_creates.len(), attempts);
+        assert_eq!(harness.lock().status_reads.len(), 2);
+        router.status_cache.clear();
+        harness.lock().fail_status_read = true;
+        router.tick().unwrap();
+        assert_eq!(harness.lock().status_creates.len(), attempts);
+        router.status_cache.clear();
+        {
+            let mut h = harness.lock();
+            h.fail_status_read = false;
+            h.missing_status = true;
+        }
+        router.tick().unwrap();
+        assert_eq!(harness.lock().status_creates.len(), attempts + 1);
+    }
+
+    #[test]
+    fn status_controls_reject_stale_unauthorized_question_pending_and_replacement() {
+        let (_directory, harness, mut router) = fixture("running");
+        harness.lock().status_enabled = true;
+        router.tick().unwrap();
+        let valid = status_click(&router, "stop");
+        let mut unauthorized = valid.clone();
+        unauthorized.authorized = false;
+        assert!(router.status_callback(&unauthorized).is_err());
+        let mut stale = valid.clone();
+        stale.callback.as_mut().unwrap().message_id = "different-card".into();
+        assert!(router.status_callback(&stale).is_err());
+        router.state.topics[0].pending = Some(Pending::Blocked);
+        assert!(router.status_callback(&valid).is_err());
+        router.state.topics[0].pending = None;
+        harness.lock().agents[0]["question_pending"] = json!(true);
+        assert!(router.status_callback(&valid).is_err());
+        harness.lock().agents[0]["question_pending"] = json!(false);
+        harness.lock().agents[0]["state"] = json!("approval");
+        assert!(router.status_callback(&valid).is_err());
+        harness.lock().agents[0]["state"] = json!("running");
+        let mut replacement = agent("running");
+        replacement["process_key"] = json!("replacement");
+        replacement["id"] = json!("new-handle");
+        harness.lock().after_read = Some(vec![replacement]);
+        assert!(router.status_callback(&valid).is_err());
+        assert!(
+            !harness
+                .lock()
+                .calls
+                .iter()
+                .any(|(name, _)| name == "interrupt_agent" || name == "send_message")
+        );
+    }
+
+    #[test]
+    fn refresh_remains_available_during_approval_and_uncertain_operations() {
+        let (_directory, harness, mut router) = fixture("approval");
+        harness.lock().status_enabled = true;
+        router.tick().unwrap();
+        let refresh = status_click(&router, "refresh");
+        let token = router.state.topics[0]
+            .control
+            .as_ref()
+            .unwrap()
+            .token
+            .clone();
+        let rendered = harness.lock().status_creates[0].1.to_string();
+        assert!(rendered.contains(&format!("s:{token}:refresh")));
+        let calls = harness.lock().calls.len();
+        router.status_callback(&refresh).unwrap();
+        assert_eq!(harness.lock().calls.len(), calls);
+        router.state.topics[0].pending = Some(Pending::Interrupt { sequence: 42 });
+        router.state.topics[0].question_pending = true;
+        router.state.notices.push(NoticeIntent {
+            destination: refresh.destination.clone(),
+            chunk: 0,
+        });
+        router.status_callback(&refresh).unwrap();
+        assert_eq!(harness.lock().calls.len(), calls);
+        assert!(matches!(
+            router.state.topics[0].pending,
+            Some(Pending::Interrupt { sequence: 42 })
+        ));
+        assert!(!router.status_cache.contains_key("card:0"));
+        router.state.topics[0].process_key = "replacement-process".into();
+        assert!(router.status_callback(&refresh).is_err());
+        assert_eq!(harness.lock().calls.len(), calls);
+    }
+
+    #[test]
+    fn refresh_is_read_only_and_stop_uses_exact_interrupt() {
+        let (_directory, harness, mut router) = fixture("running");
+        harness.lock().status_enabled = true;
+        router.tick().unwrap();
+        let refresh = status_click(&router, "refresh");
+        router.status_callback(&refresh).unwrap();
+        assert!(
+            !harness
+                .lock()
+                .calls
+                .iter()
+                .any(|(name, _)| name == "interrupt_agent" || name == "send_message")
+        );
+        let stop = status_click(&router, "stop");
+        router.status_callback(&stop).unwrap();
+        assert!(
+            harness
+                .lock()
+                .calls
+                .iter()
+                .any(|(name, args)| name == "interrupt_agent" && args["id"] == "live-a")
+        );
+        assert!(router.state.topics[0].pending.is_none());
+    }
+
+    #[test]
+    fn archived_and_live_cards_use_the_bound_project_category() {
+        let (directory, harness, mut router) = fixture("idle");
+        {
+            let mut h = harness.lock();
+            h.status_enabled = true;
+            h.groups_projects = true;
+            h.group_state_path = Some(directory.path().join("state.json"));
+        }
+        router.tick().unwrap();
+        router.state.topics[0].project.clear();
+        router.state.topics[0].title.clear();
+        router.state.topics[0].closed = true;
+        router.status_cache.clear();
+        router.sync_status(Some(&[])).unwrap();
+        assert_eq!(router.state.topics[0].project, "project");
+        let mut relocated: Agent = serde_json::from_value(agent("idle")).unwrap();
+        relocated.project = "different live working directory".into();
+        router.status_cache.clear();
+        router.sync_status(Some(&[relocated])).unwrap();
+        assert_eq!(router.state.topics[0].project, "project");
+        let h = harness.lock();
+        let dashboard = h
+            .status_reads
+            .iter()
+            .rev()
+            .find(|(destination, _, _)| destination.thread.is_none())
+            .unwrap();
+        assert!(dashboard.2.to_string().contains("project"));
+        assert!(
+            !dashboard
+                .2
+                .to_string()
+                .contains("different live working directory")
+        );
+    }
+
+    #[test]
+    fn failed_discovery_never_renders_ready_and_dashboard_receipts_survive_shrink() {
+        let (_directory, harness, mut router) = fixture("idle");
+        harness.lock().status_enabled = true;
+        router.tick().unwrap();
+        let root = router.transport.status_root().unwrap();
+        router.state.dashboard.push(DashboardPage {
+            destination: root,
+            receipt: StatusReceipt {
+                message_id: Some("old-page".into()),
+                ..StatusReceipt::default()
+            },
+        });
+        router.status_cache.clear();
+        router.next_dashboard = 1;
+        harness.lock().fail_discovery = true;
+        assert!(router.tick().is_err());
+        let h = harness.lock();
+        let card = h
+            .status_reads
+            .iter()
+            .rev()
+            .find(|(destination, _, _)| destination.thread.is_some())
+            .unwrap();
+        let encoded = card.2.to_string().to_lowercase();
+        assert!(encoded.contains("unknown"));
+        assert!(!encoded.contains("ready"));
+        assert!(h.status_reads.iter().any(|(_, id, _)| id == "old-page"));
+        assert_eq!(router.state.dashboard.len(), 2);
+    }
+
+    #[test]
+    fn rejected_status_create_persists_full_deadline_and_recovers_after_it() {
+        let (directory, harness, mut router) = fixture("idle");
+        let delay = Duration::from_secs(8 * 60 * 60) + Duration::from_nanos(1);
+        let earliest = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .saturating_add(delay)
+            .as_nanos()
+            .div_ceil(1_000_000);
+        {
+            let mut h = harness.lock();
+            h.status_enabled = true;
+            h.defer_status_create = Some(delay);
+        }
+        router.tick().unwrap();
+        let receipt = router.state.topics[0].card.as_ref().unwrap();
+        assert!(!receipt.creating && receipt.message_id.is_none());
+        assert!(receipt.retry_after_ms.unwrap() as u128 >= earliest);
+        let deadline = receipt.retry_after_ms;
+        let calls = harness.lock().status_creates.len();
+        drop(router);
+        harness.lock().defer_status_create = None;
+        let mut router = open(
+            directory.path().join("state.json"),
+            harness.clone(),
+            "",
+            Arc::new(AtomicBool::new(false)),
+        );
+        router.tick().unwrap();
+        assert_eq!(harness.lock().status_creates.len(), calls);
+        assert_eq!(
+            router.state.topics[0].card.as_ref().unwrap().retry_after_ms,
+            deadline
+        );
+        // Advance only the persisted test deadline, not the wall clock.
+        router.state.topics[0].card.as_mut().unwrap().retry_after_ms = Some(0);
+        for page in &mut router.state.dashboard {
+            page.receipt.retry_after_ms = Some(0);
+        }
+        router.save().unwrap();
+        router.status_cache.clear();
+        router.tick().unwrap();
+        assert!(
+            router.state.topics[0]
+                .card
+                .as_ref()
+                .unwrap()
+                .message_id
+                .is_some()
+        );
+        assert!(
+            router.state.topics[0]
+                .card
+                .as_ref()
+                .unwrap()
+                .retry_after_ms
+                .is_none()
+        );
+        assert_eq!(harness.lock().status_creates.len(), calls + 2);
+    }
+
+    #[test]
+    fn undispatched_status_error_clears_intent_and_is_safely_retryable() {
+        let (_directory, harness, mut router) = fixture("idle");
+        {
+            let mut h = harness.lock();
+            h.status_enabled = true;
+            h.fail_status_before_dispatch = true;
+        }
+        router.tick().unwrap();
+        let receipt = router.state.topics[0].card.as_ref().unwrap();
+        assert!(!receipt.creating && receipt.message_id.is_none());
+        assert!(receipt.retry_after_ms.is_some());
+        let attempts = harness.lock().status_creates.len();
+        router.status_cache.clear();
+        router.tick().unwrap();
+        assert_eq!(harness.lock().status_creates.len(), attempts);
+        harness.lock().fail_status_before_dispatch = false;
+        router.state.topics[0].card.as_mut().unwrap().retry_after_ms = Some(0);
+        router.status_cache.clear();
+        router.tick().unwrap();
+        assert!(
+            router.state.topics[0]
+                .card
+                .as_ref()
+                .unwrap()
+                .message_id
+                .is_some()
+        );
+        assert!(router.state.topics[0].pending.is_none());
+    }
+
+    #[test]
+    fn overflowing_status_retry_deadline_freezes_without_replaying_after_restart() {
+        let (directory, harness, mut router) = fixture("idle");
+        {
+            let mut h = harness.lock();
+            h.status_enabled = true;
+            h.defer_status_create = Some(Duration::MAX);
+        }
+        router.tick().unwrap();
+        assert_eq!(
+            router.state.topics[0].card.as_ref().unwrap().retry_after_ms,
+            Some(i64::MAX)
+        );
+        let attempts = harness.lock().status_creates.len();
+        drop(router);
+        harness.lock().defer_status_create = None;
+        let mut router = open(
+            directory.path().join("state.json"),
+            harness.clone(),
+            "",
+            Arc::new(AtomicBool::new(false)),
+        );
+        router.tick().unwrap();
+        assert_eq!(harness.lock().status_creates.len(), attempts);
+        assert!(!router.state.topics[0].card.as_ref().unwrap().creating);
+    }
+
+    #[test]
+    fn status_intents_are_durable_before_io_and_uncertain_interrupt_is_not_repeated() {
+        let (directory, harness, mut router) = fixture("running");
+        {
+            let mut h = harness.lock();
+            h.status_enabled = true;
+            h.status_state_path = Some(directory.path().join("state.json"));
+        }
+        router.tick().unwrap();
+        let update = status_click(&router, "stop");
+        harness.lock().fail_interrupt = true;
+        assert!(router.status_callback(&update).is_err());
+        assert!(matches!(
+            router.state.topics[0].pending,
+            Some(Pending::Interrupt { sequence: 500 })
+        ));
+        assert!(router.status_callback(&update).is_err());
+        assert_eq!(
+            harness
+                .lock()
+                .calls
+                .iter()
+                .filter(|(name, _)| name == "interrupt_agent")
+                .count(),
+            1
+        );
+        drop(router);
+        let mut router = open(
+            directory.path().join("state.json"),
+            harness.clone(),
+            "",
+            Arc::new(AtomicBool::new(false)),
+        );
+        assert!(router.status_callback(&update).is_err());
+        assert_eq!(
+            harness
+                .lock()
+                .calls
+                .iter()
+                .filter(|(name, _)| name == "interrupt_agent")
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn failed_status_delivery_does_not_block_final_receipts_or_replay_them() {
+        let (_directory, harness, mut router) = fixture("idle");
+        {
+            let mut h = harness.lock();
+            h.status_enabled = true;
+            h.fail_status_create = true;
+        }
+        router.tick().unwrap();
+        harness.lock().batches.insert(
+            Some("baseline".into()),
+            batch("finished", &[("reply", "confirmed final")], false),
+        );
+        router.tick().unwrap();
+        let final_id = router.state.topics[0].latest_reply.clone().unwrap();
+        assert_eq!(router.state.topics[0].cursor.as_deref(), Some("finished"));
+        assert!(router.state.topics[0].pending.is_none());
+        let tracked = harness.lock().tracked.len();
+        router.tick().unwrap();
+        assert_eq!(harness.lock().tracked.len(), tracked);
+        assert_eq!(
+            router.state.topics[0].latest_reply.as_deref(),
+            Some(final_id.as_str())
+        );
+    }
+
+    #[test]
+    fn image_only_final_clears_the_previous_text_link() {
+        let (_directory, harness, mut router) = fixture("idle");
+        harness.lock().status_enabled = true;
+        router.tick().unwrap();
+        router.state.topics[0].latest_reply = Some("older-text-final".into());
+        let mut value = batch("image-finished", &[("image-final", "")], false);
+        value["messages"][0]["images"] =
+            json!([{"mime_type":"image/png","data":STANDARD.encode(image_bytes())}]);
+        harness
+            .lock()
+            .batches
+            .insert(Some("baseline".into()), value);
+        router.tick().unwrap();
+        assert_eq!(harness.lock().sent_images.len(), 1);
+        assert!(router.state.topics[0].latest_reply.is_none());
+    }
+
+    #[test]
+    fn dashboard_pages_checkpoint_each_receipt_and_reuse_it_after_restart() {
+        let (directory, harness, mut router) = fixture("idle");
+        harness.lock().status_enabled = true;
+        let agents: Vec<Agent> = (0..80)
+            .map(|index| {
+                let mut value = project_agent("project", &index.to_string());
+                value["title"] = json!("long title ".repeat(30));
+                serde_json::from_value(value).unwrap()
+            })
+            .collect();
+        for agent in &agents {
+            router.adopt(agent, false).unwrap();
+        }
+        router.sync_status(Some(&agents)).unwrap();
+        let pages = router.state.dashboard.len();
+        assert!(pages > 1);
+        for _ in 1..pages {
+            router.sync_status(Some(&agents)).unwrap();
+        }
+        let ids: Vec<_> = router
+            .state
+            .dashboard
+            .iter()
+            .map(|page| page.receipt.message_id.clone().unwrap())
+            .collect();
+        drop(router);
+        let mut router = open(
+            directory.path().join("state.json"),
+            harness.clone(),
+            "",
+            Arc::new(AtomicBool::new(false)),
+        );
+        for _ in 0..pages {
+            router.sync_status(Some(&agents)).unwrap();
+        }
+        assert_eq!(
+            router
+                .state
+                .dashboard
+                .iter()
+                .map(|page| page.receipt.message_id.clone().unwrap())
+                .collect::<Vec<_>>(),
+            ids
+        );
+        for id in &ids {
+            assert!(
+                harness
+                    .lock()
+                    .status_reads
+                    .iter()
+                    .any(|(_, read_id, _)| read_id == id)
+            );
+        }
+    }
+
+    #[test]
+    fn status_shutdown_and_persistence_failure_prevent_remote_mutation() {
+        let (_directory, harness, mut router) = fixture("running");
+        harness.lock().status_enabled = true;
+        router.tick().unwrap();
+        let update = status_click(&router, "stop");
+        router.stop.store(true, Ordering::Release);
+        assert!(router.status_callback(&update).is_err());
+        router.stop.store(false, Ordering::Release);
+        router.store.broken = true;
+        assert!(router.status_callback(&update).is_err());
+        assert!(
+            !harness
+                .lock()
+                .calls
+                .iter()
+                .any(|(name, _)| name == "interrupt_agent")
+        );
     }
 
     fn project_agent(project: &str, identity: &str) -> Value {
