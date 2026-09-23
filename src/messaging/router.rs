@@ -1528,6 +1528,7 @@ impl Router {
             let audio = match self.transport.download_voice(voice) {
                 Ok(audio) => audio,
                 Err(error) => {
+                    eprintln!("Voice download/validation failed; nothing submitted: {error}");
                     return self.notice(
                         &update.destination,
                         &format!("Voice download or audio validation failed: {error}. Nothing was submitted."),
