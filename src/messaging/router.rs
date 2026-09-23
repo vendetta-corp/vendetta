@@ -1662,16 +1662,17 @@ impl Router {
                 .filter(|agent| &agent.conversation_key == key)
                 .collect();
             let result = if let [agent] = matches.as_slice() {
-                if !unique(agents, agent) {
-                    continue;
+                if unique(agents, agent) {
+                    self.sync_topic(index, agent, master.as_deref() == Some(&agent.id))
+                } else {
+                    self.rename_topic(index, inactive_topic_name(&self.state.topics[index], "○"))
                 }
-                self.sync_topic(index, agent, master.as_deref() == Some(&agent.id))
             } else if !matches.is_empty()
                 || agents
                     .iter()
                     .any(|agent| agent.process_key == self.state.topics[index].process_key)
             {
-                continue;
+                self.rename_topic(index, inactive_topic_name(&self.state.topics[index], "○"))
             } else {
                 self.archive(index).map(|_| ())
             };
@@ -2048,7 +2049,7 @@ impl Router {
     }
 
     fn archive(&mut self, index: usize) -> Result<bool> {
-        self.rename_topic(index, archived_topic_name(&self.state.topics[index]))?;
+        self.rename_topic(index, inactive_topic_name(&self.state.topics[index], "■"))?;
         if self.state.topics[index].closed {
             return Ok(true);
         }
@@ -2125,7 +2126,7 @@ fn topic_name(agent: &Agent, master: bool) -> String {
     bounded_topic_name(&name)
 }
 
-fn archived_topic_name(topic: &Topic) -> String {
+fn inactive_topic_name(topic: &Topic, symbol: &str) -> String {
     let body = topic
         .name
         .split_once(' ')
@@ -2134,9 +2135,9 @@ fn archived_topic_name(topic: &Topic) -> String {
     let name = if topic.provider == "omp"
         && let Some((project, title)) = body.split_once(" / ")
     {
-        format!("■ {project} / {}", crate::titles::omp(title))
+        format!("{symbol} {project} / {}", crate::titles::omp(title))
     } else {
-        format!("■ {body}")
+        format!("{symbol} {body}")
     };
     bounded_topic_name(&name)
 }
@@ -2707,6 +2708,35 @@ mod tests {
         assert_eq!(harness.lock().renamed.last().unwrap(), "✓ project / Worker");
         assert_eq!(router.state.topics[0].destination, destination);
         assert!(!router.state.topics[0].closed);
+    }
+
+    #[test]
+    fn switched_conversation_loses_old_running_marker_without_rebinding() {
+        let (_directory, harness, mut router) = fixture("running");
+        router.tick().unwrap();
+        let destination = router.state.topics[0].destination.clone();
+        let mut replacement = agent("input");
+        replacement["id"] = json!("replacement");
+        replacement["conversation_key"] = json!("different-conversation");
+        replacement["session_id"] = json!("different-session");
+        replacement["title"] = json!("Different task");
+        harness.lock().agents = vec![replacement];
+        router.tick().unwrap();
+        assert_eq!(router.state.topics[0].name, "○ project / Worker");
+        assert_eq!(router.state.topics[0].destination, destination);
+        assert!(!router.state.topics[0].closed);
+        update(
+            &mut router,
+            &harness,
+            1,
+            "must not reach the new conversation",
+            false,
+        );
+        let _ = router.tick();
+        assert!(mutations(&harness).is_empty());
+        harness.lock().agents = vec![agent("input")];
+        router.tick().unwrap();
+        assert_eq!(router.state.topics[0].name, "✓ project / Worker");
     }
 
     #[test]
