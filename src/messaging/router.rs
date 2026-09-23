@@ -1903,6 +1903,12 @@ impl Router {
             );
             return Ok(());
         }
+        // Transcript-backed providers need a conversation identity before a topic
+        // is useful. Startup/helper processes may never acquire one; a process
+        // title alone must not create an orphan beside the real conversation.
+        if crate::mcp_messages::supports(&agent.provider) && agent.session_id.is_empty() {
+            return Ok(());
+        }
         ensure!(
             self.state.topics.len() < MAX_TOPICS,
             "Messaging topic limit reached"
@@ -3895,6 +3901,54 @@ mod tests {
     }
 
     #[test]
+    fn unidentified_omp_processes_do_not_create_duplicate_topics() {
+        let (_directory, harness, mut router) = fixture("idle");
+        router.tick().unwrap();
+        let destination = router.state.topics[0].destination.clone();
+        let mut unidentified = agent("unknown");
+        unidentified["id"] = json!("other-process");
+        unidentified["process_key"] = json!("process-b");
+        unidentified["conversation_key"] = json!("process-b");
+        unidentified["session_id"] = json!("");
+        harness.lock().agents.push(unidentified);
+        router.tick().unwrap();
+        assert_eq!(
+            harness.lock().creates,
+            1,
+            "A process without a conversation created a lookalike topic"
+        );
+        harness.lock().agents = vec![agent("idle")];
+        router.tick().unwrap();
+        assert_eq!(router.state.topics[0].destination, destination);
+        assert!(!router.state.topics[0].closed);
+
+        let mut unresolved = agent("unknown");
+        unresolved["session_id"] = json!("");
+        unresolved["conversation_key"] = json!("process-a");
+        harness.lock().agents = vec![unresolved];
+        router.tick().unwrap();
+        assert_eq!(
+            harness.lock().creates,
+            1,
+            "Temporary identity loss created a second topic"
+        );
+        assert!(!router.state.topics[0].closed);
+        let mut different_conversation = agent("idle");
+        different_conversation["id"] = json!("second-conversation");
+        different_conversation["process_key"] = json!("process-b");
+        different_conversation["conversation_key"] = json!("conversation-b");
+        different_conversation["session_id"] = json!("session-b");
+        harness.lock().agents = vec![agent("idle"), different_conversation];
+        router.tick().unwrap();
+        assert_eq!(
+            harness.lock().creates,
+            2,
+            "Distinct identified conversations must not merge by title"
+        );
+        assert_eq!(router.state.topics[0].destination, destination);
+    }
+
+    #[test]
     fn provisional_identity_upgrades_and_resumed_conversation_reuses_topic_cursor() {
         let (_directory, harness, mut router) = fixture("idle");
         {
@@ -3903,11 +3957,12 @@ mod tests {
             harness.agents[0]["conversation_key"] = json!("process-a");
         }
         router.tick().unwrap();
-        let destination = router.state.topics[0].destination.clone();
+        assert_eq!(harness.lock().creates, 0);
+        assert!(router.state.topics.is_empty());
         harness.lock().agents = vec![agent("idle")];
         router.tick().unwrap();
         assert_eq!(router.state.topics.len(), 1);
-        assert_eq!(router.state.topics[0].destination, destination);
+        let destination = router.state.topics[0].destination.clone();
         assert_eq!(router.state.topics[0].conversation_key, "conversation-a");
         harness.lock().agents.clear();
         router.tick().unwrap();
@@ -3922,6 +3977,25 @@ mod tests {
         assert_eq!(router.state.topics[0].destination, destination);
         assert_eq!(harness.lock().creates, 1);
         assert!(!router.state.topics[0].closed);
+    }
+
+    #[test]
+    fn process_only_provider_identity_still_promotes_in_place() {
+        let (_directory, harness, mut router) = fixture("idle");
+        let mut provisional = agent("idle");
+        provisional["provider"] = json!("claude");
+        provisional["session_id"] = json!("");
+        provisional["conversation_key"] = json!("process-a");
+        harness.lock().agents = vec![provisional.clone()];
+        router.tick().unwrap();
+        let destination = router.state.topics[0].destination.clone();
+        provisional["session_id"] = json!("session-a");
+        provisional["conversation_key"] = json!("conversation-a");
+        harness.lock().agents = vec![provisional];
+        router.tick().unwrap();
+        assert_eq!(harness.lock().creates, 1);
+        assert_eq!(router.state.topics[0].destination, destination);
+        assert_eq!(router.state.topics[0].conversation_key, "conversation-a");
     }
 
     #[test]

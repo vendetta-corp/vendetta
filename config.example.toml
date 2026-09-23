@@ -31,6 +31,7 @@ include_title = false # Opt in to sending conversation titles, which may be priv
 # Enable private-chat Topics for your Telegram bot in BotFather first.
 # OMP/Codex commentary edits the running notice; final replies stay separate.
 # Topic titles start with ▶ running / ✓ ready / ■ exited; no automatic ready notices.
+# New OMP/Codex topics wait for a confirmed conversation/session ID.
 # Text, voice, and photo prompts also reach running agents normally.
 # Questions, approvals, unknown state, and identity changes still block input.
 # /delete in a topic terminates its exact agent, then removes the topic/messages.

@@ -36,6 +36,10 @@ credentials, or network is required. Optional messaging is explicitly configured
   IDs, cursors, owner pinning, private metadata, and uncertain-delivery checkpoints.
   Private-chat topic archive/resume is local routing state: preserve the topic
   and never call Telegram's supergroup-only close/reopen methods.
+  Create new OMP/Codex topics only after a conversation ID is known; unidentified
+  processes must not create orphan topics or duplicates during identity loss.
+  Preserve existing bindings and process-only provider promotion. Never merge
+  distinct conversations by project/title.
   Topic status symbols lead the name and use observed agent state, not terminal
   title markers. Completion updates readiness without another owner message or
   a redundant idle/input notice; archived titles must lose their running marker.

@@ -190,6 +190,12 @@ without waiting for another user message. Readiness is shown in the title instea
 of sending automatic “Agent is waiting for input” or idle notices; final replies
 and native question menus stay separate. OMP's embedded prompt/spinner markers
 are removed. Titles update only when the length-limited, trimmed name differs.
+
+New OMP/Codex topics wait for a real conversation ID. Unidentified processes
+remain visible in `/agents`, but do not create placeholder topics that may become
+orphans. Temporary identity loss does not create a second topic, and distinct
+conversations are never merged merely because their project/title matches.
+
 Exited conversations
 are archived in Muxscope without deleting or closing the Telegram topic: Telegram's
 close/reopen methods support supergroups, not private-chat topics. A provider's
