@@ -17,6 +17,8 @@ mod media;
 mod messaging;
 mod notifications;
 mod preview;
+mod schedule_dispatch;
+mod scheduling;
 mod tabs;
 mod titles;
 mod tmux;
@@ -55,6 +57,11 @@ enum Action {
     Snapshot,
     /// Serve local agent-control tools over MCP stdio.
     Mcp,
+    /// Manage native UTC cron schedules and their Muxscope worker.
+    Schedule {
+        #[command(subcommand)]
+        command: scheduling::Command,
+    },
     /// Control the floating top-right agent panel (Kitty/Hyprland).
     Hud {
         #[command(subcommand)]
@@ -107,6 +114,9 @@ fn main() -> Result<()> {
     }
     if matches!(cli.command, Some(Action::InstallOpencode)) {
         return hooks::install_opencode();
+    }
+    if let Some(Action::Schedule { command }) = cli.command {
+        return scheduling::command(cli.socket, command);
     }
     if let Some(Action::Notify { command }) = cli.command {
         return notifications::command(cli.socket, cli.config, command);

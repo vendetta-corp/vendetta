@@ -1,3 +1,7 @@
+# Native cron schedules are managed separately with `muxscope schedule --help`.
+# They are durable per tmux socket, use UTC, and require `muxscope schedule start`
+# (or foreground `schedule run`); no systemd or OS crontab is used.
+
 # Initial filter: all, agents, codex, omp, claude, opencode, gemini, aider.
 view = "agents"
 focus = "tree" # tree or history; --focus overrides this for one opening

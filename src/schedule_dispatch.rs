@@ -1,0 +1,435 @@
+//! Cron dispatch keeps durable provider conversations separate from tmux placement.
+//! A live exact match always stays in place. Launch/submit errors are deliberately
+//! propagated: the durable scheduler must retain its claim and never replay them.
+
+use crate::{
+    mcp_control::Control,
+    scheduling::Schedule,
+    tmux::{self, Tmux},
+};
+use anyhow::{Context, Result, bail, ensure};
+use serde_json::{Value, json};
+use std::{
+    collections::HashSet,
+    path::Path,
+    thread,
+    time::{Duration, Instant},
+};
+
+const STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Persist this context with a failed occurrence. It is not proof of delivery.
+#[derive(Debug)]
+pub(crate) struct DispatchUncertain {
+    pub receipt: Value,
+    source: anyhow::Error,
+}
+
+impl std::fmt::Display for DispatchUncertain {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "Scheduled dispatch is uncertain or blocked; do not replay: {:#}",
+            self.source
+        )
+    }
+}
+
+impl std::error::Error for DispatchUncertain {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(self.source.as_ref())
+    }
+}
+
+fn uncertain(source: anyhow::Error, receipt: Value) -> anyhow::Error {
+    if source.is::<DispatchUncertain>() {
+        source
+    } else {
+        DispatchUncertain { receipt, source }.into()
+    }
+}
+
+fn receipt(schedule: &Schedule, agent: &Value, action: &str) -> Result<Value> {
+    Ok(json!({
+        "completed": false, "action": action,
+        "provider": field(agent, "provider")?, "session_id": field(agent, "session_id")?,
+        "conversation_key": agent["conversation_key"], "pane": field(agent, "pane")?,
+        "window": field(agent, "window")?, "tmux_session": field(agent, "project")?,
+        "target": format!("{}:{}.{}", field(agent, "tmux_session_id")?,
+            field(agent, "window")?, field(agent, "pane")?),
+        "requested_tmux_session": schedule.tmux_session,
+        "placement": if action == "live" { "existing_live_agent" } else { "fresh_window" },
+    }))
+}
+
+fn agents(control: &mut Control) -> Result<Vec<Value>> {
+    let mut value = control.schedule_agents()?;
+    serde_json::from_value(value["agents"].take()).context("Invalid scheduling agent discovery")
+}
+
+fn exact_match<'a>(
+    agents: &'a [Value],
+    provider: &str,
+    session: &str,
+) -> Result<Option<&'a Value>> {
+    let mut found = None;
+    let mut seen = HashSet::new();
+    for agent in agents.iter().filter(|agent| {
+        agent["provider"].as_str() == Some(provider)
+            && agent["session_id"].as_str() == Some(session)
+    }) {
+        let key = (field(agent, "process_key")?, field(agent, "pane")?);
+        if !seen.insert(key) {
+            continue;
+        }
+        ensure!(
+            found.is_none(),
+            "Multiple live agents match provider {provider} and exact session {session}; refusing ambiguous dispatch"
+        );
+        found = Some(agent);
+    }
+    Ok(found)
+}
+
+fn field<'a>(value: &'a Value, key: &str) -> Result<&'a str> {
+    value[key]
+        .as_str()
+        .filter(|value| !value.is_empty())
+        .with_context(|| format!("Agent discovery lacks {key}"))
+}
+
+fn submit(control: &mut Control, schedule: &Schedule, agent: &Value, mode: &str) -> Result<Value> {
+    let id = field(agent, "id")?;
+    let mut result = receipt(schedule, agent, mode)?;
+    let submitted = control
+        .call(
+            "send_message",
+            json!({
+                "id": id, "text": schedule.prompt, "require_idle": false,
+            }),
+        )
+        .map_err(|error| uncertain(error, result.clone()))?;
+    if submitted["submitted"] != true {
+        return Err(uncertain(
+            anyhow::anyhow!("Scheduled prompt was not submitted: {submitted}"),
+            result,
+        ));
+    }
+    result["submitted"] = json!(true);
+    Ok(result)
+}
+
+fn validate_prompt(prompt: &str) -> Result<()> {
+    ensure!(
+        !prompt.trim().is_empty()
+            && prompt.len() <= 64 * 1024
+            && !prompt
+                .chars()
+                .any(|c| c.is_control() && c != '\n' && c != '\t'),
+        "Scheduled prompt must be nonempty, at most 65536 bytes, and contain no terminal control characters"
+    );
+    Ok(())
+}
+
+pub(crate) fn dispatch(tmux: &Tmux, schedule: &Schedule) -> Result<Value> {
+    validate_prompt(&schedule.prompt)?;
+    ensure!(
+        matches!(
+            schedule.provider.as_str(),
+            "codex" | "omp" | "claude" | "opencode" | "gemini" | "aider"
+        ),
+        "Unknown schedule provider: {}",
+        schedule.provider
+    );
+    if let Some(id) = &schedule.session_id {
+        ensure!(
+            tmux::safe_session_id(id),
+            "Existing mode requires a safe, nonempty exact session ID"
+        );
+    } else {
+        ensure!(
+            schedule.session_file.is_none(),
+            "New mode cannot specify a saved session file"
+        );
+    }
+    let mut control = Control::new(tmux.clone());
+    let before = if tmux.server_running()? {
+        agents(&mut control)?
+    } else {
+        Vec::new()
+    };
+    if let Some(id) = &schedule.session_id
+        && let Some(agent) = exact_match(&before, &schedule.provider, id)?
+    {
+        return submit(&mut control, schedule, agent, "live");
+    }
+    ensure!(
+        !before.iter().any(|agent| {
+            agent["provider"].as_str() == Some(schedule.provider.as_str())
+                && agent["session_id"].as_str().is_none_or(str::is_empty)
+        }),
+        "A live {} process has no durable session identity yet; refusing a potentially duplicate launch",
+        schedule.provider
+    );
+    ensure!(
+        matches!(
+            schedule.provider.as_str(),
+            "codex" | "omp" | "claude" | "opencode"
+        ),
+        "Provider {} is supported only for an exact live session, not scheduled startup",
+        schedule.provider
+    );
+    ensure!(
+        !schedule.tmux_session.is_empty()
+            && !schedule.tmux_session.starts_with('-')
+            && !schedule.tmux_session.contains([':', '.'])
+            && !schedule.tmux_session.chars().any(char::is_control),
+        "Invalid scheduled tmux session name"
+    );
+    ensure!(
+        Path::new(&schedule.cwd).is_absolute()
+            && Path::new(&schedule.cwd).is_dir()
+            && !schedule.cwd.chars().any(char::is_control),
+        "Scheduled cwd must be an existing absolute directory: {}",
+        schedule.cwd
+    );
+
+    // No provider's fuzzy picker, last-session default, or new-session fallback
+    // is allowed in existing mode. OMP resumes the exact validated file.
+    let saved = if let Some(id) = &schedule.session_id {
+        ensure!(
+            matches!(schedule.provider.as_str(), "omp" | "codex"),
+            "Cannot safely validate saved {} metadata; only exact live dispatch is supported for existing sessions",
+            schedule.provider
+        );
+        Some(
+            tmux::resolve_session_file(
+                &schedule.provider,
+                id,
+                schedule.session_file.as_deref().map(Path::new),
+            )?
+            .context(
+                "The exact saved conversation is unavailable; refusing to create a replacement",
+            )?,
+        )
+    } else {
+        None
+    };
+    let arguments = match (schedule.provider.as_str(), schedule.session_id.as_deref()) {
+        ("omp", Some(_)) => vec![
+            "--resume",
+            saved
+                .as_ref()
+                .unwrap()
+                .to_str()
+                .context("Non-UTF8 session file")?,
+        ],
+        ("codex", Some(id)) => vec!["resume", id],
+        (_, None) => Vec::new(),
+        _ => bail!("Unsupported scheduled resume provider"),
+    };
+    let mut startup_receipt = json!({
+        "provider": schedule.provider, "expected_session_id": schedule.session_id,
+        "requested_tmux_session": schedule.tmux_session,
+        "action": if schedule.session_id.is_some() { "resumed" } else { "new" },
+    });
+    let target = tmux
+        .schedule_launch(
+            &schedule.provider,
+            &schedule.cwd,
+            &schedule.tmux_session,
+            &arguments,
+        )
+        .map_err(|error| uncertain(error, startup_receipt.clone()))?;
+    startup_receipt["target"] = json!(target);
+    await_startup(
+        &mut control,
+        schedule,
+        &before,
+        &target,
+        &mut startup_receipt,
+    )
+    .map_err(|error| uncertain(error, startup_receipt))
+}
+
+fn await_startup(
+    control: &mut Control,
+    schedule: &Schedule,
+    before: &[Value],
+    target: &str,
+    startup_receipt: &mut Value,
+) -> Result<Value> {
+    let pane = target
+        .rsplit_once('.')
+        .context("Missing launched pane identity")?
+        .1;
+    let deadline = Instant::now() + STARTUP_TIMEOUT;
+    let mut last_reason = String::from("no exact durable conversation discovered");
+    loop {
+        let current = agents(control)?;
+        let mut launched = current
+            .iter()
+            .filter(|agent| agent["pane"].as_str() == Some(pane));
+        if let Some(agent) = launched.next() {
+            ensure!(
+                launched.next().is_none(),
+                "Multiple agents appeared in launched pane {pane}"
+            );
+            ensure!(
+                agent["provider"].as_str() == Some(schedule.provider.as_str()),
+                "Unexpected provider in launched pane {pane}"
+            );
+            let actual_target = format!(
+                "{}:{}.{}",
+                field(agent, "tmux_session_id")?,
+                field(agent, "window")?,
+                field(agent, "pane")?
+            );
+            ensure!(
+                actual_target == target,
+                "Launched tmux placement changed; no prompt sent"
+            );
+            if let Some(id) = agent["session_id"].as_str().filter(|id| !id.is_empty()) {
+                *startup_receipt = receipt(
+                    schedule,
+                    agent,
+                    if schedule.session_id.is_some() {
+                        "resumed"
+                    } else {
+                        "new"
+                    },
+                )?;
+                startup_receipt["expected_session_id"] = json!(schedule.session_id);
+                if let Some(expected) = &schedule.session_id {
+                    ensure!(
+                        id == expected,
+                        "Resumed identity mismatch: expected {expected}, observed {id}; no prompt sent"
+                    );
+                } else {
+                    ensure!(
+                        !before.iter().any(|old| {
+                            old["process_key"] == agent["process_key"]
+                                || (old["provider"] == agent["provider"]
+                                    && old["session_id"] == agent["session_id"])
+                        }),
+                        "New agent reused an existing process or conversation; no prompt sent"
+                    );
+                }
+                exact_match(&current, &schedule.provider, id)?
+                    .context("Launched conversation disappeared")?;
+                let status = control.call(
+                    "read_agent",
+                    json!({
+                        "id": field(agent, "id")?, "lines": 1, "check_input": true,
+                    }),
+                )?;
+                if status["input_ready"] == true {
+                    return submit(
+                        control,
+                        schedule,
+                        agent,
+                        if schedule.session_id.is_some() {
+                            "resumed"
+                        } else {
+                            "new"
+                        },
+                    );
+                }
+                last_reason = status["input_blocked_reason"].to_string();
+                ensure!(
+                    !matches!(
+                        status["input_blocked_reason"].as_str(),
+                        Some("approval" | "question_pending")
+                    ),
+                    "Scheduled startup requires human interaction ({last_reason}); no prompt sent"
+                );
+            }
+        }
+        ensure!(
+            Instant::now() < deadline,
+            "Timed out waiting for safe input on launched pane {pane}: {last_reason}; no prompt sent"
+        );
+        thread::sleep(Duration::from_millis(200));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn agent(provider: &str, session: &str, process: &str, pane: &str) -> Value {
+        json!({"provider":provider,"session_id":session,"process_key":process,"pane":pane})
+    }
+
+    #[test]
+    fn exact_identity_ignores_placement_and_other_providers() {
+        let list = vec![
+            agent("omp", "wanted-longer", "a", "%1"),
+            agent("codex", "wanted", "b", "%2"),
+            agent("omp", "wanted", "c", "%3"),
+        ];
+        assert_eq!(
+            exact_match(&list, "omp", "wanted").unwrap().unwrap()["pane"],
+            "%3"
+        );
+        assert!(exact_match(&list, "omp", "absent").unwrap().is_none());
+    }
+
+    #[test]
+    fn linked_panes_dedupe_but_distinct_processes_are_ambiguous() {
+        let one = agent("omp", "saved", "a", "%1");
+        assert!(
+            exact_match(&[one.clone(), one.clone()], "omp", "saved")
+                .unwrap()
+                .is_some()
+        );
+        assert!(exact_match(&[one, agent("omp", "saved", "b", "%2")], "omp", "saved").is_err());
+    }
+
+    #[test]
+    fn wrong_saved_header_is_rejected_before_tmux_creation() {
+        let directory = tempfile::tempdir().unwrap();
+        let saved = directory.path().join("saved.jsonl");
+        std::fs::write(
+            &saved,
+            format!(
+                "{}\n",
+                json!({
+                    "type": "session", "id": "other-session", "cwd": directory.path(),
+                })
+            ),
+        )
+        .unwrap();
+        let schedule: Schedule = serde_json::from_value(json!({
+            "id": "test", "cron": "* * * * *", "enabled": true,
+            "provider": "omp", "session_id": "expected-session",
+            "session_file": saved, "cwd": directory.path(),
+            "tmux_session": "isolated-test", "prompt": "never delivered",
+        }))
+        .unwrap();
+        let tmux = Tmux {
+            socket: directory.path().join("absent.sock"),
+        };
+        let error = dispatch(&tmux, &schedule).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("Transcript header does not match")
+        );
+        assert!(!tmux.socket.exists());
+        std::fs::remove_file(saved).unwrap();
+        let error = dispatch(&tmux, &schedule).unwrap_err();
+        assert!(error.to_string().contains("Transcript file is unavailable"));
+        assert!(!tmux.socket.exists());
+    }
+
+    #[test]
+    fn invalid_prompt_fails_before_any_launch() {
+        for prompt in ["", "  ", "\u{1b}[31m", "hello\rworld"] {
+            assert!(validate_prompt(prompt).is_err());
+        }
+        assert!(validate_prompt(&"a".repeat(65536)).is_ok());
+        assert!(validate_prompt(&"a".repeat(65537)).is_err());
+        assert!(validate_prompt("line one\n\tline two").is_ok());
+    }
+}
