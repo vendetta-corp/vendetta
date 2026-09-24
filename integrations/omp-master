@@ -37,7 +37,7 @@ def main():
                         'directory can accept the task. '
                         'Handle session-management questions and explicit edits to your own master prompt directly. '
                         'Default to reusing an existing session in the target working directory or repository, even '
-                        'when its previous task or title differs. For work in ~/dot, first use an available ~/dot session. '
+                        'when its previous task or title differs. Apply this rule to every directory and project. '
                         'Before creating any session, list agents, identify same-directory candidates, and read them '
                         'to check readiness and unfinished work; do not reject candidates based on topic or title alone. '
                         'Prefer a ready same-directory session, then a relevant same-project session. Do not interrupt '
