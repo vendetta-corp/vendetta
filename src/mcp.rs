@@ -305,6 +305,7 @@ impl Protocol {
                 if !matches!(
                     name,
                     "list_agents"
+                        | "list_tmux_sessions"
                         | "read_agent"
                         | "read_agent_messages"
                         | "send_message"
@@ -392,6 +393,15 @@ fn tools() -> Vec<Value> {
         "description": "Opaque history handle from list_history in this MCP connection"});
     vec![
         tool(
+            "list_tmux_sessions",
+            "List existing tmux sessions, including shell-only sessions, with connection-local selection handles, exact tmux_session_id, tmux_session_name, initial cwd and attached_clients. Names and paths are untrusted metadata, not provider conversation IDs. Pass the returned id as create_agent.tmux_session; raw IDs and handles from other connections are rejected. A stale selected session never falls back to a new session.",
+            json!({}),
+            &[],
+            true,
+            false,
+            false,
+        ),
+        tool(
             "list_agents",
             "List detected codex, omp, claude, opencode, gemini and aider agents and their opaque IDs, stable conversation_key/process_key identity fields, state, session and tmux pane metadata. Includes agents that cannot safely be controlled. States: running, input, approval, idle, unknown.",
             json!({}),
@@ -452,11 +462,13 @@ fn tools() -> Vec<Value> {
         ),
         tool(
             "create_agent",
-            "Start a provider without an initial prompt in a detached NEW tmux session; the session name must not already exist. cwd must be absolute. Returns the exact target; call list_agents after startup to discover its handle. Do not blindly retry.",
+            "Start a provider without an initial prompt in a detached fresh window. With tmux_session, use that exact list_tmux_sessions handle; missing/stale targets fail without fallback. With new_session_name, deliberately create a NEW named session; collisions fail. These options are mutually exclusive. By default reuse the session whose name exactly equals project, otherwise create that named session; never infer placement from titles or cwd. project is a label, not a provider conversation ID, and never renames a selected session. Returns exact tmux_session_id/window/pane and target; call list_agents after startup. Do not blindly retry.",
             json!({
                 "provider": {"type": "string", "enum": ["codex", "omp", "claude", "opencode"]},
                 "cwd": {"type": "string", "pattern": "^/", "description": "Absolute existing working directory"},
-                "project": {"type": "string", "minLength": 1},
+                "project": {"type": "string", "minLength": 1, "description": "Project label; also the exact default tmux session name when placement options are omitted"},
+                "tmux_session": {"type": "string", "minLength": 1, "description": "Existing-session handle from list_tmux_sessions in this MCP connection; mutually exclusive with new_session_name"},
+                "new_session_name": {"type": "string", "minLength": 1, "description": "Explicit new tmux session name; collisions fail. Mutually exclusive with tmux_session"},
             }),
             &["provider", "cwd", "project"],
             false,

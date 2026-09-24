@@ -3,7 +3,7 @@ use crate::{
     history,
     input::Target,
     mcp_messages,
-    tmux::{Pane, Tmux},
+    tmux::{LaunchDestination, Pane, Tmux},
 };
 use anyhow::{Context, Result, bail, ensure};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -13,10 +13,7 @@ use std::{
     collections::HashMap,
     fmt::Write as _,
     fs, io,
-    os::{
-        fd::{AsRawFd, FromRawFd, OwnedFd},
-        unix::fs::PermissionsExt,
-    },
+    os::fd::{AsRawFd, FromRawFd, OwnedFd},
     path::{Path, PathBuf},
     thread,
     time::{Duration, Instant},
@@ -173,10 +170,28 @@ fn conversation_key(
     }
 }
 
+#[derive(Clone, PartialEq, Eq)]
+struct SessionIdentity {
+    server: String,
+    session_id: String,
+}
+
+#[derive(Serialize)]
+struct TmuxSession {
+    id: String,
+    tmux_session_id: String,
+    tmux_session_name: String,
+    cwd: String,
+    attached_clients: u32,
+    #[serde(skip)]
+    server: String,
+}
+
 pub struct Control {
     tmux: Tmux,
     monitor: Monitor,
     agents: HashMap<String, Identity>,
+    tmux_sessions: HashMap<String, SessionIdentity>,
     archives: HashMap<String, history::Entry>,
     transcript_paths: HashMap<String, PathBuf>,
     resumed: std::collections::HashSet<String>,
@@ -235,6 +250,8 @@ struct Create {
     provider: String,
     cwd: String,
     project: String,
+    tmux_session: Option<String>,
+    new_session_name: Option<String>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -258,6 +275,7 @@ impl Control {
             tmux,
             monitor: Monitor::default(),
             agents: HashMap::new(),
+            tmux_sessions: HashMap::new(),
             archives: HashMap::new(),
             transcript_paths: HashMap::new(),
             resumed: std::collections::HashSet::new(),
@@ -323,6 +341,7 @@ impl Control {
             "pid":agent.pid,"session_id":agent.session_id,"conversation_key":conversation_key,
             "process_key":process_key,"project":pane.session_name,"cwd":pane.cwd,"pane":pane.id,
             "window":pane.window,"updated_ms":agent.updated_ms,"detail":agent.detail,
+            "tmux_session_id":pane.session,
             "source":agent.source,"question_pending":agent.question_pending})
     }
 
@@ -540,8 +559,128 @@ impl Control {
         }
     }
 
+    fn discover_sessions(&mut self) -> Result<Vec<TmuxSession>> {
+        if !self.tmux.server_running()? {
+            return Ok(Vec::new());
+        }
+        let server = self
+            .tmux
+            .call(&["display-message", "-p", "#{socket_path},#{pid}"])?;
+        let server = history::server_identity(server.trim());
+        ensure!(!server.is_empty(), "Cannot establish tmux server identity");
+        let rows = self.tmux.call(&[
+            "list-sessions",
+            "-F",
+            "#{session_id}\x1f#{session_name}\x1f#{session_path}\x1f#{session_attached}",
+        ])?;
+        let current = self
+            .tmux
+            .call(&["display-message", "-p", "#{socket_path},#{pid}"])?;
+        ensure!(
+            history::server_identity(current.trim()) == server,
+            "Tmux server changed during session discovery"
+        );
+        let mut sessions = Vec::new();
+        for row in rows.lines() {
+            let fields: Vec<_> = row.split('\x1f').collect();
+            ensure!(
+                fields.len() == 4
+                    && fields[0].strip_prefix('$').is_some_and(|id| {
+                        !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit())
+                    }),
+                "Invalid tmux session discovery record"
+            );
+            let identity = SessionIdentity {
+                server: server.clone(),
+                session_id: fields[0].to_owned(),
+            };
+            let id = if let Some((id, _)) = self
+                .tmux_sessions
+                .iter()
+                .find(|(_, existing)| **existing == identity)
+            {
+                id.clone()
+            } else {
+                self.next += 1;
+                let id = format!("tmux-session-{}-{}", self.namespace, self.next);
+                self.tmux_sessions.insert(id.clone(), identity);
+                id
+            };
+            sessions.push(TmuxSession {
+                id,
+                tmux_session_id: fields[0].to_owned(),
+                tmux_session_name: fields[1].to_owned(),
+                cwd: fields[2].to_owned(),
+                attached_clients: fields[3].parse()?,
+                server: server.clone(),
+            });
+        }
+        Ok(sessions)
+    }
+
+    /// Scheduling must distinguish an empty discovery result from unavailable
+    /// process discovery before deciding that it is safe to start another agent.
+    pub(crate) fn schedule_agents(&mut self) -> Result<Value> {
+        let panes = self.tmux.panes()?;
+        let listed = self.call("list_agents", json!({}))?;
+        let processes = codex::processes();
+        ensure!(
+            processes.contains_key(&std::process::id()),
+            "Scheduling process discovery is unavailable"
+        );
+        let agents = listed["agents"]
+            .as_array()
+            .context("Invalid agent discovery result")?;
+        for pane in panes.iter().filter(|pane| !pane.dead) {
+            ensure!(
+                processes.contains_key(&pane.pid),
+                "Pane {} changed during scheduling discovery; refusing to launch",
+                pane.id
+            );
+            for (&pid, (_, name)) in &processes {
+                let mut parent = pid;
+                let mut belongs = false;
+                for _ in 0..128 {
+                    if parent == pane.pid {
+                        belongs = true;
+                        break;
+                    }
+                    let Some((next, _)) = processes.get(&parent) else {
+                        break;
+                    };
+                    if *next == parent {
+                        break;
+                    }
+                    parent = *next;
+                }
+                if !belongs {
+                    continue;
+                }
+                let command = fs::read(format!("/proc/{pid}/cmdline")).context(
+                    "A pane process changed or is unreadable during scheduling discovery",
+                )?;
+                if let Some(provider) = codex::process_provider(name, &command) {
+                    ensure!(
+                        agents.iter().any(|agent| {
+                            agent["pid"].as_u64() == Some(u64::from(pid))
+                                && agent["provider"].as_str() == Some(provider)
+                                && agent["pane"].as_str() == Some(pane.id.as_str())
+                        }),
+                        "Agent process {pid} in pane {} lacks a stable scheduling identity",
+                        pane.id
+                    );
+                }
+            }
+        }
+        Ok(listed)
+    }
+
     pub fn call(&mut self, name: &str, arguments: Value) -> Result<Value> {
         match name {
+            "list_tmux_sessions" => {
+                empty(&arguments)?;
+                Ok(json!({"sessions": self.discover_sessions()?}))
+            }
             "list_agents" => {
                 empty(&arguments)?;
                 let (server, panes) = self.snapshot()?;
@@ -763,43 +902,60 @@ impl Control {
                     "Unsupported provider"
                 );
                 ensure!(
-                    !args.project.is_empty()
-                        && !args.project.starts_with('-')
-                        && !args.project.contains([':', '.'])
-                        && !args.project.chars().any(char::is_control),
-                    "Invalid project session name"
+                    !args.project.is_empty() && !args.project.chars().any(char::is_control),
+                    "Invalid project label"
+                );
+                ensure!(
+                    args.tmux_session.is_none() || args.new_session_name.is_none(),
+                    "Choose tmux_session or new_session_name, not both"
                 );
                 let cwd = Path::new(&args.cwd);
                 ensure!(
                     cwd.is_absolute() && cwd.is_dir() && !args.cwd.chars().any(char::is_control),
                     "cwd must be an existing absolute directory"
                 );
-                let executable =
-                    std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
-                        .map(|directory| cwd.join(directory).join(&args.provider))
-                        .find(|path| {
-                            path.metadata()
-                                .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+                let selected = if let Some(id) = &args.tmux_session {
+                    Some(
+                        self.tmux_sessions
+                            .get(id)
+                            .context("Unknown tmux session handle; call list_tmux_sessions first")?
+                            .clone(),
+                    )
+                } else if args.new_session_name.is_none() {
+                    self.discover_sessions()?
+                        .into_iter()
+                        .find(|session| session.tmux_session_name == args.project)
+                        .map(|session| SessionIdentity {
+                            server: session.server,
+                            session_id: session.tmux_session_id,
                         })
-                        .context("Provider executable is not available in PATH")?;
-                // Two argv entries force tmux direct exec, even without provider options.
-                let target = self.tmux.call(&[
-                    "new-session",
-                    "-d",
-                    "-P",
-                    "-F",
-                    "#{session_id}:#{window_id}.#{pane_id}",
-                    "-s",
-                    &args.project,
-                    "-c",
-                    &args.cwd.replace('#', "##"),
-                    "--",
-                    "/usr/bin/env",
-                    executable.to_str().context("Non-UTF8 provider path")?,
-                ])?;
-                Ok(
-                    json!({"target":target.trim(),"provider":args.provider,"next":"Call list_agents after startup; human trust/setup prompts may require intervention"}),
-                )
+                } else {
+                    None
+                };
+                let destination = match &selected {
+                    Some(session) => LaunchDestination::Existing {
+                        server: &session.server,
+                        session_id: &session.session_id,
+                    },
+                    None => LaunchDestination::New {
+                        name: args.new_session_name.as_deref().unwrap_or(&args.project),
+                    },
+                };
+                let target = self
+                    .tmux
+                    .launch_agent(&args.provider, &args.cwd, destination, &[])?;
+                let (session, rest) = target.split_once(':').context("Invalid launch target")?;
+                let (window, pane) = rest.split_once('.').context("Invalid launch target")?;
+                Ok(json!({
+                    "target":target,
+                    "tmux_session_id":session,
+                    "window":window,
+                    "pane":pane,
+                    "project":args.project,
+                    "provider":args.provider,
+                    "placement":if selected.is_some() {"existing_session"} else {"new_session"},
+                    "next":"Call list_agents after startup; human trust/setup prompts may require intervention",
+                }))
             }
             "list_history" => {
                 empty(&arguments)?;

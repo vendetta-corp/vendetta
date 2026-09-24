@@ -65,6 +65,16 @@ pub struct Tmux {
     pub socket: PathBuf,
 }
 
+pub(crate) enum LaunchDestination<'a> {
+    Existing {
+        server: &'a str,
+        session_id: &'a str,
+    },
+    New {
+        name: &'a str,
+    },
+}
+
 impl Tmux {
     pub fn new(socket: Option<PathBuf>) -> Result<Self> {
         let socket = match socket {
@@ -84,6 +94,23 @@ impl Tmux {
             }
         };
         Ok(Self { socket })
+    }
+
+    /// tmux leaves its socket inode behind after a clean server shutdown.
+    /// Only a missing/refused connection establishes absence; other errors fail closed.
+    pub(crate) fn server_running(&self) -> Result<bool> {
+        match std::os::unix::net::UnixStream::connect(&self.socket) {
+            Ok(_) => Ok(true),
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
+                ) =>
+            {
+                Ok(false)
+            }
+            Err(error) => Err(error).context("Cannot establish tmux server availability"),
+        }
     }
 
     pub fn command(&self) -> Command {
@@ -359,6 +386,131 @@ impl Tmux {
             let command = format!("move-window -s {source} -t {destination}");
             let _ = self.call(&["if-shell", "-F", &condition, &command]);
         }
+        Ok(target)
+    }
+
+    /// Start in a fresh window, never replacing or relocating existing panes.
+    /// Multiple argv entries force direct exec rather than shell interpretation.
+    pub(crate) fn schedule_launch(
+        &self,
+        provider: &str,
+        cwd: &str,
+        session: &str,
+        arguments: &[&str],
+    ) -> Result<String> {
+        let (server, sessions) = if self.server_running()? {
+            let raw = self.call(&["display-message", "-p", "#{socket_path},#{pid}"])?;
+            (
+                crate::history::server_identity(raw.trim()),
+                self.call(&["list-sessions", "-F", "#{session_id}\x1f#{session_name}"])?,
+            )
+        } else {
+            (String::new(), String::new())
+        };
+        let destination = sessions
+            .lines()
+            .find_map(|line| {
+                let (id, name) = line.split_once('\x1f')?;
+                (name == session).then_some(LaunchDestination::Existing {
+                    server: &server,
+                    session_id: id,
+                })
+            })
+            .unwrap_or(LaunchDestination::New { name: session });
+        self.launch_agent(provider, cwd, destination, arguments)
+    }
+
+    /// Launch by exact selected server/session, or explicitly create a new name.
+    /// A stale existing selection never falls back to creating a session.
+    pub(crate) fn launch_agent(
+        &self,
+        provider: &str,
+        cwd: &str,
+        destination: LaunchDestination<'_>,
+        arguments: &[&str],
+    ) -> Result<String> {
+        ensure!(
+            matches!(provider, "codex" | "omp" | "claude" | "opencode"),
+            "Unsupported launch provider"
+        );
+        ensure!(
+            Path::new(cwd).is_absolute()
+                && Path::new(cwd).is_dir()
+                && !cwd.chars().any(char::is_control),
+            "cwd must be an existing absolute directory"
+        );
+        let executable = provider_executable(provider, Path::new(cwd))?;
+        let cwd = cwd.replace('#', "##");
+        let (existing, selection, server_pid) = match destination {
+            LaunchDestination::Existing { server, session_id } => {
+                ensure!(exact_id(session_id, '$'), "Invalid exact tmux session ID");
+                let current = self.call(&["display-message", "-p", "#{socket_path},#{pid}"])?;
+                ensure!(
+                    crate::history::server_identity(current.trim()) == server,
+                    "Selected tmux server changed; refresh session discovery"
+                );
+                let (_, pid, _, _) = crate::history::server_parts(server)
+                    .context("Invalid selected tmux server identity")?;
+                (true, format!("{session_id}:"), Some(pid))
+            }
+            LaunchDestination::New { name } => {
+                ensure!(
+                    !name.is_empty()
+                        && !name.starts_with('-')
+                        && !name.contains([':', '.'])
+                        && !name.chars().any(char::is_control),
+                    "Invalid new tmux session name"
+                );
+                (false, name.to_owned(), None)
+            }
+        };
+        let mut args = vec![
+            if existing {
+                "new-window"
+            } else {
+                "new-session"
+            },
+            "-d",
+            "-P",
+            "-F",
+            "#{session_id}:#{window_id}.#{pane_id}",
+            "-c",
+            &cwd,
+        ];
+        args.extend([if existing { "-t" } else { "-s" }, selection.as_str()]);
+        args.extend([
+            "--",
+            "/usr/bin/env",
+            executable.to_str().context("Non-UTF8 provider path")?,
+        ]);
+        args.extend_from_slice(arguments);
+        let launched = if let Some(pid) = server_pid {
+            let session_id = selection.trim_end_matches(':');
+            let condition =
+                format!("#{{&&:#{{==:#{{pid}},{pid}}},#{{==:#{{session_id}},{session_id}}}}}");
+            // tmux command parsing, not a shell; preserve every argv byte.
+            let command = args
+                .iter()
+                .map(|arg| format!("'{}'", arg.replace('\'', "'\\''")))
+                .collect::<Vec<_>>()
+                .join(" ");
+            self.call(&["if-shell", "-F", "-t", &selection, &condition, &command])
+        } else {
+            self.call(&args)
+        };
+        let target = launched
+            .context("Agent launch may have started; do not replay this occurrence")?
+            .trim()
+            .to_owned();
+        ensure!(
+            target.split_once(':').is_some_and(|(session, rest)| {
+                exact_id(session, '$')
+                    && rest
+                        .split_once('.')
+                        .is_some_and(|(window, pane)| exact_id(window, '@') && exact_id(pane, '%'))
+            }),
+            "Agent launch returned no exact target; selection changed or startup is uncertain, do not replay"
+        );
         Ok(target)
     }
 

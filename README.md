@@ -61,6 +61,111 @@ The launcher wraps Aider's internal input methods in the same process, preservin
 
 Without their observers, known provider processes still have titles, badges, navigation, filters, read-only snapshots, and observed history, but unknown activity never grants input.
 
+## Native cron scheduling
+
+Muxscope can submit a literal prompt on a cron schedule without systemd, OS
+crontab, or a scheduling service. Scheduling is opt-in and runs in a Muxscope
+worker independently of the chooser and notification worker. Use the same
+absolute `--socket` for management and execution; an explicit socket also works
+when its tmux server is not currently running.
+
+Choose **an existing agent conversation** or **a new agent per occurrence**:
+
+```sh
+# Discover durable provider/session_id values, not MCP agent handles or pane IDs.
+muxscope --socket /absolute/path/to/tmux/socket snapshot
+
+# Resume this exact conversation if stopped; never substitute a new conversation.
+muxscope --socket /absolute/path/to/tmux/socket schedule add \
+  --id daily-review --cron '0 9 * * 1-5' --provider omp \
+  --session-id 'EXACT-CONVERSATION-ID' \
+  --session-file /absolute/path/to/the/omp-session.jsonl \
+  --cwd /absolute/project --tmux-session work \
+  --prompt 'Review the outstanding work and report the next useful step.'
+
+# Explicitly start a fresh conversation for every occurrence.
+muxscope --socket /absolute/path/to/tmux/socket schedule add \
+  --id fresh-review --cron '30 9 * * 1-5' --provider omp --new \
+  --cwd /absolute/project --tmux-session reviews \
+  --prompt 'Review this project without changing files.'
+
+muxscope --socket /absolute/path/to/tmux/socket schedule start
+muxscope --socket /absolute/path/to/tmux/socket schedule status
+muxscope --socket /absolute/path/to/tmux/socket schedule list
+muxscope --socket /absolute/path/to/tmux/socket schedule history --id daily-review
+muxscope --socket /absolute/path/to/tmux/socket schedule disable --id daily-review
+muxscope --socket /absolute/path/to/tmux/socket schedule enable --id daily-review
+muxscope --socket /absolute/path/to/tmux/socket schedule remove --id daily-review
+muxscope --socket /absolute/path/to/tmux/socket schedule stop
+```
+
+`schedule run` runs in the foreground. `schedule tick` processes the current
+minute once without keeping a worker alive. `schedule run-now --id NAME`
+explicitly requests an immediate occurrence; it is a real submission, not a dry
+run. Removing or disabling a schedule does not terminate its agent.
+
+**Agent identity and tmux placement are separate.** An existing target is its
+provider and exact durable conversation ID on the selected socket. If that
+conversation is already live, Muxscope submits in place, including supported
+busy-agent queue/steering behavior; it never moves or duplicates it merely to
+match `--tmux-session`. Otherwise, the chosen named tmux session is reused or
+recreated, and the agent is launched in a new window without replacing existing
+panes. Resumption must recover the exact conversation before any prompt is sent.
+Missing/unverifiable resume data, unsupported resumption, startup failure,
+ambiguous identity, approval/trust dialogs, and structured questions cause a
+visible failure, never a fallback to a fresh agent or a dialog answer.
+
+| Mode | Providers |
+| --- | --- |
+| Existing live conversation | Recognized providers with an observed exact conversation ID and safe writable state |
+| Resume stopped conversation | OMP and Codex, with a validated matching persisted session header |
+| New conversation per occurrence | OMP, Codex, Claude Code, OpenCode |
+
+Stopped Claude/OpenCode conversations currently fail closed: scheduling does not
+have a persisted-header validator for them. Gemini/Aider do not support scheduled
+startup; processes without a durable conversation ID cannot be existing targets.
+For OMP, `--session-file` pins the transcript location (useful for profiles/custom
+session directories). Without it, OMP/Codex search their supported session roots.
+Prompts are limited to 65,536 bytes and cannot contain terminal control characters.
+
+**Time and restart policy:** expressions have five numeric fields
+`minute hour day-of-month month day-of-week`, interpreted in **UTC**. Lists,
+ranges, and steps are supported; named months/days and seconds fields are not.
+Sunday is `0` or `7`. When both day-of-month and day-of-week are restricted,
+either matching day is sufficient; a wildcard day field uses the other field.
+Scheduling requires the Muxscope worker to remain running. Stopping the worker,
+logging out in environments that terminate background processes, or rebooting
+does not remove schedules, but missed minutes are not replayed. Start the worker
+again explicitly after reboot. New schedules begin with future matching minutes.
+Occurrence claims are persisted before agent launch or submission, so concurrent
+ticks and ordinary restarts do not replay the same occurrence. Any failed or
+uncertain dispatch disables that schedule and blocks other configured schedules
+for the same existing conversation. Inspect `schedule history --id NAME` and the
+agent terminal; then explicitly acknowledge recovery:
+
+```sh
+muxscope --socket /absolute/path/to/tmux/socket schedule enable \
+  --id daily-review --acknowledge-uncertain
+```
+
+Acknowledgement clears the block for future occurrences; it does not replay the
+failed occurrence or the current minute. `run-now` can run a normally disabled
+schedule but cannot bypass this recovery block. Removing a schedule is not a
+delivery rollback.
+
+Run history retains the latest **1,000 occurrences per socket**, oldest first,
+including records for removed schedules. It records scheduled minute, start and
+finish timestamps, requested conversation, actual target/submission receipts,
+and failure details. An interrupted claim remains `uncertain` with no finish
+time. Use `schedule history` for all schedules or `--id NAME` to filter. A
+successful submission is not evidence that the agent completed the requested
+task; configured prompts and generated replies are not copied into run history.
+
+Schedules contain their configured prompts and are stored privately in Muxscope
+state, separately from `config.toml`. Run the worker with the provider executable,
+configuration/profile environment, observer integration, and credentials it
+needs. It does not install providers, approve trust prompts, or manage login.
+
 ## Master-agent MCP control
 
 Run `muxscope --socket /absolute/path/to/tmux/socket mcp` as a local **stdio**
@@ -90,15 +195,39 @@ An existing tmux server is required.
 | Tool | Behavior |
 | --- | --- |
 | `list_agents` | List detected agents with connection-local handles, states, projects, pane locations, and stable conversation/process keys. Linked panes are deduplicated. |
+| `list_tmux_sessions` | List existing sessions, including those without agents. Returns a connection-local selection `id`, exact `tmux_session_id`, `tmux_session_name`, initial `cwd`, and `attached_clients`. |
 | `read_agent` | Read up to 2,000 terminal lines (default 200), bounded to 256 KiB. Set `check_input = true` to also obtain `input_ready` and a safe `input_blocked_reason` from the same preflight used by prompt submission. This is terminal output, not a complete conversation transcript. |
 | `read_agent_messages` | Read new completed assistant text from an exact OMP/Codex conversation. Omit `cursor` to establish a baseline without replaying history; pass the returned cursor to continue. |
 | `send_message` | Paste literal prompt text and press Enter on an idle, waiting (`input`), or running agent without sending an interrupt. Set `require_idle = true` to reject running targets. `submitted = true` means submitted, not completed. `submitted = false, rejected = true` confirms rejection before terminal submission and includes a safe `reason` code; an error after submission starts remains uncertain. |
 | `interrupt_agent` | Send Ctrl+C to a running, idle, or waiting agent without closing its window. |
 | `close_agent` | With explicit owner authorization, send SIGTERM once to the exact pinned agent PID and wait up to five seconds for confirmed exit. Does not signal other processes or remove conversation files. Direct-exec tmux panes may end naturally; shell-hosted panes remain. No escalation or automatic retry. |
-| `create_agent` | Launch Codex, omp, Claude Code, or OpenCode in a new detached tmux session, using `provider`, an existing absolute `cwd`, and a unique `project` session name. No initial prompt or permission-bypass flags. |
+| `create_agent` | Launch Codex, omp, Claude Code, or OpenCode using `provider`, an existing absolute `cwd`, and `project`. By default, add a detached window to the session named exactly `project`, or create that session when absent. Select another existing session with `tmux_session`, or deliberately create a new one with `new_session_name`. No initial prompt or permission-bypass flags. |
 | `list_history` | List up to 256 tracked live/archived conversations with explicit `exited` and connection-local history handles. |
 | `resume_agent` | Restore an exited conversation using its recorded provider/session/location and Muxscope's normal safe restore rules. |
 | `wait_for_agent` | Wait for a state/event change, a requested state, or target unavailability. Default 10 seconds; maximum 30 seconds. |
+
+For exact placement, call `list_tmux_sessions`, select its returned `id`, then pass
+that handle as `create_agent.tmux_session`. The handle pins the server lifetime and
+tmux `$session` ID, survives a session rename within that server lifetime, and
+cannot be used from another MCP connection. A missing/replaced selection fails
+without creating a replacement session. Selection never depends on agent titles
+or guessed working-directory matches.
+
+`new_session_name` and `tmux_session` are mutually exclusive. Explicit new-session
+names must be unused; collisions fail rather than silently reusing a session.
+With neither option, only an exact `project`/tmux-session-name match is reused.
+New names cannot start with `-` or contain `.`, `:`, or control characters.
+Existing sessions always receive a **new window**: their panes, layouts, active
+window, names, and client focus are preserved.
+
+The requested `project` label does not rename a selected session.
+`create_agent` returns `target` (`$session:@window.%pane`), `tmux_session_id`,
+`window`, `pane`, `project`, `provider`, and `placement` (`existing_session` or
+`new_session`). `list_agents.tmux_session_id` identifies that tmux container;
+`list_agents.session_id` remains the **provider conversation ID**.
+These are separate identities, not interchangeable selection arguments.
+After installing a new binary, reconnect/restart the **MCP server connection**
+to load the new tool schema; an already-running connection retains its old code.
 
 Use `list_agents` after creating/resuming to obtain a live handle. Handles pin the
 server lifetime, pane/root process, agent PID/start time, provider, and conversation.
@@ -1185,6 +1314,8 @@ python3 tests/tmux_hud.py
 python3 tests/tmux_tabs.py
 python3 tests/tmux_history.py
 python3 tests/tmux_providers.py
+python3 tests/tmux_mcp.py
+python3 tests/tmux_schedule.py
 ```
 
 The smoke, history, and HUD tests each create and remove an isolated tmux server. HUD tests use a desktop adapter fixture and real terminal rendering to cover sorting, geometry, app switching, resizing, focus, zoom, config reload, and unchanged status options. History tests cover live and exited entries, reused PIDs and surviving shells, focus, search, relative jumps, previews, short terminals, durable history deletion, native resume argument vectors and working directories, and repeated restore cycles. Placement checks cover restoring tab 1 while tab 3 is active, shell/dead/split-pane reuse, missing tabs, server restarts, and preservation of foreground processes and background jobs. Provider launch fixtures are local and never contact a model service. For testing against a running server, install the current binary and Alt+S binding first:
