@@ -1,3 +1,4 @@
+use super::super::discord_components as native;
 use super::super::{Format, Rendered};
 use anyhow::{Result, ensure};
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
@@ -65,13 +66,7 @@ fn escaped(text: &str) -> String {
 }
 
 fn message(content: String) -> Rendered {
-    Rendered {
-        payload: json!({
-            "content": content,
-            "allowed_mentions": {"parse": []},
-            "flags": 4,
-        }),
-    }
+    native::message(vec![native::text(content)])
 }
 
 fn literal(text: &str, prefix: &str) -> Vec<Rendered> {
@@ -419,11 +414,30 @@ fn markdown(text: &str) -> Vec<Rendered> {
 }
 
 pub(super) fn render(text: &str, format: Format) -> Vec<Rendered> {
-    match format {
-        Format::Markdown => markdown(text),
-        Format::Plain => literal(text, ""),
-        Format::Question => literal(text, super::super::QUESTION_PREFIX),
-    }
+    let (messages, question) = match format {
+        Format::Markdown => return markdown(text),
+        Format::Plain => (
+            literal(text, ""),
+            text.starts_with(super::super::QUESTION_REPLY_PREFIX),
+        ),
+        Format::Question => (literal(text, super::super::QUESTION_PREFIX), true),
+    };
+    messages
+        .into_iter()
+        .map(|mut message| {
+            let Value::Array(mut children) = message.payload["components"].take() else {
+                unreachable!("renderer always constructs a component array");
+            };
+            if question {
+                children.push(native::text(native::QUESTION_MARKER));
+            }
+            message.payload["components"] = json!([native::container(
+                children,
+                if question { Some(0xF59E0B) } else { None },
+            )]);
+            message
+        })
+        .collect()
 }
 
 pub(super) fn render_progress(text: &str) -> Rendered {
@@ -450,7 +464,10 @@ pub(super) fn render_progress(text: &str) -> Rendered {
         let escape = needs_escape(&content, character, characters.peek().copied());
         escape_character(&mut content, character, escape);
     }
-    message(content)
+    native::message(vec![native::container(
+        vec![native::text(content)],
+        Some(0x3B82F6),
+    )])
 }
 
 fn label(text: &str, index: usize) -> String {
@@ -552,7 +569,13 @@ mod tests {
     use super::*;
 
     fn content(rendered: &Rendered) -> &str {
-        rendered.payload["content"].as_str().unwrap()
+        fn first_text(value: &Value) -> Option<&str> {
+            if value["type"] == 10 {
+                return value["content"].as_str();
+            }
+            value["components"].as_array()?.iter().find_map(first_text)
+        }
+        first_text(&rendered.payload).unwrap()
     }
 
     fn unescape(text: &str) -> String {
@@ -635,7 +658,9 @@ mod tests {
                 let text = content(part);
                 assert!(units(text) <= MAX_UNITS);
                 assert_eq!(part.payload["allowed_mentions"], json!({"parse": []}));
-                assert_eq!(part.payload["flags"], 4);
+                assert_eq!(part.payload["flags"], native::FLAG | 4);
+                assert!(part.payload.get("content").is_none());
+                assert!(part.payload.get("embeds").is_none());
                 for (index, _) in text.match_indices('<') {
                     assert!(text[..index].ends_with('\\'));
                 }
@@ -755,6 +780,40 @@ mod tests {
     }
 
     #[test]
+    fn rich_questions_remain_recognizable_after_controls_are_removed() {
+        for (source, format) in [
+            (
+                "Which **literal** option? /cancel".to_owned(),
+                Format::Question,
+            ),
+            (
+                format!(
+                    "{}Write a note.",
+                    super::super::super::QUESTION_REPLY_PREFIX
+                ),
+                Format::Plain,
+            ),
+        ] {
+            let mut rendered = render(&source, format).remove(0);
+            let body = content(&rendered).to_owned();
+            let rows = components(&keyboard(32)).unwrap();
+            rendered.payload["components"][0]["components"]
+                .as_array_mut()
+                .unwrap()
+                .extend(rows.as_array().unwrap().iter().cloned());
+            let clean = native::message(native::without_controls(&rendered.payload).unwrap());
+            let visible = native::text_content(&clean.payload).unwrap();
+            assert!(visible.starts_with(&body));
+            assert!(visible.ends_with(native::QUESTION_MARKER));
+            assert!(units(&visible) <= native::MAX_TEXT_UNITS);
+            assert_eq!(clean.payload["allowed_mentions"], json!({"parse": []}));
+            assert_eq!(clean.payload["flags"], native::FLAG | 4);
+            assert!(clean.payload.get("content").is_none());
+            assert!(clean.payload.get("embeds").is_none());
+        }
+    }
+
+    #[test]
     fn markdown_literal_text_does_not_reactivate_escaped_block_markers() {
         for (source, visible, protected) in [
             (r"\# heading", "# heading", r"\# heading"),
@@ -783,7 +842,12 @@ mod tests {
         assert!(source.ends_with(tail));
         assert!(tail.ends_with("latest **@everyone** 🦀"));
         assert!(units(content(&rendered)) <= MAX_UNITS);
-        assert!(rendered.payload.get("components").is_none());
+        assert_eq!(
+            native::text_content(
+                &native::message(native::without_controls(&rendered.payload).unwrap()).payload
+            ),
+            native::text_content(&rendered.payload),
+        );
     }
 
     #[test]

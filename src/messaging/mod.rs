@@ -1,4 +1,5 @@
 mod discord;
+mod discord_components;
 mod photo_cache;
 mod presentation;
 mod questions;
@@ -299,6 +300,13 @@ pub(crate) trait Transport: Send {
         caption: Option<&str>,
     ) -> Result<()>;
     fn answer_callback(&mut self, id: &str, text: &str) -> Result<()>;
+    /// Read-only native dashboard drill-downs; never authorize agent mutations.
+    fn is_private_view(&self, _callback_id: &str) -> bool {
+        false
+    }
+    fn answer_view(&mut self, _id: &str, _message: &Rendered) -> Result<()> {
+        anyhow::bail!("Private dashboard views are not supported by this transport")
+    }
     fn request_reply(&mut self, destination: &Destination, text: &str) -> Result<String>;
 }
 

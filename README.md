@@ -242,20 +242,34 @@ Channel names preserve Unicode, with lowercase text and hyphenated separators.
 Names are stable after creation: agent state and changing conversation titles do
 not rename channels. Identity is always the channel ID, never the name.
 
+Discord uses native **Components V2**, not HTML or an embedded website: containers,
+text, buttons, selectors, and image galleries. Notices, questions, progress, final
+Markdown replies, and images use the same native presentation. Progress and final
+answers remain separate conversation messages; existing delivery guards are unchanged.
+
 Each conversation has a **pinned status card** with its current title, provider,
-project, observed state, and last activity. **Open latest reply** links to the
-latest confirmed final text receipt; before a text reply or after an image-only
-final, **Open channel** is the fallback. **Refresh** only refreshes the display,
+project, observed state, last activity, and any reason its controls are unavailable.
+**Open** goes to the conversation; **Latest reply** links to the latest confirmed
+final text receipt when one exists. **Refresh** only refreshes the display,
 including blocked, approval, and exited states. **Stop** interrupts only the exact
 currently running process after revalidating its identity and question/approval
 guards; it never terminates an agent or approves a provider prompt.
 
-The pinned **agent dashboard** in `#control` lists conversations with channel
-links, grouped by project within attention, running, ready, and exited sections.
-Large dashboards split into bounded pages without dropping conversations.
-Surplus pages become inactive rather than being deleted. Pins are shortcuts, not
-sticky headers; Discord text channels have no separate sidebar status badge.
-Progress and final answers remain ordinary, separate conversation messages.
+The pinned **Control** dashboard shows state counts, monitor availability, and the
+latest successful observation, with attention and running conversations first.
+**All**, **Needs attention**, **Running**, **Ready**, and **Exited** open a private
+view with six conversations per page. **Projects** opens a selector with 25 projects
+per page; **Unassigned** shows conversations without a recorded project category.
+Every conversation remains reachable without filling the control channel with pages.
+Filter changes and pagination update the same private message instead of posting
+another one. These read-only views do not send prompts, clear pending operations,
+or approve provider dialogs. They expire after 14 minutes or a worker restart;
+open a fresh view from the pinned dashboard when that happens.
+
+Existing pinned cards and the first dashboard page upgrade in place, preserving
+message IDs and links. Surplus historical dashboard pages become inactive rather
+than being deleted. Pins are shortcuts, not sticky headers; Discord text channels
+have no separate sidebar status badge.
 
 Status cards retain their exact bot-message IDs across restart. Known messages
 are read before state-setting edits or pinning, so failed display updates recover

@@ -803,6 +803,7 @@ pub(crate) struct Router {
     status_cache: HashMap<String, StatusCache>,
     next_card: usize,
     next_dashboard: usize,
+    last_status_observed_ms: i64,
 }
 
 impl Router {
@@ -863,6 +864,7 @@ impl Router {
             status_cache: HashMap::new(),
             next_card: 0,
             next_dashboard: 0,
+            last_status_observed_ms: 0,
         })
     }
 
@@ -1616,7 +1618,11 @@ impl Router {
                         .text
                         .as_ref()
                         .is_some_and(|text| !text.trim().is_empty()));
-            if owned_update {
+            let display_only = update
+                .callback
+                .as_ref()
+                .is_some_and(|callback| callback.data.starts_with("d:"));
+            if owned_update && !display_only {
                 self.state.update = Some(UpdateClaim {
                     sequence: update.sequence,
                     destination: update.destination.clone(),
@@ -1650,6 +1656,56 @@ impl Router {
             "Messaging reconciliation or owner update failed; retained intents and cursors were not replayed"
         );
         Ok(())
+    }
+
+    fn dashboard_callback(&mut self, update: &Incoming) -> Result<()> {
+        use super::presentation::{self, DashboardAction};
+        self.active()?;
+        ensure!(
+            update.authorized
+                && self.transport.status_root().as_ref() == Some(&update.destination)
+                && update.text.is_none()
+                && update.photo.is_none()
+                && update.voice.is_none()
+                && update.reply_to.is_none()
+                && update.reply_photo.is_none()
+                && update.reply_voice.is_none(),
+            "Dashboard controls require the authorized control channel"
+        );
+        let callback = update
+            .callback
+            .as_ref()
+            .context("Missing dashboard control")?;
+        ensure!(
+            self.state.dashboard.iter().any(|page| {
+                page.destination == update.destination
+                    && page.receipt.message_id.as_deref() == Some(callback.message_id.as_str())
+            }) || self.transport.is_private_view(&callback.id),
+            "Dashboard control is stale"
+        );
+        let action =
+            presentation::dashboard_action(&callback.data).context("Invalid dashboard control")?;
+        let agents = self.discover().ok();
+        let entries: Vec<_> = self
+            .status_entries(agents.as_deref())?
+            .into_iter()
+            .map(|(_, entry)| entry)
+            .collect();
+        let health = self.dashboard_health(agents.is_some());
+        let rendered = match action {
+            DashboardAction::Refresh => {
+                for cache in self.status_cache.values_mut() {
+                    cache.fingerprint.clear();
+                    cache.next_read = Instant::now();
+                }
+                presentation::dashboard_view(&entries, &health, "all", 0)
+            }
+            DashboardAction::View { filter, page } => {
+                presentation::dashboard_view(&entries, &health, &filter, page)
+            }
+        };
+        self.active()?;
+        self.transport.answer_view(&callback.id, &rendered)
     }
 
     fn status_callback(&mut self, update: &Incoming) -> Result<()> {
@@ -1874,13 +1930,20 @@ impl Router {
         }
     }
 
-    fn sync_status(&mut self, agents: Option<&[Agent]>) -> Result<()> {
-        use super::presentation::{self, StatusEntry, StatusKind};
+    fn status_entries(
+        &mut self,
+        agents: Option<&[Agent]>,
+    ) -> Result<Vec<(usize, super::presentation::StatusEntry)>> {
+        use super::presentation::{StatusEntry, StatusKind};
         self.active()?;
-        let root = self
-            .transport
-            .status_root()
-            .context("Missing status root")?;
+        if agents.is_some()
+            && let Some(now) = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .ok()
+                .and_then(|time| i64::try_from(time.as_millis()).ok())
+        {
+            self.last_status_observed_ms = now - now.rem_euclid(60_000);
+        }
         let mut entries = Vec::new();
         let mut changed = false;
         for index in 0..self.state.topics.len() {
@@ -1960,6 +2023,51 @@ impl Router {
             } else {
                 StatusKind::Unknown
             };
+            let detail = if topic.superseded {
+                Some(
+                    "Conversation identity changed. Input remains paused until the exact agent is verified.",
+                )
+            } else if let Some(pending) = &topic.pending {
+                Some(match pending {
+                    Pending::Input { .. } => {
+                        "Input is unconfirmed and won't be resent. Recovery requires a verified restart of this conversation."
+                    }
+                    Pending::Interrupt { .. } => {
+                        "An interrupt is unconfirmed. It will not be repeated automatically."
+                    }
+                    Pending::Terminate { .. } | Pending::DeleteTopic { .. } => {
+                        "Shutdown or channel deletion is unconfirmed. No automatic retry is allowed."
+                    }
+                    Pending::Reply { .. } => {
+                        "A reply delivery is unconfirmed. It will not be repeated automatically."
+                    }
+                    Pending::Create => {
+                        "Channel creation is unconfirmed. No duplicate channel will be created."
+                    }
+                    Pending::Close | Pending::Reopen | Pending::Notice | Pending::Blocked => {
+                        "A previous operation is unresolved. Input remains paused."
+                    }
+                })
+            } else {
+                match kind {
+                    StatusKind::Approval => Some(
+                        "Review the approval in the agent terminal. Discord cannot approve or bypass it.",
+                    ),
+                    StatusKind::Question if topic.question_id.is_some() => {
+                        Some("Open the conversation to answer the current question.")
+                    }
+                    StatusKind::Question => Some(
+                        "Answer in the agent terminal; no native question menu is currently available here.",
+                    ),
+                    StatusKind::Blocked => Some(
+                        "A notice delivery is unconfirmed. It will not be repeated automatically.",
+                    ),
+                    StatusKind::Unknown => Some(
+                        "The agent state could not be verified. Refresh checks status without sending input.",
+                    ),
+                    _ => None,
+                }
+            };
             let controls = observed.filter(|agent| {
                 !uncertain
                     && !agent.question_pending
@@ -1970,6 +2078,8 @@ impl Router {
                 index,
                 StatusEntry {
                     project: topic.project.clone(),
+                    project_id: destination.group.clone(),
+                    detail: detail.map(str::to_owned),
                     title: if topic.title.is_empty() {
                         topic.name.clone()
                     } else {
@@ -1999,6 +2109,24 @@ impl Router {
         if changed {
             self.save()?;
         }
+        Ok(entries)
+    }
+
+    fn dashboard_health(&self, available: bool) -> super::presentation::DashboardHealth {
+        super::presentation::DashboardHealth {
+            observed_ms: self.last_status_observed_ms,
+            available,
+        }
+    }
+
+    fn sync_status(&mut self, agents: Option<&[Agent]>) -> Result<()> {
+        use super::presentation;
+        self.active()?;
+        let root = self
+            .transport
+            .status_root()
+            .context("Missing status root")?;
+        let entries = self.status_entries(agents)?;
         // Round-robin scan skips unchanged cards without issuing any network IO.
         let start = entries.partition_point(|(index, _)| *index < self.next_card);
         for step in 0..entries.len() {
@@ -2016,7 +2144,7 @@ impl Router {
             break;
         }
         let entries: Vec<_> = entries.into_iter().map(|(_, entry)| entry).collect();
-        let mut pages = presentation::dashboard(&entries);
+        let mut pages = presentation::dashboard(&entries, &self.dashboard_health(agents.is_some()));
         let first_url = self
             .state
             .dashboard
@@ -2052,6 +2180,20 @@ impl Router {
     }
 
     fn handle(&mut self, update: &Incoming) -> Result<()> {
+        if update
+            .callback
+            .as_ref()
+            .is_some_and(|callback| callback.data.starts_with("d:"))
+        {
+            if self.dashboard_callback(update).is_err() {
+                self.callback_notice(
+                    update,
+                    "This dashboard view is unavailable or expired. Reopen the pinned control dashboard.",
+                );
+            }
+            self.active()?;
+            return Ok(());
+        }
         if update
             .callback
             .as_ref()
@@ -3390,6 +3532,10 @@ mod tests {
         reject_answer: bool,
         sent_images: Vec<(Destination, Vec<u8>, Option<String>)>,
         callbacks: Vec<(String, String)>,
+        views: Vec<(String, Value)>,
+        private_callbacks: HashSet<String>,
+        fail_view: bool,
+        stop_after_view: Option<Arc<AtomicBool>>,
         sent: Vec<Value>,
         send_attempts: usize,
         creates: usize,
@@ -3764,6 +3910,18 @@ mod tests {
                 .lock()
                 .callbacks
                 .push((id.to_owned(), text.to_owned()));
+            Ok(())
+        }
+        fn is_private_view(&self, id: &str) -> bool {
+            self.0.lock().private_callbacks.contains(id)
+        }
+        fn answer_view(&mut self, id: &str, message: &super::super::Rendered) -> Result<()> {
+            let mut harness = self.0.lock();
+            if let Some(stop) = &harness.stop_after_view {
+                stop.store(true, Ordering::Release);
+            }
+            harness.views.push((id.to_owned(), message.payload.clone()));
+            ensure!(!harness.fail_view, "lost private view receipt");
             Ok(())
         }
         fn request_reply(&mut self, destination: &Destination, text: &str) -> Result<String> {
@@ -5049,6 +5207,132 @@ mod tests {
         update
     }
 
+    fn dashboard_click(router: &Router, data: &str) -> Incoming {
+        let mut update = rich_update(1, router.transport.status_root().unwrap());
+        update.callback = Some(super::super::Callback {
+            id: "dashboard-callback".into(),
+            data: data.into(),
+            message_id: router.state.dashboard[0]
+                .receipt
+                .message_id
+                .clone()
+                .unwrap(),
+        });
+        update
+    }
+
+    #[test]
+    fn dashboard_views_keep_blocked_input_and_approvals_read_only() {
+        let (_directory, harness, mut router) = fixture("running");
+        {
+            let mut h = harness.lock();
+            h.status_enabled = true;
+            let mut approval = project_agent("approval-project", "approval");
+            approval["state"] = json!("approval");
+            h.agents.push(approval);
+        }
+        router.tick().unwrap();
+        router.state.topics[0].pending = Some(Pending::Input { sequence: 5 });
+        router.state.offset = Some(6);
+        router.save().unwrap();
+        harness.lock().calls.clear();
+        let update = dashboard_click(&router, "d:view:attention:0");
+        router.handle(&update).unwrap();
+        {
+            let h = harness.lock();
+            let text = super::super::discord_components::text_content(&h.views[0].1).unwrap();
+            assert!(text.contains("Worker") && text.contains("Approval"));
+            assert!(text.contains("unconfirmed"));
+            assert!(h.calls.iter().all(|(method, _)| method == "list_agents"));
+        }
+        harness.lock().fail_discovery = true;
+        router
+            .handle(&dashboard_click(&router, "d:view:all:0"))
+            .unwrap();
+        let h = harness.lock();
+        let text = super::super::discord_components::text_content(&h.views[1].1).unwrap();
+        assert!(text.contains("Unknown") && text.contains("unavailable"));
+        assert!(matches!(
+            router.state.topics[0].pending,
+            Some(Pending::Input { sequence: 5 })
+        ));
+        assert!(h.calls.iter().all(|(method, _)| method == "list_agents"));
+    }
+
+    #[test]
+    fn dashboard_controls_require_owner_root_and_verified_receipt() {
+        let (_directory, harness, mut router) = fixture("running");
+        harness.lock().status_enabled = true;
+        router.tick().unwrap();
+        harness.lock().calls.clear();
+        for invalid in 0..5 {
+            let mut update = dashboard_click(&router, "d:view:all:0");
+            match invalid {
+                0 => update.authorized = false,
+                1 => update.destination = router.state.topics[0].destination.clone().unwrap(),
+                2 => update.callback.as_mut().unwrap().message_id = "unverified-view".into(),
+                3 => update.callback.as_mut().unwrap().data = "d:view:invalid:0".into(),
+                _ => update.text = Some("must not become a prompt".into()),
+            }
+            router.handle(&update).unwrap();
+        }
+        assert!(harness.lock().views.is_empty());
+        assert!(harness.lock().calls.is_empty());
+        let mut private = dashboard_click(&router, "d:view:running:0");
+        private.callback.as_mut().unwrap().message_id = "verified-private-view".into();
+        harness
+            .lock()
+            .private_callbacks
+            .insert("dashboard-callback".into());
+        router.handle(&private).unwrap();
+        let h = harness.lock();
+        let text = super::super::discord_components::text_content(&h.views[0].1).unwrap();
+        assert!(text.contains("Worker"));
+        assert!(h.calls.iter().all(|(method, _)| method == "list_agents"));
+    }
+
+    #[test]
+    fn crashed_private_view_never_replays_or_blocks_root_input_after_restart() {
+        let (directory, harness, mut router) = fixture("idle");
+        harness.lock().status_enabled = true;
+        router.master_project = "project".into();
+        router.tick().unwrap();
+        let view = dashboard_click(&router, "d:refresh");
+        {
+            let mut h = harness.lock();
+            h.rich_updates.push(view);
+            h.fail_view = true;
+            h.stop_after_view = Some(router.stop.clone());
+        }
+        assert!(router.tick().is_err());
+        drop(router);
+        {
+            let mut h = harness.lock();
+            h.fail_view = false;
+            h.stop_after_view = None;
+        }
+        let mut router = open(
+            directory.path().join("state.json"),
+            harness.clone(),
+            "project",
+            Arc::new(AtomicBool::new(false)),
+        );
+        update(
+            &mut router,
+            &harness,
+            2,
+            "new owner prompt after display crash",
+            true,
+        );
+        router.tick().unwrap();
+        router.tick().unwrap();
+        let sent = mutations(&harness);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].0, "send_message");
+        assert_eq!(sent[0].1["text"], "new owner prompt after display crash");
+        assert_eq!(harness.lock().views.len(), 1);
+    }
+
     #[test]
     fn status_names_stay_stable_and_old_rename_intents_are_untouched() {
         let (_directory, harness, mut router) = fixture("idle");
@@ -5263,19 +5547,15 @@ mod tests {
         router.sync_status(Some(&[relocated])).unwrap();
         assert_eq!(router.state.topics[0].project, "project");
         let h = harness.lock();
-        let dashboard = h
+        let card = h
             .status_reads
             .iter()
             .rev()
-            .find(|(destination, _, _)| destination.thread.is_none())
+            .find(|(destination, _, _)| destination.thread.is_some())
             .unwrap();
-        assert!(dashboard.2.to_string().contains("project"));
-        assert!(
-            !dashboard
-                .2
-                .to_string()
-                .contains("different live working directory")
-        );
+        let text = super::super::discord_components::text_content(&card.2).unwrap();
+        assert!(text.contains("project"));
+        assert!(!text.contains("different live working directory"));
     }
 
     #[test]
@@ -5519,13 +5799,12 @@ mod tests {
     }
 
     #[test]
-    fn dashboard_pages_checkpoint_each_receipt_and_reuse_it_after_restart() {
+    fn retained_dashboard_pages_reconcile_independently_after_restart() {
         let (directory, harness, mut router) = fixture("idle");
         harness.lock().status_enabled = true;
-        let agents: Vec<Agent> = (0..80)
+        let agents: Vec<Agent> = (0..3)
             .map(|index| {
-                let mut value = project_agent("project", &index.to_string());
-                value["title"] = json!("long title ".repeat(30));
+                let value = project_agent("project", &index.to_string());
                 serde_json::from_value(value).unwrap()
             })
             .collect();
@@ -5533,8 +5812,19 @@ mod tests {
             router.adopt(agent, false).unwrap();
         }
         router.sync_status(Some(&agents)).unwrap();
+        let root = router.transport.status_root().unwrap();
+        router
+            .state
+            .dashboard
+            .extend((0..2).map(|index| DashboardPage {
+                destination: root.clone(),
+                receipt: StatusReceipt {
+                    message_id: Some(format!("retained-page-{index}")),
+                    ..StatusReceipt::default()
+                },
+            }));
+        router.save().unwrap();
         let pages = router.state.dashboard.len();
-        assert!(pages > 1);
         for _ in 1..pages {
             router.sync_status(Some(&agents)).unwrap();
         }

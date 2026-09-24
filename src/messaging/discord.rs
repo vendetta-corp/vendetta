@@ -2,6 +2,7 @@ use super::{
     Callback, Destination, DiscordSettings, Format, HistoryCursor, Incoming, RemotePhoto,
     RemoteVoice, RenameOutcome, Rendered, ReplyPhoto, StatusCreateOutcome, Transport,
 };
+use super::{discord_components as components, presentation};
 use crate::media::{Image, MAX_IMAGE_BYTES};
 use crate::transcription::{Audio, MAX_AUDIO_BYTES, MAX_AUDIO_SECONDS};
 use anyhow::{Result, anyhow, bail, ensure};
@@ -73,8 +74,8 @@ impl std::error::Error for MissingStatus {}
 struct FileReference {
     url: String,
     unique_id: String,
-    size: u64,
-    mime: String,
+    size: Option<u64>,
+    mime: Option<String>,
     duration: Option<u32>,
     expires: Instant,
 }
@@ -83,7 +84,14 @@ struct Interaction {
     token: String,
     destination: Destination,
     message_id: String,
+    view_action: Option<(String, String)>,
     expires: Instant,
+}
+
+struct PrivateView {
+    token: String,
+    expires: Instant,
+    receipt: Value,
 }
 
 struct Content {
@@ -114,6 +122,8 @@ pub(crate) struct Discord {
     next_history: Instant,
     files: HashMap<String, FileReference>,
     interactions: HashMap<String, Interaction>,
+    views: HashMap<String, PrivateView>,
+    view_feedback: HashMap<String, Instant>,
     nonce: u64,
     next_file: u64,
     status_mode: Cell<bool>,
@@ -206,6 +216,8 @@ impl Discord {
             next_history: Instant::now(),
             files: HashMap::new(),
             interactions: HashMap::new(),
+            views: HashMap::new(),
+            view_feedback: HashMap::new(),
             nonce: RandomState::new().hash_one(0_u8),
             next_file: 0,
             status_mode: Cell::new(false),
@@ -376,25 +388,14 @@ impl Discord {
                 request.build().send_json(payload.unwrap_or(&Value::Null))
             };
             if self.status_mode.get() {
-                if let Ok(response) = &response {
-                    if response
-                        .headers()
-                        .get("x-ratelimit-remaining")
-                        .and_then(|v| v.to_str().ok())
-                        == Some("0")
-                    {
-                        let delay = response
-                            .headers()
-                            .get("x-ratelimit-reset-after")
-                            .and_then(|v| v.to_str().ok())
-                            .and_then(|v| v.parse::<f64>().ok())
-                            .and_then(retry_duration)
-                            .unwrap_or(UNKNOWN_RATE_LIMIT_DELAY);
-                        self.defer_status(delay);
-                    }
-                    if missing_status && response.status().as_u16() == 404 {
-                        return Err(MissingStatus.into());
-                    }
+                // Successful rate headers describe only that route's bucket,
+                // not a global cooldown. Actual 429 responses are handled below.
+                if missing_status
+                    && response
+                        .as_ref()
+                        .is_ok_and(|response| response.status().as_u16() == 404)
+                {
+                    return Err(MissingStatus.into());
                 }
                 let result = self.response(response);
                 if let Err(error) = &result {
@@ -708,19 +709,86 @@ impl Discord {
         self.check_message(&message, channel, Some(id))?;
         Ok(message)
     }
+    fn source_message(&self, destination: &Destination, id: &str) -> Result<Value> {
+        let channel = destination
+            .thread
+            .as_deref()
+            .unwrap_or(&destination.channel);
+        let Some(view) = self.views.get(id) else {
+            return self.pin_message(channel, id);
+        };
+        ensure!(
+            destination == &self.status_root().expect("Discord root")
+                && view.expires > Instant::now(),
+            RejectedScope("Discord private dashboard view has expired")
+        );
+        // Only the originating interaction token can read this ephemeral receipt.
+        // Never substitute the event's embedded message when Discord cannot read it.
+        let message = self.request(
+            "GET",
+            &format!("/webhooks/{}/{}/messages/{id}", self.bot, view.token),
+            None,
+            false,
+        )?;
+        self.check_view(&message, Some(id))?;
+        ensure!(
+            canonical_status(&message, &self.guild)?
+                == canonical_status(&view.receipt, &self.guild)?,
+            RejectedScope("Discord private dashboard source changed")
+        );
+        Ok(message)
+    }
+
+    fn check_view(&self, message: &Value, expected: Option<&str>) -> Result<String> {
+        let id = message["id"]
+            .as_str()
+            .filter(|id| snowflake(id))
+            .ok_or(RejectedScope("Invalid Discord private view receipt"))?;
+        ensure!(
+            expected.is_none_or(|expected| expected == id)
+                && message["channel_id"] == self.channel
+                && message
+                    .get("guild_id")
+                    .is_none_or(|guild| guild == &self.guild)
+                && message["author"]["id"] == self.bot
+                && message["author"]["bot"] == true
+                && message
+                    .get("webhook_id")
+                    .is_none_or(|webhook| webhook == &self.bot)
+                && message
+                    .get("application_id")
+                    .is_none_or(|app| app == &self.bot)
+                && message["flags"]
+                    .as_u64()
+                    .is_some_and(|flags| flags & (components::FLAG | 64) == (components::FLAG | 64))
+                && status_marker(message) == Some(components::VIEW_MARKER),
+            RejectedScope("Discord private view identity is unconfirmed")
+        );
+        canonical_status(message, &self.guild)?;
+        Ok(id.to_owned())
+    }
 
     fn payload(&self, message: &Rendered, buttons: bool) -> Result<Value> {
-        let content = message.payload["content"]
-            .as_str()
-            .filter(|text| valid_content(text) && !text.is_empty())
-            .ok_or_else(|| anyhow!("Invalid or oversized rendered Discord content"))?;
-        let mut payload =
-            json!({"content": content, "allowed_mentions": {"parse": []}, "flags": 4});
+        let mut payload = native_payload(&message.payload, ControlKind::None, &self.guild)?;
         if let Some(markup) = message.payload.get("reply_markup") {
             ensure!(buttons, "Discord progress cannot contain question controls");
-            payload["components"] = rendering::components(markup)?;
+            let rows = rendering::components(markup)?;
+            let rows = rows
+                .as_array()
+                .ok_or_else(|| anyhow!("Invalid question rows"))?;
+            let children = payload["components"]
+                .as_array_mut()
+                .expect("validated components");
+            if children.len() == 1 && children[0]["type"] == 17 {
+                children[0]["components"]
+                    .as_array_mut()
+                    .expect("validated container")
+                    .extend(rows.iter().cloned());
+            } else {
+                children.extend(rows.iter().cloned());
+            }
+            payload = native_payload(&payload, ControlKind::Question, &self.guild)?;
         }
-        // Never copy channel IDs, references, files, mentions, or arbitrary components from payloads.
         Ok(payload)
     }
 
@@ -757,6 +825,28 @@ impl Discord {
         self.files.retain(|_, file| file.expires > now);
         self.interactions
             .retain(|_, interaction| interaction.expires > now);
+        self.views.retain(|_, view| view.expires > now);
+        self.view_feedback.retain(|_, expires| *expires > now);
+    }
+
+    fn reject_view(&mut self, id: &str, token: &str) {
+        if self.view_feedback.contains_key(id) || self.view_feedback.len() >= MAX_CALLBACKS {
+            return;
+        }
+        // Read-only feedback is allowed only after owner/guild/application/root admission.
+        // Consume before the attempt, including malformed/unknown HTTP outcomes.
+        self.view_feedback
+            .insert(id.to_owned(), Instant::now() + MEMORY_LIFETIME);
+        let mut payload = components::message(vec![components::text(
+            "This dashboard view has expired or could not be verified. Open a fresh view from the pinned control dashboard."
+        )]).payload;
+        payload["flags"] = json!(components::FLAG | 4 | 64);
+        let _ = self.request(
+            "POST",
+            &format!("/webhooks/{}/{token}", self.bot),
+            Some(&payload),
+            false,
+        );
     }
 
     fn remember_file(
@@ -796,24 +886,26 @@ impl Discord {
             }
             None
         };
+        let (id, unique_id) = self.remember_reference(FileReference {
+            url: url.to_owned(),
+            unique_id: format!("{channel}:{attachment_id}"),
+            size: Some(size),
+            mime: Some(mime.to_owned()),
+            duration,
+            expires: Instant::now() + MEMORY_LIFETIME,
+        })?;
+        Some((id, unique_id, size, duration))
+    }
+
+    fn remember_reference(&mut self, reference: FileReference) -> Option<(String, String)> {
         if self.files.len() >= MAX_FILES {
             return None;
         }
-        let unique_id = format!("{channel}:{attachment_id}");
         self.next_file = self.next_file.checked_add(1)?;
         let id = format!("d{:016x}:{}", self.nonce, self.next_file);
-        self.files.insert(
-            id.clone(),
-            FileReference {
-                url: url.to_owned(),
-                unique_id: unique_id.clone(),
-                size,
-                mime: mime.to_owned(),
-                duration,
-                expires: Instant::now() + MEMORY_LIFETIME,
-            },
-        );
-        Some((id, unique_id, size, duration))
+        let unique_id = reference.unique_id.clone();
+        self.files.insert(id.clone(), reference);
+        Some((id, unique_id))
     }
 
     fn content(&mut self, message: &Value, channel: &str, bot: bool) -> Option<Content> {
@@ -827,18 +919,55 @@ impl Discord {
         {
             return None;
         }
-        let content = message["content"].as_str().filter(|text| {
-            !text.contains('\0') && text.encode_utf16().take(4001).count() <= 4000
-        })?;
-        let attachments = message["attachments"].as_array()?;
         let flags = message.get("flags").map_or(Some(0), Value::as_u64)?;
-        if flags & ((1 << 14) | (1 << 15)) != 0 {
+        let rich = flags & components::FLAG != 0;
+        if flags & (1 << 14) != 0 || (rich && !bot) {
+            return None;
+        }
+        let attachments = message["attachments"].as_array()?;
+        let gallery = if rich {
+            gallery_attachment(message, channel).ok()?
+        } else {
+            None
+        };
+        if rich && !attachments.is_empty() && gallery.is_none() {
+            return None;
+        }
+        let content = components::text_content(message).or_else(|| {
+            (gallery.is_some()
+                && component_nodes(message)
+                    .is_some_and(|nodes| nodes.iter().all(|node| node["type"] != 10)))
+            .then(String::new)
+        })?;
+        if content.contains('\0') {
             return None;
         }
         let voice = flags & 8192 != 0;
+        if let Some(gallery) = gallery {
+            if voice || !valid_cdn_url(gallery.url, channel, gallery.id) {
+                return None;
+            }
+            let (id, unique_id) = self.remember_reference(FileReference {
+                url: gallery.url.to_owned(),
+                unique_id: format!("{channel}:{}", gallery.id),
+                size: gallery.size,
+                mime: gallery.mime.map(str::to_owned),
+                duration: None,
+                expires: Instant::now() + MEMORY_LIFETIME,
+            })?;
+            return Some(Content {
+                text: (!content.is_empty()).then_some(content),
+                photo: Some(RemotePhoto {
+                    id,
+                    unique_id,
+                    size: gallery.size,
+                }),
+                voice: None,
+            });
+        }
         if attachments.is_empty() && !voice && !content.is_empty() {
             return Some(Content {
-                text: Some(content.to_owned()),
+                text: Some(content),
                 photo: None,
                 voice: None,
             });
@@ -861,7 +990,7 @@ impl Discord {
             })
         } else {
             Some(Content {
-                text: (!content.is_empty()).then(|| content.to_owned()),
+                text: (!content.is_empty()).then_some(content),
                 photo: Some(RemotePhoto {
                     id,
                     unique_id,
@@ -947,15 +1076,16 @@ impl Discord {
             let Some(message_id) = data["message"]["id"].as_str().filter(|id| snowflake(id)) else {
                 return Ok(None);
             };
-            if self
-                .check_message(&data["message"], channel, Some(message_id))
-                .is_err()
-            {
+            self.expire_memory();
+            if self.view_feedback.contains_key(id) {
                 return Ok(None);
             }
+            let private = self.views.contains_key(message_id);
             let custom_id = data["data"]["custom_id"].as_str().unwrap_or_default();
-            let selected = if custom_id == rendering::SELECT_ID
-                && data["data"]["component_type"] == 3
+            let selected = if matches!(
+                custom_id,
+                rendering::SELECT_ID | presentation::DASHBOARD_SELECT_ID
+            ) && data["data"]["component_type"] == 3
             {
                 let Some(values) = data["data"]["values"]
                     .as_array()
@@ -972,14 +1102,39 @@ impl Discord {
             if !callback_data(selected) || self.interactions.len() >= MAX_CALLBACKS {
                 return Ok(None);
             }
-            let message = match self.pin_message(channel, message_id) {
+            let dashboard = dashboard_callback(selected)
+                && destination == &self.status_root().expect("Discord root");
+            if !private
+                && self
+                    .check_message(&data["message"], channel, Some(message_id))
+                    .is_err()
+            {
+                if dashboard {
+                    self.reject_view(id, token);
+                }
+                return Ok(None);
+            }
+            let message = match self.source_message(destination, message_id) {
                 Ok(message) => message,
+                Err(_) if dashboard => {
+                    self.reject_view(id, token);
+                    return Ok(None);
+                }
                 Err(error) if error.is::<RejectedScope>() => return Ok(None),
                 Err(error) => return Err(error),
             };
             if !has_control(&message, custom_id, selected)
-                || (status_callback(selected) && canonical_status(&message, &self.guild).is_err())
+                || ((status_callback(selected) || dashboard_callback(selected))
+                    && canonical_status(&message, &self.guild).is_err())
+                || (question_callback(selected)
+                    && message["flags"].as_u64().unwrap_or(0) & components::FLAG != 0
+                    && native_payload(&message, ControlKind::Question, &self.guild).is_err())
+                || (dashboard_callback(selected) && destination.thread.is_some())
+                || (private && !dashboard_callback(selected))
             {
+                if dashboard {
+                    self.reject_view(id, token);
+                }
                 return Ok(None);
             }
             self.interactions.insert(
@@ -988,6 +1143,7 @@ impl Discord {
                     token: token.to_owned(),
                     destination: destination.clone(),
                     message_id: message_id.to_owned(),
+                    view_action: dashboard.then(|| (custom_id.to_owned(), selected.to_owned())),
                     expires: Instant::now() + MEMORY_LIFETIME,
                 },
             );
@@ -1252,7 +1408,7 @@ impl Discord {
             .get(id)
             .ok_or_else(|| anyhow!("Discord attachment reference expired or is unavailable"))?;
         ensure!(
-            file.unique_id == unique_id && size == Some(file.size) && duration == file.duration,
+            file.unique_id == unique_id && size == file.size && duration == file.duration,
             "Discord attachment reference does not match verified metadata"
         );
         let limit = if duration.is_some() {
@@ -1293,21 +1449,38 @@ impl Discord {
             .get("content-type")
             .and_then(|value| value.to_str().ok())
             .and_then(|mime| mime.split(';').next())
-            .map(str::trim);
+            .map(str::trim)
+            .filter(|mime| {
+                if duration.is_some() {
+                    audio_mime(mime)
+                } else {
+                    image_mime(mime)
+                }
+            })
+            .ok_or_else(|| anyhow!("Discord attachment content type is missing or unsupported"))?;
         ensure!(
-            mime == Some(file.mime.as_str()),
+            file.mime.as_deref().is_none_or(|expected| mime == expected),
             "Discord attachment content type does not match verified metadata"
         );
-        if let Some(length) = response.headers().get("content-length") {
-            ensure!(
-                length
+        let length = response
+            .headers()
+            .get("content-length")
+            .map(|value| {
+                value
                     .to_str()
                     .ok()
                     .and_then(|value| value.parse::<u64>().ok())
-                    == Some(file.size),
-                "Discord attachment download size does not match verified metadata"
-            );
-        }
+                    .filter(|length| {
+                        *length > 0
+                            && *length <= limit as u64
+                            && file.size.is_none_or(|size| *length == size)
+                    })
+                    .ok_or_else(|| {
+                        anyhow!("Discord attachment download size does not match verified metadata")
+                    })
+            })
+            .transpose()?;
+        let mime = mime.to_owned();
         let bytes = response
             .body_mut()
             .with_config()
@@ -1316,10 +1489,13 @@ impl Discord {
             .map_err(|_| anyhow!("Discord attachment download invalid or oversized response"))?;
         check_stop(&self.stop)?;
         ensure!(
-            bytes.len() <= limit && bytes.len() as u64 == file.size,
+            !bytes.is_empty()
+                && bytes.len() <= limit
+                && file.size.is_none_or(|size| bytes.len() as u64 == size)
+                && length.is_none_or(|size| bytes.len() as u64 == size),
             "Discord attachment download size does not match verified metadata"
         );
-        Ok((bytes, file.mime.clone()))
+        Ok((bytes, mime))
     }
 }
 
@@ -1360,7 +1536,7 @@ impl Transport for Discord {
         self.status_operation(|this| {
             let channel = this.pin(destination, false)?;
             let mut payload = desired.clone();
-            payload["flags"] = json!(1 << 12);
+            payload["flags"] = json!(components::FLAG | 4 | (1 << 12));
             let receipt = match this.request(
                 "POST",
                 &format!("/channels/{channel}/messages"),
@@ -1419,7 +1595,7 @@ impl Transport for Discord {
             );
             if !status_matches(&current, &desired, &this.guild) {
                 let mut payload = desired.clone();
-                payload["flags"] = json!(0);
+                prepare_edit(&mut payload, &current);
                 let receipt = this.request("PATCH", &path, Some(&payload), true)?;
                 this.check_message(&receipt, &channel, Some(message_id))?;
                 ensure!(
@@ -1750,9 +1926,10 @@ impl Transport for Discord {
         message: &Rendered,
     ) -> Result<()> {
         ensure!(snowflake(message_id), "Invalid Discord message ID");
-        let payload = self.payload(message, false)?;
+        let mut payload = self.payload(message, false)?;
         let channel = self.pin(destination, false)?;
-        self.pin_message(&channel, message_id)?;
+        let current = self.pin_message(&channel, message_id)?;
+        prepare_edit(&mut payload, &current);
         let result = self.request(
             "PATCH",
             &format!("/channels/{channel}/messages/{message_id}"),
@@ -1766,16 +1943,24 @@ impl Transport for Discord {
     fn clear_keyboard(&mut self, destination: &Destination, message_id: &str) -> Result<()> {
         ensure!(snowflake(message_id), "Invalid Discord message ID");
         let channel = self.pin(destination, false)?;
-        self.pin_message(&channel, message_id)?;
+        let current = self.pin_message(&channel, message_id)?;
+        let children = components::without_controls(&current)?;
+        let payload = json!({"components": children, "allowed_mentions": {"parse": []},
+            "flags": current["flags"].as_u64().unwrap_or(0) | 4});
         let result = self.request(
             "PATCH",
             &format!("/channels/{channel}/messages/{message_id}"),
-            Some(&json!({"components": [], "allowed_mentions": {"parse": []}, "flags": 4})),
+            Some(&payload),
             true,
         )?;
         self.check_message(&result, &channel, Some(message_id))?;
         ensure!(
-            result["components"].as_array().is_some_and(Vec::is_empty),
+            !has_any_controls(&result)
+                && components::text_content(&result) == components::text_content(&current)
+                && components::without_controls(&result)?
+                    == components::without_controls(&current)?
+                && result["flags"].as_u64().unwrap_or(0) & components::FLAG
+                    == current["flags"].as_u64().unwrap_or(0) & components::FLAG,
             "Discord question control cleanup unconfirmed; not retried"
         );
         Ok(())
@@ -1821,11 +2006,23 @@ impl Transport for Discord {
             content.as_ref().is_none_or(|parts| parts.len() <= 1),
             "Discord image caption exceeds rendered bounds"
         );
-        let mut payload = json!({"allowed_mentions": {"parse": []}, "flags": 4,
-            "attachments": [{"id": 0, "filename": format!("image.{}", image.extension())}]});
+        let filename = format!("image.{}", image.extension());
+        let mut children = Vec::new();
         if let Some(part) = content.as_ref().and_then(|parts| parts.first()) {
-            payload["content"] = part.payload["content"].clone();
+            children.extend(
+                self.payload(part, false)?["components"]
+                    .as_array()
+                    .expect("validated caption")
+                    .iter()
+                    .cloned(),
+            );
         }
+        children.push(
+            json!({"type": 12, "items": [{"media": {"url": format!("attachment://{filename}")}}]}),
+        );
+        let mut payload = components::message(children).payload;
+        payload["attachments"] = json!([{"id": 0, "filename": filename}]);
+        let expected_caption = components::text_content(&payload);
         let payload = serde_json::to_string(&payload)?;
         let boundary = format!("muxscope-image-{:016x}", RandomState::new().hash_one(0_u8));
         ensure!(
@@ -1882,12 +2079,23 @@ impl Transport for Discord {
                 deadline,
             )? {
                 self.check_message(&response, &channel, None)?;
+                let gallery = gallery_attachment(&response, &channel)?.ok_or_else(|| {
+                    anyhow!("Discord image attachment receipt unconfirmed; not retried")
+                })?;
                 ensure!(
-                    response["attachments"]
-                        .as_array()
-                        .is_some_and(|attachments| attachments.len() == 1
-                            && attachments[0]["id"].as_str().is_some_and(snowflake)
-                            && attachments[0]["size"].as_u64() == Some(image.bytes().len() as u64)),
+                    gallery.filename.is_none_or(|name| name == filename)
+                        && gallery.mime.is_none_or(|mime| mime == image.mime())
+                        && gallery
+                            .size
+                            .is_none_or(|size| size == image.bytes().len() as u64)
+                        && gallery
+                            .url
+                            .split('?')
+                            .next()
+                            .and_then(|url| url.rsplit('/').next())
+                            == Some(filename.as_str())
+                        && response["flags"].as_u64().unwrap_or(0) & components::FLAG != 0
+                        && components::text_content(&response) == expected_caption,
                     "Discord image attachment receipt unconfirmed; not retried"
                 );
                 return Ok(());
@@ -1895,6 +2103,98 @@ impl Transport for Discord {
         }
     }
 
+    fn is_private_view(&self, callback_id: &str) -> bool {
+        self.interactions
+            .get(callback_id)
+            .is_some_and(|interaction| {
+                interaction.expires > Instant::now()
+                    && interaction.destination == self.status_root().expect("Discord root")
+                    && self
+                        .views
+                        .get(&interaction.message_id)
+                        .is_some_and(|view| view.expires > Instant::now())
+            })
+    }
+
+    fn answer_view(&mut self, id: &str, message: &Rendered) -> Result<()> {
+        ensure!(snowflake(id), "Invalid Discord callback ID");
+        self.expire_memory();
+        // A validation failure also consumes this callback; never replay unknown POST outcomes.
+        let interaction = self
+            .interactions
+            .remove(id)
+            .ok_or_else(|| anyhow!("Discord callback is expired or already answered"))?;
+        ensure!(
+            !self.view_feedback.contains_key(id) && self.view_feedback.len() < MAX_CALLBACKS,
+            "Discord dashboard interaction is consumed or memory is full"
+        );
+        // Keep the ID beyond Discord's token lifetime, without retaining its token.
+        self.view_feedback
+            .insert(id.to_owned(), Instant::now() + Duration::from_secs(15 * 60));
+        ensure!(
+            interaction.destination == self.status_root().expect("Discord root"),
+            RejectedScope("Private dashboard requires the control channel")
+        );
+        let mut payload = self.status_payload(message)?;
+        ensure!(
+            status_marker(&payload) == Some(components::VIEW_MARKER),
+            "Private dashboard response requires a view panel"
+        );
+        ensure!(
+            self.views.contains_key(&interaction.message_id) || self.views.len() < MAX_CALLBACKS,
+            "Discord private view memory is full"
+        );
+        self.pin(&interaction.destination, false)?;
+        let source = self.source_message(&interaction.destination, &interaction.message_id)?;
+        let (custom_id, selected) = interaction.view_action.as_ref().ok_or(RejectedScope(
+            "Private dashboard requires a read-only dashboard action",
+        ))?;
+        ensure!(
+            has_control(&source, custom_id, selected)
+                && canonical_status(&source, &self.guild).is_ok(),
+            RejectedScope("Discord dashboard control is no longer current")
+        );
+        payload["flags"] = json!(components::FLAG | 4 | 64);
+        let previous = self.views.remove(&interaction.message_id);
+        let (receipt, token, expires) = if let Some(view) = previous {
+            // Navigate within the same private panel instead of stacking followup messages.
+            // Remove its receipt before PATCH so an uncertain edit cannot authorize later controls.
+            prepare_edit(&mut payload, &source);
+            let receipt = self.request(
+                "PATCH",
+                &format!(
+                    "/webhooks/{}/{}/messages/{}",
+                    self.bot, view.token, interaction.message_id
+                ),
+                Some(&payload),
+                false,
+            )?;
+            self.check_view(&receipt, Some(&interaction.message_id))?;
+            (receipt, view.token, view.expires)
+        } else {
+            let receipt = self.request(
+                "POST",
+                &format!("/webhooks/{}/{}", self.bot, interaction.token),
+                Some(&payload),
+                false,
+            )?;
+            (receipt, interaction.token, interaction.expires)
+        };
+        let message_id = self.check_view(&receipt, None)?;
+        ensure!(
+            status_matches(&receipt, &payload, &self.guild),
+            "Discord private view response unconfirmed; not retried"
+        );
+        self.views.insert(
+            message_id,
+            PrivateView {
+                token,
+                expires,
+                receipt,
+            },
+        );
+        Ok(())
+    }
     fn answer_callback(&mut self, id: &str, text: &str) -> Result<()> {
         ensure!(
             snowflake(id) && !text.is_empty() && valid_content(text),
@@ -1907,14 +2207,14 @@ impl Transport for Discord {
             .remove(id)
             .ok_or_else(|| anyhow!("Discord callback is expired or already answered"))?;
         let channel = self.pin(&interaction.destination, false)?;
-        self.pin_message(&channel, &interaction.message_id)?;
+        self.source_message(&interaction.destination, &interaction.message_id)?;
         let rendered = rendering::render(text, Format::Plain);
         ensure!(
             rendered.len() == 1,
             "Discord callback answer exceeds bounds"
         );
         let mut payload = self.payload(&rendered[0], false)?;
-        payload["flags"] = json!(4 | 64);
+        payload["flags"] = json!(components::FLAG | 4 | 64);
         let result = self.request(
             "POST",
             &format!("/webhooks/{}/{}", self.bot, interaction.token),
@@ -1929,7 +2229,7 @@ impl Transport for Discord {
                 && result["author"]["bot"] == true
                 && result["flags"]
                     .as_u64()
-                    .is_some_and(|flags| flags & 64 != 0),
+                    .is_some_and(|flags| flags & (64 | components::FLAG) == 64 | components::FLAG),
             "Discord ephemeral callback response unconfirmed; not retried"
         );
         Ok(())
@@ -1988,32 +2288,332 @@ fn status_url(value: &str, guild: &str) -> bool {
         && parts.next().is_none()
 }
 
-fn status_text(value: &Value, limit: usize, guild: &str) -> Result<String> {
+fn status_text(value: &Value, limit: usize) -> Result<String> {
     let text = value
         .as_str()
-        // Discord strips surrounding whitespace from native embed text.
+        // Discord strips surrounding whitespace from visible component text.
         .map(str::trim)
         .ok_or_else(|| anyhow!("Discord status text is missing"))?;
     ensure!(
         !text.is_empty() && !text.contains('\0') && text.encode_utf16().count() <= limit,
         "Discord status text exceeds limits"
     );
-    for word in
-        text.split(|c: char| c.is_whitespace() || matches!(c, '(' | ')' | '[' | ']' | '<' | '>'))
-    {
-        if word.contains("://") {
-            ensure!(
-                status_url(word, guild),
-                "Discord status contains an external URL"
-            );
-        }
-    }
+    // Links are validated where Markdown is actually rendered, not in literal UI labels.
     Ok(text.to_owned())
 }
 
+fn prepare_edit(payload: &mut Value, current: &Value) {
+    payload["flags"] = json!(
+        current["flags"].as_u64().unwrap_or(0)
+            | payload["flags"].as_u64().unwrap_or(0)
+            | components::FLAG
+    );
+    if current["flags"].as_u64().unwrap_or(0) & components::FLAG == 0 {
+        payload["content"] = Value::Null;
+        payload["embeds"] = json!([]);
+        // Muxscope messages have no polls or stickers. Even sticker_ids: []
+        // is an unsupported sticker edit and Discord rejects it with code 50080.
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum ControlKind {
+    None,
+    Question,
+    Agent,
+    Dashboard,
+    Inactive,
+}
+
+impl ControlKind {
+    fn action(self, id: &str) -> bool {
+        match self {
+            Self::None | Self::Inactive => false,
+            Self::Question => question_callback(id),
+            Self::Agent => status_callback(id),
+            Self::Dashboard => dashboard_callback(id),
+        }
+    }
+}
+
+fn native_payload(message: &Value, kind: ControlKind, guild: &str) -> Result<Value> {
+    ensure!(
+        message["flags"].as_u64().unwrap_or(0) & components::FLAG != 0,
+        "Discord output must use Components V2"
+    );
+    let source = message["components"]
+        .as_array()
+        .ok_or_else(|| anyhow!("Discord components missing"))?;
+    ensure!(
+        !source.is_empty() && source.len() <= 40,
+        "Discord component count exceeds bounds"
+    );
+    let mut budget = ComponentBudget {
+        nodes: 0,
+        text: 0,
+        ids: Vec::new(),
+        kind,
+        guild,
+    };
+    let children = source
+        .iter()
+        .map(|node| budget.node(node, 0))
+        .collect::<Result<Vec<_>>>()?;
+    Ok(
+        json!({"flags": components::FLAG | 4, "components": children,
+        "allowed_mentions": {"parse": []}}),
+    )
+}
+
+struct ComponentBudget<'a> {
+    nodes: usize,
+    text: usize,
+    ids: Vec<String>,
+    kind: ControlKind,
+    guild: &'a str,
+}
+
+impl ComponentBudget<'_> {
+    fn text(&mut self, value: &Value, limit: usize, aggregate: bool) -> Result<String> {
+        let raw = value
+            .as_str()
+            .ok_or_else(|| anyhow!("Missing Discord component text"))?;
+        let text = if matches!(
+            self.kind,
+            ControlKind::Agent | ControlKind::Dashboard | ControlKind::Inactive
+        ) {
+            status_text(value, limit)?
+        } else {
+            ensure!(
+                !raw.is_empty() && !raw.contains('\0') && raw.encode_utf16().count() <= limit,
+                "Discord component text exceeds bounds"
+            );
+            raw.to_owned()
+        };
+        if aggregate {
+            if matches!(
+                self.kind,
+                ControlKind::Agent | ControlKind::Dashboard | ControlKind::Inactive
+            ) {
+                for event in pulldown_cmark::Parser::new(&text) {
+                    if let pulldown_cmark::Event::Start(
+                        pulldown_cmark::Tag::Link { dest_url, .. }
+                        | pulldown_cmark::Tag::Image { dest_url, .. },
+                    ) = event
+                    {
+                        ensure!(
+                            status_url(&dest_url, self.guild),
+                            "Discord status contains an external link"
+                        );
+                    }
+                }
+            }
+            self.text += text.encode_utf16().count();
+            ensure!(
+                self.text <= components::MAX_TEXT_UNITS,
+                "Discord aggregate text exceeds bounds"
+            );
+        }
+        Ok(text)
+    }
+
+    fn boolean(&self, node: &Value, key: &str, default: bool) -> Result<bool> {
+        node.get(key).map_or(Ok(default), |v| {
+            v.as_bool()
+                .ok_or_else(|| anyhow!("Invalid Discord component boolean"))
+        })
+    }
+
+    fn id(&mut self, value: &Value) -> Result<String> {
+        let id = value
+            .as_str()
+            .filter(|s| !s.is_empty() && s.len() <= 100)
+            .ok_or_else(|| anyhow!("Invalid Discord component action"))?;
+        ensure!(
+            !self.ids.iter().any(|seen| seen == id),
+            "Duplicate Discord component action"
+        );
+        self.ids.push(id.to_owned());
+        Ok(id.to_owned())
+    }
+
+    // Parent types enforce placement, not just tree depth; arbitrary native types are not accepted.
+    fn node(&mut self, node: &Value, parent: u64) -> Result<Value> {
+        self.nodes += 1;
+        ensure!(self.nodes <= 40, "Discord component tree exceeds bounds");
+        let typ = node["type"]
+            .as_u64()
+            .ok_or_else(|| anyhow!("Invalid Discord component type"))?;
+        ensure!(
+            match parent {
+                0 => matches!(typ, 1 | 9 | 10 | 14 | 17),
+                17 => matches!(typ, 1 | 9 | 10 | 14),
+                9 => matches!(typ, 2 | 10),
+                1 => matches!(typ, 2 | 3),
+                _ => false,
+            },
+            "Invalid Discord component placement"
+        );
+        let mut safe = json!({"type": typ});
+        match typ {
+            10 => safe["content"] = json!(self.text(&node["content"], 4000, true)?),
+            14 => {
+                safe["divider"] = json!(self.boolean(node, "divider", true)?);
+                let spacing = node.get("spacing").map_or(Some(1), Value::as_u64);
+                ensure!(
+                    matches!(spacing, Some(1 | 2)),
+                    "Invalid Discord separator spacing"
+                );
+                safe["spacing"] = json!(spacing.unwrap());
+            }
+            17 | 9 | 1 => {
+                let children = node["components"]
+                    .as_array()
+                    .ok_or_else(|| anyhow!("Missing Discord component children"))?;
+                ensure!(
+                    !children.is_empty() && children.len() <= 40,
+                    "Invalid Discord child count"
+                );
+                if typ == 1 {
+                    ensure!(
+                        self.kind != ControlKind::None
+                            && ((children.len() <= 5 && children.iter().all(|c| c["type"] == 2))
+                                || (children.len() == 1 && children[0]["type"] == 3)),
+                        "Invalid Discord control row"
+                    );
+                } else if typ == 9 {
+                    ensure!(
+                        children.len() <= 3
+                            && children.iter().all(|c| c["type"] == 10)
+                            && node["accessory"]["type"] == 2,
+                        "Invalid Discord section"
+                    );
+                    safe["accessory"] = self.node(&node["accessory"], 9)?;
+                } else {
+                    let color = &node["accent_color"];
+                    ensure!(
+                        color.is_null() || color.as_u64().is_some_and(|c| c <= 0xffffff),
+                        "Invalid Discord accent"
+                    );
+                    safe["accent_color"] = color.clone();
+                    safe["spoiler"] = json!(self.boolean(node, "spoiler", false)?);
+                }
+                safe["components"] = Value::Array(
+                    children
+                        .iter()
+                        .map(|child| self.node(child, typ))
+                        .collect::<Result<Vec<_>>>()?,
+                );
+            }
+            2 => {
+                ensure!(self.kind != ControlKind::None, "Unexpected Discord control");
+                safe["label"] = json!(self.text(&node["label"], 80, false)?);
+                safe["disabled"] = json!(self.boolean(node, "disabled", false)?);
+                let style = node["style"].as_u64().unwrap_or(0);
+                ensure!((1..=5).contains(&style), "Invalid Discord button style");
+                safe["style"] = json!(style);
+                if style == 5 {
+                    ensure!(
+                        matches!(
+                            self.kind,
+                            ControlKind::Agent | ControlKind::Dashboard | ControlKind::Inactive
+                        ) && node.get("custom_id").is_none(),
+                        "Unexpected Discord link"
+                    );
+                    let url = node["url"]
+                        .as_str()
+                        .filter(|url| url.len() <= 512 && status_url(url, self.guild))
+                        .ok_or_else(|| anyhow!("Invalid Discord status link"))?;
+                    safe["url"] = json!(url);
+                } else {
+                    let id = self.id(&node["custom_id"])?;
+                    ensure!(
+                        self.kind.action(&id) && node.get("url").is_none(),
+                        "Unexpected Discord action"
+                    );
+                    safe["custom_id"] = json!(id);
+                }
+            }
+            3 => {
+                let id = self.id(&node["custom_id"])?;
+                ensure!(
+                    (self.kind == ControlKind::Question && id == rendering::SELECT_ID)
+                        || (self.kind == ControlKind::Dashboard
+                            && id == presentation::DASHBOARD_SELECT_ID),
+                    "Unexpected Discord selector"
+                );
+                for key in ["min_values", "max_values"] {
+                    ensure!(
+                        node.get(key).is_none_or(|v| v == 1),
+                        "Invalid Discord selector cardinality"
+                    );
+                    safe[key] = json!(1);
+                }
+                safe["custom_id"] = json!(id);
+                safe["disabled"] = json!(self.boolean(node, "disabled", false)?);
+                if let Some(value) = node.get("placeholder") {
+                    safe["placeholder"] = json!(self.text(value, 150, false)?);
+                }
+                let options = node["options"]
+                    .as_array()
+                    .filter(|o| !o.is_empty() && o.len() <= 25)
+                    .ok_or_else(|| anyhow!("Invalid Discord selector options"))?;
+                let mut values = Vec::new();
+                let mut options_safe = Vec::new();
+                let mut defaults = 0;
+                for option in options {
+                    let value = option["value"]
+                        .as_str()
+                        .filter(|v| self.kind.action(v))
+                        .ok_or_else(|| anyhow!("Invalid Discord selector action"))?;
+                    ensure!(!values.contains(&value), "Duplicate Discord selector value");
+                    values.push(value);
+                    let default = self.boolean(option, "default", false)?;
+                    defaults += usize::from(default);
+                    let mut item = json!({"label": self.text(&option["label"], 100, false)?,
+                        "value": value, "default": default});
+                    if let Some(description) = option.get("description") {
+                        item["description"] = json!(self.text(description, 100, false)?);
+                    }
+                    options_safe.push(item);
+                }
+                ensure!(defaults <= 1, "Invalid Discord selector defaults");
+                safe["options"] = json!(options_safe);
+            }
+            _ => bail!("Unsupported Discord component"),
+        }
+        Ok(safe)
+    }
+}
+
+fn status_marker(message: &Value) -> Option<&str> {
+    let panels = message["components"].as_array().filter(|p| p.len() == 1)?;
+    if panels[0]["type"] != 17 {
+        return None;
+    }
+    let last = panels[0]["components"].as_array()?.last()?;
+    if last["type"] != 10 {
+        return None;
+    }
+    let marker = last["content"].as_str()?.trim();
+    matches!(
+        marker,
+        components::AGENT_MARKER
+            | components::DASHBOARD_MARKER
+            | components::VIEW_MARKER
+            | components::INACTIVE_MARKER
+    )
+    .then_some(marker)
+}
+
 fn status_footer(message: &Value) -> bool {
+    if message["flags"].as_u64().unwrap_or(0) & components::FLAG != 0 {
+        return status_marker(message).is_some();
+    }
+    // Historical input only: exact saved bot IDs may be upgraded, never created in this form.
     message["embeds"].as_array().is_some_and(|embeds| {
         !embeds.is_empty()
+            && embeds.len() <= 10
             && embeds.iter().all(|embed| {
                 matches!(
                     embed["footer"]["text"].as_str(),
@@ -2024,136 +2624,30 @@ fn status_footer(message: &Value) -> bool {
 }
 
 fn canonical_status(message: &Value, guild: &str) -> Result<Value> {
-    let content = status_text(&message["content"], MAX_CONTENT, guild)?;
-    ensure!(status_footer(message), "Discord status footer is missing");
-    let source = message["embeds"]
-        .as_array()
-        .ok_or_else(|| anyhow!("Discord status embeds missing"))?;
-    ensure!(source.len() <= 10, "Discord status has too many embeds");
-    let mut embeds = Vec::with_capacity(source.len());
-    let mut total = 0;
-    for source in source {
-        let mut embed = json!({});
-        for (key, limit) in [("title", 256), ("description", 4096)] {
-            if let Some(value) = source.get(key) {
-                let text = status_text(value, limit, guild)?;
-                total += text.encode_utf16().count();
-                embed[key] = json!(text);
-            }
-        }
-        if let Some(color) = source.get("color") {
-            ensure!(
-                color.as_u64().is_some_and(|color| color <= 0xffffff),
-                "Invalid Discord status color"
-            );
-            embed["color"] = color.clone();
-        }
-        let footer = status_text(&source["footer"]["text"], 2048, guild)?;
-        total += footer.encode_utf16().count();
-        embed["footer"] = json!({"text": footer});
-        if let Some(fields) = source.get("fields") {
-            let fields = fields
-                .as_array()
-                .ok_or_else(|| anyhow!("Invalid Discord status fields"))?;
-            ensure!(fields.len() <= 25, "Too many Discord status fields");
-            let mut safe_fields = Vec::with_capacity(fields.len());
-            for field in fields {
-                let name = status_text(&field["name"], 256, guild)?;
-                let value = status_text(&field["value"], 1024, guild)?;
-                total += name.encode_utf16().count() + value.encode_utf16().count();
-                let inline = match field.get("inline") {
-                    Some(value) => value
-                        .as_bool()
-                        .ok_or_else(|| anyhow!("Invalid status field inline"))?,
-                    None => false,
-                };
-                safe_fields.push(json!({"name": name, "value": value, "inline": inline}));
-            }
-            if !safe_fields.is_empty() {
-                embed["fields"] = json!(safe_fields);
-            }
-        }
-        embeds.push(embed);
-    }
-    ensure!(
-        total <= 6000,
-        "Discord status embeds exceed aggregate text limit"
-    );
-    let mut rows = Vec::new();
-    if let Some(components) = message.get("components") {
-        let components = components
-            .as_array()
-            .ok_or_else(|| anyhow!("Invalid Discord status rows"))?;
-        ensure!(components.len() <= 5, "Too many Discord status rows");
-        for row in components {
-            ensure!(row["type"] == 1, "Invalid Discord status action row");
-            let buttons = row["components"]
-                .as_array()
-                .ok_or_else(|| anyhow!("Invalid Discord status buttons"))?;
-            ensure!(
-                !buttons.is_empty() && buttons.len() <= 5,
-                "Invalid Discord status row size"
-            );
-            let mut safe_buttons = Vec::with_capacity(buttons.len());
-            for button in buttons {
-                ensure!(button["type"] == 2, "Invalid Discord status component");
-                let label = status_text(&button["label"], 80, guild)?;
-                let disabled = match button.get("disabled") {
-                    Some(value) => value
-                        .as_bool()
-                        .ok_or_else(|| anyhow!("Invalid status button disabled"))?,
-                    None => false,
-                };
-                let style = button["style"]
-                    .as_u64()
-                    .ok_or_else(|| anyhow!("Invalid status button style"))?;
-                let mut safe =
-                    json!({"type": 2, "style": style, "label": label, "disabled": disabled});
-                if style == 5 {
-                    let url = button["url"]
-                        .as_str()
-                        .filter(|url| status_url(url, guild))
-                        .ok_or_else(|| anyhow!("Invalid Discord status link"))?;
-                    ensure!(
-                        button.get("custom_id").is_none(),
-                        "Status link has a custom action"
-                    );
-                    safe["url"] = json!(url);
-                } else {
-                    ensure!(
-                        (1..=4).contains(&style) && button.get("url").is_none(),
-                        "Invalid status action style"
-                    );
-                    let id = button["custom_id"]
-                        .as_str()
-                        .filter(|id| status_callback(id))
-                        .ok_or_else(|| anyhow!("Invalid Discord status action"))?;
-                    ensure!(
-                        message["embeds"].as_array().is_some_and(|embeds| embeds
-                            .iter()
-                            .all(|e| e["footer"]["text"] == "Muxscope agent status")),
-                        "Dashboard cannot contain agent controls"
-                    );
-                    safe["custom_id"] = json!(id);
-                }
-                safe_buttons.push(safe);
-            }
-            rows.push(json!({"type": 1, "components": safe_buttons}));
-        }
-    }
-    Ok(
-        json!({"content": content, "embeds": embeds, "components": rows,
-        "allowed_mentions": {"parse": []}}),
-    )
+    let marker = status_marker(message).ok_or_else(|| anyhow!("Discord status marker missing"))?;
+    let kind = if marker == components::AGENT_MARKER {
+        ControlKind::Agent
+    } else if marker == components::INACTIVE_MARKER {
+        ControlKind::Inactive
+    } else {
+        ControlKind::Dashboard
+    };
+    native_payload(message, kind, guild)
 }
 
 fn status_matches(receipt: &Value, desired: &Value, guild: &str) -> bool {
-    receipt["flags"].as_u64().unwrap_or(0) & 4 == 0
-        && canonical_status(receipt, guild).is_ok_and(|current| current == *desired)
+    receipt["flags"].as_u64().unwrap_or(0) & components::FLAG != 0
+        && canonical_status(receipt, guild).is_ok_and(|current| {
+            canonical_status(desired, guild).is_ok_and(|desired| current == desired)
+        })
 }
 
 fn callback_data(value: &str) -> bool {
-    status_callback(value) || question_callback(value)
+    status_callback(value) || question_callback(value) || dashboard_callback(value)
+}
+
+fn dashboard_callback(value: &str) -> bool {
+    presentation::dashboard_action(value).is_some()
 }
 
 fn status_callback(value: &str) -> bool {
@@ -2249,6 +2743,9 @@ fn question_prompt(value: &str) -> bool {
         || value.starts_with(super::QUESTION_REPLY_PREFIX)
         || value.starts_with("Muxscope question\\:\n")
         || value.starts_with("Muxscope question reply\\:\n")
+        || value
+            .lines()
+            .any(|line| line == components::QUESTION_MARKER)
 }
 
 fn literal_caption(value: &str) -> String {
@@ -2318,43 +2815,221 @@ fn valid_cdn_url(value: &str, channel: &str, attachment: &str) -> bool {
             .is_some_and(|filename| !filename.is_empty() && !filename.contains('/'))
 }
 
+fn component_nodes(message: &Value) -> Option<Vec<&Value>> {
+    fn walk<'a>(node: &'a Value, parent: u64, out: &mut Vec<&'a Value>) -> Option<()> {
+        if out.len() >= 40 {
+            return None;
+        }
+        let typ = node["type"].as_u64()?;
+        let allowed = match parent {
+            0 => matches!(typ, 1 | 9 | 10 | 12 | 13 | 14 | 17),
+            17 => matches!(typ, 1 | 9 | 10 | 12 | 13 | 14),
+            9 => typ == 10,
+            1 => matches!(typ, 2 | 3),
+            99 => matches!(typ, 2 | 11),
+            _ => false,
+        };
+        if !allowed {
+            return None;
+        }
+        out.push(node);
+        if matches!(typ, 1 | 9 | 17) {
+            let children = node["components"].as_array()?;
+            if children.is_empty() || children.len() > 40 {
+                return None;
+            }
+            if typ == 1
+                && !((children.len() <= 5 && children.iter().all(|n| n["type"] == 2))
+                    || (children.len() == 1 && children[0]["type"] == 3))
+            {
+                return None;
+            }
+            if typ == 9 && children.len() > 3 {
+                return None;
+            }
+            for child in children {
+                walk(child, typ, out)?;
+            }
+            if typ == 9 {
+                walk(node.get("accessory")?, 99, out)?;
+            }
+        }
+        Some(())
+    }
+    let mut nodes = Vec::new();
+    for node in message["components"].as_array()? {
+        walk(node, 0, &mut nodes)?;
+    }
+    Some(nodes)
+}
+
 fn has_control(message: &Value, custom_id: &str, selected: &str) -> bool {
-    if status_callback(selected) && (custom_id != selected || !status_footer(message)) {
+    if status_callback(selected)
+        && (custom_id != selected || status_marker(message) != Some(components::AGENT_MARKER))
+    {
         return false;
     }
-    message["components"].as_array().is_some_and(|rows| {
-        rows.iter().any(|row| {
-            row["type"] == 1
-                && row["components"].as_array().is_some_and(|components| {
-                    components.iter().any(|component| {
-                        component["disabled"] != true
-                            && component["custom_id"] == custom_id
-                            && ((component["type"] == 2
-                                && custom_id == selected
-                                && callback_data(selected))
-                                || (component["type"] == 3
-                                    && custom_id == rendering::SELECT_ID
-                                    && component["options"].as_array().is_some_and(|options| {
-                                        options.iter().any(|option| option["value"] == selected)
-                                    })))
-                    })
-                })
+    if dashboard_callback(selected)
+        && !matches!(
+            status_marker(message),
+            Some(components::DASHBOARD_MARKER | components::VIEW_MARKER)
+        )
+    {
+        return false;
+    }
+    component_nodes(message).is_some_and(|nodes| {
+        nodes.iter().any(|node| {
+            node.get("disabled").is_none_or(|value| value == false)
+                && node["custom_id"] == custom_id
+                && ((node["type"] == 2
+                    && custom_id == selected
+                    && callback_data(selected)
+                    && node["style"]
+                        .as_u64()
+                        .is_some_and(|style| (1..=4).contains(&style))
+                    && node.get("url").is_none())
+                    || (node["type"] == 3
+                        && ["min_values", "max_values"]
+                            .iter()
+                            .all(|key| node.get(*key).is_none_or(|value| value == 1))
+                        && ((custom_id == rendering::SELECT_ID && question_callback(selected))
+                            || (custom_id == presentation::DASHBOARD_SELECT_ID
+                                && dashboard_callback(selected)))
+                        && node["options"].as_array().is_some_and(|options| {
+                            options.len() <= 25
+                                && options.iter().any(|option| option["value"] == selected)
+                        })))
         })
     })
 }
 
+fn has_any_controls(message: &Value) -> bool {
+    component_nodes(message).is_none_or(|nodes| {
+        nodes
+            .iter()
+            .any(|node| matches!(node["type"].as_u64(), Some(1..=3)))
+    })
+}
+
 fn question_controls(message: &Value) -> bool {
-    message["components"].as_array().is_some_and(|rows| {
-        rows.iter().any(|row| {
-            row["components"].as_array().is_some_and(|components| {
-                components.iter().any(|component| {
-                    component["custom_id"]
-                        .as_str()
-                        .is_some_and(|id| question_callback(id) || id == rendering::SELECT_ID)
-                })
-            })
+    component_nodes(message).is_some_and(|nodes| {
+        nodes.iter().any(|node| {
+            node["custom_id"]
+                .as_str()
+                .is_some_and(|id| question_callback(id) || id == rendering::SELECT_ID)
         })
     })
+}
+
+struct GalleryAttachment<'a> {
+    id: &'a str,
+    url: &'a str,
+    filename: Option<&'a str>,
+    mime: Option<&'a str>,
+    size: Option<u64>,
+}
+
+fn gallery_attachment<'a>(
+    message: &'a Value,
+    channel: &str,
+) -> Result<Option<GalleryAttachment<'a>>> {
+    let nodes = component_nodes(message)
+        .ok_or_else(|| anyhow!("Discord image components exceed bounds"))?;
+    ensure!(
+        !nodes
+            .iter()
+            .any(|node| matches!(node["type"].as_u64(), Some(11 | 13))),
+        "Discord image message contains unsupported media"
+    );
+    let mut galleries = nodes.iter().filter(|node| node["type"] == 12);
+    let Some(gallery) = galleries.next() else {
+        return Ok(None);
+    };
+    let items = gallery["items"]
+        .as_array()
+        .filter(|items| items.len() == 1 && galleries.next().is_none())
+        .ok_or_else(|| anyhow!("Discord image message must contain exactly one gallery image"))?;
+    let attachments = message["attachments"]
+        .as_array()
+        .filter(|attachments| attachments.len() <= 1)
+        .ok_or_else(|| anyhow!("Discord image attachment metadata is invalid"))?;
+    let attachment = attachments.first();
+    let media = &items[0]["media"];
+    let id = media
+        .get("attachment_id")
+        .or_else(|| attachment.and_then(|attachment| attachment.get("id")))
+        .and_then(Value::as_str)
+        .filter(|id| snowflake(id))
+        .ok_or_else(|| anyhow!("Discord gallery attachment identity is missing"))?;
+    let mut url = media["url"]
+        .as_str()
+        .ok_or_else(|| anyhow!("Discord gallery attachment URL is missing"))?;
+    let upload_name = url
+        .strip_prefix("attachment://")
+        .filter(|name| !name.is_empty() && !name.contains(['/', '\\', '\0']));
+    ensure!(
+        upload_name.is_some() || valid_cdn_url(url, channel, id),
+        "Discord gallery attachment URL does not match its identity"
+    );
+    let parse_mime = |value: &'a Value| -> Result<&'a str> {
+        value
+            .as_str()
+            .and_then(|mime| mime.split(';').next())
+            .map(str::trim)
+            .filter(|mime| image_mime(mime))
+            .ok_or_else(|| anyhow!("Discord gallery content type is invalid"))
+    };
+    let mut mime = media.get("content_type").map(parse_mime).transpose()?;
+    let mut filename = None;
+    let mut size = None;
+    if let Some(attachment) = attachment {
+        ensure!(
+            attachment["id"] == id && attachment.get("duration_secs").is_none(),
+            "Discord gallery has unrelated attachment metadata"
+        );
+        let name = attachment["filename"]
+            .as_str()
+            .filter(|name| !name.is_empty() && !name.contains(['/', '\\', '\0']))
+            .ok_or_else(|| anyhow!("Discord gallery attachment filename is invalid"))?;
+        let resolved = attachment["url"]
+            .as_str()
+            .filter(|url| valid_cdn_url(url, channel, id))
+            .ok_or_else(|| anyhow!("Discord gallery attachment URL is invalid"))?;
+        ensure!(
+            upload_name.is_none_or(|upload| upload == name),
+            "Discord gallery upload does not match its attachment"
+        );
+        let root_mime = parse_mime(&attachment["content_type"])?;
+        ensure!(
+            mime.is_none_or(|mime| mime == root_mime),
+            "Discord gallery content types disagree"
+        );
+        size = Some(
+            attachment["size"]
+                .as_u64()
+                .filter(|size| *size > 0 && *size <= MAX_IMAGE_BYTES as u64)
+                .ok_or_else(|| anyhow!("Discord gallery attachment size is invalid"))?,
+        );
+        mime = Some(root_mime);
+        filename = Some(name);
+        if upload_name.is_some() {
+            url = resolved;
+        }
+    } else if upload_name.is_some()
+        && let Some(resolved) = media.get("proxy_url")
+    {
+        url = resolved
+            .as_str()
+            .filter(|url| valid_cdn_url(url, channel, id))
+            .ok_or_else(|| anyhow!("Discord gallery proxy URL does not match its identity"))?;
+    }
+    Ok(Some(GalleryAttachment {
+        id,
+        url,
+        filename,
+        mime,
+        size,
+    }))
 }
 
 #[cfg(test)]
@@ -2657,10 +3332,17 @@ mod tests {
         json!({"t": "MESSAGE_CREATE", "s": 900, "d": message})
     }
     fn menu() -> Value {
-        let mut message = message("400", "300", "123", "Muxscope question\\:\nChoose");
-        message["components"] = json!([{"type": 1, "components": [
-            {"type": 2, "style": 2, "custom_id": "q:nonce:0:pick-0:0", "label": "One"},
-            {"type": 3, "custom_id": rendering::SELECT_ID, "options": [{"label": "Two", "value": "q:nonce:0:pick-0:1"}]}
+        let mut message = message("400", "300", "123", "");
+        message["flags"] = json!(components::FLAG | 4);
+        message["components"] = json!([{"type": 17, "components": [
+            {"type": 10, "content": "Choose"},
+            {"type": 1, "components": [
+                {"type": 2, "style": 2, "custom_id": "q:nonce:0:pick-0:0", "label": "One"}
+            ]},
+            {"type": 1, "components": [
+                {"type": 3, "custom_id": rendering::SELECT_ID, "options": [{"label": "Two", "value": "q:nonce:0:pick-0:1"}]}
+            ]},
+            {"type": 10, "content": components::QUESTION_MARKER}
         ]}]);
         message
     }
@@ -2695,22 +3377,44 @@ mod tests {
             }
             ("GET", "/channels/300/messages/400") => Reply::json(menu()),
             ("POST", "/channels/300/messages") | ("PATCH", "/channels/300/messages/400") => {
-                let mut result = message("400", "300", "123", "sent");
-                if let Some(content) = request.json().get("content") {
-                    result["content"] = content.clone();
-                }
-                if let Some(components) = request.json().get("components") {
-                    result["components"] = components.clone();
+                let mut result = menu();
+                let payload = if request.headers.contains("multipart/form-data") {
+                    let body = String::from_utf8_lossy(&request.body);
+                    let raw = body
+                        .split("\r\n\r\n")
+                        .nth(1)
+                        .unwrap()
+                        .split("\r\n--")
+                        .next()
+                        .unwrap();
+                    serde_json::from_str::<Value>(raw).unwrap()
+                } else {
+                    request.json()
+                };
+                for key in ["components", "flags"] {
+                    if let Some(value) = payload.get(key) {
+                        result[key] = value.clone();
+                    }
                 }
                 if request.headers.contains("multipart/form-data") {
-                    result["attachments"] = json!([attachment("501", "image/png", png().len())]);
+                    let gallery = result["components"]
+                        .as_array_mut()
+                        .unwrap()
+                        .iter_mut()
+                        .find(|node| node["type"] == 12)
+                        .unwrap();
+                    gallery["items"][0]["media"] =
+                        gallery_message()["components"][1]["items"][0]["media"].clone();
+                    // Referenced files belong to the component, not the root attachment list.
+                    result["attachments"] = json!([]);
                 }
                 Reply::json(result)
             }
             ("POST", "/channels/200/messages") => Reply::json(message("400", "200", "123", "sent")),
             ("POST", "/webhooks/123/private-interaction-token") => {
                 let mut result = message("800", "300", "123", "accepted");
-                result["flags"] = json!(64);
+                result["flags"] = request.json()["flags"].clone();
+                result["components"] = request.json()["components"].clone();
                 result["webhook_id"] = json!("123");
                 Reply::json(result)
             }
@@ -2775,18 +3479,19 @@ mod tests {
     }
 
     fn status_rendered() -> Rendered {
-        Rendered {
-            payload: json!({
-                "_muxscope_status": true, "content": "Agent status",
-                "embeds": [{"title": "Synthetic session", "color": 123,
-                    "fields": [{"name": "State", "value": "Running"}],
-                    "footer": {"text": "Muxscope agent status"}}],
-                "components": [{"type": 1, "components": [
+        let mut rendered = components::message(vec![components::container(
+            vec![
+                components::text("## Synthetic session\nRunning"),
+                json!({"type": 1, "components": [
                     {"type": 2, "style": 5, "label": "Latest", "url": "https://discord.com/channels/100/300/399"},
                     {"type": 2, "style": 2, "label": "Refresh", "custom_id": "s:0123456789abcdef0123456789abcdef:refresh"}
-                ]}]
-            }),
-        }
+                ]}),
+                components::text(components::AGENT_MARKER),
+            ],
+            Some(123),
+        )]);
+        rendered.payload["_muxscope_status"] = json!(true);
+        rendered
     }
 
     fn status_receipt(payload: &Value) -> Value {
@@ -2796,14 +3501,16 @@ mod tests {
                 receipt[key] = value.clone();
             }
         }
-        receipt["embeds"][0]["type"] = json!("rich");
-        receipt["embeds"][0]["fields"][0]["inline"] = json!(false);
+        receipt["components"][0]["id"] = json!(1);
+        receipt["components"][0]["spoiler"] = json!(false);
+        receipt["components"][0]["components"][0]["id"] = json!(2);
+        receipt["components"][0]["components"][1]["components"][1]["disabled"] = json!(false);
         receipt["pinned"] = json!(true);
         receipt
     }
 
     #[test]
-    fn status_create_whitelists_visible_embeds_and_never_pins() {
+    fn status_create_whitelists_native_panels_and_never_pins() {
         let server = Server::new(|request| {
             if request.method == "POST" && request.path == "/channels/300/messages" {
                 return Reply::json(status_receipt(&request.json()));
@@ -2814,7 +3521,7 @@ mod tests {
         let mut rendered = status_rendered();
         rendered.payload["attachments"] = json!([{"id": "foreign"}]);
         rendered.payload["message_reference"] = json!({"message_id": "900"});
-        rendered.payload["embeds"][0]["url"] = json!("https://evil.example");
+        rendered.payload["embeds"] = json!([{"url": "https://evil.example"}]);
         assert!(
             matches!(client.create_status(&destination(), &rendered).unwrap(),
             StatusCreateOutcome::Created(id) if id == "400")
@@ -2823,20 +3530,28 @@ mod tests {
         let writes: Vec<_> = requests.iter().filter(|r| r.method != "GET").collect();
         assert_eq!(writes.len(), 1);
         let sent = writes[0].json();
-        assert_eq!(sent["flags"], 4096);
+        assert_eq!(sent["flags"], components::FLAG | 4 | 4096);
         assert_eq!(sent["allowed_mentions"], json!({"parse": []}));
         assert!(sent.get("attachments").is_none());
         assert!(sent.get("message_reference").is_none());
-        assert!(sent["embeds"][0].get("url").is_none());
+        assert!(sent.get("embeds").is_none());
         for (pointer, value) in [
-            ("/content", json!("x".repeat(2001))),
-            ("/embeds/0/title", json!("x".repeat(257))),
-            ("/embeds/0/fields/0/value", json!("x".repeat(1025))),
             (
-                "/components/0/components/0/url",
+                "/components/0/components/0/content",
+                json!("x".repeat(4001)),
+            ),
+            (
+                "/components/0/components/1/components/0/label",
+                json!("x".repeat(81)),
+            ),
+            (
+                "/components/0/components/1/components/0/url",
                 json!("https://discord.com/channels/999/300"),
             ),
-            ("/components/0/components/1/custom_id", json!("s:bad:stop")),
+            (
+                "/components/0/components/1/components/1/custom_id",
+                json!("s:bad:stop"),
+            ),
         ] {
             let mut bad = status_rendered();
             *bad.payload.pointer_mut(pointer).unwrap() = value;
@@ -2853,19 +3568,16 @@ mod tests {
         let server = Server::new(move |request| {
             if request.method == "POST" && request.path == "/channels/200/messages" {
                 let payload = request.json();
-                let mut receipt =
-                    message("400", "200", "123", payload["content"].as_str().unwrap());
-                receipt["embeds"] = payload["embeds"].clone();
+                let mut receipt = message("400", "200", "123", "");
                 receipt["components"] = payload["components"].clone();
                 receipt["flags"] = payload["flags"].clone();
-                let description = receipt["embeds"][0]["description"]
+                receipt["components"][0]["id"] = json!(42);
+                let text = receipt["components"][0]["components"][0]["content"]
                     .as_str()
                     .unwrap()
                     .trim()
                     .to_owned();
-                receipt["embeds"][0]["description"] = json!(description);
-                receipt["embeds"][0]["type"] = json!("rich");
-                receipt["embeds"][0]["content_scan_version"] = json!(0);
+                receipt["components"][0]["components"][0]["content"] = json!(text);
                 receipt["pinned"] = json!(true);
                 *received.lock() = Some(receipt.clone());
                 return Reply::json(receipt);
@@ -2876,17 +3588,25 @@ mod tests {
             ordinary_reply(request)
         });
         let mut client = server.connect();
-        let rendered = presentation::dashboard(&[StatusEntry {
-            project: "project".into(),
-            title: "Conversation".into(),
-            provider: "omp".into(),
-            kind: StatusKind::Ready,
-            updated_ms: 0,
-            channel_url: "https://discord.com/channels/100/300".into(),
-            latest_url: None,
-            control_token: None,
-            can_stop: false,
-        }])
+        let rendered = presentation::dashboard(
+            &[StatusEntry {
+                project: "project".into(),
+                project_id: None,
+                detail: None,
+                title: "Conversation".into(),
+                provider: "omp".into(),
+                kind: StatusKind::Ready,
+                updated_ms: 0,
+                channel_url: "https://discord.com/channels/100/300".into(),
+                latest_url: None,
+                control_token: None,
+                can_stop: false,
+            }],
+            &presentation::DashboardHealth {
+                observed_ms: 0,
+                available: true,
+            },
+        )
         .remove(0);
         assert_eq!(
             client.create_status(&root(), &rendered).unwrap(),
@@ -2905,7 +3625,7 @@ mod tests {
     #[test]
     fn status_reconcile_updates_once_and_canonical_defaults_do_not_reedit() {
         let mut stored = status_receipt(&status_rendered().payload);
-        stored["content"] = json!("Old status");
+        stored["components"][0]["components"][0]["content"] = json!("Old status");
         stored["pinned"] = json!(false);
         let server =
             Server::new(
@@ -2946,7 +3666,7 @@ mod tests {
     #[test]
     fn status_uncertain_edit_recovers_by_read_without_replaying_patch() {
         let mut stored = status_receipt(&status_rendered().payload);
-        stored["content"] = json!("Old");
+        stored["components"][0]["components"][0]["content"] = json!("Old");
         let server =
             Server::new(
                 move |request| match (request.method.as_str(), request.path.as_str()) {
@@ -2995,7 +3715,10 @@ mod tests {
                         "author" => receipt["author"]["id"] = json!("42"),
                         "channel" => receipt["channel_id"] = json!("301"),
                         "guild" => receipt["guild_id"] = json!("999"),
-                        "content" => receipt["content"] = json!("Other message"),
+                        "content" => {
+                            receipt["components"][0]["components"][0]["content"] =
+                                json!("Other message")
+                        }
                         "hidden" => receipt["flags"] = json!(4),
                         "webhook" => receipt["webhook_id"] = json!("123"),
                         _ => unreachable!(),
@@ -3020,20 +3743,17 @@ mod tests {
     #[test]
     fn status_aggregate_limits_and_dashboard_action_policy_are_enforced() {
         let mut rendered = status_rendered();
-        rendered.payload["embeds"][0]["description"] = json!("x".repeat(4096));
-        rendered.payload["embeds"][0]["fields"] = json!([
-            {"name": "A", "value": "x".repeat(1024)},
-            {"name": "B", "value": "x".repeat(1024)}
-        ]);
+        rendered.payload["components"][0]["components"][0]["content"] = json!("x".repeat(3999));
         assert!(canonical_status(&rendered.payload, "100").is_err());
         let mut rendered = status_rendered();
-        rendered.payload["embeds"][0]["footer"]["text"] = json!("Muxscope agent dashboard");
+        rendered.payload["components"][0]["components"][2]["content"] =
+            json!(components::DASHBOARD_MARKER);
         assert!(canonical_status(&rendered.payload, "100").is_err());
-        rendered.payload["components"] = json!([]);
-        rendered.payload["embeds"][0]["description"] =
-            json!("[Session](https://discord.com/channels/100/300)");
+        rendered.payload["components"][0]["components"][1]["components"][1]["custom_id"] =
+            json!("d:refresh");
         assert!(canonical_status(&rendered.payload, "100").is_ok());
-        rendered.payload["embeds"][0]["description"] = json!("[Session](https://evil.example/)");
+        rendered.payload["components"][0]["components"][0]["content"] =
+            json!("[Session](https://evil.example/)");
         assert!(canonical_status(&rendered.payload, "100").is_err());
     }
 
@@ -3095,32 +3815,59 @@ mod tests {
     }
 
     #[test]
-    fn status_unchanged_native_defaults_need_no_edit_and_preserve_success_rate_hints() {
-        let server = Server::new(|request| {
-            if request.path == "/channels/300/messages/400" && request.method == "GET" {
-                return Reply {
-                    extra_headers: "X-RateLimit-Remaining: 0\r\nX-RateLimit-Reset-After: 3600\r\n"
-                        .into(),
-                    ..Reply::json(status_receipt(&status_rendered().payload))
-                };
-            }
-            ordinary_reply(request)
-        });
+    fn exhausted_read_bucket_does_not_starve_status_edits_or_repeat_unchanged_edits() {
+        let mut current = message("400", "300", "123", "Historical status");
+        current["embeds"] = json!([{"footer": {"text": "Muxscope agent status"}}]);
+        current["flags"] = json!(4096);
+        current["pinned"] = json!(true);
+        let server =
+            Server::new(
+                move |request| match (request.method.as_str(), request.path.as_str()) {
+                    ("GET", "/channels/300/messages/400") => Reply {
+                        extra_headers:
+                            "X-RateLimit-Remaining: 0\r\nX-RateLimit-Reset-After: 3600\r\n".into(),
+                        ..Reply::json(current.clone())
+                    },
+                    ("PATCH", "/channels/300/messages/400") => {
+                        current = status_receipt(&request.json());
+                        Reply::json(current.clone())
+                    }
+                    _ => ordinary_reply(request),
+                },
+            );
         let mut client = server.connect();
         assert!(
             client
                 .reconcile_status(&destination(), "400", &status_rendered())
                 .unwrap()
         );
-        assert!(server.requests().iter().all(|r| r.method == "GET"));
+        assert_eq!(
+            server
+                .requests()
+                .iter()
+                .filter(|request| request.method == "PATCH")
+                .count(),
+            1
+        );
         assert!(
             client
                 .reconcile_status(&destination(), "400", &status_rendered())
-                .is_err()
+                .unwrap()
         );
-        assert!(server.requests().is_empty());
+        assert!(
+            server
+                .requests()
+                .iter()
+                .all(|request| request.method == "GET")
+        );
+    }
+
+    #[test]
+    fn unrepresentable_status_delay_suspends_cosmetics_without_blocking_channel_access() {
+        let server = Server::new(ordinary_reply);
+        let mut client = server.connect();
+        server.requests();
         client.defer_status(Duration::MAX);
-        client.status_after.set(None);
         assert!(
             client
                 .reconcile_status(&destination(), "400", &status_rendered())
@@ -3240,6 +3987,19 @@ mod tests {
         json!({"id": id, "filename": "private-file", "size": size, "content_type": mime,
             "url": format!("https://cdn.discordapp.com/attachments/300/{id}/private-file?ex=abc&is=def&hm=secret")})
     }
+
+    fn gallery_message() -> Value {
+        let mut source = message("400", "300", "123", "");
+        source["flags"] = json!(components::FLAG);
+        source["components"] = json!([
+            {"type": 10, "content": "Literal \\*caption\\*"},
+            {"type": 12, "items": [{"media": {
+                "attachment_id": "501",
+                "url": "https://cdn.discordapp.com/attachments/300/501/image.png"
+            }}]}
+        ]);
+        source
+    }
     fn reply_to(mut current: Value, reference: Value) -> Value {
         current["type"] = json!(19);
         current["message_reference"] = json!({"type": 0, "message_id": reference["id"], "channel_id": "300", "guild_id": "100"});
@@ -3262,7 +4022,11 @@ mod tests {
         rendered.payload["channel_id"] = json!("999");
         rendered.payload["message_reference"] = json!({"message_id": "999"});
         rendered.payload["allowed_mentions"] = json!({"parse": ["everyone"]});
-        rendered.payload["components"] = json!([{"type": 2, "url": "https://evil.example"}]);
+        let mut forged = Rendered {
+            payload: rendered.payload.clone(),
+        };
+        forged.payload["components"] = json!([{"type": 2, "url": "https://evil.example"}]);
+        assert!(client.send_tracked(&target, &forged).is_err());
         rendered.payload["reply_markup"] =
             json!({"inline_keyboard": [[{"text": "One", "callback_data": "q:nonce:0:pick-0:0"}]]});
         assert_eq!(client.send_tracked(&target, &rendered).unwrap(), "400");
@@ -3316,10 +4080,11 @@ mod tests {
         assert_eq!(mutation["allowed_mentions"], json!({"parse": []}));
         assert!(mutation.get("channel_id").is_none());
         assert!(mutation.get("message_reference").is_none());
-        assert_eq!(
-            mutation["components"][0]["components"][0]["custom_id"],
+        assert!(has_control(
+            &mutation,
+            "q:nonce:0:pick-0:0",
             "q:nonce:0:pick-0:0"
-        );
+        ));
         let renamed = requests
             .iter()
             .find(|request| request.method == "PATCH" && request.path == "/channels/300")
@@ -4249,7 +5014,7 @@ mod tests {
             .iter()
             .find(|request| request.path.starts_with("/webhooks/"))
             .unwrap();
-        assert_eq!(followup.json()["flags"], 68);
+        assert_eq!(followup.json()["flags"], components::FLAG | 68);
         assert_eq!(followup.json()["allowed_mentions"], json!({"parse": []}));
         assert!(
             !followup
@@ -4262,7 +5027,12 @@ mod tests {
                 .iter()
                 .all(|request| !request.path.starts_with("/interactions/"))
         );
-        assert_eq!(requests.last().unwrap().json()["components"], json!([]));
+        let cleaned = requests.last().unwrap().json();
+        assert!(!has_any_controls(&cleaned));
+        assert_eq!(
+            components::text_content(&cleaned),
+            components::text_content(&menu())
+        );
     }
 
     #[test]
@@ -4273,12 +5043,9 @@ mod tests {
             .render("Which option?", Format::Question)
             .unwrap()
             .remove(0);
-        let question = message(
-            "400",
-            "300",
-            "123",
-            rendered.payload["content"].as_str().unwrap(),
-        );
+        let mut question = message("400", "300", "123", "");
+        question["components"] = rendered.payload["components"].clone();
+        question["flags"] = rendered.payload["flags"].clone();
         server.push(
             &mut client,
             dispatch(reply_to(message("401", "300", "42", "my answer"), question)),
@@ -5507,5 +6274,665 @@ mod tests {
                 1
             );
         }
+    }
+
+    fn dashboard_panel(marker: &str) -> Rendered {
+        let mut panel = components::message(vec![components::container(
+            vec![
+                components::text("## Dashboard\nReady"),
+                json!({"type": 1, "components": [
+                    {"type": 2, "style": 2, "label": "Refresh", "custom_id": "d:refresh"}
+                ]}),
+                json!({"type": 1, "components": [{
+                    "type": 3, "custom_id": presentation::DASHBOARD_SELECT_ID,
+                    "options": [{"label": "Project /one", "value": "d:view:p250:0"}]
+                }]}),
+                components::text(marker),
+            ],
+            Some(123),
+        )]);
+        panel.payload["_muxscope_status"] = json!(true);
+        panel
+    }
+
+    fn view_receipt() -> Value {
+        let mut receipt = message("800", "200", "123", "");
+        receipt["components"] =
+            dashboard_panel(components::VIEW_MARKER).payload["components"].clone();
+        receipt["flags"] = json!(components::FLAG | 4 | 64);
+        receipt["webhook_id"] = json!("123");
+        receipt
+    }
+
+    fn dashboard_event(source: Value) -> Value {
+        let mut event = interaction();
+        event["d"]["channel_id"] = json!("200");
+        event["d"]["message"] = source;
+        event["d"]["data"] = json!({"component_type": 3,
+            "custom_id": presentation::DASHBOARD_SELECT_ID, "values": ["d:view:p250:0"]});
+        event
+    }
+
+    #[test]
+    fn legacy_status_upgrades_same_id_and_never_removes_v2_or_prior_flags() {
+        let mut current = message("400", "300", "123", "Historical status");
+        current["embeds"] = json!([{"footer": {"text": "Muxscope agent status"}}]);
+        current["flags"] = json!(4096);
+        current["pinned"] = json!(true);
+        let server = Server::new(move |request| {
+            match (request.method.as_str(), request.path.as_str()) {
+                ("GET", "/channels/300/messages/400") => Reply::json(current.clone()),
+                ("PATCH", "/channels/300/messages/400") => {
+                    let sent = request.json();
+                    if sent.get("sticker_ids").is_some() {
+                        return Reply {
+                            status: 403,
+                            ..Reply::json(
+                                json!({"code":50080,"message":"Cannot edit stickers within a message"}),
+                            )
+                        };
+                    }
+                    assert_eq!(sent["flags"], components::FLAG | 4096 | 4);
+                    assert!(sent["content"].is_null());
+                    assert_eq!(sent["embeds"], json!([]));
+                    current = status_receipt(&sent);
+                    Reply::json(current.clone())
+                }
+                _ => ordinary_reply(request),
+            }
+        });
+        let mut client = server.connect();
+        assert!(
+            client
+                .reconcile_status(&destination(), "400", &status_rendered())
+                .unwrap()
+        );
+        assert!(
+            client
+                .reconcile_status(&destination(), "400", &status_rendered())
+                .unwrap()
+        );
+        let requests = server.requests();
+        assert_eq!(requests.iter().filter(|r| r.method == "PATCH").count(), 1);
+        assert!(requests.iter().all(|r| r.method != "POST"));
+        let mut edit = status_rendered().payload;
+        prepare_edit(&mut edit, &json!({"flags": components::FLAG | 4096}));
+        assert_eq!(edit["flags"], components::FLAG | 4096 | 4);
+        assert!(edit.get("content").is_none());
+    }
+
+    #[test]
+    fn recursive_receipt_normalization_preserves_actions_and_visible_state() {
+        let panel = dashboard_panel(components::DASHBOARD_MARKER);
+        let mut receipt = panel.payload.clone();
+        receipt["components"][0]["id"] = json!(19);
+        receipt["components"][0]["spoiler"] = json!(false);
+        receipt["components"][0]["components"][0]["content"] = json!(" \n## Dashboard\nReady\n ");
+        receipt["components"][0]["components"][1]["id"] = json!(25);
+        receipt["components"][0]["components"][1]["components"][0]["disabled"] = json!(false);
+        receipt["components"][0]["components"][2]["components"][0]["min_values"] = json!(1);
+        receipt["components"][0]["components"][2]["components"][0]["max_values"] = json!(1);
+        receipt["components"][0]["components"][2]["components"][0]["options"][0]["default"] =
+            json!(false);
+        assert!(status_matches(&receipt, &panel.payload, "100"));
+        assert!(has_control(
+            &receipt,
+            presentation::DASHBOARD_SELECT_ID,
+            "d:view:p250:0"
+        ));
+        assert!(!has_control(
+            &receipt,
+            presentation::DASHBOARD_SELECT_ID,
+            "d:view:p999:0"
+        ));
+        receipt["components"][0]["components"][2]["components"][0]["options"][0]["value"] =
+            json!("d:view:p250:1");
+        assert!(!status_matches(&receipt, &panel.payload, "100"));
+        receipt["components"][0]["components"][0]["content"] = json!("Unavailable");
+        assert!(!status_matches(&receipt, &panel.payload, "100"));
+    }
+
+    #[test]
+    fn private_views_require_fresh_origin_receipt_owner_scope_and_live_controls() {
+        for case in [
+            "valid",
+            "changed",
+            "foreign-author",
+            "foreign-webhook",
+            "missing",
+            "expired",
+            "unknown",
+            "nonowner",
+        ] {
+            let server = Server::new(move |request| {
+                if request.path == "/webhooks/123/origin-token/messages/800" {
+                    let mut receipt = view_receipt();
+                    match case {
+                        "changed" => {
+                            receipt["components"][0]["components"][2]["components"][0]["options"]
+                                [0]["value"] = json!("d:view:p999:0")
+                        }
+                        "foreign-author" => receipt["author"]["id"] = json!("42"),
+                        "foreign-webhook" => receipt["webhook_id"] = json!("999"),
+                        "missing" => {
+                            return Reply {
+                                status: 404,
+                                ..Reply::json(Value::Null)
+                            };
+                        }
+                        _ => {}
+                    }
+                    return Reply::json(receipt);
+                }
+                ordinary_reply(request)
+            });
+            let mut client = server.connect();
+            if case != "unknown" {
+                client.views.insert(
+                    "800".into(),
+                    PrivateView {
+                        token: "origin-token".into(),
+                        expires: if case == "expired" {
+                            Instant::now() - Duration::from_secs(1)
+                        } else {
+                            Instant::now() + MEMORY_LIFETIME
+                        },
+                        receipt: view_receipt(),
+                    },
+                );
+            }
+            let mut event = dashboard_event(view_receipt());
+            if case == "nonowner" {
+                event["d"]["member"]["user"]["id"] = json!("43");
+            }
+            let incoming = client.decode(&event, &root(), false).unwrap();
+            assert_eq!(incoming.is_some(), case == "valid", "{case}");
+            assert_eq!(client.is_private_view("700"), case == "valid", "{case}");
+            assert!(!client.is_private_view("800"));
+            let requests = server.requests();
+            assert!(
+                requests
+                    .iter()
+                    .all(|r| !r.path.contains("/channels/200/messages/800"))
+            );
+            for request in requests.iter().filter(|r| r.path.starts_with("/webhooks/")) {
+                assert!(
+                    !request
+                        .headers
+                        .to_ascii_lowercase()
+                        .contains("authorization:")
+                );
+                if request.method == "POST" {
+                    assert_eq!(request.json()["flags"], components::FLAG | 4 | 64);
+                    assert!(!has_any_controls(&request.json()));
+                }
+            }
+            if case != "valid" && case != "nonowner" {
+                assert!(client.decode(&event, &root(), false).unwrap().is_none());
+                assert!(server.requests().iter().all(|r| r.method != "POST"));
+            }
+        }
+    }
+
+    #[test]
+    fn private_view_followup_consumed_before_uncertain_response_and_feedback_is_bounded() {
+        let server = Server::new(|request| {
+            if request.method == "GET" && request.path == "/channels/200/messages/400" {
+                let mut receipt = message("400", "200", "123", "");
+                let panel = dashboard_panel(components::DASHBOARD_MARKER);
+                receipt["components"] = panel.payload["components"].clone();
+                receipt["flags"] = panel.payload["flags"].clone();
+                return Reply::json(receipt);
+            }
+            if request.method == "POST" && request.path.starts_with("/webhooks/") {
+                return Reply {
+                    disconnect: true,
+                    ..Reply::json(Value::Null)
+                };
+            }
+            ordinary_reply(request)
+        });
+        let mut client = server.connect();
+        let mut source = view_receipt();
+        source["id"] = json!("400");
+        source.as_object_mut().unwrap().remove("webhook_id");
+        source["flags"] = json!(components::FLAG);
+        source["components"] =
+            dashboard_panel(components::DASHBOARD_MARKER).payload["components"].clone();
+        assert!(
+            client
+                .decode(&dashboard_event(source.clone()), &root(), false)
+                .unwrap()
+                .is_some()
+        );
+        let view = dashboard_panel(components::VIEW_MARKER);
+        assert!(client.answer_view("700", &view).is_err());
+        assert!(client.answer_view("700", &view).is_err());
+        assert!(
+            client
+                .decode(&dashboard_event(source), &root(), false)
+                .unwrap()
+                .is_none()
+        );
+        assert!(client.views.is_empty());
+        assert_eq!(
+            server
+                .requests()
+                .iter()
+                .filter(|r| r.method == "POST")
+                .count(),
+            1
+        );
+        for id in 1..MAX_CALLBACKS {
+            client
+                .view_feedback
+                .insert(id.to_string(), Instant::now() + MEMORY_LIFETIME);
+        }
+        client.reject_view("999", "not-used");
+        assert_eq!(client.view_feedback.len(), MAX_CALLBACKS);
+        assert!(server.requests().is_empty());
+    }
+
+    #[test]
+    fn rich_image_context_keeps_caption_and_downloads_native_component_attachments() {
+        let server = Server::new(|request| {
+            if request.path == "/cdn/300/501" {
+                Reply::bytes(png(), "image/png")
+            } else {
+                ordinary_reply(request)
+            }
+        });
+        let mut client = server.connect();
+        let source = gallery_message();
+        server.push(
+            &mut client,
+            dispatch(reply_to(
+                message("402", "300", "42", "Use this image"),
+                source.clone(),
+            )),
+        );
+        let incoming = client.poll(None, &[destination()], &history()).unwrap();
+        assert_eq!(incoming.len(), 1);
+        assert!(incoming[0].authorized);
+        assert_eq!(incoming[0].text.as_deref(), Some("Use this image"));
+        let replied = incoming[0].reply_photo.as_ref().unwrap();
+        assert_eq!(replied.caption.as_deref(), Some("Literal *caption*"));
+        assert_eq!(replied.photo.unique_id, "300:501");
+        assert_eq!(replied.photo.size, None);
+        assert_eq!(client.download(&replied.photo).unwrap().bytes(), png());
+
+        let mut proxy = source.clone();
+        let media = &mut proxy["components"][1]["items"][0]["media"];
+        media["proxy_url"] = media["url"].clone();
+        media["url"] = json!("attachment://image.png");
+        proxy["components"].as_array_mut().unwrap().remove(0);
+        let content = client.content(&proxy, "300", true).unwrap();
+        assert!(content.text.is_none());
+        assert_eq!(
+            client
+                .download(content.photo.as_ref().unwrap())
+                .unwrap()
+                .bytes(),
+            png()
+        );
+        assert!(
+            server
+                .requests()
+                .iter()
+                .filter(|request| request.path.starts_with("/cdn/"))
+                .all(|request| !request
+                    .headers
+                    .to_ascii_lowercase()
+                    .contains("authorization:"))
+        );
+
+        for (index, failure) in [
+            "identity",
+            "unresolved",
+            "multiple",
+            "missing-id",
+            "mime",
+            "unrelated-file",
+            "empty-gallery",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let mut invalid = source.clone();
+            let gallery = &mut invalid["components"][1];
+            match *failure {
+                "identity" => gallery["items"][0]["media"]["attachment_id"] = json!("999"),
+                "unresolved" => {
+                    gallery["items"][0]["media"]["url"] = json!("attachment://image.png")
+                }
+                "multiple" => {
+                    let item = gallery["items"][0].clone();
+                    gallery["items"].as_array_mut().unwrap().push(item);
+                }
+                "missing-id" => {
+                    gallery["items"][0]["media"]
+                        .as_object_mut()
+                        .unwrap()
+                        .remove("attachment_id");
+                }
+                "mime" => gallery["items"][0]["media"]["content_type"] = json!("text/html"),
+                "unrelated-file" => {
+                    invalid["attachments"] = json!([attachment("502", "image/png", png().len())])
+                }
+                _ => invalid["components"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!({"type": 12, "items": []})),
+            }
+            server.push(
+                &mut client,
+                dispatch(reply_to(
+                    message(
+                        &(403 + index).to_string(),
+                        "300",
+                        "42",
+                        "Must retain the referenced image",
+                    ),
+                    invalid,
+                )),
+            );
+        }
+        let offset = Some(incoming[0].sequence + 1);
+        let mut cursors = history();
+        cursors[1].message_id = 402;
+        let mut rejected = client.poll(offset, &[destination()], &cursors).unwrap();
+        if rejected.is_empty() {
+            rejected = client.poll(offset, &[destination()], &cursors).unwrap();
+        }
+        assert_eq!(rejected.len(), 7);
+        assert!(rejected.iter().all(|item| !item.authorized));
+    }
+
+    #[test]
+    fn native_gallery_download_validates_http_type_bytes_and_unknown_size() {
+        for failure in ["type", "bytes", "size"] {
+            let server = Server::new(move |request| {
+                if request.path == "/cdn/300/501" {
+                    match failure {
+                        "type" => Reply::bytes(png(), "text/html"),
+                        "bytes" => Reply::bytes(png(), "image/jpeg"),
+                        _ => Reply::bytes(vec![0; MAX_IMAGE_BYTES + 1], "image/png"),
+                    }
+                } else {
+                    ordinary_reply(request)
+                }
+            });
+            let mut client = server.connect();
+            let content = client.content(&gallery_message(), "300", true).unwrap();
+            let photo = content.photo.unwrap();
+            assert!(client.download(&photo).is_err(), "{failure}");
+            assert_eq!(
+                server
+                    .requests()
+                    .iter()
+                    .filter(|request| request.path.starts_with("/cdn/"))
+                    .count(),
+                1
+            );
+        }
+    }
+
+    #[test]
+    fn unconfirmed_native_gallery_identity_never_replays_the_upload() {
+        let server = Server::new(|request| {
+            if request.headers.contains("multipart/form-data") {
+                let mut response: Value =
+                    serde_json::from_slice(&ordinary_reply(request).body).unwrap();
+                let gallery = response["components"]
+                    .as_array_mut()
+                    .unwrap()
+                    .iter_mut()
+                    .find(|node| node["type"] == 12)
+                    .unwrap();
+                gallery["items"][0]["media"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("attachment_id");
+                Reply::json(response)
+            } else {
+                ordinary_reply(request)
+            }
+        });
+        let mut client = server.connect();
+        assert!(
+            client
+                .send_image(&destination(), &Image::from_bytes(png()).unwrap(), None)
+                .is_err()
+        );
+        assert_eq!(
+            server
+                .requests()
+                .iter()
+                .filter(|request| request.method == "POST")
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn keyboard_cleanup_preserves_native_text_and_media_without_legacy_fallback() {
+        let mut question = menu();
+        question["attachments"] = json!([attachment("501", "image/png", png().len())]);
+        question["components"][0]["components"]
+            .as_array_mut()
+            .unwrap()
+            .insert(
+                1,
+                json!({"type": 12, "items": [{"media": {"url": "attachment://private-file"}}]}),
+            );
+        let original = question.clone();
+        let server =
+            Server::new(
+                move |request| match (request.method.as_str(), request.path.as_str()) {
+                    ("GET", "/channels/300/messages/400") => Reply::json(question.clone()),
+                    ("PATCH", "/channels/300/messages/400") => {
+                        let sent = request.json();
+                        assert_ne!(sent["flags"].as_u64().unwrap() & components::FLAG, 0);
+                        assert!(sent.get("content").is_none());
+                        question["components"] = sent["components"].clone();
+                        question["flags"] = sent["flags"].clone();
+                        Reply::json(question.clone())
+                    }
+                    _ => ordinary_reply(request),
+                },
+            );
+        let mut client = server.connect();
+        client.clear_keyboard(&destination(), "400").unwrap();
+        let requests = server.requests();
+        let sent = requests
+            .iter()
+            .find(|r| r.method == "PATCH")
+            .unwrap()
+            .json();
+        assert_eq!(
+            components::text_content(&sent),
+            components::text_content(&original)
+        );
+        assert!(!has_any_controls(&sent));
+        assert_eq!(
+            sent["components"][0]["components"][1],
+            original["components"][0]["components"][1]
+        );
+    }
+
+    #[test]
+    fn native_output_rejects_malformed_trees_without_losing_text_or_injecting_controls() {
+        let server = Server::new(ordinary_reply);
+        let client = server.connect();
+        let text = "a".repeat(4000);
+        let panel = components::message(vec![components::text(text.clone())]);
+        assert_eq!(
+            components::text_content(&client.payload(&panel, false).unwrap()).unwrap(),
+            text
+        );
+        let mut oversized = panel.payload.clone();
+        oversized["components"]
+            .as_array_mut()
+            .unwrap()
+            .push(components::text("b"));
+        assert!(
+            client
+                .payload(&Rendered { payload: oversized }, false)
+                .is_err()
+        );
+        let many = components::message((0..40).map(|_| components::text("a")).collect());
+        assert!(client.payload(&many, false).is_ok());
+        let mut too_many = many.payload;
+        too_many["components"]
+            .as_array_mut()
+            .unwrap()
+            .push(components::text("a"));
+        assert!(
+            client
+                .payload(&Rendered { payload: too_many }, false)
+                .is_err()
+        );
+        let nested = components::message(vec![components::container(
+            vec![components::container(
+                vec![components::text("must not disappear")],
+                None,
+            )],
+            None,
+        )]);
+        assert!(client.payload(&nested, false).is_err());
+        let mut controls = components::message(vec![components::text("Question")]);
+        controls.payload["reply_markup"] = json!({"inline_keyboard": [[
+            {"text": "Answer", "callback_data": "q:nonce:0:pick-0:0"}
+        ]]});
+        assert!(client.payload(&controls, false).is_err());
+        let allowed = client.payload(&controls, true).unwrap();
+        assert!(has_control(
+            &allowed,
+            "q:nonce:0:pick-0:0",
+            "q:nonce:0:pick-0:0"
+        ));
+        assert_eq!(
+            components::text_content(&allowed).as_deref(),
+            Some("Question")
+        );
+    }
+
+    #[test]
+    fn private_view_navigation_reuses_origin_receipt_even_at_capacity() {
+        let mut saved = view_receipt();
+        let server = Server::new(move |request| {
+            if request.method == "GET" && request.path == "/channels/200/messages/400" {
+                let mut receipt = message("400", "200", "123", "");
+                let panel = dashboard_panel(components::DASHBOARD_MARKER);
+                receipt["components"] = panel.payload["components"].clone();
+                receipt["flags"] = panel.payload["flags"].clone();
+                return Reply::json(receipt);
+            }
+            if request.path == "/webhooks/123/private-interaction-token"
+                || request.path == "/webhooks/123/private-interaction-token/messages/800"
+            {
+                if matches!(request.method.as_str(), "POST" | "PATCH") {
+                    let payload = request.json();
+                    saved["components"] = payload["components"].clone();
+                    saved["flags"] = payload["flags"].clone();
+                }
+                return Reply::json(saved.clone());
+            }
+            ordinary_reply(request)
+        });
+        let mut client = server.connect();
+        let mut source = message("400", "200", "123", "");
+        source["components"] =
+            dashboard_panel(components::DASHBOARD_MARKER).payload["components"].clone();
+        source["flags"] = json!(components::FLAG);
+        assert!(
+            client
+                .decode(&dashboard_event(source.clone()), &root(), false)
+                .unwrap()
+                .is_some()
+        );
+        client
+            .answer_view("700", &dashboard_panel(components::VIEW_MARKER))
+            .unwrap();
+        let mut next = dashboard_event(view_receipt());
+        next["d"]["id"] = json!("701");
+        next["d"]["token"] = json!("next-interaction-token");
+        assert!(client.decode(&next, &root(), false).unwrap().is_some());
+        assert!(client.is_private_view("701"));
+        let requests = server.requests();
+        assert_eq!(requests.iter().filter(|r| r.method == "POST").count(), 1);
+        for index in 1..MAX_CALLBACKS {
+            client.views.insert(
+                (1000 + index).to_string(),
+                PrivateView {
+                    token: "unused-origin".into(),
+                    expires: Instant::now() + MEMORY_LIFETIME,
+                    receipt: view_receipt(),
+                },
+            );
+        }
+        let mut filtered = dashboard_panel(components::VIEW_MARKER);
+        filtered.payload["components"][0]["components"][0]["content"] =
+            json!("## Ready agents\nOnly the ready conversations.");
+        client.answer_view("701", &filtered).unwrap();
+        let updated = client.source_message(&root(), "800").unwrap();
+        assert_eq!(
+            components::text_content(&updated),
+            components::text_content(&filtered.payload)
+        );
+        assert_eq!(client.views.len(), MAX_CALLBACKS);
+        let requests = server.requests();
+        assert!(requests.iter().any(|r| r.method == "PATCH"
+            && r.path == "/webhooks/123/private-interaction-token/messages/800"));
+        assert!(
+            requests
+                .iter()
+                .all(|r| r.method != "POST"
+                    && !r.path.contains("next-interaction-token/messages/800"))
+        );
+        let mut fresh = dashboard_event(source);
+        fresh["d"]["id"] = json!("702");
+        assert!(client.decode(&fresh, &root(), false).unwrap().is_some());
+        assert!(client.answer_view("702", &filtered).is_err());
+        assert!(server.requests().iter().all(|r| r.method == "GET"));
+        for view in client.views.values_mut() {
+            view.expires = Instant::now() - Duration::from_secs(1);
+        }
+        client.expire_memory();
+        assert!(client.views.is_empty());
+    }
+
+    #[test]
+    fn uncertain_private_view_edit_retires_its_controls_without_replay() {
+        let server = Server::new(|request| {
+            if request.path == "/webhooks/123/private-interaction-token/messages/800" {
+                return Reply {
+                    disconnect: request.method == "PATCH",
+                    ..Reply::json(view_receipt())
+                };
+            }
+            ordinary_reply(request)
+        });
+        let mut client = server.connect();
+        client.views.insert(
+            "800".into(),
+            PrivateView {
+                token: "private-interaction-token".into(),
+                expires: Instant::now() + MEMORY_LIFETIME,
+                receipt: view_receipt(),
+            },
+        );
+        let event = dashboard_event(view_receipt());
+        assert!(client.decode(&event, &root(), false).unwrap().is_some());
+        assert!(
+            client
+                .answer_view("700", &dashboard_panel(components::VIEW_MARKER))
+                .is_err()
+        );
+        assert!(!client.views.contains_key("800"));
+        assert!(client.decode(&event, &root(), false).unwrap().is_none());
+        let requests = server.requests();
+        assert_eq!(requests.iter().filter(|r| r.method == "PATCH").count(), 1);
+        assert!(requests.iter().all(|r| r.method != "POST"));
     }
 }
