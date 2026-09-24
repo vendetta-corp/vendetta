@@ -46,18 +46,25 @@ impl TokenSource {
     }
 
     pub(crate) fn load(&self, stop: &AtomicBool) -> Result<String> {
+        self.load_with_limits(stop, Instant::now() + CREDENTIAL_TIMEOUT, MAX_CREDENTIAL)
+    }
+
+    pub(crate) fn load_with_limits(
+        &self,
+        stop: &AtomicBool,
+        deadline: Instant,
+        max_bytes: usize,
+    ) -> Result<String> {
+        check_lookup(stop, deadline)?;
         self.validate()?;
-        check_stop(stop)?;
+        check_lookup(stop, deadline)?;
         let mut token = match self {
             Self::Env { env } => std::env::var(env)
                 .map_err(|_| anyhow!("Credential environment variable is unavailable"))?,
-            Self::Command { command } => load_command(command, stop)?,
+            Self::Command { command } => load_command(command, stop, deadline, max_bytes)?,
         };
-        check_stop(stop)?;
-        ensure!(
-            token.len() <= MAX_CREDENTIAL,
-            "Credential output exceeds limit"
-        );
+        check_lookup(stop, deadline)?;
+        ensure!(token.len() <= max_bytes, "Credential output exceeds limit");
         let start = token.len() - token.trim_start().len();
         let end = token.trim_end().len();
         ensure!(start < end, "Credential output is empty");
@@ -65,16 +72,23 @@ impl TokenSource {
         if start != 0 {
             token.drain(..start);
         }
+        check_lookup(stop, deadline)?;
         Ok(token)
     }
 }
 
-fn check_stop(stop: &AtomicBool) -> Result<()> {
+fn check_lookup(stop: &AtomicBool, deadline: Instant) -> Result<()> {
     ensure!(!stop.load(Ordering::Relaxed), "Credential lookup cancelled");
+    ensure!(Instant::now() < deadline, "Credential lookup timed out");
     Ok(())
 }
 
-fn load_command(argv: &[String], stop: &AtomicBool) -> Result<String> {
+fn load_command(
+    argv: &[String],
+    stop: &AtomicBool,
+    deadline: Instant,
+    max_bytes: usize,
+) -> Result<String> {
     let mut command = Command::new(&argv[0]);
     command
         .args(&argv[1..])
@@ -91,12 +105,12 @@ fn load_command(argv: &[String], stop: &AtomicBool) -> Result<String> {
                 fn getppid() -> i32;
             }
             if prctl(1, 9, 0, 0, 0) != 0 || getppid() != parent {
-                return Err(std::io::Error::other("Messaging worker exited"));
+                return Err(std::io::Error::other("Credential worker exited"));
             }
             Ok(())
         });
     }
-    let deadline = Instant::now() + CREDENTIAL_TIMEOUT;
+    check_lookup(stop, deadline)?;
     let mut child = command
         .spawn()
         .map_err(|_| anyhow!("Could not start credential lookup"))?;
@@ -116,18 +130,20 @@ fn load_command(argv: &[String], stop: &AtomicBool) -> Result<String> {
             flags >= 0 && unsafe { fcntl(fd, 4, flags | 0x800) } >= 0,
             "Could not bound credential output"
         );
-        let mut output = Vec::with_capacity(MAX_CREDENTIAL);
+        let mut buffer = [0; 4096];
+        let mut output = Vec::with_capacity(max_bytes.min(buffer.len()));
         let mut exited = false;
         let mut eof = false;
         loop {
-            check_stop(stop)?;
-            ensure!(Instant::now() < deadline, "Credential lookup timed out");
-            let mut buffer = [0; MAX_CREDENTIAL + 1];
-            match stdout.read(&mut buffer) {
+            check_lookup(stop, deadline)?;
+            let read_limit = buffer
+                .len()
+                .min((max_bytes - output.len()).saturating_add(1));
+            match stdout.read(&mut buffer[..read_limit]) {
                 Ok(0) => eof = true,
                 Ok(count) => {
                     ensure!(
-                        output.len() + count <= MAX_CREDENTIAL,
+                        count <= max_bytes - output.len(),
                         "Credential output exceeds limit"
                     );
                     output.extend_from_slice(&buffer[..count]);
@@ -145,9 +161,10 @@ fn load_command(argv: &[String], stop: &AtomicBool) -> Result<String> {
                 exited = true;
             }
             if exited && eof {
+                check_lookup(stop, deadline)?;
                 return String::from_utf8(output).map_err(|_| anyhow!("Credential is not UTF-8"));
             }
-            thread::sleep(STOP_INTERVAL);
+            thread::sleep(STOP_INTERVAL.min(deadline.saturating_duration_since(Instant::now())));
         }
     })();
     if result.is_err() {
@@ -261,6 +278,78 @@ mod tests {
     }
 
     #[test]
+    fn caller_limit_accepts_subscription_sized_tokens_without_relaxing_bot_limit() {
+        let directory = tempfile::tempdir().unwrap();
+        let stop = AtomicBool::new(false);
+        let token = "x".repeat(1738);
+        let source = script(directory.path(), "printf '%s' \"$1\"", &[&token]);
+        assert_eq!(
+            source
+                .load_with_limits(&stop, Instant::now() + CREDENTIAL_TIMEOUT, 16 * 1024)
+                .unwrap(),
+            token
+        );
+        assert!(source.load(&stop).is_err());
+        assert!(
+            source
+                .load_with_limits(&stop, Instant::now() + CREDENTIAL_TIMEOUT, 0)
+                .is_err()
+        );
+        let token = "x".repeat(16 * 1024);
+        let source = script(directory.path(), "printf '%s' \"$1\"", &[&token]);
+        assert_eq!(
+            source
+                .load_with_limits(&stop, Instant::now() + CREDENTIAL_TIMEOUT, token.len())
+                .unwrap(),
+            token
+        );
+        assert!(
+            source
+                .load_with_limits(&stop, Instant::now() + CREDENTIAL_TIMEOUT, token.len() - 1)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn caller_deadline_rejects_buffered_token_and_reaps_helper() {
+        let directory = tempfile::tempdir().unwrap();
+        let pid_file = directory.path().join("pid");
+        let source = script(
+            directory.path(),
+            "printf '%s' \"$$\" > \"$1\"\nprintf synthetic-token\nexec 1>&-\nexec sleep 30",
+            &[pid_file.to_str().unwrap()],
+        );
+        let started = Instant::now();
+        let deadline = started + Duration::from_millis(500);
+        assert!(
+            source
+                .load_with_limits(&AtomicBool::new(false), deadline, 16 * 1024)
+                .is_err()
+        );
+        assert!(Instant::now() >= deadline);
+        assert!(started.elapsed() < Duration::from_secs(3));
+        let pid = fs::read_to_string(&pid_file).unwrap();
+        assert!(!Path::new(&format!("/proc/{pid}")).exists());
+    }
+
+    #[test]
+    fn expired_deadline_does_not_spawn_helper() {
+        let directory = tempfile::tempdir().unwrap();
+        let marker = directory.path().join("spawned");
+        let source = script(
+            directory.path(),
+            "printf spawned > \"$1\"\nprintf synthetic-token",
+            &[marker.to_str().unwrap()],
+        );
+        assert!(
+            source
+                .load_with_limits(&AtomicBool::new(false), Instant::now(), 16 * 1024)
+                .is_err()
+        );
+        assert!(!marker.exists());
+    }
+
+    #[test]
     fn cancellation_and_deadline_kill_and_reap_owned_helpers() {
         let directory = tempfile::tempdir().unwrap();
         let pid_file = directory.path().join("pid");
@@ -312,6 +401,9 @@ mod tests {
             Some(std::ffi::OsString::from(" x ")),
             Some("x".repeat(MAX_CREDENTIAL).into()),
             Some("x".repeat(MAX_CREDENTIAL + 1).into()),
+            Some("x".repeat(1738).into()),
+            Some("x".repeat(16 * 1024).into()),
+            Some("x".repeat(16 * 1024 + 1).into()),
             Some(" \n".into()),
             Some(std::ffi::OsString::from_vec(vec![0xff])),
             None,
@@ -320,7 +412,7 @@ mod tests {
             child
                 .args([
                     "--exact",
-                    "messaging::credentials::tests::environment_source_subprocess",
+                    "credentials::tests::environment_source_subprocess",
                 ])
                 .env("MUXSCOPE_CREDENTIAL_TEST_CHILD", "1")
                 .env_remove("MUXSCOPE_CREDENTIAL_TEST_VALUE");
@@ -341,11 +433,36 @@ mod tests {
         };
         let value = std::env::var("MUXSCOPE_CREDENTIAL_TEST_VALUE");
         let actual = source.load(&AtomicBool::new(false));
-        match value {
+        match &value {
             Ok(value) if value.len() <= MAX_CREDENTIAL && !value.trim().is_empty() => {
                 assert_eq!(actual.unwrap(), value.trim());
             }
             _ => assert!(actual.is_err()),
         }
+        let actual = source.load_with_limits(
+            &AtomicBool::new(false),
+            Instant::now() + CREDENTIAL_TIMEOUT,
+            16 * 1024,
+        );
+        match value {
+            Ok(value) if value.len() <= 16 * 1024 && !value.trim().is_empty() => {
+                assert_eq!(actual.unwrap(), value.trim());
+            }
+            _ => assert!(actual.is_err()),
+        }
+        assert!(
+            source
+                .load_with_limits(&AtomicBool::new(false), Instant::now(), 16 * 1024)
+                .is_err()
+        );
+        assert!(
+            source
+                .load_with_limits(
+                    &AtomicBool::new(true),
+                    Instant::now() + CREDENTIAL_TIMEOUT,
+                    16 * 1024,
+                )
+                .is_err()
+        );
     }
 }

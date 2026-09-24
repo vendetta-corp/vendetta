@@ -514,17 +514,40 @@ for any supported agent. Enable transcription separately from either adapter:
 ```toml
 [messaging.transcription]
 provider = "openai"
+token = { command = ["omp", "token", "openai-codex", "--account", "1"] }
+# Or use any helper that prints a current ChatGPT subscription access token:
+# token = { command = ["/path/to/subscription-token-helper"] }
+# Or supply one through the worker's environment (no automatic refresh):
+# token = { env = "TRANSCRIPTION_ACCESS_TOKEN" }
 timeout_seconds = 60
 # language = "en" # Optional; otherwise detected automatically.
-# auth_file = "/home/you/.codex/auth.json"
 ```
 
-Install `ffmpeg` and sign in with `codex login`. Muxscope reuses that subscription
-login from `auth_file`, `$CODEX_HOME/auth.json`, or `~/.codex/auth.json`; it does not
-copy, refresh, or overwrite credentials. This follows the local Hyprwisper desktop
-transcriber: mono 24 kHz WAV is sent to ChatGPT's **undocumented Codex Desktop
-transcription endpoint**, not the paid OpenAI Audio API or CLIProxyAPI. Subscription
-access and endpoint compatibility are required; there is no paid fallback.
+Install `ffmpeg` and configure exactly one explicit `token` source. Authentication
+is independent of the transcription service and agent: Muxscope runs the command
+or reads the environment variable for **each upload**, without knowing how the
+credential manager stores or refreshes its login. Commands run as literal argv,
+without an implicit shell or interactive stdin; stdout must contain only the
+current access token. Use a refresh-capable helper for unattended operation.
+
+The OMP example uses its existing `openai-codex` subscription login and delegates
+refresh to `omp token`. `--account 1` pins the first stored account instead of
+round-robin selection; choose the appropriate account or OMP profile explicitly.
+OMP is optional: another login manager or helper can provide the same token.
+Environment variables and helpers that merely read cached files do **not**
+refresh credentials. There is no implicit `~/.codex/auth.json` lookup or fallback
+to another login. The previous `auth_file` setting is no longer accepted.
+
+Credential lookup shares the overall transcription deadline and is limited to
+16 KiB of output. Tokens and helper diagnostics are not logged or persisted.
+OpenAI transcription requires an unexpired ChatGPT subscription JWT with its
+account identity; that same identity is used for the upload. Paid API keys,
+malformed tokens, expired tokens, and failed lookups are rejected before upload.
+Muxscope does not retry a failed credential lookup or an audio upload.
+
+Mono 24 kHz WAV is sent to ChatGPT's **undocumented Codex Desktop transcription
+endpoint**, not the paid OpenAI Audio API or CLIProxyAPI. Subscription access and
+endpoint compatibility are required; there is no paid fallback.
 
 Send a voice message in the exact agent topic/channel, or in the root chat/control channel
 for the configured unique Master. Voice messages are limited to **20 MiB and five minutes**, decoded

@@ -1389,7 +1389,7 @@ mod tests {
     fn settings() -> TelegramSettings {
         TelegramSettings {
             owner_id: 42,
-            token: super::super::TokenSource::Env {
+            token: crate::credentials::TokenSource::Env {
                 env: "MUXSCOPE_TEST_TELEGRAM_TOKEN".to_owned(),
             },
         }

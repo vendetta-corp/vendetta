@@ -1,4 +1,3 @@
-mod credentials;
 mod discord;
 mod discord_components;
 mod photo_cache;
@@ -8,7 +7,7 @@ mod replies;
 pub(crate) mod router;
 pub(crate) mod telegram;
 
-pub use credentials::TokenSource;
+use crate::credentials::TokenSource;
 
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};

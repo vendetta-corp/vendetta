@@ -1,35 +1,34 @@
+use crate::credentials::TokenSource;
 use anyhow::{Result, anyhow, bail, ensure};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::Deserialize;
 use std::{
     collections::hash_map::RandomState,
-    fs::{File, OpenOptions},
+    fs::File,
     hash::BuildHasher,
     io::{ErrorKind, Read, Seek, SeekFrom, Write},
     os::{
         fd::{AsRawFd, FromRawFd},
-        unix::{fs::OpenOptionsExt, process::CommandExt},
+        unix::process::CommandExt,
     },
-    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::atomic::{AtomicBool, Ordering},
     thread,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 pub(crate) const MAX_AUDIO_BYTES: usize = 20 * 1024 * 1024;
 pub(crate) const MAX_AUDIO_SECONDS: u32 = 300;
 const SAMPLE_RATE: u32 = 24_000;
 const MAX_PCM_BYTES: usize = MAX_AUDIO_SECONDS as usize * SAMPLE_RATE as usize * 2;
-const MAX_AUTH_BYTES: u64 = 1024 * 1024;
+const MAX_TOKEN_BYTES: usize = 16 * 1024;
 const MAX_TEXT_BYTES: usize = 65_536;
 const MAX_RESPONSE_BYTES: u64 = 512 * 1024;
 const NORMALIZE_TIMEOUT: Duration = Duration::from_secs(30);
 const STOP_INTERVAL: Duration = Duration::from_millis(10);
 const ENDPOINT: &str = "https://chatgpt.com/backend-api/transcribe";
-// Linux flags, matching the existing messaging safe-file and subprocess handling.
+// Linux flag, matching the existing subprocess handling.
 const NONBLOCK: i32 = 0x800;
-const NOFOLLOW: i32 = 0x20000;
 
 #[derive(Clone, Copy, Default, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -42,7 +41,7 @@ pub(crate) enum Provider {
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct Settings {
     pub provider: Provider,
-    pub auth_file: Option<PathBuf>,
+    pub token: Option<TokenSource>,
     pub language: Option<String>,
     pub timeout_seconds: u64,
 }
@@ -51,7 +50,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             provider: Provider::OpenAI,
-            auth_file: None,
+            token: None,
             language: None,
             timeout_seconds: 60,
         }
@@ -63,12 +62,11 @@ pub(crate) fn validate(settings: &Settings) -> Result<()> {
         (1..=120).contains(&settings.timeout_seconds),
         "messaging.transcription.timeout_seconds must be between 1 and 120"
     );
-    if let Some(path) = &settings.auth_file {
-        ensure!(
-            path.is_absolute(),
-            "messaging.transcription.auth_file must be absolute"
-        );
-    }
+    settings
+        .token
+        .as_ref()
+        .ok_or_else(|| anyhow!("messaging.transcription.token is required"))?
+        .validate()?;
     if let Some(language) = &settings.language {
         ensure!((2..=35).contains(&language.len())
             && language.split('-').all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric())),
@@ -125,7 +123,7 @@ pub(crate) fn create(settings: &Settings) -> Result<Box<dyn Transcriber>> {
     }
 }
 
-// Credentials are loaded for each upload, never refreshed or written by Muxscope.
+// Resolve the explicit credential source for each upload; never store credentials.
 struct OpenAi {
     settings: Settings,
     agent: ureq::Agent,
@@ -155,7 +153,13 @@ impl OpenAi {
 
     fn upload(&self, wav: &[u8], stop: &AtomicBool, deadline: Instant) -> Result<String> {
         check_running(stop, deadline)?;
-        let auth = read_auth(&auth_path(self.settings.auth_file.as_deref())?)?;
+        let token = self
+            .settings
+            .token
+            .as_ref()
+            .ok_or_else(|| anyhow!("Transcription token source is missing"))?
+            .load_with_limits(stop, deadline, MAX_TOKEN_BYTES)?;
+        let account = account_from_jwt(&token)?;
         check_running(stop, deadline)?;
         let boundary = format!(
             "muxscope-{:016x}{:016x}",
@@ -184,9 +188,8 @@ impl OpenAi {
         } else {
             request
         };
-        let mut authorization =
-            ureq::http::HeaderValue::from_str(&format!("Bearer {}", auth.access_token))
-                .map_err(|_| anyhow!("Codex ChatGPT access token is invalid"))?;
+        let mut authorization = ureq::http::HeaderValue::from_str(&format!("Bearer {token}"))
+            .map_err(|_| anyhow!("ChatGPT subscription access token is invalid"))?;
         authorization.set_sensitive(true);
         let mut request = request
             .build()
@@ -201,12 +204,10 @@ impl OpenAi {
                 "Content-Length",
                 (prefix.len() + wav.len() + suffix.len()).to_string(),
             );
-        if let Some(account) = &auth.account_id {
-            let mut value = ureq::http::HeaderValue::from_str(account)
-                .map_err(|_| anyhow!("Codex ChatGPT account identity is invalid"))?;
-            value.set_sensitive(true);
-            request = request.header("ChatGPT-Account-Id", value);
-        }
+        let mut value = ureq::http::HeaderValue::from_str(&account)
+            .map_err(|_| anyhow!("ChatGPT account identity is invalid"))?;
+        value.set_sensitive(true);
+        request = request.header("ChatGPT-Account-Id", value);
         // Stream the already-owned WAV rather than building a second audio buffer.
         let mut body = CancellableReader {
             inner: prefix.as_bytes().chain(wav).chain(suffix.as_bytes()),
@@ -301,97 +302,8 @@ fn parse_response(bytes: &[u8]) -> Result<String> {
 }
 
 #[derive(Deserialize)]
-struct AuthFile {
-    auth_mode: Option<String>,
-    #[serde(rename = "authMode")]
-    auth_mode_camel: Option<String>,
-    tokens: Option<AuthTokens>,
-}
-
-// No Debug on any type containing subscription credentials or JWT claims.
-#[derive(Deserialize)]
-struct AuthTokens {
-    access_token: String,
-    account_id: Option<String>,
-}
-
-fn auth_path(configured: Option<&Path>) -> Result<PathBuf> {
-    if let Some(path) = configured {
-        return Ok(path.to_owned());
-    }
-    if let Some(home) = std::env::var_os("CODEX_HOME").filter(|home| !home.is_empty()) {
-        return Ok(PathBuf::from(home).join("auth.json"));
-    }
-    let home = std::env::var_os("HOME")
-        .filter(|home| !home.is_empty())
-        .ok_or_else(|| anyhow!("Codex authentication location is unavailable"))?;
-    Ok(PathBuf::from(home).join(".codex/auth.json"))
-}
-
-fn read_auth(path: &Path) -> Result<AuthTokens> {
-    let file = OpenOptions::new()
-        .read(true)
-        .custom_flags(NOFOLLOW | NONBLOCK)
-        .open(path)
-        .map_err(|_| anyhow!("Could not safely open Codex authentication"))?;
-    let metadata = file
-        .metadata()
-        .map_err(|_| anyhow!("Could not inspect Codex authentication"))?;
-    ensure!(
-        metadata.is_file() && metadata.len() <= MAX_AUTH_BYTES,
-        "Codex authentication must be a bounded regular file"
-    );
-    let mut bytes = Vec::new();
-    file.take(MAX_AUTH_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|_| anyhow!("Could not read Codex authentication"))?;
-    ensure!(
-        bytes.len() as u64 <= MAX_AUTH_BYTES,
-        "Codex authentication exceeds its size limit"
-    );
-    let parsed: AuthFile =
-        serde_json::from_slice(&bytes).map_err(|_| anyhow!("Codex authentication is invalid"))?;
-    for mode in [parsed.auth_mode, parsed.auth_mode_camel]
-        .into_iter()
-        .flatten()
-    {
-        ensure!(
-            matches!(mode.as_str(), "chatgpt" | "chatgpt_auth_tokens"),
-            "Transcription requires Codex ChatGPT subscription authentication"
-        );
-    }
-    let mut auth = parsed
-        .tokens
-        .ok_or_else(|| anyhow!("Codex ChatGPT access token is missing"))?;
-    ensure!(
-        !auth.access_token.is_empty()
-            && auth.access_token.len() <= 16 * 1024
-            && auth
-                .access_token
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"-._~+/=".contains(&b)),
-        "Codex ChatGPT access token is invalid"
-    );
-    if auth
-        .account_id
-        .as_ref()
-        .is_none_or(|account| account.trim().is_empty())
-    {
-        auth.account_id = account_from_jwt(&auth.access_token);
-    }
-    if let Some(account) = &auth.account_id {
-        ensure!(
-            !account.is_empty()
-                && account.len() <= 256
-                && account.bytes().all(|b| b.is_ascii_graphic()),
-            "Codex ChatGPT account identity is invalid"
-        );
-    }
-    Ok(auth)
-}
-
-#[derive(Deserialize)]
 struct Claims {
+    exp: u64,
     #[serde(rename = "https://api.openai.com/auth")]
     auth: Option<AccountClaim>,
 }
@@ -400,14 +312,62 @@ struct AccountClaim {
     chatgpt_account_id: Option<String>,
 }
 
-fn account_from_jwt(token: &str) -> Option<String> {
-    let payload = token.split('.').nth(1)?;
-    let bytes = URL_SAFE_NO_PAD.decode(payload.trim_end_matches('=')).ok()?;
-    let claims: Claims = serde_json::from_slice(&bytes).ok()?;
-    claims
-        .auth?
-        .chatgpt_account_id
-        .filter(|id| !id.trim().is_empty())
+fn account_from_jwt(token: &str) -> Result<String> {
+    ensure!(
+        !token.is_empty()
+            && token.len() <= MAX_TOKEN_BYTES
+            && token
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b)),
+        "ChatGPT subscription access token is invalid"
+    );
+    let mut parts = token.split('.');
+    let header = parts.next().unwrap_or_default();
+    let payload = parts.next().unwrap_or_default();
+    let signature = parts.next().unwrap_or_default();
+    ensure!(
+        !header.is_empty()
+            && !payload.is_empty()
+            && !signature.is_empty()
+            && parts.next().is_none(),
+        "ChatGPT subscription access token is invalid"
+    );
+    let header_bytes = URL_SAFE_NO_PAD
+        .decode(header)
+        .map_err(|_| anyhow!("ChatGPT subscription access token is invalid"))?;
+    let header: serde_json::Value = serde_json::from_slice(&header_bytes)
+        .map_err(|_| anyhow!("ChatGPT subscription access token is invalid"))?;
+    ensure!(
+        header.is_object(),
+        "ChatGPT subscription access token is invalid"
+    );
+    URL_SAFE_NO_PAD
+        .decode(signature)
+        .map_err(|_| anyhow!("ChatGPT subscription access token is invalid"))?;
+    let bytes = URL_SAFE_NO_PAD
+        .decode(payload)
+        .map_err(|_| anyhow!("ChatGPT subscription token claims are invalid"))?;
+    let claims: Claims = serde_json::from_slice(&bytes)
+        .map_err(|_| anyhow!("ChatGPT subscription token claims are invalid"))?;
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| anyhow!("Could not check subscription token expiration"))?
+        .as_secs();
+    ensure!(
+        claims.exp > now,
+        "ChatGPT subscription access token has expired"
+    );
+    let account = claims
+        .auth
+        .and_then(|auth| auth.chatgpt_account_id)
+        .ok_or_else(|| anyhow!("ChatGPT account identity is missing"))?;
+    ensure!(
+        !account.is_empty()
+            && account.len() <= 256
+            && account.bytes().all(|b| b.is_ascii_graphic()),
+        "ChatGPT account identity is invalid"
+    );
+    Ok(account)
 }
 
 fn check_running(stop: &AtomicBool, deadline: Instant) -> Result<()> {
@@ -821,17 +781,27 @@ mod tests {
     use super::*;
     use std::{
         net::{TcpListener, TcpStream},
-        os::unix::fs::symlink,
+        path::Path,
     };
 
-    fn fixture_auth(file: &Path, token: &str, account: Option<&str>) {
-        std::fs::write(
-            file,
-            serde_json::json!({"authMode":"chatgpt_auth_tokens",
-            "tokens":{"access_token":token,"account_id":account}})
-            .to_string(),
-        )
-        .unwrap();
+    fn fixture_source(file: &Path) -> TokenSource {
+        TokenSource::Command {
+            command: vec!["cat".into(), file.to_str().unwrap().into()],
+        }
+    }
+
+    fn fixture_claims(claims: serde_json::Value) -> String {
+        let header = URL_SAFE_NO_PAD.encode(br#"{"alg":"RS256","typ":"JWT"}"#);
+        let payload = URL_SAFE_NO_PAD.encode(claims.to_string());
+        let signature = URL_SAFE_NO_PAD.encode(b"synthetic-signature");
+        format!("{header}.{payload}.{signature}")
+    }
+
+    fn fixture_token(account: &str) -> String {
+        fixture_claims(serde_json::json!({
+            "exp": 4_102_444_800u64,
+            "https://api.openai.com/auth": {"chatgpt_account_id": account}
+        }))
     }
 
     fn fixture_wav() -> Vec<u8> {
@@ -890,7 +860,7 @@ mod tests {
     #[test]
     fn native_protocol_streams_audio_and_reloads_credentials() {
         let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("auth.json");
+        let path = directory.path().join("token");
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let server = thread::spawn(move || {
@@ -910,17 +880,18 @@ mod tests {
             requests
         });
         let settings = Settings {
-            auth_file: Some(path.clone()),
+            token: Some(fixture_source(&path)),
             language: Some("en".into()),
             ..Settings::default()
         };
         let backend = OpenAi::for_test(&settings, address).unwrap();
         let wav = fixture_wav();
-        for (token, account) in [
-            ("synthetic-first", "account-first"),
-            ("synthetic-second", "account-second"),
-        ] {
-            fixture_auth(&path, token, Some(account));
+        let credentials = [
+            (fixture_token("account-first"), "account-first"),
+            (fixture_token("account-second"), "account-second"),
+        ];
+        for (token, _) in &credentials {
+            std::fs::write(&path, token).unwrap();
             assert_eq!(
                 backend
                     .upload(
@@ -933,13 +904,10 @@ mod tests {
             );
         }
         let requests = server.join().unwrap();
-        for ((headers, body), (token, account)) in requests.iter().zip([
-            ("synthetic-first", "account-first"),
-            ("synthetic-second", "account-second"),
-        ]) {
+        for ((headers, body), (token, account)) in requests.iter().zip(&credentials) {
             let lower = headers.to_ascii_lowercase();
             assert!(headers.starts_with("POST /backend-api/transcribe HTTP/1.1\r\n"));
-            assert!(lower.contains(&format!("authorization: bearer {token}\r\n")));
+            assert!(headers.contains(&format!("Bearer {token}\r\n")));
             assert!(lower.contains(&format!("chatgpt-account-id: {account}\r\n")));
             assert!(lower.contains("originator: codex desktop\r\n"));
             assert!(lower.contains("user-agent: codex desktop/26.721 (windows; x64)\r\n"));
@@ -969,8 +937,9 @@ mod tests {
     fn redirects_errors_and_large_responses_do_not_leak_or_retry() {
         for status in [302, 401, 429, 500, 200] {
             let directory = tempfile::tempdir().unwrap();
-            let path = directory.path().join("auth.json");
-            fixture_auth(&path, "synthetic-private-token", None);
+            let path = directory.path().join("token");
+            let token = fixture_token("private-account");
+            std::fs::write(&path, &token).unwrap();
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let redirect = TcpListener::bind("127.0.0.1:0").unwrap();
             redirect.set_nonblocking(true).unwrap();
@@ -993,7 +962,7 @@ mod tests {
             });
             let backend = OpenAi::for_test(
                 &Settings {
-                    auth_file: Some(path),
+                    token: Some(fixture_source(&path)),
                     ..Settings::default()
                 },
                 address,
@@ -1008,10 +977,7 @@ mod tests {
                 .err()
                 .unwrap();
             let rendered = format!("{error:#}");
-            assert!(
-                !rendered.contains("synthetic-private-token")
-                    && !rendered.contains("private-provider-detail")
-            );
+            assert!(!rendered.contains(&token) && !rendered.contains("private-provider-detail"));
             assert_eq!(redirect.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
             assert_eq!(
                 server.join().unwrap().accept().unwrap_err().kind(),
@@ -1023,12 +989,12 @@ mod tests {
     #[test]
     fn stalled_service_is_bounded_by_the_operation_deadline() {
         let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("auth.json");
-        fixture_auth(&path, "synthetic-token", None);
+        let path = directory.path().join("token");
+        std::fs::write(&path, fixture_token("account")).unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let backend = OpenAi::for_test(
             &Settings {
-                auth_file: Some(path),
+                token: Some(fixture_source(&path)),
                 ..Settings::default()
             },
             listener.local_addr().unwrap(),
@@ -1054,57 +1020,133 @@ mod tests {
     }
 
     #[test]
-    fn auth_rejects_unsafe_files_modes_and_header_injection() {
+    fn invalid_subscription_tokens_never_upload_or_leak() {
         let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("auth.json");
-        let link = directory.path().join("link.json");
-        fixture_auth(&path, "synthetic-token", Some("account"));
-        symlink(&path, &link).unwrap();
-        assert!(read_auth(&link).is_err());
-        assert!(read_auth(directory.path()).is_err());
-        unsafe extern "C" {
-            fn mkfifo(path: *const std::ffi::c_char, mode: u32) -> i32;
-        }
-        let fifo = directory.path().join("fifo");
-        let name = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
-        assert_eq!(unsafe { mkfifo(name.as_ptr(), 0o600) }, 0);
-        assert!(read_auth(&fifo).is_err());
-        File::create(&path)
+        let path = directory.path().join("token");
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let backend = OpenAi::for_test(
+            &Settings {
+                token: Some(fixture_source(&path)),
+                ..Settings::default()
+            },
+            listener.local_addr().unwrap(),
+        )
+        .unwrap();
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
             .unwrap()
-            .set_len(MAX_AUTH_BYTES + 1)
-            .unwrap();
-        assert!(read_auth(&path).is_err());
-        for content in [
-            r#"{"auth_mode":"apikey","tokens":{"access_token":"private-token"}}"#,
-            r#"{"auth_mode":"chatgpt","authMode":"apikey","tokens":{"access_token":"private-token"}}"#,
-            r#"{"tokens":{"access_token":"private-token\r\nInjected: yes"}}"#,
-            r#"{"tokens":{"access_token":"private-token","account_id":"private-account\n"}}"#,
+            .as_secs();
+        let mut tokens = vec![
+            "sk-private-api-key".into(),
+            "header.invalid-json.signature".into(),
+            fixture_claims(serde_json::json!({"exp": 4_102_444_800u64})),
+            fixture_claims(serde_json::json!({
+                "https://api.openai.com/auth": {"chatgpt_account_id": "private-account"}
+            })),
+        ];
+        for exp in [0, now] {
+            tokens.push(fixture_claims(serde_json::json!({
+                "exp": exp,
+                "https://api.openai.com/auth": {"chatgpt_account_id": "private-account"}
+            })));
+        }
+        for account in [
+            "".to_owned(),
+            " ".into(),
+            "private-account\r\nInjected: yes".into(),
+            "private-é".into(),
+            "a".repeat(257),
         ] {
-            std::fs::write(&path, content).unwrap();
-            let error = read_auth(&path).err().unwrap();
-            assert!(!format!("{error:#}").contains("private-"));
+            tokens.push(fixture_token(&account));
+        }
+        let valid = fixture_token("private-account");
+        tokens.push(format!(
+            "eA.{}.c2ln",
+            URL_SAFE_NO_PAD.encode(
+                serde_json::json!({
+                    "exp": 4_102_444_800u64,
+                    "https://api.openai.com/auth": {"chatgpt_account_id": "private-account"}
+                })
+                .to_string()
+            )
+        ));
+        tokens.extend([
+            format!("{valid}.extra"),
+            format!(".{valid}"),
+            format!("{valid}\nInjected: yes"),
+            "x".repeat(MAX_TOKEN_BYTES + 1),
+        ]);
+        for token in tokens {
+            std::fs::write(&path, &token).unwrap();
+            let error = backend
+                .upload(
+                    &fixture_wav(),
+                    &AtomicBool::new(false),
+                    Instant::now() + Duration::from_secs(3),
+                )
+                .unwrap_err();
+            let rendered = format!("{error:#}");
+            assert!(!rendered.contains(&token) && !rendered.contains("private-"));
+            assert_eq!(listener.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
         }
     }
 
     #[test]
-    fn jwt_account_is_only_a_fallback_and_api_keys_are_not_accepted() {
+    fn failed_or_late_token_lookup_never_uploads() {
         let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("auth.json");
-        let payload = URL_SAFE_NO_PAD
-            .encode(br#"{"https://api.openai.com/auth":{"chatgpt_account_id":"jwt-account"}}"#);
-        let token = format!("header.{payload}.signature");
-        fixture_auth(&path, &token, Some("explicit-account"));
-        assert_eq!(
-            read_auth(&path).unwrap().account_id.as_deref(),
-            Some("explicit-account")
-        );
-        fixture_auth(&path, &token, Some(" "));
-        assert_eq!(
-            read_auth(&path).unwrap().account_id.as_deref(),
-            Some("jwt-account")
-        );
-        std::fs::write(&path, r#"{"OPENAI_API_KEY":"private-key"}"#).unwrap();
-        assert!(read_auth(&path).is_err());
+        let path = directory.path().join("private-token");
+        std::fs::write(&path, fixture_token("account")).unwrap();
+        let script = directory.path().join("lookup.sh");
+        std::fs::write(&script, "sleep 1\ncat \"$1\"\n").unwrap();
+        let failure = directory.path().join("failure.sh");
+        std::fs::write(&failure, "cat \"$1\"\nprintf private-detail >&2\nexit 1\n").unwrap();
+        let sources = [
+            fixture_source(&directory.path().join("private-missing-token")),
+            TokenSource::Command {
+                command: vec![
+                    "sh".into(),
+                    failure.to_str().unwrap().into(),
+                    path.to_str().unwrap().into(),
+                ],
+            },
+            TokenSource::Command {
+                command: vec![
+                    "sh".into(),
+                    script.to_str().unwrap().into(),
+                    path.to_str().unwrap().into(),
+                ],
+            },
+        ];
+        for source in sources {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            listener.set_nonblocking(true).unwrap();
+            let backend = OpenAi::for_test(
+                &Settings {
+                    token: Some(source),
+                    ..Settings::default()
+                },
+                listener.local_addr().unwrap(),
+            )
+            .unwrap();
+            let start = Instant::now();
+            let error = backend
+                .upload(
+                    &fixture_wav(),
+                    &AtomicBool::new(false),
+                    start + Duration::from_millis(100),
+                )
+                .unwrap_err();
+            assert!(start.elapsed() < Duration::from_secs(1));
+            assert!(!format!("{error:#}").contains("private-"));
+            assert_eq!(listener.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
+        }
+    }
+
+    #[test]
+    fn account_identity_accepts_its_exact_size_limit() {
+        let account = "a".repeat(256);
+        assert_eq!(account_from_jwt(&fixture_token(&account)).unwrap(), account);
     }
 
     #[test]
@@ -1224,11 +1266,19 @@ mod tests {
     fn config_cannot_redirect_credentials_or_inject_multipart_fields() {
         assert!(toml::from_str::<Settings>("provider = 'elevenlabs'").is_err());
         assert!(toml::from_str::<Settings>("endpoint = 'http://127.0.0.1'").is_err());
+        assert!(validate(&Settings::default()).is_err());
+        let valid = Settings {
+            token: Some(TokenSource::Command {
+                command: vec!["cat".into()],
+            }),
+            ..Settings::default()
+        };
+        validate(&valid).unwrap();
         for timeout_seconds in [0, 121] {
             assert!(
                 validate(&Settings {
                     timeout_seconds,
-                    ..Settings::default()
+                    ..valid.clone()
                 })
                 .is_err()
             );
@@ -1236,23 +1286,23 @@ mod tests {
         assert!(
             validate(&Settings {
                 language: Some("en\r\n--boundary".into()),
-                ..Settings::default()
+                ..valid.clone()
             })
             .is_err()
         );
-        assert!(OpenAi::for_test(&Settings::default(), "192.0.2.1:80".parse().unwrap()).is_err());
+        assert!(OpenAi::for_test(&valid, "192.0.2.1:80".parse().unwrap()).is_err());
     }
 
     #[test]
     fn cancellation_prevents_audio_upload() {
         let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("auth.json");
-        fixture_auth(&path, "synthetic-token", None);
+        let path = directory.path().join("token");
+        std::fs::write(&path, fixture_token("account")).unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let backend = OpenAi::for_test(
             &Settings {
-                auth_file: Some(path),
+                token: Some(fixture_source(&path)),
                 ..Settings::default()
             },
             listener.local_addr().unwrap(),

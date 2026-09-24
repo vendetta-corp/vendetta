@@ -1,5 +1,6 @@
 mod codex;
 mod config;
+mod credentials;
 mod desktop;
 mod graphics;
 mod history;

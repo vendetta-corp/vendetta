@@ -3253,7 +3253,7 @@ mod tests {
             guild_id: "100".into(),
             category_id: "150".into(),
             channel_id: "200".into(),
-            token: super::super::TokenSource::Env {
+            token: crate::credentials::TokenSource::Env {
                 env: "MUXSCOPE_DISCORD_TEST_TOKEN".into(),
             },
         }
