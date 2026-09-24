@@ -49,8 +49,13 @@ include_title = false # Opt in to sending conversation titles, which may be priv
 # master_project = "muxscope-master" # Omit for worker topics without a Master.
 # [messaging.telegram]
 # owner_id = 123456789
-# pass_item = "pass://SHARE_ID/ITEM_ID" # Token in the selected item's password.
-# token_env = "MUXSCOPE_TELEGRAM_TOKEN" # Alternative to pass_item, never both.
+# token = { env = "MUXSCOPE_TELEGRAM_TOKEN" } # Export before starting the worker.
+# Or choose one credential command; explicitly select its item and field:
+# token = { command = ["pass-cli", "item", "view", "pass://SHARE_ID/ITEM_ID/password"] }
+# token = { command = ["op", "read", "op://Vault/Item/password"] } # 1Password alternative.
+# Commands run as argv, without a shell, and must print only the token to stdout.
+# Authenticate/unlock your manager first. Eight-second timeout; 256-byte output limit.
+# Never put the token itself in config/argv. Muxscope does not log or persist it.
 # Optional Discord, alone or alongside Telegram: private setup category and control channel.
 # Deny @everyone View Channel; explicitly allow only your user and the bot as members.
 # Sync control-channel permissions to the category. Enable Message Content Intent.
@@ -61,8 +66,8 @@ include_title = false # Opt in to sending conversation titles, which may be priv
 # guild_id = "234567890123456789"
 # category_id = "456789012345678901" # Privacy template; project categories are created separately.
 # channel_id = "345678901234567890" # Existing #control text channel in that category.
-# token_env = "MUXSCOPE_DISCORD_TOKEN"
-# pass_item = "pass://SHARE_ID/ITEM_ID" # Alternative to token_env, never both.
+# token = { env = "MUXSCOPE_DISCORD_TOKEN" }
+# token = { command = ["pass-cli", "item", "view", "pass://SHARE_ID/ITEM_ID/password"] }
 # One private category per exact tmux project; one owned text channel per conversation.
 # Recorded category IDs survive restart; uncertain creation is never replayed.
 # Channel names stay stable; pinned cards show state/title, Refresh, Stop, and latest-reply links.

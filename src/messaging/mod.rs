@@ -1,3 +1,4 @@
+mod credentials;
 mod discord;
 mod discord_components;
 mod photo_cache;
@@ -6,6 +7,8 @@ mod questions;
 mod replies;
 pub(crate) mod router;
 pub(crate) mod telegram;
+
+pub use credentials::TokenSource;
 
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -29,8 +32,7 @@ pub struct Settings {
 #[serde(deny_unknown_fields)]
 pub struct TelegramSettings {
     pub owner_id: i64,
-    pub token_env: Option<String>,
-    pub pass_item: Option<String>,
+    pub token: TokenSource,
 }
 
 #[derive(Clone, Deserialize)]
@@ -40,8 +42,7 @@ pub struct DiscordSettings {
     pub guild_id: String,
     pub category_id: String,
     pub channel_id: String,
-    pub token_env: Option<String>,
-    pub pass_item: Option<String>,
+    pub token: TokenSource,
 }
 
 impl Settings {
@@ -68,30 +69,7 @@ pub fn validate(settings: &Settings) -> Result<()> {
             telegram.owner_id > 0,
             "messaging.telegram.owner_id must be positive"
         );
-        ensure!(
-            telegram.token_env.is_some() != telegram.pass_item.is_some(),
-            "Configure exactly one of messaging.telegram.token_env or pass_item"
-        );
-        if let Some(name) = &telegram.token_env {
-            ensure!(
-                !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'),
-                "Invalid messaging Telegram token environment variable"
-            );
-        }
-        if let Some(item) = &telegram.pass_item {
-            let pieces: Vec<_> = item
-                .strip_prefix("pass://")
-                .unwrap_or_default()
-                .split('/')
-                .collect();
-            ensure!(
-                pieces.len() == 2
-                    && pieces
-                        .iter()
-                        .all(|part| !part.is_empty() && !part.chars().any(char::is_whitespace)),
-                "messaging.telegram.pass_item must identify one Proton Pass item"
-            );
-        }
+        telegram.token.validate()?;
     }
     if let Some(discord) = &settings.discord {
         for (field, value) in [
@@ -111,27 +89,7 @@ pub fn validate(settings: &Settings) -> Result<()> {
             discord.category_id != discord.channel_id,
             "messaging.discord.category_id and channel_id must be distinct"
         );
-        ensure!(
-            discord.token_env.is_some() != discord.pass_item.is_some(),
-            "Configure exactly one of messaging.discord.token_env or pass_item"
-        );
-        if let Some(name) = &discord.token_env {
-            ensure!(
-                !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'),
-                "Invalid messaging Discord token environment variable"
-            );
-        }
-        if let Some(item) = &discord.pass_item {
-            let mut pieces = item.strip_prefix("pass://").unwrap_or_default().split('/');
-            ensure!(
-                matches!((pieces.next(), pieces.next(), pieces.next()),
-                    (Some(share), Some(item), None)
-                    if !share.is_empty() && !item.is_empty()
-                        && !share.chars().any(char::is_whitespace)
-                        && !item.chars().any(char::is_whitespace)),
-                "messaging.discord.pass_item must identify one Proton Pass item"
-            );
-        }
+        discord.token.validate()?;
     }
     Ok(())
 }
@@ -460,15 +418,16 @@ mod tests {
                 guild_id: "234567890123456789".into(),
                 category_id: "456789012345678901".into(),
                 channel_id: "345678901234567890".into(),
-                token_env: Some("MUXSCOPE_DISCORD_TEST_TOKEN".into()),
-                pass_item: None,
+                token: TokenSource::Env {
+                    env: "MUXSCOPE_DISCORD_TEST_TOKEN".into(),
+                },
             }),
             ..Settings::default()
         }
     }
 
     #[test]
-    fn discord_configuration_requires_exact_scope_and_one_credential_source() {
+    fn discord_configuration_requires_exact_scope_and_valid_token_source() {
         let mut settings = discord_settings();
         validate(&settings).unwrap();
         settings.socket = None;
@@ -488,13 +447,22 @@ mod tests {
             settings.discord.as_ref().unwrap().channel_id.clone();
         assert!(validate(&settings).is_err());
         settings = discord_settings();
-        settings.discord.as_mut().unwrap().pass_item = Some("pass://share/item".into());
+        settings.discord.as_mut().unwrap().token = TokenSource::Env {
+            env: "INVALID-NAME".into(),
+        };
         assert!(validate(&settings).is_err());
-        settings.discord.as_mut().unwrap().token_env = None;
+        settings.discord.as_mut().unwrap().token = TokenSource::Command {
+            command: vec![
+                "pass-cli".into(),
+                "item".into(),
+                "view".into(),
+                "pass://share/item/password".into(),
+            ],
+        };
         validate(&settings).unwrap();
-        settings.discord.as_mut().unwrap().pass_item = Some("pass://share/item/other".into());
-        assert!(validate(&settings).is_err());
-        settings.discord.as_mut().unwrap().pass_item = None;
+        settings.discord.as_mut().unwrap().token = TokenSource::Command {
+            command: Vec::new(),
+        };
         assert!(validate(&settings).is_err());
     }
 }

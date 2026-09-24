@@ -138,21 +138,8 @@ pub(crate) struct Discord {
 impl Discord {
     pub(crate) fn connect(settings: &DiscordSettings, stop: Arc<AtomicBool>) -> Result<Self> {
         check_stop(&stop)?;
-        let token = match (&settings.token_env, &settings.pass_item) {
-            (Some(name), None) => {
-                ensure!(
-                    !name.is_empty()
-                        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'),
-                    "Invalid Discord credential environment variable"
-                );
-                std::env::var(name).map_err(|_| {
-                    anyhow!("Discord credential environment variable is unavailable")
-                })?
-            }
-            (None, Some(item)) => super::telegram::load_pass(item, &stop)?,
-            _ => bail!("Configure exactly one Discord credential source"),
-        };
-        let mut client = Self::new(settings, token.trim().to_owned(), stop)?;
+        let token = settings.token.load(&stop)?;
+        let mut client = Self::new(settings, token, stop)?;
         client.verify_identity()?;
         let response = client.request("GET", "/gateway/bot", None, true)?;
         let url = response["url"]
@@ -3266,8 +3253,9 @@ mod tests {
             guild_id: "100".into(),
             category_id: "150".into(),
             channel_id: "200".into(),
-            token_env: None,
-            pass_item: None,
+            token: super::super::TokenSource::Env {
+                env: "MUXSCOPE_DISCORD_TEST_TOKEN".into(),
+            },
         }
     }
 

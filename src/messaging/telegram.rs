@@ -9,9 +9,7 @@ use serde_json::{Value, json};
 use std::{
     collections::hash_map::RandomState,
     hash::BuildHasher,
-    io::{ErrorKind, Read},
-    os::{fd::AsRawFd, unix::process::CommandExt},
-    process::{Command, Stdio},
+    io::Read,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -24,9 +22,7 @@ use std::{
 mod rendering;
 
 const HTTP_TIMEOUT: Duration = Duration::from_secs(8);
-const CREDENTIAL_TIMEOUT: Duration = Duration::from_secs(8);
 const MAX_RESPONSE: u64 = 2 * 1024 * 1024;
-const MAX_CREDENTIAL: usize = 256;
 const STOP_INTERVAL: Duration = Duration::from_millis(25);
 const MAX_RETRY_AFTER: u64 = 3;
 const MAX_FILE_ID: usize = 512;
@@ -74,23 +70,8 @@ impl Telegram {
             settings.owner_id > 0,
             "Telegram owner must be a positive numeric user ID"
         );
-        let token = match (&settings.token_env, &settings.pass_item) {
-            (Some(name), None) => {
-                ensure!(
-                    !name.is_empty()
-                        && name
-                            .bytes()
-                            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_'),
-                    "Invalid Telegram credential environment variable"
-                );
-                std::env::var(name).map_err(|_| {
-                    anyhow!("Telegram credential environment variable is unavailable")
-                })?
-            }
-            (None, Some(item)) => load_pass(item, &stop)?,
-            _ => bail!("Configure exactly one Telegram credential source"),
-        };
-        let client = Self::new(token.trim().to_owned(), settings.owner_id, stop)?;
+        let token = settings.token.load(&stop)?;
+        let client = Self::new(token, settings.owner_id, stop)?;
         client.verify_identity()?;
         Ok(client)
     }
@@ -1230,110 +1211,13 @@ fn wait_until(deadline: Instant, stop: &AtomicBool) -> Result<()> {
     }
 }
 
-pub(super) fn load_pass(item: &str, stop: &AtomicBool) -> Result<String> {
-    let valid = item.strip_prefix("pass://").is_some_and(|item| {
-        let mut parts = item.split('/');
-        matches!((parts.next(), parts.next(), parts.next()), (Some(share), Some(item), None)
-            if !share.is_empty() && !item.is_empty() && !share.chars().any(char::is_whitespace) && !item.chars().any(char::is_whitespace))
-    });
-    ensure!(
-        valid,
-        "Telegram pass_item must identify one exact Proton Pass item"
-    );
-    check_stop(stop)?;
-    let mut command = Command::new("pass-cli");
-    command
-        .args(["item", "view", &format!("{item}/password")])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    // Inherit PROTON_PASS_* configuration. Never enumerate a vault or fall back
-    // to a similarly named item, and never place the returned token in argv.
-    let parent = std::process::id() as i32;
-    unsafe {
-        command.pre_exec(move || {
-            unsafe extern "C" {
-                fn prctl(option: i32, arg2: usize, arg3: usize, arg4: usize, arg5: usize) -> i32;
-                fn getppid() -> i32;
-            }
-            if prctl(1, 9, 0, 0, 0) != 0 || getppid() != parent {
-                return Err(std::io::Error::other("Messaging worker exited"));
-            }
-            Ok(())
-        });
-    }
-    let mut child = command
-        .spawn()
-        .map_err(|_| anyhow!("Could not start Telegram credential lookup"))?;
-    let result = (|| -> Result<String> {
-        let mut stdout = child
-            .stdout
-            .take()
-            .ok_or_else(|| anyhow!("Telegram credential output unavailable"))?;
-        // Nonblocking pipe reads avoid both output-buffer deadlocks and leaked
-        // reader threads when a credential command stalls or inherits a pipe.
-        unsafe extern "C" {
-            fn fcntl(fd: i32, command: i32, ...) -> i32;
-        }
-        let fd = stdout.as_raw_fd();
-        let flags = unsafe { fcntl(fd, 3) };
-        ensure!(
-            flags >= 0 && unsafe { fcntl(fd, 4, flags | 0x800) } >= 0,
-            "Could not bound Telegram credential output"
-        );
-        let deadline = Instant::now() + CREDENTIAL_TIMEOUT;
-        let mut output = Vec::with_capacity(MAX_CREDENTIAL);
-        let mut exited = false;
-        let mut eof = false;
-        loop {
-            check_stop(stop)?;
-            ensure!(
-                Instant::now() < deadline,
-                "Telegram credential lookup timed out"
-            );
-            let mut buffer = [0; MAX_CREDENTIAL + 1];
-            match stdout.read(&mut buffer) {
-                Ok(0) => eof = true,
-                Ok(count) => {
-                    ensure!(
-                        output.len() + count <= MAX_CREDENTIAL,
-                        "Telegram credential output exceeds limit"
-                    );
-                    output.extend_from_slice(&buffer[..count]);
-                }
-                Err(error)
-                    if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted) => {}
-                Err(_) => bail!("Could not read Telegram credential output"),
-            }
-            if !exited
-                && let Some(status) = child
-                    .try_wait()
-                    .map_err(|_| anyhow!("Telegram credential lookup failed"))?
-            {
-                ensure!(status.success(), "Telegram credential lookup failed");
-                exited = true;
-            }
-            if exited && eof {
-                return String::from_utf8(output)
-                    .map_err(|_| anyhow!("Telegram credential is not UTF-8"));
-            }
-            thread::sleep(STOP_INTERVAL);
-        }
-    })();
-    if result.is_err() {
-        let _ = child.kill();
-    }
-    let _ = child.wait();
-    result
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use base64::Engine;
     use std::{
         collections::VecDeque,
-        io::Write,
+        io::{ErrorKind, Write},
         net::{TcpListener, TcpStream},
         sync::mpsc,
     };
@@ -1505,8 +1389,9 @@ mod tests {
     fn settings() -> TelegramSettings {
         TelegramSettings {
             owner_id: 42,
-            token_env: None,
-            pass_item: None,
+            token: super::super::TokenSource::Env {
+                env: "MUXSCOPE_TEST_TELEGRAM_TOKEN".to_owned(),
+            },
         }
     }
 

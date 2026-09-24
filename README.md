@@ -174,17 +174,30 @@ master_project = "muxscope-master" # Optional; omit to have no Master.
 
 [messaging.telegram]
 owner_id = 123456789 # Your positive numeric Telegram user ID.
-pass_item = "pass://SHARE_ID/ITEM_ID"
-# Alternatively, replace pass_item with token_env = "MUXSCOPE_TELEGRAM_TOKEN".
+token = { env = "MUXSCOPE_TELEGRAM_TOKEN" }
+# Or use a credential command; select the exact item and field explicitly:
+# token = { command = ["pass-cli", "item", "view", "pass://SHARE_ID/ITEM_ID/password"] }
 ```
 
-The owner is explicitly pinned, never first-user-wins. Store the BotFather token
-in the selected Proton Pass item's **password**, or export the configured token
-environment variable before starting the worker. Exactly one credential source is
-required. `pass-cli` must already be authenticated and unlocked; its existing
-`PROTON_PASS_*` environment configuration is inherited. Tokens remain in memory:
-Muxscope does not write a Telegram credential file or pass the token in command
-arguments. Rotate it in the credential source and restart the notification worker.
+The owner is explicitly pinned, never first-user-wins. `token` declares where to
+read the **bot token**, independently of the password manager. Configure exactly
+one source: `env` names an environment variable exported before worker startup;
+`command` is an executable and its argument array, whose stdout must contain only
+the token (surrounding whitespace is trimmed). Muxscope does not interpret a shell
+command, expand variables, or assume which item field contains the token.
+
+For Proton Pass, the example explicitly reads the item's `password` field. For
+1Password, use `token = { command = ["op", "read", "op://Vault/Item/password"] }`.
+Other credential managers work through their own CLI or a local helper that
+prints just the selected secret. Authenticate/unlock the manager before starting
+the worker; commands inherit its environment and cannot prompt through stdin.
+The command must exit successfully within eight seconds and emit at most 256
+bytes. Environment-sourced tokens have the same size bound. Do not place the
+token itself in the config or command arguments.
+
+Tokens remain in memory, never in Muxscope state or logs. Command stderr is
+discarded and lookup failures do not reveal command arguments or output. Rotate
+the token in its source and restart the notification worker.
 Stop any other poller for that bot before enabling this one.
 
 #### Discord setup
@@ -220,12 +233,14 @@ owner_id = "123456789012345678"
 guild_id = "234567890123456789"
 category_id = "456789012345678901" # Setup/privacy template category, containing #control.
 channel_id = "345678901234567890"
-token_env = "MUXSCOPE_DISCORD_TOKEN"
-# Alternatively use pass_item = "pass://SHARE_ID/ITEM_ID", never both.
+token = { env = "MUXSCOPE_DISCORD_TOKEN" }
+# Or select an exact credential field through your manager's CLI:
+# token = { command = ["pass-cli", "item", "view", "pass://SHARE_ID/ITEM_ID/password"] }
 ```
 
-Use a **bot token**, not a user-account token. Export it before starting the worker,
-or put it in the selected Proton Pass item's password. Credentials stay in memory.
+Use a **bot token**, not a user-account token. The same `token = { env = ... }`
+or `token = { command = [...] }` sources and safeguards apply as for Telegram.
+Credentials stay in memory.
 No inbound HTTP endpoint is required: Discord events arrive over an outbound
 [Gateway connection](https://docs.discord.com/developers/events/gateway).
 Restart the notification worker after changing configuration.
