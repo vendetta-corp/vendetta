@@ -260,11 +260,100 @@ pub fn ancestor(mut pid: u32, processes: &HashMap<u32, (u32, String)>, name: &st
     None
 }
 
-fn is_omp_worker(command_line: &[u8]) -> bool {
-    command_line
-        .split(|byte| *byte == 0)
-        .nth(1)
-        .is_some_and(|argument| argument.starts_with(b"__omp_worker_"))
+fn is_omp_service(command_line: &[u8]) -> bool {
+    let mut args = command_line.split(|byte| *byte == 0).skip(1).peekable();
+    if args
+        .peek()
+        .is_some_and(|arg| arg.starts_with(b"__omp_worker_"))
+    {
+        return true;
+    }
+    while let Some(argument) = args.next() {
+        let Ok(argument) = std::str::from_utf8(argument) else {
+            return false;
+        };
+        if matches!(argument, "--" | "--help" | "-h" | "--version" | "-v") {
+            return false;
+        }
+        if !argument.starts_with('-') {
+            return matches!(argument, "browser-relay" | "auth-broker" | "auth-gateway");
+        }
+        // OMP routes the first positional argument, skipping flag values. Never
+        // search later prompts, explicit `launch` arguments, or values for modes.
+        if argument.starts_with("--") && argument.contains('=') {
+            continue;
+        }
+        if matches!(
+            argument,
+            "--cwd"
+                | "--config"
+                | "--add-dir"
+                | "--mode"
+                | "--fork"
+                | "--provider"
+                | "--model"
+                | "--smol"
+                | "--slow"
+                | "--plan"
+                | "--prewalk-into"
+                | "--plan-yolo-into"
+                | "--max-time"
+                | "--service-tier"
+                | "--api-key"
+                | "--system-prompt"
+                | "--system-prompt-template"
+                | "--append-system-prompt"
+                | "--provider-session-id"
+                | "--prompt-cache-key"
+                | "--session-dir"
+                | "--models"
+                | "--tools"
+                | "--thinking"
+                | "--export"
+                | "--hook"
+                | "--extension"
+                | "-e"
+                | "--trusted-extension"
+                | "--plugin-dir"
+                | "--skills"
+                | "--approval-mode"
+                | "--profile"
+                | "--alias"
+        ) {
+            args.next();
+        } else if !matches!(
+            argument,
+            "--allow-home"
+                | "--continue"
+                | "--from-claude"
+                | "--from-codex"
+                | "--no-session"
+                | "--no-tools"
+                | "--no-lsp"
+                | "--no-pty"
+                | "--hide-thinking"
+                | "--advisor"
+                | "--external-thinking"
+                | "--prewalk"
+                | "--no-prewalk"
+                | "--plan-yolo"
+                | "--print"
+                | "--print-thoughts"
+                | "--no-extensions"
+                | "--no-skills"
+                | "--no-rules"
+                | "--no-title"
+                | "--auto-approve"
+                | "--yolo"
+        ) && (argument.starts_with("--") || argument == "-r")
+            && args.peek().is_some_and(|value| !value.starts_with(b"-"))
+        {
+            // Optional values and unknown long options consume a non-flag
+            // value in OMP's CLI dispatcher too.
+            args.next();
+        }
+    }
+    false
 }
 
 pub(crate) fn named_provider(name: &str) -> Option<&'static str> {
@@ -303,6 +392,9 @@ pub(crate) fn python_entrypoint(command_line: &[u8]) -> Option<&str> {
 
 /// Match executable identities, never agent names buried in prompts or shell arguments.
 pub fn process_provider(name: &str, command_line: &[u8]) -> Option<&'static str> {
+    if name == "omp" && is_omp_service(command_line) {
+        return None;
+    }
     if let Some(provider) = named_provider(name) {
         return Some(provider);
     }
@@ -377,6 +469,11 @@ impl Monitor {
                 Vec::new()
             };
             let detected = process_provider(name, &command_line);
+            // Exclude services before hook fallback: old hook records must not
+            // turn an explicitly non-conversational OMP process into an agent.
+            if name == "omp" && detected.is_none() {
+                continue;
+            }
             let hook = hooks
                 .get(&pid)
                 .into_iter()
@@ -393,7 +490,7 @@ impl Monitor {
             else {
                 continue;
             };
-            if provider == "omp" && is_omp_worker(&command_line) {
+            if name != "omp" && provider == "omp" && is_omp_service(&command_line) {
                 continue;
             }
             let mut best: Option<(String, Signal)> = None;
@@ -509,13 +606,43 @@ mod tests {
     use super::*;
     use serde_json::json;
     #[test]
-    fn ignores_internal_omp_worker_mode_without_hiding_interactive_agents() {
-        assert!(is_omp_worker(b"/bin/omp\0__omp_worker_mnemopi_embed\0"));
-        assert!(!is_omp_worker(b"omp\0"));
-        assert!(!is_omp_worker(
-            b"omp\0--prompt\0Explain __omp_worker_embed\0"
-        ));
-        assert!(!is_omp_worker(b"/tmp/__omp_worker_test/omp\0"));
+    fn omp_service_entrypoints_are_not_conversational_agents() {
+        for args in [
+            b"/home/me/.local/bin/omp\0browser-relay\0--port\09224\0".as_slice(),
+            b"omp\0auth-broker\0serve\0",
+            b"omp\0auth-gateway\0serve\0",
+            b"omp\0__omp_worker_mnemopi_embed\0",
+            b"omp\0--profile\0master\0browser-relay\0--port\09224\0",
+            b"omp\0--cwd=/tmp\0--no-session\0auth-broker\0serve\0",
+        ] {
+            assert_eq!(process_provider("omp", args), None, "{args:?}");
+        }
+    }
+    #[test]
+    fn omp_service_words_in_prompts_and_flag_values_remain_agents() {
+        for args in [
+            b"omp\0".as_slice(),
+            b"omp\0--continue\0",
+            b"omp\0--model\0openai-codex/gpt-6-astra\0",
+            b"omp\0launch\0browser-relay\0",
+            b"omp\0--\0browser-relay\0",
+            b"omp\0Explain browser-relay\0",
+            b"omp\0Explain\0auth-broker\0",
+            b"omp\0--prompt\0auth-gateway\0",
+            b"omp\0--model\0browser-relay\0",
+            b"omp\0--system-prompt\0--no-session\0Explain\0auth-gateway\0",
+            b"omp\0--resume\0auth-broker\0",
+            b"omp\0--prompt\0Explain __omp_worker_embed\0",
+            b"/tmp/__omp_worker_test/omp\0",
+        ] {
+            assert_eq!(process_provider("omp", args), Some("omp"), "{args:?}");
+        }
+        for provider in ["codex", "claude", "opencode", "gemini", "aider"] {
+            assert_eq!(
+                process_provider(provider, b"agent\0browser-relay\0"),
+                Some(provider)
+            );
+        }
     }
     #[test]
     fn runtime_detection_uses_entry_points_not_prompt_contents() {

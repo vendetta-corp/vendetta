@@ -7,7 +7,7 @@ use crate::{
 };
 use anyhow::{Context, Result, bail, ensure};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
@@ -21,6 +21,59 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum InputBlockReason {
+    Unavailable,
+    AmbiguousPane,
+    OwnTerminal,
+    NotForeground,
+    Approval,
+    UnknownState,
+    QuestionPending,
+    NativeInspection,
+}
+
+impl InputBlockReason {
+    pub(crate) fn message(self) -> &'static str {
+        match self {
+            Self::Unavailable => {
+                "Input is unavailable; refresh the agent status before trying again."
+            }
+            Self::AmbiguousPane => {
+                "Multiple agents share this pane, so input cannot be safely directed."
+            }
+            Self::OwnTerminal => "This agent shares the control process's own terminal.",
+            Self::NotForeground => "This agent does not own the foreground terminal.",
+            Self::Approval => {
+                "A provider approval requires human interaction in the agent terminal."
+            }
+            Self::UnknownState => {
+                "The agent state does not allow this input; inspect its terminal."
+            }
+            Self::QuestionPending => {
+                "A pending question must be answered through its native dialog."
+            }
+            Self::NativeInspection => "The native question state could not be safely inspected.",
+        }
+    }
+
+    fn from_error(error: anyhow::Error) -> Self {
+        error
+            .downcast_ref::<Self>()
+            .copied()
+            .unwrap_or(Self::Unavailable)
+    }
+}
+
+impl std::fmt::Display for InputBlockReason {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.message())
+    }
+}
+
+impl std::error::Error for InputBlockReason {}
 
 #[derive(Clone, PartialEq, Eq)]
 struct Identity {
@@ -141,6 +194,8 @@ struct Id {
 struct Read {
     id: String,
     lines: Option<u32>,
+    #[serde(default)]
+    check_input: bool,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -345,10 +400,7 @@ impl Control {
 
     fn controllable(&mut self, id: &str) -> Result<(Pane, Agent)> {
         let (pane, agent) = self.resolve(id)?;
-        ensure!(
-            pane.agents.len() == 1,
-            "Multiple agents share this pane; input is ambiguous"
-        );
+        ensure!(pane.agents.len() == 1, InputBlockReason::AmbiguousPane);
         let processes = codex::processes();
         ensure!(
             processes
@@ -361,7 +413,7 @@ impl Control {
         for _ in 0..128 {
             ensure!(
                 parent != agent.pid && parent != pane.pid,
-                "Cannot control the master agent's own terminal"
+                InputBlockReason::OwnTerminal
             );
             if parent == 0 {
                 ancestry_complete = true;
@@ -385,7 +437,7 @@ impl Control {
             .collect();
         ensure!(
             fields.len() > 5 && fields[2] == fields[5] && fields[4] != "0",
-            "Agent does not own the foreground terminal"
+            InputBlockReason::NotForeground
         );
         Ok((pane, agent))
     }
@@ -395,10 +447,46 @@ impl Control {
         ensure!(
             matches!(agent.state, State::Idle | State::Input)
                 || (allow_running && agent.state == State::Running),
-            "Agent is {:?}; approval or unknown states require human interaction, and this operation may require an idle agent",
-            agent.state
+            if agent.state == State::Approval {
+                InputBlockReason::Approval
+            } else {
+                InputBlockReason::UnknownState
+            }
         );
         Ok((pane, agent))
+    }
+
+    fn prompt_preflight(
+        &mut self,
+        id: &str,
+        allow_running: bool,
+    ) -> Result<Target, InputBlockReason> {
+        let (pane, agent) = self
+            .writable(id, allow_running)
+            .map_err(InputBlockReason::from_error)?;
+        if agent.question_pending {
+            return Err(InputBlockReason::QuestionPending);
+        }
+        let start = &self
+            .agents
+            .get(id)
+            .ok_or(InputBlockReason::Unavailable)?
+            .start;
+        let inspection = crate::interactive::inspect(&agent, start)
+            .map_err(|_| InputBlockReason::NativeInspection)?;
+        if inspection.is_some_and(|inspection| inspection.question.is_some()) {
+            return Err(InputBlockReason::QuestionPending);
+        }
+        // A missing optional bridge is valid for text input. Pin the terminal,
+        // then repeat all identity, foreground, state and observed-question guards.
+        let target = Target::new(&pane).map_err(|_| InputBlockReason::Unavailable)?;
+        let (_, agent) = self
+            .writable(id, allow_running)
+            .map_err(InputBlockReason::from_error)?;
+        if agent.question_pending {
+            return Err(InputBlockReason::QuestionPending);
+        }
+        Ok(target)
     }
 
     fn close_agent(&mut self, id: &str) -> Result<Value> {
@@ -503,9 +591,13 @@ impl Control {
                 while !text.is_char_boundary(start) {
                     start += 1;
                 }
-                Ok(
-                    json!({"id":args.id,"text":&text[start..],"truncated":start > 0,"untrusted":true}),
-                )
+                let mut result = json!({"id":args.id,"text":&text[start..],"truncated":start > 0,"untrusted":true});
+                if args.check_input {
+                    let reason = self.prompt_preflight(&args.id, true).err();
+                    result["input_ready"] = json!(reason.is_none());
+                    result["input_blocked_reason"] = json!(reason);
+                }
+                Ok(result)
             }
             "read_agent_messages" => {
                 let args: ReadMessages = serde_json::from_value(arguments)?;
@@ -624,45 +716,26 @@ impl Control {
             }
             "send_message" => {
                 let args: Send = serde_json::from_value(arguments)?;
-                let ready: Result<Target> = (|| {
-                    ensure!(
-                        !args.text.trim().is_empty() && args.text.len() <= 64 * 1024,
-                        "text must contain 1..65536 bytes"
-                    );
-                    ensure!(
-                        !args
-                            .text
-                            .chars()
-                            .any(|c| c.is_control() && c != '\n' && c != '\t'),
-                        "Control characters are not allowed in prompts"
-                    );
-                    let (pane, agent) = self.writable(&args.id, !args.require_idle)?;
-                    ensure!(
-                        !agent.question_pending,
-                        "Structured questions must be answered through their native dialog"
-                    );
-                    let start = &self
-                        .agents
-                        .get(&args.id)
-                        .context("Agent identity unavailable")?
-                        .start;
-                    ensure!(
-                        crate::interactive::inspect(&agent, start)?
-                            .is_none_or(|inspection| inspection.question.is_none()),
-                        "Structured questions must be answered through their native dialog"
-                    );
-                    let target = Target::new(&pane)?;
-                    let (_, agent) = self.writable(&args.id, !args.require_idle)?;
-                    ensure!(
-                        !agent.question_pending,
-                        "A structured question opened before prompt submission"
-                    );
-                    Ok(target)
-                })();
+                let valid_text = !args.text.trim().is_empty()
+                    && args.text.len() <= 64 * 1024
+                    && !args
+                        .text
+                        .chars()
+                        .any(|c| c.is_control() && c != '\n' && c != '\t');
+                let ready = if valid_text {
+                    self.prompt_preflight(&args.id, !args.require_idle)
+                } else {
+                    Err(InputBlockReason::Unavailable)
+                };
                 // All checks above are read-only. Unlike a failure after submit
                 // starts, their rejection cannot leave uncertain terminal input.
-                let Ok(target) = ready else {
-                    return Ok(json!({"id":args.id,"submitted":false,"rejected":true}));
+                let target = match ready {
+                    Ok(target) => target,
+                    Err(reason) => {
+                        return Ok(
+                            json!({"id":args.id,"submitted":false,"rejected":true,"reason":reason}),
+                        );
+                    }
                 };
                 target.submit(&self.tmux, &args.text)?;
                 Ok(json!({"id":args.id,"submitted":true,"completed":false}))

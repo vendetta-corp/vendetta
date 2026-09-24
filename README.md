@@ -90,9 +90,9 @@ An existing tmux server is required.
 | Tool | Behavior |
 | --- | --- |
 | `list_agents` | List detected agents with connection-local handles, states, projects, pane locations, and stable conversation/process keys. Linked panes are deduplicated. |
-| `read_agent` | Read up to 2,000 terminal lines (default 200), bounded to 256 KiB. This is terminal output, not a complete conversation transcript. |
+| `read_agent` | Read up to 2,000 terminal lines (default 200), bounded to 256 KiB. Set `check_input = true` to also obtain `input_ready` and a safe `input_blocked_reason` from the same preflight used by prompt submission. This is terminal output, not a complete conversation transcript. |
 | `read_agent_messages` | Read new completed assistant text from an exact OMP/Codex conversation. Omit `cursor` to establish a baseline without replaying history; pass the returned cursor to continue. |
-| `send_message` | Paste literal prompt text and press Enter on an idle, waiting (`input`), or running agent without sending an interrupt. Set `require_idle = true` to reject running targets. `submitted = true` means submitted, not completed. `submitted = false, rejected = true` confirms rejection before terminal submission; an error after submission starts remains uncertain. |
+| `send_message` | Paste literal prompt text and press Enter on an idle, waiting (`input`), or running agent without sending an interrupt. Set `require_idle = true` to reject running targets. `submitted = true` means submitted, not completed. `submitted = false, rejected = true` confirms rejection before terminal submission and includes a safe `reason` code; an error after submission starts remains uncertain. |
 | `interrupt_agent` | Send Ctrl+C to a running, idle, or waiting agent without closing its window. |
 | `close_agent` | With explicit owner authorization, send SIGTERM once to the exact pinned agent PID and wait up to five seconds for confirmed exit. Does not signal other processes or remove conversation files. Direct-exec tmux panes may end naturally; shell-hosted panes remain. No escalation or automatic retry. |
 | `create_agent` | Launch Codex, omp, Claude Code, or OpenCode in a new detached tmux session, using `provider`, an existing absolute `cwd`, and a unique `project` session name. No initial prompt or permission-bypass flags. |
@@ -140,6 +140,10 @@ panes, background agents, stale handles, and the master's own ancestor terminal.
 Observer hooks/extensions are needed for writable activity states. Gemini uses its
 native hooks; Aider requires the verified opt-in launcher. Unobserved processes
 remain readable but not writable.
+
+OMP helper services (`browser-relay`, `auth-broker`, `auth-gateway`, and internal
+workers) are excluded from agent discovery; they do not make their parent agent's
+pane appear to contain multiple conversations.
 
 Terminal control is not a provider-native task API: observer state can lag, terminal
 input and provider state changes are not atomic, and output may contain secrets or
@@ -350,8 +354,11 @@ guessing. A uniquely matching `master_project` assigns the **Master** role and
 topic name to that agent, regardless of provider; it does not own Telegram.
 
 - `/agents` lists live agents with their providers; `/help` explains the commands. Neither requires Master.
-- `/status` reports the selected agent's state; `/read` returns a labelled,
-  read-only, untrusted terminal snapshot; `/stop` interrupts a running agent.
+- `/status` checks remote-input readiness, not just activity. It reports ambiguity,
+  foreground ownership, approval/question, or inspection blockers rather than
+  inviting a prompt that cannot be accepted. Readiness is a snapshot; submission
+  rechecks the target. `/read` returns a labelled, read-only, untrusted terminal
+  snapshot; `/stop` interrupts a running agent.
 - `/delete` in a bound topic terminates its exact live agent, waits for confirmed
   exit, then deletes the Telegram topic and all its messages. This can abandon
   running work; send it as a normal message, not a reply to a question. It never

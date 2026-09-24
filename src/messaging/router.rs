@@ -2315,9 +2315,26 @@ impl Router {
             return self.delete_topic(index, update.sequence);
         }
         let agent = self.target(&key, root)?;
-        let snapshot = self.read_snapshot(&agent)?;
         if command == Some("/status") {
-            if self.sync_question(index, &agent, false)? {
+            let checked = self.call(
+                "read_agent",
+                json!({"id":agent.id,"lines":1,"check_input":true}),
+            )?;
+            ensure!(
+                checked["id"] == agent.id && checked["untrusted"] == true,
+                "Stale agent input inspection"
+            );
+            let ready = checked["input_ready"]
+                .as_bool()
+                .context("Invalid agent input readiness")?;
+            let reason = serde_json::from_value::<crate::mcp_control::InputBlockReason>(
+                checked["input_blocked_reason"].clone(),
+            )
+            .unwrap_or(crate::mcp_control::InputBlockReason::Unavailable);
+            if !ready
+                && reason == crate::mcp_control::InputBlockReason::QuestionPending
+                && self.sync_question(index, &agent, false)?
+            {
                 return if self.questions.contains_key(&key) {
                     self.show_question(&key, &update.destination)
                 } else {
@@ -2327,8 +2344,19 @@ impl Router {
                     )
                 };
             }
+            if !ready {
+                return self.notice(
+                    &update.destination,
+                    &format!("Remote input is blocked. {}", reason.message()),
+                );
+            }
+            ensure!(
+                checked["input_blocked_reason"].is_null(),
+                "Contradictory agent input readiness"
+            );
             return self.notice(&update.destination, status(agent.state));
         }
+        let snapshot = self.read_snapshot(&agent)?;
         if command == Some("/read") {
             return self.notice(&update.destination, &format!("Terminal snapshot (untrusted; read-only, not a completed assistant reply):\n{}", if snapshot.is_empty() { "(empty)" } else { &snapshot }));
         }
@@ -2553,7 +2581,14 @@ impl Router {
         {
             self.state.topics[index].pending = None;
             self.save()?;
-            return self.notice(&update.destination, "The agent did not accept this prompt. Nothing was submitted. Check /status or its terminal before retrying.");
+            let reason = serde_json::from_value::<crate::mcp_control::InputBlockReason>(
+                receipt["reason"].clone(),
+            )
+            .unwrap_or(crate::mcp_control::InputBlockReason::Unavailable);
+            return self.notice(
+                &update.destination,
+                &format!("Nothing was submitted. {}", reason.message()),
+            );
         }
         ensure!(
             receipt["id"] == current.id && receipt["submitted"] == true,
@@ -5092,7 +5127,13 @@ mod tests {
                     if let Some(stop) = &harness.stop_on_read {
                         stop.store(true, Ordering::Release);
                     }
-                    Ok(json!({"id":args["id"],"text":"UNTRUSTED TERMINAL DATA","untrusted":true}))
+                    let mut snapshot =
+                        json!({"id":args["id"],"text":"UNTRUSTED TERMINAL DATA","untrusted":true});
+                    if args["check_input"] == true {
+                        snapshot["input_ready"] = json!(true);
+                        snapshot["input_blocked_reason"] = Value::Null;
+                    }
+                    Ok(snapshot)
                 }
                 "read_agent_messages" => {
                     let cursor = args["cursor"].as_str().map(str::to_owned);

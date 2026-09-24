@@ -115,6 +115,7 @@ def main():
         hooks = state / 'muxscope'
         history = hooks / 'history'
         history.mkdir(parents=True)
+        hooks.chmod(0o700)
         fake_bin = temp / 'bin'
         fake_bin.mkdir()
         launch_log = temp / 'launches.jsonl'
@@ -179,7 +180,7 @@ with open(received, 'ab', buffering=0) as log:
         )
         message_fixture.chmod(0o755)
         close_fixture = temp / 'close-agent.py'
-        close_fixture.write_text('''import ctypes, json, os, pathlib, signal, subprocess, sys, time
+        close_fixture.write_text('''import ctypes, json, os, pathlib, select, signal, subprocess, sys, time, tty
 mode, hooks, ready, signals, socket, binary = sys.argv[1:]
 ctypes.CDLL(None).prctl(15, b"bash" if mode == "shell" else b"omp", 0, 0, 0)
 if mode == "background":
@@ -187,7 +188,7 @@ if mode == "background":
 pid = os.getpid()
 start = pathlib.Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[19]
 hook = dict(provider="omp", pid=pid, process_start=start, session_id=pathlib.Path(ready).name,
-            state=mode if mode in ("running", "approval") else "input" if mode == "question" else "idle",
+            state=mode if mode in ("running", "approval") else "input" if mode in ("question", "ambiguous") else "idle",
             question_pending=mode == "question", detail="Owned close fixture", updated_ms=int(time.time()*1000))
 path = pathlib.Path(hooks) / (str(pid) + ".json")
 path.write_text(json.dumps(hook))
@@ -198,6 +199,8 @@ def terminated(signum, frame):
         raise SystemExit(0)
 signal.signal(signal.SIGTERM, terminated)
 if mode == "ambiguous":
+    tty.setraw(0)
+    pathlib.Path(ready + ".input").write_bytes(b"")
     subprocess.Popen([sys.executable, __file__, "idle", hooks, ready + ".child",
                       signals + ".child", socket, binary])
 if mode == "ancestor":
@@ -214,12 +217,19 @@ if mode == "ancestor":
     agents = request(2, "tools/call", dict(name="list_agents", arguments={}))["structuredContent"]["agents"]
     own = next(agent for agent in agents if agent["pid"] == pid)
     result = request(3, "tools/call", dict(name="close_agent", arguments=dict(id=own["id"])))
-    pathlib.Path(ready + ".ancestor").write_text(json.dumps(dict(id=own["id"], result=result)))
+    snapshot = request(4, "tools/call", dict(name="read_agent", arguments=dict(id=own["id"], check_input=True)))
+    submission = request(5, "tools/call", dict(name="send_message", arguments=dict(id=own["id"], text="must not arrive")))
+    pathlib.Path(ready + ".ancestor").write_text(json.dumps(dict(
+        id=own["id"], result=result, snapshot=snapshot, submission=submission)))
     child.stdin.close()
     child.wait(timeout=5)
 pathlib.Path(ready).write_text(str(pid))
 while True:
-    time.sleep(1)
+    if mode == "ambiguous" and select.select([0], [], [], .05)[0]:
+        with open(ready + ".input", "ab", buffering=0) as log:
+            log.write(os.read(0, 4096))
+    else:
+        time.sleep(.05)
 ''')
 
         def tmux(*args):
@@ -323,13 +333,18 @@ while True:
                     assert agent['pane'] == panes[provider] and agent['pid'] == records[provider]['pid'], agent
                     assert agent['state'] == 'idle' and agent['session_id'] == f'fixture-{provider}', agent
                     assert agent['id'] != panes[provider], 'MCP exposed a raw pane as a control handle'
-                    assert 'MCP RAW FIXTURE READY' in call('read_agent', {'id': agent['id']})['text']
+                    snapshot = call('read_agent', {'id': agent['id']})
+                    assert 'MCP RAW FIXTURE READY' in snapshot['text']
+                    assert 'input_ready' not in snapshot and 'input_blocked_reason' not in snapshot, snapshot
+                    snapshot = call('read_agent', {'id': agent['id'], 'check_input': True})
+                    assert snapshot['input_ready'] is True and snapshot['input_blocked_reason'] is None, snapshot
+                    assert logs[provider].read_bytes() == b'', 'readiness inspection sent input'
                 handle = by_provider['codex']['id']
                 assert {a['provider']: a['id'] for a in call('list_agents')['agents']} == {
                     p: a['id'] for p, a in by_provider.items()}, 'list changed live handles'
                 for raw_id in (panes['codex'], str(records['codex']['pid']), 'fixture-codex'):
                     assert call('send_message', {'id': raw_id, 'text': 'must not arrive'}) == {
-                        'id': raw_id, 'submitted': False, 'rejected': True,
+                        'id': raw_id, 'submitted': False, 'rejected': True, 'reason': 'unavailable',
                     }
                     assert call('close_agent', {'id': raw_id}) == {
                         'id': raw_id, 'terminated': False, 'rejected': True,
@@ -357,7 +372,7 @@ while True:
                     })
                     assert not rejected.get('isError'), rejected
                     assert rejected['structuredContent'] == {
-                        'id': handle, 'submitted': False, 'rejected': True,
+                        'id': handle, 'submitted': False, 'rejected': True, 'reason': 'unavailable',
                     }, rejected
                 finally:
                     other_rpc.close()
@@ -391,7 +406,7 @@ while True:
 
                 for forbidden in ('', ' \t\n', 'escape\x1b[31m', 'control\x03', 'carriage\rreturn'):
                     assert call('send_message', {'id': handle, 'text': forbidden}) == {
-                        'id': handle, 'submitted': False, 'rejected': True,
+                        'id': handle, 'submitted': False, 'rejected': True, 'reason': 'unavailable',
                     }
                 assert logs['codex'].read_bytes() == b'', 'invalid prompts reached the terminal'
                 message = 'literal ; $(never-run) "quotes" 界\nsecond line'
@@ -399,20 +414,28 @@ while True:
                 expected = b'\x1b[200~' + message.encode() + b'\x1b[201~\r'
                 wait_for(lambda: logs['codex'].read_bytes() == expected, 'prompt or Enter was not delivered exactly')
                 set_state('codex', 'input')
+                snapshot = call('read_agent', {'id': handle, 'check_input': True})
+                assert snapshot['input_ready'] is True and snapshot['input_blocked_reason'] is None, snapshot
+                assert logs['codex'].read_bytes() == expected, 'waiting readiness inspection sent input'
                 call('send_message', {'id': handle, 'text': 'answer'})
                 expected += b'\x1b[200~answer\x1b[201~\r'
                 wait_for(lambda: logs['codex'].read_bytes() == expected, 'waiting agent did not receive answer')
                 for state_name in ('approval', 'unknown'):
                     set_state('codex', state_name)
+                    snapshot = call('read_agent', {'id': handle, 'check_input': True})
+                    reason = 'approval' if state_name == 'approval' else 'unknown_state'
+                    assert snapshot['input_ready'] is False and snapshot['input_blocked_reason'] == reason, snapshot
                     assert call('send_message', {'id': handle, 'text': 'forbidden'}) == {
-                        'id': handle, 'submitted': False, 'rejected': True,
+                        'id': handle, 'submitted': False, 'rejected': True, 'reason': reason,
                     }
                     if state_name in ('approval', 'unknown'):
                         call('interrupt_agent', {'id': handle}, error=True)
                     assert logs['codex'].read_bytes() == expected, f'{state_name} guard sent input'
                 set_state('codex', 'running')
+                snapshot = call('read_agent', {'id': handle, 'check_input': True})
+                assert snapshot['input_ready'] is True and snapshot['input_blocked_reason'] is None, snapshot
                 assert call('send_message', {'id': handle, 'text': 'forbidden', 'require_idle': True}) == {
-                    'id': handle, 'submitted': False, 'rejected': True,
+                    'id': handle, 'submitted': False, 'rejected': True, 'reason': 'unknown_state',
                 }
                 assert logs['codex'].read_bytes() == expected, 'idle-only input reached a running agent'
                 call('send_message', {'id': handle, 'text': 'while running'})
@@ -426,7 +449,6 @@ while True:
                 print('PASS exact literal prompt/Enter, waiting input, guarded states, interrupt, unrelated panes')
 
                 native_directory = hooks / 'interactive'
-                hooks.chmod(0o700)
                 native_directory.mkdir(mode=0o700)
                 native_socket = native_directory / (
                     f'omp-{records["omp"]["pid"]}-{records["omp"]["process_start"]}.sock'
@@ -434,19 +456,28 @@ while True:
                 native_socket.write_text('owned invalid socket fixture')
                 native_socket.chmod(0o600)
                 try:
+                    unchecked = call('read_agent', {'id': by_provider['omp']['id'], 'check_input': False})
+                    assert 'input_ready' not in unchecked, unchecked
+                    snapshot = call('read_agent', {'id': by_provider['omp']['id'], 'check_input': True})
+                    assert snapshot['input_ready'] is False, snapshot
+                    assert snapshot['input_blocked_reason'] == 'native_inspection', snapshot
                     receipt = call('send_message', {
                         'id': by_provider['omp']['id'], 'text': 'must not bypass inspection',
                     })
                     assert receipt['submitted'] is False and receipt['rejected'] is True, receipt
+                    assert receipt['reason'] == snapshot['input_blocked_reason'], receipt
                     assert logs['omp'].read_bytes() == b'', 'failed native inspection sent input'
                 finally:
                     native_socket.unlink()
                 records['omp']['question_pending'] = True
                 set_state('omp', 'input')
+                snapshot = call('read_agent', {'id': by_provider['omp']['id'], 'check_input': True})
+                assert snapshot['input_ready'] is False and snapshot['input_blocked_reason'] == 'question_pending', snapshot
                 receipt = call('send_message', {
                     'id': by_provider['omp']['id'], 'text': 'must not answer a question',
                 })
                 assert receipt['submitted'] is False and receipt['rejected'] is True, receipt
+                assert receipt['reason'] == snapshot['input_blocked_reason'], receipt
                 assert logs['omp'].read_bytes() == b'', 'ordinary input reached a native question'
                 records['omp']['question_pending'] = False
                 set_state('omp', 'idle')
@@ -474,7 +505,7 @@ while True:
                                     ('interrupt_agent', {}), ('wait_for_agent', {'timeout_seconds': 0})):
                     call(tool, {'id': handle, **extra}, error=True)
                 assert call('send_message', {'id': handle, 'text': 'stale'}) == {
-                    'id': handle, 'submitted': False, 'rejected': True,
+                    'id': handle, 'submitted': False, 'rejected': True, 'reason': 'unavailable',
                 }
                 assert call('close_agent', {'id': handle}) == {
                     'id': handle, 'terminated': False, 'rejected': True,
@@ -821,11 +852,35 @@ while True:
                                          if entry['pane'] == pane]) == 2,
                             'ambiguous pane did not expose both agents',
                         )
+                        snapshot = call('read_agent', {'id': agent['id'], 'check_input': True})
+                        assert snapshot['input_ready'] is False, snapshot
+                        assert agent['state'] == 'input', agent
+                        assert snapshot['input_blocked_reason'] == 'ambiguous_pane', snapshot
+                        assert call('send_message', {'id': agent['id'], 'text': 'must not arrive'}) == {
+                            'id': agent['id'], 'submitted': False, 'rejected': True,
+                            'reason': snapshot['input_blocked_reason'],
+                        }
+                        assert Path(str(ready) + '.input').read_bytes() == b'', 'ambiguous input reached the terminal'
+                    if mode == 'background':
+                        snapshot = call('read_agent', {'id': agent['id'], 'check_input': True})
+                        assert snapshot['input_ready'] is False, snapshot
+                        assert snapshot['input_blocked_reason'] == 'not_foreground', snapshot
+                        assert call('send_message', {'id': agent['id'], 'text': 'must not arrive'}) == {
+                            'id': agent['id'], 'submitted': False, 'rejected': True,
+                            'reason': snapshot['input_blocked_reason'],
+                        }
                     if mode == 'ancestor':
                         ancestor = json.loads(Path(str(ready) + '.ancestor').read_text())
                         assert not ancestor['result'].get('isError'), ancestor
                         assert ancestor['result']['structuredContent'] == {
                             'id': ancestor['id'], 'terminated': False, 'rejected': True,
+                        }, ancestor
+                        snapshot = ancestor['snapshot']['structuredContent']
+                        assert snapshot['input_ready'] is False, snapshot
+                        assert snapshot['input_blocked_reason'] == 'own_terminal', snapshot
+                        assert ancestor['submission']['structuredContent'] == {
+                            'id': ancestor['id'], 'submitted': False, 'rejected': True,
+                            'reason': snapshot['input_blocked_reason'],
                         }, ancestor
                     else:
                         if mode == 'session':
