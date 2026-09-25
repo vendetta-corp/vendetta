@@ -15,6 +15,7 @@ import subprocess
 import tempfile
 import termios
 import time
+import zlib
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--kitty", action="store_true", help="Check Kitty graphics passthrough and cleanup")
@@ -138,21 +139,39 @@ with tempfile.TemporaryDirectory(prefix="muxscope-live-") as temp:
             print("PASS Tab/Shift+Tab select project headers on the live server")
 
         if args.kitty:
+            def image_data():
+                completed = {}
+                current_image = None
+                for match in re.finditer(rb"\x1b_G([^;]*);([^\x1b]*)\x1b\\", wire):
+                    metadata, chunk = match.groups()
+                    fields = dict(field.split(b"=", 1) for field in metadata.split(b",") if b"=" in field)
+                    if fields.get(b"a") == b"T":
+                        current_image = (fields, bytearray())
+                    if current_image is None:
+                        continue
+                    current_image[1].extend(chunk)
+                    if fields.get(b"m", b"0") == b"0":
+                        first, encoded = current_image
+                        assert first.get(b"o") in (None, b"z"), "unsupported Kitty compression"
+                        pixels = base64.b64decode(encoded, validate=True)
+                        if first.get(b"o") == b"z":
+                            pixels = zlib.decompress(pixels)
+                        completed[first[b"i"]] = (first, pixels)
+                        current_image = None
+                return completed
+
             def image_ids():
-                return set(re.findall(rb"a=T,f=32,s=\d+,v=\d+,i=(\d+),U=1,c=2,r=1", wire))
+                return set(image_data())
+
             wait_for(lambda: len(image_ids()) == 2 and "\U0010eeee" in screen(), "provider graphics not transmitted and placed")
             uploaded_ids = image_ids()
-            images = {}
-            current_image = None
-            for match in re.finditer(rb"\x1b_G([^;]*);([^\x1b]*)\x1b\\", wire):
-                metadata, chunk = match.groups()
-                identifier = re.search(rb"(?:^|,)i=(\d+)", metadata)
-                if identifier:
-                    current_image = identifier[1]
-                    images[current_image] = bytearray()
-                if current_image in images:
-                    images[current_image].extend(chunk)
-            colors = {tuple(base64.b64decode(data)[:3]) for data in images.values()}
+            colors = set()
+            for metadata, pixels in image_data().values():
+                assert metadata[b"f"] == b"32"
+                assert len(pixels) == int(metadata[b"s"]) * int(metadata[b"v"]) * 4, "invalid RGBA image dimensions"
+                alpha = pixels[3::4]
+                assert min(alpha) == 0 and max(alpha) == 255, "provider graphics lost transparency or opacity"
+                colors.update(tuple(pixels[offset:offset + 3]) for offset in range(0, len(pixels), 4) if pixels[offset + 3])
             assert colors == {(203, 166, 247), (148, 226, 213)}, "provider graphic colors were not preserved"
             assert all(not a["title"].startswith(("π ", "\ue22c ")) for a in agents if a["provider"] == "omp")
             print("PASS large OpenAI/pi graphics, distinct image IDs and colors, clean omp titles")
