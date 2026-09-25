@@ -57,11 +57,13 @@ pub struct IconSet {
 
 impl IconSet {
     pub fn detect(mode: Icons) -> Self {
-        // One inventory preserves per-glyph coverage without starting fontconfig
-        // separately for every icon. Explicit modes never query local fonts.
+        // Request only these properties so fontconfig deduplicates faces with
+        // identical family/coverage. Keep the inventory per-glyph: matching a
+        // combined charset would exclude fonts covering only some icons.
+        // Explicit modes never query local fonts.
         let available = if matches!(mode, Icons::Auto) {
             Command::new("fc-list")
-                .args(["-f", "%{family}\t%{charset}\n"])
+                .args([":", "family", "charset", "-f", "%{family}\t%{charset}\n"])
                 .output()
                 .ok()
                 .filter(|output| output.status.success())

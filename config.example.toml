@@ -14,6 +14,7 @@ relative_jumps = true
 # Icons: auto detects each Nerd Font glyph; nerd or text overrides detection.
 icons = "auto"
 # Draw larger provider badges when the terminal supports graphics.
+# Image preparation runs in the background; ordinary badges remain usable.
 large_openai_icon = true
 large_pi_icon = true
 refresh_ms = 1000

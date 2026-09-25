@@ -1,3 +1,4 @@
+use ab_glyph::{Font, FontVec};
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use ratatui::{style::Color, text::Span};
@@ -22,7 +23,7 @@ pub struct LargeIcon {
 // Shared only during startup; providers usually resolve to the same font file.
 pub struct IconRenderer {
     passthrough: bool,
-    fonts: HashMap<String, fontdue::Font>,
+    fonts: HashMap<String, FontVec>,
 }
 
 impl IconRenderer {
@@ -69,8 +70,8 @@ impl IconRenderer {
             Entry::Occupied(entry) => entry.into_mut(),
             Entry::Vacant(entry) => {
                 let data = std::fs::read(entry.key())?;
-                let font = fontdue::Font::from_bytes(data, fontdue::FontSettings::default())
-                    .map_err(anyhow::Error::msg)?;
+                // Keep the font bytes, but outline only the requested glyph at render time.
+                let font = FontVec::try_from_vec(data).context("Invalid symbol font")?;
                 entry.insert(font)
             }
         };
@@ -79,27 +80,53 @@ impl IconRenderer {
 }
 
 impl LargeIcon {
-    fn render(font: &fontdue::Font, glyph: char, rgb: [u8; 3], passthrough: bool) -> Result<Self> {
-        ensure!(
-            font.lookup_glyph_index(glyph) != 0,
-            "Provider glyph unavailable"
-        );
-        let (metrics, bitmap) = font.rasterize(glyph, 64.0);
-        ensure!(
-            metrics.width > 0 && metrics.height > 0,
-            "Empty provider glyph"
-        );
+    fn render(font: &FontVec, glyph: char, rgb: [u8; 3], passthrough: bool) -> Result<Self> {
+        let glyph = font.glyph_id(glyph);
+        ensure!(glyph.0 != 0, "Provider glyph unavailable");
+        // ab_glyph scales by text height, not em size. Preserve 64 pixels per em.
+        let scale = 64.0 * font.height_unscaled()
+            / font.units_per_em().context("Invalid symbol font scale")?;
+        let outlined = font
+            .outline_glyph(glyph.with_scale(scale))
+            .context("Empty provider glyph")?;
+        let bounds = outlined.px_bounds();
+        let (width, height) = (bounds.width() as usize, bounds.height() as usize);
+        ensure!(width > 0 && height > 0, "Empty provider glyph");
         // Cropping to the glyph's ink bounds gives the app control over its size,
         // even if the terminal's regular fallback font uses a compact Mono glyph.
-        let rgba: Vec<u8> = bitmap
-            .into_iter()
-            .flat_map(|alpha| [rgb[0], rgb[1], rgb[2], alpha])
-            .collect();
+        let mut rgba = vec![0; width * height * 4];
+        let (mut left, mut top, mut right, mut bottom) = (width, height, 0, 0);
+        outlined.draw(|x, y, coverage| {
+            let offset = (y as usize * width + x as usize) * 4;
+            let alpha = (coverage * 255.0).round() as u8;
+            rgba[offset..offset + 4].copy_from_slice(&[rgb[0], rgb[1], rgb[2], alpha]);
+            if alpha != 0 {
+                left = left.min(x as usize);
+                top = top.min(y as usize);
+                right = right.max(x as usize + 1);
+                bottom = bottom.max(y as usize + 1);
+            }
+        });
+        ensure!(left < right && top < bottom, "Empty provider glyph");
+        // Outline bounds can include Bézier control points outside the ink.
+        // Remove their empty margin before stretching the image into two cells.
+        let (ink_width, ink_height) = (right - left, bottom - top);
+        if ink_width != width || ink_height != height {
+            for row in 0..ink_height {
+                let source = ((top + row) * width + left) * 4;
+                rgba.copy_within(source..source + ink_width * 4, row * ink_width * 4);
+            }
+            rgba.truncate(ink_width * ink_height * 4);
+        }
+        let (width, height) = (ink_width, ink_height);
         let id = ((SystemTime::now().duration_since(UNIX_EPOCH)?.subsec_nanos()
             ^ std::process::id())
             & 0xffffff)
             .max(1);
-        let encoded = STANDARD.encode(rgba);
+        let mut compressed =
+            flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+        compressed.write_all(&rgba)?;
+        let encoded = STANDARD.encode(compressed.finish()?);
         let mut icon = Self {
             id,
             payload: Vec::new(),
@@ -110,10 +137,7 @@ impl LargeIcon {
         for (index, chunk) in chunks.iter().enumerate() {
             let more = u8::from(index + 1 < chunks.len());
             let params = if index == 0 {
-                format!(
-                    "a=T,f=32,s={},v={},i={id},U=1,c=2,r=1,q=2,m={more}",
-                    metrics.width, metrics.height
-                )
+                format!("a=T,f=32,s={width},v={height},i={id},o=z,U=1,c=2,r=1,q=2,m={more}")
             } else {
                 format!("q=2,m={more}")
             };

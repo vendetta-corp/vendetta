@@ -878,16 +878,18 @@ Install Muxscope on the machine running your tmux server and agents. The popup r
 
 ```tmux
 # Alt+S opens Muxscope without the tmux prefix.
-bind-key -n M-s run-shell -b '"$HOME/.local/bin/muxscope" --client #{q:client_name} popup'
-bind-key -n M-d run-shell -b '"$HOME/.local/bin/muxscope" --client #{q:client_name} --focus history popup'
+bind-key -n M-s run-shell -C 'display-popup -c #{q:client_name} -E -w 95% -h 95% -T " Muxscope " -- "$HOME/.local/bin/muxscope" --socket #{q:socket_path} --client #{q:client_name}'
+bind-key -n M-d run-shell -C 'display-popup -c #{q:client_name} -E -w 95% -h 95% -T " Muxscope " -- "$HOME/.local/bin/muxscope" --socket #{q:socket_path} --client #{q:client_name} --focus history'
 ```
 
-Alt+S opens with your configured focus; Alt+D opens with history focused. Each binding passes the client that pressed the key, so opening a target switches the correct terminal when several clients are attached. Muxscope launches the popup directly without loading your shell startup scripts. Change `M-s` or `M-d` to remap a launcher; `[keys]` in Muxscope controls shortcuts inside the app.
+Alt+S opens with your configured focus; Alt+D opens with history focused. Each binding passes the socket and client that pressed the key, so opening a target switches the correct terminal when several clients are attached. tmux launches the chooser directly, without a shell or intermediate launcher process. Change `M-s` or `M-d` to remap a launcher; `[keys]` in Muxscope controls shortcuts inside the app.
+
+Completed agent scans wake the chooser immediately, independently of keyboard input and preview frame timing. Only requested provider glyphs are rasterized, in the background; normal badges remain available until the images are ready. Kitty images use lossless compression to reduce terminal traffic. Opening the chooser requires neither a resident service nor cached session snapshots.
 
 For a prefix binding instead, use this alternative (`prefix`, then `s`):
 
 ```tmux
-bind-key s run-shell -b '"$HOME/.local/bin/muxscope" --client #{q:client_name} popup'
+bind-key s run-shell -C 'display-popup -c #{q:client_name} -E -w 95% -h 95% -T " Muxscope " -- "$HOME/.local/bin/muxscope" --socket #{q:socket_path} --client #{q:client_name}'
 ```
 
 Reload the file you edited:

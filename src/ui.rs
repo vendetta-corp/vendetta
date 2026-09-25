@@ -1877,10 +1877,22 @@ impl App {
     }
 }
 
+// Input and background work wake the UI independently of its preview frame timer.
+struct UiWake(mpsc::SyncSender<()>);
+
+impl std::task::Wake for UiWake {
+    fn wake(self: std::sync::Arc<Self>) {
+        let _ = self.0.try_send(());
+    }
+}
+
 pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
     let refresh = Duration::from_millis(config.refresh_ms);
     let preview_interval = Duration::from_secs_f64(1.0 / f64::from(config.preview.fps));
     let (sender, receiver) = mpsc::sync_channel(1);
+    let (wake_sender, wake_receiver) = mpsc::sync_channel(1);
+    let worker_wake = wake_sender.clone();
+    let waker = std::task::Waker::from(std::sync::Arc::new(UiWake(wake_sender.clone())));
     let worker_tmux = tmux.clone();
     let history_config = config.history.clone();
     std::thread::spawn(move || {
@@ -1916,9 +1928,13 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                 .map_err(|e| e.to_string());
             let result = (result, schedules);
             match sender.try_send(result) {
+                Ok(()) => {
+                    let _ = worker_wake.try_send(());
+                }
                 Err(mpsc::TrySendError::Disconnected(_)) => break,
-                _ => std::thread::sleep(refresh),
+                Err(mpsc::TrySendError::Full(_)) => {}
             }
+            std::thread::sleep(refresh);
         }
     });
     let mut app = App::new(config);
@@ -1934,18 +1950,23 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
             None
         }
     });
-    let large_icons = if requested_icons.iter().any(Option::is_some) {
-        let mut renderer = IconRenderer::new(&tmux, client.as_deref()).ok();
-        requested_icons.map(|request| {
-            let (glyph, rgb) = request?;
-            renderer.as_mut()?.prepare(glyph, rgb).ok()
-        })
-    } else {
-        [None, None]
-    };
+    let (icon_sender, icon_receiver) = mpsc::sync_channel(1);
+    if requested_icons.iter().any(Option::is_some) {
+        let icon_tmux = tmux.clone();
+        let icon_client = client.clone();
+        std::thread::spawn(move || {
+            let mut renderer = IconRenderer::new(&icon_tmux, icon_client.as_deref()).ok();
+            let large_icons = requested_icons.map(|request| {
+                let (glyph, rgb) = request?;
+                renderer.as_mut()?.prepare(glyph, rgb).ok()
+            });
+            if icon_sender.send(large_icons).is_ok() {
+                let _ = wake_sender.try_send(());
+            }
+        });
+    }
     let chooser = crate::visibility::Chooser::new(&tmux, client.as_deref()).ok();
     let mut terminal = ratatui::init();
-    app.large_icons = large_icons.map(|icon| icon.and_then(|icon| icon.start().ok()));
     let result = (|| -> Result<Option<String>> {
         execute!(
             std::io::stdout(),
@@ -1953,7 +1974,12 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
             event::EnableBracketedPaste,
             crossterm::style::Print("\x1b[>4;2m")
         )?;
+        let mut events = event::EventStream::new();
+        let mut event_context = std::task::Context::from_waker(&waker);
         loop {
+            if let Ok(icons) = icon_receiver.try_recv() {
+                app.large_icons = icons.map(|icon| icon.and_then(|icon| icon.start().ok()));
+            }
             if let Some(manager) = &mut app.schedule_manager {
                 manager.poll();
             }
@@ -2026,10 +2052,17 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
             } else {
                 Duration::from_millis(100)
             };
-            if !event::poll(wait)? {
-                continue;
-            }
-            let event = event::read()?;
+            let event = match futures_core::Stream::poll_next(
+                std::pin::Pin::new(&mut events),
+                &mut event_context,
+            ) {
+                std::task::Poll::Ready(Some(event)) => event?,
+                std::task::Poll::Ready(None) => return Ok(None),
+                std::task::Poll::Pending => {
+                    let _ = wake_receiver.recv_timeout(wait);
+                    continue;
+                }
+            };
             if let Some(manager) = &mut app.schedule_manager {
                 match event {
                     Event::Key(key) if key.kind != KeyEventKind::Release => {
