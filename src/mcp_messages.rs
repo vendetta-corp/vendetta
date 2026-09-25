@@ -843,7 +843,7 @@ fn scan(
         {
             return Ok(None);
         }
-        if let Some(message) = parse_message(
+        if let Some(ParsedMessage { message, is_final }) = parse_message(
             provider,
             &line,
             result.offset,
@@ -880,7 +880,7 @@ fn scan(
                 result.has_more = true;
                 break;
             }
-            let final_reference = if end == message_len {
+            let final_reference = if is_final && end == message_len {
                 let mut reference = FinalReference {
                     provider: provider.into(),
                     session_id: cursor.session_id.clone(),
@@ -940,6 +940,12 @@ fn scan(
     Ok(Some(result))
 }
 
+// Tool-result images share cursor delivery, but never final-answer references.
+struct ParsedMessage {
+    message: Message,
+    is_final: bool,
+}
+
 fn parse_message(
     provider: &str,
     line: &[u8],
@@ -947,23 +953,32 @@ fn parse_message(
     line_hash: u64,
     blob_root: Option<&Path>,
     text_end: usize,
-) -> Result<Option<Message>> {
+) -> Result<Option<ParsedMessage>> {
     let Ok(value) = serde_json::from_slice::<Value>(line) else {
         return Ok(None);
     };
+    let is_tool_image =
+        provider == "omp" && value["type"] == "message" && value["message"]["role"] == "toolResult";
     let mut message = match provider {
+        "omp" if is_tool_image => {
+            parse_omp_content(&value, line_start, line_hash, blob_root, text_end, false)?
+        }
         "omp" => parse_omp(&value, line_start, line_hash, blob_root, text_end)?,
         "codex" => parse_codex(&value, line_start, line_hash),
         _ => None,
     };
     if let Some(message) = &mut message
+        && !is_tool_image
         && message.text.len() <= text_end
     {
         // Preserve Markdown context across cursor fragments. Only an accepted final
         // message can provide references, and only its last fragment emits them.
         message.image_refs = crate::media::image_references(&message.text)?;
     }
-    Ok(message)
+    Ok(message.map(|message| ParsedMessage {
+        message,
+        is_final: !is_tool_image,
+    }))
 }
 
 fn parse_omp(
@@ -982,14 +997,31 @@ fn parse_omp(
     {
         return Ok(None);
     }
-    let Some(content) = message["content"].as_array() else {
+    parse_omp_content(value, line_start, line_hash, blob_root, text_end, true)
+}
+
+fn parse_omp_content(
+    value: &Value,
+    line_start: u64,
+    line_hash: u64,
+    blob_root: Option<&Path>,
+    text_end: usize,
+    is_final: bool,
+) -> Result<Option<Message>> {
+    let Some(content) = value["message"]["content"].as_array() else {
         return Ok(None);
     };
-    let text = content
-        .iter()
-        .filter(|block| block["type"] == "text")
-        .filter_map(|block| block["text"].as_str())
-        .collect::<String>();
+    let text = if is_final {
+        content
+            .iter()
+            .filter(|block| block["type"] == "text")
+            .filter_map(|block| block["text"].as_str())
+            .collect::<String>()
+    } else {
+        // Tool text, arguments, paths and nested results are private. Only
+        // explicit top-level image blocks are eligible for delivery.
+        String::new()
+    };
     let image_count = content
         .iter()
         .filter(|block| block["type"] == "image")
@@ -999,7 +1031,7 @@ fn parse_omp(
     }
     ensure!(
         image_count <= MAX_IMAGES,
-        "Final OMP message exceeds the ten-image limit; cursor was not advanced"
+        "OMP message exceeds the ten-image limit; cursor was not advanced"
     );
     // Resolve only on the final text fragment. Earlier continuations neither
     // read blobs nor emit images; v2 text-only cursors remain compatible.
@@ -1391,6 +1423,17 @@ mod tests {
             value["id"] = json!(id);
         }
         format!("{value}\n")
+    }
+
+    fn omp_tool_result(id: &str, content: Value) -> String {
+        format!(
+            "{}\n",
+            json!({
+                "type":"message",
+                "id":id,
+                "message":{"role":"toolResult","toolName":"read","content":content}
+            })
+        )
     }
 
     #[test]
@@ -2658,13 +2701,7 @@ mod tests {
         let base = read("omp", "images", "conversation", Some(file.path()), None).unwrap();
         let private = image_block("blob:sha256:../../PRIVATE");
         let private_text = json!({"type":"text","text":"![private](local://../private.png)"});
-        for role in [
-            "user",
-            "developer",
-            "toolResult",
-            "bashExecution",
-            "fileMention",
-        ] {
+        for role in ["user", "developer", "bashExecution", "fileMention"] {
             writeln!(file, "{}", json!({"type":"message","message":{"role":role,"stopReason":"stop","content":[private.clone(), private_text.clone()]}})).unwrap();
         }
         for stop in ["toolUse", "error", "aborted"] {
@@ -2712,6 +2749,116 @@ mod tests {
         .unwrap();
         assert_eq!(end.cursor, result.cursor);
         assert!(end.messages.is_empty());
+    }
+
+    #[test]
+    fn tool_images_deliver_once_without_private_text_or_final_references() {
+        for use_blob in [false, true] {
+            let (_dir, session, blobs) = managed_image_session();
+            let mut file = OpenOptions::new().append(true).open(&session).unwrap();
+            // Baseline must not resolve or replay historical tool images.
+            write!(
+                file,
+                "{}",
+                omp_tool_result("old", json!([image_block("not base64")]))
+            )
+            .unwrap();
+            let base = read("omp", "images", "conversation", Some(&session), None).unwrap();
+            assert!(base.messages.is_empty());
+            let bytes = STANDARD.decode(PNG).unwrap();
+            let hash = format!("{:x}", Sha256::digest(&bytes));
+            let data = if use_blob {
+                format!("blob:sha256:{hash}")
+            } else {
+                PNG.into()
+            };
+            let record = omp_tool_result(
+                "preview",
+                json!([
+                    {"type":"text","text":"PRIVATE ![secret](local://../secret.png)"},
+                    {"type":"toolCall","arguments":{"path":"/private.png","image":image_block("invalid")}},
+                    {"type":"result","content":[image_block("invalid")]},
+                    image_block(&data)
+                ]),
+            );
+            let offset = file.metadata().unwrap().len();
+            file.write_all(&record.as_bytes()[..record.len() - 1])
+                .unwrap();
+            let incomplete = read(
+                "omp",
+                "images",
+                "conversation",
+                Some(&session),
+                Some(&base.cursor),
+            )
+            .unwrap();
+            assert!(incomplete.messages.is_empty());
+            assert_eq!(incomplete.cursor, base.cursor);
+            file.write_all(b"\n").unwrap();
+            if use_blob {
+                // Missing blobs fail atomically; the same cursor can retry once
+                // the exact content-addressed blob becomes available.
+                assert!(
+                    read(
+                        "omp",
+                        "images",
+                        "conversation",
+                        Some(&session),
+                        Some(&base.cursor)
+                    )
+                    .is_err()
+                );
+                fs::write(blobs.join(&hash), &bytes).unwrap();
+            }
+            let result = read(
+                "omp",
+                "images",
+                "conversation",
+                Some(&session),
+                Some(&base.cursor),
+            )
+            .unwrap();
+            assert_eq!(result.messages.len(), 1);
+            let message = &result.messages[0];
+            assert_eq!(message.id, "preview");
+            assert!(message.text.is_empty());
+            assert!(message.image_refs.is_empty());
+            assert!(message.final_reference.is_none());
+            assert_eq!(
+                message.images,
+                vec![MessageImage {
+                    mime_type: "image/png".into(),
+                    data: PNG.into()
+                }]
+            );
+            let end = read(
+                "omp",
+                "images",
+                "conversation",
+                Some(&session),
+                Some(&result.cursor),
+            )
+            .unwrap();
+            assert_eq!(end.cursor, result.cursor);
+            assert!(end.messages.is_empty());
+
+            // Even a correctly bound, digest-valid reference cannot authorize
+            // speaking the private text of a tool result.
+            let metadata = file.metadata().unwrap();
+            let mut reference = FinalReference {
+                provider: "omp".into(),
+                session_id: "images".into(),
+                conversation: "conversation".into(),
+                path: session.clone(),
+                record_id: "preview".into(),
+                digest: String::new(),
+                offset,
+                device: metadata.dev(),
+                inode: metadata.ino(),
+            };
+            reference.digest = reference.record_digest(record.as_bytes());
+            assert!(read_final(&reference).is_err());
+        }
     }
 
     #[test]
@@ -2901,21 +3048,22 @@ mod tests {
             json!(vec![image_block(PNG); MAX_IMAGES + 1]),
             json!([image_block(&STANDARD.encode(vec![0; MAX_IMAGE_BYTES + 1]))]),
         ] {
-            fs::write(
-                file.path(),
-                format!("{header}{}", omp_message(None, "stop", content)),
-            )
-            .unwrap();
-            assert!(
-                read(
-                    "omp",
-                    "images",
-                    "conversation",
-                    Some(file.path()),
-                    Some(&base.cursor)
-                )
-                .is_err()
-            );
+            for record in [
+                omp_message(None, "stop", content.clone()),
+                omp_tool_result("invalid-tool-image", content),
+            ] {
+                fs::write(file.path(), format!("{header}{record}")).unwrap();
+                assert!(
+                    read(
+                        "omp",
+                        "images",
+                        "conversation",
+                        Some(file.path()),
+                        Some(&base.cursor)
+                    )
+                    .is_err()
+                );
+            }
         }
         fs::write(
             file.path(),

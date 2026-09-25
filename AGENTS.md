@@ -97,7 +97,7 @@ credentials, or network is required. Optional messaging is explicitly configured
   OMP/Codex progress edits the exact running-message receipt with confirmed public
   commentary only, keeping the newest 4,000 UTF-16 units and throttling edits.
   Do not emit tool start/finish/failure notices.
-  Final answers stay separate. Never export reasoning, tool output, or arguments.
+  Final answers stay separate. Never export reasoning, tool text, or arguments.
   Baseline restarts without replay; recover late transcripts only for observed
   new runs. Across OMP transcript rewrites, resume only after an unchanged,
   unambiguous consumed record within the bounded scan, never a header alone or
@@ -114,8 +114,10 @@ credentials, or network is required. Optional messaging is explicitly configured
   the question and accepted selections/custom answers/notes, or cancellation.
   Never claim rejected/uncertain answers were accepted, persist receipt text, or
   replay an uncertain receipt or its already accepted native answer.
-  Export only explicit final assistant images/links or owner-requested `/photo`
-  files, never tool-viewed images or terminal references. Preserve whole-Markdown
+  Export explicit final assistant images/links, OMP tool-result image blocks, and
+  owner-requested `/photo` files. Tool images carry no tool text, arguments, or
+  file references and never replace the latest final-answer reference. Never
+  export user attachments or scan terminal references. Preserve whole-Markdown
   context across reply chunks, private cache bounds, and uncertain image receipts.
 - Gemini hooks preserve enable/trust settings. `integrations/muxscope-aider` is an
   opt-in, version-gated in-process observer; keep provider answers unchanged, nested

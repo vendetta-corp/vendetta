@@ -231,7 +231,7 @@ scheduler management remains available when that server is stopped.
 | `list_agents` | List detected agents with connection-local handles, states, projects, pane locations, and stable conversation/process keys. Linked panes are deduplicated. |
 | `list_tmux_sessions` | List existing sessions, including those without agents. Returns a connection-local selection `id`, exact `tmux_session_id`, `tmux_session_name`, initial `cwd`, and `attached_clients`. |
 | `read_agent` | Read up to 2,000 terminal lines (default 200), bounded to 256 KiB. Set `check_input = true` to also obtain `input_ready` and a safe `input_blocked_reason` from the same preflight used by prompt submission. This is terminal output, not a complete conversation transcript. |
-| `read_agent_messages` | Read new completed assistant text from an exact OMP/Codex conversation. Omit `cursor` to establish a baseline without replaying history; pass the returned cursor to continue. |
+| `read_agent_messages` | Read new completed assistant replies from an exact OMP/Codex conversation, including explicit OMP tool-result images. Omit `cursor` to establish a baseline without replaying history; pass the returned cursor to continue. |
 | `send_message` | Paste literal prompt text and press Enter on an idle, waiting (`input`), or running agent without sending an interrupt. Set `require_idle = true` to reject running targets. `submitted = true` means submitted, not completed. `submitted = false, rejected = true` confirms rejection before terminal submission and includes a safe `reason` code; an error after submission starts remains uncertain. |
 | `interrupt_agent` | Send Ctrl+C to a running, idle, or waiting agent without closing its window. |
 | `close_agent` | With explicit owner authorization, send SIGTERM once to the exact pinned agent PID and wait up to five seconds for confirmed exit. Optional `guard_state: true` rejects approval/unknown states and pending questions immediately before shutdown; Telegram lifecycle actions enable it. The default remains dialog-agnostic termination, never a dialog answer. Does not signal other processes or remove conversation files. Direct-exec tmux panes may end naturally; shell-hosted panes remain. No escalation or automatic retry. |
@@ -294,8 +294,10 @@ correlation, not write authorization; commands still require fresh opaque handle
 `read_agent_messages` accepts handles from `list_agents` or `list_history`, and an
 already-listed conversation remains readable after its process exits. Cursors are
 bound to that exact conversation and file, survive MCP reconnection, and never
-accept arbitrary file paths. Only completed OMP assistant text and Codex
-`final_answer` text are returned—not user messages, thinking, tools, or redraws.
+accept arbitrary file paths. Text comes only from completed OMP assistant replies
+and Codex `final_answer` records—not user messages, thinking, tool text, or redraws.
+OMP tool-result image blocks are returned as image-only messages, without a
+final-answer reference.
 Results are marked `untrusted`, with at most 64 messages and 256 KiB of text per
 batch. Continue while `has_more` is true; large replies use stable part IDs without
 losing text. A replaced/truncated transcript sets `reset` and establishes a fresh
@@ -732,12 +734,16 @@ contains at most two images, **16 MiB total**, with the existing per-image limit
 If either image cannot be downloaded or the target changes, neither is submitted.
 Reload OMP (`/reload`) or restart OpenCode after updating the native integrations.
 
-Outgoing image discovery reads whole completed assistant replies, excludes code
-blocks, and never scans tool output or terminal snapshots. OMP inline images and
-verified session blobs are supported, along with explicit local image links;
+OMP inline images, including screenshots and previews returned by tools, are sent
+automatically to the bound messaging topic. Only explicit image blocks are
+forwarded from tool results—not tool text, arguments, or file references. Tool
+images do not replace the latest final answer used by `/transcribe`.
+Completed assistant replies also support explicit local image links outside code
+blocks. Inline image bytes and verified OMP session blobs are supported;
 `local://` references are confined to that OMP session's artifact directory.
-Remote URLs are not fetched. At most ten images are sent per reply. Symlinked,
-unsafe, missing, or invalid files produce a notice instead of guessed output.
+Remote URLs and terminal snapshots are not scanned. At most ten images are sent
+per message, with an 8 MiB limit per image. Already-consumed images are not replayed.
+Symlinked, unsafe, missing, or invalid files produce a notice instead of guessed output.
 WebP and images outside Telegram's photo geometry limits are sent as documents.
 
 Native image acceptance means dispatch to the provider, not a completed model

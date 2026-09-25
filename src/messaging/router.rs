@@ -4069,7 +4069,10 @@ impl Router {
                             "Agent reply delivery outcome is uncertain; it will not be replayed"
                         )
                     })?;
-                    if parts.is_empty() && self.transport.status_root().is_some() {
+                    if parts.is_empty()
+                        && message.final_reference.is_some()
+                        && self.transport.status_root().is_some()
+                    {
                         // Images have no tracked receipt; a newer image-only final
                         // must not advertise an older text final as the latest reply.
                         self.state.topics[index].latest_reply = None;
@@ -7148,13 +7151,18 @@ mod tests {
 
     #[test]
     fn image_only_final_clears_the_previous_text_link() {
-        let (_directory, harness, mut router) = fixture("idle");
+        let (directory, harness, mut router) = fixture("idle");
         harness.lock().status_enabled = true;
         router.tick().unwrap();
         router.state.topics[0].latest_reply = Some("older-text-final".into());
         let mut value = batch("image-finished", &[("image-final", "")], false);
         value["messages"][0]["images"] =
             json!([{"mime_type":"image/png","data":STANDARD.encode(image_bytes())}]);
+        value["messages"][0]["final_reference"] = json!(speech_reference(
+            directory.path(),
+            "image-final",
+            "Image final"
+        ));
         harness
             .lock()
             .batches
@@ -8594,6 +8602,250 @@ mod tests {
 
     fn image_bytes() -> Vec<u8> {
         STANDARD.decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=").unwrap()
+    }
+
+    #[test]
+    fn omp_tool_images_reach_telegram_topic_without_text_or_replay() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        type Request = (String, String, Vec<u8>);
+        // A real loopback Bot API captures binary multipart, not Transport calls.
+        struct Server {
+            endpoint: String,
+            requests: Arc<Mutex<Vec<Request>>>,
+            stop: Arc<AtomicBool>,
+            worker: Option<std::thread::JoinHandle<()>>,
+        }
+        impl Drop for Server {
+            fn drop(&mut self) {
+                self.stop.store(true, Ordering::Release);
+                self.worker.take().unwrap().join().unwrap();
+            }
+        }
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let mut server = Server {
+            endpoint: format!("http://{}", listener.local_addr().unwrap()),
+            requests: Arc::new(Mutex::new(Vec::new())),
+            stop: Arc::new(AtomicBool::new(false)),
+            worker: None,
+        };
+        let requests = server.requests.clone();
+        let stopping = server.stop.clone();
+        server.worker = Some(std::thread::spawn(move || {
+            while !stopping.load(Ordering::Acquire) {
+                let (mut stream, _) = match listener.accept() {
+                    Ok(connection) => connection,
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(Duration::from_millis(2));
+                        continue;
+                    }
+                    Err(error) => panic!("{error}"),
+                };
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(2)))
+                    .unwrap();
+                stream
+                    .set_write_timeout(Some(Duration::from_secs(2)))
+                    .unwrap();
+                let mut header = Vec::new();
+                while !header.ends_with(b"\r\n\r\n") {
+                    let mut byte = [0];
+                    stream.read_exact(&mut byte).unwrap();
+                    header.push(byte[0]);
+                    assert!(header.len() <= 16384);
+                }
+                let header = String::from_utf8(header).unwrap();
+                let path = header
+                    .lines()
+                    .next()
+                    .unwrap()
+                    .split_whitespace()
+                    .nth(1)
+                    .unwrap();
+                let method = path.rsplit('/').next().unwrap().to_owned();
+                let length: usize = header
+                    .lines()
+                    .find_map(|line| {
+                        let (key, value) = line.split_once(':')?;
+                        key.eq_ignore_ascii_case("content-length")
+                            .then(|| value.trim().parse().unwrap())
+                    })
+                    .unwrap_or(0);
+                assert!(length <= 1024 * 1024);
+                let mut body = vec![0; length];
+                stream.read_exact(&mut body).unwrap();
+                let payload: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+                let result = match method.as_str() {
+                    "getMe" => json!({"id":123,"is_bot":true,"has_topics_enabled":true}),
+                    "getUpdates" => json!([]),
+                    "createForumTopic" => json!({"message_thread_id":77,"name":"Worker"}),
+                    "sendPhoto" => {
+                        json!({"message_id":900,"chat":{"id":42},"message_thread_id":77})
+                    }
+                    "sendMessage" | "editMessageText" | "editMessageReplyMarkup" => {
+                        json!({"message_id":100 + requests.lock().len(),"chat":{"id":42},
+                               "message_thread_id":payload["message_thread_id"]})
+                    }
+                    "editForumTopic" => json!(true),
+                    _ => panic!("Unexpected Bot API call: {method}"),
+                };
+                requests.lock().push((method, header, body));
+                let response = serde_json::to_vec(&json!({"ok":true,"result":result})).unwrap();
+                write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", response.len()).unwrap();
+                stream.write_all(&response).unwrap();
+            }
+        }));
+
+        let (directory, _harness, mut fixture_router) = fixture("idle");
+        let path = directory.path().join("session.jsonl");
+        fs::write(
+            &path,
+            format!(
+                "{}\n",
+                json!({
+                    "type":"session","id":"session-a","cwd":directory.path()
+                })
+            ),
+        )
+        .unwrap();
+        let mut fallback = std::mem::replace(
+            &mut fixture_router.control,
+            Backend::Script(Box::new(|_, _| bail!("Unused fixture backend"))),
+        );
+        let transcript = path.clone();
+        let backend =
+            Backend::Script(Box::new(move |name, args| {
+                if name != "read_agent_messages" {
+                    return fallback.call(name, args);
+                }
+                let result = crate::mcp_messages::read(
+                    "omp",
+                    "session-a",
+                    "conversation-a",
+                    Some(&transcript),
+                    args["cursor"].as_str(),
+                )?;
+                let messages: Vec<_> = result.messages.iter().map(|message| json!({
+                "id":message.id,"text":message.text,"images":message.images,
+                "image_refs":message.image_refs,"final_reference":message.final_reference,
+            })).collect();
+                Ok(
+                    json!({"id":args["id"],"messages":messages,"cursor":result.cursor,
+                "supported":result.supported,"has_more":result.has_more,"reset":result.reset,
+                "untrusted":true}),
+                )
+            }));
+        let stop = Arc::new(AtomicBool::new(false));
+        let transport = super::super::telegram::Telegram::connect_for_test(
+            &super::super::TelegramSettings {
+                owner_id: 42,
+                token: crate::credentials::TokenSource::Env {
+                    env: "UNUSED_IMAGE_SMOKE_TOKEN".into(),
+                },
+            },
+            stop.clone(),
+            &server.endpoint,
+            &format!("123:{}", "x".repeat(35)),
+        )
+        .unwrap();
+        let mut router = Router::open(
+            directory.path().join("telegram.json"),
+            backend,
+            Box::new(transport),
+            String::new(),
+            stop,
+            None,
+        )
+        .unwrap();
+        router.tick().unwrap();
+        let prior = speech_reference(directory.path(), "previous-final", "Prior final answer");
+        router.state.topics[0].final_reference = Some(prior.clone());
+        router.state.topics[0].latest_reply = Some("88".into());
+        router.save().unwrap();
+        let user_image = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC";
+        let mut file = OpenOptions::new().append(true).open(&path).unwrap();
+        for (id, role, data, text) in [
+            (
+                "user-image",
+                "user",
+                user_image.to_owned(),
+                "USER_TEXT_MUST_NOT_LEAK",
+            ),
+            (
+                "tool-image",
+                "toolResult",
+                STANDARD.encode(image_bytes()),
+                "TOOL_TEXT_MUST_NOT_LEAK",
+            ),
+        ] {
+            writeln!(file, "{}", json!({"type":"message","id":id,"message":{
+                "role":role,"toolCallId":"capture-1","toolName":"read",
+                "content":[{"type":"text","text":text},{"type":"image","mimeType":"image/png","data":data}]
+            }})).unwrap();
+        }
+        router.tick().unwrap();
+        router.tick().unwrap();
+        assert_eq!(router.state.topics[0].latest_reply.as_deref(), Some("88"));
+        assert_eq!(router.state.topics[0].final_reference, Some(prior));
+        let captured = server.requests.lock();
+        let uploads: Vec<_> = captured
+            .iter()
+            .filter(|(method, _, _)| method == "sendPhoto" || method == "sendDocument")
+            .collect();
+        assert_eq!(
+            uploads.len(),
+            1,
+            "Tool preview is delivered once; user image is never sent"
+        );
+        let (method, headers, body) = uploads[0];
+        assert_eq!(method, "sendPhoto");
+        let boundary = headers
+            .lines()
+            .find_map(|line| {
+                let (key, value) = line.split_once(':')?;
+                key.eq_ignore_ascii_case("content-type").then(|| {
+                    value
+                        .trim()
+                        .strip_prefix("multipart/form-data; boundary=")
+                        .unwrap()
+                })
+            })
+            .unwrap();
+        for (name, value) in [("chat_id", "42"), ("message_thread_id", "77")] {
+            let part = format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n"
+            );
+            assert!(
+                body.windows(part.len())
+                    .any(|window| window == part.as_bytes())
+            );
+        }
+        let image_header = format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"photo\"; filename=\"image.png\"\r\nContent-Type: image/png\r\n\r\n"
+        );
+        let start = body
+            .windows(image_header.len())
+            .position(|part| part == image_header.as_bytes())
+            .unwrap()
+            + image_header.len();
+        let suffix = format!("\r\n--{boundary}--\r\n");
+        assert!(body.ends_with(suffix.as_bytes()));
+        assert_eq!(&body[start..body.len() - suffix.len()], image_bytes());
+        for (_, _, body) in captured.iter() {
+            for forbidden in [
+                "TOOL_TEXT_MUST_NOT_LEAK",
+                "USER_TEXT_MUST_NOT_LEAK",
+                user_image,
+            ] {
+                assert!(
+                    !body
+                        .windows(forbidden.len())
+                        .any(|part| part == forbidden.as_bytes())
+                );
+            }
+        }
     }
 
     fn pending_question(harness: &Arc<Mutex<Harness>>) {
