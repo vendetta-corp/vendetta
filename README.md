@@ -671,10 +671,11 @@ For **OMP and Codex**, the first confirmed, user-visible assistant commentary
 creates one editable progress message from the exact conversation transcript.
 Later commentary edits that same message. No “Agent is running.” placeholder or
 header is sent; turns without commentary produce only their final answer.
-Tool activity notices, private reasoning, tool output, and arguments are not exported.
-Updates are throttled to about once every two seconds. The message keeps the
-newest text within **4,000 UTF-16 units on Telegram** or **2,000 on Discord**,
-including formatting escapes, and stays literal.
+Tool activity notices, private reasoning, tool text, and arguments are not exported.
+Updates are throttled to about once every two seconds. Telegram progress uses the
+same rich formatting as final replies, retaining the newest **4,000 rendered UTF-16
+units** with formatting preserved at the cutoff. Discord progress stays literal,
+bounded to **2,000 UTF-16 units** including formatting escapes.
 The completed answer is sent separately with the usual formatting and images.
 OMP's in-turn transcript rewrites preserve progress and final-reply cursors only
 when the last consumed, identified record is found unchanged and unambiguous within

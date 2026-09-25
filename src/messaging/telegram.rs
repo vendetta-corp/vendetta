@@ -588,11 +588,9 @@ impl Transport for Telegram {
             fields
                 .keys()
                 .all(|key| matches!(key.as_str(), "text" | "entities" | "link_preview_options"))
-                && message.payload["entities"]
-                    .as_array()
-                    .is_some_and(Vec::is_empty)
+                && message.payload["entities"].is_array()
                 && message.payload["link_preview_options"] == json!({"is_disabled": true}),
-            "Telegram progress must be plain text without buttons or previews"
+            "Telegram progress must use rendered entities without buttons or previews"
         );
         let text = message.payload["text"]
             .as_str()
@@ -609,7 +607,7 @@ impl Transport for Telegram {
             "chat_id": self.owner_id,
             "message_id": id,
             "text": text,
-            "entities": [],
+            "entities": message.payload["entities"],
             "link_preview_options": {"is_disabled": true},
         });
         let result = match self.request("editMessageText", &payload) {
@@ -1761,18 +1759,24 @@ mod tests {
     fn tracked_send_receipt_pins_progress_edit_to_message_and_chat() {
         let server = Server::new(vec![identity(), sent(), sent()]);
         let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
-        let initial = bot.render_progress("Inspecting **literal** input").unwrap();
+        let initial = bot
+            .render_progress("At **30°**, they look upright.")
+            .unwrap();
         let id = bot.send_tracked(&destination(), &initial).unwrap();
         assert_eq!(id, "8");
         let progress = bot
-            .render_progress("**literal** https://example.org")
+            .render_progress("Use **45°** and `1 mm`; [details](https://example.org).")
             .unwrap();
         bot.edit(&destination(), &id, &progress).unwrap();
         let requests = server.requests();
         assert_eq!(requests[1].0, "sendMessage");
         assert_eq!(requests[1].1["chat_id"], 42);
         assert_eq!(requests[1].1["message_thread_id"], 7);
-        assert_eq!(requests[1].1["text"], "Inspecting **literal** input");
+        assert_eq!(requests[1].1["text"], "At 30°, they look upright.");
+        assert_eq!(
+            requests[1].1["entities"],
+            json!([{"type":"bold","offset":3,"length":3}])
+        );
         assert_eq!(
             requests[2],
             (
@@ -1780,8 +1784,12 @@ mod tests {
                 json!({
                     "chat_id": 42,
                     "message_id": 8,
-                    "text": "**literal** https://example.org",
-                    "entities": [],
+                    "text": "Use 45° and 1 mm; details.",
+                    "entities": [
+                        {"type":"bold","offset":4,"length":3},
+                        {"type":"code","offset":12,"length":4},
+                        {"type":"text_link","offset":18,"length":7,"url":"https://example.org"}
+                    ],
                     "link_preview_options": {"is_disabled": true},
                 })
             )
@@ -1853,10 +1861,7 @@ mod tests {
             ("message_id", json!(9)),
             ("parse_mode", json!("HTML")),
             ("reply_markup", json!({"inline_keyboard": []})),
-            (
-                "entities",
-                json!([{"type": "text_link", "offset": 0, "length": 1, "url": "https://example.org"}]),
-            ),
+            ("entities", json!("not an entity array")),
             ("link_preview_options", json!({"is_disabled": false})),
             ("text", json!("")),
             (

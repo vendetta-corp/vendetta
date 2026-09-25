@@ -62,6 +62,25 @@ struct Document {
 }
 
 impl Document {
+    fn entities(&self, unit_start: usize, unit_end: usize) -> Vec<Value> {
+        let mut entities: Vec<_> = self
+            .spans
+            .iter()
+            .filter_map(|span| {
+                let start = span.start.max(unit_start);
+                let end = span.end.min(unit_end);
+                (end > start).then(|| span.style.entity(start - unit_start, end - start))
+            })
+            .collect();
+        entities.sort_by_key(|entity| {
+            (
+                entity["offset"].as_u64().unwrap_or(0),
+                std::cmp::Reverse(entity["length"].as_u64().unwrap_or(0)),
+            )
+        });
+        entities
+    }
+
     fn separate(&mut self, count: usize) {
         self.pending_breaks = self.pending_breaks.max(count);
     }
@@ -295,21 +314,7 @@ pub(super) fn render(text: &str, format: Format) -> Vec<Rendered> {
             units = count;
         }
         let unit_end = unit_start + units;
-        let mut entities: Vec<_> = document
-            .spans
-            .iter()
-            .filter_map(|span| {
-                let start = span.start.max(unit_start);
-                let end = span.end.min(unit_end);
-                (end > start).then(|| span.style.entity(start - unit_start, end - start))
-            })
-            .collect();
-        entities.sort_by_key(|entity| {
-            (
-                entity["offset"].as_u64().unwrap_or(0),
-                std::cmp::Reverse(entity["length"].as_u64().unwrap_or(0)),
-            )
-        });
+        let entities = document.entities(unit_start, unit_end);
         let mut payload = json!({
             "entities": entities,
             "link_preview_options": {"is_disabled": true},
@@ -327,9 +332,16 @@ pub(super) fn render(text: &str, format: Format) -> Vec<Rendered> {
 }
 
 pub(super) fn render_progress(text: &str) -> Rendered {
-    let mut start = text.len();
+    let mut document = markdown(text);
+    // An opening fence or another incomplete construct can render no text yet.
+    // Keep it literal until the next edit supplies content, rather than sending
+    // an empty Telegram message and marking its delivery uncertain.
+    if document.text.is_empty() {
+        document.push(text);
+    }
+    let mut start = document.text.len();
     let mut units = 0;
-    for (index, character) in text.char_indices().rev() {
+    for (index, character) in document.text.char_indices().rev() {
         if units + character.len_utf16() > MAX_UNITS {
             break;
         }
@@ -338,8 +350,8 @@ pub(super) fn render_progress(text: &str) -> Rendered {
     }
     Rendered {
         payload: json!({
-            "text": &text[start..],
-            "entities": [],
+            "text": &document.text[start..],
+            "entities": document.entities(document.units - units, document.units),
             "link_preview_options": {"is_disabled": true},
         }),
     }
@@ -457,21 +469,6 @@ mod tests {
     }
 
     #[test]
-    fn progress_keeps_plain_newest_text_in_one_message() {
-        let source = format!("old{}new **literal** https://example.org", "x".repeat(8000));
-        let rendered = render_progress(&source);
-        let text = rendered.payload["text"].as_str().unwrap();
-        assert_eq!(text, &source[source.len() - MAX_UNITS..]);
-        assert_eq!(text.encode_utf16().count(), MAX_UNITS);
-        assert_eq!(rendered.payload["entities"], json!([]));
-        assert!(rendered.payload.get("parse_mode").is_none());
-        assert_eq!(
-            rendered.payload["link_preview_options"],
-            json!({"is_disabled": true})
-        );
-    }
-
-    #[test]
     fn progress_retains_complete_unicode_at_utf16_boundary() {
         let source = format!("{}tail", "\u{1f680}é".repeat(100_000));
         let rendered = render_progress(&source);
@@ -488,9 +485,47 @@ mod tests {
     }
 
     #[test]
-    fn progress_preserves_short_text_without_reformatting() {
-        let source = "**working**\n<tag>\u{1f680}";
-        let rendered = render_progress(source);
-        assert_eq!(rendered.payload["text"], source);
+    fn progress_renders_commentary_emphasis_instead_of_markdown_delimiters() {
+        let rendered = render_progress(
+            "You’re right—at **30°**, they look upright. I’ll change them to **45°**.",
+        );
+        assert_eq!(
+            rendered.payload["text"],
+            "You’re right—at 30°, they look upright. I’ll change them to 45°."
+        );
+        assert_eq!(entity_text(&rendered, "bold"), ["30°", "45°"]);
+    }
+
+    #[test]
+    fn progress_clips_styles_without_splitting_a_utf16_character() {
+        let rendered = render_progress(&format!("**{}é**", "\u{1f680}".repeat(3000)));
+        let expected = format!("{}é", "\u{1f680}".repeat(1999));
+        assert_eq!(rendered.payload["text"], expected);
+        assert_eq!(
+            rendered.payload["entities"],
+            json!([{"type":"bold","offset":0,"length":3999}])
+        );
+    }
+
+    #[test]
+    fn progress_retains_open_code_fence_context_when_clipping() {
+        let literal = "**literal** <tag>";
+        let rendered = render_progress(&format!("```rust\n{}{literal}", "x".repeat(5000)));
+        let expected = format!("{}{literal}", "x".repeat(MAX_UNITS - literal.len()));
+        assert_eq!(rendered.payload["text"], expected);
+        assert_eq!(
+            rendered.payload["entities"],
+            json!([{"type":"pre","offset":0,"length":MAX_UNITS,"language":"rust"}])
+        );
+    }
+
+    #[test]
+    fn progress_keeps_empty_markdown_literal_until_content_arrives() {
+        let pending = render_progress("```rust");
+        assert_eq!(pending.payload["text"], "```rust");
+        assert_eq!(pending.payload["entities"], json!([]));
+        let content = render_progress("```rust\nlet x = 1;");
+        assert_eq!(content.payload["text"], "let x = 1;");
+        assert_eq!(entity_text(&content, "pre"), ["let x = 1;"]);
     }
 }
