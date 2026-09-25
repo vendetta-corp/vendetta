@@ -50,10 +50,10 @@ def main():
             assert self.path == '/v1/chat/completions', self.path
             requests.append(json.loads(self.rfile.read(int(self.headers['Content-Length']))))
             reply = f'OWNED_SUBMISSION_CONFIRMED_{len(requests)}'
-            if len(requests) in (4, 6, 8):
+            if len(requests) in (4, 6, 8, 10):
                 held.set()
                 assert release.wait(30), 'Running submission fixture was not released'
-                if len(requests) == 8:
+                if len(requests) == 10:
                     return
             self.send_response(200)
             self.send_header('Content-Type', 'text/event-stream')
@@ -222,6 +222,32 @@ def main():
                          'OMP did not render the running image response')
                 assert len(requests) == 7, 'Native image batch was replayed'
                 print('PASS real running OMP photo batch: two distinct images and caption reach model once')
+                agent = wait_for(idle, 'OMP did not become ready for native queue verification')
+                held.clear()
+                release.clear()
+                call('send_message', {'id': agent['id'], 'text': 'Start the owned queue response.'})
+                assert held.wait(10), 'Owned queue request did not start'
+                running = wait_for(lambda: next((item for item in call('list_agents')['agents']
+                                                 if item['id'] == agent['id'] and item['state'] == 'running'), None),
+                                   'OMP did not report running before queue input')
+                queued = 'Owned queued follow-up, after this turn.'
+                receipt = call('send_message', {'id': running['id'], 'text': '/queue ' + queued})
+                assert receipt['submitted'], receipt
+                wait_for(lambda: queued in screen(), 'OMP did not display the queued prompt')
+                assert len(requests) == 8, 'Queue started before the current response completed'
+                release.set()
+                wait_for(lambda: len(requests) == 9, 'OMP did not consume its queued prompt')
+                messages = requests[8]['messages']
+                user = next(message for message in reversed(messages) if message['role'] == 'user')
+                content = user['content']
+                texts = [content] if isinstance(content, str) else [
+                    block['text'] for block in content if block.get('type') == 'text']
+                assert texts == [queued], 'Queue command reached the model literally or became steering input'
+                assert any(message['role'] == 'assistant' and 'OWNED_SUBMISSION_CONFIRMED_8' in str(message['content'])
+                           for message in messages), 'Queue interrupted the preceding response'
+                wait_for(lambda: 'OWNED_SUBMISSION_CONFIRMED_9' in screen(), 'Queued response was not rendered')
+                assert len(requests) == 9, 'Queued prompt was replayed'
+                print('PASS native OMP /queue: waits for completion, exact follow-up, no steering or replay')
                 agent = wait_for(idle, 'OMP did not become ready for shutdown verification')
                 transcripts = {path: path.stat().st_size
                                for path in (directory / 'sessions').rglob('*.jsonl')}

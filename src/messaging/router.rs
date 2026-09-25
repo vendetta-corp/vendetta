@@ -33,7 +33,7 @@ const RENAME_RECHECK: Duration = Duration::from_secs(30);
 // Linux flags, matching the notification worker's no-follow state handling.
 const NOFOLLOW: i32 = 0x20000;
 const NONBLOCK: i32 = 0x800;
-const HELP: &str = "Agent messaging commands:\n/agents — list live agents and providers\n/help — show this menu\n/status — inspect the selected agent's state\n/read — read an untrusted terminal snapshot\n/photo <path> — send an exact local image file back to this topic\n/stop — interrupt a running agent (never approve a prompt)\n/delete — terminate this topic's exact agent, then delete the topic and its messages\n\nSend text or a JPEG/PNG/WebP photo (up to 8 MiB) in an agent topic. Text, voice, and photos reach idle, ready, or running agents through normal prompt submission, without sending a separate interrupt. Questions, approvals, unknown state, and changed identities still block input. With transcription configured, voice notes (up to 20 MiB and five minutes) become text prompts; spoken commands stay literal. OMP/OpenCode use native images; other providers receive a private file reference. Answer native OMP/OpenCode questions with buttons, Other, and OMP notes, not voice. Root messages target only a unique configured Master. Provider approvals remain local. /delete works only inside a bound topic, not the root chat or a question reply.";
+const HELP: &str = "Agent messaging commands:\n/agents — list live agents and providers\n/help — show this menu\n/status — inspect the selected agent's state\n/read — read an untrusted terminal snapshot\n/photo <path> — send an exact local image file back to this topic\n/queue <prompt> — use native OMP queueing in a live OMP topic\n/stop — interrupt a running agent (never approve a prompt)\n/delete — terminate this topic's exact agent, then delete the topic and its messages\n\nSend text or a JPEG/PNG/WebP photo (up to 8 MiB) in an agent topic. Text, voice, and photos reach idle, ready, or running agents through normal prompt submission, without sending a separate interrupt. Questions, approvals, unknown state, and changed identities still block input. With transcription configured, voice notes (up to 20 MiB and five minutes) become text prompts; spoken commands stay literal. OMP/OpenCode use native images; other providers receive a private file reference. Answer native OMP/OpenCode questions with buttons, Other, and OMP notes, not voice. Root messages target only a unique configured Master. Provider approvals remain local. /delete works only inside a bound topic, not the root chat or a question reply.";
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -2440,6 +2440,21 @@ impl Router {
             && update.reply_to.is_none()
             && text.trim().starts_with('/'))
         .then(|| text.trim());
+        let queue =
+            command.is_some_and(|command| command == "/queue" || command.starts_with("/queue "));
+        if queue
+            && (update.destination.thread.is_none()
+                || !command.is_some_and(|command| {
+                    command
+                        .strip_prefix("/queue ")
+                        .is_some_and(|prompt| !prompt.trim().is_empty())
+                }))
+        {
+            return self.notice(
+                &update.destination,
+                "Use /queue <prompt> inside a live OMP agent topic. Nothing was sent.",
+            );
+        }
         let photo_path = command.and_then(|command| command.strip_prefix("/photo "));
         if command == Some("/help") {
             return self.notice(&update.destination, HELP);
@@ -2475,6 +2490,7 @@ impl Router {
             return self.notice(&update.destination, &lines.join("\n"));
         }
         if photo_path.is_none()
+            && !queue
             && command.is_some_and(|command| {
                 !matches!(command, "/status" | "/read" | "/stop" | "/delete")
             })
@@ -2546,6 +2562,12 @@ impl Router {
             } else {
                 self.target(&key, root)?
             };
+        if queue && agent.provider != "omp" {
+            return self.notice(
+                &update.destination,
+                "/queue is an OMP command. Use it inside a live OMP agent topic; nothing was sent.",
+            );
+        }
         if command == Some("/status") {
             let checked = self.call(
                 "read_agent",
@@ -2650,7 +2672,14 @@ impl Router {
                 "Interrupt sent. This does not approve any terminal prompt.",
             );
         }
-        if self.question_update(index, &current, update)? {
+        if queue && (current.question_pending || self.question_state(&current)?.question.is_some())
+        {
+            return self.notice(
+                &update.destination,
+                "Resolve the current OMP question before queueing a prompt. Nothing was sent.",
+            );
+        }
+        if !queue && self.question_update(index, &current, update)? {
             return Ok(());
         }
         if text.len() > 65536
@@ -7276,6 +7305,128 @@ mod tests {
     }
 
     #[test]
+    fn native_queue_requires_an_authorized_live_omp_topic_without_questions() {
+        for blocked in [
+            "root",
+            "empty",
+            "other-command",
+            "codex",
+            "claude",
+            "opencode",
+            "gemini",
+            "aider",
+            "approval",
+            "unknown",
+            "question",
+            "native-question",
+            "unauthorized",
+            "replacement",
+        ] {
+            let (_directory, harness, mut router) = fixture("running");
+            match blocked {
+                "codex" | "claude" | "opencode" | "gemini" | "aider" => {
+                    harness.lock().agents[0]["provider"] = json!(blocked);
+                }
+                "approval" | "unknown" => harness.lock().agents[0]["state"] = json!(blocked),
+                "question" | "native-question" => {
+                    pending_question(&harness);
+                    if blocked == "native-question" {
+                        harness.lock().agents[0]["question_pending"] = json!(false);
+                    }
+                }
+                _ => {}
+            }
+            router.master_project = "project".into();
+            router.tick().unwrap();
+            if blocked == "replacement" {
+                let mut replacement = agent("running");
+                replacement["id"] = json!("replacement");
+                replacement["process_key"] = json!("replacement-process");
+                harness.lock().after_read = Some(vec![replacement]);
+            }
+            let text = match blocked {
+                "empty" => "/queue   ",
+                "other-command" => "/queueing task",
+                _ => "/queue private follow-up",
+            };
+            update(&mut router, &harness, 1, text, blocked == "root");
+            if blocked == "unauthorized" {
+                harness.lock().updates.last_mut().unwrap().3 = false;
+            }
+            let _ = router.tick();
+            assert!(mutations(&harness).is_empty(), "{blocked}");
+            assert!(
+                harness
+                    .lock()
+                    .calls
+                    .iter()
+                    .all(|(name, _)| name != "answer_question"),
+                "{blocked}"
+            );
+        }
+        for state in ["idle", "input", "running"] {
+            let (_directory, harness, mut router) = fixture(state);
+            router.tick().unwrap();
+            update(
+                &mut router,
+                &harness,
+                1,
+                "/queue Follow up after this turn.\nKeep this line.",
+                false,
+            );
+            router.tick().unwrap();
+            let submitted = mutations(&harness);
+            assert_eq!(submitted.len(), 1, "{state}");
+            assert_eq!(submitted[0].0, "send_message", "{state}");
+            assert_eq!(submitted[0].1["id"], "live-a");
+            assert_eq!(
+                submitted[0].1["text"],
+                "/queue Follow up after this turn.\nKeep this line."
+            );
+            assert!(router.state.topics[0].pending.is_none());
+        }
+    }
+
+    #[test]
+    fn uncertain_native_queue_never_replays_or_persists_the_prompt() {
+        let (directory, harness, mut router) = fixture("running");
+        router.tick().unwrap();
+        harness.lock().fail_input = true;
+        update(
+            &mut router,
+            &harness,
+            1,
+            "/queue private-queued-prompt-sentinel",
+            false,
+        );
+        assert!(router.tick().is_err());
+        assert!(matches!(
+            router.state.topics[0].pending,
+            Some(Pending::Input { sequence: 1 })
+        ));
+        assert!(
+            !fs::read_to_string(directory.path().join("state.json"))
+                .unwrap()
+                .contains("private-queued-prompt-sentinel")
+        );
+        drop(router);
+        harness.lock().fail_input = false;
+        let mut resumed = open(
+            directory.path().join("state.json"),
+            harness.clone(),
+            "",
+            Arc::new(AtomicBool::new(false)),
+        );
+        update(&mut resumed, &harness, 2, "/queue another prompt", false);
+        let _ = resumed.tick();
+        assert_eq!(mutations(&harness).len(), 1);
+        assert!(matches!(
+            resumed.state.topics[0].pending,
+            Some(Pending::Input { sequence: 1 })
+        ));
+    }
+
+    #[test]
     fn commands_work_without_master_and_unknown_providers_are_ignored() {
         let (_directory, harness, mut router) = fixture("idle");
         // Unknown discovery metadata must not poison recognized-agent routing.
@@ -8754,6 +8905,56 @@ mod tests {
         assert!(router.state.offset.is_some_and(|offset| offset > 10));
         assert!(!fs::read_to_string(&state_path).unwrap().contains(&prompt));
         println!("RESUME_SMOKE_SELECTED_ONLY_PROMPT_AND_FINAL");
+        let queued = "Owned Telegram queued follow-up.";
+        harness.lock().updates.push((
+            11,
+            "Start the owned Telegram queue response.".into(),
+            destination.clone(),
+            true,
+        ));
+        router.tick().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !owned.join("queue-held").exists() {
+            assert!(
+                Instant::now() < deadline,
+                "Owned queue response did not start"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        harness
+            .lock()
+            .updates
+            .push((12, format!("/queue {queued}"), destination.clone(), true));
+        router.tick().unwrap();
+        loop {
+            let agent = router.target(&key, false).unwrap();
+            if router.read_snapshot(&agent).unwrap().contains(queued) {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "Native OMP queue was not displayed"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        fs::write(owned.join("queue-release"), "ready").unwrap();
+        loop {
+            router.tick().unwrap();
+            if harness.lock().sent.iter().any(|message| {
+                message["text"]
+                    .as_str()
+                    .is_some_and(|text| text.contains("OWNED_RESUME_CONFIRMED_5"))
+            }) {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "Queued final reply was not delivered"
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert!(!fs::read_to_string(&state_path).unwrap().contains(queued));
+        println!("QUEUE_SMOKE_NATIVE_FOLLOW_UP_AND_FINAL");
     }
 
     #[test]

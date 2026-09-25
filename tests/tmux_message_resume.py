@@ -64,6 +64,10 @@ def main():
             assert self.path == '/v1/chat/completions', self.path
             requests.append(json.loads(self.rfile.read(int(self.headers['Content-Length']))))
             reply = f'OWNED_RESUME_CONFIRMED_{len(requests)}'
+            if len(requests) == 4:
+                (root / 'queue-held').write_text('ready')
+                wait_for(lambda: (root / 'queue-release').exists(), 'Queue was not submitted', timeout=30)
+                assert len(requests) == 4, 'Queue interrupted the held response'
             self.send_response(200)
             self.send_header('Content-Type', 'text/event-stream')
             self.end_headers()
@@ -186,12 +190,18 @@ def main():
                                        env=smoke_env, cwd=ROOT, capture_output=True, text=True, timeout=150)
                 print(smoke.stdout)
                 assert smoke.returncode == 0, smoke.stderr
-                wait_for(lambda: len(requests) >= 3, 'Resumed prompt never reached the loopback model')
-                assert len(requests) == 3, 'A seed or resumed prompt was replayed'
+                wait_for(lambda: len(requests) >= 5, 'Queued prompt never reached the loopback model')
+                assert len(requests) == 5, 'A seed, resumed prompt, or queued prompt was replayed'
                 user = next(m for m in reversed(requests[2]['messages']) if m['role'] == 'user')
                 text = user['content']
                 assert (text == prompt if isinstance(text, str) else
                         any(b.get('type') == 'text' and b.get('text') == prompt for b in text)), user
+                queued = next(m for m in reversed(requests[4]['messages']) if m['role'] == 'user')['content']
+                queued_text = [queued] if isinstance(queued, str) else [
+                    block['text'] for block in queued if block.get('type') == 'text']
+                assert queued_text == ['Owned Telegram queued follow-up.'], 'Queue became literal command text or steering'
+                assert any(m['role'] == 'assistant' and 'OWNED_RESUME_CONFIRMED_4' in str(m['content'])
+                           for m in requests[4]['messages']), 'Queue did not wait for the previous response'
                 live = call('list_agents')['agents']
                 assert len(live) == 1 and live[0]['session_id'] == identities[0], live
                 history = call('list_history')['entries']
@@ -200,7 +210,7 @@ def main():
                 assert len(resumed) == 1 and not resumed[0]['exited'], resumed
                 assert len(untouched) == 1 and untouched[0]['exited'], untouched
                 target = live[0]['pane']
-                wait_for(lambda: 'OWNED_RESUME_CONFIRMED_3' in subprocess.check_output(
+                wait_for(lambda: 'OWNED_RESUME_CONFIRMED_5' in subprocess.check_output(
                     tmux + ['capture-pane', '-p', '-t', target], env=env, text=True),
                     'Resumed OMP did not render the real model response')
                 actual_index = subprocess.check_output(tmux + ['display-message', '-p', '-t', target,
@@ -209,6 +219,7 @@ def main():
                                              'restored_tab': resumed[0]['tab']}
                 print('PASS real topic prompt after server restart: only selected conversation resumed, '
                       'same topic, exact prompt once, original tab index, rendered reply')
+                print('PASS real messaging router /queue: native OMP follow-up after completion, exact text once, final reply delivered')
                 rpc.close()
                 rpc = None
         finally:

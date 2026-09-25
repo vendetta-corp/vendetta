@@ -482,8 +482,8 @@ permission prevents pinning; grant it before enabling this Discord presentation.
 Only the configured owner can issue commands or answer questions. DMs, other
 servers, unrelated channels, bots, webhooks, and message edits are not agent input.
 Control-channel text targets the optional unique Master.
-Send `/help`, `/agents`, `/status`, `/read`, `/stop`, `/delete`, and `/photo <path>`
-as **ordinary message text**, not registered Discord application commands.
+Send `/help`, `/agents`, `/status`, `/read`, `/queue <prompt>`, `/stop`, `/delete`,
+and `/photo <path>` as **ordinary message text**, not registered Discord application commands.
 `/delete` retains the same exact-process shutdown and no-replay guards as Telegram;
 manually deleting a Discord channel never authorizes agent termination.
 
@@ -562,6 +562,12 @@ topic name to that agent, regardless of provider; it does not own Telegram.
   inviting a prompt that cannot be accepted. Readiness is a snapshot; submission
   rechecks the target. `/read` returns a labelled, read-only, untrusted terminal
   snapshot; `/stop` interrupts a running agent.
+- `/queue <prompt>` forwards OMP's native command unchanged in a live OMP topic,
+  queueing a follow-up instead of steering the current turn. OMP owns the queue;
+  Muxscope stores no queued prompt. It does not resume an exited agent, target the
+  root chat, answer a question, or bypass approval and identity guards. Other
+  providers are rejected. Typing the command works without a Telegram menu entry;
+  optionally add `queue - Queue a prompt in OMP` through BotFather's `/setcommands`.
 - `/delete` in a bound topic terminates its exact live agent, waits for confirmed
   exit, then deletes the Telegram topic and all its messages. This can abandon
   running work; send it as a normal message, not a reply to a question. It never
