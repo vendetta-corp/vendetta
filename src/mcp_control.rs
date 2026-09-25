@@ -285,6 +285,11 @@ impl Control {
     }
 
     fn snapshot(&mut self) -> Result<(String, Vec<Pane>)> {
+        if !self.tmux.server_running()? {
+            let socket = self.tmux.socket.to_str().context("Invalid tmux socket")?;
+            ensure!(!socket.is_empty(), "Missing tmux socket namespace");
+            return Ok((socket.to_owned(), Vec::new()));
+        }
         let server = self
             .tmux
             .call(&["display-message", "-p", "#{socket_path},#{pid}"])?;
@@ -974,6 +979,19 @@ impl Control {
                     value["id"] = json!(id);
                     value["exited"] = json!(entry.exited);
                     value["resumed"] = json!(self.resumed.contains(&id));
+                    value["conversation_key"] = json!(conversation_key(
+                        &entry.server,
+                        &entry.provider,
+                        entry.pid,
+                        &entry.process_start,
+                        &entry.session_id,
+                    ));
+                    value["process_key"] = json!(process_key(
+                        &entry.server,
+                        &entry.provider,
+                        entry.pid,
+                        &entry.process_start,
+                    ));
                     self.archives.insert(id, entry);
                     entries.push(value);
                 }
@@ -1008,8 +1026,9 @@ impl Control {
                             && agent.session_id == current.session_id),
                     "Conversation is already running"
                 );
-                let target = self.tmux.restore(&current)?;
+                // Claim before dispatch, including errors whose launch outcome is unknown.
                 self.resumed.insert(args.id);
+                let target = self.tmux.restore(&current)?;
                 Ok(json!({"target":target,"next":"Call list_agents after startup"}))
             }
             "wait_for_agent" => {

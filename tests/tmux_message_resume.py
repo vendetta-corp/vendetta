@@ -1,0 +1,225 @@
+#!/usr/bin/env python3
+"""Resume one dead topic through the real router, real OMP, and a loopback model."""
+import argparse
+import http.server
+import json
+import os
+from pathlib import Path
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+import tmux_mcp
+
+ROOT = Path(__file__).resolve().parents[1]
+TEST = 'messaging::router::tests::router_resume_owned_control_smoke'
+
+
+def wait_for(predicate, description, timeout=40):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        value = predicate()
+        if value:
+            return value
+        time.sleep(.05)
+    raise AssertionError(description)
+
+
+def test_binary(explicit):
+    if explicit:
+        return explicit.resolve()
+    candidates = sorted((ROOT / 'target/debug/deps').glob('muxscope-*'),
+                        key=lambda path: path.stat().st_mtime_ns, reverse=True)
+    for candidate in candidates:
+        if candidate.suffix or not os.access(candidate, os.X_OK):
+            continue
+        listing = subprocess.run([str(candidate), '--list'], capture_output=True, text=True, timeout=15)
+        if listing.returncode == 0 and f'{TEST}: test' in listing.stdout:
+            return candidate
+    raise AssertionError('Run cargo test --locked first, or pass --test-binary')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--binary', type=Path, default=tmux_mcp.BINARY)
+    parser.add_argument('--test-binary', type=Path)
+    parser.add_argument('--omp', default=shutil.which('omp'))
+    args = parser.parse_args()
+    assert args.omp, 'OMP must be installed'
+    real_tmux = shutil.which('tmux')
+    assert real_tmux, 'tmux must be installed'
+    unit_binary = test_binary(args.test_binary)
+    tmux_mcp.BINARY = args.binary.resolve()
+    requests = []
+
+    class Model(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *_args):
+            pass
+
+        def do_POST(self):
+            assert self.path == '/v1/chat/completions', self.path
+            requests.append(json.loads(self.rfile.read(int(self.headers['Content-Length']))))
+            reply = f'OWNED_RESUME_CONFIRMED_{len(requests)}'
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/event-stream')
+            self.end_headers()
+            for delta, finish in [({'role': 'assistant', 'content': reply}, None), ({}, 'stop')]:
+                chunk = {'id': 'owned', 'object': 'chat.completion.chunk', 'created': 1,
+                         'model': 'fixture', 'choices': [{'index': 0, 'delta': delta,
+                                                         'finish_reason': finish}]}
+                self.wfile.write(('data: ' + json.dumps(chunk) + '\n\n').encode())
+                self.wfile.flush()
+            self.wfile.write(b'data: [DONE]\n\n')
+            self.wfile.flush()
+
+    with tempfile.TemporaryDirectory(prefix='muxscope-message-resume-', dir='/tmp') as temporary:
+        root = Path(temporary)
+        for name in ('agent', 'project', 'state', 'data', 'cache', 'config', 'sessions', 'bin'):
+            (root / name).mkdir()
+        server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Model)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        (root / 'agent/config.yml').write_text(
+            'startup:\n  setupWizard: false\n  quiet: true\nmemory:\n  backend: off\n')
+        (root / 'agent/models.yml').write_text(json.dumps({'providers': {'muxscope-smoke': {
+            'baseUrl': f'http://127.0.0.1:{server.server_port}/v1', 'apiKey': 'owned-synthetic-key',
+            'api': 'openai-completions', 'models': [{
+                'id': 'fixture', 'name': 'Owned local fixture', 'reasoning': False, 'input': ['text'],
+                'cost': {'input': 0, 'output': 0, 'cacheRead': 0, 'cacheWrite': 0},
+                'contextWindow': 128000, 'maxTokens': 8192,
+            }],
+        }}}))
+        omp_command = [args.omp, '--session-dir', str(root / 'sessions'), '--no-extensions',
+                       '--no-skills', '--no-rules', '--no-lsp', '--no-title', '--tools', 'read',
+                       '--thinking', 'off', '--approval-mode', 'write',
+                       '--system-prompt', 'Owned loopback fixture.',
+                       '-e', str(ROOT / 'integrations/omp.ts'),
+                       '--provider', 'muxscope-smoke', '--model', 'fixture']
+        for name, command in [('omp', omp_command), ('tmux', [real_tmux, '-f', '/dev/null'])]:
+            wrapper = root / 'bin' / name
+            wrapper.write_text('#!/bin/sh\nexec ' + shlex.join(command) + ' "$@"\n')
+            wrapper.chmod(0o700)
+        env = dict(os.environ)
+        for key in ('TMUX', 'TMUX_PANE', 'OMP_PROFILE', 'PI_PROFILE'):
+            env.pop(key, None)
+        env.update(PI_CODING_AGENT_DIR=str(root / 'agent'), XDG_STATE_HOME=str(root / 'state'),
+                   XDG_DATA_HOME=str(root / 'data'), XDG_CACHE_HOME=str(root / 'cache'),
+                   XDG_CONFIG_HOME=str(root / 'config'), TERM='xterm-256color',
+                   PATH=str(root / 'bin') + os.pathsep + env['PATH'])
+        socket = str(root / 'tmux.sock')
+        tmux = [str(root / 'bin/tmux'), '-S', socket]
+        project = 'muxscope-message-resume'
+        rpc = None
+        try:
+            subprocess.run(tmux + ['new-session', '-d', '-s', project, '-x', '140', '-y', '40',
+                                   '-c', str(root / 'project'), '/bin/sleep', '300'], env=env, check=True)
+            hook_fixture = root / 'native_hook.py'
+            hook_done = root / 'native_hook.done'
+            hook_fixture.write_text(
+                'import ctypes, json, os, subprocess, sys\nfrom pathlib import Path\n'
+                'ctypes.CDLL(None).prctl(15, b"codex", 0, 0, 0)\n'
+                'subprocess.run([sys.argv[1], "hook", "--provider", "codex"], '
+                'input=json.dumps({"session_id":"owned-hook-location","hook_event_name":"SessionStart"}), '
+                'text=True, env={**os.environ, "CODEX_THREAD_ID":"owned-hook-location"}, check=True)\n'
+                'Path(sys.argv[2]).write_text("done")\n')
+            hook_pane = subprocess.check_output(tmux + [
+                'new-window', '-d', '-P', '-F', '#{pane_id}', '-t', f'{project}:7',
+                '-n', 'hook-fixture', '-c', str(root / 'project'), '--', sys.executable,
+                str(hook_fixture), str(tmux_mcp.BINARY), str(hook_done)], env=env, text=True).strip()
+            wait_for(hook_done.exists, 'Owned native hook did not finish')
+            wait_for(lambda: hook_pane not in subprocess.check_output(
+                tmux + ['list-panes', '-a', '-F', '#{pane_id}'], env=env, text=True).splitlines(),
+                'Owned hook fixture did not exit')
+            records = [entry for path in (root / 'state/muxscope/history').glob('*.json')
+                       for entry in json.loads(path.read_text())
+                       if entry.get('session_id') == 'owned-hook-location']
+            assert len(records) == 1, records
+            assert (records[0]['pane'], records[0]['project'], records[0]['tab']) == (
+                hook_pane, project, '7: hook-fixture'), records
+            print('PASS native hook records its exact inactive pane, not the active window')
+            panes = [subprocess.check_output(tmux + [
+                'new-window', '-d', '-P', '-F', '#{pane_id}', '-t', f'{project}:{index}',
+                '-c', str(root / 'project'), str(root / 'bin/omp')], env=env, text=True).strip()
+                for index in (2, 3)]
+            with (root / 'mcp.log').open('wb') as errors:
+                rpc = tmux_mcp.Rpc(socket, env, errors, lambda: None)
+                rpc.initialize()
+
+                def call(name, arguments=None):
+                    result = rpc.request('tools/call', {'name': name, 'arguments': arguments or {}})
+                    assert not result.get('isError'), result
+                    return json.loads(result['content'][0]['text'])
+
+                def ready(pane):
+                    return next((a for a in call('list_agents')['agents']
+                                 if a['pane'] == pane and a['state'] in ('idle', 'input')), None)
+
+                for index, pane in enumerate(panes, 1):
+                    agent = wait_for(lambda: ready(pane), 'Owned OMP did not become ready')
+                    wait_for(lambda: call('read_agent', {
+                        'id': agent['id'], 'lines': 1, 'check_input': True}).get('input_ready'),
+                        'Owned OMP input bridge did not become ready')
+                    result = call('send_message', {'id': agent['id'],
+                                                  'text': f'Seed owned conversation {index}.'})
+                    assert result['submitted'], result
+                    wait_for(lambda: len(requests) == index, 'Owned seed was not submitted')
+                    wait_for(lambda: ready(pane), 'Owned seed did not finish')
+                agents = call('list_agents')['agents']
+                identities = [next(a['session_id'] for a in agents if a['pane'] == pane) for pane in panes]
+                assert all(identities) and identities[0] != identities[1]
+                original = {entry['session_id']: entry['tab'] for entry in call('list_history')['entries']
+                            if entry['session_id'] in identities}
+                assert original.keys() == set(identities), original
+                prompt = 'Resume only this owned conversation. Literal #{pane_id}; once.'
+                smoke_env = {**env, 'MUXSCOPE_RESUME_SMOKE_SOCKET': socket,
+                             'MUXSCOPE_RESUME_SMOKE_STATE': str(root / 'router-state.json'),
+                             'MUXSCOPE_RESUME_SMOKE_PROMPT': prompt,
+                             'MUXSCOPE_RESUME_SMOKE_REPLY': 'OWNED_RESUME_CONFIRMED_3',
+                             'MUXSCOPE_RESUME_SMOKE_SESSION_IDS': json.dumps(identities),
+                             'MUXSCOPE_RESUME_SMOKE_TARGET_SESSION_ID': identities[0],
+                             'MUXSCOPE_RESUME_SMOKE_REBOOT': '1'}
+                smoke = subprocess.run([str(unit_binary), '--exact', TEST, '--ignored', '--nocapture'],
+                                       env=smoke_env, cwd=ROOT, capture_output=True, text=True, timeout=150)
+                print(smoke.stdout)
+                assert smoke.returncode == 0, smoke.stderr
+                wait_for(lambda: len(requests) >= 3, 'Resumed prompt never reached the loopback model')
+                assert len(requests) == 3, 'A seed or resumed prompt was replayed'
+                user = next(m for m in reversed(requests[2]['messages']) if m['role'] == 'user')
+                text = user['content']
+                assert (text == prompt if isinstance(text, str) else
+                        any(b.get('type') == 'text' and b.get('text') == prompt for b in text)), user
+                live = call('list_agents')['agents']
+                assert len(live) == 1 and live[0]['session_id'] == identities[0], live
+                history = call('list_history')['entries']
+                resumed = [entry for entry in history if entry['session_id'] == identities[0]]
+                untouched = [entry for entry in history if entry['session_id'] == identities[1]]
+                assert len(resumed) == 1 and not resumed[0]['exited'], resumed
+                assert len(untouched) == 1 and untouched[0]['exited'], untouched
+                target = live[0]['pane']
+                wait_for(lambda: 'OWNED_RESUME_CONFIRMED_3' in subprocess.check_output(
+                    tmux + ['capture-pane', '-p', '-t', target], env=env, text=True),
+                    'Resumed OMP did not render the real model response')
+                actual_index = subprocess.check_output(tmux + ['display-message', '-p', '-t', target,
+                                                             '#{window_index}'], env=env, text=True).strip()
+                assert actual_index == '2', {'original': original, 'actual_index': actual_index,
+                                             'restored_tab': resumed[0]['tab']}
+                print('PASS real topic prompt after server restart: only selected conversation resumed, '
+                      'same topic, exact prompt once, original tab index, rendered reply')
+                rpc.close()
+                rpc = None
+        finally:
+            if rpc is not None:
+                rpc.close()
+            subprocess.run(tmux + ['kill-server'], env=env, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, check=False)
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=5)
+
+
+if __name__ == '__main__':
+    main()

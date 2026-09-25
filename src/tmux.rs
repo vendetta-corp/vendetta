@@ -248,13 +248,33 @@ impl Tmux {
         recover_metadata(&mut entry)?;
         let resume = resume_arguments(&entry)?;
         let executable = provider_executable(&entry.provider, Path::new(&entry.cwd))?;
-        let socket_and_pid = self.call(&["display-message", "-p", "#{socket_path},#{pid}"])?;
-        let server = crate::history::server_identity(socket_and_pid.trim());
+        let socket_and_pid = self
+            .server_running()?
+            .then(|| self.call(&["display-message", "-p", "#{socket_path},#{pid}"]))
+            .transpose()?;
+        let server = match &socket_and_pid {
+            Some(identity) => crate::history::server_identity(identity.trim()),
+            None => self
+                .socket
+                .to_str()
+                .context("Non-UTF8 tmux socket")?
+                .to_owned(),
+        };
         ensure!(
-            !server.is_empty() && crate::history::same_server(&server, &entry.server),
+            !server.is_empty()
+                && crate::history::server_namespace(&server)
+                    == crate::history::server_namespace(&entry.server),
             "This history belongs to a different tmux socket"
         );
-        let sessions = self.call(&["list-sessions", "-F", "#{session_id}\x1f#{session_name}"])?;
+        ensure!(
+            socket_and_pid.is_some() || !entry.project.is_empty(),
+            "Restoring without a tmux server requires the recorded project name"
+        );
+        let sessions = if socket_and_pid.is_some() {
+            self.call(&["list-sessions", "-F", "#{session_id}\x1f#{session_name}"])?
+        } else {
+            String::new()
+        };
         let original = restore_session(&entry, &server, &sessions);
         let window = entry
             .tab
@@ -307,7 +327,11 @@ impl Tmux {
                 "-d",
                 "-P",
                 "-F",
-                "#{session_id}:#{window_id}.#{pane_id}",
+                if socket_and_pid.is_some() {
+                    "#{session_id}:#{window_id}.#{pane_id}"
+                } else {
+                    "#{session_id}:#{window_id}.#{pane_id}\x1f#{pid}"
+                },
             ]
         };
         args.extend(["-c", &cwd]);
@@ -331,40 +355,53 @@ impl Tmux {
         {
             args.extend(["-n", name]);
         }
-        // if-shell -F parses tmux commands, not a shell. Keep every argument
-        // quoted so the provider receives multiple argv and tmux execs it directly.
         args.extend(["--", &executable]);
         args.extend(resume);
-        let mut command = args
-            .iter()
-            .map(|arg| format!("'{}'", arg.replace('\'', "'\\''")))
-            .collect::<Vec<_>>()
-            .join(" ");
-        let pid = socket_and_pid
-            .trim()
-            .rsplit_once(',')
-            .context("Missing tmux server PID")?
-            .1;
-        ensure!(pid.parse::<u32>().is_ok(), "Invalid tmux server PID");
-        let mut condition = format!("#{{==:#{{pid}},{pid}}}");
-        let mut guard = vec!["if-shell", "-F"];
-        if let Some(pane) = reuse {
-            // Resolve and check the exact pane in the same tmux command queue
-            // as respawn, rather than relying on whichever tab is active.
-            condition = format!(
-                "#{{&&:{condition},#{{&&:#{{==:#{{pane_pid}},{}}},#{{&&:#{{==:#{{pane_dead}},{}}},#{{&&:#{{==:#{{pane_current_command}},{}}},#{{==:#{{window_index}},{}}}}}}}}}}}",
-                pane.pid,
-                u8::from(pane.dead),
-                pane.command,
-                pane.window_index
+        let (target, condition) = if let Some(socket_and_pid) = &socket_and_pid {
+            // if-shell parses tmux commands, not a shell; preserve every argv.
+            let mut command = args
+                .iter()
+                .map(|arg| format!("'{}'", arg.replace('\'', "'\\''")))
+                .collect::<Vec<_>>()
+                .join(" ");
+            let pid = socket_and_pid
+                .trim()
+                .rsplit_once(',')
+                .context("Missing tmux server PID")?
+                .1;
+            ensure!(pid.parse::<u32>().is_ok(), "Invalid tmux server PID");
+            let mut condition = format!("#{{==:#{{pid}},{pid}}}");
+            let mut guard = vec!["if-shell", "-F"];
+            if let Some(pane) = reuse {
+                // Resolve and check the exact pane in the same command queue.
+                condition = format!(
+                    "#{{&&:{condition},#{{&&:#{{==:#{{pane_pid}},{}}},#{{&&:#{{==:#{{pane_dead}},{}}},#{{&&:#{{==:#{{pane_current_command}},{}}},#{{==:#{{window_index}},{}}}}}}}}}}}",
+                    pane.pid,
+                    u8::from(pane.dead),
+                    pane.command,
+                    pane.window_index
+                );
+                guard.extend(["-t", &destination]);
+                command.push_str(&format!(
+                    " ; display-message -p -t {destination} '#{{session_id}}:#{{window_id}}.#{{pane_id}}'"
+                ));
+            }
+            guard.extend([condition.as_str(), command.as_str()]);
+            (self.call(&guard)?.trim().to_owned(), condition)
+        } else {
+            // Only this requested restore starts a server. Capture its PID with
+            // the created target so optional placement cannot affect a replacement.
+            let created = self.call(&args)?;
+            let (target, pid) = created
+                .trim()
+                .split_once('\x1f')
+                .context("Missing restored tmux server identity")?;
+            ensure!(
+                pid.parse::<u32>().is_ok_and(|pid| pid > 0),
+                "Invalid restored tmux server PID"
             );
-            guard.extend(["-t", &destination]);
-            command.push_str(&format!(
-                " ; display-message -p -t {destination} '#{{session_id}}:#{{window_id}}.#{{pane_id}}'"
-            ));
-        }
-        guard.extend([condition.as_str(), command.as_str()]);
-        let target = self.call(&guard)?.trim().to_owned();
+            (target.to_owned(), format!("#{{==:#{{pid}},{pid}}}"))
+        };
         ensure!(
             target.split_once(':').is_some_and(|(session, rest)| {
                 exact_id(session, '$')

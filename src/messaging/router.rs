@@ -97,11 +97,27 @@ struct Batch {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum Pending {
     Create,
-    Reply { message_id: String, chunk: usize },
-    Input { sequence: i64 },
-    Interrupt { sequence: i64 },
-    Terminate { sequence: i64 },
-    DeleteTopic { sequence: i64 },
+    Reply {
+        message_id: String,
+        chunk: usize,
+    },
+    Input {
+        sequence: i64,
+    },
+    // No prompt is stored. An interrupted launch is never attempted again.
+    Resume {
+        sequence: i64,
+        previous_process: String,
+    },
+    Interrupt {
+        sequence: i64,
+    },
+    Terminate {
+        sequence: i64,
+    },
+    DeleteTopic {
+        sequence: i64,
+    },
     // Historical receipts stay blocked until explicitly inspected; private-chat
     // archive/resume no longer issues these unsupported remote operations.
     Close,
@@ -692,6 +708,13 @@ impl State {
                 ) => {
                     ensure!(*sequence >= 0, "Invalid mutation update sequence")
                 }
+                Some(Pending::Resume {
+                    sequence,
+                    previous_process,
+                }) => ensure!(
+                    *sequence >= 0 && bounded(previous_process, 8192),
+                    "Invalid resume checkpoint"
+                ),
                 Some(Pending::Reply { message_id, chunk }) => ensure!(
                     bounded(message_id, 256) && *chunk <= 65536,
                     "Invalid pending reply"
@@ -1015,6 +1038,183 @@ impl Router {
         }
         self.handles.insert(key.into(), agent.clone());
         Ok(agent.clone())
+    }
+    fn bind_process(&mut self, index: usize, agent: &Agent) {
+        let topic = &mut self.state.topics[index];
+        topic.process_key.clone_from(&agent.process_key);
+        topic.question_id = None;
+        topic.question_pending = false;
+        if !crate::mcp_messages::supports(&agent.provider) {
+            topic.state = None;
+            topic.observed_ms = None;
+        }
+        self.questions.remove(&agent.conversation_key);
+        self.live_text.remove(&agent.conversation_key);
+    }
+
+    /// Only a newly claimed owner prompt may call this; polling never launches.
+    fn prompt_target(&mut self, index: usize, sequence: i64, timeout: Duration) -> Result<Agent> {
+        let topic = &self.state.topics[index];
+        ensure!(
+            topic.session_known
+                && !topic.deleted
+                && !topic.superseded
+                && (!topic.closing || topic.closed),
+            "This topic cannot be resumed; inspect its saved conversation locally"
+        );
+        let key = topic.conversation_key.clone();
+        let provider = topic.provider.clone();
+        let agents = self.discover()?;
+        if agents.iter().any(|agent| agent.conversation_key == key) {
+            let agent = self.target(&key, false)?;
+            self.adopt(&agent, false)?;
+            if let Some(Pending::Resume {
+                sequence: previous,
+                previous_process,
+            }) = &self.state.topics[index].pending
+            {
+                ensure!(
+                    sequence > *previous && agent.process_key != *previous_process,
+                    "Resume outcome is unresolved; inspect the provider terminal"
+                );
+                self.state.topics[index].pending = None;
+                self.save()?;
+            }
+            ensure!(
+                self.state.topics[index].pending.is_none(),
+                "An earlier operation is unresolved"
+            );
+            if self.state.topics[index].process_key != agent.process_key {
+                // A racing discovery must not checkpoint new input against the
+                // dead process and later retire it as though that input had exited.
+                self.bind_process(index, &agent);
+                self.state.topics[index].closed = false;
+                self.state.topics[index].closing = false;
+                self.save()?;
+            }
+            return Ok(agent);
+        }
+        ensure!(
+            matches!(
+                self.state.topics[index].pending,
+                None | Some(Pending::Input { .. })
+            ),
+            "Resume outcome is unresolved; inspect the terminal, then send a new prompt only once the exact conversation is live"
+        );
+        let history = self.call("list_history", json!({}))?;
+        let entries = history["entries"]
+            .as_array()
+            .context("History is unavailable")?;
+        let mut matching = entries
+            .iter()
+            .filter(|entry| entry["conversation_key"] == key);
+        let entry = matching.next().context(
+            "Saved conversation is missing; resume its exact transcript locally before sending a new prompt"
+        )?;
+        ensure!(
+            matching.next().is_none(),
+            "Saved conversation is ambiguous; select its exact transcript locally"
+        );
+        ensure!(
+            entry["provider"] == provider
+                && entry["exited"] == true
+                && entry["resumed"] == false
+                && entry["session_id"]
+                    .as_str()
+                    .is_some_and(|id| bounded(id, 8192))
+                && entry["cwd"]
+                    .as_str()
+                    .is_some_and(|cwd| Path::new(cwd).is_absolute())
+                && entry["process_key"]
+                    .as_str()
+                    .is_some_and(|key| bounded(key, 8192)),
+            "Saved conversation metadata is incomplete or already running; inspect it locally"
+        );
+        let id = entry["id"]
+            .as_str()
+            .filter(|id| bounded(id, 512))
+            .context("Invalid history handle")?;
+        if let Some(Pending::Input { sequence: previous }) = self.state.topics[index].pending {
+            ensure!(
+                previous < sequence && entry["process_key"] == self.state.topics[index].process_key,
+                "Earlier input has no proven exited process; inspect it locally"
+            );
+            // list_history's exited flag uses the existing proven-exit semantics.
+            // The old input remains consumed; only this independent prompt is eligible.
+            self.state.topics[index].retired_input = Some(RetiredInput {
+                process_key: self.state.topics[index].process_key.clone(),
+                sequence: previous,
+            });
+        }
+        self.state.topics[index].pending = Some(Pending::Resume {
+            sequence,
+            previous_process: self.state.topics[index].process_key.clone(),
+        });
+        self.save()?;
+        // Control repeats history/liveness checks immediately before Tmux::restore.
+        // Even an error leaves the claim durable; never retry an uncertain launch.
+        self.call("resume_agent", json!({"id":id}))?;
+        let deadline = Instant::now() + timeout;
+        loop {
+            self.active()?;
+            let agents = self.discover()?;
+            if let Some(agent) = agents.iter().find(|agent| agent.conversation_key == key) {
+                ensure!(
+                    unique(&agents, agent) && agent.provider == provider,
+                    "Resumed identity is ambiguous; inspect the terminal"
+                );
+                ensure!(
+                    !agent.question_pending && agent.state != AgentState::Approval,
+                    "Resumed agent needs local approval or a question answer; this prompt was not submitted"
+                );
+                let checked = self.call(
+                    "read_agent",
+                    json!({"id":agent.id,"lines":1,"check_input":true}),
+                )?;
+                ensure!(
+                    checked["id"] == agent.id && checked["untrusted"] == true,
+                    "Invalid resumed readiness inspection"
+                );
+                if matches!(
+                    agent.state,
+                    AgentState::Idle | AgentState::Input | AgentState::Running
+                ) && checked["input_ready"] == true
+                    && checked["input_blocked_reason"].is_null()
+                {
+                    let fresh = self.target(&key, false)?;
+                    ensure!(
+                        fresh.id == agent.id
+                            && fresh.process_key == agent.process_key
+                            && !fresh.question_pending
+                            && matches!(
+                                fresh.state,
+                                AgentState::Idle | AgentState::Input | AgentState::Running
+                            ),
+                        "Resumed process changed during readiness inspection"
+                    );
+                    self.bind_process(index, &fresh);
+                    self.state.topics[index].closing = false;
+                    self.state.topics[index].pending = None;
+                    self.state.topics[index].closed = false;
+                    self.save()?;
+                    return Ok(fresh);
+                }
+                ensure!(
+                    !matches!(
+                        checked["input_blocked_reason"].as_str(),
+                        Some("approval" | "question_pending")
+                    ),
+                    "Resumed agent needs local intervention; this prompt was not submitted"
+                );
+            }
+            ensure!(
+                Instant::now() < deadline,
+                "Resume readiness deadline expired; inspect the terminal and send a new prompt once ready. This prompt will not be replayed"
+            );
+            std::thread::sleep(
+                Duration::from_millis(200).min(deadline.saturating_duration_since(Instant::now())),
+            );
+        }
     }
 
     fn read_snapshot(&mut self, agent: &Agent) -> Result<String> {
@@ -2032,6 +2232,9 @@ impl Router {
                     Pending::Input { .. } => {
                         "Input is unconfirmed and won't be resent. Recovery requires a verified restart of this conversation."
                     }
+                    Pending::Resume { .. } => {
+                        "Resume is unconfirmed; it will not be retried. Inspect the terminal. A new prompt can use the exact conversation once it is live."
+                    }
                     Pending::Interrupt { .. } => {
                         "An interrupt is unconfirmed. It will not be repeated automatically."
                     }
@@ -2306,7 +2509,22 @@ impl Router {
         else {
             return self.notice(&update.destination, "The selected agent topic is not ready yet. Nothing was sent; retry after it appears.");
         };
-        if self.state.topics[index].pending.is_some()
+        let ordinary_prompt = !root
+            && command.is_none()
+            && update.callback.is_none()
+            && update.authorized
+            && (update.voice.is_some() || update.photo.is_some() || !text.trim().is_empty())
+            && text.len() <= 65536
+            && !text
+                .chars()
+                .any(|ch| ch.is_control() && ch != '\n' && ch != '\t')
+            && update.reply_to.is_none();
+        if (self.state.topics[index].pending.is_some()
+            && !(ordinary_prompt
+                && matches!(
+                    self.state.topics[index].pending,
+                    Some(Pending::Input { .. } | Pending::Resume { .. })
+                )))
             || (self.state.topics[index].superseded && command != Some("/delete"))
         {
             return self.notice(&update.destination, "This agent topic is blocked by an uncertain operation or superseded identity. Nothing was sent. Inspect its terminal and messaging state before recovery.");
@@ -2314,7 +2532,20 @@ impl Router {
         if command == Some("/delete") {
             return self.delete_topic(index, update.sequence);
         }
-        let agent = self.target(&key, root)?;
+        let agent =
+            if ordinary_prompt && self.state.topics[index].session_known {
+                match self.prompt_target(index, update.sequence, Duration::from_secs(30)) {
+                    Ok(agent) => agent,
+                    Err(error) => return self.notice(
+                        &update.destination,
+                        &format!(
+                            "Nothing was submitted and this prompt will not be replayed. {error}"
+                        ),
+                    ),
+                }
+            } else {
+                self.target(&key, root)?
+            };
         if command == Some("/status") {
             let checked = self.call(
                 "read_agent",
@@ -3086,15 +3317,7 @@ impl Router {
         }
         self.rename_topic(index, topic_name(agent, master))?;
         if self.state.topics[index].process_key != agent.process_key {
-            self.state.topics[index].process_key = agent.process_key.clone();
-            self.questions.remove(&agent.conversation_key);
-            self.live_text.remove(&agent.conversation_key);
-            self.state.topics[index].question_id = None;
-            self.state.topics[index].question_pending = false;
-            if !crate::mcp_messages::supports(&agent.provider) {
-                self.state.topics[index].state = None;
-                self.state.topics[index].observed_ms = None;
-            }
+            self.bind_process(index, agent);
             self.save()?;
         }
         let streaming = self.sync_running(index, agent);
@@ -3347,7 +3570,7 @@ impl Router {
         if !self.state.topics[index].closing {
             self.state.topics[index].closing = true;
             self.save()?;
-            self.notice(&destination, "Agent is no longer live. This conversation is archived and will reopen if it resumes.")?;
+            self.notice(&destination, "Agent is no longer live. Send a new prompt in this topic to resume this exact saved conversation. Startup and read-only commands never resume agents; approvals still require the local terminal.")?;
         }
         self.state.topics[index].closed = true;
         self.save()?;
@@ -3531,6 +3754,10 @@ mod tests {
         status_state_path: Option<PathBuf>,
         fail_interrupt: bool,
         agents: Vec<Value>,
+        history: Vec<Value>,
+        resumed_agents: Option<Vec<Value>>,
+        fail_resume: bool,
+        resume_state_path: Option<PathBuf>,
         after_read: Option<Vec<Value>>,
         fail_discovery: bool,
         fail_input: bool,
@@ -5119,6 +5346,22 @@ mod tests {
                 "list_agents" => {
                     ensure!(!harness.fail_discovery, "discovery unavailable");
                     Ok(json!({"agents":harness.agents}))
+                }
+                "list_history" => Ok(json!({"entries":harness.history})),
+                "resume_agent" => {
+                    if let Some(path) = &harness.resume_state_path {
+                        let state: State = serde_json::from_slice(&fs::read(path)?)?;
+                        assert!(matches!(
+                            state.topics[0].pending,
+                            Some(Pending::Resume { sequence: 1, .. })
+                        ));
+                        assert_eq!(state.offset, Some(2));
+                    }
+                    if let Some(agents) = harness.resumed_agents.take() {
+                        harness.agents = agents;
+                    }
+                    ensure!(!harness.fail_resume, "Lost restore receipt");
+                    Ok(json!({"target":"$1:@1.%1"}))
                 }
                 "read_agent" => {
                     if let Some(agents) = harness.after_read.take() {
@@ -7027,7 +7270,7 @@ mod tests {
             harness.agents.push(duplicate);
         }
         update(&mut router, &harness, 1, "ambiguous input", false);
-        assert!(router.tick().is_err());
+        let _ = router.tick();
         assert!(mutations(&harness).is_empty());
         assert!(!router.state.topics[0].closed);
     }
@@ -7953,6 +8196,585 @@ mod tests {
                 json!({
                     "id":"resumed","text":"new prompt after resume"
                 })
+            )]
+        );
+    }
+
+    fn prepare_dead_resume(harness: &Arc<Mutex<Harness>>) {
+        let mut h = harness.lock();
+        let mut resumed = h.agents[0].clone();
+        resumed["id"] = json!("resumed");
+        resumed["process_key"] = json!("process-resumed");
+        h.history = vec![json!({
+            "id":"archive-a", "provider":"omp", "conversation_key":"conversation-a",
+            "process_key":"process-a", "session_id":"session-a", "cwd":"/owned",
+            "exited":true, "resumed":false, "title":"Worker", "project":"project"
+        })];
+        h.resumed_agents = Some(vec![resumed]);
+        h.agents.clear();
+    }
+
+    fn resume_calls(harness: &Arc<Mutex<Harness>>) -> Vec<Value> {
+        harness
+            .lock()
+            .calls
+            .iter()
+            .filter(|(name, _)| name == "resume_agent")
+            .map(|(_, args)| args.clone())
+            .collect()
+    }
+
+    #[test]
+    fn dead_terminal_resume_does_not_export_startup_snapshot() {
+        for provider in ["claude", "opencode"] {
+            let (_directory, harness, mut router) = fixture("idle");
+            harness.lock().agents[0]["provider"] = json!(provider);
+            harness.lock().agents[0]["updated_ms"] = json!(1);
+            router.tick().unwrap();
+            prepare_dead_resume(&harness);
+            {
+                let mut h = harness.lock();
+                h.history[0]["provider"] = json!(provider);
+                h.resumed_agents.as_mut().unwrap()[0]["updated_ms"] = json!(2);
+            }
+            // Resuming succeeds but unconfigured transcription rejects the voice
+            // prompt. The replacement's existing screen is not a completed turn.
+            queue_voice(&router, &harness, 1);
+            router.tick().unwrap();
+            router.tick().unwrap();
+            assert_eq!(resume_calls(&harness).len(), 1);
+            assert!(mutations(&harness).is_empty());
+            let snapshots = || {
+                harness
+                    .lock()
+                    .sent
+                    .iter()
+                    .filter(|message| {
+                        message["text"]
+                            .as_str()
+                            .is_some_and(|text| text.contains("UNTRUSTED TERMINAL DATA"))
+                    })
+                    .count()
+            };
+            assert_eq!(snapshots(), 0, "{provider} replayed its startup screen");
+            harness.lock().agents[0]["updated_ms"] = json!(3);
+            router.tick().unwrap();
+            assert_eq!(snapshots(), 1, "{provider} lost its observed completion");
+            router.tick().unwrap();
+            assert_eq!(snapshots(), 1, "{provider} replayed its completion");
+        }
+    }
+
+    #[test]
+    fn dead_prompt_resumes_only_exact_conversation_and_submits_once() {
+        let (directory, harness, mut router) = fixture("idle");
+        router.tick().unwrap();
+        let destination = router.state.topics[0].destination.clone();
+        let cursor = router.state.topics[0].cursor.clone();
+        prepare_dead_resume(&harness);
+        let mut other = harness.lock().history[0].clone();
+        other["id"] = json!("archive-b");
+        other["conversation_key"] = json!("conversation-b");
+        other["session_id"] = json!("session-b");
+        harness.lock().history.push(other);
+        harness.lock().resume_state_path = Some(directory.path().join("state.json"));
+        router.tick().unwrap();
+        assert!(resume_calls(&harness).is_empty());
+        update(&mut router, &harness, 1, "original private prompt", false);
+        router.tick().unwrap();
+        router.tick().unwrap();
+        assert_eq!(resume_calls(&harness), vec![json!({"id":"archive-a"})]);
+        assert_eq!(
+            mutations(&harness),
+            vec![(
+                "send_message".into(),
+                json!({"id":"resumed","text":"original private prompt"})
+            )]
+        );
+        assert_eq!(router.state.topics[0].destination, destination);
+        assert_eq!(router.state.topics[0].cursor, cursor);
+        assert!(
+            !fs::read_to_string(directory.path().join("state.json"))
+                .unwrap()
+                .contains("original private prompt")
+        );
+    }
+
+    #[test]
+    fn dead_control_root_and_question_buttons_never_restore() {
+        let (_directory, harness, mut router) = fixture("input");
+        pending_question(&harness);
+        router.tick().unwrap();
+        let data = button(&harness, "2");
+        prepare_dead_resume(&harness);
+        router.tick().unwrap();
+        for (index, command) in [
+            "/help",
+            "/agents",
+            "/read",
+            "/status",
+            "/stop",
+            "/photo /tmp/no",
+        ]
+        .iter()
+        .enumerate()
+        {
+            update(&mut router, &harness, index as i64 + 1, command, false);
+            let _ = router.tick();
+        }
+        router.master_project = "project".into();
+        update(
+            &mut router,
+            &harness,
+            10,
+            "root must not choose archive",
+            true,
+        );
+        let _ = router.tick();
+        click(
+            &harness,
+            11,
+            router.state.topics[0].destination.clone().unwrap(),
+            &data,
+        );
+        let _ = router.tick();
+        assert!(resume_calls(&harness).is_empty());
+        assert!(mutations(&harness).is_empty());
+        assert!(native_answers(&harness).is_empty());
+    }
+
+    #[test]
+    fn uncertain_resume_is_never_relaunched_or_replayed_across_restart() {
+        let (directory, harness, mut router) = fixture("idle");
+        router.tick().unwrap();
+        prepare_dead_resume(&harness);
+        harness.lock().fail_resume = true;
+        harness.lock().resumed_agents = None;
+        update(&mut router, &harness, 1, "consumed original", false);
+        let _ = router.tick();
+        drop(router);
+        let mut router = open(
+            directory.path().join("state.json"),
+            harness.clone(),
+            "",
+            Arc::new(AtomicBool::new(false)),
+        );
+        update(&mut router, &harness, 1, "consumed original", false);
+        update(&mut router, &harness, 2, "must not relaunch", false);
+        let _ = router.tick();
+        assert_eq!(resume_calls(&harness).len(), 1);
+        assert!(mutations(&harness).is_empty());
+        let mut live = agent("idle");
+        live["id"] = json!("confirmed");
+        live["process_key"] = json!("new-process");
+        harness.lock().agents = vec![live];
+        let _ = router.tick();
+        assert!(mutations(&harness).is_empty());
+        update(&mut router, &harness, 3, "independent future prompt", false);
+        let _ = router.tick();
+        assert_eq!(
+            mutations(&harness),
+            vec![(
+                "send_message".into(),
+                json!({"id":"confirmed","text":"independent future prompt"})
+            )]
+        );
+    }
+
+    #[test]
+    fn resume_deadline_unknown_and_approval_never_queue_the_original() {
+        for state in [None, Some("unknown"), Some("approval")] {
+            let (_directory, harness, mut router) = fixture("idle");
+            router.tick().unwrap();
+            prepare_dead_resume(&harness);
+            if let Some(state) = state {
+                harness.lock().resumed_agents.as_mut().unwrap()[0]["state"] = json!(state);
+            } else {
+                harness.lock().resumed_agents = None;
+            }
+            router.state.offset = Some(2);
+            assert!(router.prompt_target(0, 1, Duration::ZERO).is_err());
+            assert!(matches!(
+                router.state.topics[0].pending,
+                Some(Pending::Resume { .. })
+            ));
+            assert!(router.prompt_target(0, 1, Duration::ZERO).is_err());
+            assert_eq!(resume_calls(&harness).len(), 1);
+            assert!(mutations(&harness).is_empty());
+        }
+    }
+
+    #[test]
+    fn dead_resume_refuses_ambiguous_missing_deleted_and_uncertain_identities() {
+        for guard in [
+            "ambiguous",
+            "missing",
+            "metadata",
+            "deleted",
+            "superseded",
+            "process",
+            "pending",
+        ] {
+            let (_directory, harness, mut router) = fixture("idle");
+            router.tick().unwrap();
+            prepare_dead_resume(&harness);
+            match guard {
+                "ambiguous" => {
+                    let duplicate = harness.lock().history[0].clone();
+                    harness.lock().history.push(duplicate);
+                }
+                "missing" => harness.lock().history.clear(),
+                "metadata" => harness.lock().history[0]["session_id"] = json!(""),
+                "deleted" => router.state.topics[0].deleted = true,
+                "superseded" => router.state.topics[0].superseded = true,
+                "process" => router.state.topics[0].session_known = false,
+                _ => router.state.topics[0].pending = Some(Pending::Interrupt { sequence: 0 }),
+            }
+            assert!(router.prompt_target(0, 1, Duration::ZERO).is_err());
+            assert!(resume_calls(&harness).is_empty());
+            assert!(mutations(&harness).is_empty());
+        }
+    }
+
+    #[test]
+    fn dead_voice_uses_validated_transcription_after_exact_resume() {
+        let (_directory, harness, mut router) = voice_fixture("idle", "literal /stop voice");
+        prepare_dead_resume(&harness);
+        queue_voice(&router, &harness, 1);
+        let _ = router.tick();
+        assert_eq!(resume_calls(&harness), vec![json!({"id":"archive-a"})]);
+        assert_eq!(
+            mutations(&harness),
+            vec![(
+                "send_message".into(),
+                json!({"id":"resumed","text":"literal /stop voice"})
+            )]
+        );
+        assert_eq!(harness.lock().transcriptions, 1);
+    }
+
+    #[test]
+    fn dead_photo_keeps_native_bytes_and_literal_caption() {
+        let (_directory, harness, mut router) = fixture("idle");
+        router.tick().unwrap();
+        prepare_dead_resume(&harness);
+        let mut incoming = rich_update(1, router.state.topics[0].destination.clone().unwrap());
+        incoming.text = Some("/stop".into());
+        incoming.photo = Some(super::super::RemotePhoto {
+            id: "photo".into(),
+            unique_id: "owned-photo".into(),
+            size: None,
+        });
+        {
+            let mut h = harness.lock();
+            h.photos.insert("photo".into(), image_bytes());
+            h.native_images.insert("resumed".into());
+            h.rich_updates.push(incoming);
+        }
+        let _ = router.tick();
+        let h = harness.lock();
+        let images: Vec<_> = h
+            .calls
+            .iter()
+            .filter(|(name, _)| name == "send_image")
+            .collect();
+        assert_eq!(images.len(), 1);
+        assert_eq!(images[0].1["id"], "resumed");
+        assert_eq!(images[0].1["text"], "/stop");
+        assert_eq!(
+            STANDARD
+                .decode(images[0].1["images"][0]["data"].as_str().unwrap())
+                .unwrap(),
+            image_bytes()
+        );
+        assert!(!h.calls.iter().any(|(name, _)| name == "interrupt_agent"));
+    }
+
+    #[test]
+    fn resumed_input_uncertainty_survives_restart_without_resubmission() {
+        let (directory, harness, mut router) = fixture("idle");
+        router.tick().unwrap();
+        prepare_dead_resume(&harness);
+        harness.lock().fail_input = true;
+        update(&mut router, &harness, 1, "uncertain input", false);
+        let _ = router.tick();
+        assert!(matches!(
+            router.state.topics[0].pending,
+            Some(Pending::Input { sequence: 1 })
+        ));
+        drop(router);
+        harness.lock().fail_input = false;
+        let mut router = open(
+            directory.path().join("state.json"),
+            harness.clone(),
+            "",
+            Arc::new(AtomicBool::new(false)),
+        );
+        update(&mut router, &harness, 1, "uncertain input", false);
+        update(
+            &mut router,
+            &harness,
+            2,
+            "cannot bypass uncertain input",
+            false,
+        );
+        let _ = router.tick();
+        assert_eq!(resume_calls(&harness).len(), 1);
+        assert_eq!(mutations(&harness).len(), 1);
+        assert!(matches!(
+            router.state.topics[0].pending,
+            Some(Pending::Input { sequence: 1 })
+        ));
+    }
+
+    #[test]
+    fn dead_input_retirement_requires_exact_proven_exited_process() {
+        for exact in [false, true] {
+            let (_directory, harness, mut router) = fixture("idle");
+            router.tick().unwrap();
+            prepare_dead_resume(&harness);
+            router.state.offset = Some(3);
+            router.state.topics[0].pending = Some(Pending::Input { sequence: 1 });
+            if !exact {
+                harness.lock().history[0]["process_key"] = json!("different-process");
+            }
+            let result = router.prompt_target(0, 2, Duration::ZERO);
+            assert_eq!(result.is_ok(), exact);
+            assert_eq!(resume_calls(&harness).len(), usize::from(exact));
+            assert_eq!(router.state.topics[0].retired_input.is_some(), exact);
+            assert!(mutations(&harness).is_empty());
+        }
+    }
+
+    #[test]
+    fn resumed_readiness_cancellation_or_identity_race_never_submits() {
+        for cancel in [false, true] {
+            let (_directory, harness, mut router) = fixture("idle");
+            router.tick().unwrap();
+            prepare_dead_resume(&harness);
+            if cancel {
+                harness.lock().stop_on_read = Some(router.stop.clone());
+            } else {
+                let mut replacement = agent("idle");
+                replacement["id"] = json!("other");
+                replacement["process_key"] = json!("other-process");
+                harness.lock().after_read = Some(vec![replacement]);
+            }
+            router.state.offset = Some(2);
+            assert!(router.prompt_target(0, 1, Duration::ZERO).is_err());
+            assert!(matches!(
+                router.state.topics[0].pending,
+                Some(Pending::Resume { .. })
+            ));
+            assert!(mutations(&harness).is_empty());
+        }
+    }
+
+    /// The driver owns this private temporary socket and exactly two synthetic
+    /// OMP sessions backed by a loopback model. Never point it at a user server.
+    #[test]
+    #[ignore = "requires parent-owned real OMP loopback fixtures"]
+    fn router_resume_owned_control_smoke() {
+        let get = |name| std::env::var(name).expect(name);
+        let socket = PathBuf::from(get("MUXSCOPE_RESUME_SMOKE_SOCKET"));
+        let state_path = PathBuf::from(get("MUXSCOPE_RESUME_SMOKE_STATE"));
+        let prompt = get("MUXSCOPE_RESUME_SMOKE_PROMPT");
+        let reply = get("MUXSCOPE_RESUME_SMOKE_REPLY");
+        let ids: Vec<String> =
+            serde_json::from_str(&get("MUXSCOPE_RESUME_SMOKE_SESSION_IDS")).unwrap();
+        let target_id = get("MUXSCOPE_RESUME_SMOKE_TARGET_SESSION_ID");
+        assert_eq!(ids.len(), 2);
+        assert_ne!(ids[0], ids[1]);
+        assert!(ids.contains(&target_id));
+        let owned = socket.parent().unwrap().canonicalize().unwrap();
+        assert_eq!(owned.parent(), Some(Path::new("/tmp")));
+        assert!(
+            owned
+                .file_name()
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .starts_with("muxscope-message-resume-")
+        );
+        assert_eq!(state_path.parent().unwrap().canonicalize().unwrap(), owned);
+        let metadata = fs::symlink_metadata(&owned).unwrap();
+        assert_eq!(metadata.mode() & 0o777, 0o700);
+        assert_eq!(metadata.uid(), fs::metadata("/proc/self").unwrap().uid());
+        let socket_metadata = fs::symlink_metadata(&socket).unwrap();
+        assert!(!socket_metadata.file_type().is_symlink());
+        assert_eq!(socket_metadata.uid(), metadata.uid());
+        assert!(!prompt.is_empty() && !reply.is_empty());
+        assert!(
+            !state_path.exists(),
+            "Smoke needs a fresh owned router checkpoint"
+        );
+        let tmux = crate::tmux::Tmux::new(Some(socket)).unwrap();
+        let harness = Arc::new(Mutex::new(Harness::default()));
+        let make_router = || {
+            Router::open(
+                state_path.clone(),
+                Backend::Direct(Box::new(Control::new(tmux.clone()))),
+                Box::new(FakeTransport(harness.clone())),
+                String::new(),
+                Arc::new(AtomicBool::new(false)),
+                None,
+            )
+            .unwrap()
+        };
+        let mut router = make_router();
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let live = loop {
+            let agents = router.discover().unwrap();
+            assert!(
+                agents.iter().all(|agent| agent.provider == "omp"
+                    && (agent.session_id.is_empty() || ids.contains(&agent.session_id))),
+                "Refusing a socket containing unexpected agents"
+            );
+            if agents.len() == 2
+                && ids.iter().all(|id| {
+                    agents.iter().any(|agent| {
+                        &agent.session_id == id
+                            && matches!(agent.state, AgentState::Idle | AgentState::Input)
+                    })
+                })
+            {
+                break agents;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "Owned seeds did not become ready"
+            );
+            std::thread::sleep(Duration::from_millis(200));
+        };
+        router.tick().unwrap();
+        assert_eq!(router.state.topics.len(), 2);
+        let target = live
+            .iter()
+            .find(|agent| agent.session_id == target_id)
+            .unwrap();
+        let key = target.conversation_key.clone();
+        let destination = router
+            .state
+            .topics
+            .iter()
+            .find(|topic| topic.conversation_key == key)
+            .unwrap()
+            .destination
+            .clone()
+            .unwrap();
+        let cursor = router
+            .state
+            .topics
+            .iter()
+            .find(|topic| topic.conversation_key == key)
+            .unwrap()
+            .cursor
+            .clone();
+        router.call("list_history", json!({})).unwrap();
+        println!("RESUME_SMOKE_BOUND_TWO");
+        for agent in &live {
+            let receipt = router.call("close_agent", json!({"id":agent.id})).unwrap();
+            assert_eq!(receipt["terminated"], true);
+        }
+        assert!(router.discover().unwrap().is_empty());
+        router.call("list_history", json!({})).unwrap();
+        if get("MUXSCOPE_RESUME_SMOKE_REBOOT") == "1" {
+            tmux.call(&["kill-server"]).unwrap();
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while tmux.server_running().unwrap() {
+                assert!(
+                    Instant::now() < deadline,
+                    "Owned tmux server did not shut down"
+                );
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+        drop(router);
+        let mut router = make_router();
+        router.tick().unwrap();
+        assert!(router.discover().unwrap().is_empty());
+        for (index, command) in ["/help", "/agents", "/read", "/status"].iter().enumerate() {
+            harness.lock().updates.push((
+                index as i64 + 1,
+                (*command).into(),
+                destination.clone(),
+                true,
+            ));
+            let _ = router.tick();
+            assert!(router.discover().unwrap().is_empty());
+        }
+        println!("RESUME_SMOKE_NO_EAGER_RESTORE");
+        assert_eq!(
+            router
+                .state
+                .topics
+                .iter()
+                .find(|topic| topic.conversation_key == key)
+                .unwrap()
+                .cursor,
+            cursor
+        );
+        harness.lock().sent.clear();
+        harness
+            .lock()
+            .updates
+            .push((10, prompt.clone(), destination.clone(), true));
+        router.tick().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            let agents = router.discover().unwrap();
+            assert_eq!(
+                agents.len(),
+                1,
+                "Only the requested conversation may resume"
+            );
+            assert_eq!(agents[0].session_id, target_id);
+            router.tick().unwrap();
+            if harness.lock().sent.iter().any(|message| {
+                message["text"]
+                    .as_str()
+                    .is_some_and(|text| text.contains(&reply))
+            }) {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "Synthetic final reply was not rendered"
+            );
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        let topic = router
+            .state
+            .topics
+            .iter()
+            .find(|topic| topic.conversation_key == key)
+            .unwrap();
+        assert_eq!(topic.destination.as_ref(), Some(&destination));
+        assert!(topic.pending.is_none());
+        assert!(router.state.offset.is_some_and(|offset| offset > 10));
+        assert!(!fs::read_to_string(&state_path).unwrap().contains(&prompt));
+        println!("RESUME_SMOKE_SELECTED_ONLY_PROMPT_AND_FINAL");
+    }
+
+    #[test]
+    fn resumed_prompt_waits_for_readiness_before_original_submission() {
+        let (_directory, harness, mut router) = fixture("idle");
+        router.tick().unwrap();
+        prepare_dead_resume(&harness);
+        {
+            let mut h = harness.lock();
+            let ready = h.resumed_agents.clone().unwrap();
+            h.resumed_agents.as_mut().unwrap()[0]["state"] = json!("unknown");
+            h.after_read = Some(ready);
+        }
+        update(&mut router, &harness, 1, "one prompt after startup", false);
+        router.tick().unwrap();
+        assert_eq!(resume_calls(&harness).len(), 1);
+        assert_eq!(
+            mutations(&harness),
+            vec![(
+                "send_message".into(),
+                json!({"id":"resumed","text":"one prompt after startup"})
             )]
         );
     }

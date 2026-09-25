@@ -251,15 +251,15 @@ export default function muxscope(pi: ExtensionAPI) {
     const signature = `${server}:${pane}:${session}:${signal.activity}`;
     if (signature === historyLast) return;
     const historyDir = join(dir, "history");
-    let project = "", tab = "", title = "";
+    let project = "", tab = "";
     const tmuxSession = "$" + tmux.slice(tmux.lastIndexOf(",") + 1);
     try {
       const socket = socketAndPid.slice(0, socketAndPid.lastIndexOf(","));
       const location = execFileSync("tmux", ["-S", socket, "display-message", "-p",
-        "-t", `${tmuxSession}:${pane}`, "#{session_id}\t#{session_name}\t#{window_index}: #{window_name}\t#{pane_title}"],
-        { encoding: "utf8", timeout: 250, stdio: ["ignore", "pipe", "ignore"] }).trimEnd().split("\t");
-      if (location[0] === tmuxSession) {
-        project = location[1] ?? ""; tab = location[2] ?? ""; title = location.slice(3).join("\t");
+        "-t", `${tmuxSession}:.${pane}`, "#{session_id}\x1f#{pane_id}\x1f#{session_name}\x1f#{window_index}: #{window_name}"],
+        { encoding: "utf8", timeout: 250, stdio: ["ignore", "pipe", "ignore"] }).replace(/\n$/, "").split("\x1f");
+      if (location[0] === tmuxSession && location[1] === pane) {
+        project = location[2] ?? ""; tab = location[3] ?? "";
       }
     } catch { /* A closed pane must not prevent journaling its final event. */ }
     const file = join(historyDir, `hook-omp-${process.pid}-${signal.process_start}.json`);
@@ -267,7 +267,7 @@ export default function muxscope(pi: ExtensionAPI) {
     mkdirSync(historyDir, { recursive: true, mode: 0o700 });
     let entries: unknown[] = [];
     try { const saved = JSON.parse(readFileSync(file, "utf8")); if (Array.isArray(saved)) entries = saved; } catch { /* First event. */ }
-    entries.push({ ...signal, server, pane, tmux_session: tmuxSession, title, project, tab, cwd, session_file: sessionFile });
+    entries.push({ ...signal, server, pane, tmux_session: tmuxSession, title: "", project, tab, cwd, session_file: sessionFile });
     writeFileSync(temporary, JSON.stringify(entries.slice(-256)), { mode: 0o600 });
     renameSync(temporary, file);
     historyLast = signature;

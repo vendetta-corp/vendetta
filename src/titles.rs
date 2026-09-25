@@ -54,6 +54,81 @@ pub fn omp(terminal: &str) -> String {
     title.strip_prefix("> ").unwrap_or(title).trim().to_owned()
 }
 
+/// Read only title/header metadata, after verifying the exact conversation on
+/// the same open file. A pane's OSC title is not conversation-owned metadata.
+pub(crate) fn conversation(
+    path: &Path,
+    provider: &str,
+    id: &str,
+    indexes: &mut HashMap<std::path::PathBuf, Option<Titles>>,
+) -> Option<String> {
+    if !crate::tmux::safe_session_id(id) {
+        return None;
+    }
+    let mut file = File::open(path).ok()?;
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
+    crate::tmux::session_metadata_file(&mut file, provider, id)?;
+    let title = match provider {
+        "omp" => {
+            file.seek(SeekFrom::Start(0)).ok()?;
+            let mut reader = BufReader::new(file.take(2 * 1024 * 1024));
+            let mut line = String::new();
+            reader.read_line(&mut line).ok()?;
+            if !line.ends_with('\n') {
+                return None;
+            }
+            let record: serde_json::Value = serde_json::from_str(&line).ok()?;
+            if record["type"] == "title" {
+                line.clear();
+                reader.read_line(&mut line).ok()?;
+                if !line.ends_with('\n') {
+                    return None;
+                }
+                let header: serde_json::Value = serde_json::from_str(&line).ok()?;
+                if header["type"] != "session" || header["id"].as_str() != Some(id) {
+                    return None;
+                }
+                record["title"]
+                    .as_str()
+                    .filter(|title| !title.trim().is_empty())
+                    .or_else(|| header["title"].as_str())?
+                    .trim()
+                    .to_owned()
+            } else if record["type"] == "session" && record["id"].as_str() == Some(id) {
+                record["title"].as_str()?.trim().to_owned()
+            } else {
+                return None;
+            }
+        }
+        "codex" => {
+            let root = path
+                .ancestors()
+                .find(|ancestor| {
+                    ancestor
+                        .file_name()
+                        .is_some_and(|name| name == "sessions" || name == "archived_sessions")
+                })?
+                .parent()?;
+            // This map belongs to one history refresh, never to a global or
+            // persistent cache. Failed reads are shared within that refresh too.
+            if !indexes.contains_key(root) {
+                let mut titles = Titles::default();
+                let loaded = titles
+                    .refresh(&root.join("session_index.jsonl"))
+                    .ok()
+                    .map(|()| titles);
+                indexes.insert(root.to_owned(), loaded);
+            }
+            indexes.get(root)?.as_ref()?.get(id)?.trim().to_owned()
+        }
+        _ => return None,
+    };
+    (!title.is_empty() && title.len() <= 4096 && !title.chars().any(char::is_control))
+        .then_some(title)
+}
+
 impl Titles {
     pub fn refresh(&mut self, path: &Path) -> std::io::Result<()> {
         let mut file = File::open(path)?;
@@ -97,6 +172,168 @@ impl Titles {
 mod tests {
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn codex_titles_require_matching_header_and_use_exact_index_identity() {
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = dir.path().join("sessions");
+        std::fs::create_dir(&sessions).unwrap();
+        let path = sessions.join("rollout-first.jsonl");
+        std::fs::write(
+            &path,
+            "{\"type\":\"session_meta\",\"payload\":{\"id\":\"first\",\"cwd\":\"/work\"}}\n",
+        )
+        .unwrap();
+        std::fs::write(dir.path().join("session_index.jsonl"),
+            "{\"id\":\"first\",\"thread_name\":\"Original name\"}\n{\"id\":\"other\",\"thread_name\":\"Other conversation\"}\n{\"id\":\"first\",\"thread_name\":\"Renamed conversation\"}\n").unwrap();
+        let mut indexes = HashMap::new();
+        assert_eq!(
+            conversation(&path, "codex", "first", &mut indexes).as_deref(),
+            Some("Renamed conversation")
+        );
+        assert_eq!(conversation(&path, "codex", "other", &mut indexes), None);
+        assert_eq!(conversation(&path, "omp", "first", &mut indexes), None);
+        // A refresh has one consistent index snapshot, while each transcript
+        // must still match its requested ID. The next refresh sees renames.
+        std::fs::write(
+            dir.path().join("session_index.jsonl"),
+            "{\"id\":\"first\",\"thread_name\":\"Next refresh name\"}\n",
+        )
+        .unwrap();
+        assert_eq!(
+            conversation(&path, "codex", "first", &mut indexes).as_deref(),
+            Some("Renamed conversation")
+        );
+        let other_path = sessions.join("rollout-other.jsonl");
+        std::fs::write(
+            &other_path,
+            "{\"type\":\"session_meta\",\"payload\":{\"id\":\"other\",\"cwd\":\"/work\"}}\n",
+        )
+        .unwrap();
+        assert_eq!(
+            conversation(&other_path, "codex", "other", &mut indexes).as_deref(),
+            Some("Other conversation")
+        );
+        assert_eq!(
+            conversation(&path, "codex", "first", &mut HashMap::new()).as_deref(),
+            Some("Next refresh name")
+        );
+        std::fs::write(
+            &path,
+            "{\"type\":\"session_meta\",\"payload\":{\"id\":\"other\",\"cwd\":\"/work\"}}\n",
+        )
+        .unwrap();
+        assert_eq!(conversation(&path, "codex", "first", &mut indexes), None);
+    }
+
+    #[test]
+    fn title_size_is_bounded_without_truncating_metadata_into_a_valid_record() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        for size in [4096, 4097] {
+            std::fs::write(
+                file.path(),
+                format!(
+                    "{}\n",
+                    serde_json::json!({
+                        "type":"session","id":"first","cwd":"/work","title":"x".repeat(size)
+                    })
+                ),
+            )
+            .unwrap();
+            let title = conversation(file.path(), "omp", "first", &mut HashMap::new());
+            if size == 4096 {
+                assert_eq!(title, Some("x".repeat(size)));
+            } else {
+                assert_eq!(title, None);
+            }
+        }
+    }
+    #[test]
+    fn exact_omp_title_slot_precedes_header_and_never_reads_message_titles() {
+        let mut file = tempfile::NamedTempFile::new().unwrap();
+        writeln!(
+            file,
+            "{}",
+            serde_json::json!({"type":"title","title":"Deploy profiles"})
+        )
+        .unwrap();
+        writeln!(file, "{}", serde_json::json!({"type":"session","id":"first","cwd":"/work","title":"Implement profiles"})).unwrap();
+        writeln!(
+            file,
+            "{}",
+            serde_json::json!({"type":"message","title":"Not metadata"})
+        )
+        .unwrap();
+        assert_eq!(
+            conversation(file.path(), "omp", "first", &mut HashMap::new()).as_deref(),
+            Some("Deploy profiles")
+        );
+        assert_eq!(
+            conversation(file.path(), "omp", "second", &mut HashMap::new()),
+            None
+        );
+        assert_eq!(
+            conversation(file.path(), "codex", "first", &mut HashMap::new()),
+            None
+        );
+        assert_eq!(
+            conversation(file.path(), "omp", "", &mut HashMap::new()),
+            None
+        );
+    }
+
+    #[test]
+    fn exact_title_metadata_fails_closed_and_allows_header_fallback() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        for (contents, expected) in [
+            (
+                "{\"type\":\"session\",\"id\":\"first\",\"cwd\":\"/work\",\"title\":\"Header title\"}\n",
+                Some("Header title"),
+            ),
+            (
+                "{\"type\":\"title\",\"title\":\"\"}\n{\"type\":\"session\",\"id\":\"first\",\"cwd\":\"/work\",\"title\":\"Header title\"}\n",
+                Some("Header title"),
+            ),
+            ("{\"type\":\"title\",\"title\":\"Unverified\"}\n", None),
+            (
+                "{\"type\":\"session\",\"id\":\"first\",\"cwd\":\"/work\",\"title\":\"Partial\"}",
+                None,
+            ),
+            (
+                "{\"type\":\"session\",\"id\":\"first\",\"cwd\":\"relative\",\"title\":\"Unsafe\"}\n",
+                None,
+            ),
+            (
+                "{\"type\":\"session\",\"id\":\"first\",\"cwd\":\"/work\",\"title\":\"Unsafe\\u001b[31m\"}\n",
+                None,
+            ),
+            (
+                "{\"type\":\"session\",\"id\":\"first\",\"cwd\":\"/work\"}\n{\"type\":\"message\",\"title\":\"Private\"}\n",
+                None,
+            ),
+        ] {
+            std::fs::write(file.path(), contents).unwrap();
+            assert_eq!(
+                conversation(file.path(), "omp", "first", &mut HashMap::new()).as_deref(),
+                expected
+            );
+        }
+        std::fs::write(file.path(), format!("{{\"type\":\"title\",\"title\":\"{}\"}}\n{{\"type\":\"session\",\"id\":\"first\",\"cwd\":\"/work\"}}\n", "x".repeat(2 * 1024 * 1024))).unwrap();
+        assert_eq!(
+            conversation(file.path(), "omp", "first", &mut HashMap::new()),
+            None
+        );
+        assert_eq!(
+            conversation(
+                &file.path().with_extension("missing"),
+                "omp",
+                "first",
+                &mut HashMap::new()
+            ),
+            None
+        );
+    }
+
     #[test]
     fn removes_omp_branding_and_spinner_but_preserves_title_content() {
         assert_eq!(omp("π ⠸ acme-art.shop"), "acme-art.shop");

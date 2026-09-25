@@ -127,8 +127,11 @@ impl Entry {
     fn same_conversation(&self, other: &Self) -> bool {
         same_server(&self.server, &other.server)
             && self.provider == other.provider
-            && ((!self.session_id.is_empty() && self.session_id == other.session_id)
-                || (!self.session_file.is_empty() && self.session_file == other.session_file))
+            && if !self.session_id.is_empty() && !other.session_id.is_empty() {
+                self.session_id == other.session_id
+            } else {
+                !self.session_file.is_empty() && self.session_file == other.session_file
+            }
     }
     fn fill_metadata(&mut self, saved: &Self) {
         if !self.session_id.is_empty()
@@ -149,6 +152,28 @@ impl Entry {
                 field.clone_from(value);
             }
         }
+    }
+    fn recover_title(
+        &mut self,
+        indexes: &mut std::collections::HashMap<PathBuf, Option<crate::titles::Titles>>,
+    ) {
+        if !matches!(self.provider.as_str(), "omp" | "codex")
+            || !crate::tmux::safe_session_id(&self.session_id)
+        {
+            return;
+        }
+        let hint = (!self.session_file.is_empty()).then(|| Path::new(&self.session_file));
+        let Ok(Some(path)) =
+            crate::tmux::resolve_session_file(&self.provider, &self.session_id, hint)
+        else {
+            return;
+        };
+        if let Some(title) =
+            crate::titles::conversation(&path, &self.provider, &self.session_id, indexes)
+        {
+            self.title = title;
+        }
+        self.session_file = path.to_string_lossy().into_owned();
     }
     // A filtered or temporarily unreadable process is not an exited session.
     pub fn process_exited(&self) -> bool {
@@ -196,10 +221,7 @@ pub(crate) fn server_parts(server: &str) -> Option<(&str, u32, &str, Option<&str
 
 /// Archives share a socket namespace, not the lifetime-specific tmux IDs in it.
 pub fn same_server(left: &str, right: &str) -> bool {
-    match (server_parts(left), server_parts(right)) {
-        (Some((left, ..)), Some((right, ..))) => left == right,
-        _ => !left.is_empty() && left == right,
-    }
+    !left.is_empty() && server_namespace(left) == server_namespace(right)
 }
 
 pub(crate) fn server_namespace(server: &str) -> &str {
@@ -261,23 +283,25 @@ pub fn record_hook(signal: &HookState) -> Result<()> {
         let tmux = crate::tmux::Tmux {
             socket: socket.into(),
         };
-        let target = format!("{}:{}", entry.tmux_session, entry.pane);
+        let target = format!("{}:.{}", entry.tmux_session, entry.pane);
         if let Ok(location) = tmux.call(&[
             "display-message",
             "-p",
             "-t",
             &target,
-            "#{session_id}\x1f#{session_name}\x1f#{window_index}: #{window_name}\x1f#{pane_title}",
+            "#{session_id}\x1f#{pane_id}\x1f#{session_name}\x1f#{window_index}: #{window_name}",
         ]) {
             let mut fields = location.trim_end_matches('\n').splitn(4, '\x1f');
             if fields.next() == Some(entry.tmux_session.as_str())
+                && fields.next() == Some(entry.pane.as_str())
                 && let (Some(project), Some(tab)) = (fields.next(), fields.next())
             {
                 entry.project = project.into();
                 entry.tab = tab.into();
-                entry.title = fields.next().unwrap_or_default().into();
             }
         }
+        // A delayed hook may belong to a previous process or conversation in
+        // this pane. Never attribute the pane's current OSC title to it.
     }
     append(&directory(), "hook", &entry)?;
     Ok(())
@@ -629,6 +653,7 @@ pub fn refresh(server: &str, panes: &[Pane], limit: usize) -> Vec<Entry> {
 }
 
 fn refresh_from(dir: &Path, server: &str, panes: &[Pane], limit: usize, now: i64) -> Vec<Entry> {
+    let mut title_indexes = std::collections::HashMap::new();
     let mut saved: Vec<Entry> = Vec::new();
     let mut positions = std::collections::HashMap::new();
     for entry in load(dir, server, now) {
@@ -640,14 +665,20 @@ fn refresh_from(dir: &Path, server: &str, panes: &[Pane], limit: usize, now: i64
         }
     }
     let mut conversation_positions = std::collections::HashMap::new();
-    let mut file_positions = std::collections::HashMap::new();
+    let mut file_positions: std::collections::HashMap<_, Vec<usize>> =
+        std::collections::HashMap::new();
     for position in 0..saved.len() {
         let entry = &saved[position];
         let conversation = (entry.provider.clone(), entry.session_id.clone());
         let file = (entry.provider.clone(), entry.session_file.clone());
         let previous: Option<usize> = conversation_positions
             .get(&conversation)
-            .or_else(|| file_positions.get(&file))
+            .or_else(|| {
+                file_positions
+                    .get(&file)?
+                    .iter()
+                    .find(|&&previous| entry.same_conversation(&saved[previous]))
+            })
             .copied();
         if let Some(previous) = previous {
             let (earlier, later) = saved.split_at_mut(position);
@@ -658,13 +689,14 @@ fn refresh_from(dir: &Path, server: &str, panes: &[Pane], limit: usize, now: i64
             conversation_positions.insert(conversation, latest);
         }
         if !file.1.is_empty() {
-            file_positions.insert(file, latest);
+            file_positions.entry(file).or_default().push(latest);
         }
     }
     let mut live = live_entries(server, panes);
     let mut processes = std::collections::HashSet::new();
     let mut conversations = std::collections::HashSet::new();
-    let mut session_files = std::collections::HashSet::new();
+    let mut session_files: std::collections::HashMap<_, std::collections::HashSet<String>> =
+        std::collections::HashMap::new();
     // Current monitor state/ranking wins; journal metadata fills missing resume
     // context without reviving an older activity or reordering live agents.
     for entry in &mut live {
@@ -674,16 +706,25 @@ fn refresh_from(dir: &Path, server: &str, panes: &[Pane], limit: usize, now: i64
         }
         if let Some(&position) = conversation_positions
             .get(&(entry.provider.clone(), entry.session_id.clone()))
-            .or_else(|| file_positions.get(&(entry.provider.clone(), entry.session_file.clone())))
+            .or_else(|| {
+                file_positions
+                    .get(&(entry.provider.clone(), entry.session_file.clone()))?
+                    .iter()
+                    .find(|&&position| entry.same_conversation(&saved[position]))
+            })
         {
             entry.fill_metadata(&saved[position]);
         }
+        entry.recover_title(&mut title_indexes);
         processes.insert(key);
         if !entry.session_id.is_empty() {
             conversations.insert((entry.provider.clone(), entry.session_id.clone()));
         }
         if !entry.session_file.is_empty() {
-            session_files.insert((entry.provider.clone(), entry.session_file.clone()));
+            session_files
+                .entry((entry.provider.clone(), entry.session_file.clone()))
+                .or_default()
+                .insert(entry.session_id.clone());
         }
         let mut observation = entry.clone();
         if observation.updated_ms == 0 {
@@ -702,7 +743,10 @@ fn refresh_from(dir: &Path, server: &str, panes: &[Pane], limit: usize, now: i64
                 conversations.insert((entry.provider.clone(), entry.session_id.clone()));
             }
             if !entry.session_file.is_empty() {
-                session_files.insert((entry.provider.clone(), entry.session_file.clone()));
+                session_files
+                    .entry((entry.provider.clone(), entry.session_file.clone()))
+                    .or_default()
+                    .insert(entry.session_id.clone());
             }
         }
     }
@@ -713,7 +757,13 @@ fn refresh_from(dir: &Path, server: &str, panes: &[Pane], limit: usize, now: i64
         if (!entry.session_id.is_empty()
             && conversations.contains(&(entry.provider.clone(), entry.session_id.clone())))
             || (!entry.session_file.is_empty()
-                && session_files.contains(&(entry.provider.clone(), entry.session_file.clone())))
+                && session_files
+                    .get(&(entry.provider.clone(), entry.session_file.clone()))
+                    .is_some_and(|ids| {
+                        entry.session_id.is_empty()
+                            || ids.contains(&entry.session_id)
+                            || (ids.len() == 1 && ids.contains(""))
+                    }))
         {
             continue;
         }
@@ -721,12 +771,18 @@ fn refresh_from(dir: &Path, server: &str, panes: &[Pane], limit: usize, now: i64
             conversations.insert((entry.provider.clone(), entry.session_id.clone()));
         }
         if !entry.session_file.is_empty() {
-            session_files.insert((entry.provider.clone(), entry.session_file.clone()));
+            session_files
+                .entry((entry.provider.clone(), entry.session_file.clone()))
+                .or_default()
+                .insert(entry.session_id.clone());
         }
         entry.exited = true;
         live.push(entry);
     }
     live.truncate(limit);
+    for entry in live.iter_mut().filter(|entry| entry.exited) {
+        entry.recover_title(&mut title_indexes);
+    }
     live
 }
 
@@ -753,7 +809,13 @@ fn live_entries(server: &str, panes: &[Pane]) -> Vec<Entry> {
                 activity: None,
                 detail: agent.detail.clone(),
                 updated_ms: agent.updated_ms,
-                title: agent.title.clone(),
+                // For supported transcripts, only exact conversation metadata
+                // or previously saved metadata may supply a history title.
+                title: if matches!(agent.provider.as_str(), "omp" | "codex") {
+                    String::new()
+                } else {
+                    agent.title.clone()
+                },
                 project: pane.session_name.clone(),
                 tab: format!("{}: {}", pane.window_index, pane.window_name),
             }
@@ -764,6 +826,162 @@ fn live_entries(server: &str, panes: &[Pane]) -> Vec<Entry> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn transcript(dir: &Path, id: &str, title: &str) -> String {
+        let path = dir.join(format!("{id}.jsonl"));
+        fs::write(&path, format!(
+            "{}\n{}\n",
+            serde_json::json!({"type":"title","title":title}),
+            serde_json::json!({"type":"session","id":id,"cwd":dir,"title":"Stale header title"}),
+        )).unwrap();
+        path.to_string_lossy().into_owned()
+    }
+
+    #[test]
+    fn archive_titles_recover_exact_conversations_without_mutating_transcripts_or_journals() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut first = entry();
+        first.provider = "omp".into();
+        first.session_id = "first".into();
+        first.server = "/tmp/socket,1,1,old-boot".into();
+        first.title = "π > Use the Xdealer Browser Session".into();
+        first.session_file = transcript(
+            dir.path(),
+            "first",
+            "Deploy Unattended Named Browser Profiles",
+        );
+        let mut second = first.clone();
+        second.pid -= 1;
+        second.session_id = "second".into();
+        second.session_file = transcript(dir.path(), "second", "Use the Xdealer Browser Session");
+        second.updated_ms += 1;
+        append(dir.path(), "observed", &first).unwrap();
+        append(dir.path(), "observed", &second).unwrap();
+        let contents = fs::read(&first.session_file).unwrap();
+        let records = load(dir.path(), "/tmp/socket", second.updated_ms);
+        let entries = refresh_from(dir.path(), "/tmp/socket", &[], 10, second.updated_ms);
+        assert_eq!(
+            entries
+                .iter()
+                .map(|entry| (entry.session_id.as_str(), entry.title.as_str()))
+                .collect::<Vec<_>>(),
+            vec![
+                ("second", "Use the Xdealer Browser Session"),
+                ("first", "Deploy Unattended Named Browser Profiles")
+            ]
+        );
+        assert!(entries.iter().all(|entry| entry.exited));
+        assert_eq!(fs::read(&first.session_file).unwrap(), contents);
+        assert_eq!(
+            serde_json::to_value(load(dir.path(), "/tmp/socket", second.updated_ms)).unwrap(),
+            serde_json::to_value(records).unwrap()
+        );
+    }
+
+    #[test]
+    fn shared_file_never_merges_distinct_ids_but_reboot_incarnations_deduplicate() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut first = entry();
+        first.provider = "omp".into();
+        first.session_id = "first".into();
+        first.server = "/tmp/socket,1,1,old-boot".into();
+        first.session_file = transcript(dir.path(), "first", "First title");
+        let mut second = first.clone();
+        second.pid -= 1;
+        second.session_id = "second".into();
+        second.updated_ms += 1;
+        assert!(!first.same_conversation(&second));
+        append(dir.path(), "hook", &first).unwrap();
+        append(dir.path(), "hook", &second).unwrap();
+        let mut resumed = first.clone();
+        resumed.pid -= 2;
+        resumed.server = "/tmp/socket,2,2,new-boot".into();
+        resumed.updated_ms += 2;
+        assert!(first.same_conversation(&resumed));
+        append(dir.path(), "hook", &resumed).unwrap();
+        let entries = refresh_from(dir.path(), "/tmp/socket", &[], 10, resumed.updated_ms);
+        assert_eq!(
+            entries.iter().map(|entry| entry.pid).collect::<Vec<_>>(),
+            vec![resumed.pid, second.pid]
+        );
+        assert_eq!(entries[0].title, "First title");
+        assert_eq!(entries[1].title, second.title);
+        delete_from(dir.path(), &entries[0]).unwrap();
+        let remaining = refresh_from(dir.path(), "/tmp/socket", &[], 10, resumed.updated_ms);
+        assert_eq!(
+            remaining
+                .iter()
+                .map(|entry| entry.session_id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["second"]
+        );
+    }
+
+    #[test]
+    fn reused_live_pane_does_not_supply_a_conversation_title() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut old = entry();
+        old.provider = "omp".into();
+        old.session_file = transcript(dir.path(), &old.session_id, "Old conversation");
+        old.title.clear();
+        append(dir.path(), "hook", &old).unwrap();
+        let pane = Pane {
+            session: old.tmux_session.clone(),
+            session_name: old.project.clone(),
+            attached: true,
+            activity: 0,
+            window: "@1".into(),
+            window_index: 1,
+            window_name: "agent".into(),
+            window_active: true,
+            id: old.pane.clone(),
+            index: 0,
+            active: true,
+            pid: std::process::id(),
+            command: "omp".into(),
+            title: "π > New conversation".into(),
+            cwd: dir.path().to_string_lossy().into_owned(),
+            dead: false,
+            agents: vec![crate::codex::Agent {
+                provider: "omp".into(),
+                title: "New conversation".into(),
+                pid: std::process::id(),
+                session_id: old.session_id.clone(),
+                state: State::Input,
+                question_pending: false,
+                detail: "Ready".into(),
+                updated_ms: old.updated_ms + 1,
+                source: "extension".into(),
+            }],
+        };
+        assert!(
+            live_entries(&old.server, std::slice::from_ref(&pane))[0]
+                .title
+                .is_empty()
+        );
+        let entries = refresh_from(dir.path(), &old.server, &[pane], 10, old.updated_ms + 1);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].title, "Old conversation");
+        assert!(!entries[0].exited);
+        let observed = load(dir.path(), &old.server, old.updated_ms + 1);
+        assert!(
+            observed
+                .iter()
+                .all(|entry| entry.title != "New conversation")
+        );
+        let mut wrong = old.clone();
+        wrong.session_id = "different".into();
+        wrong.title = "Previously saved".into();
+        wrong.recover_title(&mut std::collections::HashMap::new());
+        assert_eq!(wrong.title, "Previously saved");
+        wrong.session_file = dir
+            .path()
+            .join("missing.jsonl")
+            .to_string_lossy()
+            .into_owned();
+        wrong.recover_title(&mut std::collections::HashMap::new());
+        assert_eq!(wrong.title, "Previously saved");
+    }
     #[test]
     fn expiry_preserves_live_recent_and_locked_journals() {
         let dir = tempfile::tempdir().unwrap();
@@ -967,6 +1185,7 @@ mod tests {
     fn journals_bound_retention_and_ignore_damaged_files() {
         let dir = tempfile::tempdir().unwrap();
         let mut e = entry();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         for i in 0..300 {
             e.state = if i % 2 == 0 {
                 State::Running
@@ -974,7 +1193,16 @@ mod tests {
                 State::Input
             };
             e.updated_ms += 1;
-            assert!(append(dir.path(), "hook", &e).unwrap());
+            // append is best-effort under contention, including another test's
+            // fork briefly inheriting its lock. This fixture tests retention,
+            // not that every nonblocking write acquires its lock immediately.
+            while !append(dir.path(), "hook", &e).unwrap() {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "Fixture journal stayed blocked"
+                );
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
         }
         fs::write(dir.path().join("broken.json"), b"{partial").unwrap();
         let loaded = load(dir.path(), &e.server, e.updated_ms);
@@ -1019,6 +1247,14 @@ mod tests {
     #[test]
     fn namespace_comparison_preserves_commas_and_ignores_only_lifetime_fields() {
         assert!(same_server("/tmp/sock,123,4", "/tmp/sock,456,9,new-boot"));
+        assert!(same_server("/tmp/sock", "/tmp/sock,456,9,new-boot"));
+        assert!(same_server("/tmp/sock,123,4", "/tmp/sock"));
+        assert!(same_server(
+            "/tmp/sock,with",
+            "/tmp/sock,with,456,9,new-boot"
+        ));
+        assert!(!same_server("/tmp/sock", "/tmp/sock-other,456,9,new-boot"));
+        assert!(!same_server("", "/tmp/sock,456,9,new-boot"));
         assert!(same_server(
             "/tmp/sock,with,123,4",
             "/tmp/sock,with,456,9,new-boot"
