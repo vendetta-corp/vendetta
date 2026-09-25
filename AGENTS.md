@@ -145,9 +145,12 @@ credentials, or network is required. Optional messaging is explicitly configured
   the existing session and active tab, or create an ordinary shell in the recorded
   project directory. Do not resume conversations or require provider resume IDs
   when opening the project header.
-  `x` deletes exited history only, preserving conversation files and processes;
-  live tree targets keep their existing close confirmation. Persist deletion across refresh
-  and reopen. A restored conversation replaces its archived process. Keep live
+  `x` confirms deletion of exited history, preserving conversation files and processes
+  while durably requesting cleanup of its exact associated Telegram topics.
+  Live tree targets and tagged selections enumerate all affected conversations and
+  topics before close confirmation. Offline cleanup stays pending in the existing
+  worker's lifecycle journal; uncertain dispatch is never replayed. Persist deletion
+  across refresh and reopen. A restored conversation replaces its archived process. Keep live
   idle/waiting agents. Dedupe across linked sessions
   before limits and filters. Identify agents by server, provider, PID, and process start time. Keep selection on the
   same agent when its event is replaced, and reject closed targets. Use icons for
@@ -235,6 +238,9 @@ Input changes run `python3 tests/tmux_input.py`, also with `--socket` on the liv
 server after installing its documented extended-key settings. Never type into user panes.
 Agent prompt submission changes also run `python3 tests/tmux_omp_submit.py`, using
 real OMP with an isolated model configuration and synthetic loopback model traffic.
+Lifecycle changes also run `python3 tests/tmux_telegram_lifecycle.py`, which uses
+owned OMP processes and synthetic loopback model/Bot API endpoints to exercise
+Telegram confirmation, stop/resume, and chooser-to-worker topic deletion.
 Keyboard protocol or terminal setup changes also run `python3 tests/kitty_input.py
 --to unix:/path/to/kitty.sock`, adding `--socket` for the live tmux server. This
 uses Kitty's configured mappings and key encoder in an owned background tab,

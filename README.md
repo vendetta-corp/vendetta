@@ -234,7 +234,7 @@ scheduler management remains available when that server is stopped.
 | `read_agent_messages` | Read new completed assistant text from an exact OMP/Codex conversation. Omit `cursor` to establish a baseline without replaying history; pass the returned cursor to continue. |
 | `send_message` | Paste literal prompt text and press Enter on an idle, waiting (`input`), or running agent without sending an interrupt. Set `require_idle = true` to reject running targets. `submitted = true` means submitted, not completed. `submitted = false, rejected = true` confirms rejection before terminal submission and includes a safe `reason` code; an error after submission starts remains uncertain. |
 | `interrupt_agent` | Send Ctrl+C to a running, idle, or waiting agent without closing its window. |
-| `close_agent` | With explicit owner authorization, send SIGTERM once to the exact pinned agent PID and wait up to five seconds for confirmed exit. Does not signal other processes or remove conversation files. Direct-exec tmux panes may end naturally; shell-hosted panes remain. No escalation or automatic retry. |
+| `close_agent` | With explicit owner authorization, send SIGTERM once to the exact pinned agent PID and wait up to five seconds for confirmed exit. Optional `guard_state: true` rejects approval/unknown states and pending questions immediately before shutdown; Telegram lifecycle actions enable it. The default remains dialog-agnostic termination, never a dialog answer. Does not signal other processes or remove conversation files. Direct-exec tmux panes may end naturally; shell-hosted panes remain. No escalation or automatic retry. |
 | `create_agent` | Launch Codex, omp, Claude Code, or OpenCode using `provider`, an existing absolute `cwd`, and `project`. By default, add a detached window to the session named exactly `project`, or create that session when absent. Select another existing session with `tmux_session`, or deliberately create a new one with `new_session_name`. No initial prompt or permission-bypass flags. |
 | `list_history` | List up to 256 tracked live/archived conversations with explicit `exited` and connection-local history handles. |
 | `resume_agent` | Restore an exited conversation using its recorded provider/session/location and Muxscope's normal safe restore rules. |
@@ -484,8 +484,10 @@ servers, unrelated channels, bots, webhooks, and message edits are not agent inp
 Control-channel text targets the optional unique Master.
 Send `/help`, `/agents`, `/status`, `/read`, `/queue <prompt>`, `/stop`, `/delete`,
 and `/photo <path>` as **ordinary message text**, not registered Discord application commands.
-`/delete` retains the same exact-process shutdown and no-replay guards as Telegram;
-manually deleting a Discord channel never authorizes agent termination.
+Discord `/delete` retains its immediate exact-process shutdown and no-replay guards;
+the Yes/No confirmation described below is Telegram-only. Discord `/stop` and
+status-card Stop buttons remain interrupt-only. Manually deleting a Discord
+channel never authorizes agent termination.
 
 Discord supports the same native OMP/OpenCode question choices, multiple selection,
 custom answers, OMP notes, cancellation, accepted-answer receipts, and stale-answer
@@ -561,24 +563,56 @@ topic name to that agent, regardless of provider; it does not own Telegram.
   foreground ownership, approval/question, or inspection blockers rather than
   inviting a prompt that cannot be accepted. Readiness is a snapshot; submission
   rechecks the target. `/read` returns a labelled, read-only, untrusted terminal
-  snapshot; `/stop` interrupts a running agent.
+  snapshot.
+- Telegram `/stop` sends SIGTERM once to the exact bound agent and waits for
+  confirmed exit, without escalation. It preserves the saved conversation and
+  topic; Muxscope shows an exited entry, and a new ordinary prompt in the topic
+  resumes that exact conversation. An already-exited target stays exited.
+  Approval/question, identity, and ambiguity guards remain in force. Rejected or
+  uncertain shutdown is not reported as success or automatically retried.
 - `/queue <prompt>` forwards OMP's native command unchanged in a live OMP topic,
   queueing a follow-up instead of steering the current turn. OMP owns the queue;
   Muxscope stores no queued prompt. It does not resume an exited agent, target the
   root chat, answer a question, or bypass approval and identity guards. Other
   providers are rejected. Typing the command works without a Telegram menu entry;
   optionally add `queue - Queue a prompt in OMP` through BotFather's `/setcommands`.
-- `/delete` in a bound topic terminates its exact live agent, waits for confirmed
-  exit, then deletes the Telegram topic and all its messages. This can abandon
-  running work; send it as a normal message, not a reply to a question. It never
-  answers approval dialogs or removes local conversation files. The root chat
-  cannot be deleted. An already exited or superseded conversation loses only its
-  topic; a different conversation using its old process is not terminated.
+- Telegram `/delete` in a bound topic asks “Delete this agent and its Telegram
+  topic, including all messages?” with **Yes, delete** and **No, keep** buttons.
+  No cancels visibly and removes the controls. Yes is acknowledged and the
+  controls are disabled before shutdown starts; acceptance is not a success
+  receipt. Confirmation binds the owner, exact topic, conversation, and process.
+  Replayed, cross-topic, replacement-process, and post-restart confirmations
+  cannot act; request a fresh confirmation after restarting the worker.
+  The exact live agent receives SIGTERM once, with no forced escalation. Only
+  confirmed exit permits topic deletion. An already-exited conversation needs no
+  process termination. This can abandon running work; send the command as a normal
+  message, not a reply to a question. Provider dialogs are never answered and local
+  conversation files are preserved. Root-chat deletion is rejected.
   Deleted conversations remain suppressed across worker restarts and local resumes.
   Rejected or unconfirmed shutdown leaves the topic intact. Uncertain shutdown or
-  topic deletion is checkpointed and never replayed automatically.
+  topic deletion is checkpointed and never replayed automatically. Deleting the
+  topic removes the confirmation too; no root-chat success message is sent.
   Telegram's built-in Delete action is not connected to agent shutdown: the
   [Bot API exposes no topic-deleted update](https://core.telegram.org/bots/api#update).
+- Explicit chooser deletion (`x`, or `X` for tagged selections) also removes the
+  confirmed conversations' associated Telegram topics and all their messages.
+  Both live tree closes and exited history/archive deletions require typing `yes`
+  and the configured confirm key. The scrollable confirmation lists affected
+  conversations, process identities, and exact Telegram bot/owner/chat/topic IDs,
+  including agents hidden by filtering beneath a selected session or window.
+  Changed targets or bindings require a fresh confirmation. Unselected agents,
+  provider conversation files, and unrelated topics are preserved.
+  The chooser saves private durable deletion requests before local destruction;
+  only the existing messaging worker performs Telegram cleanup after proven exit.
+  If the worker is offline, cleanup remains pending rather than being reported as
+  complete. Restarting it processes undispatched requests, including recovery when
+  closing a selected pane also killed the chooser. Changed identities or bindings
+  block cleanup; uncertain dispatched operations are retained and never replayed.
+  Requests/receipts live under `$XDG_STATE_HOME/muxscope/notifications/lifecycle`
+  (normally `~/.local/state/muxscope/notifications/lifecycle`). Do not erase them
+  or messaging checkpoints to retry an uncertain operation.
+- Ordinary exits, crashes, external kills, and Telegram `/stop` do **not** authorize
+  topic deletion. Their saved conversations and topics remain restorable.
 - `/photo <path>` exports an image from a live agent's project without sending
   agent input. Use an absolute path or a path relative to its working directory.
 - Plain text in a topic goes directly to that exact agent while idle, ready, or
@@ -1395,7 +1429,13 @@ python3 tests/tmux_schedule.py
 python3 tests/tmux_schedule_mcp.py --binary target/release/muxscope
 python3 tests/tmux_schedule_ui.py --binary target/release/muxscope
 python3 tests/tmux_message_resume.py
+python3 tests/tmux_telegram_lifecycle.py
 ```
+
+The Telegram lifecycle smoke uses owned OMP processes, an isolated tmux server,
+and synthetic loopback model/Bot API endpoints. It checks confirmation controls,
+exact termination, retained transcripts/history, on-demand resume, stale callbacks,
+and chooser-to-worker topic deletion without contacting Telegram or user agents.
 
 The smoke, history, and HUD tests each create and remove an isolated tmux server. HUD tests use a desktop adapter fixture and real terminal rendering to cover sorting, geometry, app switching, resizing, focus, zoom, config reload, and unchanged status options. History tests cover live and exited entries, reused PIDs and surviving shells, focus, search, relative jumps, previews, short terminals, durable history deletion, native resume argument vectors and working directories, and repeated restore cycles. Placement checks cover restoring tab 1 while tab 3 is active, shell/dead/split-pane reuse, missing tabs, server restarts, and preservation of foreground processes and background jobs. Provider launch fixtures are local and never contact a model service. For testing against a running server, install the current binary and Alt+S binding first:
 

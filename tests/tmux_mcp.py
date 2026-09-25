@@ -926,6 +926,13 @@ while True:
                     panes_before = tmux('list-panes', '-a', '-F', '#{window_id}:#{pane_id}:#{pane_pid}')
                     peers = {entry['pid']: process_start(entry['pid'])
                              for entry in call('list_agents')['agents'] if entry['pid'] != agent['pid']}
+                    if mode in ('question', 'approval'):
+                        start = process_start(agent['pid'])
+                        assert call('close_agent', {'id': agent['id'], 'guard_state': True}) == {
+                            'id': agent['id'], 'terminated': False, 'rejected': True,
+                        }
+                        assert process_start(agent['pid']) == start, 'guarded close killed a dialog target'
+                        assert not signals.exists() and not survived.exists(), 'guarded close dispatched SIGTERM'
                     assert call('close_agent', {'id': agent['id']}) == {
                         'id': agent['id'], 'terminated': True,
                     }

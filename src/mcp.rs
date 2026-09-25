@@ -21,7 +21,9 @@ was attempted. Read or wait and inspect the result before deciding what to do ne
 blindly retry sends, interrupts, closes, creates, or resumes after an error or timeout: inspect \
 current state first because an action may already have happened. close_agent requires explicit \
 owner authorization to terminate the exact selected agent, including when running or awaiting a \
-question or approval; it never answers dialogs. A close error is uncertain: never replay it. \
+question or approval; it never answers dialogs. Optional guard_state=true instead rejects \
+approval, unknown state, and observed/native questions before signaling; Telegram shutdowns use \
+this stricter policy. A close error is uncertain: never replay it. \
 Only terminated=true confirms exit. close_agent sends SIGTERM only to the pinned agent PID, \
 not its shell, pane, window, process group, or conversation files. create_agent and \
 resume_agent return exact tmux targets; call list_agents after startup to discover handles. \
@@ -470,8 +472,8 @@ fn tools() -> Vec<Value> {
         ),
         tool(
             "close_agent",
-            "Destructively terminate the exact selected agent only with explicit owner authorization. May abandon running work, questions, or approvals without answering any dialog. Pins the agent process and sends SIGTERM only to that PID, never its shell, process group, or unrelated processes. Does not delete panes, windows, or conversation files; direct-exec panes may end naturally on process exit. Stale, ambiguous, own-ancestor, non-agent, and non-foreground targets return terminated=false,rejected=true without signaling. Returns terminated=true only after exit is confirmed within 5 seconds. Errors after signaling are uncertain; never replay the close or escalate.",
-            json!({"id": id}),
+            "Destructively terminate the exact selected agent only with explicit owner authorization. By default may abandon running work, questions, or approvals without answering any dialog. Set guard_state=true to reject approval, unknown state, and observed/native questions, rechecking around pidfd pinning and immediately before signaling. Pins the agent process and sends SIGTERM only to that PID, never its shell, process group, or unrelated processes. Does not delete panes, windows, or conversation files; direct-exec panes may end naturally on process exit. Stale, ambiguous, own-ancestor, non-agent, and non-foreground targets return terminated=false,rejected=true without signaling. Returns terminated=true only after exit is confirmed within 5 seconds. Errors after signaling are uncertain; never replay the close or escalate.",
+            json!({"id": id, "guard_state": {"type":"boolean","default":false,"description":"Reject approval, unknown state, and observed/native questions immediately before SIGTERM; used by Telegram lifecycle commands."}}),
             &["id"],
             false,
             true,

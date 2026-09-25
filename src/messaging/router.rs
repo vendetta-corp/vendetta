@@ -33,7 +33,7 @@ const RENAME_RECHECK: Duration = Duration::from_secs(30);
 // Linux flags, matching the notification worker's no-follow state handling.
 const NOFOLLOW: i32 = 0x20000;
 const NONBLOCK: i32 = 0x800;
-const HELP: &str = "Agent messaging commands:\n/agents — list live agents and providers\n/help — show this menu\n/status — inspect the selected agent's state\n/read — read an untrusted terminal snapshot\n/photo <path> — send an exact local image file back to this topic\n/queue <prompt> — use native OMP queueing in a live OMP topic\n/stop — interrupt a running agent (never approve a prompt)\n/delete — terminate this topic's exact agent, then delete the topic and its messages\n\nSend text or a JPEG/PNG/WebP photo (up to 8 MiB) in an agent topic. Text, voice, and photos reach idle, ready, or running agents through normal prompt submission, without sending a separate interrupt. Questions, approvals, unknown state, and changed identities still block input. With transcription configured, voice notes (up to 20 MiB and five minutes) become text prompts; spoken commands stay literal. OMP/OpenCode use native images; other providers receive a private file reference. Answer native OMP/OpenCode questions with buttons, Other, and OMP notes, not voice. Root messages target only a unique configured Master. Provider approvals remain local. /delete works only inside a bound topic, not the root chat or a question reply.";
+const HELP: &str = "Agent messaging commands:\n/agents — list live agents and providers\n/help — show this menu\n/status — inspect the selected agent's state\n/read — read an untrusted terminal snapshot\n/photo <path> — send an exact local image file back to this topic\n/queue <prompt> — use native OMP queueing in a live OMP topic\n/stop — Telegram: terminate the exact agent with SIGTERM, preserving its conversation and topic; Discord: interrupt only\n/delete — ask Yes/No before terminating this exact agent and deleting its topic and all messages\n\nSend text or a JPEG/PNG/WebP photo (up to 8 MiB) in an agent topic. Text, voice, and photos reach idle, ready, or running agents through normal prompt submission, without sending a separate interrupt. Questions, approvals, unknown state, and changed identities still block input. With transcription configured, voice notes (up to 20 MiB and five minutes) become text prompts; spoken commands stay literal. OMP/OpenCode use native images; other providers receive a private file reference. Answer native OMP/OpenCode questions with buttons, Other, and OMP notes, not voice. Root messages target only a unique configured Master. Provider approvals remain local. /delete works only inside a bound topic, not the root chat or a question reply. Ordinary exit and Telegram /stop preserve conversations; send a new prompt in the topic to restore the exact saved conversation. Shutdown never escalates to SIGKILL or retries uncertain operations.";
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -808,6 +808,15 @@ impl Backend {
     }
 }
 
+struct DeleteConfirmation {
+    conversation_key: String,
+    process_key: String,
+    provider: String,
+    destination: Destination,
+    message_id: String,
+    token: String,
+}
+
 pub(crate) struct Router {
     store: StateFile,
     state: State,
@@ -827,6 +836,8 @@ pub(crate) struct Router {
     next_card: usize,
     next_dashboard: usize,
     last_status_observed_ms: i64,
+    delete_confirmations: HashMap<String, DeleteConfirmation>,
+    local_deletions: HashSet<String>,
 }
 
 impl Router {
@@ -888,6 +899,8 @@ impl Router {
             next_card: 0,
             next_dashboard: 0,
             last_status_observed_ms: 0,
+            delete_confirmations: HashMap::new(),
+            local_deletions: HashSet::new(),
         })
     }
 
@@ -1734,6 +1747,7 @@ impl Router {
     /// Polling and draining are bounded. Failed discovery never authorizes closing topics.
     pub(crate) fn tick(&mut self) -> Result<()> {
         self.active()?;
+        self.consume_local_deletions()?;
         let media_failed = if Instant::now() >= self.next_media_cleanup {
             self.next_media_cleanup = Instant::now() + Duration::from_secs(60);
             self.media.cleanup().is_err()
@@ -1833,7 +1847,11 @@ impl Router {
                 failed = true;
                 self.active()?;
                 // A separate notice intent never replaces an unresolved topic mutation.
-                if !self.notice_pending(&update.destination) {
+                if !self.notice_pending(&update.destination)
+                    && !self.state.topics.iter().any(|topic| {
+                        topic.deleted && topic.destination.as_ref() == Some(&update.destination)
+                    })
+                {
                     let _ = self.notice(&update.destination, "This update could not be completed and will not be replayed. If input, interrupt, shutdown, topic deletion, or delivery was attempted, its outcome may be uncertain. Inspect the agent terminal before retrying; unresolved topics remain blocked.");
                 }
             }
@@ -2383,6 +2401,13 @@ impl Router {
         if update
             .callback
             .as_ref()
+            .is_some_and(|callback| callback.data.starts_with("x:"))
+        {
+            return self.delete_callback(update);
+        }
+        if update
+            .callback
+            .as_ref()
             .is_some_and(|callback| callback.data.starts_with("d:"))
         {
             if self.dashboard_callback(update).is_err() {
@@ -2522,6 +2547,9 @@ impl Router {
         else {
             return self.notice(&update.destination, "The selected agent topic is not ready yet. Nothing was sent; retry after it appears.");
         };
+        if self.local_deletions.contains(&key) {
+            return self.notice(&update.destination, "This conversation has an explicit local deletion request. Routing is blocked; inspect its durable deletion receipt.");
+        }
         let ordinary_prompt = !root
             && command.is_none()
             && update.callback.is_none()
@@ -2543,7 +2571,17 @@ impl Router {
             return self.notice(&update.destination, "This agent topic is blocked by an uncertain operation or superseded identity. Nothing was sent. Inspect its terminal and messaging state before recovery.");
         }
         if command == Some("/delete") {
-            return self.delete_topic(index, update.sequence);
+            if self.transport.platform() == "discord" {
+                return self.delete_topic(index, update.sequence);
+            }
+            return self.confirm_delete(index, update.sequence);
+        }
+        if command == Some("/stop") && self.transport.platform() == "telegram" {
+            if self.terminate_topic(index, update.sequence)? {
+                self.archive(index)?;
+                return self.notice(&update.destination, "Agent exit confirmed. The conversation and topic are preserved; send a new prompt here to restore it.");
+            }
+            return Ok(());
         }
         let agent =
             if ordinary_prompt && self.state.topics[index].session_known {
@@ -2866,13 +2904,31 @@ impl Router {
     }
 
     fn reconcile(&mut self, agents: &[Agent]) -> Result<()> {
+        // Serialize new bindings against the chooser's exact topic snapshot and
+        // durable authority write. A topic cannot appear in that gap.
+        let _creation_lock = if self.transport.platform() == "telegram" {
+            let directory = self
+                .store
+                .path
+                .parent()
+                .context("Missing messaging directory")?;
+            let lock = File::open(directory)?;
+            lock.lock()?;
+            self.local_deletions = crate::lifecycle::list(directory)?
+                .into_iter()
+                .map(|request| request.conversation_key)
+                .collect();
+            Some(lock)
+        } else {
+            None
+        };
         let master = self.master(agents).map(|agent| agent.id.clone());
         let mut failed = false;
         // Creation and final draining both get bounded round-robin work.
         for step in 0..agents.len().min(TOPICS_PER_TICK) {
             let agent = &agents[(self.next_agent + step) % agents.len()];
             self.active()?;
-            if !unique(agents, agent) {
+            if !unique(agents, agent) || self.local_deletions.contains(&agent.conversation_key) {
                 continue;
             }
             if self
@@ -2892,6 +2948,9 @@ impl Router {
             if self.state.topics[index].pending.is_some()
                 || self.state.topics[index].superseded
                 || self.state.topics[index].deleted
+                || self
+                    .local_deletions
+                    .contains(&self.state.topics[index].conversation_key)
                 || self.state.topics[index]
                     .destination
                     .as_ref()
@@ -2930,12 +2989,215 @@ impl Router {
         Ok(())
     }
 
-    fn delete_topic(&mut self, index: usize, sequence: i64) -> Result<()> {
-        let destination = self.state.topics[index]
+    fn consume_local_deletions(&mut self) -> Result<()> {
+        if self.transport.platform() != "telegram" {
+            return Ok(());
+        }
+        use crate::lifecycle::{State as DeletionState, list, transition};
+        let directory = self
+            .store
+            .path
+            .parent()
+            .context("Missing messaging directory")?
+            .to_path_buf();
+        let requests = list(&directory)?;
+        self.local_deletions = requests
+            .iter()
+            .map(|request| request.conversation_key.clone())
+            .collect();
+        for mut request in requests {
+            if !matches!(
+                request.state,
+                DeletionState::Prepared | DeletionState::Ready
+            ) {
+                continue;
+            }
+            if request.topics.iter().any(|topic| {
+                topic.account != self.transport.account() || topic.owner != self.transport.owner()
+            }) {
+                continue;
+            }
+            let agents = self.discover()?;
+            if request.state == DeletionState::Prepared {
+                if agents.iter().any(|agent| {
+                    agent.conversation_key == request.conversation_key
+                        || agent.process_key == request.process_key
+                }) || !crate::lifecycle::recover_prepared(&directory, &request)?
+                {
+                    continue;
+                }
+                request.state = DeletionState::Ready;
+            }
+            let indices: Option<Vec<_>> = request
+                .topics
+                .iter()
+                .map(|reference| {
+                    self.state.topics.iter().position(|topic| {
+                        topic.conversation_key == request.conversation_key
+                            && topic.process_key == request.process_key
+                            && topic.provider == request.entry.provider
+                            && topic.destination.as_ref() == Some(&reference.destination)
+                            && topic.pending.is_none()
+                    })
+                })
+                .collect();
+            let safe = request.entry.process_exited()
+                && !agents.iter().any(|agent| {
+                    agent.conversation_key == request.conversation_key
+                        || agent.process_key == request.process_key
+                });
+            let Some(indices) = indices.filter(|_| safe) else {
+                transition(
+                    &directory,
+                    &request.id,
+                    DeletionState::Ready,
+                    DeletionState::Blocked,
+                )?;
+                continue;
+            };
+            // Claim before HTTP. A crash after dispatch stays uncertain even when
+            // the platform succeeded; neither termination nor deletion is replayed.
+            transition(
+                &directory,
+                &request.id,
+                DeletionState::Ready,
+                DeletionState::Uncertain,
+            )?;
+            for index in indices {
+                if !self.state.topics[index].deleted {
+                    self.delete_bound_topic(index, 0)?;
+                    ensure!(
+                        self.state.topics[index].deleted,
+                        "Local topic deletion was not confirmed"
+                    );
+                }
+            }
+            transition(
+                &directory,
+                &request.id,
+                DeletionState::Uncertain,
+                DeletionState::Deleted,
+            )?;
+        }
+        Ok(())
+    }
+
+    fn confirm_delete(&mut self, index: usize, sequence: i64) -> Result<()> {
+        let topic = &self.state.topics[index];
+        let destination = topic
             .destination
             .clone()
             .context("Agent topic is unbound")?;
-        let key = self.state.topics[index].conversation_key.clone();
+        let key = topic.conversation_key.clone();
+        let process_key = topic.process_key.clone();
+        let provider = topic.provider.clone();
+        let token = format!("x:{sequence}");
+        let mut parts = self.transport.render(
+            "Delete this agent and its Telegram topic, including all messages?",
+            Format::Plain,
+        )?;
+        ensure!(parts.len() == 1, "Invalid deletion confirmation rendering");
+        parts[0].payload["reply_markup"] = json!({"inline_keyboard": [[
+            {"text": "Yes, delete", "callback_data": format!("{token}:yes")},
+            {"text": "No, keep", "callback_data": format!("{token}:no")}
+        ]]});
+        // Only an acknowledged send is actionable. Memory-only confirmations
+        // expire on restart; an uncertain menu can never authorize a mutation.
+        self.delete_confirmations.remove(&key);
+        let message_id = self.transport.send_tracked(&destination, &parts[0])?;
+        self.delete_confirmations.insert(
+            key.clone(),
+            DeleteConfirmation {
+                conversation_key: key,
+                process_key,
+                provider,
+                destination,
+                message_id,
+                token,
+            },
+        );
+        Ok(())
+    }
+
+    fn delete_callback(&mut self, update: &Incoming) -> Result<()> {
+        let callback = update
+            .callback
+            .as_ref()
+            .context("Missing deletion callback")?;
+        let selected = self
+            .delete_confirmations
+            .iter()
+            .find_map(|(key, confirmation)| {
+                (update.authorized
+                    && confirmation.destination == update.destination
+                    && confirmation.message_id == callback.message_id
+                    && (callback.data == format!("{}:yes", confirmation.token)
+                        || callback.data == format!("{}:no", confirmation.token)))
+                .then(|| key.clone())
+            });
+        let Some(key) = selected else {
+            self.callback_notice(
+                update,
+                "This deletion confirmation is expired or invalid. Nothing was deleted.",
+            );
+            return Ok(());
+        };
+        // Consume before any remote operation: failed acknowledgments/edits never
+        // become authority to retry a destructive operation.
+        let confirmation = self.delete_confirmations.remove(&key).unwrap();
+        let yes = callback.data.ends_with(":yes");
+        self.transport.answer_callback(
+            &callback.id,
+            if yes {
+                "Deletion accepted; verifying the exact target."
+            } else {
+                "Deletion cancelled."
+            },
+        )?;
+        self.transport
+            .clear_keyboard(&confirmation.destination, &confirmation.message_id)?;
+        let message = self.transport.render_progress(if yes {
+            "Deletion accepted and in progress. The exact target is being verified; deletion has not yet succeeded."
+        } else {
+            "Deletion cancelled. The agent and topic were kept."
+        })?;
+        self.transport.edit(
+            &confirmation.destination,
+            &confirmation.message_id,
+            &message,
+        )?;
+        if !yes {
+            return Ok(());
+        }
+        let index = self
+            .state
+            .topics
+            .iter()
+            .position(|topic| {
+                topic.conversation_key == confirmation.conversation_key
+                    && topic.process_key == confirmation.process_key
+                    && topic.provider == confirmation.provider
+                    && topic.destination.as_ref() == Some(&confirmation.destination)
+                    && !topic.deleted
+                    && topic.pending.is_none()
+            })
+            .context("Deletion confirmation is stale; nothing was deleted")?;
+        self.delete_topic(index, update.sequence)
+    }
+
+    fn terminate_topic(&mut self, index: usize, sequence: i64) -> Result<bool> {
+        let topic = &self.state.topics[index];
+        ensure!(
+            topic.pending.is_none() && !topic.deleted,
+            "Topic is blocked"
+        );
+        let key = topic.conversation_key.clone();
+        let process_key = topic.process_key.clone();
+        let provider = topic.provider.clone();
+        let destination = topic
+            .destination
+            .clone()
+            .context("Agent topic is unbound")?;
         let agents = self.discover()?;
         let matches: Vec<_> = agents
             .iter()
@@ -2943,41 +3205,88 @@ impl Router {
             .collect();
         ensure!(
             matches.len() <= 1,
-            "Agent identity is ambiguous; nothing was deleted"
+            "Agent identity is ambiguous; nothing was terminated"
         );
-        if !self.state.topics[index].superseded {
-            if let Some(agent) = matches.first() {
+        if let Some(agent) = matches.first() {
+            ensure!(
+                unique(&agents, agent)
+                    && agent.process_key == process_key
+                    && agent.provider == provider,
+                "Agent identity changed; nothing was terminated"
+            );
+            let guard_state = self.transport.platform() != "discord";
+            if guard_state {
                 ensure!(
-                    unique(&agents, agent)
-                        && agent.process_key == self.state.topics[index].process_key
-                        && agent.provider == self.state.topics[index].provider,
-                    "Agent identity changed; nothing was deleted"
+                    !matches!(agent.state, AgentState::Approval | AgentState::Unknown)
+                        && !agent.question_pending
+                        && self.question_state(agent)?.question.is_none(),
+                    "Resolve provider questions or approvals locally before shutdown"
                 );
-                self.state.topics[index].pending = Some(Pending::Terminate { sequence });
+            }
+            // Capture the live conversation's restorable metadata before exit.
+            self.call("list_history", json!({}))?;
+            self.state.topics[index].pending = Some(Pending::Terminate { sequence });
+            self.save()?;
+            let receipt = self.call(
+                "close_agent",
+                json!({"id": agent.id, "guard_state": guard_state}),
+            )?;
+            if receipt["id"] == agent.id
+                && receipt["terminated"] == false
+                && receipt["rejected"] == true
+            {
+                self.state.topics[index].pending = None;
                 self.save()?;
-                let receipt = self.call("close_agent", json!({"id": agent.id}))?;
-                if receipt["id"] == agent.id
-                    && receipt["terminated"] == false
-                    && receipt["rejected"] == true
-                {
-                    self.state.topics[index].pending = None;
-                    self.save()?;
-                    return self.notice(&destination, "Agent shutdown was rejected because its exact target could not be safely controlled. The topic was not deleted.");
-                }
+                self.notice(&destination, "Agent shutdown was rejected because its exact target could not be safely controlled. The conversation and topic were preserved.")?;
+                return Ok(false);
+            }
+            ensure!(
+                receipt["id"] == agent.id && receipt["terminated"] == true,
+                "Agent termination outcome is uncertain; the conversation and topic were preserved"
+            );
+            self.state.topics[index].pending = None;
+            self.save()?;
+        } else {
+            ensure!(
+                !agents
+                    .iter()
+                    .any(|agent| agent.process_key == process_key && agent.session_id.is_empty()),
+                "Agent conversation identity changed or is unavailable; nothing was terminated"
+            );
+            if !agents
+                .iter()
+                .any(|agent| agent.process_key == process_key && !agent.session_id.is_empty())
+            {
+                let history = self.call("list_history", json!({}))?;
                 ensure!(
-                    receipt["id"] == agent.id && receipt["terminated"] == true,
-                    "Agent termination outcome is uncertain; the topic was not deleted"
-                );
-            } else {
-                ensure!(
-                    !agents.iter().any(|agent| {
-                        agent.process_key == self.state.topics[index].process_key
-                            && agent.session_id.is_empty()
-                    }),
-                    "Agent conversation identity is unavailable; nothing was deleted"
+                    history["entries"]
+                        .as_array()
+                        .is_some_and(|entries| entries.iter().any(|entry| {
+                            entry["conversation_key"] == key
+                                && entry["process_key"] == process_key
+                                && entry["provider"] == provider
+                                && entry["exited"] == true
+                        })),
+                    "Exact process exit could not be established; the topic was preserved"
                 );
             }
         }
+        Ok(true)
+    }
+
+    fn delete_topic(&mut self, index: usize, sequence: i64) -> Result<()> {
+        if !self.terminate_topic(index, sequence)? {
+            return Ok(());
+        }
+        self.delete_bound_topic(index, sequence)
+    }
+
+    fn delete_bound_topic(&mut self, index: usize, sequence: i64) -> Result<()> {
+        let destination = self.state.topics[index]
+            .destination
+            .clone()
+            .context("Agent topic is unbound")?;
+        let key = self.state.topics[index].conversation_key.clone();
         self.state.topics[index].pending = Some(Pending::DeleteTopic { sequence });
         self.save()?;
         self.active()?;
@@ -3761,6 +4070,10 @@ fn fingerprint(parts: &[super::Rendered], images: &[Image]) -> Result<String> {
 }
 
 #[cfg(test)]
+#[path = "lifecycle_smoke.rs"]
+mod lifecycle_smoke;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use parking_lot::Mutex;
@@ -3770,6 +4083,8 @@ mod tests {
     #[derive(Default)]
     struct Harness {
         status_enabled: bool,
+        telegram: bool,
+        fail_callback: bool,
         status_creates: Vec<(Destination, Value)>,
         status_reads: Vec<(Destination, String, Value)>,
         fail_status_create: bool,
@@ -3804,6 +4119,7 @@ mod tests {
         tracked: Vec<(Destination, String)>,
         edits: Vec<(Destination, String, Value)>,
         fail_edit: bool,
+        fail_edit_only: bool,
         cleared_keyboards: Vec<(Destination, String)>,
         calls: Vec<(String, Value)>,
         updates: Vec<(i64, String, Destination, bool)>,
@@ -3958,7 +4274,11 @@ mod tests {
             Ok(!std::mem::take(&mut harness.missing_status))
         }
         fn platform(&self) -> &str {
-            "fake"
+            if self.0.lock().telegram {
+                "telegram"
+            } else {
+                "fake"
+            }
         }
         fn account(&self) -> &str {
             "account"
@@ -4123,7 +4443,10 @@ mod tests {
             harness
                 .edits
                 .push((destination.clone(), id.into(), message.payload.clone()));
-            ensure!(!harness.fail_edit, "lost edit receipt");
+            ensure!(
+                !harness.fail_edit && !harness.fail_edit_only,
+                "lost edit receipt"
+            );
             Ok(())
         }
         fn clear_keyboard(&mut self, destination: &Destination, id: &str) -> Result<()> {
@@ -4198,6 +4521,7 @@ mod tests {
                 .lock()
                 .callbacks
                 .push((id.to_owned(), text.to_owned()));
+            ensure!(!self.0.lock().fail_callback, "Callback acknowledgment lost");
             Ok(())
         }
         fn is_private_view(&self, id: &str) -> bool {
@@ -4613,12 +4937,470 @@ mod tests {
     }
 
     #[test]
+    fn delete_no_cancels_and_duplicate_callbacks_do_not_mutate() {
+        let (_directory, harness, mut router) = fixture("running");
+        router.tick().unwrap();
+        update(&mut router, &harness, 1, "/delete", false);
+        router.tick().unwrap();
+        let click = delete_click(&router, false);
+        router.handle(&click).unwrap();
+        assert_eq!(harness.lock().cleared_keyboards.len(), 1);
+        assert!(
+            harness.lock().edits.last().unwrap().2["text"]
+                .as_str()
+                .unwrap()
+                .contains("cancelled")
+        );
+        assert!(harness.lock().lifecycle.is_empty());
+        let mut replay = click;
+        replay.callback.as_mut().unwrap().data = "x:1:yes".into();
+        router.handle(&replay).unwrap();
+        assert!(harness.lock().lifecycle.is_empty());
+        assert_eq!(harness.lock().agents[0]["id"], "live-a");
+    }
+
+    #[test]
+    fn delete_rejects_wrong_destination_message_owner_and_restart() {
+        let (directory, harness, mut router) = fixture("running");
+        router.tick().unwrap();
+        update(&mut router, &harness, 1, "/delete", false);
+        router.tick().unwrap();
+        let valid = delete_click(&router, true);
+        for kind in ["owner", "topic", "message", "token"] {
+            let mut invalid = valid.clone();
+            match kind {
+                "owner" => invalid.authorized = false,
+                "topic" => invalid.destination.thread = Some("other".into()),
+                "message" => invalid.callback.as_mut().unwrap().message_id = "other".into(),
+                _ => invalid.callback.as_mut().unwrap().data = "x:0:yes".into(),
+            }
+            router.handle(&invalid).unwrap();
+        }
+        assert!(harness.lock().lifecycle.is_empty());
+        assert!(harness.lock().cleared_keyboards.is_empty());
+        drop(router);
+        let mut router = open(
+            directory.path().join("state.json"),
+            harness.clone(),
+            "",
+            Arc::new(AtomicBool::new(false)),
+        );
+        router.handle(&valid).unwrap();
+        assert!(harness.lock().lifecycle.is_empty());
+        assert!(harness.lock().cleared_keyboards.is_empty());
+    }
+
+    #[test]
+    fn delete_needs_acknowledged_resolved_controls_before_shutdown() {
+        for failure in ["ack", "keyboard", "edit"] {
+            let (_directory, harness, mut router) = fixture("running");
+            router.tick().unwrap();
+            update(&mut router, &harness, 1, "/delete", false);
+            router.tick().unwrap();
+            let click = delete_click(&router, true);
+            if failure == "ack" {
+                harness.lock().fail_callback = true;
+            } else if failure == "keyboard" {
+                harness.lock().fail_edit = true;
+            } else {
+                harness.lock().fail_edit_only = true;
+            }
+            assert!(router.handle(&click).is_err());
+            assert!(harness.lock().lifecycle.is_empty());
+            harness.lock().fail_callback = false;
+            harness.lock().fail_edit = false;
+            harness.lock().fail_edit_only = false;
+            router.handle(&click).unwrap();
+            assert!(harness.lock().lifecycle.is_empty());
+        }
+    }
+
+    #[test]
+    fn old_delete_confirmation_cannot_shutdown_replacement_or_ambiguous_agent() {
+        for change in [
+            "process",
+            "conversation",
+            "duplicate",
+            "approval",
+            "question",
+            "native-question",
+            "missing",
+        ] {
+            let (_directory, harness, mut router) = fixture("running");
+            router.tick().unwrap();
+            update(&mut router, &harness, 1, "/delete", false);
+            router.tick().unwrap();
+            let click = delete_click(&router, true);
+            {
+                let mut h = harness.lock();
+                match change {
+                    "process" => h.agents[0]["process_key"] = json!("replacement"),
+                    "conversation" => {
+                        h.agents[0]["conversation_key"] = json!("process-a");
+                        h.agents[0]["session_id"] = json!("");
+                    }
+                    "duplicate" => {
+                        let copy = h.agents[0].clone();
+                        h.agents.push(copy);
+                    }
+                    "approval" => h.agents[0]["state"] = json!("approval"),
+                    "missing" => h.agents.clear(),
+                    _ => h.agents[0]["question_pending"] = json!(true),
+                }
+            }
+            if change == "native-question" {
+                pending_question(&harness);
+                harness.lock().agents[0]["question_pending"] = json!(false);
+            }
+            assert!(router.handle(&click).is_err(), "{change}");
+            assert!(harness.lock().lifecycle.is_empty(), "{change}");
+            assert!(router.state.topics[0].pending.is_none());
+        }
+    }
+
+    #[test]
+    fn telegram_stop_terminates_once_and_preserves_archived_topic() {
+        for state in ["idle", "input", "running"] {
+            let (_directory, harness, mut router) = platform_fixture(state, true);
+            router.tick().unwrap();
+            let destination = router.state.topics[0].destination.clone();
+            update(&mut router, &harness, 1, "/stop", false);
+            router.tick().unwrap();
+            assert_eq!(harness.lock().lifecycle, ["terminated"]);
+            assert!(harness.lock().deleted_topics.is_empty());
+            assert!(router.state.topics[0].closed);
+            assert!(!router.state.topics[0].deleted);
+            assert_eq!(router.state.topics[0].destination, destination);
+            update(&mut router, &harness, 2, "/stop", false);
+            router.tick().unwrap();
+            assert_eq!(harness.lock().lifecycle, ["terminated"]);
+        }
+    }
+
+    #[test]
+    fn telegram_stop_blocks_approval_questions_and_uncertain_retry() {
+        for blocked in [
+            "approval",
+            "unknown",
+            "question",
+            "native-question",
+            "rejected",
+            "uncertain",
+        ] {
+            let (directory, harness, mut router) = platform_fixture("running", true);
+            router.tick().unwrap();
+            match blocked {
+                "approval" | "unknown" => harness.lock().agents[0]["state"] = json!(blocked),
+                "question" => harness.lock().agents[0]["question_pending"] = json!(true),
+                "native-question" => {
+                    pending_question(&harness);
+                    harness.lock().agents[0]["question_pending"] = json!(false);
+                }
+                "rejected" => harness.lock().reject_close = true,
+                _ => harness.lock().fail_close = true,
+            }
+            update(&mut router, &harness, 1, "/stop", false);
+            let _ = router.tick();
+            assert!(harness.lock().lifecycle.is_empty());
+            assert!(harness.lock().deleted_topics.is_empty());
+            if blocked == "uncertain" {
+                drop(router);
+                let mut router = open(
+                    directory.path().join("state.json"),
+                    harness.clone(),
+                    "",
+                    Arc::new(AtomicBool::new(false)),
+                );
+                update(&mut router, &harness, 2, "/stop", false);
+                let _ = router.tick();
+                assert_eq!(
+                    harness
+                        .lock()
+                        .calls
+                        .iter()
+                        .filter(|(name, _)| name == "close_agent")
+                        .count(),
+                    1
+                );
+                assert!(matches!(
+                    router.state.topics[0].pending,
+                    Some(Pending::Terminate { .. })
+                ));
+            }
+        }
+    }
+
+    #[test]
+    fn telegram_stop_allows_prompt_to_resume_exact_saved_conversation() {
+        let (_directory, harness, mut router) = platform_fixture("idle", true);
+        router.tick().unwrap();
+        let destination = router.state.topics[0].destination.clone();
+        update(&mut router, &harness, 1, "/stop", false);
+        router.tick().unwrap();
+        {
+            let mut h = harness.lock();
+            h.history[0]["id"] = json!("archive-a");
+            h.history[0]["cwd"] = json!("/owned");
+            let mut resumed = agent("idle");
+            resumed["id"] = json!("resumed");
+            resumed["process_key"] = json!("process-resumed");
+            h.resumed_agents = Some(vec![resumed]);
+        }
+        update(&mut router, &harness, 2, "continue saved work", false);
+        router.tick().unwrap();
+        assert_eq!(resume_calls(&harness), [json!({"id":"archive-a"})]);
+        assert!(harness.lock().calls.iter().any(|(name, args)| {
+            name == "send_message" && args == &json!({"id":"resumed","text":"continue saved work"})
+        }));
+        assert_eq!(router.state.topics[0].destination, destination);
+        assert!(harness.lock().deleted_topics.is_empty());
+        assert_eq!(harness.lock().creates, 1);
+    }
+
+    #[test]
+    fn local_prepared_recovery_requires_exit_and_retains_history_tombstone() {
+        for exited in [false, true] {
+            let directory = tempfile::tempdir().unwrap();
+            let notifications = directory.path().join("notifications");
+            fs::DirBuilder::new()
+                .mode(0o700)
+                .create(&notifications)
+                .unwrap();
+            let harness = Arc::new(Mutex::new(Harness {
+                telegram: true,
+                agents: vec![agent("idle")],
+                ..Harness::default()
+            }));
+            let mut router = open(
+                notifications.join("state.json"),
+                harness.clone(),
+                "",
+                Arc::new(AtomicBool::new(false)),
+            );
+            router.tick().unwrap();
+            local_request(
+                &notifications,
+                &mut router,
+                &harness,
+                crate::lifecycle::State::Prepared,
+            );
+            if exited {
+                harness.lock().agents.clear();
+            }
+            router.tick().unwrap();
+            let state = crate::lifecycle::list(&notifications).unwrap()[0].state;
+            assert_eq!(
+                state,
+                if exited {
+                    crate::lifecycle::State::Deleted
+                } else {
+                    crate::lifecycle::State::Prepared
+                }
+            );
+            assert_eq!(harness.lock().deleted_topics.len(), usize::from(exited));
+            assert_eq!(directory.path().join("history").exists(), exited);
+            assert!(
+                harness
+                    .lock()
+                    .calls
+                    .iter()
+                    .all(|(name, _)| name != "close_agent")
+            );
+        }
+    }
+
+    fn local_request(
+        directory: &Path,
+        router: &mut Router,
+        harness: &Arc<Mutex<Harness>>,
+        state: crate::lifecycle::State,
+    ) -> crate::lifecycle::Request {
+        let topic = &router.state.topics[0];
+        let mut request = crate::lifecycle::Request {
+            id: "1-1-1".into(),
+            entry: serde_json::from_value(json!({
+                "server":"owned-test-server", "pane":"%1", "tmux_session":"$1",
+                "provider":topic.provider, "pid":u32::MAX, "process_start":"1",
+                "session_id":"session-a", "state":"idle", "detail":"", "updated_ms":0,
+                "title":"Test", "project":"project", "tab":"@1"
+            }))
+            .unwrap(),
+            conversation_key: topic.conversation_key.clone(),
+            process_key: topic.process_key.clone(),
+            topics: vec![crate::lifecycle::TopicRef {
+                account: router.transport.account().into(),
+                owner: router.transport.owner().into(),
+                destination: topic.destination.clone().unwrap(),
+            }],
+            state,
+        };
+        request.conversation_key = crate::lifecycle::conversation(&request.entry);
+        request.process_key = crate::mcp_control::process_key(
+            &request.entry.server,
+            &request.entry.provider,
+            request.entry.pid,
+            &request.entry.process_start,
+        );
+        for agent in &mut harness.lock().agents {
+            if agent["conversation_key"] == router.state.topics[0].conversation_key {
+                agent["conversation_key"] = json!(request.conversation_key);
+                agent["process_key"] = json!(request.process_key);
+            }
+        }
+        router.state.topics[0].conversation_key = request.conversation_key.clone();
+        router.state.topics[0].process_key = request.process_key.clone();
+        router.save().unwrap();
+        let journal = directory.join("lifecycle");
+        fs::create_dir(&journal).unwrap();
+        fs::set_permissions(&journal, fs::Permissions::from_mode(0o700)).unwrap();
+        let path = journal.join("1-1-1.json");
+        fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        request
+    }
+
+    #[test]
+    fn local_deletion_survives_worker_downtime_and_only_removes_selected_topic() {
+        let (directory, harness, mut router) = platform_fixture("idle", true);
+        let mut other = agent("running");
+        other["id"] = json!("live-b");
+        other["conversation_key"] = json!("conversation-b");
+        other["process_key"] = json!("process-b");
+        other["session_id"] = json!("session-b");
+        harness.lock().agents.push(other.clone());
+        router.tick().unwrap();
+        let selected = router.state.topics[0].destination.clone().unwrap();
+        let request = local_request(
+            directory.path(),
+            &mut router,
+            &harness,
+            crate::lifecycle::State::Ready,
+        );
+        harness.lock().agents = vec![other];
+        drop(router);
+        let mut router = open(
+            directory.path().join("state.json"),
+            harness.clone(),
+            "",
+            Arc::new(AtomicBool::new(false)),
+        );
+        router.tick().unwrap();
+        assert_eq!(harness.lock().deleted_topics, [selected]);
+        assert!(router.state.topics[0].deleted);
+        assert!(!router.state.topics[1].deleted);
+        assert_eq!(
+            crate::lifecycle::list(directory.path()).unwrap()[0].state,
+            crate::lifecycle::State::Deleted
+        );
+        assert!(
+            harness
+                .lock()
+                .calls
+                .iter()
+                .all(|(name, _)| name != "close_agent")
+        );
+        let mut late = agent("running");
+        late["conversation_key"] = json!(request.conversation_key);
+        late["process_key"] = json!(request.process_key);
+        harness.lock().agents.push(late);
+        router.tick().unwrap();
+        assert_eq!(harness.lock().creates, 2);
+        assert_eq!(harness.lock().deleted_topics.len(), 1);
+    }
+
+    #[test]
+    fn local_uncertain_topic_deletion_never_replays_after_restart() {
+        let (directory, harness, mut router) = platform_fixture("idle", true);
+        router.tick().unwrap();
+        local_request(
+            directory.path(),
+            &mut router,
+            &harness,
+            crate::lifecycle::State::Ready,
+        );
+        harness.lock().agents.clear();
+        harness.lock().fail_delete = true;
+        assert!(router.tick().is_err());
+        assert_eq!(
+            crate::lifecycle::list(directory.path()).unwrap()[0].state,
+            crate::lifecycle::State::Uncertain
+        );
+        drop(router);
+        harness.lock().fail_delete = false;
+        let mut router = open(
+            directory.path().join("state.json"),
+            harness.clone(),
+            "",
+            Arc::new(AtomicBool::new(false)),
+        );
+        let _ = router.tick();
+        assert_eq!(harness.lock().deleted_topics.len(), 1);
+        assert!(
+            harness
+                .lock()
+                .calls
+                .iter()
+                .all(|(name, _)| name != "close_agent")
+        );
+    }
+
+    #[test]
+    fn local_delete_rejects_replacement_or_changed_destination_without_dispatch() {
+        for replacement in [true, false] {
+            let (directory, harness, mut router) = platform_fixture("idle", true);
+            router.tick().unwrap();
+            local_request(
+                directory.path(),
+                &mut router,
+                &harness,
+                crate::lifecycle::State::Ready,
+            );
+            if replacement {
+                harness.lock().agents[0]["process_key"] = json!("replacement");
+            } else {
+                harness.lock().agents.clear();
+                router.state.topics[0].destination.as_mut().unwrap().thread =
+                    Some("replacement".into());
+                router.save().unwrap();
+            }
+            router.tick().unwrap();
+            assert!(harness.lock().deleted_topics.is_empty());
+            assert!(
+                harness
+                    .lock()
+                    .calls
+                    .iter()
+                    .all(|(name, _)| name != "close_agent")
+            );
+            assert_eq!(
+                crate::lifecycle::list(directory.path()).unwrap()[0].state,
+                crate::lifecycle::State::Blocked
+            );
+        }
+    }
+
+    fn delete_click(router: &Router, yes: bool) -> Incoming {
+        let confirmation = router.delete_confirmations.values().next().unwrap();
+        let mut update = rich_update(100, confirmation.destination.clone());
+        update.callback = Some(super::super::Callback {
+            id: "delete-callback".into(),
+            data: format!("{}:{}", confirmation.token, if yes { "yes" } else { "no" }),
+            message_id: confirmation.message_id.clone(),
+        });
+        update
+    }
+
+    #[test]
     fn delete_terminates_before_removing_topic_and_stays_deleted_after_restart() {
         let (directory, harness, mut router) = fixture("running");
         router.tick().unwrap();
         let destination = router.state.topics[0].destination.clone().unwrap();
         update(&mut router, &harness, 1, "/delete", false);
         router.tick().unwrap();
+        assert!(harness.lock().lifecycle.is_empty());
+        let click = delete_click(&router, true);
+        router.handle(&click).unwrap();
+        router.handle(&click).unwrap();
         assert_eq!(harness.lock().lifecycle, ["terminated", "deleted"]);
         assert_eq!(harness.lock().deleted_topics, [destination]);
         assert!(harness.lock().agents.is_empty());
@@ -4648,7 +5430,8 @@ mod tests {
             harness.lock().fail_close = fail_close;
             harness.lock().fail_delete = !fail_close;
             update(&mut router, &harness, 1, "/delete", false);
-            assert!(router.tick().is_err());
+            router.tick().unwrap();
+            assert!(router.handle(&delete_click(&router, true)).is_err());
             assert_eq!(
                 harness.lock().deleted_topics.len(),
                 usize::from(!fail_close)
@@ -4692,6 +5475,7 @@ mod tests {
         harness.lock().agents = vec![replacement];
         update(&mut router, &harness, 1, "/delete", false);
         router.tick().unwrap();
+        router.handle(&delete_click(&router, true)).unwrap();
         assert_eq!(harness.lock().lifecycle, ["deleted"]);
         assert_eq!(harness.lock().deleted_topics, [old_destination]);
         assert_eq!(harness.lock().agents[0]["id"], "replacement");
@@ -4724,6 +5508,7 @@ mod tests {
         harness.lock().reject_close = true;
         update(&mut router, &harness, 3, "/delete", false);
         router.tick().unwrap();
+        router.handle(&delete_click(&router, true)).unwrap();
         assert!(harness.lock().lifecycle.is_empty());
         assert!(harness.lock().deleted_topics.is_empty());
         assert_eq!(harness.lock().agents[0]["id"], "live-a");
@@ -5472,6 +6257,16 @@ mod tests {
                     if harness.reject_close {
                         return Ok(json!({"id":args["id"],"terminated":false,"rejected":true}));
                     }
+                    if let Some(mut entry) = harness
+                        .agents
+                        .iter()
+                        .find(|agent| agent["id"] == args["id"])
+                        .cloned()
+                    {
+                        entry["exited"] = json!(true);
+                        entry["resumed"] = json!(false);
+                        harness.history.push(entry);
+                    }
                     harness.agents.retain(|agent| agent["id"] != args["id"]);
                     harness.lifecycle.push("terminated");
                     Ok(json!({"id":args["id"],"terminated":true}))
@@ -5491,10 +6286,15 @@ mod tests {
     }
 
     fn fixture(state: &str) -> (TempDir, Arc<Mutex<Harness>>, Router) {
+        platform_fixture(state, false)
+    }
+
+    fn platform_fixture(state: &str, telegram: bool) -> (TempDir, Arc<Mutex<Harness>>, Router) {
         let directory = tempfile::tempdir().unwrap();
         fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o700)).unwrap();
         let harness = Arc::new(Mutex::new(Harness {
             agents: vec![agent(state)],
+            telegram,
             ..Harness::default()
         }));
         let router = open(

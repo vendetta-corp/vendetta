@@ -340,7 +340,7 @@ pub fn delete(entry: &Entry) -> Result<()> {
     delete_from(&directory(), entry)
 }
 
-fn delete_from(dir: &Path, entry: &Entry) -> Result<()> {
+pub(crate) fn delete_from(dir: &Path, entry: &Entry) -> Result<()> {
     ensure!(
         entry.exited && entry.process_exited(),
         "Only exited history can be deleted"
@@ -779,6 +779,23 @@ fn refresh_from(dir: &Path, server: &str, panes: &[Pane], limit: usize, now: i64
         entry.exited = true;
         live.push(entry);
     }
+    // Permanent explicit-deletion receipts outlive bounded observation journals.
+    // Do not hide a newly running replacement from local process discovery.
+    if let Some(parent) = dir.parent()
+        && let Ok(requests) = crate::lifecycle::list(&parent.join("notifications"))
+    {
+        live.retain(|entry| {
+            !entry.exited
+                || !requests.iter().any(|request| {
+                    matches!(
+                        request.state,
+                        crate::lifecycle::State::Ready
+                            | crate::lifecycle::State::Uncertain
+                            | crate::lifecycle::State::Deleted
+                    ) && request.conversation_key == crate::lifecycle::conversation(entry)
+                })
+        });
+    }
     live.truncate(limit);
     for entry in live.iter_mut().filter(|entry| entry.exited) {
         entry.recover_title(&mut title_indexes);
@@ -786,7 +803,7 @@ fn refresh_from(dir: &Path, server: &str, panes: &[Pane], limit: usize, now: i64
     live
 }
 
-fn live_entries(server: &str, panes: &[Pane]) -> Vec<Entry> {
+pub(crate) fn live_entries(server: &str, panes: &[Pane]) -> Vec<Entry> {
     ranked_agents(panes, usize::MAX)
         .into_iter()
         .map(|item| {

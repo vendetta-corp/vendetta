@@ -317,6 +317,28 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         def pane_ids():
             return set(tmux("list-panes", "-a", "-F", "#{pane_id}").splitlines())
 
+        def confirm_deletion():
+            wait_for(lambda: "Delete selection" in screen(), "missing explicit deletion confirmation")
+            text("yes")
+            key("Enter")
+
+        def lifecycle_key(kind, *values):
+            return "muxscope:" + kind + ":v1" + "".join(f"/{len(value.encode())}:{value}" for value in values)
+
+        notifications = history_dir.parent / "notifications"
+        notifications.mkdir(mode=0o700)
+
+        def topic_checkpoint(agents):
+            path = notifications / "messaging-telegram-100-200.json"
+            path.write_text(json.dumps(dict(platform="telegram", account="100", owner="200",
+                topics=[dict(conversation_key=lifecycle_key("conversation", socket, entry["provider"], entry["session_id"]),
+                    process_key=lifecycle_key("process", entry["server"], entry["provider"], str(entry["pid"]), entry["process_start"]),
+                    destination=dict(channel="200", thread=str(topic)), deleted=False) for entry, topic in agents])))
+            path.chmod(0o600)
+
+        def deletion_receipts():
+            return [json.loads(path.read_text()) for path in (notifications / "lifecycle").glob("*.json")]
+
         open_history('focus = "history"\n')
         wait_for(lambda: "Activity history  1/6" in screen(), "exited fixtures were discarded or duplicated")
         # Even a newer archived event must not displace the first running agent.
@@ -336,16 +358,27 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         conversation_file.write_text("owned conversation sentinel\n")
         deleted = archives[1]
         deleted["session_file"] = str(conversation_file)
+        topic_checkpoint([(deleted, 777)])
         journal.write_text(json.dumps(entries))
         open_history('focus = "history"\n')
         search_history(deleted["title"])
         panes_before = pane_ids()
         reused_pid = deleted["pid"]
         key("x")
+        wait_for(lambda: "topic 777" in screen() and "archive-reused" in screen(),
+                 "confirmation did not enumerate exact conversation and Telegram topic")
+        key("Escape")
+        assert "Activity history  1/1" in screen(), "cancel deleted history"
+        assert deletion_receipts() == [], "cancel wrote deletion authority"
+        key("x")
+        confirm_deletion()
         wait_for(lambda: "Activity history  0/0" in screen(), "x did not remove archived metadata")
         assert pane_ids() == panes_before, "history deletion closed a pane"
         os.kill(reused_pid, 0)
         assert conversation_file.read_text() == "owned conversation sentinel\n"
+        receipt = next(item for item in deletion_receipts() if item["entry"]["session_id"] == "archive-reused")
+        assert receipt["state"] == "ready", receipt
+        assert receipt["topics"][0]["destination"]["thread"] == "777", receipt
         key("q")
         open_history('focus = "history"\n')
         key("/")
@@ -360,6 +393,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         key("x")
         assert "Activity history  1/1" in screen(), "remapping left default x enabled"
         key("F6")
+        confirm_deletion()
         wait_for(lambda: "Activity history  0/0" in screen(), "remapped history deletion failed")
         key("q")
 
@@ -403,6 +437,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
             assert current().endswith(chooser) and pane_ids() == panes_before
             assert launches() == [], f"invalid restore launched {title}"
             key("x")
+            confirm_deletion()
             wait_for(lambda: "Activity history  0/0" in screen(), "invalid archive could not be deleted")
             key("q")
         print("PASS missing/unsafe resume metadata and unknown provider errors without launch")
@@ -572,6 +607,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         key("Down")
         panes_before = pane_ids()
         key("x")
+        confirm_deletion()
         wait_for(lambda: "Activity history  0/0" in screen()
                  and not any("ShellArchiveTask" in line and "1:" in line for line in screen().splitlines()),
                  "tree x did not delete archive")
@@ -760,6 +796,56 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
             assert tmux("display-message", "-p", "-c", client_name, "#{session_id}") == destination
             assert len(launches()) == launch_count
         print("PASS archive-only project headers open existing sessions or ordinary shells without resuming conversations")
+
+        # Actual confirmed multi-agent/tagged deletion stays local while the worker
+        # is offline, retaining exact topic authority for later synthetic delivery.
+        project = "lifecycle-owned"
+        owned = tmux("new-session", "-d", "-P", "-F", "#{pane_id}", "-s", project, "sleep 300")
+        sibling = tmux("split-window", "-h", "-t", owned, "-P", "-F", "#{pane_id}", "sleep 300")
+        selected = []
+        for index, pane in enumerate((owned, sibling)):
+            pid = int(tmux("display-message", "-p", "-t", pane, "#{pane_pid}"))
+            start = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[19]
+            entry = {**archive_base, "server": current_server, "pane": pane, "pid": pid, "process_start": start,
+                     "tmux_session": tmux("display-message", "-p", "-t", pane, "#{session_id}"),
+                     "session_id": f"local-deletion-{index}", "title": f"Lifecycle agent {index}",
+                     "project": project, "tab": "0: agents", "updated_ms": int(time.time() * 1000)}
+            update_agent(entry)
+            selected.append(entry)
+        topic_checkpoint([(selected[0], 778), (selected[1], 779)])
+        open_history('focus = "tree"\n')
+        key("/")
+        text(project)
+        key("Enter")
+        key("Home")
+        survivors = pane_ids() - {owned, sibling}
+        key("t")
+        key("X")
+        wait_for(lambda: "local-deletion-0" in screen() and "local-deletion-1" in screen()
+                 and "topic 778" in screen() and "topic 779" in screen(),
+                 "tagged confirmation omitted a conversation or exact topic")
+        assert {owned, sibling} <= pane_ids(), "confirmation terminated before Yes"
+        # A newly added unconfirmed descendant invalidates the whole operation.
+        replacement = tmux("split-window", "-v", "-t", owned, "-P", "-F", "#{pane_id}", "sleep 300")
+        confirm_deletion()
+        wait_for(lambda: "Selected panes changed" in screen(), "stale selected scope was not rejected")
+        assert {owned, sibling, replacement} <= pane_ids(), "stale confirmation killed a selected or replacement pane"
+        assert not any(item["entry"]["session_id"].startswith("local-deletion-") for item in deletion_receipts())
+        tmux("kill-pane", "-t", replacement)
+        # Refresh selection and explicitly accept the same tagged scope anew.
+        key("Home")
+        key("t")
+        key("X")
+        wait_for(lambda: "topic 779" in screen(), "fresh tagged confirmation did not load")
+        confirm_deletion()
+        wait_for(lambda: not ({owned, sibling} & pane_ids()), "confirmed tagged session did not close")
+        assert survivors <= pane_ids(), "tagged deletion removed unselected panes"
+        wait_for(lambda: len([item for item in deletion_receipts()
+            if item["entry"]["session_id"].startswith("local-deletion-") and item["state"] == "ready"]) == 2,
+            "worker downtime lost exact durable topic cleanup")
+        assert conversation_file.read_text() == "owned conversation sentinel\n"
+        key("q")
+        print("PASS confirmed tagged multi-agent deletion, exact topic enumeration, stale scope rejection, offline receipts")
     finally:
         # Detach the owned client before terminating only this unique test server.
         if client and client.poll() is None and client_name:

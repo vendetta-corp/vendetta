@@ -153,7 +153,7 @@ pub(crate) fn replaced_process_exited(previous: &str, current: &str) -> bool {
         && (old_boot != boot || history::process_exited(old_pid, old_start))
 }
 
-fn conversation_key(
+pub(crate) fn conversation_key(
     server: &str,
     provider: &str,
     pid: u32,
@@ -203,6 +203,14 @@ pub struct Control {
 #[serde(deny_unknown_fields)]
 struct Id {
     id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Close {
+    id: String,
+    #[serde(default)]
+    guard_state: bool,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -542,9 +550,32 @@ impl Control {
         Ok(target)
     }
 
-    fn close_agent(&mut self, id: &str) -> Result<Value> {
+    fn shutdown_target(&mut self, id: &str, guard_state: bool) -> Result<(Pane, Agent)> {
+        if !guard_state {
+            return self.controllable(id);
+        }
+        let (_, agent) = self.writable(id, true)?;
+        ensure!(!agent.question_pending, InputBlockReason::QuestionPending);
+        let start = &self
+            .agents
+            .get(id)
+            .context("Agent identity unavailable")?
+            .start;
+        let inspection = crate::interactive::inspect(&agent, start)?;
+        ensure!(
+            !inspection.is_some_and(|inspection| inspection.question.is_some()),
+            InputBlockReason::QuestionPending
+        );
+        let (current_pane, current) = self.writable(id, true)?;
+        ensure!(!current.question_pending, InputBlockReason::QuestionPending);
+        // Inspection can involve provider IPC. Recheck state and exact identity
+        // afterward, immediately before returning the shutdown target.
+        Ok((current_pane, current))
+    }
+
+    fn close_agent(&mut self, id: &str, guard_state: bool) -> Result<Value> {
         let rejected = || json!({"id":id,"terminated":false,"rejected":true});
-        let (_, agent) = match self.controllable(id) {
+        let (_, agent) = match self.shutdown_target(id, guard_state) {
             Ok(target) => target,
             Err(_) => return Ok(rejected()),
         };
@@ -558,7 +589,7 @@ impl Control {
         };
         // The pidfd pins a process, not its session or terminal. Refresh all
         // identity, ambiguity, ancestor and foreground checks after opening it.
-        if self.controllable(id).is_err() {
+        if self.shutdown_target(id, guard_state).is_err() {
             return Ok(rejected());
         }
         process.terminate()?;
@@ -1001,8 +1032,8 @@ impl Control {
                 Ok(json!({"id":args.id,"interrupt_sent":true}))
             }
             "close_agent" => {
-                let args: Id = serde_json::from_value(arguments)?;
-                self.close_agent(&args.id)
+                let args: Close = serde_json::from_value(arguments)?;
+                self.close_agent(&args.id, args.guard_state)
             }
             "create_agent" => {
                 let args: Create = serde_json::from_value(arguments)?;

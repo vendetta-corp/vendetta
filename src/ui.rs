@@ -58,6 +58,37 @@ impl Row {
         })
     }
 }
+// The same unfiltered projection defines both displayed archive parents and
+// parent-selection deletion scope. Topic lookup still uses exact identities.
+fn archive_location(
+    entry: &crate::history::Entry,
+    panes: &[Pane],
+    server: &str,
+) -> Option<(String, u32)> {
+    if !entry.exited
+        || entry.project.is_empty()
+        || !crate::history::same_server(&entry.server, server)
+    {
+        return None;
+    }
+    let index = entry.tab.split_once(':')?.0.parse::<u32>().ok()?;
+    let project_panes = panes
+        .iter()
+        .filter(|pane| pane.session_name == entry.project);
+    if project_panes.clone().any(|pane| {
+        pane.window_index == index
+            && !pane.dead
+            && (!pane.agents.is_empty() || !crate::tmux::is_shell(&pane.command))
+    }) {
+        return None;
+    }
+    let session = project_panes
+        .clone()
+        .next()
+        .map(|pane| pane.session.clone())
+        .unwrap_or_else(|| format!("archive-{}", entry.project));
+    Some((session, index))
+}
 
 #[derive(Clone)]
 struct JumpHints {
@@ -92,9 +123,235 @@ enum Mode {
     Help,
     Rename(String),
     Kill {
-        targets: Vec<(Kind, String)>,
+        deletion: Deletion,
         typed: String,
     },
+}
+
+#[derive(Clone)]
+struct Deletion {
+    targets: Vec<(Kind, String)>,
+    panes: Vec<(String, u32, String)>,
+    entries: Vec<(crate::history::Entry, Vec<crate::lifecycle::TopicRef>)>,
+    server: String,
+}
+
+impl Deletion {
+    fn contains(targets: &[(Kind, String)], pane: &Pane) -> bool {
+        targets.iter().any(|(kind, target)| match kind {
+            Kind::Session => *target == pane.session,
+            Kind::Window => *target == format!("{}:{}", pane.session, pane.window),
+            Kind::Pane => *target == format!("{}:{}.{}", pane.session, pane.window, pane.id),
+        })
+    }
+
+    fn pane_keys(targets: &[(Kind, String)], panes: &[Pane]) -> Vec<(String, u32, String)> {
+        let mut keys: Vec<_> = panes
+            .iter()
+            .filter(|pane| Self::contains(targets, pane))
+            .map(|pane| {
+                (
+                    pane.id.clone(),
+                    pane.pid,
+                    crate::codex::process_start(pane.pid),
+                )
+            })
+            .collect();
+        keys.sort();
+        keys.dedup();
+        keys
+    }
+
+    fn new(
+        server: &str,
+        targets: Vec<(Kind, String)>,
+        panes: &[Pane],
+        entries: Vec<crate::history::Entry>,
+    ) -> Result<Self> {
+        let directory = crate::lifecycle::directory();
+        let entries = entries
+            .into_iter()
+            .map(|entry| crate::lifecycle::topics(&directory, &entry).map(|topics| (entry, topics)))
+            .collect::<Result<Vec<_>>>()?;
+        Ok(Self {
+            panes: Self::pane_keys(&targets, panes),
+            targets,
+            entries,
+            server: server.into(),
+        })
+    }
+
+    fn description(&self) -> String {
+        let mut text = format!(
+            "Delete {} local target(s) and {} conversation(s)?\nSelected live panes and their processes will close.\nAssociated Telegram topics and ALL topic messages will be deleted.\nProvider conversation files are preserved.\n",
+            self.targets.len(),
+            self.entries.len()
+        );
+        for (kind, target) in &self.targets {
+            let label = match kind {
+                Kind::Session => "session",
+                Kind::Window => "window",
+                Kind::Pane => "pane",
+            };
+            text.push_str(&format!("Local {label}: {target}\n"));
+        }
+        for (entry, topics) in &self.entries {
+            text.push_str(&format!(
+                "\n{} {} · PID {} / {}\n{}\n",
+                entry.provider,
+                if entry.session_id.is_empty() {
+                    "(process-only)"
+                } else {
+                    &entry.session_id
+                },
+                entry.pid,
+                entry.process_start,
+                clean(&entry.title)
+            ));
+            if topics.is_empty() {
+                text.push_str("Telegram: no known associated topic\n");
+            }
+            for topic in topics {
+                text.push_str(&format!(
+                    "Telegram bot {} owner {} chat {} topic {}\n",
+                    topic.account,
+                    topic.owner,
+                    topic.destination.channel,
+                    topic.destination.thread.as_deref().unwrap_or("(none)")
+                ));
+            }
+        }
+        text.push_str(
+            "\nCleanup is durable but pending while the messaging worker is unavailable.\n",
+        );
+        text
+    }
+
+    fn validate(&self, tmux: &Tmux) -> Result<()> {
+        for (entry, _) in &self.entries {
+            if entry.exited {
+                anyhow::ensure!(
+                    entry.process_exited(),
+                    "An archived process is still running; refresh selection"
+                );
+            }
+        }
+        if self.targets.is_empty() {
+            return Ok(());
+        }
+        let current = crate::history::server_identity(
+            tmux.call(&["display-message", "-p", "#{socket_path},#{pid}"])?
+                .trim(),
+        );
+        anyhow::ensure!(
+            current == self.server && !current.is_empty(),
+            "Tmux server changed; review a fresh confirmation"
+        );
+        let mut panes = tmux.panes()?;
+        Monitor::default().refresh(&mut panes);
+        anyhow::ensure!(
+            Self::pane_keys(&self.targets, &panes) == self.panes,
+            "Selected panes changed; review a fresh confirmation"
+        );
+        let live = crate::history::live_entries(&self.server, &panes);
+        let mut expected: Vec<_> = self
+            .entries
+            .iter()
+            .filter(|(entry, _)| !entry.exited)
+            .map(|(entry, _)| (entry.agent_key(), entry.session_id.clone()))
+            .collect();
+        let mut actual: Vec<_> = live
+            .iter()
+            .filter(|entry| {
+                !entry.exited
+                    && panes
+                        .iter()
+                        .any(|pane| Self::contains(&self.targets, pane) && entry.matches_pane(pane))
+            })
+            .map(|entry| (entry.agent_key(), entry.session_id.clone()))
+            .collect();
+        expected.sort();
+        expected.dedup();
+        actual.sort();
+        actual.dedup();
+        anyhow::ensure!(
+            actual == expected,
+            "Selected conversations changed; review a fresh confirmation"
+        );
+        Ok(())
+    }
+
+    fn execute(&self, tmux: &Tmux) -> Result<()> {
+        self.validate(tmux)?;
+        let directory = crate::lifecycle::directory();
+        let requests = crate::lifecycle::prepare(&directory, &self.entries)?;
+        let result = (|| {
+            let original = if self.targets.is_empty() {
+                Vec::new()
+            } else {
+                tmux.panes()?
+            };
+            // Revalidate after durable preparation, before the first local mutation.
+            self.validate(tmux)?;
+            for (kind, target) in &self.targets {
+                let mut scope = self.clone();
+                scope.targets = vec![(*kind, target.clone())];
+                let selected: HashSet<_> = original
+                    .iter()
+                    .filter(|pane| Self::contains(&scope.targets, pane))
+                    .map(|pane| pane.id.as_str())
+                    .collect();
+                scope
+                    .panes
+                    .retain(|(pane, _, _)| selected.contains(pane.as_str()));
+                scope
+                    .entries
+                    .retain(|(entry, _)| entry.exited || selected.contains(entry.pane.as_str()));
+                scope.validate(tmux)?;
+                let command = match kind {
+                    Kind::Session => "kill-session",
+                    Kind::Window => "kill-window",
+                    Kind::Pane => "kill-pane",
+                };
+                tmux.call(&[command, "-t", target])?;
+            }
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while self
+                .entries
+                .iter()
+                .any(|(entry, _)| !entry.process_exited())
+                && Instant::now() < deadline
+            {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            anyhow::ensure!(
+                self.entries.iter().all(|(entry, _)| entry.process_exited()),
+                "Local close was not confirmed; Telegram cleanup remains blocked"
+            );
+            for (entry, _) in &self.entries {
+                let mut exited = entry.clone();
+                exited.exited = true;
+                crate::history::delete(&exited)?;
+            }
+            for request in &requests {
+                crate::lifecycle::recover_prepared(&directory, request)?;
+            }
+            Ok(())
+        })();
+        if result.is_err() {
+            for request in &requests {
+                if !crate::lifecycle::recover_prepared(&directory, request).unwrap_or(false) {
+                    let _ = crate::lifecycle::transition(
+                        &directory,
+                        &request.id,
+                        crate::lifecycle::State::Prepared,
+                        crate::lifecycle::State::Blocked,
+                    );
+                }
+            }
+        }
+        result
+    }
 }
 
 struct App {
@@ -737,31 +994,12 @@ impl App {
         // Check occupancy before applying filters: a hidden process still owns its tab.
         let mut archives: HashMap<String, Vec<(u32, usize)>> = HashMap::new();
         for (i, entry) in self.history.iter().enumerate() {
-            if !entry.exited
-                || entry.project.is_empty()
-                || !crate::history::same_server(&entry.server, &self.server)
-                || !self.agent_filter.matches_provider(&entry.provider)
-                || (self.attention_only && !entry.activity().attention())
-            {
-                continue;
-            }
-            let Some(index) = entry
-                .tab
-                .split_once(':')
-                .and_then(|(index, _)| index.parse::<u32>().ok())
-            else {
+            let Some((session, index)) = archive_location(entry, &self.panes, &self.server) else {
                 continue;
             };
-            let project_panes = self
-                .panes
-                .iter()
-                .filter(|pane| pane.session_name == entry.project);
-            let occupied = project_panes.clone().any(|pane| {
-                pane.window_index == index
-                    && !pane.dead
-                    && (!pane.agents.is_empty() || !crate::tmux::is_shell(&pane.command))
-            });
-            if occupied {
+            if !self.agent_filter.matches_provider(&entry.provider)
+                || (self.attention_only && !entry.activity().attention())
+            {
                 continue;
             }
             let searchable = format!(
@@ -779,11 +1017,6 @@ impl App {
             if !words.iter().all(|word| searchable.contains(word)) {
                 continue;
             }
-            let session = project_panes
-                .clone()
-                .next()
-                .map(|pane| pane.session.clone())
-                .unwrap_or_else(|| format!("archive-{}", entry.project));
             archives.entry(session).or_default().push((index, i));
         }
         let mut sessions: HashMap<String, Vec<usize>> = HashMap::new();
@@ -1235,13 +1468,64 @@ impl App {
                         ))
                 })
             })
+            .filter(|row| row.archive.is_none())
             .filter_map(|r| r.target(&self.panes).map(|target| (r.kind, target)))
             .collect::<Vec<_>>();
-        if !targets.is_empty() {
-            self.mode = Mode::Kill {
-                targets,
-                typed: String::new(),
+        let mut entries = crate::history::live_entries(&self.server, &self.panes)
+            .into_iter()
+            .filter(|entry| {
+                self.panes
+                    .iter()
+                    .any(|pane| Deletion::contains(&targets, pane) && entry.matches_pane(pane))
+            })
+            .collect::<Vec<_>>();
+        for entry in &mut entries {
+            if let Some(saved) = self.history.iter().find(|saved| {
+                saved.agent_key() == entry.agent_key() && saved.session_id == entry.session_id
+            }) {
+                entry.title.clone_from(&saved.title);
+                entry.session_file.clone_from(&saved.session_file);
+            }
+        }
+        for row in &chosen {
+            if let Some(entry) = row.archive.and_then(|index| self.history.get(index))
+                && !entries
+                    .iter()
+                    .any(|other| other.agent_key() == entry.agent_key())
+            {
+                entries.push(entry.clone());
+            }
+        }
+        for entry in &self.history {
+            let Some((session, index)) = archive_location(entry, &self.panes, &self.server) else {
+                continue;
             };
+            let selected = chosen.iter().any(|row| match row.kind {
+                Kind::Session => row.key == session,
+                Kind::Window => row.pane.is_some_and(|pane| {
+                    self.panes[pane].session == session && self.panes[pane].window_index == index
+                }),
+                Kind::Pane => false,
+            });
+            if selected
+                && !entries
+                    .iter()
+                    .any(|other| other.agent_key() == entry.agent_key())
+            {
+                entries.push(entry.clone());
+            }
+        }
+        if !targets.is_empty() || !entries.is_empty() {
+            match Deletion::new(&self.server, targets, &self.panes, entries) {
+                Ok(deletion) => {
+                    self.help_scroll = 0;
+                    self.mode = Mode::Kill {
+                        deletion,
+                        typed: String::new(),
+                    };
+                }
+                Err(error) => self.error = error.to_string(),
+            }
         }
     }
 
@@ -1824,7 +2108,7 @@ impl App {
                 self.icons.get(Icon::Running), self.icons.get(Icon::Input), self.icons.get(Icon::Approval), self.icons.get(Icon::Idle), self.icons.get(Icon::Unknown), self.icons.provider("codex").0, self.icons.provider("omp").0, self.icons.provider("claude").0, self.icons.provider("opencode").0, self.icons.provider("gemini").0, self.icons.provider("aider").0, self.config.keys.label(Action::Help), self.config.keys.label(Action::Cancel))),
             Mode::Jump { input, .. } => self.overlay(frame, "Jump", &format!("Type the hint beside a visible row: {input}█\n{hint_origin}\n{hint_result} · {} opens · {} cancels", self.config.keys.label(Action::Confirm), self.config.keys.label(Action::Cancel))),
             Mode::Rename(input) => self.overlay(frame, "Rename", &format!("{input}█\n{} saves · {} cancels", self.config.keys.label(Action::Confirm), self.config.keys.label(Action::Cancel))),
-            Mode::Kill { targets, typed } => self.overlay(frame, "Close selection", &format!("Close {} selected session(s), tab(s), or pane(s)?\nTheir processes will be terminated.\nType yes and press {}: {typed}█\n{} cancels", targets.len(), self.config.keys.label(Action::Confirm), self.config.keys.label(Action::Cancel))),
+            Mode::Kill { deletion, typed } => self.overlay(frame, "Delete selection · PgUp/PgDn scroll", &format!("{}Type yes and press {}: {typed}█\n{} cancels", deletion.description(), self.config.keys.label(Action::Confirm), self.config.keys.label(Action::Cancel))),
             _ => {}
         }
     }
@@ -1844,7 +2128,7 @@ impl App {
         let h = lines
             .saturating_add(2)
             .min(area.height.saturating_sub(if compact { 0 } else { 2 }));
-        if matches!(self.mode, Mode::Help) {
+        if matches!(self.mode, Mode::Help | Mode::Kill { .. }) {
             self.help_max_scroll = lines.saturating_sub(h.saturating_sub(2));
             self.help_scroll = self.help_scroll.min(self.help_max_scroll);
         }
@@ -1858,7 +2142,7 @@ impl App {
         frame.render_widget(
             paragraph
                 .scroll((
-                    if matches!(self.mode, Mode::Help) {
+                    if matches!(self.mode, Mode::Help | Mode::Kill { .. }) {
                         self.help_scroll
                     } else {
                         0
@@ -2342,22 +2626,29 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                     }
                     continue;
                 }
-                Mode::Kill { targets, typed } => {
+                Mode::Kill { deletion, typed } => {
                     match action {
                         Some(Action::Cancel) => app.mode = Mode::Normal,
+                        Some(Action::PageDown) => {
+                            app.help_scroll =
+                                app.help_scroll.saturating_add(10).min(app.help_max_scroll);
+                        }
+                        Some(Action::PageUp) => {
+                            app.help_scroll = app.help_scroll.saturating_sub(10)
+                        }
                         Some(Action::Backspace) => {
                             typed.pop();
                         }
                         Some(Action::Confirm) if typed == "yes" => {
-                            for (kind, target) in targets.iter() {
-                                let command = match kind {
-                                    Kind::Session => "kill-session",
-                                    Kind::Window => "kill-window",
-                                    Kind::Pane => "kill-pane",
-                                };
-                                if let Err(e) = tmux.call(&[command, "-t", target]) {
-                                    app.error = e.to_string();
+                            let deletion = deletion.clone();
+                            match deletion.execute(&tmux) {
+                                Ok(()) => {
+                                    for (entry, _) in &deletion.entries {
+                                        app.remove_history(entry);
+                                    }
+                                    app.error = "Local deletion complete; Telegram cleanup pending in messaging worker (not yet confirmed).".into();
                                 }
+                                Err(error) => app.error = error.to_string(),
                             }
                             app.tags.clear();
                             app.mode = Mode::Normal;
@@ -2404,10 +2695,13 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                         if !entry.exited {
                             app.error = "Select an exited history entry first.".into();
                         } else {
-                            match crate::history::delete(&entry) {
-                                Ok(()) => {
-                                    app.remove_history(&entry);
-                                    app.error.clear();
+                            match Deletion::new(&app.server, Vec::new(), &app.panes, vec![entry]) {
+                                Ok(deletion) => {
+                                    app.help_scroll = 0;
+                                    app.mode = Mode::Kill {
+                                        deletion,
+                                        typed: String::new(),
+                                    };
                                 }
                                 Err(error) => app.error = error.to_string(),
                             }
@@ -2579,6 +2873,43 @@ mod tests {
         crate::keys::Keys::default().hint(index, count)
     }
     use super::*;
+
+    #[test]
+    fn deletion_scope_enumerates_all_descendants_without_prefix_matches() {
+        let mut all = panes();
+        let mut unrelated = all[0].clone();
+        unrelated.session = "$10".into();
+        unrelated.window = "@10".into();
+        unrelated.id = "%10".into();
+        all.push(unrelated);
+        let session = vec![(Kind::Session, "$1".into())];
+        assert_eq!(
+            all.iter()
+                .filter(|pane| Deletion::contains(&session, pane))
+                .map(|pane| pane.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["%0", "%1", "%2"]
+        );
+        let window = vec![(Kind::Window, "$1:@0".into())];
+        assert_eq!(
+            all.iter()
+                .filter(|pane| Deletion::contains(&window, pane))
+                .map(|pane| pane.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["%0", "%1"]
+        );
+        let tagged = vec![
+            (Kind::Pane, "$1:@0.%1".into()),
+            (Kind::Pane, "$1:@1.%2".into()),
+        ];
+        assert_eq!(
+            all.iter()
+                .filter(|pane| Deletion::contains(&tagged, pane))
+                .map(|pane| pane.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["%1", "%2"]
+        );
+    }
     fn panes() -> Vec<Pane> {
         (0..3)
             .map(|i| Pane {
@@ -2676,10 +3007,16 @@ mod tests {
         assert_eq!(app.selected_entry().unwrap().agent_key(), entry.agent_key());
         assert!(app.activate_hint(app.selected));
         app.kill_mode(false);
-        assert!(matches!(app.mode, Mode::Normal));
+        assert!(
+            matches!(&app.mode, Mode::Kill { deletion, .. } if deletion.targets.is_empty()
+            && deletion.entries.len() == 1 && deletion.entries[0].0.agent_key() == entry.agent_key())
+        );
         app.tags.insert(app.rows[app.selected].key.clone());
         app.kill_mode(true);
-        assert!(matches!(app.mode, Mode::Normal));
+        assert!(
+            matches!(&app.mode, Mode::Kill { deletion, .. } if deletion.targets.is_empty()
+            && deletion.entries.len() == 1 && deletion.entries[0].0.agent_key() == entry.agent_key())
+        );
         assert!(!app.rows.iter().any(|row| {
             row.pane.is_some_and(|i| app.panes[i].window_index == 0) && row.kind != Kind::Session
         }));
