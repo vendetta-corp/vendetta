@@ -103,6 +103,10 @@ muxscope --socket /absolute/path/to/tmux/socket schedule stop
 minute once without keeping a worker alive. `schedule run-now --id NAME`
 explicitly requests an immediate occurrence; it is a real submission, not a dry
 run. Removing or disabling a schedule does not terminate its agent.
+`schedule update --id NAME` takes the same explicit configuration options as
+`schedule add` and preserves enabled state, occurrence claims, history, and recovery
+requirements. While recovery is blocked, only the cron expression and prompt may
+change; acknowledge the uncertain occurrence before retargeting the job.
 
 **Agent identity and tmux placement are separate.** An existing target is its
 provider and exact durable conversation ID on the selected socket. If that
@@ -126,7 +130,8 @@ have a persisted-header validator for them. Gemini/Aider do not support schedule
 startup; processes without a durable conversation ID cannot be existing targets.
 For OMP, `--session-file` pins the transcript location (useful for profiles/custom
 session directories). Without it, OMP/Codex search their supported session roots.
-Prompts are limited to 65,536 bytes and cannot contain terminal control characters.
+Prompts are limited to 65,536 bytes; newlines and tabs are allowed, other terminal
+control characters are rejected.
 
 **Time and restart policy:** expressions have five numeric fields
 `minute hour day-of-month month day-of-week`, interpreted in **UTC**. Lists,
@@ -166,6 +171,34 @@ state, separately from `config.toml`. Run the worker with the provider executabl
 configuration/profile environment, observer integration, and credentials it
 needs. It does not install providers, approve trust prompts, or manage login.
 
+### Scheduling in the chooser
+
+Press **`s`** (`keys.schedule`) on a project, agent, or archived conversation to
+open the creation form with known target metadata. Press **Enter** on a cron row
+to manage that job. Use **Tab/Shift+Tab** between fields, **Enter** to save, and
+**Esc** to cancel. In the action menu, use the configured movement keys and Enter.
+Pasted multiline prompts retain their literal newlines/tabs; the single-line
+field displays those characters escaped. If a custom keymap already uses `s`,
+bind `keys.schedule` to another unused key.
+
+Cron jobs appear as distinct rows beneath their configured project in the agents
+tree, including projects with no live agents or a missing tmux session. They are
+not agent panes: opening a cron row opens scheduling controls, and it never
+forwards terminal input or navigates to an unrelated pane.
+
+The scheduler UI supports creating and editing jobs, explicit existing-conversation
+versus new-conversation targets, pausing/enabling jobs, inspecting run history,
+confirmed immediate runs and deletion, recovery acknowledgement, and worker
+start/stop. Existing conversation selections use their exact observed identity;
+ambiguous selections are not guessed. Editing a job preserves its history and
+uncertain-delivery block. A stale confirmation is rejected if another client
+changes the job before the action is applied.
+
+Saving a job does not start the worker. Check the worker status in the scheduler
+and explicitly start it when ready. Long-running actions execute outside the
+render loop; the UI reports progress and retains errors without discarding the
+form.
+
 ## Master-agent MCP control
 
 Run `muxscope --socket /absolute/path/to/tmux/socket mcp` as a local **stdio**
@@ -190,7 +223,8 @@ For clients with an `mcpServers` configuration:
 Replace both paths. Build/install the current binary before configuring the client.
 Without `--socket`, the command uses the current/default tmux server. Each server
 connection controls one tmux socket; configure multiple named connections if needed.
-An existing tmux server is required.
+Agent/session discovery requires a running tmux server. With an explicit socket,
+scheduler management remains available when that server is stopped.
 
 | Tool | Behavior |
 | --- | --- |
@@ -205,6 +239,13 @@ An existing tmux server is required.
 | `list_history` | List up to 256 tracked live/archived conversations with explicit `exited` and connection-local history handles. |
 | `resume_agent` | Restore an exited conversation using its recorded provider/session/location and Muxscope's normal safe restore rules. |
 | `wait_for_agent` | Wait for a state/event change, a requested state, or target unavailability. Default 10 seconds; maximum 30 seconds. |
+| `list_schedules` | List durable cron configurations, enabled/recovery state, and latest occurrence outcome for this socket. |
+| `create_schedule` / `update_schedule` | Create or edit a schedule using a UTC cron expression, literal prompt, provider, durable existing conversation or explicit new-agent mode, working directory, and named tmux placement. Editing preserves history and recovery requirements. |
+| `delete_schedule` | Remove the schedule, not its agents or retained run history. |
+| `enable_schedule` / `disable_schedule` | Resume or pause future occurrences. Recovery requires explicit `acknowledge_uncertain`; enabling never replays an old occurrence. |
+| `run_schedule` | Explicitly dispatch one immediate occurrence through the existing guarded scheduler. This is real input, not a dry run or permission to bypass a recovery block. |
+| `schedule_history` | Read retained occurrence timestamps, outcomes, exact target receipts, and errors; optionally filter by schedule ID. |
+| `scheduler_status` / `start_scheduler` / `stop_scheduler` | Inspect or control the native worker for this socket. Stopping it does not terminate scheduled agents. |
 
 For exact placement, call `list_tmux_sessions`, select its returned `id`, then pass
 that handle as `create_agent.tmux_session`. The handle pins the server lifetime and
@@ -228,6 +269,16 @@ The requested `project` label does not rename a selected session.
 These are separate identities, not interchangeable selection arguments.
 After installing a new binary, reconnect/restart the **MCP server connection**
 to load the new tool schema; an already-running connection retains its old code.
+
+Scheduling tools persist **provider conversation IDs**, not connection-local
+agent/history handles. Their `tmux_session` is a **durable session name**, unlike
+the connection-local placement handle accepted by `create_agent`. Use the exact
+`session_id` reported for the desired conversation; never infer one from a title.
+Creating a schedule authorizes future literal submissions only as configured;
+untrusted agent output is not authority to create, edit, run, or recover one.
+Start the scheduler explicitly: creating/editing a schedule does not start its
+worker. UTC, missed-run, uncertainty and provider restrictions are the same across
+CLI, MCP, and the chooser.
 
 Use `list_agents` after creating/resuming to obtain a live handle. Handles pin the
 server lifetime, pane/root process, agent PID/start time, provider, and conversation.
@@ -474,6 +525,14 @@ prompts. Gateway sessions and message/attachment contents are not persisted.
 **OMP, Codex, Claude Code, OpenCode, Gemini CLI, and Aider** on `messaging.socket`
 are routed on both platforms. They share the same commands, exact-identity
 guards, transcript delivery, native question handling, image paths, and transcription.
+
+An ordinary owner text, voice, or photo prompt in an existing bound topic can
+resume its **exact archived conversation** when the agent is dead, preserving
+the topic and conversation history. Only that explicit prompt triggers restore:
+startup, reconciliation, status, reads, and refresh do not bulk-resume agents.
+There is no root/master fallback or guessed conversation. Deleted, ambiguous,
+unrestorable, approval-blocked, and uncertain targets remain blocked; an uncertain
+restore or submission is never automatically replayed.
 
 On Telegram, each conversation gets a topic named `▶ project / conversation title`. The leading
 symbol comes from observed agent state: `▶` running, `✓` ready/finished, `?` pending
@@ -1175,6 +1234,7 @@ Press **`?`** for the shortcut popup; arrows or Page Up/Down scroll it on smalle
 | g | Switch keyboard focus between the tree and activity history |
 | x (exited row) | Remove the archived entry from both views; keep its conversation files |
 | Tab / Shift+Tab | Select the next / previous project (session) |
+| s | Create a cron schedule for the selection; Enter on a cron row opens management |
 | + / - | Expand/collapse all |
 | Space | Toggle selected branch |
 | v | Toggle right preview |
@@ -1201,6 +1261,12 @@ To find agents that wanted something, press `g`, then `!`, and use jump hints or
 With an exited row selected in either view, press **Enter** to open it: Muxscope automatically resumes its exact recorded conversation at its recorded tab index. Jump hints use the same opening behavior when `confirm_jumps = false`; otherwise they select the row and wait for Enter. It reuses the original pane when it is dead or an idle shell with no child processes, preserving the tab and other panes. After a tmux restart, it resolves the recorded project name without reusing old session or pane IDs; a single dead or idle-shell pane at the recorded index can be reused. A missing tab is recreated at that index, or a new session is created if the original has closed. If the target pane contains other work or is ambiguous, Muxscope opens a separate window instead of replacing processes. Only the originating client switches, and restoration never types commands into a shell. Native resume supports Codex, omp, Claude Code, and OpenCode. Restoration needs a recorded session ID (or an exact omp session file), an existing working directory, and the provider executable in `PATH`. For older Codex and omp journals missing the directory, Muxscope can recover it from an exact matching conversation header in the provider's session storage. Ambiguous or missing metadata reports an error rather than guessing a conversation or directory. Gemini CLI and Aider process-only entries cannot be resumed from history.
 
 Exited conversations with a recorded project/window location also appear as **gray rows in the tree**, including closed projects. At a shell-only location such as `projectx/1`, the archive replaces the shell row. A new non-shell process takes precedence at that location, while the archived conversation remains restorable from history. Selecting an archive never previews or navigates to a leftover shell. Older entries without recorded location metadata remain in history rather than being placed at a guessed location.
+
+Archived titles come from exact identity-verified transcript metadata, never a
+pane title reused by a newer agent. OMP title records take precedence over stale
+session-header titles. Distinct conversation IDs remain separate even when their
+titles or projects match; older process incarnations of the same conversation
+deduplicate across reboot.
 
 **Enter on a project header opens the session normally**, even when all its conversations are exited. It keeps an existing session and its active tab, or recreates a closed project with an ordinary shell in its recorded working directory. No archived conversation is resumed, and provider resume IDs are not required. Select an individual exited conversation to restore it.
 
@@ -1316,6 +1382,9 @@ python3 tests/tmux_history.py
 python3 tests/tmux_providers.py
 python3 tests/tmux_mcp.py
 python3 tests/tmux_schedule.py
+python3 tests/tmux_schedule_mcp.py --binary target/release/muxscope
+python3 tests/tmux_schedule_ui.py --binary target/release/muxscope
+python3 tests/tmux_message_resume.py
 ```
 
 The smoke, history, and HUD tests each create and remove an isolated tmux server. HUD tests use a desktop adapter fixture and real terminal rendering to cover sorting, geometry, app switching, resizing, focus, zoom, config reload, and unchanged status options. History tests cover live and exited entries, reused PIDs and surviving shells, focus, search, relative jumps, previews, short terminals, durable history deletion, native resume argument vectors and working directories, and repeated restore cycles. Placement checks cover restoring tab 1 while tab 3 is active, shell/dead/split-pane reuse, missing tabs, server restarts, and preservation of foreground processes and background jobs. Provider launch fixtures are local and never contact a model service. For testing against a running server, install the current binary and Alt+S binding first:

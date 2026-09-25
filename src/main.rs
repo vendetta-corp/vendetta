@@ -19,6 +19,7 @@ mod notifications;
 mod preview;
 mod schedule_dispatch;
 mod scheduling;
+mod scheduling_ui;
 mod tabs;
 mod titles;
 mod tmux;

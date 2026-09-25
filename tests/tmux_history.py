@@ -438,8 +438,6 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
             search_history(title, "F5" if remapped else "Enter")
             assert "(exited)" in screen()
             panes_before = pane_ids()
-            key("s")
-            assert len(launches()) == index, "removed s action still restored an archive"
             if remapped:
                 key("Enter")
                 assert len(launches()) == index, "remapping left default Enter enabled"
@@ -722,6 +720,13 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
                 for tab, pane in enumerate((first_shell, active_shell))
             ]
             (history_dir / f"header-{index}.json").write_text(json.dumps(project_archives))
+            subprocess.run(
+                [str(BINARY), "--socket", socket, "schedule", "add",
+                 "--id", f"header-cron-{index}", "--cron", "0 0 29 2 *",
+                 "--provider", "codex", "--new", "--cwd", str(workdir),
+                 "--tmux-session", project, "--prompt", "Owned header fixture; never dispatch"],
+                env={**ENV, "XDG_STATE_HOME": str(Path(temp) / "state")},
+                capture_output=True, text=True, check=True)
             if closed:
                 tmux("kill-session", "-t", origin)
             open_history('focus = "tree"\n' + ('confirm_jumps = false\n' if immediate else ''))
@@ -729,8 +734,8 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
             text(project)
             key("Enter")
             key("Home")
-            wait_for(lambda: re.search(r"Projects / tabs / panes\s+1/3", screen()),
-                     "archive-only project header was not selected")
+            wait_for(lambda: f"cron header-cron-{index}" in screen(),
+                     "archive-only project did not retain its scheduled job")
             launch_count = len(launches())
             key("0" if immediate else "Enter")
             wait_for(lambda: current().startswith(project + ":"),

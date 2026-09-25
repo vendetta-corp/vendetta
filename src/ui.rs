@@ -99,6 +99,9 @@ enum Mode {
 
 struct App {
     panes: Vec<Pane>,
+    schedules: Vec<crate::scheduling::Record>,
+    scheduler_running: bool,
+    schedule_manager: Option<crate::scheduling_ui::Manager>,
     server: String,
     history: Vec<crate::history::Entry>,
     deleted_history: HashSet<(String, String, u32, String)>,
@@ -255,6 +258,9 @@ impl App {
     fn new(config: Config) -> Self {
         Self {
             panes: vec![],
+            schedules: vec![],
+            scheduler_running: false,
+            schedule_manager: None,
             server: String::new(),
             history: vec![],
             deleted_history: HashSet::new(),
@@ -363,6 +369,24 @@ impl App {
     }
 
     fn open_selected(&mut self, tmux: &Tmux) -> Option<String> {
+        if self.focus == Focus::Tree
+            && self.rows.get(self.selected).is_some_and(|row| {
+                row.key.starts_with("cron:")
+                    || (row.kind == Kind::Session
+                        && row.pane.is_none()
+                        && !self
+                            .history
+                            .iter()
+                            .any(|entry| entry.exited && entry.project == row.label)
+                        && self
+                            .schedules
+                            .iter()
+                            .any(|r| r.schedule.tmux_session == row.label))
+            })
+        {
+            self.open_schedules();
+            return None;
+        }
         let result = if let Some(entry) = self.selected_entry().filter(|entry| entry.exited) {
             tmux.restore(entry)
         } else if self.focus == Focus::Tree
@@ -386,6 +410,81 @@ impl App {
                 None
             }
         }
+    }
+
+    fn open_schedules(&mut self) {
+        if let Some(record) = self
+            .rows
+            .get(self.selected)
+            .filter(|_| self.focus == Focus::Tree)
+            .and_then(|row| row.key.strip_prefix("cron:"))
+            .and_then(|id| self.schedules.iter().find(|r| r.schedule.id == id))
+        {
+            self.schedule_manager = Some(crate::scheduling_ui::Manager::new(
+                record.schedule.clone(),
+                true,
+            ));
+            return;
+        }
+        let mut seed = crate::scheduling::Schedule {
+            id: String::new(),
+            cron: "0 9 * * *".into(),
+            enabled: true,
+            provider: "codex".into(),
+            session_id: None,
+            session_file: None,
+            cwd: String::new(),
+            tmux_session: String::new(),
+            prompt: String::new(),
+        };
+        if let Some(entry) = self.selected_entry() {
+            seed.provider.clone_from(&entry.provider);
+            seed.session_id = Some(entry.session_id.clone());
+            seed.session_file =
+                (!entry.session_file.is_empty()).then(|| entry.session_file.clone());
+            seed.cwd.clone_from(&entry.cwd);
+            seed.tmux_session.clone_from(&entry.project);
+        } else if let Some(row) = self.rows.get(self.selected) {
+            if row.kind == Kind::Session {
+                seed.tmux_session.clone_from(&row.label);
+            }
+            if let Some(pane) = self.selected_pane() {
+                seed.cwd.clone_from(&pane.cwd);
+                seed.tmux_session.clone_from(&pane.session_name);
+                // A representative pane is not an exact agent selection.
+                let agents: Vec<_> = row
+                    .members
+                    .iter()
+                    .flat_map(|i| &self.panes[*i].agents)
+                    .collect();
+                if let [agent] = agents.as_slice() {
+                    seed.provider.clone_from(&agent.provider);
+                    seed.session_id = Some(agent.session_id.clone());
+                    if let Some(source) = row.members.iter().map(|i| &self.panes[*i]).find(|p| {
+                        p.agents
+                            .iter()
+                            .any(|a| a.pid == agent.pid && a.provider == agent.provider)
+                    }) {
+                        seed.cwd.clone_from(&source.cwd);
+                    }
+                    seed.session_file = self
+                        .history
+                        .iter()
+                        .find(|entry| {
+                            entry.provider == agent.provider
+                                && entry.pid == agent.pid
+                                && crate::history::same_server(&entry.server, &self.server)
+                                && entry.session_id == agent.session_id
+                                && !entry.session_file.is_empty()
+                        })
+                        .map(|entry| entry.session_file.clone());
+                } else if !agents.is_empty() {
+                    // Require a deliberate exact ID or explicit switch to new mode.
+                    seed.session_id = Some(String::new());
+                }
+            }
+        }
+        self.schedule_manager = Some(crate::scheduling_ui::Manager::new(seed, false));
     }
 
     fn update_history(&mut self, mut entries: Vec<crate::history::Entry>) {
@@ -740,11 +839,49 @@ impl App {
         for session in archives.keys() {
             sessions.entry(session.clone()).or_default();
         }
+        let mut crons: HashMap<String, Vec<usize>> = HashMap::new();
+        for (index, record) in self.schedules.iter().enumerate() {
+            let schedule = &record.schedule;
+            let searchable = format!(
+                "{} {} {} {} {} {}",
+                crate::scheduling_ui::row_label(record),
+                schedule.provider,
+                schedule.cwd,
+                schedule.tmux_session,
+                schedule.session_id.as_deref().unwrap_or("new"),
+                schedule.prompt
+            )
+            .to_lowercase();
+            if !self.agent_filter.matches_provider(&schedule.provider)
+                || (self.attention_only && !record.recovery_needed)
+                || !words.iter().all(|word| searchable.contains(word))
+            {
+                continue;
+            }
+            let session = self
+                .panes
+                .iter()
+                .find(|pane| pane.session_name == schedule.tmux_session)
+                .map(|pane| pane.session.clone())
+                .unwrap_or_else(|| format!("archive-{}", schedule.tmux_session));
+            sessions.entry(session.clone()).or_default();
+            crons.entry(session).or_default().push(index);
+        }
         let session_name = |session: &str, members: &[usize]| {
             members
                 .first()
                 .map(|i| self.panes[*i].session_name.as_str())
-                .unwrap_or_else(|| self.history[archives[session][0].1].project.as_str())
+                .or_else(|| {
+                    archives
+                        .get(session)
+                        .map(|entries| self.history[entries[0].1].project.as_str())
+                })
+                .unwrap_or_else(|| {
+                    self.schedules[crons[session][0]]
+                        .schedule
+                        .tmux_session
+                        .as_str()
+                })
         };
         let mut sessions: Vec<_> = sessions.into_iter().collect();
         sessions.sort_by(|(sa, a), (sb, b)| {
@@ -804,6 +941,20 @@ impl App {
             });
             if !self.is_expanded(&session) {
                 continue;
+            }
+            if let Some(indices) = crons.get(&session) {
+                for index in indices {
+                    let record = &self.schedules[*index];
+                    rows.push(Row {
+                        key: format!("cron:{}", record.schedule.id),
+                        parent: Some(session.clone()),
+                        kind: Kind::Window,
+                        pane: None,
+                        archive: None,
+                        members: vec![],
+                        label: crate::scheduling_ui::row_label(record),
+                    });
+                }
             }
             let mut windows: std::collections::BTreeMap<u32, Vec<usize>> =
                 std::collections::BTreeMap::new();
@@ -970,7 +1121,8 @@ impl App {
         let Some(row) = self.rows.get(self.selected).cloned() else {
             return;
         };
-        if open && row.kind != Kind::Pane && row.archive.is_none() {
+        if open && row.kind != Kind::Pane && row.archive.is_none() && !row.key.starts_with("cron:")
+        {
             if self.is_expanded(&row.key) {
                 self.move_by(1);
             } else {
@@ -1096,6 +1248,15 @@ impl App {
     fn draw(&mut self, frame: &mut Frame) {
         let area = frame.area();
         frame.render_widget(Block::default().style(Style::default().bg(BG).fg(FG)), area);
+        if let Some(manager) = &self.schedule_manager {
+            manager.draw(
+                frame,
+                &self.config.keys,
+                self.scheduler_running,
+                &self.schedules,
+            );
+            return;
+        }
         let compact = self.config.compact.active(area.width, area.height);
         let (min_width, min_height) = if compact { (20, 6) } else { (35, 8) };
         if area.width < min_width || area.height < min_height {
@@ -1332,7 +1493,10 @@ impl App {
                 (Kind::Window, false) => "  ",
                 (Kind::Pane, false) => "    ",
             };
-            let arrow = if row.kind == Kind::Pane || row.archive.is_some() {
+            let arrow = if row.kind == Kind::Pane
+                || row.archive.is_some()
+                || row.key.starts_with("cron:")
+            {
                 self.icons.get(Icon::Pane)
             } else if self.is_expanded(&row.key) {
                 self.icons.get(Icon::Expanded)
@@ -1415,6 +1579,13 @@ impl App {
                 Paragraph::new(prefix).style(style.fg(if selected { BLUE } else { MUTED })),
                 rect,
             );
+            if row.key.starts_with("cron:") {
+                frame.render_widget(
+                    Paragraph::new(clean(label)).style(style.fg(YELLOW)),
+                    Rect::new(rect.x + (rect.width - available), rect.y, available, 1),
+                );
+                continue;
+            }
             if let Some(archive) = row.archive {
                 let (provider, _) = self.icons.provider(&self.history[archive].provider);
                 frame.render_widget(
@@ -1615,14 +1786,16 @@ impl App {
             )
         } else if self.selected_entry().is_some_and(|entry| entry.exited) {
             format!(
-                "{} restore  {} delete history  {} tree/history  {} help",
+                "{} restore  {} delete history  {} cron  {} tree/history  {} help",
                 self.config.keys.label(Action::Confirm),
                 self.config.keys.label(Action::Close),
+                self.config.keys.label(Action::Schedule),
                 self.config.keys.label(Action::FocusHistory),
                 self.config.keys.label(Action::Help),
             )
         } else {
             [
+                (Action::Schedule, "cron"),
                 (Action::FocusHistory, "tree/history"),
                 (Action::Down, "move"),
                 (Action::NextProject, "project"),
@@ -1737,6 +1910,11 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                     Ok((panes, history, server))
                 })
                 .map_err(|e| e.to_string());
+            let schedules_observed_at = Instant::now();
+            let schedules = crate::scheduling::snapshot(&worker_tmux.socket)
+                .map(|snapshot| (schedules_observed_at, snapshot))
+                .map_err(|e| e.to_string());
+            let result = (result, schedules);
             match sender.try_send(result) {
                 Err(mpsc::TrySendError::Disconnected(_)) => break,
                 _ => std::thread::sleep(refresh),
@@ -1776,11 +1954,25 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
             crossterm::style::Print("\x1b[>4;2m")
         )?;
         loop {
+            if let Some(manager) = &mut app.schedule_manager {
+                manager.poll();
+            }
             if !matches!(
                 app.mode,
                 Mode::Jump { .. } | Mode::Kill { .. } | Mode::Rename(_)
             ) {
-                while let Ok(result) = receiver.try_recv() {
+                while let Ok((result, schedules)) = receiver.try_recv() {
+                    match schedules {
+                        Ok((observed_at, snapshot)) => {
+                            app.schedules = snapshot.records;
+                            app.scheduler_running = snapshot.running;
+                            if let Some(manager) = &mut app.schedule_manager {
+                                manager.refresh(&app.schedules, observed_at);
+                            }
+                            app.rebuild();
+                        }
+                        Err(error) => app.error = error,
+                    }
                     match result {
                         Ok((panes, history, server)) => {
                             app.server = server;
@@ -1796,7 +1988,8 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                 app.error = "The preview pane closed or restarted.".into();
             }
             let size = terminal.size()?;
-            let preview_visible = app.preview_visible(size.width, size.height)
+            let preview_visible = app.schedule_manager.is_none()
+                && app.preview_visible(size.width, size.height)
                 && app.selected_pane().is_some()
                 && !matches!(app.mode, Mode::Help);
             if let Some(pane) = app.selected_pane().map(|p| p.id.clone())
@@ -1837,6 +2030,21 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                 continue;
             }
             let event = event::read()?;
+            if let Some(manager) = &mut app.schedule_manager {
+                match event {
+                    Event::Key(key) if key.kind != KeyEventKind::Release => {
+                        if app.config.keys.action(key) == Some(Action::Abort) && !manager.busy() {
+                            return Ok(None);
+                        }
+                        if manager.key(key, &app.config.keys, &tmux.socket) {
+                            app.schedule_manager = None;
+                        }
+                    }
+                    Event::Paste(text) => manager.paste(&text),
+                    _ => {}
+                }
+                continue;
+            }
             if let Some(target) = &app.interaction {
                 let result = match &event {
                     Event::Key(key) if key.kind == KeyEventKind::Release => continue,
@@ -2155,6 +2363,7 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                 continue;
             }
             match action {
+                Some(Action::Schedule) => app.open_schedules(),
                 Some(Action::Close)
                     if app.focus == Focus::History || app.selected_entry().is_some() =>
                 {

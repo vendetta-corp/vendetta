@@ -261,6 +261,35 @@ struct Wait {
     timeout_seconds: Option<u64>,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ScheduleConfig {
+    id: String,
+    cron: String,
+    provider: String,
+    session_id: Option<String>,
+    #[serde(default)]
+    new: bool,
+    session_file: Option<String>,
+    cwd: PathBuf,
+    tmux_session: String,
+    prompt: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EnableSchedule {
+    id: String,
+    #[serde(default)]
+    acknowledge_uncertain: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ScheduleHistory {
+    id: Option<String>,
+}
+
 impl Control {
     pub fn new(tmux: Tmux) -> Self {
         let namespace = format!(
@@ -682,6 +711,84 @@ impl Control {
 
     pub fn call(&mut self, name: &str, arguments: Value) -> Result<Value> {
         match name {
+            "list_schedules" | "create_schedule" | "update_schedule" | "delete_schedule"
+            | "enable_schedule" | "disable_schedule" | "run_schedule" | "schedule_history"
+            | "scheduler_status" | "start_scheduler" | "stop_scheduler" => {
+                use crate::scheduling::{self, Command};
+                ensure!(
+                    arguments
+                        .as_object()
+                        .is_some_and(|args| args.values().all(|value| !value.is_null())),
+                    "Schedule arguments must be an object; omit optional fields instead of null"
+                );
+                let command = match name {
+                    "create_schedule" | "update_schedule" => {
+                        let args: ScheduleConfig = serde_json::from_value(arguments)?;
+                        if name == "create_schedule" {
+                            Command::Add {
+                                id: args.id,
+                                cron: args.cron,
+                                provider: args.provider,
+                                session_id: args.session_id,
+                                new: args.new,
+                                session_file: args.session_file,
+                                cwd: args.cwd,
+                                tmux_session: args.tmux_session,
+                                prompt: args.prompt,
+                            }
+                        } else {
+                            Command::Update {
+                                id: args.id,
+                                cron: args.cron,
+                                provider: args.provider,
+                                session_id: args.session_id,
+                                new: args.new,
+                                session_file: args.session_file,
+                                cwd: args.cwd,
+                                tmux_session: args.tmux_session,
+                                prompt: args.prompt,
+                            }
+                        }
+                    }
+                    "enable_schedule" => {
+                        let args: EnableSchedule = serde_json::from_value(arguments)?;
+                        Command::Enable {
+                            id: args.id,
+                            acknowledge_uncertain: args.acknowledge_uncertain,
+                        }
+                    }
+                    "schedule_history" => {
+                        let args: ScheduleHistory = serde_json::from_value(arguments)?;
+                        Command::History { id: args.id }
+                    }
+                    "delete_schedule" | "disable_schedule" | "run_schedule" => {
+                        let args: Id = serde_json::from_value(arguments)?;
+                        match name {
+                            "delete_schedule" => Command::Remove { id: args.id },
+                            "disable_schedule" => Command::Disable { id: args.id },
+                            _ => Command::RunNow { id: args.id },
+                        }
+                    }
+                    _ => {
+                        empty(&arguments)?;
+                        match name {
+                            "list_schedules" => Command::List,
+                            "scheduler_status" => Command::Status,
+                            "start_scheduler" => Command::Start,
+                            "stop_scheduler" => Command::Stop,
+                            _ => unreachable!(),
+                        }
+                    }
+                };
+                let value = scheduling::request(&self.tmux.socket, command)?;
+                // MCP structuredContent is an object, unlike CLI array output.
+                Ok(match name {
+                    "list_schedules" => json!({"schedules": value}),
+                    "schedule_history" => json!({"history": value}),
+                    "run_schedule" => json!({"outcomes": value}),
+                    _ => value,
+                })
+            }
             "list_tmux_sessions" => {
                 empty(&arguments)?;
                 Ok(json!({"sessions": self.discover_sessions()?}))

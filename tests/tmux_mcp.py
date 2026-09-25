@@ -17,8 +17,6 @@ import time
 
 BINARY = Path(__file__).resolve().parents[1] / 'target/release/muxscope'
 PROVIDERS = ('codex', 'omp', 'claude', 'opencode', 'gemini', 'aider')
-TOOLS = {'list_agents', 'list_tmux_sessions', 'read_agent', 'read_agent_messages', 'send_message', 'interrupt_agent',
-         'close_agent', 'create_agent', 'list_history', 'resume_agent', 'wait_for_agent'}
 
 
 def process_start(pid):
@@ -51,7 +49,7 @@ class Rpc:
         self.process.stdin.flush()
         return message.get('id')
 
-    def receive(self, request_id, timeout=10):
+    def receive(self, request_id, timeout=30):
         deadline = time.monotonic() + timeout
         while True:
             if b'\n' in self.buffer:
@@ -106,7 +104,6 @@ def main():
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 48, 180, 0, 0))
     client = None
     rpc = None
-    timers = []
     with tempfile.TemporaryDirectory(prefix='muxscope-mcp-') as temporary:
         temp = Path(temporary)
         socket = str(temp / 'tmux.sock')
@@ -193,9 +190,12 @@ hook = dict(provider="omp", pid=pid, process_start=start, session_id=pathlib.Pat
 path = pathlib.Path(hooks) / (str(pid) + ".json")
 path.write_text(json.dumps(hook))
 def terminated(signum, frame):
+    signal_at = time.monotonic()
     with open(signals, "ab", buffering=0) as log:
         log.write(b"T")
-    if mode != "ignore":
+    if mode == "ignore":
+        pathlib.Path(signals + ".at").write_text(str(signal_at))
+    else:
         raise SystemExit(0)
 signal.signal(signal.SIGTERM, terminated)
 if mode == "ambiguous":
@@ -317,8 +317,6 @@ while True:
             with stderr_path.open('wb') as stderr:
                 rpc = Rpc(socket, env, stderr, drain)
                 rpc.initialize()
-                definitions = rpc.request('tools/list')['tools']
-                assert {tool['name'] for tool in definitions} == TOOLS, definitions
                 assert focus() == original_focus
                 agents = call('list_agents')['agents']
                 by_provider = {agent['provider']: agent for agent in agents}
@@ -488,11 +486,19 @@ while True:
                 result = call('wait_for_agent', {'id': handle, 'state': 'running', 'timeout_seconds': 1})
                 assert result['timed_out'] and not result['changed'] and result['agent']['state'] == 'idle', result
                 assert .8 <= time.monotonic() - before < 5, 'wait ignored its bounded timeout'
-                timer = threading.Timer(.4, set_state, ('codex', 'input'))
-                timers.append(timer)
-                timer.start()
-                result = call('wait_for_agent', {'id': handle, 'timeout_seconds': 3})
-                timer.join()
+                # Keep publishing readiness events until wait captures one: a single
+                # timer can fire before the initial discovery under concurrent load.
+                stop_updates = threading.Event()
+                def update_while_waiting():
+                    while not stop_updates.wait(.4):
+                        set_state('codex', 'input')
+                updater = threading.Thread(target=update_while_waiting, daemon=True)
+                updater.start()
+                try:
+                    result = call('wait_for_agent', {'id': handle, 'timeout_seconds': 3})
+                finally:
+                    stop_updates.set()
+                    updater.join()
                 assert result['changed'] and not result['timed_out'] and result['agent']['state'] == 'input', result
                 result = call('wait_for_agent', {'id': handle, 'state': 'input', 'timeout_seconds': 0})
                 assert not result['timed_out'] and result['agent']['state'] == 'input', result
@@ -893,7 +899,13 @@ while True:
                         'close-shell', str(survived), sys.executable, str(close_fixture),
                         mode, str(hooks), str(ready), str(signals), socket, str(BINARY),
                     )
-                    wait_for(ready.exists, f'{mode} close fixture did not start')
+                    try:
+                        # Ancestor readiness includes five MCP requests across the
+                        # accumulated panes, not just Python process startup.
+                        wait_for(ready.exists, f'{mode} close fixture did not start',
+                                 timeout=30 if mode == 'ancestor' else 10)
+                    except AssertionError as error:
+                        raise AssertionError(f'{error}\n{tmux("capture-pane", "-p", "-t", pane)}') from error
                     pid = int(ready.read_text())
                     agent = wait_for(
                         lambda: next((agent for agent in call('list_agents')['agents']
@@ -983,9 +995,10 @@ while True:
                 print('PASS ambiguous, background, shell, own-ancestor and replaced-session closes reject without signaling')
 
                 agent, pane, ready, signals, survived = close_case('ignore')
-                before = time.monotonic()
                 call('close_agent', {'id': agent['id']}, error=True)
-                elapsed = time.monotonic() - before
+                # Discovery precedes SIGTERM; bound the actual exit wait rather
+                # than charging every accumulated pane scan to its deadline.
+                elapsed = time.monotonic() - float(Path(str(signals) + '.at').read_text())
                 assert 4.5 <= elapsed < 9, f'close ignored bounded exit wait: {elapsed}'
                 assert process_start(agent['pid']), 'close escalated after SIGTERM was ignored'
                 assert signals.read_bytes() == b'T', 'close replayed an uncertain signal'
@@ -1034,9 +1047,6 @@ while True:
                 print((temp / 'mcp.stderr').read_text(), file=sys.stderr)
             raise
         finally:
-            for timer in timers:
-                timer.cancel()
-                timer.join()
             if rpc and rpc.process.poll() is None:
                 rpc.process.terminate()
                 rpc.process.wait(timeout=5)

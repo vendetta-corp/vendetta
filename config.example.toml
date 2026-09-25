@@ -185,5 +185,6 @@ close = ["x"]
 close_tagged = ["X"]
 rename = ["R"]
 native = ["b"]
+schedule = ["s"] # cron form for selection; Enter on a cron row opens its manager
 quit = ["q"]
 abort = ["Ctrl+c"]

@@ -35,6 +35,7 @@ actions! {
     Search: "Search names, paths, commands, agent state" => ["/"],
     Jump: "Enter explicit jump mode" => ["f"],
     Help: "Show shortcuts / return" => ["?"],
+    Schedule: "Manage cron schedules" => ["s"],
     Preview: "Toggle right preview" => ["v"],
     PreviewEnter: "Toggle preview terminal focus" => ["Shift+Enter"],
     PreviewExit: "Return from terminal to navigation" => ["Alt+q"],
@@ -181,6 +182,16 @@ impl<'de> Deserialize<'de> for Keys {
         }
         if let Some(alphabet) = overrides.jump_alphabet {
             keys.alphabet = alphabet;
+        }
+        // A pre-existing custom binding wins over the new scheduling default.
+        if !overrides.bindings.contains_key(&Action::Schedule)
+            && overrides
+                .bindings
+                .values()
+                .flatten()
+                .any(|value| parse(value).ok() == parse("s").ok())
+        {
+            keys.bindings.insert(Action::Schedule, Vec::new());
         }
         for (action, values) in overrides.bindings {
             let values = values

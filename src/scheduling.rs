@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 const MAX_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_SCHEDULES: usize = 1024;
 const NOFOLLOW: i32 = 0x20000;
+const NONBLOCK: i32 = 0x800;
 
 #[derive(clap::Subcommand)]
 pub enum Command {
@@ -26,6 +27,32 @@ pub enum Command {
     /// and /steps; names, macros, seconds, L, W, # and ? are unsupported.
     /// Restricted day-of-month/day-of-week fields use standard OR semantics.
     Add {
+        #[arg(long)]
+        id: String,
+        #[arg(long)]
+        cron: String,
+        #[arg(long, value_parser = ["codex", "omp", "claude", "opencode", "gemini", "aider"])]
+        provider: String,
+        #[arg(long, required_unless_present = "new", conflicts_with = "new")]
+        session_id: Option<String>,
+        #[arg(
+            long,
+            required_unless_present = "session_id",
+            conflicts_with = "session_id"
+        )]
+        new: bool,
+        #[arg(long, requires = "session_id")]
+        session_file: Option<String>,
+        #[arg(long)]
+        cwd: PathBuf,
+        #[arg(long)]
+        tmux_session: String,
+        #[arg(long)]
+        prompt: String,
+    },
+    /// Replace configuration without changing enabled/recovery state or history.
+    /// While recovery is needed, only cron/prompt may change until acknowledged.
+    Update {
         #[arg(long)]
         id: String,
         #[arg(long)]
@@ -90,7 +117,7 @@ pub enum Command {
     },
 }
 
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
 pub struct Schedule {
     pub id: String,
     pub cron: String,
@@ -104,22 +131,40 @@ pub struct Schedule {
 }
 
 #[derive(Serialize, Deserialize, Clone)]
-struct Outcome {
-    at_ms: i64,
-    occurrence: String,
-    status: String,
+pub(crate) struct Outcome {
+    pub at_ms: i64,
+    pub occurrence: String,
+    pub status: String,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
-struct Record {
-    schedule: Schedule,
-    created_minute: i64,
-    last_claimed_minute: Option<i64>,
-    last_outcome: Option<Outcome>,
+pub(crate) struct Record {
+    pub schedule: Schedule,
+    pub created_minute: i64,
+    pub last_claimed_minute: Option<i64>,
+    pub last_outcome: Option<Outcome>,
     #[serde(default)]
-    recovery_needed: bool,
+    pub recovery_needed: bool,
 }
 
+#[derive(Clone)]
+pub(crate) struct Snapshot {
+    pub records: Vec<Record>,
+    pub running: bool,
+}
+
+/// Read an atomically published state without waiting for a dispatch/state lock.
+pub(crate) fn snapshot(socket: &Path) -> Result<Snapshot> {
+    let paths = Paths::new(&absolute(socket)?)?;
+    snapshot_at(&paths)
+}
+
+fn snapshot_at(paths: &Paths) -> Result<Snapshot> {
+    Ok(Snapshot {
+        records: paths.state()?.records,
+        running: worker_running(paths, paths.load::<Worker>("worker.json")?.as_ref())?,
+    })
+}
 #[derive(Serialize, Deserialize, Default)]
 struct State {
     records: Vec<Record>,
@@ -172,7 +217,8 @@ impl Paths {
             .create(create)
             .truncate(false)
             .mode(0o600)
-            .custom_flags(NOFOLLOW)
+            // Reject FIFOs/devices below without blocking a read-only snapshot.
+            .custom_flags(NOFOLLOW | NONBLOCK)
             .open(self.dir.join(name))?;
         let meta = file.metadata()?;
         ensure!(
@@ -254,8 +300,14 @@ impl Paths {
     fn state(&self) -> Result<State> {
         let state: State = self.load("state.json")?.unwrap_or_default();
         ensure!(state.records.len() <= MAX_SCHEDULES, "Too many schedules");
+        ensure!(state.history.len() <= 1000, "Too much schedule history");
+        let mut ids = std::collections::HashSet::with_capacity(state.records.len());
         for record in &state.records {
             validate(&record.schedule)?;
+            ensure!(
+                ids.insert(&record.schedule.id),
+                "Duplicate schedule ID in state"
+            );
         }
         Ok(state)
     }
@@ -308,11 +360,31 @@ fn absolute(path: &Path) -> Result<PathBuf> {
     Ok(normalized)
 }
 
-fn validate(schedule: &Schedule) -> Result<()> {
+fn ephemeral_handle(value: &str) -> bool {
+    ["agent-", "history-", "tmux-session-"]
+        .iter()
+        .any(|prefix| {
+            value.strip_prefix(prefix).is_some_and(|suffix| {
+                let mut parts = suffix.split('-');
+                (0..3).all(|_| {
+                    parts.next().is_some_and(|part| {
+                        !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit())
+                    })
+                }) && parts.next().is_none()
+            })
+        })
+}
+
+fn validate_id(id: &str) -> Result<()> {
     ensure!(
-        !schedule.id.trim().is_empty() && schedule.id.len() <= 256,
+        !id.trim().is_empty() && id.len() <= 256,
         "Schedule ID must contain 1–256 bytes"
     );
+    Ok(())
+}
+
+fn validate(schedule: &Schedule) -> Result<()> {
+    validate_id(&schedule.id)?;
     Cron::parse(&schedule.cron)?;
     ensure!(
         matches!(
@@ -327,6 +399,14 @@ fn validate(schedule: &Schedule) -> Result<()> {
             .as_deref()
             .is_none_or(crate::tmux::safe_session_id),
         "Session ID must be an exact nonempty provider conversation ID"
+    );
+    ensure!(
+        schedule
+            .session_id
+            .as_deref()
+            .is_none_or(|id| !ephemeral_handle(id))
+            && !ephemeral_handle(&schedule.tmux_session),
+        "Use exact provider session_id and tmux session name, never MCP selection handles"
     );
     ensure!(
         schedule.session_id.is_some()
@@ -370,36 +450,93 @@ fn print_json(value: &impl Serialize) -> Result<()> {
 
 pub fn command(socket: Option<PathBuf>, command: Command) -> Result<()> {
     let socket = absolute(&crate::tmux::Tmux::new(socket)?.socket)?;
+    if let Command::Run { startup_id } = command {
+        return run(&Paths::new(&socket)?, &socket, startup_id);
+    }
+    print_json(&request(&socket, command)?)
+}
+
+/// Shared native command API; never writes to stdout. Foreground Run is CLI-only.
+pub(crate) fn request(socket: &Path, command: Command) -> Result<serde_json::Value> {
+    let socket = absolute(socket)?;
     let paths = Paths::new(&socket)?;
+    request_at(&paths, &socket, command, None)
+}
+
+/// Execute only if the owner-confirmed configuration is still current under lock.
+pub(crate) fn request_confirmed(
+    socket: &Path,
+    command: Command,
+    expected: &Schedule,
+) -> Result<serde_json::Value> {
+    let socket = absolute(socket)?;
+    let paths = Paths::new(&socket)?;
+    request_at(&paths, &socket, command, Some(expected))
+}
+
+fn request_at(
+    paths: &Paths,
+    socket: &Path,
+    command: Command,
+    expected: Option<&Schedule>,
+) -> Result<serde_json::Value> {
+    if let Some(expected) = expected {
+        let id = match &command {
+            Command::Update { id, .. }
+            | Command::Remove { id }
+            | Command::Enable { id, .. }
+            | Command::Disable { id }
+            | Command::RunNow { id } => id,
+            _ => bail!("This command does not accept a schedule confirmation"),
+        };
+        ensure!(
+            *id == expected.id,
+            "Confirmation names a different schedule"
+        );
+    }
     match command {
-        Command::Start => start(&paths, &socket),
-        Command::Stop => stop(&paths),
-        Command::Run { startup_id } => run(&paths, &socket, startup_id),
-        Command::Tick => print_json(&execute(
-            &paths,
-            &socket,
+        Command::Start => start(paths, socket),
+        Command::Stop => stop(paths),
+        Command::Run { .. } => bail!("Foreground Run is CLI-only"),
+        Command::Tick => Ok(serde_json::to_value(execute(
+            paths,
+            socket,
             None,
             Utc::now().timestamp().div_euclid(60),
-        )?),
-        Command::RunNow { id } => print_json(&execute(
-            &paths,
-            &socket,
+            None,
+        )?)?),
+        Command::RunNow { id } => Ok(serde_json::to_value(execute(
+            paths,
+            socket,
             Some(&id),
             Utc::now().timestamp().div_euclid(60),
-        )?),
+            expected,
+        )?)?),
         Command::Status => {
-            let running = paths.try_lock("worker.lock")?.is_none();
             let worker: Option<Worker> = paths.load("worker.json")?;
-            let _lock = paths.lock("state.lock")?;
-            print_json(
-                &serde_json::json!({"running": running, "worker": worker, "schedules": paths.state()?.records}),
+            let running = worker_running(paths, worker.as_ref())?;
+            Ok(
+                serde_json::json!({"running": running, "worker": worker, "schedules": paths.state()?.records}),
             )
         }
         command => {
             let _lock = paths.lock("state.lock")?;
             let mut state = paths.state()?;
+            check_expected(&state, expected)?;
+            let update = matches!(&command, Command::Update { .. });
             match command {
                 Command::Add {
+                    id,
+                    cron,
+                    provider,
+                    session_id,
+                    new,
+                    session_file,
+                    cwd,
+                    tmux_session,
+                    prompt,
+                }
+                | Command::Update {
                     id,
                     cron,
                     provider,
@@ -414,14 +551,16 @@ pub fn command(socket: Option<PathBuf>, command: Command) -> Result<()> {
                         new != session_id.is_some(),
                         "Choose exactly one of --new and --session-id"
                     );
-                    ensure!(
-                        !state.records.iter().any(|r| r.schedule.id == id),
-                        "Schedule ID already exists"
-                    );
-                    ensure!(
-                        state.records.len() < MAX_SCHEDULES,
-                        "Schedule limit reached"
-                    );
+                    let existing = state.records.iter().position(|r| r.schedule.id == id);
+                    if update {
+                        ensure!(existing.is_some(), "Schedule ID not found");
+                    } else {
+                        ensure!(existing.is_none(), "Schedule ID already exists");
+                        ensure!(
+                            state.records.len() < MAX_SCHEDULES,
+                            "Schedule limit reached"
+                        );
+                    }
                     let cwd = fs::canonicalize(cwd).context("Resolve working directory")?;
                     ensure!(cwd.is_dir(), "Working directory is not a directory");
                     let session_file = session_file
@@ -433,7 +572,7 @@ pub fn command(socket: Option<PathBuf>, command: Command) -> Result<()> {
                     let schedule = Schedule {
                         id,
                         cron,
-                        enabled: true,
+                        enabled: existing.is_none_or(|index| state.records[index].schedule.enabled),
                         provider,
                         session_id,
                         session_file,
@@ -445,29 +584,50 @@ pub fn command(socket: Option<PathBuf>, command: Command) -> Result<()> {
                         prompt,
                     };
                     validate(&schedule)?;
-                    state.records.push(Record {
-                        schedule: schedule.clone(),
-                        created_minute: Utc::now().timestamp().div_euclid(60),
-                        last_claimed_minute: None,
-                        last_outcome: None,
-                        recovery_needed: false,
-                    });
+                    if let Some(index) = existing {
+                        let previous = &state.records[index];
+                        ensure!(
+                            !previous.recovery_needed
+                                || (previous.schedule.provider == schedule.provider
+                                    && previous.schedule.session_id == schedule.session_id
+                                    && previous.schedule.session_file == schedule.session_file
+                                    && previous.schedule.cwd == schedule.cwd
+                                    && previous.schedule.tmux_session == schedule.tmux_session),
+                            "Reconcile and enable --acknowledge-uncertain before changing an uncertain schedule target; only cron and prompt may be edited"
+                        );
+                        // Replace configuration only: never clear claims, history,
+                        // disabled state or uncertainty as a side effect of editing.
+                        state.records[index].schedule = schedule.clone();
+                    } else {
+                        state.records.push(Record {
+                            schedule: schedule.clone(),
+                            created_minute: Utc::now().timestamp().div_euclid(60),
+                            last_claimed_minute: None,
+                            last_outcome: None,
+                            recovery_needed: false,
+                        });
+                    }
                     paths.save("state.json", &state)?;
-                    print_json(&schedule)
+                    Ok(serde_json::to_value(schedule)?)
                 }
-                Command::List => print_json(&state.records),
-                Command::History { id } => print_json(
-                    &state
-                        .history
-                        .iter()
-                        .filter(|event| id.as_ref().is_none_or(|id| event.id == *id))
-                        .collect::<Vec<_>>(),
-                ),
+                Command::List => Ok(serde_json::to_value(&state.records)?),
+                Command::History { id } => {
+                    if let Some(id) = &id {
+                        validate_id(id)?;
+                    }
+                    Ok(serde_json::to_value(
+                        state
+                            .history
+                            .iter()
+                            .filter(|event| id.as_ref().is_none_or(|id| event.id == *id))
+                            .collect::<Vec<_>>(),
+                    )?)
+                }
                 Command::Remove { id } => {
                     let index = find(&state, &id)?;
                     state.records.remove(index);
                     paths.save("state.json", &state)?;
-                    print_json(&serde_json::json!({"removed": id}))
+                    Ok(serde_json::json!({"removed": id}))
                 }
                 Command::Enable {
                     id,
@@ -485,13 +645,13 @@ pub fn command(socket: Option<PathBuf>, command: Command) -> Result<()> {
                     state.records[index].last_claimed_minute =
                         Some(Utc::now().timestamp().div_euclid(60));
                     paths.save("state.json", &state)?;
-                    print_json(&state.records[index])
+                    Ok(serde_json::to_value(&state.records[index])?)
                 }
                 Command::Disable { id } => {
                     let index = find(&state, &id)?;
                     state.records[index].schedule.enabled = false;
                     paths.save("state.json", &state)?;
-                    print_json(&state.records[index])
+                    Ok(serde_json::to_value(&state.records[index])?)
                 }
                 _ => unreachable!(),
             }
@@ -499,7 +659,19 @@ pub fn command(socket: Option<PathBuf>, command: Command) -> Result<()> {
     }
 }
 
+fn check_expected(state: &State, expected: Option<&Schedule>) -> Result<()> {
+    if let Some(expected) = expected {
+        let current = &state.records[find(state, &expected.id)?].schedule;
+        ensure!(
+            current == expected,
+            "Schedule changed since confirmation; inspect its current configuration and confirm again"
+        );
+    }
+    Ok(())
+}
+
 fn find(state: &State, id: &str) -> Result<usize> {
+    validate_id(id)?;
     state
         .records
         .iter()
@@ -512,8 +684,9 @@ fn execute(
     socket: &Path,
     explicit: Option<&str>,
     minute: i64,
+    expected: Option<&Schedule>,
 ) -> Result<Vec<serde_json::Value>> {
-    execute_with(paths, explicit, minute, |schedule| {
+    execute_with(paths, explicit, minute, expected, |schedule| {
         crate::schedule_dispatch::dispatch(
             &crate::tmux::Tmux {
                 socket: socket.to_owned(),
@@ -527,12 +700,14 @@ fn execute_with(
     paths: &Paths,
     explicit: Option<&str>,
     minute: i64,
+    expected: Option<&Schedule>,
     mut dispatch: impl FnMut(&Schedule) -> Result<serde_json::Value>,
 ) -> Result<Vec<serde_json::Value>> {
     // Keep the flock through dispatch and completion. Thus management, manual
     // runs, worker ticks and other CLI ticks share one serialization boundary.
     let _lock = paths.lock("state.lock")?;
     let mut state = paths.state()?;
+    check_expected(&state, expected)?;
     if let Some(id) = explicit {
         find(&state, id)?;
     }
@@ -642,6 +817,10 @@ fn redact(error: &str, prompt: &str) -> String {
 fn process_start(pid: u32) -> Result<String> {
     let stat = fs::read_to_string(format!("/proc/{pid}/stat"))?;
     let fields = stat.rsplit_once(')').context("Invalid process stat")?.1;
+    ensure!(
+        !matches!(fields.split_whitespace().next(), Some("Z" | "X" | "x")),
+        "Schedule worker has exited"
+    );
     let start = fields
         .split_whitespace()
         .nth(19)
@@ -650,10 +829,40 @@ fn process_start(pid: u32) -> Result<String> {
     Ok(format!("{}:{start}", boot.trim()))
 }
 
+fn worker_alive(worker: &Worker) -> bool {
+    process_start(worker.pid).is_ok_and(|start| start == worker.start)
+}
+
+fn worker_running(paths: &Paths, worker: Option<&Worker>) -> Result<bool> {
+    Ok(worker.is_some_and(worker_alive) && paths.try_lock("worker.lock")?.is_none())
+}
+
+/// Status readers can briefly own worker.lock. Only a live pinned worker
+/// identity makes contention proof of an existing worker; otherwise wait for
+/// the observer (or a starting worker publishing its identity), with a bound.
+fn acquire_worker(paths: &Paths) -> Result<Option<File>> {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Some(lock) = paths.try_lock("worker.lock")? {
+            return Ok(Some(lock));
+        }
+        if paths
+            .load::<Worker>("worker.json")?
+            .as_ref()
+            .is_some_and(worker_alive)
+        {
+            return Ok(None);
+        }
+        ensure!(
+            Instant::now() < deadline,
+            "Worker lock remained busy without a live owned worker identity; inspect scheduler status"
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
 fn run(paths: &Paths, socket: &Path, startup_id: Option<String>) -> Result<()> {
-    let _worker_lock = paths
-        .try_lock("worker.lock")?
-        .context("Schedule worker is already running")?;
+    let _worker_lock = acquire_worker(paths)?.context("Schedule worker is already running")?;
     let worker = Worker {
         pid: std::process::id(),
         start: process_start(std::process::id())?,
@@ -671,7 +880,7 @@ fn run(paths: &Paths, socket: &Path, startup_id: Option<String>) -> Result<()> {
         let minute = Utc::now().timestamp().div_euclid(60);
         if last_minute != Some(minute) {
             // No iteration over intervening minutes, including after restart.
-            execute(paths, socket, None, minute)?;
+            execute(paths, socket, None, minute, None)?;
             last_minute = Some(minute);
         }
         thread::sleep(Duration::from_millis(200));
@@ -679,10 +888,10 @@ fn run(paths: &Paths, socket: &Path, startup_id: Option<String>) -> Result<()> {
     Ok(())
 }
 
-fn start(paths: &Paths, socket: &Path) -> Result<()> {
+fn start(paths: &Paths, socket: &Path) -> Result<serde_json::Value> {
     let _launch = paths.lock("launch.lock")?;
-    if paths.try_lock("worker.lock")?.is_none() {
-        return print_json(&serde_json::json!({"running": true}));
+    if acquire_worker(paths)?.is_none() {
+        return Ok(serde_json::json!({"running": true}));
     }
     let id = nonce()?;
     // No worker logs: dispatch diagnostics could contain private prompts.
@@ -703,12 +912,10 @@ fn start(paths: &Paths, socket: &Path) -> Result<()> {
             "Schedule worker exited before becoming ready"
         );
         if paths.load::<Worker>("worker.json")?.is_some_and(|worker| {
-            worker.id == id
-                && worker.pid == child.id()
-                && process_start(worker.pid).is_ok_and(|start| start == worker.start)
+            worker.id == id && worker.pid == child.id() && worker_alive(&worker)
         }) && paths.try_lock("worker.lock")?.is_none()
         {
-            return print_json(&serde_json::json!({"running": true, "pid": child.id()}));
+            return Ok(serde_json::json!({"running": true, "pid": child.id()}));
         }
         if Instant::now() >= deadline {
             paths.save("stop.json", &id)?;
@@ -718,10 +925,10 @@ fn start(paths: &Paths, socket: &Path) -> Result<()> {
     }
 }
 
-fn stop(paths: &Paths) -> Result<()> {
+fn stop(paths: &Paths) -> Result<serde_json::Value> {
     let _launch = paths.lock("launch.lock")?;
-    if paths.try_lock("worker.lock")?.is_some() {
-        return print_json(&serde_json::json!({"running": false}));
+    if acquire_worker(paths)?.is_some() {
+        return Ok(serde_json::json!({"running": false}));
     }
     let worker: Worker = paths
         .load("worker.json")?
@@ -734,7 +941,7 @@ fn stop(paths: &Paths) -> Result<()> {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         if paths.try_lock("worker.lock")?.is_some() {
-            return print_json(&serde_json::json!({"running": false}));
+            return Ok(serde_json::json!({"running": false}));
         }
         ensure!(
             Instant::now() < deadline,
@@ -955,19 +1162,19 @@ mod tests {
             Ok(serde_json::json!({}))
         };
         assert!(
-            execute_with(&paths, None, 100, dispatch)
+            execute_with(&paths, None, 100, None, dispatch)
                 .unwrap()
                 .is_empty()
         );
-        execute_with(&paths, None, 110, dispatch).unwrap();
+        execute_with(&paths, None, 110, None, dispatch).unwrap();
         let reopened = Paths::at(paths.dir.clone()).unwrap();
         assert!(
-            execute_with(&reopened, None, 110, dispatch)
+            execute_with(&reopened, None, 110, None, dispatch)
                 .unwrap()
                 .is_empty()
         );
         assert!(
-            execute_with(&reopened, None, 109, dispatch)
+            execute_with(&reopened, None, 109, None, dispatch)
                 .unwrap()
                 .is_empty()
         );
@@ -976,7 +1183,7 @@ mod tests {
             reopened.state().unwrap().history[0].scheduled_minute,
             Some(110)
         );
-        execute_with(&reopened, Some("test"), 110, dispatch).unwrap();
+        execute_with(&reopened, Some("test"), 110, None, dispatch).unwrap();
         assert_eq!(count.load(Ordering::SeqCst), 2);
     }
 
@@ -993,7 +1200,7 @@ mod tests {
                 thread::spawn(move || {
                     let paths = Paths::at(dir).unwrap();
                     barrier.wait();
-                    execute_with(&paths, None, 101, |_| {
+                    execute_with(&paths, None, 101, None, |_| {
                         count.fetch_add(1, Ordering::SeqCst);
                         thread::sleep(Duration::from_millis(10));
                         Ok(serde_json::json!({"session_id": "exact-id"}))
@@ -1016,7 +1223,7 @@ mod tests {
         state.records[0].schedule.session_id = None; // fresh mode must also fail closed
         paths.save("state.json", &state).unwrap();
         let result = std::panic::catch_unwind(|| {
-            execute_with(&paths, None, 101, |_| {
+            execute_with(&paths, None, 101, None, |_| {
                 let durable = paths.state().unwrap();
                 assert_eq!(durable.history[0].status, "uncertain");
                 assert!(durable.history[0].finished_ms.is_none());
@@ -1026,10 +1233,15 @@ mod tests {
         });
         assert!(result.is_err());
         let reopened = Paths::at(paths.dir.clone()).unwrap();
-        let output =
-            execute_with(&reopened, Some("test"), 102, |_| panic!("must not replay")).unwrap();
+        let output = execute_with(&reopened, Some("test"), 102, None, |_| {
+            panic!("must not replay")
+        })
+        .unwrap();
         assert_eq!(output[0]["status"], "blocked_uncertain");
-        execute_with(&reopened, None, 103, |_| panic!("must not create again")).unwrap();
+        execute_with(&reopened, None, 103, None, |_| {
+            panic!("must not create again")
+        })
+        .unwrap();
         assert_eq!(reopened.state().unwrap().history.len(), 1);
     }
 
@@ -1041,7 +1253,7 @@ mod tests {
         second.schedule.id = "second".into();
         state.records.push(second);
         paths.save("state.json", &state).unwrap();
-        execute_with(&paths, Some("test"), 101, |_| {
+        execute_with(&paths, Some("test"), 101, None, |_| {
             bail!("reject private prompt")
         })
         .unwrap();
@@ -1054,7 +1266,7 @@ mod tests {
             Some("reject [prompt redacted]")
         );
         assert!(state.history[0].finished_ms.is_some());
-        let output = execute_with(&paths, Some("second"), 102, |_| {
+        let output = execute_with(&paths, Some("second"), 102, None, |_| {
             panic!("duplicate identity")
         })
         .unwrap();
@@ -1081,7 +1293,7 @@ mod tests {
             .collect();
         paths.save("state.json", &seed).unwrap();
         for i in 1000..1002 {
-            execute_with(&paths, Some("test"), 101, |_| {
+            execute_with(&paths, Some("test"), 101, None, |_| {
                 Ok(serde_json::json!({"session_id": format!("new-{i}")}))
             })
             .unwrap();
@@ -1119,7 +1331,12 @@ mod tests {
         assert_eq!(fs::read(paths.dir.join("state.json")).unwrap(), original);
         fs::rename(paths.dir.join("state.json"), paths.dir.join("saved.json")).unwrap();
         fs::create_dir(paths.dir.join("state.json")).unwrap();
-        assert!(execute_with(&paths, Some("test"), 101, |_| panic!("must not dispatch")).is_err());
+        assert!(
+            execute_with(&paths, Some("test"), 101, None, |_| panic!(
+                "must not dispatch"
+            ))
+            .is_err()
+        );
     }
 
     #[test]
@@ -1135,5 +1352,165 @@ mod tests {
             absolute(&root.path().join("alias/../missing")).unwrap(),
             root.path().join("missing")
         );
+    }
+
+    fn update_command(schedule: &Schedule) -> Command {
+        Command::Update {
+            id: schedule.id.clone(),
+            cron: schedule.cron.clone(),
+            provider: schedule.provider.clone(),
+            session_id: schedule.session_id.clone(),
+            new: schedule.session_id.is_none(),
+            session_file: schedule.session_file.clone(),
+            cwd: schedule.cwd.clone().into(),
+            tmux_session: schedule.tmux_session.clone(),
+            prompt: schedule.prompt.clone(),
+        }
+    }
+
+    #[test]
+    fn shared_update_preserves_recovery_and_rejects_retargeting_atomically() {
+        let (_root, paths) = setup();
+        execute_with(&paths, None, 101, None, |_| bail!("owned failure")).unwrap();
+        let before = paths.state().unwrap();
+        let mut edited = before.records[0].schedule.clone();
+        edited.prompt = "edited prompt".into();
+        let socket = paths.dir.join("absent.sock");
+        request_at(&paths, &socket, update_command(&edited), None).unwrap();
+        let after = paths.state().unwrap();
+        assert_eq!(after.records[0].last_claimed_minute, Some(101));
+        assert!(after.records[0].recovery_needed);
+        assert!(!after.records[0].schedule.enabled);
+        assert_eq!(
+            after.records[0].created_minute,
+            before.records[0].created_minute
+        );
+        assert_eq!(
+            serde_json::to_value(&after.history).unwrap(),
+            serde_json::to_value(&before.history).unwrap()
+        );
+        assert_eq!(
+            serde_json::to_value(&after.records[0].last_outcome).unwrap(),
+            serde_json::to_value(&before.records[0].last_outcome).unwrap()
+        );
+        let saved = fs::read(paths.dir.join("state.json")).unwrap();
+        edited.session_id = Some("different-conversation".into());
+        assert!(request_at(&paths, &socket, update_command(&edited), None).is_err());
+        assert_eq!(fs::read(paths.dir.join("state.json")).unwrap(), saved);
+        assert!(
+            request_at(
+                &paths,
+                &socket,
+                Command::Enable {
+                    id: "test".into(),
+                    acknowledge_uncertain: false,
+                },
+                None
+            )
+            .is_err()
+        );
+        assert_eq!(fs::read(paths.dir.join("state.json")).unwrap(), saved);
+    }
+
+    #[test]
+    fn stale_confirmation_rejects_mutation_and_dispatch_before_claiming() {
+        let (_root, paths) = setup();
+        let mut expected = paths.state().unwrap().records[0].schedule.clone();
+        expected.prompt = "previous prompt".into();
+        let saved = fs::read(paths.dir.join("state.json")).unwrap();
+        let socket = paths.dir.join("absent.sock");
+        for command in [
+            Command::Remove { id: "test".into() },
+            Command::Enable {
+                id: "test".into(),
+                acknowledge_uncertain: true,
+            },
+            Command::Disable { id: "test".into() },
+            Command::RunNow { id: "test".into() },
+            update_command(&expected),
+        ] {
+            assert!(request_at(&paths, &socket, command, Some(&expected)).is_err());
+            assert_eq!(fs::read(paths.dir.join("state.json")).unwrap(), saved);
+        }
+        assert!(
+            execute_with(&paths, Some("test"), 101, Some(&expected), |_| panic!(
+                "stale confirmation must not dispatch"
+            ))
+            .is_err()
+        );
+        assert_eq!(fs::read(paths.dir.join("state.json")).unwrap(), saved);
+        let current = paths.state().unwrap().records[0].schedule.clone();
+        let result = request_at(
+            &paths,
+            &socket,
+            Command::Disable { id: "test".into() },
+            Some(&current),
+        )
+        .unwrap();
+        assert_eq!(result["schedule"]["enabled"], false);
+    }
+
+    #[test]
+    fn snapshot_reads_claim_while_dispatch_holds_state_lock() {
+        let (_root, paths) = setup();
+        execute_with(&paths, Some("test"), 101, None, |_| {
+            let dir = paths.dir.clone();
+            let (send, receive) = std::sync::mpsc::channel();
+            thread::spawn(move || {
+                let result = Paths::at(dir).and_then(|paths| snapshot_at(&paths));
+                let _ = send.send(result);
+            });
+            let snapshot = receive
+                .recv_timeout(Duration::from_secs(2))
+                .expect("snapshot blocked on dispatch")
+                .unwrap();
+            assert!(!snapshot.running);
+            assert!(snapshot.records[0].recovery_needed);
+            assert_eq!(
+                snapshot.records[0].last_outcome.as_ref().unwrap().status,
+                "uncertain"
+            );
+            Ok(serde_json::json!({"submitted": true, "completed": false}))
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn worker_acquisition_distinguishes_transient_probe_from_live_worker() {
+        let (_root, paths) = setup();
+        let probe = paths.lock("worker.lock").unwrap();
+        assert!(!snapshot_at(&paths).unwrap().running);
+        let dir = paths.dir.clone();
+        let (send, receive) = std::sync::mpsc::channel();
+        let contender = thread::spawn(move || {
+            let paths = Paths::at(dir).unwrap();
+            let _ = send.send(acquire_worker(&paths).unwrap());
+        });
+        let premature = receive.recv_timeout(Duration::from_millis(50));
+        drop(probe);
+        contender.join().unwrap();
+        assert!(matches!(
+            premature,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+        ));
+        let acquired = receive.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(
+            acquired.is_some(),
+            "probe contention must not report an existing worker"
+        );
+        paths
+            .save(
+                "worker.json",
+                &Worker {
+                    pid: std::process::id(),
+                    start: process_start(std::process::id()).unwrap(),
+                    id: "owned-test-worker".into(),
+                },
+            )
+            .unwrap();
+        assert!(snapshot_at(&paths).unwrap().running);
+        assert!(acquire_worker(&paths).unwrap().is_none());
+        drop(acquired);
+        assert!(!snapshot_at(&paths).unwrap().running);
     }
 }
