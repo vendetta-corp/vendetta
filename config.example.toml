@@ -38,7 +38,10 @@ include_title = false # Opt in to sending conversation titles, which may be priv
 # Topic titles start with ▶ running / ✓ ready / ■ exited; no automatic ready notices.
 # New OMP/Codex topics wait for a confirmed conversation/session ID.
 # Text, voice, and photo prompts also reach running agents normally.
-# /queue <prompt> uses OMP's native follow-up queue in a live OMP topic.
+# /queue <prompt> (/q alias) uses OMP's native follow-up queue in a live OMP topic.
+# Unknown slash commands reach the provider literally, with normal input guards.
+# Own @bot suffix is stripped; commands addressed to another bot are ignored.
+# Known commands with invalid arguments stay local; send commands without media/replies.
 # Questions, approvals, unknown state, and identity changes still block input.
 # Telegram /stop sends SIGTERM once; the saved conversation/topic remain restorable.
 # Telegram /delete requires Yes/No confirmation before exact shutdown/topic deletion.
@@ -102,6 +105,19 @@ include_title = false # Opt in to sending conversation titles, which may be priv
 # Literal argv, token-only stdout, 16 KiB limit; lookup shares the transcription deadline.
 # language = "en" # Omit for automatic language detection.
 # timeout_seconds = 60 # 1–120; voice notes are limited to 20 MiB and five minutes.
+# Optional Telegram text-to-speech: /transcribe reads the latest fully delivered
+# OMP/Codex final as a WAV attachment, including an exact saved final after restart.
+# Uses subscription GPT-Live WebRTC, never the paid Audio API. No paid fallback.
+# Requires Python >=3.11 and src/speech/requirements.txt in a dedicated venv.
+# The voice model may paraphrase; not suitable for verbatim/safety-critical readings.
+# [messaging.speech]
+# python = "/home/YOU/.local/share/muxscope/speech-venv/bin/python"
+# token = { command = ["omp", "token", "openai-codex", "--account", "1"] }
+# token = { env = "SPEECH_ACCESS_TOKEN" } # Alternative; no automatic refresh.
+# voice = "cove" # arbor, breeze, cove, ember, juniper, maple, sol, spruce, vale
+# timeout_seconds = 120 # 1–360, including credential lookup.
+# Whole final <=32 KiB UTF-8; audio <=5 minutes. No truncation or automatic retry.
+# One async request at a time; uncertain uploads never replay or block normal input.
 
 [tabs]
 # Optional tmux tab labels: muxscope tabs start (see integrations/tmux-tabs.conf).

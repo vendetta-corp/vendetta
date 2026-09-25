@@ -1,0 +1,4 @@
+# Python 3.11+; isolated venv supported through messaging.speech.python.
+aiortc==1.15.0
+aiohttp==3.14.3
+av==17.1.0

@@ -905,6 +905,9 @@ impl Control {
                         if !message.image_refs.is_empty() {
                             value["image_refs"] = json!(message.image_refs);
                         }
+                        if let Some(reference) = &message.final_reference {
+                            value["final_reference"] = json!(reference);
+                        }
                         value
                     })
                     .collect();

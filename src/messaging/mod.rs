@@ -25,6 +25,7 @@ pub struct Settings {
     pub telegram: Option<TelegramSettings>,
     pub discord: Option<DiscordSettings>,
     pub(crate) transcription: Option<crate::transcription::Settings>,
+    pub(crate) speech: Option<crate::speech::Settings>,
 }
 
 #[derive(Clone, Deserialize)]
@@ -53,6 +54,9 @@ impl Settings {
 pub fn validate(settings: &Settings) -> Result<()> {
     if let Some(transcription) = &settings.transcription {
         crate::transcription::validate(transcription)?;
+    }
+    if let Some(speech) = &settings.speech {
+        crate::speech::validate(speech)?;
     }
     if settings.enabled() {
         ensure!(
@@ -191,10 +195,21 @@ pub(crate) enum StatusCreateOutcome {
     Uncertain,
 }
 
+/// Independent, bounded media delivery; never owns router checkpoints.
+pub(crate) trait AudioSender: Send {
+    fn send(&mut self, destination: &Destination, audio: &crate::speech::Audio) -> Result<()>;
+}
+
 pub(crate) trait Transport: Send {
     fn platform(&self) -> &str;
     fn account(&self) -> &str;
     fn owner(&self) -> &str;
+    fn bot_username(&self) -> Option<&str> {
+        None
+    }
+    fn audio_sender(&self) -> Result<Box<dyn AudioSender>> {
+        anyhow::bail!("Speech delivery is not supported by this transport")
+    }
     fn poll(
         &mut self,
         offset: Option<i64>,
@@ -330,6 +345,7 @@ impl Runtime {
             let directory = directory.clone();
             let socket = socket.clone();
             let transcription = settings.transcription.clone();
+            let speech = settings.speech.clone();
             let master_project = settings.master_project.clone();
             let name = backend.name();
             let thread = thread::Builder::new()
@@ -347,8 +363,11 @@ impl Runtime {
                             );
                             let transcriber = transcription.as_ref()
                                 .map(crate::transcription::create).transpose()?;
-                            router::Router::new(path, control, transport,
-                                master_project.clone(), shutdown.clone(), transcriber)
+                            let mut router = router::Router::new(path, control, transport,
+                                master_project.clone(), shutdown.clone(), transcriber)?;
+                            router.configure_speech(speech.as_ref()
+                                .map(crate::speech::create).transpose()?);
+                            Ok(router)
                         })();
                         match connected {
                             Ok(mut router) => {

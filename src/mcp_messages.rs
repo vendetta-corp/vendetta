@@ -42,6 +42,7 @@ pub(crate) struct Message {
     pub text: String,
     pub images: Vec<MessageImage>,
     pub image_refs: Vec<String>,
+    pub final_reference: Option<FinalReference>,
 }
 
 #[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
@@ -83,6 +84,177 @@ struct Cursor {
     anchor: u64,
     text_offset: usize,
     line_hash: Option<u64>,
+}
+
+const MAX_FINAL_TEXT_BYTES: usize = 1024 * 1024;
+
+/// Durable identity only: never contains assistant text or image data.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct FinalReference {
+    pub provider: String,
+    pub session_id: String,
+    pub conversation: String,
+    pub path: PathBuf,
+    pub record_id: String,
+    pub digest: String,
+    pub offset: u64,
+    pub device: u64,
+    pub inode: u64,
+}
+
+impl FinalReference {
+    pub fn validate(&self) -> Result<()> {
+        ensure!(supports(&self.provider), "Unsupported final provider");
+        ensure!(
+            !self.session_id.is_empty()
+                && self.session_id.len() <= MAX_CURSOR_BYTES
+                && !self.conversation.is_empty()
+                && self.conversation.len() <= MAX_CURSOR_BYTES
+                && !self.record_id.is_empty()
+                && self.record_id.len() <= MAX_MESSAGE_ID_BYTES
+                && self.path.is_absolute()
+                && self.path.as_os_str().len() <= MAX_CURSOR_BYTES
+                && self.digest.len() == 64
+                && self.digest.bytes().all(|byte| byte.is_ascii_hexdigit()),
+            "Invalid final reference"
+        );
+        Ok(())
+    }
+
+    fn record_digest(&self, line: &[u8]) -> String {
+        let mut digest = Sha256::new();
+        for part in [
+            self.provider.as_bytes(),
+            self.session_id.as_bytes(),
+            self.conversation.as_bytes(),
+            self.path.as_os_str().as_bytes(),
+            self.record_id.as_bytes(),
+        ] {
+            digest.update((part.len() as u64).to_le_bytes());
+            digest.update(part);
+        }
+        digest.update(line);
+        format!("{:x}", digest.finalize())
+    }
+}
+
+/// Reopen only this transcript and require one unchanged final record.
+/// OMP may relocate the record during an atomic rewrite, but never replace it.
+pub(crate) fn read_final(reference: &FinalReference) -> Result<String> {
+    reference.validate()?;
+    let mut file = OpenOptions::new()
+        .read(true)
+        .custom_flags(NOFOLLOW | NONBLOCK)
+        .open(&reference.path)
+        .context("Exact final transcript is unavailable")?;
+    let metadata = file.metadata()?;
+    ensure!(
+        metadata.is_file()
+            && metadata.dev() == reference.device
+            && (reference.provider == "omp" || metadata.ino() == reference.inode),
+        "Final transcript identity changed"
+    );
+    ensure!(
+        tmux::session_metadata_file(&mut file, &reference.provider, &reference.session_id)
+            .is_some(),
+        "Final transcript header does not match"
+    );
+    let anchored = metadata.ino() == reference.inode;
+    let start = if anchored {
+        reference.offset
+    } else {
+        metadata.len().saturating_sub(MAX_SCAN_BYTES)
+    };
+    ensure!(start < metadata.len(), "Exact final record is unavailable");
+    file.seek(SeekFrom::Start(start))?;
+    let mut reader = BufReader::new((&mut file).take(metadata.len() - start));
+    let mut line = Vec::new();
+    let mut offset = start;
+    if !anchored && start != 0 {
+        // The bounded recovery window can begin inside a record. Never treat
+        // that suffix as an independently identified transcript record.
+        offset += reader.read_until(b'\n', &mut line)? as u64;
+    }
+    let mut found = None;
+    while offset < metadata.len() {
+        line.clear();
+        let count = (&mut reader)
+            .take((MAX_LINE_BYTES + 1) as u64)
+            .read_until(b'\n', &mut line)?;
+        ensure!(
+            count <= MAX_LINE_BYTES,
+            "Final transcript record exceeds safety limit"
+        );
+        if !line.ends_with(b"\n") {
+            // Newer incomplete appends do not invalidate an earlier final.
+            break;
+        }
+        let value: Value =
+            serde_json::from_slice(&line).context("Invalid final transcript record")?;
+        let id = if reference.provider == "codex" {
+            value["payload"]["id"]
+                .as_str()
+                .or_else(|| value["id"].as_str())
+        } else {
+            value["id"].as_str()
+        };
+        let id = id
+            .filter(|id| !id.is_empty() && id.len() <= MAX_MESSAGE_ID_BYTES)
+            .map(str::to_owned)
+            .unwrap_or_else(|| fallback_id(&reference.provider, offset, hash_bytes(&line)));
+        if id == reference.record_id {
+            ensure!(found.is_none(), "Final record is ambiguous");
+            ensure!(
+                (reference.provider == "omp" || offset == reference.offset)
+                    && reference.record_digest(&line) == reference.digest,
+                "Final record changed"
+            );
+            let (content, text_type) = if reference.provider == "omp" {
+                (&value["message"]["content"], "text")
+            } else {
+                (&value["payload"]["content"], "output_text")
+            };
+            let text_bytes: usize = content
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|block| block["type"] == text_type)
+                .filter_map(|block| block["text"].as_str())
+                .map(str::len)
+                .sum();
+            ensure!(
+                text_bytes > 0 && text_bytes <= MAX_FINAL_TEXT_BYTES,
+                "Full final text exceeds the speech reference limit or is empty"
+            );
+            // A zero text end suppresses image/blob resolution. Only the
+            // existing final-only parsers can supply speech text.
+            let message = match reference.provider.as_str() {
+                "omp" => parse_omp(&value, offset, hash_bytes(&line), None, 0)?,
+                "codex" => parse_codex(&value, offset, hash_bytes(&line)),
+                _ => None,
+            }
+            .context("Referenced record is not a final answer")?;
+            ensure!(
+                !message.text.trim().is_empty() && message.text.len() <= MAX_FINAL_TEXT_BYTES,
+                "Full final text exceeds the speech reference limit or is empty"
+            );
+            found = Some(message.text);
+        }
+        if anchored {
+            break;
+        }
+        offset += count as u64;
+    }
+    drop(reader);
+    let after = file.metadata()?;
+    ensure!(
+        same_blob_metadata(&metadata, &after)
+            && tmux::session_metadata_file(&mut file, &reference.provider, &reference.session_id)
+                .is_some(),
+        "Final transcript changed while reading"
+    );
+    found.context("Exact final record is unavailable")
 }
 
 pub(crate) fn supports(provider: &str) -> bool {
@@ -170,6 +342,7 @@ pub(crate) fn read(
             provider,
             current_len,
             blob_root.as_deref(),
+            &path,
         )? {
             scan
         } else {
@@ -622,6 +795,7 @@ fn scan(
     provider: &str,
     len: u64,
     blob_root: Option<&Path>,
+    path: &Path,
 ) -> Result<Option<Scan>> {
     file.seek(SeekFrom::Start(cursor.offset))?;
     // Snapshot the length so an active writer cannot make one call unbounded.
@@ -706,6 +880,23 @@ fn scan(
                 result.has_more = true;
                 break;
             }
+            let final_reference = if end == message_len {
+                let mut reference = FinalReference {
+                    provider: provider.into(),
+                    session_id: cursor.session_id.clone(),
+                    conversation: cursor.conversation.clone(),
+                    path: path.to_owned(),
+                    record_id: message.id.clone(),
+                    digest: String::new(),
+                    offset: result.offset,
+                    device: cursor.device,
+                    inode: cursor.inode,
+                };
+                reference.digest = reference.record_digest(&line);
+                Some(reference)
+            } else {
+                None
+            };
             let fragmented = result.text_offset != 0 || end < message_len;
             let id = if fragmented {
                 format!(
@@ -728,6 +919,7 @@ fn scan(
                 text,
                 images: message.images,
                 image_refs: message.image_refs,
+                final_reference,
             });
             if end < message_len {
                 result.text_offset = end;
@@ -811,7 +1003,7 @@ fn parse_omp(
     );
     // Resolve only on the final text fragment. Earlier continuations neither
     // read blobs nor emit images; v2 text-only cursors remain compatible.
-    let images = if text.len() <= text_end {
+    let images = if text_end != 0 && text.len() <= text_end {
         content
             .iter()
             .filter(|block| block["type"] == "image")
@@ -830,6 +1022,7 @@ fn parse_omp(
         text,
         images,
         image_refs: Vec::new(),
+        final_reference: None,
     }))
 }
 
@@ -1056,6 +1249,7 @@ fn parse_codex(value: &Value, line_start: u64, line_hash: u64) -> Option<Message
         text,
         images: Vec::new(),
         image_refs: Vec::new(),
+        final_reference: None,
     })
 }
 
@@ -1197,6 +1391,269 @@ mod tests {
             value["id"] = json!(id);
         }
         format!("{value}\n")
+    }
+
+    #[test]
+    fn final_reference_multipart_restart_and_exact_identity() {
+        let dir = tempfile::tempdir().unwrap();
+        for provider in ["omp", "codex"] {
+            let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+            let header = if provider == "omp" {
+                omp_header("final-reference", dir.path())
+            } else {
+                codex_header("final-reference", dir.path())
+            };
+            write!(file, "{header}").unwrap();
+            let base = read(
+                provider,
+                "final-reference",
+                "conversation",
+                Some(file.path()),
+                None,
+            )
+            .unwrap();
+            let text = format!("{}\nEXACT END", "文".repeat(MAX_TEXT_BYTES / 3 + 1));
+            let record = if provider == "omp" {
+                omp_message(
+                    Some("full-final"),
+                    "stop",
+                    json!([
+                        {"type":"thinking","thinking":"PRIVATE_REASONING"},
+                        {"type":"text","text":text}
+                    ]),
+                )
+            } else {
+                codex_message(
+                    Some("full-final"),
+                    "final_answer",
+                    json!([
+                        {"type":"reasoning","text":"PRIVATE_REASONING"},
+                        {"type":"output_text","text":text}
+                    ]),
+                )
+            };
+            write!(file, "{record}").unwrap();
+            let first = read(
+                provider,
+                "final-reference",
+                "conversation",
+                Some(file.path()),
+                Some(&base.cursor),
+            )
+            .unwrap();
+            assert!(first.has_more);
+            assert!(first.messages[0].final_reference.is_none());
+            let last = read(
+                provider,
+                "final-reference",
+                "conversation",
+                Some(file.path()),
+                Some(&first.cursor),
+            )
+            .unwrap();
+            assert_eq!(
+                first.messages[0].text.clone() + &last.messages[0].text,
+                text
+            );
+            let reference = last.messages[0].final_reference.as_ref().unwrap();
+            let persisted = serde_json::to_string(reference).unwrap();
+            assert!(!persisted.contains("EXACT END"));
+            assert!(!persisted.contains("PRIVATE_REASONING"));
+            let restored: FinalReference = serde_json::from_str(&persisted).unwrap();
+            assert_eq!(read_final(&restored).unwrap(), text);
+            assert!(
+                read(
+                    provider,
+                    "final-reference",
+                    "conversation",
+                    Some(file.path()),
+                    None
+                )
+                .unwrap()
+                .messages
+                .is_empty()
+            );
+            let mut wrong = restored.clone();
+            wrong.session_id = "wrong-session".into();
+            assert!(read_final(&wrong).is_err());
+            wrong = restored.clone();
+            wrong.conversation = "wrong-conversation".into();
+            assert!(read_final(&wrong).is_err());
+            fs::write(
+                file.path(),
+                format!("{header}{}", record.replace("EXACT END", "CHANGED END")),
+            )
+            .unwrap();
+            assert!(read_final(&restored).is_err());
+            fs::write(file.path(), format!("{header}{record}{record}")).unwrap();
+            // Unchanged inode plus exact offset still identifies the delivered
+            // record, even when a later record reuses its provider ID.
+            assert_eq!(read_final(&restored).unwrap(), text);
+        }
+    }
+
+    #[test]
+    fn final_reference_omp_rewrite_and_missing_image_blob() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("session.jsonl");
+        let header = omp_header("rewrite-final", dir.path());
+        fs::write(&path, &header).unwrap();
+        let base = read("omp", "rewrite-final", "conversation", Some(&path), None).unwrap();
+        let record = omp_message(
+            Some("exact"),
+            "stop",
+            json!([{"type":"text","text":"Full final"}]),
+        );
+        fs::write(&path, format!("{header}{record}")).unwrap();
+        let delivered = read(
+            "omp",
+            "rewrite-final",
+            "conversation",
+            Some(&path),
+            Some(&base.cursor),
+        )
+        .unwrap();
+        let mut reference = delivered.messages[0].final_reference.clone().unwrap();
+        let replacement = dir.path().join("replacement");
+        fs::write(&replacement, format!("{header}{}{record}", progress_user())).unwrap();
+        fs::rename(&replacement, &path).unwrap();
+        assert_eq!(read_final(&reference).unwrap(), "Full final");
+        fs::write(&path, format!("{header}{record}{record}")).unwrap();
+        assert!(read_final(&reference).is_err());
+        // Deliberately unavailable image data must not be opened by text-only
+        // rereads, even when the exact final has an explicit image block.
+        let with_image = omp_message(
+            Some("exact"),
+            "stop",
+            json!([
+                {"type":"text","text":"Full final"},
+                {"type":"image","mimeType":"image/png","data":"blob:missing"}
+            ]),
+        );
+        reference.digest = reference.record_digest(with_image.as_bytes());
+        fs::write(&path, format!("{header}{with_image}")).unwrap();
+        assert_eq!(read_final(&reference).unwrap(), "Full final");
+        fs::write(
+            &path,
+            format!("{}{with_image}", omp_header("wrong", dir.path())),
+        )
+        .unwrap();
+        assert!(read_final(&reference).is_err());
+    }
+
+    #[test]
+    fn final_reference_large_transcript_and_newer_partial_append() {
+        let dir = tempfile::tempdir().unwrap();
+        for provider in ["omp", "codex"] {
+            let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+            let header = if provider == "omp" {
+                omp_header("large-final", dir.path())
+            } else {
+                codex_header("large-final", dir.path())
+            };
+            let padding = format!(
+                "{}\n",
+                json!({
+                    "type":"custom", "padding":"x".repeat(MAX_SCAN_BYTES as usize)
+                })
+            );
+            write!(file, "{header}{padding}").unwrap();
+            let base = read(
+                provider,
+                "large-final",
+                "conversation",
+                Some(file.path()),
+                None,
+            )
+            .unwrap();
+            let record = if provider == "omp" {
+                omp_message(
+                    Some("target"),
+                    "stop",
+                    json!([{"type":"text","text":"Exact full final"}]),
+                )
+            } else {
+                codex_message(
+                    Some("target"),
+                    "final_answer",
+                    json!([{"type":"output_text","text":"Exact full final"}]),
+                )
+            };
+            write!(file, "{record}").unwrap();
+            let result = read(
+                provider,
+                "large-final",
+                "conversation",
+                Some(file.path()),
+                Some(&base.cursor),
+            )
+            .unwrap();
+            let reference = result.messages[0].final_reference.as_ref().unwrap();
+            assert_eq!(read_final(reference).unwrap(), "Exact full final");
+            write!(file, "{{\"type\":\"unfinished").unwrap();
+            assert_eq!(read_final(reference).unwrap(), "Exact full final");
+            if provider == "omp" {
+                let replacement = dir.path().join("large-replacement");
+                fs::write(
+                    &replacement,
+                    format!(
+                        "{header}{padding}{}{record}{{\"type\":\"unfinished",
+                        progress_user()
+                    ),
+                )
+                .unwrap();
+                fs::rename(&replacement, file.path()).unwrap();
+                assert_eq!(read_final(reference).unwrap(), "Exact full final");
+                fs::write(file.path(), format!("{header}{padding}{record}{record}")).unwrap();
+                assert!(read_final(reference).is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn final_reference_rejects_oversized_full_text_without_partial_reference() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+        write!(file, "{}", omp_header("too-long", dir.path())).unwrap();
+        let mut cursor = read("omp", "too-long", "conversation", Some(file.path()), None)
+            .unwrap()
+            .cursor;
+        let text = "x".repeat(MAX_FINAL_TEXT_BYTES + 1);
+        write!(
+            file,
+            "{}",
+            omp_message(
+                Some("oversized"),
+                "stop",
+                json!([{"type":"text","text":text}])
+            )
+        )
+        .unwrap();
+        let mut delivered = String::new();
+        loop {
+            let result = read(
+                "omp",
+                "too-long",
+                "conversation",
+                Some(file.path()),
+                Some(&cursor),
+            )
+            .unwrap();
+            for message in result.messages {
+                if result.has_more {
+                    assert!(message.final_reference.is_none());
+                } else {
+                    let reference = message.final_reference.as_ref().unwrap();
+                    assert!(read_final(reference).is_err());
+                }
+                delivered.push_str(&message.text);
+            }
+            cursor = result.cursor;
+            if !result.has_more {
+                break;
+            }
+        }
+        assert_eq!(delivered, text);
     }
 
     fn progress_user() -> String {
@@ -2233,18 +2690,18 @@ mod tests {
             Some(&base.cursor),
         )
         .unwrap();
+        assert_eq!(result.messages.len(), 1);
+        assert_eq!(result.messages[0].id, "photo");
+        assert!(result.messages[0].text.is_empty());
         assert_eq!(
-            result.messages,
-            [Message {
-                id: "photo".into(),
-                text: String::new(),
-                images: vec![MessageImage {
-                    mime_type: "image/png".into(),
-                    data: PNG.into()
-                }],
-                image_refs: Vec::new(),
+            result.messages[0].images,
+            vec![MessageImage {
+                mime_type: "image/png".into(),
+                data: PNG.into(),
             }]
         );
+        assert!(result.messages[0].image_refs.is_empty());
+        assert!(read_final(result.messages[0].final_reference.as_ref().unwrap()).is_err());
         let end = read(
             "omp",
             "images",
@@ -2757,15 +3214,11 @@ mod tests {
             Some(&base.cursor),
         )
         .unwrap();
-        assert_eq!(
-            result.messages,
-            [Message {
-                id: "final".into(),
-                text: "    yes\n".into(),
-                images: Vec::new(),
-                image_refs: Vec::new(),
-            }]
-        );
+        assert_eq!(result.messages.len(), 1);
+        assert_eq!(result.messages[0].id, "final");
+        assert_eq!(result.messages[0].text, "    yes\n");
+        assert!(result.messages[0].images.is_empty());
+        assert!(result.messages[0].image_refs.is_empty());
 
         let mut codex = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
         write!(codex, "{}", codex_header("codex-filter", dir.path())).unwrap();
@@ -2808,15 +3261,11 @@ mod tests {
             Some(&base.cursor),
         )
         .unwrap();
-        assert_eq!(
-            result.messages,
-            [Message {
-                id: "final".into(),
-                text: "\tyes\n".into(),
-                images: Vec::new(),
-                image_refs: Vec::new(),
-            }]
-        );
+        assert_eq!(result.messages.len(), 1);
+        assert_eq!(result.messages[0].id, "final");
+        assert_eq!(result.messages[0].text, "\tyes\n");
+        assert!(result.messages[0].images.is_empty());
+        assert!(result.messages[0].image_refs.is_empty());
     }
 
     #[test]
@@ -3080,15 +3529,11 @@ mod tests {
             Some(&first.cursor),
         )
         .unwrap();
-        assert_eq!(
-            second.messages,
-            [Message {
-                id: "after".into(),
-                text: "visible".into(),
-                images: Vec::new(),
-                image_refs: Vec::new(),
-            }]
-        );
+        assert_eq!(second.messages.len(), 1);
+        assert_eq!(second.messages[0].id, "after");
+        assert_eq!(second.messages[0].text, "visible");
+        assert!(second.messages[0].images.is_empty());
+        assert!(second.messages[0].image_refs.is_empty());
         assert!(!second.has_more);
     }
 

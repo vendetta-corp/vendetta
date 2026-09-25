@@ -33,7 +33,8 @@ const RENAME_RECHECK: Duration = Duration::from_secs(30);
 // Linux flags, matching the notification worker's no-follow state handling.
 const NOFOLLOW: i32 = 0x20000;
 const NONBLOCK: i32 = 0x800;
-const HELP: &str = "Agent messaging commands:\n/agents — list live agents and providers\n/help — show this menu\n/status — inspect the selected agent's state\n/read — read an untrusted terminal snapshot\n/photo <path> — send an exact local image file back to this topic\n/queue <prompt> — use native OMP queueing in a live OMP topic\n/stop — Telegram: terminate the exact agent with SIGTERM, preserving its conversation and topic; Discord: interrupt only\n/delete — ask Yes/No before terminating this exact agent and deleting its topic and all messages\n\nSend text or a JPEG/PNG/WebP photo (up to 8 MiB) in an agent topic. Text, voice, and photos reach idle, ready, or running agents through normal prompt submission, without sending a separate interrupt. Questions, approvals, unknown state, and changed identities still block input. With transcription configured, voice notes (up to 20 MiB and five minutes) become text prompts; spoken commands stay literal. OMP/OpenCode use native images; other providers receive a private file reference. Answer native OMP/OpenCode questions with buttons, Other, and OMP notes, not voice. Root messages target only a unique configured Master. Provider approvals remain local. /delete works only inside a bound topic, not the root chat or a question reply. Ordinary exit and Telegram /stop preserve conversations; send a new prompt in the topic to restore the exact saved conversation. Shutdown never escalates to SIGKILL or retries uncertain operations.";
+#[path = "commands.rs"]
+mod commands;
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -71,6 +72,8 @@ struct Message {
     images: Vec<crate::mcp_messages::MessageImage>,
     #[serde(default)]
     image_refs: Vec<String>,
+    #[serde(default)]
+    final_reference: Option<crate::mcp_messages::FinalReference>,
 }
 
 #[derive(Deserialize)]
@@ -217,6 +220,11 @@ struct Topic {
     control: Option<StatusControl>,
     #[serde(default)]
     latest_reply: Option<String>,
+    #[serde(default)]
+    final_reference: Option<crate::mcp_messages::FinalReference>,
+    // Separate from prompt/final delivery: an uncertain upload never blocks either.
+    #[serde(default)]
+    speech_intent: Option<SpeechBinding>,
     #[serde(default)]
     project: String,
     #[serde(default)]
@@ -542,6 +550,24 @@ impl State {
             }
         }
         for topic in &self.topics {
+            if let Some(reference) = &topic.final_reference {
+                reference.validate()?;
+                ensure!(
+                    reference.provider == topic.provider
+                        && reference.conversation == topic.conversation_key,
+                    "Invalid delivered final identity"
+                );
+            }
+            if let Some(intent) = &topic.speech_intent {
+                intent.reference.validate()?;
+                ensure!(
+                    intent.conversation_key == topic.conversation_key
+                        && topic.destination.as_ref() == Some(&intent.destination)
+                        && intent.reference.conversation == topic.conversation_key
+                        && intent.reference.provider == topic.provider,
+                    "Invalid speech delivery intent"
+                );
+            }
             ensure!(
                 topic.card.as_ref().is_none_or(valid_receipt)
                     && topic
@@ -817,12 +843,40 @@ struct DeleteConfirmation {
     token: String,
 }
 
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct SpeechBinding {
+    conversation_key: String,
+    destination: Destination,
+    reference: crate::mcp_messages::FinalReference,
+}
+
+type SynthesisResult = (
+    Box<dyn crate::speech::Synthesizer>,
+    Box<dyn super::AudioSender>,
+    Result<crate::speech::Audio>,
+);
+
+enum SpeechJob {
+    Synthesis {
+        binding: SpeechBinding,
+        worker: std::thread::JoinHandle<SynthesisResult>,
+    },
+    Upload {
+        binding: SpeechBinding,
+        worker: std::thread::JoinHandle<Result<()>>,
+    },
+}
+
 pub(crate) struct Router {
     store: StateFile,
     state: State,
     control: Backend,
     transport: Box<dyn Transport>,
     transcriber: Option<Box<dyn crate::transcription::Transcriber>>,
+    synthesizer: Option<Box<dyn crate::speech::Synthesizer>>,
+    speech_job: Option<SpeechJob>,
+    speech_stop: Arc<AtomicBool>,
     master_project: String,
     stop: Arc<AtomicBool>,
     handles: HashMap<String, Agent>,
@@ -886,6 +940,9 @@ impl Router {
             control,
             transport,
             transcriber,
+            synthesizer: None,
+            speech_job: None,
+            speech_stop: Arc::new(AtomicBool::new(false)),
             master_project,
             stop,
             handles: HashMap::new(),
@@ -902,6 +959,138 @@ impl Router {
             delete_confirmations: HashMap::new(),
             local_deletions: HashSet::new(),
         })
+    }
+
+    pub(crate) fn configure_speech(
+        &mut self,
+        synthesizer: Option<Box<dyn crate::speech::Synthesizer>>,
+    ) {
+        self.synthesizer = synthesizer;
+    }
+
+    fn speech_binding_index(&self, binding: &SpeechBinding) -> Option<usize> {
+        self.state.topics.iter().position(|topic| {
+            topic.conversation_key == binding.conversation_key
+                && topic.destination.as_ref() == Some(&binding.destination)
+                && topic.final_reference.as_ref() == Some(&binding.reference)
+                && !topic.deleted
+                && !topic.superseded
+                && !topic.closing
+                && !self.local_deletions.contains(&binding.conversation_key)
+        })
+    }
+
+    fn queue_speech(&mut self, index: usize, destination: &Destination) -> Result<()> {
+        if self.transport.platform() != "telegram" || destination.thread.is_none() {
+            return self.notice(
+                destination,
+                "Use /transcribe inside an exact bound Telegram agent topic.",
+            );
+        }
+        if self.speech_job.is_some() {
+            return self.notice(destination, "Speech is busy. Wait for the current request to finish; this request was not queued.");
+        }
+        if self.synthesizer.is_none() {
+            return self.notice(
+                destination,
+                "Subscription speech is not configured. Nothing was generated.",
+            );
+        }
+        let topic = &self.state.topics[index];
+        if topic.speech_intent.is_some() {
+            return self.notice(destination, "An earlier audio upload is uncertain and will never be replayed. Inspect the conversation and speech delivery state.");
+        }
+        let Some(reference) = topic.final_reference.clone() else {
+            return self.notice(
+                destination,
+                "No fully confirmed exact OMP/Codex final is available in this topic.",
+            );
+        };
+        let binding = SpeechBinding {
+            conversation_key: topic.conversation_key.clone(),
+            destination: destination.clone(),
+            reference,
+        };
+        if self.speech_binding_index(&binding).is_none() {
+            return self.notice(destination, "This speech target is deleted, superseded, closing, or no longer bound. Nothing was generated.");
+        }
+        let sender = self.transport.audio_sender()?;
+        let mut synthesizer = self.synthesizer.take().expect("checked speech provider");
+        let reference = binding.reference.clone();
+        let stop = Arc::clone(&self.speech_stop);
+        let worker = std::thread::spawn(move || {
+            let result = (|| {
+                ensure!(!stop.load(Ordering::Acquire), "Speech cancelled");
+                let text = crate::mcp_messages::read_final(&reference)?;
+                ensure!(
+                    !text.trim().is_empty() && text.len() <= 32768,
+                    "The complete final exceeds the speech text bound or is empty"
+                );
+                synthesizer.synthesize(&text, &stop)
+            })();
+            (synthesizer, sender, result)
+        });
+        self.speech_job = Some(SpeechJob::Synthesis { binding, worker });
+        Ok(())
+    }
+
+    fn poll_speech(&mut self) -> Result<()> {
+        let ready = match &self.speech_job {
+            Some(SpeechJob::Synthesis { worker, .. }) => worker.is_finished(),
+            Some(SpeechJob::Upload { worker, .. }) => worker.is_finished(),
+            None => false,
+        };
+        if !ready {
+            return Ok(());
+        }
+        match self.speech_job.take().expect("finished speech job") {
+            SpeechJob::Synthesis { binding, worker } => {
+                let Ok((synthesizer, mut sender, result)) = worker.join() else {
+                    return self.notice(
+                        &binding.destination,
+                        "Speech generation failed. No audio was uploaded.",
+                    );
+                };
+                self.synthesizer = Some(synthesizer);
+                let Some(index) = self.speech_binding_index(&binding) else {
+                    return Ok(());
+                };
+                let audio = match result {
+                    Ok(audio) => audio,
+                    Err(_) => return self.notice(&binding.destination, "Speech generation failed: the exact full final may be unavailable, empty, over 32 KiB, or the subscription service failed. No audio was uploaded."),
+                };
+                ensure!(
+                    self.state.topics[index].speech_intent.is_none(),
+                    "Uncertain audio upload is not replayable"
+                );
+                self.state.topics[index].speech_intent = Some(binding.clone());
+                self.save()?;
+                self.active()?;
+                let destination = binding.destination.clone();
+                let stop = Arc::clone(&self.speech_stop);
+                let worker = std::thread::spawn(move || {
+                    ensure!(!stop.load(Ordering::Acquire), "Speech upload cancelled");
+                    sender.send(&destination, &audio)
+                });
+                self.speech_job = Some(SpeechJob::Upload { binding, worker });
+            }
+            SpeechJob::Upload { binding, worker } => {
+                if matches!(worker.join(), Ok(Ok(())))
+                    && let Some(topic) = self.state.topics.iter_mut().find(|topic| {
+                        topic.conversation_key == binding.conversation_key
+                            && topic.speech_intent.as_ref().is_some_and(|intent| {
+                                intent.destination == binding.destination
+                                    && intent.reference == binding.reference
+                            })
+                    })
+                {
+                    topic.speech_intent = None;
+                    self.save()?;
+                }
+                // Failure retains only the upload intent, without blocking input/finals.
+            }
+        }
+        Ok(())
     }
 
     fn valid_incoming_destination(&self, destination: &Destination) -> bool {
@@ -1866,6 +2055,9 @@ impl Router {
             let _ = self.sync_status(observed.as_deref().ok());
             self.active()?;
         }
+        if discovery.is_ok() {
+            self.poll_speech()?;
+        }
         ensure!(
             !failed,
             "Messaging reconciliation or owner update failed; retained intents and cursors were not replayed"
@@ -2453,33 +2645,56 @@ impl Router {
         {
             return self.notice(&update.destination, "Send voice notes separately from text, photos, and question answers. Nothing was submitted.");
         }
-        let text = update.text.as_deref().unwrap_or_default();
-        let command = (update.photo.is_none()
-            && update.callback.is_none()
-            && update.voice.is_none()
-            && update.reply_voice.is_none()
-            && update.reply_photo.is_none()
-            && update.reply_to.is_none()
-            && text.trim().starts_with('/'))
-        .then(|| text.trim());
-        let queue =
-            command.is_some_and(|command| command == "/queue" || command.starts_with("/queue "));
-        if queue
-            && (update.destination.thread.is_none()
-                || !command.is_some_and(|command| {
-                    command
-                        .strip_prefix("/queue ")
-                        .is_some_and(|prompt| !prompt.trim().is_empty())
-                }))
+        let raw_text = update.text.as_deref().unwrap_or_default();
+        let parsed = commands::parse(raw_text, self.transport.bot_username());
+        let (local, normalized, arguments, slash) = match parsed {
+            commands::Parsed::Plain => (None, std::borrow::Cow::Borrowed(raw_text), "", false),
+            commands::Parsed::OtherBot => return Ok(()),
+            commands::Parsed::Invalid(message) => {
+                return self.notice(&update.destination, &message);
+            }
+            commands::Parsed::Slash {
+                local,
+                text,
+                arguments,
+            } => (local, text, arguments, true),
+        };
+        if slash
+            && (update.photo.is_some()
+                || update.voice.is_some()
+                || update.callback.is_some()
+                || update.reply_voice.is_some()
+                || update.reply_photo.is_some()
+                || update.reply_to.is_some())
         {
+            return self.notice(
+                &update.destination,
+                "Send slash commands separately from media and replies. Nothing was sent.",
+            );
+        }
+        let text = normalized.as_ref();
+        let command = local.map(|name| match name {
+            "help" => "/help",
+            "agents" => "/agents",
+            "status" => "/status",
+            "read" => "/read",
+            "stop" => "/stop",
+            "delete" => "/delete",
+            "photo" => "/photo",
+            "queue" => "/queue",
+            "transcribe" => "/transcribe",
+            _ => unreachable!(),
+        });
+        let queue = local == Some("queue");
+        if queue && update.destination.thread.is_none() {
             return self.notice(
                 &update.destination,
                 "Use /queue <prompt> inside a live OMP agent topic. Nothing was sent.",
             );
         }
-        let photo_path = command.and_then(|command| command.strip_prefix("/photo "));
+        let photo_path = (local == Some("photo")).then_some(arguments);
         if command == Some("/help") {
-            return self.notice(&update.destination, HELP);
+            return self.notice(&update.destination, &commands::help());
         }
         if command == Some("/agents") {
             let agents = self.discover()?;
@@ -2511,22 +2726,21 @@ impl Router {
             }
             return self.notice(&update.destination, &lines.join("\n"));
         }
-        if photo_path.is_none()
-            && !queue
-            && command.is_some_and(|command| {
-                !matches!(command, "/status" | "/read" | "/stop" | "/delete")
-            })
-        {
-            return self.notice(&update.destination, HELP);
-        }
+        // Unknown commands deliberately continue through the normal guarded input path.
         let root = update.destination.thread.is_none();
+        if root && command == Some("/transcribe") {
+            return self.notice(
+                &update.destination,
+                "Use /transcribe inside an exact bound Telegram agent topic.",
+            );
+        }
         if root && command == Some("/delete") {
             return self.notice(&update.destination, "Use /delete inside the exact agent topic you want to remove. The root chat cannot be deleted.");
         }
         let key = if root {
             let agents = self.discover()?;
             let Some(master) = self.master(&agents) else {
-                return self.notice(&update.destination, &format!("No unique Master is configured and live. Open an agent topic to select a target.\n\n{HELP}"));
+                return self.notice(&update.destination, &format!("No unique Master is configured and live. Open an agent topic to select a target.\n\n{}", commands::help()));
             };
             master.conversation_key.clone()
         } else if let Some(topic) = self
@@ -2549,6 +2763,9 @@ impl Router {
         };
         if self.local_deletions.contains(&key) {
             return self.notice(&update.destination, "This conversation has an explicit local deletion request. Routing is blocked; inspect its durable deletion receipt.");
+        }
+        if command == Some("/transcribe") {
+            return self.queue_speech(index, &update.destination);
         }
         let ordinary_prompt = !root
             && command.is_none()
@@ -2707,14 +2924,14 @@ impl Router {
                 "Interrupt sent. This does not approve any terminal prompt.",
             );
         }
-        if queue && (current.question_pending || self.question_state(&current)?.question.is_some())
+        if slash && (current.question_pending || self.question_state(&current)?.question.is_some())
         {
             return self.notice(
                 &update.destination,
-                "Resolve the current OMP question before queueing a prompt. Nothing was sent.",
+                "Resolve the current native question before sending a slash command. Nothing was sent.",
             );
         }
-        if !queue && self.question_update(index, &current, update)? {
+        if !slash && self.question_update(index, &current, update)? {
             return Ok(());
         }
         if text.len() > 65536
@@ -3476,6 +3693,8 @@ impl Router {
             card: None,
             control: None,
             latest_reply: None,
+            final_reference: None,
+            speech_intent: None,
             project: String::new(),
             title: String::new(),
         });
@@ -3857,6 +4076,18 @@ impl Router {
                     }
                     self.state.topics[index].progress[progress_index].chunks = chunk + 1;
                     self.state.topics[index].pending = None;
+                    if chunk + 1 == total_chunks
+                        && let Some(reference) = &message.final_reference
+                    {
+                        reference.validate()?;
+                        ensure!(
+                            reference.provider == agent.provider
+                                && reference.conversation == agent.conversation_key
+                                && reference.session_id == agent.session_id,
+                            "Final reference identity mismatch"
+                        );
+                        self.state.topics[index].final_reference = Some(reference.clone());
+                    }
                     self.save()?;
                     sent += 1;
                 }
@@ -4068,6 +4299,21 @@ fn fingerprint(parts: &[super::Rendered], images: &[Image]) -> Result<String> {
     }
     Ok(format!("{hash:016x}"))
 }
+impl Drop for Router {
+    fn drop(&mut self) {
+        self.speech_stop.store(true, Ordering::Release);
+        if let Some(job) = self.speech_job.take() {
+            match job {
+                SpeechJob::Synthesis { worker, .. } => {
+                    let _ = worker.join();
+                }
+                SpeechJob::Upload { worker, .. } => {
+                    let _ = worker.join();
+                }
+            }
+        }
+    }
+}
 
 #[cfg(test)]
 #[path = "lifecycle_smoke.rs"]
@@ -4083,6 +4329,9 @@ mod tests {
     #[derive(Default)]
     struct Harness {
         status_enabled: bool,
+        audio_uploads: Vec<(Destination, Vec<u8>)>,
+        fail_audio: bool,
+        audio_state_path: Option<PathBuf>,
         telegram: bool,
         fail_callback: bool,
         status_creates: Vec<(Destination, Value)>,
@@ -4189,6 +4438,13 @@ mod tests {
     }
 
     impl Transport for FakeTransport {
+        fn bot_username(&self) -> Option<&str> {
+            Some("owned_bot")
+        }
+        fn audio_sender(&self) -> Result<Box<dyn super::super::AudioSender>> {
+            Ok(Box::new(TestAudioSender(self.0.clone())))
+        }
+
         fn status_root(&self) -> Option<Destination> {
             self.0.lock().status_enabled.then(|| destination(None))
         }
@@ -4599,7 +4855,7 @@ mod tests {
             let mut harness = harness.lock();
             let update = &mut harness.rich_updates[0];
             update.reply_voice = update.voice.take();
-            update.text = Some("/stop".into());
+            update.text = Some("Explain this reply.".into());
         }
         router.tick().unwrap();
         router.tick().unwrap();
@@ -4608,7 +4864,7 @@ mod tests {
         assert_eq!(sent[0].0, "send_message");
         let prompt = sent[0].1["text"].as_str().unwrap();
         assert!(prompt.contains("private quoted voice sentinel"));
-        assert!(prompt.ends_with("/stop"));
+        assert!(prompt.ends_with("Explain this reply."));
         assert_eq!(harness.lock().transcriptions, 1);
         let checkpoint = fs::read_to_string(directory.path().join("state.json")).unwrap();
         assert!(!checkpoint.contains("private quoted voice sentinel"));
@@ -8106,7 +8362,6 @@ mod tests {
         for blocked in [
             "root",
             "empty",
-            "other-command",
             "codex",
             "claude",
             "opencode",
@@ -8143,7 +8398,6 @@ mod tests {
             }
             let text = match blocked {
                 "empty" => "/queue   ",
-                "other-command" => "/queueing task",
                 _ => "/queue private follow-up",
             };
             update(&mut router, &harness, 1, text, blocked == "root");
@@ -8647,7 +8901,7 @@ mod tests {
     }
 
     #[test]
-    fn photo_captions_are_not_commands_and_file_delivery_is_private() {
+    fn photo_captions_preserve_text_and_file_delivery_is_private() {
         let (directory, harness, mut router) = fixture("running");
         let mut other = agent("running");
         other["id"] = json!("live-b");
@@ -8665,7 +8919,7 @@ mod tests {
             let mut update = rich_update(sequence as i64, topic.destination.clone().unwrap());
             update.text = Some(
                 if topic.provider == "omp" {
-                    "/stop"
+                    "Explain this photo."
                 } else {
                     "private photo sentinel"
                 }
@@ -8693,7 +8947,7 @@ mod tests {
             .unwrap()
             .1;
         assert_eq!(native["id"], "live-a");
-        assert_eq!(native["text"], "/stop");
+        assert_eq!(native["text"], "Explain this photo.");
         assert_eq!(
             STANDARD
                 .decode(native["images"][0]["data"].as_str().unwrap())
@@ -8738,7 +8992,7 @@ mod tests {
             }
             router.tick().unwrap();
             let mut incoming = rich_update(1, router.state.topics[0].destination.clone().unwrap());
-            incoming.text = Some("/stop".into());
+            incoming.text = Some("Compare these images.".into());
             incoming.reply_photo = Some(super::super::ReplyPhoto {
                 photo: super::super::RemotePhoto {
                     id: "referenced".into(),
@@ -8768,7 +9022,10 @@ mod tests {
             assert_eq!(submissions.len(), 1);
             let (name, payload) = submissions[0];
             let prompt = payload["text"].as_str().unwrap();
-            assert!(prompt.contains("private original caption") && prompt.contains("/stop"));
+            assert!(
+                prompt.contains("private original caption")
+                    && prompt.contains("Compare these images.")
+            );
             if provider == "omp" {
                 assert_eq!(name, "send_image");
                 let received: Vec<_> = payload["images"]
@@ -9441,7 +9698,7 @@ mod tests {
         router.tick().unwrap();
         prepare_dead_resume(&harness);
         let mut incoming = rich_update(1, router.state.topics[0].destination.clone().unwrap());
-        incoming.text = Some("/stop".into());
+        incoming.text = Some("Explain this photo.".into());
         incoming.photo = Some(super::super::RemotePhoto {
             id: "photo".into(),
             unique_id: "owned-photo".into(),
@@ -9462,7 +9719,7 @@ mod tests {
             .collect();
         assert_eq!(images.len(), 1);
         assert_eq!(images[0].1["id"], "resumed");
-        assert_eq!(images[0].1["text"], "/stop");
+        assert_eq!(images[0].1["text"], "Explain this photo.");
         assert_eq!(
             STANDARD
                 .decode(images[0].1["images"][0]["data"].as_str().unwrap())
@@ -9880,4 +10137,5 @@ mod tests {
             )]
         );
     }
+    include!("router_speech_tests.rs");
 }

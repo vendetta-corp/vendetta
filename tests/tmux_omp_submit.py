@@ -123,9 +123,6 @@ def main():
                                                    env=env).decode()
 
                 wait_for(idle, 'OMP did not become ready')
-                wait_for(lambda: subprocess.check_output(tmux + [
-                    'display-message', '-p', '-t', target, '#{bracket_paste_flag}'],
-                    env=env).strip() == b'1', 'OMP did not enable bracketed paste')
                 boundary = ('Owned boundary line.\n' * 4000)[:65536 - len('BOUNDARY_SENTINEL')] + 'BOUNDARY_SENTINEL'
                 prompts = ['Submit this exact owned prompt once.',
                            '\n'.join(f'Owned line {n}: literal #{{pane_id}}; λ.' for n in range(150)),

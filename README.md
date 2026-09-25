@@ -570,12 +570,21 @@ topic name to that agent, regardless of provider; it does not own Telegram.
   resumes that exact conversation. An already-exited target stays exited.
   Approval/question, identity, and ambiguity guards remain in force. Rejected or
   uncertain shutdown is not reported as success or automatically retried.
-- `/queue <prompt>` forwards OMP's native command unchanged in a live OMP topic,
-  queueing a follow-up instead of steering the current turn. OMP owns the queue;
-  Muxscope stores no queued prompt. It does not resume an exited agent, target the
-  root chat, answer a question, or bypass approval and identity guards. Other
-  providers are rejected. Typing the command works without a Telegram menu entry;
-  optionally add `queue - Queue a prompt in OMP` through BotFather's `/setcommands`.
+- `/queue <prompt>` (alias `/q <prompt>`) forwards OMP's native `/queue` command
+  in a live OMP topic, queueing a follow-up instead of steering the current turn.
+  OMP owns the queue; Muxscope stores no queued prompt. It does not resume an
+  exited agent, target the root chat, answer a question, or bypass approval and
+  identity guards. Other providers are rejected.
+- Registered Muxscope commands stay local; invalid arguments produce a local
+  usage error. Unknown slash commands go literally to the selected provider's
+  native parser, preserving arguments and whitespace without an allowlist.
+  `/command@ThisBot` removes only this bot's suffix; commands addressed to other
+  bots are ignored. Send commands separately from media and reply messages.
+  Provider questions, approvals, identity checks, and uncertain-input guards
+  remain active. This does not add special `/new` conversation lifecycle handling.
+  Telegram menu entries are optional: add `queue - Queue a prompt in OMP` and
+  `transcribe - Read the latest delivered final aloud` through BotFather's
+  `/setcommands`; the commands work without menu registration.
 - Telegram `/delete` in a bound topic asks “Delete this agent and its Telegram
   topic, including all messages?” with **Yes, delete** and **No, keep** buttons.
   No cancels visibly and removes the controls. Yes is acknowledged and the
@@ -735,6 +744,64 @@ Native image acceptance means dispatch to the provider, not a completed model
 turn. OMP requires a configured model and API key before dispatch. If a native
 mutation has an uncertain outcome, inspect the provider terminal before recovery;
 Muxscope retains the checkpoint instead of submitting the image or answer again.
+
+#### Read a final answer aloud
+
+`/transcribe` in a **bound Telegram agent topic** generates speech from that
+topic's latest fully delivered OMP/Codex final answer and sends a `reply.wav`
+audio attachment. Despite its name, this command is text-to-speech; incoming
+voice transcription remains separately configured below. Root-chat requests
+and providers with only untrusted terminal snapshots are not supported.
+
+Install the optional WebRTC runtime in a dedicated environment:
+
+```sh
+python3 -m venv "$HOME/.local/share/muxscope/speech-venv"
+"$HOME/.local/share/muxscope/speech-venv/bin/pip" install -r src/speech/requirements.txt
+```
+
+Python 3.11 or newer is required. Then configure an **absolute executable path**
+for that environment and an explicit subscription credential source:
+
+```toml
+[messaging.speech]
+python = "/home/YOU/.local/share/muxscope/speech-venv/bin/python"
+token = { command = ["omp", "token", "openai-codex", "--account", "1"] }
+# Another refresh-capable token helper or { env = "SPEECH_ACCESS_TOKEN" } also works.
+voice = "cove"
+timeout_seconds = 120
+```
+
+This uses the undocumented **Codex subscription GPT-Live WebRTC route**, fixed
+to `gpt-live-1-codex`, not the paid OpenAI Audio API. Credential lookup follows
+the same explicit `TokenSource` approach as incoming transcription; there is
+no implicit auth-file lookup, browser-session workaround, paid fallback, or
+automatic retry. Subscription entitlement and upstream compatibility are
+required. Supported voices: `arbor`, `breeze`, `cove`, `ember`, `juniper`,
+`maple`, `sol`, `spruce`, and `vale`.
+
+**Experimental fidelity:** this is a generative voice model, instructed to read
+the entire supplied text without additions. It can still paraphrase, omit, or
+expand words; do not use it for legally exact or safety-critical readings.
+Muxscope does not silently summarize or truncate its input. Finals over
+**32 KiB UTF-8**, audio over **five minutes**, and failed/incomplete generations
+are rejected. The configured deadline is **1–360 seconds**, including credential
+lookup. WAV is sent as a Telegram document because Telegram's voice/music
+upload methods require other formats.
+
+The selected final is pinned by transcript identity, record, and digest, not
+“whatever reply is newest” when synthesis finishes. Multipart replies become
+eligible only after the entire logical final is confirmed delivered. Restart
+reopens that exact record; missing or changed records fail closed. A still-bound
+archived conversation can be read without restarting its agent. A newer final,
+deleted topic, or superseded binding discards a stale synthesis result.
+
+One speech request runs at a time; additional requests receive a busy notice.
+Synthesis and upload run off the routing thread, so normal messaging continues.
+The helper is an owned, deadline-bound child, not a new daemon. Text, tokens,
+and audio remain in memory; durable state contains only exact-final metadata
+and upload intent. An uncertain upload is never replayed, including after
+restart, and its checkpoint does not block ordinary agent input or final replies.
 
 #### Voice prompts
 

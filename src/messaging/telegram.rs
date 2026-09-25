@@ -55,6 +55,7 @@ pub(crate) struct Telegram {
     token: String,
     account: String,
     owner: String,
+    username: Option<String>,
     owner_id: i64,
     stop: Arc<AtomicBool>,
     #[cfg(test)]
@@ -71,7 +72,7 @@ impl Telegram {
             "Telegram owner must be a positive numeric user ID"
         );
         let token = settings.token.load(&stop)?;
-        let client = Self::new(token, settings.owner_id, stop)?;
+        let mut client = Self::new(token, settings.owner_id, stop)?;
         client.verify_identity()?;
         Ok(client)
     }
@@ -98,6 +99,7 @@ impl Telegram {
             account,
             owner: owner_id.to_string(),
             owner_id,
+            username: None,
             stop,
             #[cfg(test)]
             endpoint: None,
@@ -124,7 +126,7 @@ impl Telegram {
         Ok(client)
     }
 
-    fn verify_identity(&self) -> Result<()> {
+    fn verify_identity(&mut self) -> Result<()> {
         let identity = self.request("getMe", &json!({}))?;
         ensure!(
             identity["is_bot"] == true
@@ -135,6 +137,16 @@ impl Telegram {
             identity["has_topics_enabled"] == true,
             "Enable private-chat topics for the Telegram bot before starting messaging"
         );
+        self.username = identity["username"]
+            .as_str()
+            .filter(|name| {
+                !name.is_empty()
+                    && name.len() <= 32
+                    && name
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+            })
+            .map(str::to_owned);
         Ok(())
     }
 
@@ -396,6 +408,21 @@ impl Telegram {
 }
 
 impl Transport for Telegram {
+    fn bot_username(&self) -> Option<&str> {
+        self.username.as_deref()
+    }
+
+    fn audio_sender(&self) -> Result<Box<dyn super::AudioSender>> {
+        let mut sender = Self::new(self.token.clone(), self.owner_id, self.stop.clone())?;
+        sender.username = self.username.clone();
+        #[cfg(test)]
+        {
+            sender.endpoint = self.endpoint.clone();
+            sender.request_timeout = self.request_timeout;
+        }
+        Ok(Box::new(sender))
+    }
+
     fn platform(&self) -> &str {
         "telegram"
     }
@@ -745,6 +772,56 @@ impl Transport for Telegram {
             "Telegram answerCallbackQuery invalid success response; outcome may be uncertain"
         );
         Ok(())
+    }
+}
+
+impl super::AudioSender for Telegram {
+    fn send(&mut self, destination: &Destination, audio: &crate::speech::Audio) -> Result<()> {
+        let payload = self.destination(destination, false)?;
+        check_stop(&self.stop)?;
+        ensure!(
+            audio.bytes.len() > 44
+                && audio.bytes.len() <= 32 * 1024 * 1024
+                && audio.bytes.starts_with(b"RIFF")
+                && audio.bytes.get(8..12) == Some(b"WAVE"),
+            "Invalid speech WAV attachment"
+        );
+        let boundary = format!("muxscope-audio-{:016x}", RandomState::new().hash_one(0_u8));
+        ensure!(
+            !audio
+                .bytes
+                .windows(boundary.len())
+                .any(|part| part == boundary.as_bytes()),
+            "Telegram audio multipart delimiter collision"
+        );
+        let mut prefix = format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"chat_id\"\r\n\r\n{}\r\n",
+            self.owner_id
+        );
+        if let Some(thread) = payload["message_thread_id"].as_i64() {
+            prefix.push_str(&format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"message_thread_id\"\r\n\r\n{thread}\r\n"
+            ));
+        }
+        prefix.push_str(&format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"document\"; filename=\"reply.wav\"\r\nContent-Type: audio/wav\r\n\r\n"
+        ));
+        let suffix = format!("\r\n--{boundary}--\r\n");
+        let content_type = format!("multipart/form-data; boundary={boundary}");
+        // WAV is a document: Telegram's sendAudio/sendVoice require other formats.
+        // Do not replay even an explicitly rejected upload automatically.
+        let result = self.request_body_with_retry(
+            "sendDocument",
+            RequestBody::Multipart {
+                prefix: &prefix,
+                image: &audio.bytes,
+                suffix: &suffix,
+                content_type: &content_type,
+            },
+            self.deadline(),
+            false,
+        )?;
+        self.check_sent(&result, &payload)
     }
 }
 
@@ -1221,6 +1298,55 @@ mod tests {
         net::{TcpListener, TcpStream},
         sync::mpsc,
     };
+
+    #[test]
+    fn speech_upload_rejects_foreign_receipts_and_never_retries() {
+        for reply in [
+            Reply::json(
+                200,
+                json!({"ok":true,"result":{
+                    "message_id":91,"chat":{"id":42},"message_thread_id":8
+                }}),
+            ),
+            Reply::json(429, json!({"ok":false,"parameters":{"retry_after":0}})),
+            Reply {
+                disconnect: true,
+                ..Reply::bytes(Vec::new())
+            },
+        ] {
+            let server = Server::new(vec![identity(), reply]);
+            let bot = server.connect(Arc::new(AtomicBool::new(false)));
+            let mut sender = bot.audio_sender().unwrap();
+            let error = sender
+                .send(&destination(), &crate::speech::Audio { bytes: wav() })
+                .unwrap_err()
+                .to_string();
+            assert!(!error.contains(&test_token()) && !error.contains("http"));
+            assert_eq!(
+                server
+                    .requests()
+                    .iter()
+                    .map(|(method, _)| method.as_str())
+                    .collect::<Vec<_>>(),
+                ["getMe", "sendDocument"]
+            );
+        }
+    }
+
+    #[test]
+    fn speech_upload_rejects_foreign_destination_before_network() {
+        let server = Server::new(vec![identity()]);
+        let bot = server.connect(Arc::new(AtomicBool::new(false)));
+        let mut sender = bot.audio_sender().unwrap();
+        let mut foreign = destination();
+        foreign.channel = "43".into();
+        assert!(
+            sender
+                .send(&foreign, &crate::speech::Audio { bytes: wav() })
+                .is_err()
+        );
+        assert_eq!(server.requests().len(), 1);
+    }
 
     struct Reply {
         status: u16,

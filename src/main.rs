@@ -21,6 +21,7 @@ mod preview;
 mod schedule_dispatch;
 mod scheduling;
 mod scheduling_ui;
+mod speech;
 mod tabs;
 mod titles;
 mod tmux;
