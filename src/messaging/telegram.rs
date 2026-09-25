@@ -1635,7 +1635,7 @@ mod tests {
     fn tracked_send_receipt_pins_progress_edit_to_message_and_chat() {
         let server = Server::new(vec![identity(), sent(), sent()]);
         let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
-        let initial = bot.render_progress("").unwrap();
+        let initial = bot.render_progress("Inspecting **literal** input").unwrap();
         let id = bot.send_tracked(&destination(), &initial).unwrap();
         assert_eq!(id, "8");
         let progress = bot
@@ -1646,6 +1646,7 @@ mod tests {
         assert_eq!(requests[1].0, "sendMessage");
         assert_eq!(requests[1].1["chat_id"], 42);
         assert_eq!(requests[1].1["message_thread_id"], 7);
+        assert_eq!(requests[1].1["text"], "Inspecting **literal** input");
         assert_eq!(
             requests[2],
             (
@@ -1653,7 +1654,7 @@ mod tests {
                 json!({
                     "chat_id": 42,
                     "message_id": 8,
-                    "text": "Agent is running.\n\n**literal** https://example.org",
+                    "text": "**literal** https://example.org",
                     "entities": [],
                     "link_preview_options": {"is_disabled": true},
                 })

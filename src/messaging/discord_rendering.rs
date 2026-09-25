@@ -441,9 +441,8 @@ pub(super) fn render(text: &str, format: Format) -> Vec<Rendered> {
 }
 
 pub(super) fn render_progress(text: &str) -> Rendered {
-    const HEADER: &str = "Agent is running.\n\n";
-    let mut content = escaped(HEADER);
-    let mut count = units(&content);
+    let mut content = String::new();
+    let mut count = 0;
     let mut start = text.len();
     for (index, character) in text.char_indices().rev() {
         // Bound the tail before its new line-start context is known. Each scalar
@@ -696,10 +695,7 @@ mod tests {
                 content(&question[0]),
                 format!("{}{source}", super::super::super::QUESTION_PREFIX)
             );
-            assert_eq!(
-                content(&render_progress(source)),
-                format!("Agent is running.\n\n{source}")
-            );
+            assert_eq!(content(&render_progress(source)), source);
         }
     }
 
@@ -838,16 +834,38 @@ mod tests {
         let source = format!("{}latest **@everyone** 🦀", "old ".repeat(2000));
         let rendered = render_progress(&source);
         let decoded = unescape(content(&rendered));
-        let tail = decoded.strip_prefix("Agent is running.\n\n").unwrap();
-        assert!(source.ends_with(tail));
-        assert!(tail.ends_with("latest **@everyone** 🦀"));
-        assert!(units(content(&rendered)) <= MAX_UNITS);
+        assert!(source.ends_with(&decoded));
+        assert!(decoded.ends_with("latest **@everyone** 🦀"));
+        assert_eq!(units(content(&rendered)), MAX_UNITS);
         assert_eq!(
             native::text_content(
                 &native::message(native::without_controls(&rendered.payload).unwrap()).payload
             ),
             native::text_content(&rendered.payload),
         );
+    }
+
+    #[test]
+    fn progress_preserves_literal_text_and_full_unicode_budget() {
+        for (source, expected) in [
+            (
+                "# heading\n1. item\n**literal** <tag> 🦀".to_owned(),
+                "\\# heading\n1\\. item\n\\*\\*literal\\*\\* \\<tag> 🦀".to_owned(),
+            ),
+            (
+                format!("{}🦀", "x".repeat(MAX_UNITS - 2)),
+                format!("{}🦀", "x".repeat(MAX_UNITS - 2)),
+            ),
+            (
+                format!("old🦀{}", "x".repeat(MAX_UNITS - 1)),
+                "x".repeat(MAX_UNITS - 1),
+            ),
+        ] {
+            let rendered = render_progress(&source);
+            assert_eq!(content(&rendered), expected);
+            assert!(source.ends_with(&unescape(content(&rendered))));
+            assert!(units(content(&rendered)) <= MAX_UNITS);
+        }
     }
 
     #[test]

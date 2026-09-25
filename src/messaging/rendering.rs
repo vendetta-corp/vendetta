@@ -327,9 +327,8 @@ pub(super) fn render(text: &str, format: Format) -> Vec<Rendered> {
 }
 
 pub(super) fn render_progress(text: &str) -> Rendered {
-    const HEADER: &str = "Agent is running.\n\n";
     let mut start = text.len();
-    let mut units = HEADER.len();
+    let mut units = 0;
     for (index, character) in text.char_indices().rev() {
         if units + character.len_utf16() > MAX_UNITS {
             break;
@@ -339,7 +338,7 @@ pub(super) fn render_progress(text: &str) -> Rendered {
     }
     Rendered {
         payload: json!({
-            "text": format!("{HEADER}{}", &text[start..]),
+            "text": &text[start..],
             "entities": [],
             "link_preview_options": {"is_disabled": true},
         }),
@@ -462,9 +461,7 @@ mod tests {
         let source = format!("old{}new **literal** https://example.org", "x".repeat(8000));
         let rendered = render_progress(&source);
         let text = rendered.payload["text"].as_str().unwrap();
-        assert!(text.starts_with("Agent is running.\n\n"));
-        assert!(!text.contains("old"));
-        assert!(text.ends_with("new **literal** https://example.org"));
+        assert_eq!(text, &source[source.len() - MAX_UNITS..]);
         assert_eq!(text.encode_utf16().count(), MAX_UNITS);
         assert_eq!(rendered.payload["entities"], json!([]));
         assert!(rendered.payload.get("parse_mode").is_none());
@@ -479,12 +476,11 @@ mod tests {
         let source = format!("{}tail", "\u{1f680}é".repeat(100_000));
         let rendered = render_progress(&source);
         let text = rendered.payload["text"].as_str().unwrap();
-        let suffix = text.strip_prefix("Agent is running.\n\n").unwrap();
-        assert!(source.ends_with(suffix));
-        assert!(suffix.ends_with("tail"));
+        assert!(source.ends_with(text));
+        assert!(text.ends_with("tail"));
         let units = text.encode_utf16().count();
         assert!(units <= MAX_UNITS);
-        let preceding = source[..source.len() - suffix.len()]
+        let preceding = source[..source.len() - text.len()]
             .chars()
             .next_back()
             .unwrap();
@@ -493,11 +489,8 @@ mod tests {
 
     #[test]
     fn progress_preserves_short_text_without_reformatting() {
-        let rendered = render_progress("**working**\n<tag>\u{1f680}");
-        assert_eq!(
-            rendered.payload["text"],
-            "Agent is running.\n\n**working**\n<tag>\u{1f680}"
-        );
-        assert_eq!(render_progress("").payload["text"], "Agent is running.\n\n");
+        let source = "**working**\n<tag>\u{1f680}";
+        let rendered = render_progress(source);
+        assert_eq!(rendered.payload["text"], source);
     }
 }

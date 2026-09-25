@@ -1322,9 +1322,7 @@ impl Router {
         } else if live.fresh_start {
             args["from_turn_start"] = json!(true);
         }
-        let had_cursor = live.cursor.is_some();
         let awaiting_turn = live.turn_id.is_none();
-        let mut new_turn = false;
         // Progress is optional. An unreadable live source must not block final replies.
         if let Ok(value) = self.call("read_agent_progress", args)
             && let Ok(batch) = serde_json::from_value::<Commentary>(value)
@@ -1334,7 +1332,6 @@ impl Router {
             && batch.text.len() <= 64 * 1024
             && batch.turn_id.as_deref().is_none_or(|id| bounded(id, 256))
         {
-            new_turn = had_cursor && batch.turn_id.is_some() && live.turn_id != batch.turn_id;
             if batch.reset || live.turn_id != batch.turn_id {
                 live.text.clear();
                 live.sent = None;
@@ -1374,9 +1371,9 @@ impl Router {
                 && ((running.turn_id.is_some() && running.turn_id == live.turn_id)
                     || (running.turn_id.is_none() && awaiting_turn && !observed_start))
         });
-        let start = !same_turn
-            && (observed_start || new_turn)
-            && (agent.state == AgentState::Running || !live.text.is_empty());
+        // The transcript cursor already baselines old commentary. Wait for actual
+        // text, including when it arrives several scans after the turn starts.
+        let start = !same_turn && !live.text.is_empty();
         if start {
             let destination = topic
                 .destination
@@ -3392,10 +3389,10 @@ impl Router {
             self.save()?;
             if state_changed
                 && !question_pending
-                && !matches!(agent.state, AgentState::Idle | AgentState::Input)
-                && !(agent.state == AgentState::Running
-                    && crate::mcp_messages::supports(&agent.provider)
-                    && !agent.session_id.is_empty())
+                && !matches!(
+                    agent.state,
+                    AgentState::Idle | AgentState::Input | AgentState::Running
+                )
             {
                 self.notice(&destination, status(agent.state))?;
             }
@@ -4102,7 +4099,7 @@ mod tests {
         }
         fn render_progress(&self, text: &str) -> Result<super::super::Rendered> {
             Ok(super::super::Rendered {
-                payload: json!({"text":format!("Agent is running.\n\n{text}"),"markdown":false}),
+                payload: json!({"text":text,"markdown":false}),
             })
         }
         fn send_tracked(
@@ -8141,24 +8138,52 @@ mod tests {
     }
 
     #[test]
-    fn delayed_turn_identity_edits_existing_placeholder_without_duplicate() {
+    fn running_transitions_send_no_notice_and_final_only_turn_needs_no_progress_receipt() {
+        for provider in ["omp", "codex", "claude", "opencode", "gemini", "aider"] {
+            let (_directory, harness, mut router) = fixture("idle");
+            harness.lock().agents[0]["provider"] = json!(provider);
+            router.tick().unwrap();
+            let before = harness.lock().sent.len();
+            harness.lock().agents[0]["state"] = json!("running");
+            router.tick().unwrap();
+            assert_eq!(harness.lock().sent.len(), before, "{provider}");
+            assert!(harness.lock().tracked.is_empty());
+            if provider == "omp" {
+                harness.lock().agents[0]["state"] = json!("input");
+                harness.lock().batches.insert(
+                    Some("baseline".into()),
+                    batch("finished", &[("final", "Final without commentary")], false),
+                );
+                router.tick().unwrap();
+                assert!(harness.lock().sent.iter().any(|message| {
+                    message["text"] == "Final without commentary" && message["markdown"] == true
+                }));
+                assert!(harness.lock().tracked.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn delayed_turn_identity_creates_message_only_when_commentary_arrives() {
         let (_directory, harness, mut router) = fixture("running");
         harness.lock().commentary.push_back(json!({
             "supported":true,"cursor":"header-only","turn_id":null,"text":"","reset":false,
         }));
         router.tick().unwrap();
-        let (destination, message_id) = harness.lock().tracked[0].clone();
+        assert!(harness.lock().tracked.is_empty());
+        assert!(router.state.topics[0].running.is_none());
+        assert!(harness.lock().sent.is_empty());
+        commentary(&harness, "first-turn", "");
+        router.tick().unwrap();
+        assert!(harness.lock().tracked.is_empty());
         commentary(&harness, "first-turn", "First visible commentary");
         router.tick().unwrap();
         let harness = harness.lock();
         assert_eq!(harness.tracked.len(), 1);
-        assert_eq!(harness.edits[0].0, destination);
-        assert_eq!(harness.edits[0].1, message_id);
-        assert!(
-            harness.edits[0].2["text"]
-                .as_str()
-                .unwrap()
-                .ends_with("First visible commentary")
+        assert!(harness.edits.is_empty());
+        assert_eq!(
+            harness.sent.last().unwrap()["text"],
+            "First visible commentary"
         );
     }
 
@@ -8169,9 +8194,9 @@ mod tests {
         harness.lock().agents[0]["state"] = json!("running");
         commentary(&harness, "turn-1", "");
         router.tick().unwrap();
-        let (destination, running_id) = harness.lock().tracked[0].clone();
         commentary(&harness, "turn-1", "Checking the configuration");
         router.tick().unwrap();
+        let (destination, running_id) = harness.lock().tracked[0].clone();
         assert!(harness.lock().edits.is_empty(), "edits should be throttled");
         allow_progress_edit(&mut router);
         commentary(&harness, "turn-1", "Found the cause");
@@ -8229,6 +8254,9 @@ mod tests {
         allow_progress_edit(&mut router);
         router.tick().unwrap();
         let old_id = harness.lock().tracked[0].1.clone();
+        commentary(&harness, "turn-2", "");
+        router.tick().unwrap();
+        assert_eq!(harness.lock().tracked.len(), 1);
         commentary(&harness, "turn-2", "New turn");
         router.tick().unwrap();
         let harness = harness.lock();
@@ -8253,10 +8281,11 @@ mod tests {
         let (directory, harness, mut router) = fixture("running");
         commentary(&harness, "turn-1", "");
         router.tick().unwrap();
-        let id = harness.lock().tracked[0].1.clone();
+        assert!(harness.lock().tracked.is_empty());
         commentary(&harness, "turn-1", "Before restart");
         allow_progress_edit(&mut router);
         router.tick().unwrap();
+        let id = harness.lock().tracked[0].1.clone();
         drop(router);
         let mut router = open(
             directory.path().join("state.json"),
@@ -8280,6 +8309,8 @@ mod tests {
     fn uncertain_progress_edit_is_not_replayed_and_does_not_block_final_reply() {
         let (directory, harness, mut router) = fixture("running");
         commentary(&harness, "turn-1", "");
+        router.tick().unwrap();
+        commentary(&harness, "turn-1", "Confirmed commentary");
         router.tick().unwrap();
         harness.lock().fail_edit = true;
         commentary(&harness, "turn-1", "Potentially delivered progress");
@@ -8955,6 +8986,76 @@ mod tests {
         }
         assert!(!fs::read_to_string(&state_path).unwrap().contains(queued));
         println!("QUEUE_SMOKE_NATIVE_FOLLOW_UP_AND_FINAL");
+        let tracked_before = harness.lock().tracked.len();
+        harness.lock().updates.push((
+            13,
+            "Run the owned commentary fixture.".into(),
+            destination.clone(),
+            true,
+        ));
+        router.tick().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(40);
+        while !owned.join("progress-held").exists() {
+            router.tick().unwrap();
+            assert!(
+                Instant::now() < deadline,
+                "Commentary fixture did not start"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        router.tick().unwrap();
+        assert_eq!(harness.lock().tracked.len(), tracked_before);
+        fs::write(owned.join("progress-start"), "ready").unwrap();
+        loop {
+            router.tick().unwrap();
+            if harness
+                .lock()
+                .sent
+                .iter()
+                .any(|message| message["text"] == "Owned commentary 6.")
+            {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "First commentary was not delivered"
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert_eq!(harness.lock().tracked.len(), tracked_before + 1);
+        let receipt = harness.lock().tracked.last().unwrap().clone();
+        fs::write(owned.join("progress-release-1"), "ready").unwrap();
+        loop {
+            router.tick().unwrap();
+            if harness.lock().edits.iter().any(|(target, id, message)| {
+                target == &receipt.0
+                    && id == &receipt.1
+                    && message["text"] == "Owned commentary 6.\n\nOwned commentary 7."
+            }) {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "Second commentary did not edit the receipt"
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        fs::write(owned.join("progress-release-2"), "ready").unwrap();
+        loop {
+            router.tick().unwrap();
+            if harness.lock().sent.iter().any(|message| {
+                message["text"] == "OWNED_RESUME_CONFIRMED_8" && message["markdown"] == true
+            }) {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "Commentary final was not delivered separately"
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert_eq!(harness.lock().tracked.len(), tracked_before + 1);
+        println!("PROGRESS_SMOKE_LAZY_CREATE_EDIT_AND_SEPARATE_FINAL");
     }
 
     #[test]

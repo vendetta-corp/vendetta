@@ -68,10 +68,26 @@ def main():
                 (root / 'queue-held').write_text('ready')
                 wait_for(lambda: (root / 'queue-release').exists(), 'Queue was not submitted', timeout=30)
                 assert len(requests) == 4, 'Queue interrupted the held response'
+            number = len(requests)
+            if number == 6:
+                (root / 'progress-held').write_text('ready')
+                wait_for(lambda: (root / 'progress-start').exists(), 'Progress baseline was not checked')
+            elif number in (7, 8):
+                wait_for(lambda: (root / f'progress-release-{number - 6}').exists(),
+                         'Commentary was not delivered')
             self.send_response(200)
             self.send_header('Content-Type', 'text/event-stream')
             self.end_headers()
-            for delta, finish in [({'role': 'assistant', 'content': reply}, None), ({}, 'stop')]:
+            deltas = [({'role': 'assistant', 'content': reply}, None), ({}, 'stop')]
+            if number in (6, 7):
+                deltas = [({'role': 'assistant', 'content': f'Owned commentary {number}.',
+                            'tool_calls': [{'index': 0, 'id': f'owned-read-{number}',
+                                            'type': 'function', 'function': {
+                                                'name': 'read', 'arguments': json.dumps({
+                                                    'path': str(root / 'project/fixture.txt'),
+                                                    'i': 'Reading owned smoke input'})}}]}, None),
+                          ({}, 'tool_calls')]
+            for delta, finish in deltas:
                 chunk = {'id': 'owned', 'object': 'chat.completion.chunk', 'created': 1,
                          'model': 'fixture', 'choices': [{'index': 0, 'delta': delta,
                                                          'finish_reason': finish}]}
@@ -84,6 +100,7 @@ def main():
         root = Path(temporary)
         for name in ('agent', 'project', 'state', 'data', 'cache', 'config', 'sessions', 'bin'):
             (root / name).mkdir()
+        (root / 'project/fixture.txt').write_text('Owned synthetic commentary fixture.\n')
         server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Model)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
@@ -190,8 +207,8 @@ def main():
                                        env=smoke_env, cwd=ROOT, capture_output=True, text=True, timeout=150)
                 print(smoke.stdout)
                 assert smoke.returncode == 0, smoke.stderr
-                wait_for(lambda: len(requests) >= 5, 'Queued prompt never reached the loopback model')
-                assert len(requests) == 5, 'A seed, resumed prompt, or queued prompt was replayed'
+                wait_for(lambda: len(requests) >= 8, 'Progress smoke did not finish')
+                assert len(requests) == 8, 'An owned prompt or tool turn was replayed'
                 user = next(m for m in reversed(requests[2]['messages']) if m['role'] == 'user')
                 text = user['content']
                 assert (text == prompt if isinstance(text, str) else
@@ -210,7 +227,7 @@ def main():
                 assert len(resumed) == 1 and not resumed[0]['exited'], resumed
                 assert len(untouched) == 1 and untouched[0]['exited'], untouched
                 target = live[0]['pane']
-                wait_for(lambda: 'OWNED_RESUME_CONFIRMED_5' in subprocess.check_output(
+                wait_for(lambda: 'OWNED_RESUME_CONFIRMED_8' in subprocess.check_output(
                     tmux + ['capture-pane', '-p', '-t', target], env=env, text=True),
                     'Resumed OMP did not render the real model response')
                 actual_index = subprocess.check_output(tmux + ['display-message', '-p', '-t', target,
@@ -220,6 +237,7 @@ def main():
                 print('PASS real topic prompt after server restart: only selected conversation resumed, '
                       'same topic, exact prompt once, original tab index, rendered reply')
                 print('PASS real messaging router /queue: native OMP follow-up after completion, exact text once, final reply delivered')
+                print('PASS real OMP commentary: no running placeholder, first update creates, second edits, final separate')
                 rpc.close()
                 rpc = None
         finally:
