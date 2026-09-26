@@ -692,6 +692,9 @@ same rich formatting as final replies, retaining the newest **4,000 rendered UTF
 units** with formatting preserved at the cutoff. Discord progress stays literal,
 bounded to **2,000 UTF-16 units** including formatting escapes.
 The completed answer is sent separately with the usual formatting and images.
+Sending another prompt while OMP is running starts a fresh progress bubble when
+the agent responds to that steer. Later updates edit the new bubble instead of
+the response above your latest message; the agent is not interrupted.
 OMP's in-turn transcript rewrites preserve progress and final-reply cursors only
 when the last consumed, identified record is found unchanged and unambiguous within
 the bounded recovery scan. Unknown replacements still baseline without replay.

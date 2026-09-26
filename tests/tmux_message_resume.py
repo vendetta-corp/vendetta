@@ -75,13 +75,16 @@ def main():
             elif number in (7, 8):
                 wait_for(lambda: (root / f'progress-release-{number - 6}').exists(),
                          'Commentary was not delivered')
+            elif number in (10, 11):
+                wait_for(lambda: (root / f'steer-release-{number - 9}').exists(),
+                         'Steering commentary was not delivered')
             self.send_response(200)
             self.send_header('Content-Type', 'text/event-stream')
             self.end_headers()
             deltas = [({'role': 'assistant', 'content': reply}, None), ({}, 'stop')]
-            if number == 8:
-                deltas[0][0]['reasoning_content'] = 'Owned final reasoning 8.'
-            if number in (6, 7):
+            if number == 11:
+                deltas[0][0]['reasoning_content'] = 'Owned final reasoning 11.'
+            if number in (6, 7, 8, 9, 10):
                 deltas = [({'role': 'assistant', 'content': f'Owned commentary {number}.',
                             'reasoning_content': f'Owned reasoning {number}.',
                             'tool_calls': [{'index': 0, 'id': f'owned-read-{number}',
@@ -210,8 +213,8 @@ def main():
                                        env=smoke_env, cwd=ROOT, capture_output=True, text=True, timeout=150)
                 print(smoke.stdout)
                 assert smoke.returncode == 0, smoke.stderr
-                wait_for(lambda: len(requests) >= 8, 'Progress smoke did not finish')
-                assert len(requests) == 8, 'An owned prompt or tool turn was replayed'
+                wait_for(lambda: len(requests) >= 11, 'Progress smoke did not finish')
+                assert len(requests) == 11, 'An owned prompt or tool turn was replayed'
                 user = next(m for m in reversed(requests[2]['messages']) if m['role'] == 'user')
                 text = user['content']
                 assert (text == prompt if isinstance(text, str) else
@@ -222,6 +225,12 @@ def main():
                 assert queued_text == ['Owned Telegram queued follow-up.'], 'Queue became literal command text or steering'
                 assert any(m['role'] == 'assistant' and 'OWNED_RESUME_CONFIRMED_4' in str(m['content'])
                            for m in requests[4]['messages']), 'Queue did not wait for the previous response'
+                steer = next(m for m in reversed(requests[8]['messages']) if m['role'] == 'user')['content']
+                steer_text = [steer] if isinstance(steer, str) else [
+                    block['text'] for block in steer if block.get('type') == 'text']
+                assert any(text.endswith('Owned Telegram running steer.')
+                           and text.count('Owned Telegram running steer.') == 1
+                           for text in steer_text), 'Running steer was lost or duplicated'
                 live = call('list_agents')['agents']
                 assert len(live) == 1 and live[0]['session_id'] == identities[0], live
                 history = call('list_history')['entries']
@@ -230,7 +239,7 @@ def main():
                 assert len(resumed) == 1 and not resumed[0]['exited'], resumed
                 assert len(untouched) == 1 and untouched[0]['exited'], untouched
                 target = live[0]['pane']
-                wait_for(lambda: 'OWNED_RESUME_CONFIRMED_8' in subprocess.check_output(
+                wait_for(lambda: 'OWNED_RESUME_CONFIRMED_11' in subprocess.check_output(
                     tmux + ['capture-pane', '-p', '-t', target], env=env, text=True),
                     'Resumed OMP did not render the real model response')
                 actual_index = subprocess.check_output(tmux + ['display-message', '-p', '-t', target,
@@ -241,6 +250,7 @@ def main():
                       'same topic, exact prompt once, original tab index, rendered reply')
                 print('PASS real messaging router /queue: native OMP follow-up after completion, exact text once, final reply delivered')
                 print('PASS real OMP commentary: no running placeholder, first update creates, second edits, final separate')
+                print('PASS real running OMP steer: new reply bubble, subsequent edits target it, final separate')
                 rpc.close()
                 rpc = None
         finally:

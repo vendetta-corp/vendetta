@@ -10462,20 +10462,64 @@ mod tests {
             );
             std::thread::sleep(Duration::from_millis(100));
         }
+        harness.lock().updates.push((
+            14,
+            "Owned Telegram running steer.".into(),
+            destination.clone(),
+            true,
+        ));
+        router.tick().unwrap();
         fs::write(owned.join("progress-release-2"), "ready").unwrap();
+        loop {
+            router.tick().unwrap();
+            if harness
+                .lock()
+                .sent
+                .iter()
+                .any(|message| message["text"] == "> Owned reasoning 9.\n\nOwned commentary 9.")
+            {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "Running steer did not create a fresh response bubble"
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert_eq!(harness.lock().tracked.len(), tracked_before + 2);
+        let steered_receipt = harness.lock().tracked.last().unwrap().clone();
+        assert_eq!(steered_receipt.0, receipt.0);
+        assert_ne!(steered_receipt.1, receipt.1);
+        fs::write(owned.join("steer-release-1"), "ready").unwrap();
+        loop {
+            router.tick().unwrap();
+            if harness.lock().edits.iter().any(|(target, id, message)| {
+                target == &steered_receipt.0
+                    && id == &steered_receipt.1
+                    && message["text"] == "> Owned reasoning 9.\n\nOwned commentary 9.\n\n> Owned reasoning 10.\n\nOwned commentary 10."
+            }) {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "Steering continuation did not edit its new receipt"
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        fs::write(owned.join("steer-release-2"), "ready").unwrap();
         loop {
             router.tick().unwrap();
             let finished = {
                 let h = harness.lock();
                 h.sent.iter().any(|message| {
-                    message["text"] == "OWNED_RESUME_CONFIRMED_8" && message["markdown"] == true
+                    message["text"] == "OWNED_RESUME_CONFIRMED_11" && message["markdown"] == true
                 }) && h.edits.iter().any(|(target, id, message)| {
-                    target == &receipt.0
-                        && id == &receipt.1
+                    target == &steered_receipt.0
+                        && id == &steered_receipt.1
                         && message["text"]
                             .as_str()
                             .unwrap()
-                            .contains("Owned final reasoning 8.")
+                            .contains("Owned final reasoning 11.")
                 })
             };
             if finished {
@@ -10487,19 +10531,20 @@ mod tests {
             );
             std::thread::sleep(Duration::from_millis(100));
         }
-        assert_eq!(harness.lock().tracked.len(), tracked_before + 1);
+        assert_eq!(harness.lock().tracked.len(), tracked_before + 2);
         assert!(harness.lock().edits.iter().any(|(target, id, message)| {
-            target == &receipt.0
-                && id == &receipt.1
-                && message["text"] == "> Owned reasoning 6.\n\nOwned commentary 6.\n\n> Owned reasoning 7.\n\nOwned commentary 7.\n\n> Owned final reasoning 8."
+            target == &steered_receipt.0
+                && id == &steered_receipt.1
+                && message["text"] == "> Owned reasoning 9.\n\nOwned commentary 9.\n\n> Owned reasoning 10.\n\nOwned commentary 10.\n\n> Owned final reasoning 11."
         }));
         assert!(harness.lock().edits.iter().all(|(_, _, message)| {
             !message["text"]
                 .as_str()
                 .unwrap()
-                .contains("OWNED_RESUME_CONFIRMED_8")
+                .contains("OWNED_RESUME_CONFIRMED_11")
         }));
         println!("PROGRESS_SMOKE_LAZY_CREATE_EDIT_AND_SEPARATE_FINAL");
+        println!("STEERING_SMOKE_NEW_RECEIPT_EDIT_AND_SEPARATE_FINAL");
     }
 
     #[test]

@@ -676,10 +676,7 @@ fn progress_turn(provider: &str, value: &Value, offset: u64, cursor: &mut Progre
     match provider {
         "omp" if value["type"] == "message" => {
             let message = &value["message"];
-            if message["role"] == "user"
-                && message["synthetic"] != true
-                && message["steering"] != true
-            {
+            if message["role"] == "user" && message["synthetic"] != true {
                 next = Some(format!("omp-user-{offset:016x}"));
             } else if message["role"] == "assistant"
                 && matches!(message["stopReason"].as_str(), Some("stop" | "length"))
@@ -2766,7 +2763,7 @@ mod tests {
     }
 
     #[test]
-    fn progress_turn_changes_drop_old_text_but_not_mid_turn_steering() {
+    fn progress_user_and_steering_boundaries_drop_previous_reply_text() {
         let dir = tempfile::tempdir().unwrap();
         let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
         write!(
@@ -2798,7 +2795,7 @@ mod tests {
         )
         .unwrap();
         writeln!(file, "{}", json!({"type":"message","message":{"role":"user","steering":true,"content":"PRIVATE_STEER"}})).unwrap();
-        write!(file, "{}", progress_comment("Same turn")).unwrap();
+        write!(file, "{}", progress_comment("Steered reply")).unwrap();
         let result = read_progress(
             "omp",
             "turns-progress",
@@ -2813,7 +2810,7 @@ mod tests {
         )
         .unwrap();
         assert_ne!(result.turn_id, base.turn_id);
-        assert_eq!(result.text, "\n\nNew turn\n\nSame turn");
+        assert_eq!(result.text, "\n\nSteered reply");
         write!(file, "{}", progress_user()).unwrap();
         let next = read_progress(
             "omp",
