@@ -560,6 +560,35 @@ restart creates a new topic. Duplicate identities block routing rather than
 guessing. A uniquely matching `master_project` assigns the **Master** role and
 topic name to that agent, regardless of provider; it does not own Telegram.
 
+To start a missing Master when a prompt arrives in General/root chat, configure:
+
+```toml
+[messaging.master_start]
+cwd = "/home/you/.local/share/muxscope/master"
+command = ["/home/you/.local/bin/omp-master"]
+```
+
+`cwd` must be an existing absolute directory; `command` is an argument vector,
+not a shell command. The optional `omp-master` launcher described below honors
+this directory. Other configured commands also start in it and receive
+`MUXSCOPE_MASTER_CWD`. Restart the notification worker after changing settings.
+
+New text, photo, and enabled voice prompts start the configured command only
+when no Master is live. Commands and question replies do not start it. Muxscope
+uses a background window in the existing `master_project` tmux session, or creates
+that session if absent, without replacing panes or changing focus. It waits up
+to 30 seconds for the exact agent to become ready, then submits the original
+prompt once. A live Master is reused; ambiguous matches remain blocked.
+Replies continue in the Master topic.
+
+Trust/approval dialogs and native questions require local intervention. Failed
+or timed-out prompts are not replayed; send a new prompt once the Master is ready.
+Concurrent startup and uncertain creation are guarded by private launch records
+under `$XDG_STATE_HOME/muxscope/master-start` (normally
+`~/.local/state/muxscope/master-start`). Do not erase these records to retry an
+uncertain launch. After a confirmed startup, a later exit allows another new
+General-chat prompt to start the Master again.
+
 - `/agents` lists live agents with their providers; `/help` explains the commands. Neither requires Master.
 - `/status` checks remote-input readiness, not just activity. It reports ambiguity,
   foreground ownership, approval/question, or inspection blockers rather than

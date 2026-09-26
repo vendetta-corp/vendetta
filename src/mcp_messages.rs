@@ -84,6 +84,8 @@ struct Cursor {
     anchor: u64,
     text_offset: usize,
     line_hash: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    awaiting_user_since_ms: Option<i64>,
 }
 
 const MAX_FINAL_TEXT_BYTES: usize = 1024 * 1024;
@@ -261,6 +263,43 @@ pub(crate) fn supports(provider: &str) -> bool {
     matches!(provider, "omp" | "codex")
 }
 
+/// Reserve a reply baseline before input when OMP has not created its transcript.
+/// A later file must contain a new real user record before any replies are exported.
+pub(crate) fn prepare_input(
+    provider: &str,
+    session_id: &str,
+    conversation: &str,
+    hint: Option<&Path>,
+) -> Result<String> {
+    let since = chrono::Utc::now().timestamp_millis();
+    match read(provider, session_id, conversation, hint, None) {
+        Ok(result) => Ok(result.cursor),
+        Err(error) if provider == "omp" && missing_file(&error) => encode_cursor(&Cursor {
+            v: 2,
+            conversation: conversation.into(),
+            provider: provider.into(),
+            session_id: session_id.into(),
+            path_hash: 0,
+            device: 0,
+            inode: 0,
+            offset: 0,
+            anchor: 0,
+            text_offset: 0,
+            line_hash: None,
+            awaiting_user_since_ms: Some(since),
+        }),
+        Err(error) => Err(error),
+    }
+}
+
+fn missing_file(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        cause
+            .downcast_ref::<std::io::Error>()
+            .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+    })
+}
+
 pub(crate) fn read(
     provider: &str,
     session_id: &str,
@@ -295,9 +334,35 @@ pub(crate) fn read(
             "Cursor belongs to another conversation"
         );
     }
-    let path = tmux::resolve_session_file(provider, session_id, hint)?
-        .context("Exact transcript is temporarily unavailable")?;
-    let mut file = File::open(&path).context("Exact transcript is temporarily unavailable")?;
+    let source = (|| -> Result<_> {
+        let path = tmux::resolve_session_file(provider, session_id, hint)?.ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "Exact transcript is temporarily unavailable",
+            )
+        })?;
+        let file = File::open(&path).context("Exact transcript is temporarily unavailable")?;
+        Ok((path, file))
+    })();
+    let (path, mut file) = match source {
+        Ok(source) => source,
+        Err(error)
+            if supplied
+                .as_ref()
+                .is_some_and(|cursor| cursor.awaiting_user_since_ms.is_some())
+                && missing_file(&error) =>
+        {
+            return Ok(ReadResult {
+                cursor: encode_cursor(supplied.as_ref().unwrap())?,
+                messages: Vec::new(),
+                supported: true,
+                has_more: false,
+                reset: false,
+                path: None,
+            });
+        }
+        Err(error) => return Err(error),
+    };
     let header = tmux::session_metadata_file(&mut file, provider, session_id)
         .context("Transcript header does not match this conversation")?;
     ensure!(
@@ -316,6 +381,17 @@ pub(crate) fn read(
         .flatten();
     let mut reset = false;
     let scan = if let Some(mut previous) = supplied {
+        if previous.awaiting_user_since_ms.is_some()
+            && previous.path_hash == 0
+            && previous.device == 0
+            && previous.inode == 0
+            && previous.offset == 0
+        {
+            previous.path_hash = identity.path_hash;
+            previous.device = identity.device;
+            previous.inode = identity.inode;
+            previous.anchor = anchor(&mut file, 0)?.context("Transcript changed while reading")?;
+        }
         let mut positioned = previous.path_hash == identity.path_hash
             && previous.device == identity.device
             && previous.inode == identity.inode
@@ -370,6 +446,7 @@ pub(crate) fn read(
         anchor: anchor(&mut file, scan.offset)?.context("Transcript changed while reading")?,
         text_offset: scan.text_offset,
         line_hash: scan.line_hash,
+        awaiting_user_since_ms: scan.awaiting_user_since_ms,
     })?;
     Ok(ReadResult {
         cursor,
@@ -869,6 +946,7 @@ struct Scan {
     text_offset: usize,
     line_hash: Option<u64>,
     has_more: bool,
+    awaiting_user_since_ms: Option<i64>,
 }
 
 fn baseline(file: &mut File, len: u64) -> Result<Scan> {
@@ -878,6 +956,7 @@ fn baseline(file: &mut File, len: u64) -> Result<Scan> {
         text_offset: 0,
         line_hash: None,
         has_more: false,
+        awaiting_user_since_ms: None,
     })
 }
 
@@ -900,6 +979,7 @@ fn scan(
         text_offset: cursor.text_offset,
         line_hash: cursor.line_hash,
         has_more: false,
+        awaiting_user_since_ms: cursor.awaiting_user_since_ms,
     };
     let mut text_bytes = 0;
     let mut image_bytes = 0;
@@ -934,6 +1014,27 @@ fn scan(
             .is_some_and(|expected| expected != line_hash)
         {
             return Ok(None);
+        }
+        if let Some(since) = result.awaiting_user_since_ms {
+            let user = serde_json::from_slice::<Value>(&line)
+                .ok()
+                .is_some_and(|value| {
+                    provider == "omp"
+                        && value["type"] == "message"
+                        && value["message"]["role"] == "user"
+                        && value["message"]["synthetic"] != true
+                        && value["timestamp"]
+                            .as_str()
+                            .and_then(|timestamp| {
+                                chrono::DateTime::parse_from_rfc3339(timestamp).ok()
+                            })
+                            .is_some_and(|timestamp| timestamp.timestamp_millis() >= since)
+                });
+            if user {
+                result.awaiting_user_since_ms = None;
+            }
+            result.offset += count as u64;
+            continue;
         }
         if let Some(ParsedMessage { message, is_final }) = parse_message(
             provider,
@@ -1493,6 +1594,13 @@ fn decode_cursor(value: &str) -> Result<Cursor> {
         (cursor.text_offset == 0) == cursor.line_hash.is_none(),
         "Invalid message continuation cursor"
     );
+    ensure!(
+        cursor.awaiting_user_since_ms.is_none()
+            || (cursor.provider == "omp"
+                && cursor.text_offset == 0
+                && cursor.awaiting_user_since_ms.is_some_and(|since| since > 0)),
+        "Invalid deferred transcript baseline"
+    );
     Ok(cursor)
 }
 
@@ -1501,6 +1609,138 @@ mod tests {
     use super::*;
     use serde_json::json;
     use std::io::Write;
+
+    #[test]
+    fn deferred_input_baseline_exports_only_replies_after_a_new_real_user() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("new-session.jsonl");
+        let cursor = prepare_input("omp", "new-session", "conversation", Some(&path)).unwrap();
+        let since = decode_cursor(&cursor)
+            .unwrap()
+            .awaiting_user_since_ms
+            .unwrap();
+        let waiting = read(
+            "omp",
+            "new-session",
+            "conversation",
+            Some(&path),
+            Some(&cursor),
+        )
+        .unwrap();
+        assert_eq!(waiting.cursor, cursor);
+        assert!(waiting.messages.is_empty());
+        let user = |millis, synthetic| {
+            json!({
+                "type": "message",
+                "timestamp": chrono::DateTime::from_timestamp_millis(millis).unwrap().to_rfc3339(),
+                "message": {"role":"user", "synthetic":synthetic, "content":"PRIVATE_INPUT"}
+            })
+        };
+        let mut file = File::create(&path).unwrap();
+        write!(
+            file,
+            "{}{}\n{}{}\n{}",
+            omp_header("new-session", dir.path()),
+            user(since - 1, false),
+            omp_message(
+                Some("old"),
+                "stop",
+                json!([{"type":"text","text":"old private reply"}])
+            ),
+            user(since + 1, true),
+            omp_message(
+                Some("synthetic"),
+                "stop",
+                json!([{"type":"text","text":"synthetic reply"}])
+            ),
+        )
+        .unwrap();
+        let history = read(
+            "omp",
+            "new-session",
+            "conversation",
+            Some(&path),
+            Some(&waiting.cursor),
+        )
+        .unwrap();
+        assert!(history.messages.is_empty());
+        assert_eq!(
+            decode_cursor(&history.cursor)
+                .unwrap()
+                .awaiting_user_since_ms,
+            Some(since)
+        );
+        write!(
+            file,
+            "{}\n{}",
+            user(since + 2, false),
+            omp_message(
+                Some("fresh"),
+                "stop",
+                json!([{"type":"text","text":"fresh reply"}])
+            ),
+        )
+        .unwrap();
+        let fresh = read(
+            "omp",
+            "new-session",
+            "conversation",
+            Some(&path),
+            Some(&history.cursor),
+        )
+        .unwrap();
+        assert_eq!(
+            fresh
+                .messages
+                .iter()
+                .map(|message| message.text.as_str())
+                .collect::<Vec<_>>(),
+            ["fresh reply"]
+        );
+        assert!(
+            decode_cursor(&fresh.cursor)
+                .unwrap()
+                .awaiting_user_since_ms
+                .is_none()
+        );
+        assert_eq!(
+            read_final(fresh.messages[0].final_reference.as_ref().unwrap()).unwrap(),
+            "fresh reply"
+        );
+        assert!(
+            read(
+                "omp",
+                "new-session",
+                "conversation",
+                Some(&path),
+                Some(&fresh.cursor)
+            )
+            .unwrap()
+            .messages
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn deferred_input_baseline_never_accepts_a_different_or_invalid_transcript() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("new-session.jsonl");
+        let cursor = prepare_input("omp", "new-session", "conversation", Some(&path)).unwrap();
+        fs::write(&path, omp_header("other-session", dir.path())).unwrap();
+        assert!(
+            read(
+                "omp",
+                "new-session",
+                "conversation",
+                Some(&path),
+                Some(&cursor)
+            )
+            .is_err()
+        );
+        assert!(prepare_input("omp", "new-session", "conversation", Some(&path)).is_err());
+        fs::write(&path, b"{invalid\n").unwrap();
+        assert!(prepare_input("omp", "new-session", "conversation", Some(&path)).is_err());
+    }
 
     fn omp_header(id: &str, cwd: &Path) -> String {
         format!("{}\n", json!({"type":"session","id":id,"cwd":cwd}))

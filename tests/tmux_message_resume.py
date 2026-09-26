@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Resume one dead topic through the real router, real OMP, and a loopback model."""
+"""Exercise owned topic resume, steering, and General-chat Master startup."""
 import argparse
 import http.server
 import json
@@ -78,13 +78,16 @@ def main():
             elif number in (10, 11):
                 wait_for(lambda: (root / f'steer-release-{number - 9}').exists(),
                          'Steering commentary was not delivered')
+            elif number == 13:
+                wait_for(lambda: (root / 'master-progress-release').exists(),
+                         'First Master commentary was not delivered')
             self.send_response(200)
             self.send_header('Content-Type', 'text/event-stream')
             self.end_headers()
             deltas = [({'role': 'assistant', 'content': reply}, None), ({}, 'stop')]
             if number == 11:
                 deltas[0][0]['reasoning_content'] = 'Owned final reasoning 11.'
-            if number in (6, 7, 8, 9, 10):
+            if number in (6, 7, 8, 9, 10, 12):
                 deltas = [({'role': 'assistant', 'content': f'Owned commentary {number}.',
                             'reasoning_content': f'Owned reasoning {number}.',
                             'tool_calls': [{'index': 0, 'id': f'owned-read-{number}',
@@ -104,7 +107,7 @@ def main():
 
     with tempfile.TemporaryDirectory(prefix='muxscope-message-resume-', dir='/tmp') as temporary:
         root = Path(temporary)
-        for name in ('agent', 'project', 'state', 'data', 'cache', 'config', 'sessions', 'bin'):
+        for name in ('agent', 'project', 'master-project', 'state', 'data', 'cache', 'config', 'sessions', 'bin'):
             (root / name).mkdir()
         (root / 'project/fixture.txt').write_text('Owned synthetic commentary fixture.\n')
         server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Model)
@@ -208,13 +211,14 @@ def main():
                              'MUXSCOPE_RESUME_SMOKE_REPLY': 'OWNED_RESUME_CONFIRMED_3',
                              'MUXSCOPE_RESUME_SMOKE_SESSION_IDS': json.dumps(identities),
                              'MUXSCOPE_RESUME_SMOKE_TARGET_SESSION_ID': identities[0],
-                             'MUXSCOPE_RESUME_SMOKE_REBOOT': '1'}
+                             'MUXSCOPE_RESUME_SMOKE_REBOOT': '1',
+                             'MUXSCOPE_MASTER_START_SMOKE': '1'}
                 smoke = subprocess.run([str(unit_binary), '--exact', TEST, '--ignored', '--nocapture'],
                                        env=smoke_env, cwd=ROOT, capture_output=True, text=True, timeout=150)
                 print(smoke.stdout)
                 assert smoke.returncode == 0, smoke.stderr
-                wait_for(lambda: len(requests) >= 11, 'Progress smoke did not finish')
-                assert len(requests) == 11, 'An owned prompt or tool turn was replayed'
+                wait_for(lambda: len(requests) >= 14, 'Master startup smoke did not finish')
+                assert len(requests) == 14, 'An owned prompt or tool turn was replayed'
                 user = next(m for m in reversed(requests[2]['messages']) if m['role'] == 'user')
                 text = user['content']
                 assert (text == prompt if isinstance(text, str) else
@@ -231,8 +235,28 @@ def main():
                 assert any(text.endswith('Owned Telegram running steer.')
                            and text.count('Owned Telegram running steer.') == 1
                            for text in steer_text), 'Running steer was lost or duplicated'
-                live = call('list_agents')['agents']
+                all_live = call('list_agents')['agents']
+                live = [agent for agent in all_live if agent['project'] == project]
+                masters = [agent for agent in all_live if agent['project'] == 'muxscope-owned-master']
+                assert len(masters) == 1, masters
                 assert len(live) == 1 and live[0]['session_id'] == identities[0], live
+                for index, expected in ((11, 'Owned General Master startup prompt.'),
+                                        (13, 'Owned General Master reused prompt.')):
+                    content = next(m for m in reversed(requests[index]['messages'])
+                                   if m['role'] == 'user')['content']
+                    texts = [content] if isinstance(content, str) else [
+                        block['text'] for block in content if block.get('type') == 'text']
+                    assert texts.count(expected) == 1 and sum(text.count(expected) for text in texts) == 1, \
+                        'General prompt was changed or duplicated'
+                master_cwd = subprocess.check_output(tmux + [
+                    'display-message', '-p', '-t', masters[0]['pane'], '#{pane_current_path}'],
+                    env=env, text=True).strip()
+                assert master_cwd == str(root / 'master-project'), 'Master started in wrong directory'
+                master_env = Path(f'/proc/{masters[0]["pid"]}/environ').read_bytes().split(b'\0')
+                assert b'MUXSCOPE_MASTER_CWD=' + str(root / 'master-project').encode() in master_env
+                wait_for(lambda: 'OWNED_RESUME_CONFIRMED_14' in subprocess.check_output(
+                    tmux + ['capture-pane', '-p', '-t', masters[0]['pane']], env=env, text=True),
+                    'Master did not render its General-chat reply')
                 history = call('list_history')['entries']
                 resumed = [entry for entry in history if entry['session_id'] == identities[0]]
                 untouched = [entry for entry in history if entry['session_id'] == identities[1]]
@@ -251,6 +275,7 @@ def main():
                 print('PASS real messaging router /queue: native OMP follow-up after completion, exact text once, final reply delivered')
                 print('PASS real OMP commentary: no running placeholder, first update creates, second edits, final separate')
                 print('PASS real running OMP steer: new reply bubble, subsequent edits target it, final separate')
+                print('PASS General-chat Master: starts in configured directory, submits once, reuses live process')
                 rpc.close()
                 rpc = None
         finally:

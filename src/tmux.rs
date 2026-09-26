@@ -470,13 +470,32 @@ impl Tmux {
             matches!(provider, "codex" | "omp" | "claude" | "opencode"),
             "Unsupported launch provider"
         );
+        let executable = provider_executable(provider, Path::new(cwd))?;
+        let mut command = vec![executable.to_str().context("Non-UTF8 provider path")?];
+        command.extend_from_slice(arguments);
+        self.launch_command(cwd, destination, &command)
+    }
+
+    /// Launch argv directly, sharing the exact placement and background semantics
+    /// of provider launches. The env prefix guarantees tmux never uses a shell.
+    pub(crate) fn launch_command(
+        &self,
+        cwd: &str,
+        destination: LaunchDestination<'_>,
+        command: &[&str],
+    ) -> Result<String> {
         ensure!(
             Path::new(cwd).is_absolute()
                 && Path::new(cwd).is_dir()
                 && !cwd.chars().any(char::is_control),
             "cwd must be an existing absolute directory"
         );
-        let executable = provider_executable(provider, Path::new(cwd))?;
+        ensure!(
+            !command.is_empty()
+                && !command[0].is_empty()
+                && command.iter().all(|arg| !arg.contains('\0')),
+            "Launch command must be nonempty argv without NUL bytes"
+        );
         let cwd = cwd.replace('#', "##");
         let (existing, selection, server_pid) = match destination {
             LaunchDestination::Existing { server, session_id } => {
@@ -515,12 +534,8 @@ impl Tmux {
             &cwd,
         ];
         args.extend([if existing { "-t" } else { "-s" }, selection.as_str()]);
-        args.extend([
-            "--",
-            "/usr/bin/env",
-            executable.to_str().context("Non-UTF8 provider path")?,
-        ]);
-        args.extend_from_slice(arguments);
+        args.extend(["--", "/usr/bin/env", "--"]);
+        args.extend_from_slice(command);
         let launched = if let Some(pid) = server_pid {
             let session_id = selection.trim_end_matches(':');
             let condition =

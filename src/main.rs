@@ -11,6 +11,7 @@ mod input;
 mod interactive;
 mod keys;
 mod lifecycle;
+mod master_start;
 mod mcp;
 mod mcp_control;
 mod mcp_messages;

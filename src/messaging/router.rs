@@ -62,6 +62,12 @@ struct Agent {
     cwd: PathBuf,
     #[serde(default)]
     question_pending: bool,
+    #[serde(default)]
+    tmux_session_id: String,
+    #[serde(default)]
+    window: String,
+    #[serde(default)]
+    pane: String,
 }
 
 #[derive(Deserialize)]
@@ -878,6 +884,8 @@ pub(crate) struct Router {
     speech_job: Option<SpeechJob>,
     speech_stop: Arc<AtomicBool>,
     master_project: String,
+    master_start: Option<crate::master_start::Settings>,
+    master_start_timeout: Duration,
     stop: Arc<AtomicBool>,
     handles: HashMap<String, Agent>,
     next_topic: usize,
@@ -945,6 +953,8 @@ impl Router {
             speech_job: None,
             speech_stop: Arc::new(AtomicBool::new(false)),
             master_project,
+            master_start: None,
+            master_start_timeout: Duration::from_secs(30),
             stop,
             handles: HashMap::new(),
             next_topic: 0,
@@ -961,6 +971,13 @@ impl Router {
             delete_confirmations: HashMap::new(),
             local_deletions: HashSet::new(),
         })
+    }
+
+    pub(crate) fn configure_master_start(
+        &mut self,
+        settings: Option<crate::master_start::Settings>,
+    ) {
+        self.master_start = settings;
     }
 
     pub(crate) fn configure_progress(&mut self, content: crate::mcp_messages::ProgressContent) {
@@ -1217,6 +1234,151 @@ impl Router {
             .filter(|agent| agent.project == self.master_project);
         let first = matches.next()?;
         (matches.next().is_none() && unique(agents, first)).then_some(first)
+    }
+    /// Called only for a freshly claimed, validated root prompt. The update claim
+    /// is already durable; neither the prompt nor startup is replayed on restart.
+    fn start_root_master(&mut self) -> Result<Agent> {
+        let settings = self
+            .master_start
+            .as_ref()
+            .context("Master startup is not configured")?;
+        settings.validate()?;
+        let receipt = self.call(
+            "start_master",
+            json!({
+                "project": self.master_project,
+                "cwd": settings.cwd,
+                "command": settings.command,
+            }),
+        )?;
+        let field = |name: &str| -> Result<String> {
+            receipt[name]
+                .as_str()
+                .filter(|value| bounded(value, 512))
+                .map(str::to_owned)
+                .context("Invalid Master launch identity")
+        };
+        let session = field("tmux_session_id")?;
+        let window = field("window")?;
+        let pane = field("pane")?;
+        ensure!(
+            receipt["project"] == self.master_project
+                && receipt["target"] == format!("{session}:{window}.{pane}")
+                && receipt["created"].is_boolean(),
+            "Invalid Master launch receipt"
+        );
+        let deadline = Instant::now() + self.master_start_timeout.min(Duration::from_secs(30));
+        let mut identity: Option<(String, String, String)> = None;
+        loop {
+            self.active()?;
+            let agents = self.discover()?;
+            if agents
+                .iter()
+                .any(|agent| agent.project == self.master_project)
+            {
+                let agent = self
+                    .master(&agents)
+                    .context("Master startup identity is ambiguous")?;
+                ensure!(
+                    agent.tmux_session_id == session
+                        && agent.window == window
+                        && agent.pane == pane,
+                    "Master appeared on a different pane; nothing was submitted"
+                );
+                ensure!(
+                    !agent.question_pending && agent.state != AgentState::Approval,
+                    "Master needs local approval or a question answer; this prompt will not be replayed"
+                );
+                // A process-only identity may settle to a conversation once, but
+                // a known conversation or process must never change under this prompt.
+                if let Some((process, conversation, id)) = &identity {
+                    ensure!(
+                        agent.process_key == *process
+                            && (conversation.is_empty()
+                                || (agent.conversation_key == *conversation && agent.id == *id)),
+                        "Master identity changed during startup"
+                    );
+                }
+                identity = Some((
+                    agent.process_key.clone(),
+                    if agent.session_id.is_empty() {
+                        String::new()
+                    } else {
+                        agent.conversation_key.clone()
+                    },
+                    agent.id.clone(),
+                ));
+                let checked = self.call(
+                    "read_agent",
+                    json!({"id":agent.id,"lines":1,"check_input":true}),
+                )?;
+                ensure!(
+                    checked["id"] == agent.id && checked["untrusted"] == true,
+                    "Invalid Master readiness inspection"
+                );
+                ensure!(
+                    !matches!(
+                        checked["input_blocked_reason"].as_str(),
+                        Some("approval" | "question_pending")
+                    ),
+                    "Master needs local intervention; this prompt will not be replayed"
+                );
+                if (!crate::mcp_messages::supports(&agent.provider) || !agent.session_id.is_empty())
+                    && matches!(
+                        agent.state,
+                        AgentState::Idle | AgentState::Input | AgentState::Running
+                    )
+                    && checked["input_ready"] == true
+                    && checked["input_blocked_reason"].is_null()
+                {
+                    let fresh = self.discover()?;
+                    let fresh = self
+                        .master(&fresh)
+                        .context("Master changed during readiness inspection")?;
+                    ensure!(
+                        fresh.id == agent.id
+                            && fresh.process_key == agent.process_key
+                            && fresh.conversation_key == agent.conversation_key
+                            && fresh.tmux_session_id == session
+                            && fresh.window == window
+                            && fresh.pane == pane
+                            && !fresh.question_pending
+                            && matches!(
+                                fresh.state,
+                                AgentState::Idle | AgentState::Input | AgentState::Running
+                            ),
+                        "Master changed during readiness inspection"
+                    );
+                    let fresh = fresh.clone();
+                    self.confirm_root_master(&fresh)?;
+                    self.adopt(&fresh, true)?;
+                    return Ok(fresh);
+                }
+            } else {
+                ensure!(identity.is_none(), "Master disappeared during startup");
+            }
+            ensure!(
+                Instant::now() < deadline,
+                "Master readiness deadline expired; this prompt will not be replayed. Send a new prompt once ready"
+            );
+            std::thread::sleep(
+                Duration::from_millis(200).min(deadline.saturating_duration_since(Instant::now())),
+            );
+        }
+    }
+    fn confirm_root_master(&mut self, agent: &Agent) -> Result<()> {
+        let target = format!("{}:{}.{}", agent.tmux_session_id, agent.window, agent.pane);
+        let receipt = self.call(
+            "confirm_master_start",
+            json!({
+                "project": self.master_project, "target": target, "id": agent.id,
+            }),
+        )?;
+        ensure!(
+            receipt["confirmed"] == true,
+            "Master startup confirmation was not acknowledged"
+        );
+        Ok(())
     }
 
     fn target(&mut self, key: &str, root: bool) -> Result<Agent> {
@@ -2739,10 +2901,53 @@ impl Router {
         }
         let key = if root {
             let agents = self.discover()?;
-            let Some(master) = self.master(&agents) else {
+            if let Some(master) = self.master(&agents) {
+                let master = master.clone();
+                if self.master_start.is_some()
+                    && !slash
+                    && update.callback.is_none()
+                    && update.reply_to.is_none()
+                    && (!crate::mcp_messages::supports(&master.provider)
+                        || !master.session_id.is_empty())
+                    && !master.question_pending
+                    && matches!(
+                        master.state,
+                        AgentState::Idle | AgentState::Input | AgentState::Running
+                    )
+                {
+                    self.confirm_root_master(&master)?;
+                }
+                master.conversation_key.clone()
+            } else if self.master_start.is_some()
+                && !self.master_project.is_empty()
+                && !agents
+                    .iter()
+                    .any(|agent| agent.project == self.master_project)
+                && !slash
+                && update.authorized
+                && update.callback.is_none()
+                && update.reply_to.is_none()
+                && update.reply_voice.is_none()
+                && update.reply_photo.is_none()
+                && (update.photo.is_some() || update.voice.is_some() || !text.trim().is_empty())
+                && text.len() <= 65536
+                && !text
+                    .chars()
+                    .any(|ch| ch.is_control() && ch != '\n' && ch != '\t')
+                && (update.voice.is_none() || self.transcriber.is_some())
+            {
+                match self.start_root_master() {
+                    Ok(master) => master.conversation_key,
+                    Err(error) => return self.notice(
+                        &update.destination,
+                        &format!(
+                            "Nothing was submitted and this prompt will not be replayed. {error}"
+                        ),
+                    ),
+                }
+            } else {
                 return self.notice(&update.destination, &format!("No unique Master is configured and live. Open an agent topic to select a target.\n\n{}", commands::help()));
-            };
-            master.conversation_key.clone()
+            }
         } else if let Some(topic) = self
             .state
             .topics
@@ -2945,7 +3150,21 @@ impl Router {
         if crate::mcp_messages::supports(&current.provider)
             && self.state.topics[index].cursor.is_none()
         {
-            self.drain(index, &current)?;
+            if root && self.master_start.is_some() {
+                let baseline = self.call("prepare_agent_messages", json!({"id": current.id}))?;
+                ensure!(
+                    baseline["id"] == current.id,
+                    "Master changed while baselining"
+                );
+                let cursor = baseline["cursor"]
+                    .as_str()
+                    .filter(|cursor| bounded(cursor, 8192))
+                    .context("Invalid Master reply baseline")?;
+                self.state.topics[index].cursor = Some(cursor.into());
+                self.save()?;
+            } else {
+                self.drain(index, &current)?;
+            }
             ensure!(
                 self.state.topics[index].cursor.is_some(),
                 "Agent transcript is not ready; input was not sent"
@@ -3106,6 +3325,25 @@ impl Router {
             receipt["id"] == current.id && receipt["submitted"] == true,
             "Invalid agent input receipt; outcome is uncertain"
         );
+        if crate::mcp_messages::supports(&current.provider) {
+            match self.live_text.get_mut(&key) {
+                Some(live) if live.process_key == current.process_key => {
+                    if live.cursor.is_none() {
+                        live.fresh_start = true;
+                    }
+                }
+                _ => {
+                    self.live_text.insert(
+                        key.clone(),
+                        LiveText {
+                            process_key: current.process_key.clone(),
+                            fresh_start: true,
+                            ..LiveText::default()
+                        },
+                    );
+                }
+            }
+        }
         self.state.topics[index].pending = None;
         self.save()?;
         if let Some(transcript) = voice_transcript {
@@ -4332,6 +4570,10 @@ mod tests {
     #[derive(Default)]
     struct Harness {
         status_enabled: bool,
+        started_agents: Option<Vec<Value>>,
+        fail_master_start: bool,
+        master_start_state: Option<PathBuf>,
+        readiness_block: Option<String>,
         audio_uploads: Vec<(Destination, Vec<u8>)>,
         fail_audio: bool,
         audio_state_path: Option<PathBuf>,
@@ -6414,6 +6656,22 @@ mod tests {
             let mut harness = control_harness.lock();
             harness.calls.push((name.into(), args.clone()));
             match name {
+                "start_master" => {
+                    if let Some(path) = &harness.master_start_state {
+                        let state: State = serde_json::from_slice(&fs::read(path)?)?;
+                        assert_eq!(state.offset, Some(2));
+                        assert_eq!(state.update.as_ref().unwrap().sequence, 1);
+                    }
+                    if let Some(agents) = harness.started_agents.take() {
+                        harness.agents = agents;
+                    }
+                    ensure!(!harness.fail_master_start, "Uncertain startup");
+                    Ok(
+                        json!({"target":"$1:@1.%1","tmux_session_id":"$1","window":"@1",
+                        "pane":"%1","project":"project","created":true}),
+                    )
+                }
+                "confirm_master_start" => Ok(json!({"confirmed":true})),
                 "list_agents" => {
                     ensure!(!harness.fail_discovery, "discovery unavailable");
                     Ok(json!({"agents":harness.agents}))
@@ -6444,12 +6702,12 @@ mod tests {
                     let mut snapshot =
                         json!({"id":args["id"],"text":"UNTRUSTED TERMINAL DATA","untrusted":true});
                     if args["check_input"] == true {
-                        snapshot["input_ready"] = json!(true);
-                        snapshot["input_blocked_reason"] = Value::Null;
+                        snapshot["input_ready"] = json!(harness.readiness_block.is_none());
+                        snapshot["input_blocked_reason"] = json!(harness.readiness_block);
                     }
                     Ok(snapshot)
                 }
-                "read_agent_messages" => {
+                "read_agent_messages" | "prepare_agent_messages" => {
                     let cursor = args["cursor"].as_str().map(str::to_owned);
                     let mut result = harness.batches.get(&cursor).cloned().unwrap_or_else(|| {
                         batch(cursor.as_deref().unwrap_or("baseline"), &[], false)
@@ -10545,6 +10803,96 @@ mod tests {
         }));
         println!("PROGRESS_SMOKE_LAZY_CREATE_EDIT_AND_SEPARATE_FINAL");
         println!("STEERING_SMOKE_NEW_RECEIPT_EDIT_AND_SEPARATE_FINAL");
+        if std::env::var("MUXSCOPE_MASTER_START_SMOKE").as_deref() == Ok("1") {
+            router.master_project = "muxscope-owned-master".into();
+            router.configure_master_start(Some(crate::master_start::Settings {
+                cwd: owned.join("master-project"),
+                command: vec![owned.join("bin/omp").to_str().unwrap().into()],
+            }));
+            let prior = router.discover().unwrap();
+            harness.lock().updates.push((
+                20,
+                "/status".into(),
+                super::tests::destination(None),
+                true,
+            ));
+            router.tick().unwrap();
+            assert!(
+                router
+                    .discover()
+                    .unwrap()
+                    .iter()
+                    .all(|agent| agent.project != router.master_project)
+            );
+            let mut master_process = None;
+            for (sequence, prompt, answer) in [
+                (
+                    21,
+                    "Owned General Master startup prompt.",
+                    "OWNED_RESUME_CONFIRMED_13",
+                ),
+                (
+                    22,
+                    "Owned General Master reused prompt.",
+                    "OWNED_RESUME_CONFIRMED_14",
+                ),
+            ] {
+                harness.lock().updates.push((
+                    sequence,
+                    prompt.into(),
+                    super::tests::destination(None),
+                    true,
+                ));
+                router.tick().unwrap();
+                if sequence == 21 {
+                    let deadline = Instant::now() + Duration::from_secs(30);
+                    loop {
+                        router.tick().unwrap();
+                        if harness.lock().sent.iter().any(|message| {
+                            message["text"] == "> Owned reasoning 12.\n\nOwned commentary 12."
+                        }) {
+                            break;
+                        }
+                        assert!(
+                            Instant::now() < deadline,
+                            "First Master commentary was lost"
+                        );
+                        std::thread::sleep(Duration::from_millis(100));
+                    }
+                    fs::write(owned.join("master-progress-release"), "ready").unwrap();
+                }
+                let deadline = Instant::now() + Duration::from_secs(60);
+                loop {
+                    router.tick().unwrap();
+                    if harness
+                        .lock()
+                        .sent
+                        .iter()
+                        .any(|message| message["text"] == answer)
+                    {
+                        break;
+                    }
+                    assert!(Instant::now() < deadline, "Master final was not delivered");
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                let agents = router.discover().unwrap();
+                let master = router.master(&agents).unwrap();
+                assert_eq!(master.cwd, owned.join("master-project"));
+                if let Some(process) = &master_process {
+                    assert_eq!(&master.process_key, process);
+                } else {
+                    master_process = Some(master.process_key.clone());
+                }
+                assert!(prior.iter().all(|old| {
+                    agents
+                        .iter()
+                        .any(|live| live.process_key == old.process_key)
+                }));
+                assert!(prior.iter().all(|old| old.pane != master.pane));
+                assert!(!fs::read_to_string(&state_path).unwrap().contains(prompt));
+            }
+            println!("MASTER_START_SMOKE_NEW_AND_REUSED");
+        }
     }
 
     #[test]
@@ -10569,5 +10917,302 @@ mod tests {
             )]
         );
     }
+    fn master_fixture() -> (TempDir, Arc<Mutex<Harness>>, Router) {
+        let (directory, harness, mut router) = fixture("idle");
+        let mut ready = agent("idle");
+        ready["tmux_session_id"] = json!("$1");
+        ready["window"] = json!("@1");
+        ready["pane"] = json!("%1");
+        {
+            let mut h = harness.lock();
+            h.agents.clear();
+            h.started_agents = Some(vec![ready]);
+            h.master_start_state = Some(directory.path().join("state.json"));
+        }
+        router.master_project = "project".into();
+        router.configure_master_start(Some(crate::master_start::Settings {
+            cwd: directory.path().into(),
+            command: vec!["omp".into()],
+        }));
+        (directory, harness, router)
+    }
+
+    fn master_launch_count(harness: &Arc<Mutex<Harness>>) -> usize {
+        harness
+            .lock()
+            .calls
+            .iter()
+            .filter(|(name, _)| name == "start_master")
+            .count()
+    }
+
+    #[test]
+    fn root_master_start_submits_original_once_and_reuses_live_process() {
+        let (directory, harness, mut router) = master_fixture();
+        let ready = harness.lock().started_agents.clone().unwrap();
+        harness.lock().started_agents.as_mut().unwrap()[0]["state"] = json!("unknown");
+        harness.lock().after_read = Some(ready);
+        update(&mut router, &harness, 1, "original root prompt", true);
+        router.tick().unwrap();
+        assert_eq!(master_launch_count(&harness), 1);
+        assert_eq!(
+            mutations(&harness),
+            vec![(
+                "send_message".into(),
+                json!({"id":"live-a","text":"original root prompt"})
+            )]
+        );
+        assert_eq!(router.state.topics.len(), 1);
+        assert!(router.state.topics[0].session_known);
+        assert!(
+            !fs::read_to_string(directory.path().join("state.json"))
+                .unwrap()
+                .contains("original root prompt")
+        );
+        update(&mut router, &harness, 2, "new root prompt", true);
+        router.tick().unwrap();
+        assert_eq!(master_launch_count(&harness), 1);
+        assert_eq!(
+            mutations(&harness),
+            vec![
+                (
+                    "send_message".into(),
+                    json!({"id":"live-a","text":"original root prompt"})
+                ),
+                (
+                    "send_message".into(),
+                    json!({"id":"live-a","text":"new root prompt"})
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn root_master_start_retains_process_only_provider_identity() {
+        let (_directory, harness, mut router) = master_fixture();
+        {
+            let mut h = harness.lock();
+            let ready = &mut h.started_agents.as_mut().unwrap()[0];
+            ready["provider"] = json!("aider");
+            ready["session_id"] = json!("");
+            ready["conversation_key"] = ready["process_key"].clone();
+        }
+        update(&mut router, &harness, 1, "process-only Master prompt", true);
+        router.tick().unwrap();
+        assert_eq!(master_launch_count(&harness), 1);
+        assert_eq!(mutations(&harness).len(), 1);
+        assert_eq!(router.state.topics.len(), 1);
+        let topic = &router.state.topics[0];
+        assert_eq!(topic.provider, "aider");
+        assert_eq!(topic.conversation_key, topic.process_key);
+        assert!(!topic.session_known);
+        assert!(topic.pending.is_none());
+    }
+
+    #[test]
+    fn root_master_start_rejects_ambiguity_and_wrong_pane() {
+        for problem in [
+            "ambiguous_before",
+            "ambiguous_after",
+            "wrong_pane",
+            "identity_race",
+        ] {
+            let (_directory, harness, mut router) = master_fixture();
+            {
+                let mut h = harness.lock();
+                let ready = h.started_agents.clone().unwrap();
+                match problem {
+                    "ambiguous_before" => h.agents = vec![ready[0].clone(), ready[0].clone()],
+                    "ambiguous_after" => h.started_agents.as_mut().unwrap().push(ready[0].clone()),
+                    "wrong_pane" => h.started_agents.as_mut().unwrap()[0]["pane"] = json!("%9"),
+                    _ => {
+                        let mut changed = ready;
+                        changed[0]["process_key"] = json!("replacement");
+                        h.after_read = Some(changed);
+                    }
+                }
+            }
+            update(&mut router, &harness, 1, "must not reach any agent", true);
+            let _ = router.tick();
+            assert!(mutations(&harness).is_empty(), "{problem}");
+            assert_eq!(
+                master_launch_count(&harness),
+                usize::from(problem != "ambiguous_before")
+            );
+            assert!(
+                harness
+                    .lock()
+                    .calls
+                    .iter()
+                    .all(|(name, _)| name != "confirm_master_start")
+            );
+        }
+    }
+
+    #[test]
+    fn root_master_start_requires_ordinary_valid_authorized_prompt() {
+        for text in [
+            "/status",
+            "/read",
+            "/help",
+            "/agents",
+            "/stop",
+            "/queue hello",
+            "/unknown",
+            "",
+            "  ",
+            "bad\u{0000}text",
+            &"x".repeat(65537),
+        ] {
+            let (_directory, harness, mut router) = master_fixture();
+            update(&mut router, &harness, 1, text, true);
+            let _ = router.tick();
+            assert_eq!(master_launch_count(&harness), 0);
+            assert!(mutations(&harness).is_empty());
+        }
+        for kind in ["unauthorized", "reply", "callback", "disabled"] {
+            let (_directory, harness, mut router) = master_fixture();
+            let mut incoming = rich_update(1, destination(None));
+            incoming.text = Some("not a startup prompt".into());
+            match kind {
+                "unauthorized" => incoming.authorized = false,
+                "reply" => incoming.reply_to = Some("question-message".into()),
+                "callback" => {
+                    incoming.callback = Some(super::super::Callback {
+                        id: "question-callback".into(),
+                        data: "q:answer".into(),
+                        message_id: "question".into(),
+                    })
+                }
+                _ => router.configure_master_start(None),
+            }
+            harness.lock().rich_updates.push(incoming);
+            let _ = router.tick();
+            assert_eq!(master_launch_count(&harness), 0, "{kind}");
+            assert!(mutations(&harness).is_empty());
+        }
+    }
+
+    #[test]
+    fn root_master_failed_start_consumes_prompt_across_restart_but_allows_new_live_input() {
+        for blocked in [
+            "timeout",
+            "unknown_session",
+            "unready",
+            "approval",
+            "question",
+            "read_approval",
+            "read_question",
+            "uncertain",
+        ] {
+            let (directory, harness, mut router) = master_fixture();
+            let ready = harness.lock().started_agents.clone().unwrap();
+            {
+                let mut h = harness.lock();
+                match blocked {
+                    "timeout" => {
+                        h.started_agents = None;
+                        router.master_start_timeout = Duration::ZERO;
+                    }
+                    "unknown_session" => {
+                        let agent = &mut h.started_agents.as_mut().unwrap()[0];
+                        agent["session_id"] = json!("");
+                        agent["conversation_key"] = agent["process_key"].clone();
+                        router.master_start_timeout = Duration::ZERO;
+                    }
+                    "unready" => {
+                        h.readiness_block = Some("unavailable".into());
+                        router.master_start_timeout = Duration::ZERO;
+                    }
+                    "approval" => {
+                        h.started_agents.as_mut().unwrap()[0]["state"] = json!("approval")
+                    }
+                    "question" => {
+                        h.started_agents.as_mut().unwrap()[0]["question_pending"] = json!(true)
+                    }
+                    "read_approval" => h.readiness_block = Some("approval".into()),
+                    "read_question" => h.readiness_block = Some("question_pending".into()),
+                    _ => h.fail_master_start = true,
+                }
+            }
+            update(&mut router, &harness, 1, "never replay this", true);
+            let _ = router.tick();
+            assert!(mutations(&harness).is_empty(), "{blocked}");
+            assert_eq!(master_launch_count(&harness), 1);
+            let config = router.master_start.clone();
+            drop(router);
+            {
+                let mut h = harness.lock();
+                h.agents = ready;
+                h.readiness_block = None;
+                h.fail_master_start = false;
+            }
+            let mut router = open(
+                directory.path().join("state.json"),
+                harness.clone(),
+                "project",
+                Arc::new(AtomicBool::new(false)),
+            );
+            router.configure_master_start(config);
+            let _ = router.tick();
+            assert!(mutations(&harness).is_empty());
+            update(&mut router, &harness, 2, "independent new prompt", true);
+            router.tick().unwrap();
+            assert_eq!(master_launch_count(&harness), 1);
+            assert_eq!(
+                mutations(&harness),
+                vec![(
+                    "send_message".into(),
+                    json!({"id":"live-a","text":"independent new prompt"})
+                )]
+            );
+            assert!(
+                !fs::read_to_string(directory.path().join("state.json"))
+                    .unwrap()
+                    .contains("never replay this")
+            );
+        }
+    }
+
+    #[test]
+    fn root_master_interrupted_wait_never_replays_claim_on_restart() {
+        let (directory, harness, mut router) = master_fixture();
+        let config = router.master_start.clone();
+        harness.lock().stop_on_read = Some(router.stop.clone());
+        update(
+            &mut router,
+            &harness,
+            1,
+            "interrupted original prompt",
+            true,
+        );
+        assert!(router.tick().is_err());
+        assert!(mutations(&harness).is_empty());
+        assert!(router.state.update.is_some());
+        drop(router);
+        harness.lock().stop_on_read = None;
+        let mut router = open(
+            directory.path().join("state.json"),
+            harness.clone(),
+            "project",
+            Arc::new(AtomicBool::new(false)),
+        );
+        router.configure_master_start(config);
+        let _ = router.tick();
+        assert!(router.state.update.is_none());
+        assert!(mutations(&harness).is_empty());
+        assert_eq!(master_launch_count(&harness), 1);
+        update(&mut router, &harness, 2, "fresh after interruption", true);
+        router.tick().unwrap();
+        assert_eq!(
+            mutations(&harness),
+            vec![(
+                "send_message".into(),
+                json!({"id":"live-a","text":"fresh after interruption"})
+            )]
+        );
+        assert_eq!(master_launch_count(&harness), 1);
+    }
+
     include!("router_speech_tests.rs");
 }

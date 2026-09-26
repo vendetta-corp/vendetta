@@ -741,9 +741,126 @@ impl Control {
         }
         Ok(listed)
     }
+    /// Project labels are tmux session names. Never infer Master identity from
+    /// cwd, titles, or a launch receipt alone.
+    fn master_candidate(&mut self, project: &str) -> Result<Option<(String, Pane)>> {
+        let (server, panes) = self.snapshot()?;
+        let mut candidates = panes
+            .iter()
+            .filter(|pane| !pane.dead && pane.session_name == project)
+            .flat_map(|pane| pane.agents.iter().map(move |agent| (pane, agent)));
+        let Some((pane, agent)) = candidates.next() else {
+            return Ok(None);
+        };
+        ensure!(
+            candidates.next().is_none() && pane.agents.len() == 1,
+            "Master project has ambiguous live agents"
+        );
+        let identity = Self::identity(&server, pane, agent);
+        ensure!(
+            !identity.start.is_empty() && !identity.pane_start.is_empty(),
+            "Master process identity unavailable"
+        );
+        let id = self.handle(identity);
+        let (pane, _) = self.controllable(&id)?;
+        Ok(Some((id, pane)))
+    }
+
+    fn master_receipt(&mut self, target: &str) -> Result<crate::master_start::Receipt> {
+        let (server, panes) = self.snapshot()?;
+        let pane = panes
+            .iter()
+            .find(|pane| {
+                !pane.dead && format!("{}:{}.{}", pane.session, pane.window, pane.id) == target
+            })
+            .context("Master launch target disappeared; startup is uncertain")?;
+        let pane_start = codex::process_start(pane.pid);
+        ensure!(
+            !pane_start.is_empty(),
+            "Master pane process identity unavailable"
+        );
+        Ok(crate::master_start::Receipt {
+            target: target.into(),
+            server,
+            pane_pid: pane.pid,
+            pane_start,
+        })
+    }
+
+    fn master_result(project: &str, pane: &Pane, created: bool) -> Value {
+        json!({"target":format!("{}:{}.{}", pane.session, pane.window, pane.id),
+            "tmux_session_id":pane.session, "window":pane.window, "pane":pane.id,
+            "project":project, "created":created})
+    }
 
     pub fn call(&mut self, name: &str, arguments: Value) -> Result<Value> {
         match name {
+            // Private router calls: deliberately absent from the public MCP
+            // tool allowlist, particularly the arbitrary configured argv.
+            "start_master" => {
+                let request: crate::master_start::Request = serde_json::from_value(arguments)?;
+                let (project, settings) = request.settings()?;
+                let guard = crate::master_start::Guard::acquire(&self.tmux.socket, &project)?;
+                if let Some((_, pane)) = self.master_candidate(&project)? {
+                    return Ok(Self::master_result(&project, &pane, false));
+                }
+                let sessions = self.discover_sessions()?;
+                let mut matching = sessions
+                    .iter()
+                    .filter(|session| session.tmux_session_name == project);
+                let selected = matching.next();
+                ensure!(matching.next().is_none(), "Ambiguous Master tmux sessions");
+                // Recheck after discovery, while the shared launch lock is held.
+                if let Some((_, pane)) = self.master_candidate(&project)? {
+                    return Ok(Self::master_result(&project, &pane, false));
+                }
+                let destination = match selected {
+                    Some(session) => LaunchDestination::Existing {
+                        server: &session.server,
+                        session_id: &session.tmux_session_id,
+                    },
+                    None => LaunchDestination::New { name: &project },
+                };
+                let cwd = settings.cwd.to_str().context("Invalid Master cwd")?;
+                let cwd_env = format!("MUXSCOPE_MASTER_CWD={cwd}");
+                let mut command = Vec::with_capacity(settings.command.len() + 1);
+                command.push(cwd_env.as_str());
+                command.extend(settings.command.iter().map(String::as_str));
+                guard.claim(&project)?;
+                let target = self.tmux.launch_command(cwd, destination, &command)?;
+                let receipt = self.master_receipt(&target)?;
+                guard.record(&receipt)?;
+                let (session, rest) = target.split_once(':').context("Invalid launch target")?;
+                let (window, pane) = rest.split_once('.').context("Invalid launch target")?;
+                Ok(
+                    json!({"target":target, "tmux_session_id":session, "window":window,
+                    "pane":pane, "project":project, "created":true}),
+                )
+            }
+            "confirm_master_start" => {
+                let args: crate::master_start::Confirmation = serde_json::from_value(arguments)?;
+                let guard = crate::master_start::Guard::acquire(&self.tmux.socket, &args.project)?;
+                let (id, pane) = self
+                    .master_candidate(&args.project)?
+                    .context("Master disappeared before startup confirmation")?;
+                ensure!(
+                    id == args.id
+                        && format!("{}:{}.{}", pane.session, pane.window, pane.id) == args.target,
+                    "Master identity changed before startup confirmation"
+                );
+                let (_, agent) = self.resolve(&id)?;
+                ensure!(
+                    !mcp_messages::supports(&agent.provider) || !agent.session_id.is_empty(),
+                    "Master conversation is unknown"
+                );
+                self.prompt_preflight(&id, true)?;
+                let (current, _) = self
+                    .master_candidate(&args.project)?
+                    .context("Master disappeared before startup confirmation")?;
+                ensure!(current == id, "Master changed before startup confirmation");
+                guard.confirm(&self.master_receipt(&args.target)?)?;
+                Ok(json!({"confirmed":true}))
+            }
             "list_schedules" | "create_schedule" | "update_schedule" | "delete_schedule"
             | "enable_schedule" | "disable_schedule" | "run_schedule" | "schedule_history"
             | "scheduler_status" | "start_scheduler" | "stop_scheduler" => {
@@ -882,6 +999,19 @@ impl Control {
                     result["input_blocked_reason"] = json!(reason);
                 }
                 Ok(result)
+            }
+            "prepare_agent_messages" => {
+                let args: Id = serde_json::from_value(arguments)?;
+                self.prompt_preflight(&args.id, true)?;
+                let (provider, session_id, conversation, hint) = self.message_target(&args.id)?;
+                let cursor = mcp_messages::prepare_input(
+                    &provider,
+                    &session_id,
+                    &conversation,
+                    hint.as_deref(),
+                )?;
+                self.resolve(&args.id)?;
+                Ok(json!({"id": args.id, "cursor": cursor}))
             }
             "read_agent_messages" => {
                 let args: ReadMessages = serde_json::from_value(arguments)?;

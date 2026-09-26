@@ -22,6 +22,7 @@ const QUESTION_PREFIX: &str = "Muxscope question:\n";
 pub struct Settings {
     pub socket: Option<PathBuf>,
     pub master_project: String,
+    pub(crate) master_start: Option<crate::master_start::Settings>,
     pub telegram: Option<TelegramSettings>,
     pub discord: Option<DiscordSettings>,
     pub(crate) transcription: Option<crate::transcription::Settings>,
@@ -53,6 +54,13 @@ impl Settings {
 }
 
 pub fn validate(settings: &Settings) -> Result<()> {
+    if let Some(start) = &settings.master_start {
+        start.validate()?;
+        ensure!(
+            !settings.master_project.trim().is_empty(),
+            "messaging.master_start requires messaging.master_project"
+        );
+    }
     if let Some(transcription) = &settings.transcription {
         crate::transcription::validate(transcription)?;
     }
@@ -349,6 +357,7 @@ impl Runtime {
             let speech = settings.speech.clone();
             let progress = settings.progress;
             let master_project = settings.master_project.clone();
+            let master_start = settings.master_start.clone();
             let name = backend.name();
             let thread = thread::Builder::new()
                 .name(format!("messaging-{name}"))
@@ -370,6 +379,7 @@ impl Runtime {
                             router.configure_speech(speech.as_ref()
                                 .map(crate::speech::create).transpose()?);
                             router.configure_progress(progress);
+                            router.configure_master_start(master_start.clone());
                             Ok(router)
                         })();
                         match connected {
@@ -485,5 +495,32 @@ mod tests {
             command: Vec::new(),
         };
         assert!(validate(&settings).is_err());
+    }
+    #[test]
+    fn master_start_is_opt_in_and_requires_explicit_directory_command_and_project() {
+        let mut settings: Settings = serde_json::from_value(serde_json::json!({})).unwrap();
+        assert!(settings.master_start.is_none());
+        let directory = tempfile::tempdir().unwrap();
+        settings.master_start = Some(crate::master_start::Settings {
+            cwd: directory.path().into(),
+            command: vec!["omp-master".into()],
+        });
+        assert!(validate(&settings).is_err());
+        settings.master_project = "master".into();
+        validate(&settings).unwrap();
+        settings.master_start.as_mut().unwrap().command.clear();
+        assert!(validate(&settings).is_err());
+        for value in [
+            serde_json::json!({"command":["omp-master"]}),
+            serde_json::json!({"cwd":directory.path()}),
+            serde_json::json!({"cwd":directory.path(),"command":["omp-master"],"prompt":"not allowed"}),
+        ] {
+            assert!(
+                serde_json::from_value::<Settings>(
+                    serde_json::json!({"master_project":"master","master_start":value})
+                )
+                .is_err()
+            );
+        }
     }
 }

@@ -13,10 +13,14 @@ def main():
     home = Path.home()
     agent_dir = home / '.omp/profiles/muxscope-master/agent'
     data_dir = Path(os.environ.get('XDG_DATA_HOME', str(home / '.local/share'))) / 'muxscope'
-    workspace = data_dir / 'master'
+    override = os.environ.get('MUXSCOPE_MASTER_CWD')
+    workspace = Path(override) if override is not None else data_dir / 'master'
+    if override is not None and (not workspace.is_absolute() or not workspace.is_dir()):
+        raise RuntimeError('Master cwd override must be an existing absolute directory')
     if not (agent_dir / 'mcp.json').is_file():
         raise RuntimeError('Master profile is not installed')
-    workspace.mkdir(parents=True, exist_ok=True)
+    if override is None:
+        workspace.mkdir(parents=True, exist_ok=True)
     with (agent_dir / 'master.lock').open('a') as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
