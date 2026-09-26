@@ -884,6 +884,7 @@ pub(crate) struct Router {
     next_agent: usize,
     questions: HashMap<String, Draft>,
     live_text: HashMap<String, LiveText>,
+    progress_content: crate::mcp_messages::ProgressContent,
     media: Cache,
     next_media_cleanup: Instant,
     status_cache: HashMap<String, StatusCache>,
@@ -950,6 +951,7 @@ impl Router {
             next_agent: 0,
             questions: HashMap::new(),
             live_text: HashMap::new(),
+            progress_content: crate::mcp_messages::ProgressContent::default(),
             media,
             next_media_cleanup: Instant::now() + Duration::from_secs(60),
             status_cache: HashMap::new(),
@@ -959,6 +961,10 @@ impl Router {
             delete_confirmations: HashMap::new(),
             local_deletions: HashSet::new(),
         })
+    }
+
+    pub(crate) fn configure_progress(&mut self, content: crate::mcp_messages::ProgressContent) {
+        self.progress_content = content;
     }
 
     pub(crate) fn configure_speech(
@@ -1518,7 +1524,7 @@ impl Router {
         {
             live.fresh_start = true;
         }
-        let mut args = json!({"id": agent.id});
+        let mut args = json!({"id": agent.id, "content": self.progress_content});
         if let Some(cursor) = &live.cursor {
             args["cursor"] = json!(cursor);
         } else if live.fresh_start {
@@ -4368,6 +4374,7 @@ mod tests {
         stop_after_send: Option<Arc<AtomicBool>>,
         batches: HashMap<Option<String>, Value>,
         commentary: std::collections::VecDeque<Value>,
+        progress_path: Option<PathBuf>,
         tracked: Vec<(Destination, String)>,
         edits: Vec<(Destination, String, Value)>,
         fail_edit: bool,
@@ -6457,6 +6464,27 @@ mod tests {
                     Ok(result)
                 }
                 "read_agent_progress" => {
+                    if let Some(path) = &harness.progress_path {
+                        let agent = harness
+                            .agents
+                            .iter()
+                            .find(|agent| agent["id"] == args["id"])
+                            .context("Missing progress agent")?;
+                        let result = crate::mcp_messages::read_progress(
+                            agent["provider"].as_str().unwrap(),
+                            agent["session_id"].as_str().unwrap(),
+                            agent["conversation_key"].as_str().unwrap(),
+                            Some(path),
+                            args["cursor"].as_str(),
+                            args["from_turn_start"].as_bool().unwrap_or(false),
+                            serde_json::from_value(args["content"].clone())?,
+                        )?;
+                        return Ok(json!({
+                            "id":args["id"],"supported":result.supported,
+                            "cursor":result.cursor,"text":result.text,
+                            "turn_id":result.turn_id,"reset":result.reset,
+                        }));
+                    }
                     let mut result = harness.commentary.pop_front().unwrap_or_else(|| {
                         json!({
                             "supported":false,"cursor":"","text":"","turn_id":null,"reset":false
@@ -9445,6 +9473,97 @@ mod tests {
             live.next_edit = Some(Instant::now());
         }
     }
+    #[test]
+    fn selected_transcript_progress_edits_once_and_keeps_finals_separate() {
+        use std::io::Write;
+
+        for commentary in [false, true] {
+            for reasoning in [false, true] {
+                let (directory, harness, mut router) = fixture("idle");
+                let path = directory.path().join("session.jsonl");
+                let mut transcript = fs::File::create(&path).unwrap();
+                writeln!(
+                    transcript,
+                    "{}",
+                    json!({
+                        "type":"session","id":"session-a","cwd":directory.path(),
+                    })
+                )
+                .unwrap();
+                harness.lock().progress_path = Some(path);
+                router.configure_progress(crate::mcp_messages::ProgressContent {
+                    commentary,
+                    reasoning,
+                });
+                router.tick().unwrap();
+                harness.lock().agents[0]["state"] = json!("running");
+                writeln!(
+                    transcript,
+                    "{}",
+                    json!({
+                        "type":"message","id":"user","message":{"role":"user","content":"Prompt"},
+                    })
+                )
+                .unwrap();
+                let mut expected = String::new();
+                for number in 1..=2 {
+                    writeln!(
+                        transcript,
+                        "{}",
+                        json!({
+                            "type":"message","id":format!("progress-{number}"),
+                            "message":{"role":"assistant","stopReason":"toolUse","content":[
+                                {"type":"thinking","thinking":format!("Reason {number}")},
+                                {"type":"text","text":format!("Comment {number}")},
+                                {"type":"toolCall","arguments":{"text":"Excluded arguments"}}
+                            ]},
+                        })
+                    )
+                    .unwrap();
+                    if reasoning {
+                        expected.push_str(&format!("\n\n**Reasoning**\nReason {number}"));
+                    }
+                    if commentary {
+                        expected.push_str(&format!("\n\nComment {number}"));
+                    }
+                    allow_progress_edit(&mut router);
+                    router.tick().unwrap();
+                    let h = harness.lock();
+                    if commentary || reasoning {
+                        assert_eq!(h.tracked.len(), 1);
+                        if number == 1 {
+                            assert_eq!(h.sent.last().unwrap()["text"], expected.trim_start());
+                        } else {
+                            assert_eq!(h.edits.last().unwrap().2["text"], expected.trim_start());
+                            assert_eq!(h.edits.last().unwrap().0, h.tracked[0].0);
+                            assert_eq!(h.edits.last().unwrap().1, h.tracked[0].1);
+                        }
+                    } else {
+                        assert!(h.tracked.is_empty());
+                        assert!(h.edits.is_empty());
+                    }
+                }
+                let before = harness.lock().edits.len();
+                let cursor = router.live_text["conversation-a"].cursor.clone();
+                allow_progress_edit(&mut router);
+                router.tick().unwrap();
+                assert_eq!(router.live_text["conversation-a"].cursor, cursor);
+                assert_eq!(harness.lock().edits.len(), before, "No transcript replay");
+                harness.lock().agents[0]["state"] = json!("input");
+                harness.lock().batches.insert(
+                    Some("baseline".into()),
+                    batch("finished", &[("final", "Final answer")], false),
+                );
+                router.tick().unwrap();
+                assert!(harness.lock().sent.iter().any(|message| {
+                    message["text"] == "Final answer" && message["markdown"] == true
+                }));
+                if !commentary && !reasoning {
+                    assert!(harness.lock().tracked.is_empty());
+                }
+            }
+        }
+    }
 
     #[test]
     fn running_transitions_send_no_notice_and_final_only_turn_needs_no_progress_receipt() {
@@ -10317,12 +10436,9 @@ mod tests {
         fs::write(owned.join("progress-start"), "ready").unwrap();
         loop {
             router.tick().unwrap();
-            if harness
-                .lock()
-                .sent
-                .iter()
-                .any(|message| message["text"] == "Owned commentary 6.")
-            {
+            if harness.lock().sent.iter().any(|message| {
+                message["text"] == "**Reasoning**\nOwned reasoning 6.\n\nOwned commentary 6."
+            }) {
                 break;
             }
             assert!(
@@ -10339,7 +10455,7 @@ mod tests {
             if harness.lock().edits.iter().any(|(target, id, message)| {
                 target == &receipt.0
                     && id == &receipt.1
-                    && message["text"] == "Owned commentary 6.\n\nOwned commentary 7."
+                    && message["text"] == "**Reasoning**\nOwned reasoning 6.\n\nOwned commentary 6.\n\n**Reasoning**\nOwned reasoning 7.\n\nOwned commentary 7."
             }) {
                 break;
             }
@@ -10352,18 +10468,40 @@ mod tests {
         fs::write(owned.join("progress-release-2"), "ready").unwrap();
         loop {
             router.tick().unwrap();
-            if harness.lock().sent.iter().any(|message| {
-                message["text"] == "OWNED_RESUME_CONFIRMED_8" && message["markdown"] == true
-            }) {
+            let finished = {
+                let h = harness.lock();
+                h.sent.iter().any(|message| {
+                    message["text"] == "OWNED_RESUME_CONFIRMED_8" && message["markdown"] == true
+                }) && h.edits.iter().any(|(target, id, message)| {
+                    target == &receipt.0
+                        && id == &receipt.1
+                        && message["text"]
+                            .as_str()
+                            .unwrap()
+                            .contains("Owned final reasoning 8.")
+                })
+            };
+            if finished {
                 break;
             }
             assert!(
                 Instant::now() < deadline,
-                "Commentary final was not delivered separately"
+                "Final reasoning edit and separate answer were not both delivered"
             );
             std::thread::sleep(Duration::from_millis(100));
         }
         assert_eq!(harness.lock().tracked.len(), tracked_before + 1);
+        assert!(harness.lock().edits.iter().any(|(target, id, message)| {
+            target == &receipt.0
+                && id == &receipt.1
+                && message["text"] == "**Reasoning**\nOwned reasoning 6.\n\nOwned commentary 6.\n\n**Reasoning**\nOwned reasoning 7.\n\nOwned commentary 7.\n\n**Reasoning**\nOwned final reasoning 8."
+        }));
+        assert!(harness.lock().edits.iter().all(|(_, _, message)| {
+            !message["text"]
+                .as_str()
+                .unwrap()
+                .contains("OWNED_RESUME_CONFIRMED_8")
+        }));
         println!("PROGRESS_SMOKE_LAZY_CREATE_EDIT_AND_SEPARATE_FINAL");
     }
 

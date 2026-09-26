@@ -383,6 +383,22 @@ pub(crate) fn read(
 
 const MAX_PROGRESS_TEXT_BYTES: usize = 16 * 1024;
 
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct ProgressContent {
+    pub commentary: bool,
+    pub reasoning: bool,
+}
+
+impl Default for ProgressContent {
+    fn default() -> Self {
+        Self {
+            commentary: true,
+            reasoning: true,
+        }
+    }
+}
+
 pub(crate) struct ProgressResult {
     pub cursor: String,
     pub text: String,
@@ -417,6 +433,7 @@ pub(crate) fn read_progress(
     hint: Option<&Path>,
     supplied_cursor: Option<&str>,
     from_turn_start: bool,
+    content: ProgressContent,
 ) -> Result<ProgressResult> {
     if !supports(provider) {
         return Ok(ProgressResult {
@@ -512,7 +529,15 @@ pub(crate) fn read_progress(
     let mut text = String::new();
     // A baseline is already at the last committed record. An incomplete last
     // record remains unconsumed until its newline arrives.
-    scan_progress(&mut file, len, provider, &mut cursor, &mut text, &mut reset)?;
+    scan_progress(
+        &mut file,
+        len,
+        provider,
+        &mut cursor,
+        &mut text,
+        &mut reset,
+        content,
+    )?;
     ensure!(
         tmux::session_metadata_file(&mut file, provider, session_id).is_some(),
         "Transcript header changed while reading"
@@ -606,6 +631,7 @@ fn scan_progress(
     cursor: &mut ProgressCursor,
     text: &mut String,
     reset: &mut bool,
+    content: ProgressContent,
 ) -> Result<()> {
     file.seek(SeekFrom::Start(cursor.offset))?;
     let mut reader = BufReader::new(file.take(len.saturating_sub(cursor.offset)));
@@ -623,11 +649,14 @@ fn scan_progress(
             break;
         }
         if let Ok(value) = serde_json::from_slice::<Value>(&line) {
+            // Append before applying a closing boundary: a completed OMP
+            // assistant record may contain reasoning as well as its final.
+            // Previously closed turns must never admit stray later records.
+            if cursor.offset >= cursor.baseline_end && cursor.turn_id.is_some() && !cursor.closed {
+                append_progress(provider, &value, text, content);
+            }
             if progress_turn(provider, &value, cursor.offset, cursor) {
                 text.clear();
-            }
-            if cursor.offset >= cursor.baseline_end && cursor.turn_id.is_some() && !cursor.closed {
-                append_progress(provider, &value, text);
             }
         } else {
             // A malformed record might hide a boundary: never associate later
@@ -696,55 +725,92 @@ fn progress_turn(provider: &str, value: &Value, offset: u64, cursor: &mut Progre
     false
 }
 
-fn append_progress(provider: &str, value: &Value, text: &mut String) {
-    let (message, block_type) = match provider {
+fn append_progress(provider: &str, value: &Value, text: &mut String, selected: ProgressContent) {
+    let (blocks, text_type, thinking_type, commentary) = match provider {
         "omp" if value["type"] == "message" => {
             let message = &value["message"];
-            let Some(content) = message["content"].as_array() else {
+            let Some(blocks) = message["content"].as_array() else {
                 return;
             };
             if message["role"] != "assistant"
-                || matches!(
-                    message["stopReason"].as_str(),
-                    Some("stop" | "length" | "error" | "aborted")
-                )
-                || !(message["stopReason"] == "toolUse"
-                    || content.iter().any(|block| block["type"] == "toolCall"))
+                || matches!(message["stopReason"].as_str(), Some("error" | "aborted"))
             {
                 return;
             }
-            (message, "text")
+            let completed = matches!(message["stopReason"].as_str(), Some("stop" | "length"));
+            let commentary = !completed
+                && (message["stopReason"] == "toolUse"
+                    || blocks.iter().any(|block| block["type"] == "toolCall"));
+            if !completed && !commentary {
+                return;
+            }
+            (blocks, "text", "thinking", commentary)
         }
         "codex" if value["type"] == "response_item" => {
             let message = &value["payload"];
-            if message["type"] != "message"
-                || message["role"] != "assistant"
-                || message["phase"] != "commentary"
+            if message["type"] == "reasoning" {
+                let Some(blocks) = message["summary"].as_array() else {
+                    return;
+                };
+                (blocks, "", "summary_text", false)
+            } else if message["type"] == "message"
+                && message["role"] == "assistant"
+                && message["phase"] == "commentary"
             {
+                let Some(blocks) = message["content"].as_array() else {
+                    return;
+                };
+                (blocks, "output_text", "", true)
+            } else {
                 return;
             }
-            (message, "output_text")
         }
         _ => return,
     };
-    let Some(content) = message["content"].as_array() else {
-        return;
-    };
-    let mut separated = false;
-    for part in content
-        .iter()
-        .filter(|block| block["type"] == block_type)
-        .filter_map(|block| block["text"].as_str())
-        .filter(|part| !part.is_empty())
-    {
-        if !separated {
-            // Include the separator in deltas so consecutive polls do not join
-            // separate assistant messages into one word.
-            append_progress_suffix(text, "\n\n");
-            separated = true;
+    let mut commentary_started = false;
+    for block in blocks {
+        if selected.reasoning && !thinking_type.is_empty() && block["type"] == thinking_type {
+            let field = if provider == "omp" {
+                "thinking"
+            } else {
+                "text"
+            };
+            if let Some(part) = block[field].as_str().filter(|part| !part.is_empty()) {
+                append_progress_reasoning(text, part);
+                commentary_started = false;
+            }
+        } else if selected.commentary
+            && commentary
+            && block["type"] == text_type
+            && let Some(part) = block["text"].as_str().filter(|part| !part.is_empty())
+        {
+            if !commentary_started {
+                // Include separators in deltas across successive polls too.
+                append_progress_suffix(text, "\n\n");
+                commentary_started = true;
+            }
+            append_progress_suffix(text, part);
         }
-        append_progress_suffix(text, part);
     }
+}
+
+fn append_progress_reasoning(text: &mut String, part: &str) {
+    const LABEL: &str = "\n\n**Reasoning**\n";
+    let mut start = part
+        .len()
+        .saturating_sub(MAX_PROGRESS_TEXT_BYTES - LABEL.len());
+    while !part.is_char_boundary(start) {
+        start += 1;
+    }
+    let part = &part[start..];
+    let mut remove =
+        (text.len() + LABEL.len() + part.len()).saturating_sub(MAX_PROGRESS_TEXT_BYTES);
+    while !text.is_char_boundary(remove) {
+        remove += 1;
+    }
+    text.drain(..remove);
+    text.push_str(LABEL);
+    text.push_str(part);
 }
 
 fn append_progress_suffix(text: &mut String, part: &str) {
@@ -1719,6 +1785,359 @@ mod tests {
     }
 
     #[test]
+    fn progress_content_selection_preserves_order_and_excludes_private_payloads() {
+        for provider in ["omp", "codex"] {
+            for commentary in [false, true] {
+                for reasoning in [false, true] {
+                    let dir = tempfile::tempdir().unwrap();
+                    let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+                    if provider == "omp" {
+                        write!(
+                            file,
+                            "{}{}",
+                            omp_header("selection", dir.path()),
+                            progress_user()
+                        )
+                        .unwrap();
+                        write!(file, "{}", omp_message(None, "toolUse", json!([
+                            {"type":"text","text":"Before"},
+                            {"type":"thinking","thinking":"Consider","signature":"PRIVATE_SIGNATURE"},
+                            {"type":"redacted_thinking","data":"PRIVATE_REDACTED"},
+                            {"type":"encrypted_thinking","thinking":"PRIVATE_ENCRYPTED"},
+                            {"type":"text","text":"After"},
+                            {"type":"toolCall","arguments":{"thinking":"PRIVATE_ARGS"}}
+                        ]))).unwrap();
+                        write!(
+                            file,
+                            "{}",
+                            omp_tool_result(
+                                "tool",
+                                json!([
+                                    {"type":"thinking","thinking":"PRIVATE_OUTPUT"}
+                                ])
+                            )
+                        )
+                        .unwrap();
+                    } else {
+                        write!(file, "{}", codex_header("selection", dir.path())).unwrap();
+                        writeln!(
+                            file,
+                            "{}",
+                            json!({"type":"event_msg","payload":{
+                                "type":"task_started","turn_id":"turn"
+                            }})
+                        )
+                        .unwrap();
+                        write!(
+                            file,
+                            "{}",
+                            codex_message(
+                                None,
+                                "commentary",
+                                json!([
+                                    {"type":"output_text","text":"Before"}
+                                ])
+                            )
+                        )
+                        .unwrap();
+                        for record in [
+                            json!({"type":"event_msg","payload":{"type":"agent_reasoning","text":"Consider"}}),
+                            json!({"type":"response_item","payload":{"type":"reasoning",
+                                "summary":[{"type":"summary_text","text":"Consider"},{"type":"text","text":"PRIVATE_OTHER"}],
+                                "encrypted_content":"PRIVATE_ENCRYPTED","signature":"PRIVATE_SIGNATURE",
+                                "content":[{"type":"reasoning_text","text":"PRIVATE_RAW"}]}}),
+                            json!({"type":"response_item","payload":{"type":"reasoning",
+                                "summary":[],"encrypted_content":"PRIVATE_ENCRYPTED_ONLY"}}),
+                            json!({"type":"event_msg","payload":{"type":"agent_message","phase":"commentary","message":"After"}}),
+                            json!({"type":"response_item","payload":{"type":"function_call","arguments":"PRIVATE_ARGS"}}),
+                            json!({"type":"response_item","payload":{"type":"function_call_output","output":"PRIVATE_OUTPUT"}}),
+                            json!({"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"output_text","text":"PRIVATE_USER"}]}}),
+                        ] {
+                            writeln!(file, "{record}").unwrap();
+                        }
+                        write!(
+                            file,
+                            "{}",
+                            codex_message(
+                                None,
+                                "commentary",
+                                json!([
+                                    {"type":"output_text","text":"After"}
+                                ])
+                            )
+                        )
+                        .unwrap();
+                    }
+                    let result = read_progress(
+                        provider,
+                        "selection",
+                        "conversation",
+                        Some(file.path()),
+                        None,
+                        true,
+                        ProgressContent {
+                            commentary,
+                            reasoning,
+                        },
+                    )
+                    .unwrap();
+                    let expected = match (commentary, reasoning) {
+                        (true, true) => "\n\nBefore\n\n**Reasoning**\nConsider\n\nAfter",
+                        (true, false) => "\n\nBefore\n\nAfter",
+                        (false, true) => "\n\n**Reasoning**\nConsider",
+                        (false, false) => "",
+                    };
+                    // Adjacent OMP text blocks retain their existing concatenation
+                    // when the intervening reasoning block is disabled.
+                    let expected = if provider == "omp" && commentary && !reasoning {
+                        "\n\nBeforeAfter"
+                    } else {
+                        expected
+                    };
+                    assert_eq!(
+                        result.text, expected,
+                        "{provider}: {commentary}/{reasoning}"
+                    );
+                    let enabled = read_progress(
+                        provider,
+                        "selection",
+                        "conversation",
+                        Some(file.path()),
+                        Some(&result.cursor),
+                        false,
+                        ProgressContent::default(),
+                    )
+                    .unwrap();
+                    assert!(enabled.text.is_empty());
+                    assert_eq!(enabled.cursor, result.cursor);
+                    if provider == "codex" {
+                        write!(
+                            file,
+                            "{}",
+                            codex_message(
+                                None,
+                                "final_answer",
+                                json!([
+                                    {"type":"output_text","text":"PRIVATE_FINAL"}
+                                ])
+                            )
+                        )
+                        .unwrap();
+                        writeln!(file, "{}", json!({"type":"response_item","payload":{
+                            "type":"reasoning","summary":[{"type":"summary_text","text":"PRIVATE_STRAY"}]
+                        }})).unwrap();
+                        let closed = read_progress(
+                            provider,
+                            "selection",
+                            "conversation",
+                            Some(file.path()),
+                            Some(&enabled.cursor),
+                            false,
+                            ProgressContent::default(),
+                        )
+                        .unwrap();
+                        assert!(closed.text.is_empty());
+                        assert!(decode_progress_cursor(&closed.cursor).unwrap().closed);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn progress_omp_completed_reasoning_precedes_close_without_final_text_or_strays() {
+        for stop in ["stop", "length"] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+            write!(
+                file,
+                "{}{}",
+                omp_header("completed", dir.path()),
+                progress_user()
+            )
+            .unwrap();
+            let base = read_progress(
+                "omp",
+                "completed",
+                "conversation",
+                Some(file.path()),
+                None,
+                false,
+                ProgressContent::default(),
+            )
+            .unwrap();
+            for rejected in ["error", "aborted"] {
+                write!(
+                    file,
+                    "{}",
+                    omp_message(
+                        None,
+                        rejected,
+                        json!([
+                            {"type":"thinking","thinking":"PRIVATE_FAILED"},
+                            {"type":"text","text":"PRIVATE_FAILED"}
+                        ])
+                    )
+                )
+                .unwrap();
+            }
+            write!(
+                file,
+                "{}",
+                omp_message(
+                    None,
+                    stop,
+                    json!([
+                        {"type":"thinking","thinking":"Completed reasoning"},
+                        {"type":"text","text":"Separate final"},
+                        {"type":"thinking","thinking":"Last reasoning"}
+                    ])
+                )
+            )
+            .unwrap();
+            write!(file, "{}", progress_comment("PRIVATE_STRAY")).unwrap();
+            write!(
+                file,
+                "{}",
+                omp_message(
+                    None,
+                    stop,
+                    json!([
+                        {"type":"thinking","thinking":"PRIVATE_LATE_FINAL"}
+                    ])
+                )
+            )
+            .unwrap();
+            let result = read_progress(
+                "omp",
+                "completed",
+                "conversation",
+                Some(file.path()),
+                Some(&base.cursor),
+                false,
+                ProgressContent::default(),
+            )
+            .unwrap();
+            assert_eq!(
+                result.text,
+                "\n\n**Reasoning**\nCompleted reasoning\n\n**Reasoning**\nLast reasoning"
+            );
+            assert!(decode_progress_cursor(&result.cursor).unwrap().closed);
+            let recovered = read_progress(
+                "omp",
+                "completed",
+                "conversation",
+                Some(file.path()),
+                None,
+                true,
+                ProgressContent::default(),
+            )
+            .unwrap();
+            assert_eq!(recovered.text, result.text);
+            write!(file, "{}", progress_user()).unwrap();
+            write!(file, "{}", progress_comment("Next turn")).unwrap();
+            let next = read_progress(
+                "omp",
+                "completed",
+                "conversation",
+                Some(file.path()),
+                Some(&result.cursor),
+                false,
+                ProgressContent::default(),
+            )
+            .unwrap();
+            assert_eq!(
+                next.text,
+                "\n\n**Reasoning**\nPRIVATE_REASONING\n\nNext turn"
+            );
+            assert_ne!(next.turn_id, result.turn_id);
+        }
+    }
+
+    #[test]
+    fn progress_disabled_content_consumes_records_before_enabling() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+        write!(
+            file,
+            "{}{}",
+            omp_header("disabled", dir.path()),
+            progress_user()
+        )
+        .unwrap();
+        let disabled = ProgressContent {
+            commentary: false,
+            reasoning: false,
+        };
+        let base = read_progress(
+            "omp",
+            "disabled",
+            "conversation",
+            Some(file.path()),
+            None,
+            false,
+            disabled,
+        )
+        .unwrap();
+        write!(file, "{}", progress_comment("Skipped commentary")).unwrap();
+        let consumed = read_progress(
+            "omp",
+            "disabled",
+            "conversation",
+            Some(file.path()),
+            Some(&base.cursor),
+            false,
+            disabled,
+        )
+        .unwrap();
+        assert!(consumed.text.is_empty());
+        assert!(
+            decode_progress_cursor(&consumed.cursor).unwrap().offset
+                > decode_progress_cursor(&base.cursor).unwrap().offset
+        );
+        write!(
+            file,
+            "{}",
+            omp_message(
+                None,
+                "toolUse",
+                json!([
+                    {"type":"thinking","thinking":"New reasoning"},
+                    {"type":"text","text":"New commentary"}
+                ])
+            )
+        )
+        .unwrap();
+        let enabled = read_progress(
+            "omp",
+            "disabled",
+            "conversation",
+            Some(file.path()),
+            Some(&consumed.cursor),
+            false,
+            ProgressContent::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            enabled.text,
+            "\n\n**Reasoning**\nNew reasoning\n\nNew commentary"
+        );
+    }
+
+    #[test]
+    fn progress_reasoning_retains_label_and_unicode_tail_within_bounds() {
+        let mut text = String::from("Earlier commentary");
+        append_progress_reasoning(
+            &mut text,
+            &format!("{}newest", "界".repeat(MAX_PROGRESS_TEXT_BYTES)),
+        );
+        assert!(text.starts_with("\n\n**Reasoning**\n"));
+        assert!(text.ends_with("界newest"));
+        assert!(text.len() <= MAX_PROGRESS_TEXT_BYTES);
+        assert!(!text.contains("Earlier"));
+    }
+
+    #[test]
     fn progress_omp_replacement_header_alone_never_proves_continuity() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("session.jsonl");
@@ -1731,6 +2150,10 @@ mod tests {
             Some(&path),
             None,
             false,
+            ProgressContent {
+                commentary: true,
+                reasoning: false,
+            },
         )
         .unwrap();
         let finals = read("omp", "header-only", "conversation", Some(&path), None).unwrap();
@@ -1757,6 +2180,10 @@ mod tests {
             Some(&path),
             Some(&progress.cursor),
             false,
+            ProgressContent {
+                commentary: true,
+                reasoning: false,
+            },
         )
         .unwrap();
         let reply = read(
@@ -1783,8 +2210,19 @@ mod tests {
                 json!([{"type":"text","text":"First update"}]),
             );
             fs::write(&path, format!("{header}{}{first}", progress_user())).unwrap();
-            let progress =
-                read_progress("omp", "rewrite", "conversation", Some(&path), None, true).unwrap();
+            let progress = read_progress(
+                "omp",
+                "rewrite",
+                "conversation",
+                Some(&path),
+                None,
+                true,
+                ProgressContent {
+                    commentary: true,
+                    reasoning: false,
+                },
+            )
+            .unwrap();
             let finals = read("omp", "rewrite", "conversation", Some(&path), None).unwrap();
             let replacement = dir.path().join("replacement");
             fs::write(
@@ -1810,6 +2248,10 @@ mod tests {
                 Some(&path),
                 Some(&progress.cursor),
                 false,
+                ProgressContent {
+                    commentary: true,
+                    reasoning: false,
+                },
             )
             .unwrap();
             let reply = read(
@@ -1875,6 +2317,10 @@ mod tests {
             Some(file.path()),
             None,
             false,
+            ProgressContent {
+                commentary: true,
+                reasoning: false,
+            },
         )
         .unwrap();
         assert!(baseline.text.is_empty());
@@ -1885,6 +2331,10 @@ mod tests {
             Some(file.path()),
             None,
             true,
+            ProgressContent {
+                commentary: true,
+                reasoning: false,
+            },
         )
         .unwrap();
         assert_eq!(current.text, "\n\nCurrent visible update");
@@ -1896,6 +2346,10 @@ mod tests {
             Some(file.path()),
             Some(&current.cursor),
             false,
+            ProgressContent {
+                commentary: true,
+                reasoning: false,
+            },
         )
         .unwrap();
         assert_eq!(next.text, "\n\nNext visible update");
@@ -1919,6 +2373,10 @@ mod tests {
             Some(file.path()),
             None,
             false,
+            ProgressContent {
+                commentary: true,
+                reasoning: false,
+            },
         )
         .unwrap();
         write!(file, "{}", progress_comment("First commentary")).unwrap();
@@ -1929,6 +2387,10 @@ mod tests {
             Some(file.path()),
             Some(&base.cursor),
             false,
+            ProgressContent {
+                commentary: true,
+                reasoning: false,
+            },
         )
         .unwrap();
         assert_eq!(first.text, "\n\nFirst commentary");
@@ -1954,6 +2416,10 @@ mod tests {
             Some(file.path()),
             Some(&first.cursor),
             false,
+            ProgressContent {
+                commentary: true,
+                reasoning: false,
+            },
         )
         .unwrap();
         assert!(tools.text.is_empty());
@@ -1966,6 +2432,10 @@ mod tests {
             Some(file.path()),
             Some(&tools.cursor),
             false,
+            ProgressContent {
+                commentary: true,
+                reasoning: false,
+            },
         )
         .unwrap();
         assert_eq!(continued.text, "\n\nContinued commentary");
@@ -1986,6 +2456,10 @@ mod tests {
             Some(file.path()),
             Some(&continued.cursor),
             false,
+            ProgressContent {
+                commentary: true,
+                reasoning: false,
+            },
         )
         .unwrap();
         assert!(final_update.text.is_empty());
@@ -2014,6 +2488,10 @@ mod tests {
             Some(file.path()),
             None,
             false,
+            ProgressContent {
+                commentary: true,
+                reasoning: false,
+            },
         )
         .unwrap();
         for (kind, name) in [
@@ -2047,6 +2525,10 @@ mod tests {
             Some(file.path()),
             Some(&base.cursor),
             false,
+            ProgressContent {
+                commentary: true,
+                reasoning: false,
+            },
         )
         .unwrap();
         assert!(tools.text.is_empty());
@@ -2057,6 +2539,10 @@ mod tests {
             Some(file.path()),
             Some(&tools.cursor),
             false,
+            ProgressContent {
+                commentary: true,
+                reasoning: false,
+            },
         )
         .unwrap();
         assert!(unchanged.text.is_empty());
@@ -2080,6 +2566,10 @@ mod tests {
             Some(file.path()),
             None,
             false,
+            ProgressContent {
+                commentary: true,
+                reasoning: false,
+            },
         )
         .unwrap();
         let final_base = read("omp", "progress", "conversation", Some(file.path()), None).unwrap();
@@ -2118,6 +2608,10 @@ mod tests {
             Some(file.path()),
             Some(&base.cursor),
             false,
+            ProgressContent {
+                commentary: true,
+                reasoning: false,
+            },
         )
         .unwrap();
         assert_eq!(result.text, "\n\nVisible update\n\nTool-bearing update");
@@ -2148,6 +2642,10 @@ mod tests {
             Some(file.path()),
             Some(&result.cursor),
             false,
+            ProgressContent {
+                commentary: true,
+                reasoning: false,
+            },
         )
         .unwrap();
         assert!(again.text.is_empty());
@@ -2174,6 +2672,10 @@ mod tests {
             Some(file.path()),
             None,
             false,
+            ProgressContent {
+                commentary: true,
+                reasoning: false,
+            },
         )
         .unwrap();
         assert!(base.text.is_empty());
@@ -2186,6 +2688,10 @@ mod tests {
             Some(file.path()),
             Some(&base.cursor),
             false,
+            ProgressContent {
+                commentary: true,
+                reasoning: false,
+            },
         )
         .unwrap();
         assert!(committed.text.is_empty());
@@ -2198,6 +2704,10 @@ mod tests {
             Some(file.path()),
             Some(&committed.cursor),
             false,
+            ProgressContent {
+                commentary: true,
+                reasoning: false,
+            },
         )
         .unwrap();
         assert!(pending.text.is_empty());
@@ -2210,6 +2720,10 @@ mod tests {
             Some(file.path()),
             Some(&pending.cursor),
             false,
+            ProgressContent {
+                commentary: true,
+                reasoning: false,
+            },
         )
         .unwrap();
         assert_eq!(ready.text, "\n\nNew complete commentary");
@@ -2233,6 +2747,10 @@ mod tests {
             Some(file.path()),
             None,
             false,
+            ProgressContent {
+                commentary: true,
+                reasoning: false,
+            },
         )
         .unwrap();
         write!(
@@ -2252,6 +2770,10 @@ mod tests {
             Some(file.path()),
             Some(&base.cursor),
             false,
+            ProgressContent {
+                commentary: true,
+                reasoning: false,
+            },
         )
         .unwrap();
         assert_ne!(result.turn_id, base.turn_id);
@@ -2264,6 +2786,10 @@ mod tests {
             Some(file.path()),
             Some(&result.cursor),
             false,
+            ProgressContent {
+                commentary: true,
+                reasoning: false,
+            },
         )
         .unwrap();
         assert_ne!(next.turn_id, result.turn_id);
@@ -2298,6 +2824,10 @@ mod tests {
             Some(file.path()),
             None,
             false,
+            ProgressContent {
+                commentary: true,
+                reasoning: false,
+            },
         )
         .unwrap();
         assert_eq!(base.turn_id.as_deref(), Some("turn-one"));
@@ -2345,6 +2875,10 @@ mod tests {
             Some(file.path()),
             Some(&base.cursor),
             false,
+            ProgressContent {
+                commentary: true,
+                reasoning: false,
+            },
         )
         .unwrap();
         assert_eq!(result.turn_id.as_deref(), Some("turn-two"));
@@ -2366,6 +2900,10 @@ mod tests {
             Some(file.path()),
             Some(&result.cursor),
             false,
+            ProgressContent {
+                commentary: true,
+                reasoning: false,
+            },
         )
         .unwrap();
         assert!(finished.text.is_empty());
@@ -2392,6 +2930,10 @@ mod tests {
             Some(&path),
             None,
             false,
+            ProgressContent {
+                commentary: true,
+                reasoning: false,
+            },
         )
         .unwrap();
         fs::write(
@@ -2410,6 +2952,10 @@ mod tests {
             Some(&path),
             Some(&base.cursor),
             false,
+            ProgressContent {
+                commentary: true,
+                reasoning: false,
+            },
         )
         .unwrap();
         assert!(truncated.reset);
@@ -2433,6 +2979,10 @@ mod tests {
             Some(&path),
             Some(&truncated.cursor),
             false,
+            ProgressContent {
+                commentary: true,
+                reasoning: false,
+            },
         )
         .unwrap();
         assert!(replaced.reset);
@@ -2454,6 +3004,10 @@ mod tests {
             Some(&path),
             Some(&replaced.cursor),
             false,
+            ProgressContent {
+                commentary: true,
+                reasoning: false,
+            },
         )
         .unwrap();
         assert!(changed.reset);
@@ -2472,6 +3026,10 @@ mod tests {
             Some(file.path()),
             None,
             false,
+            ProgressContent {
+                commentary: true,
+                reasoning: false,
+            },
         )
         .unwrap();
         write!(file, "{}", progress_comment("No trustworthy turn")).unwrap();
@@ -2482,6 +3040,10 @@ mod tests {
             Some(file.path()),
             Some(&base.cursor),
             false,
+            ProgressContent {
+                commentary: true,
+                reasoning: false,
+            },
         )
         .unwrap();
         assert!(unknown.text.is_empty());
@@ -2500,13 +3062,29 @@ mod tests {
             Some(file.path()),
             Some(&unknown.cursor),
             false,
+            ProgressContent {
+                commentary: true,
+                reasoning: false,
+            },
         )
         .unwrap();
         assert_eq!(
             result.text,
             format!("{}newest", "界".repeat((MAX_PROGRESS_TEXT_BYTES - 6) / 3))
         );
-        let unsupported = read_progress("claude", "", "", None, Some("invalid"), false).unwrap();
+        let unsupported = read_progress(
+            "claude",
+            "",
+            "",
+            None,
+            Some("invalid"),
+            false,
+            ProgressContent {
+                commentary: true,
+                reasoning: false,
+            },
+        )
+        .unwrap();
         assert!(!unsupported.supported);
         assert!(unsupported.text.is_empty());
     }
@@ -2541,7 +3119,11 @@ mod tests {
                 "conversation",
                 Some(file.path()),
                 Some("invalid"),
-                false
+                false,
+                ProgressContent {
+                    commentary: true,
+                    reasoning: false
+                },
             )
             .is_err()
         );
@@ -2574,6 +3156,10 @@ mod tests {
             Some(file.path()),
             None,
             false,
+            ProgressContent {
+                commentary: true,
+                reasoning: false,
+            },
         )
         .unwrap();
         writeln!(file, "{}", json!({"type":"message","message":{"role":"toolResult","content":"x".repeat(MAX_SCAN_BYTES as usize)}})).unwrap();
@@ -2591,6 +3177,10 @@ mod tests {
             Some(file.path()),
             Some(&base.cursor),
             false,
+            ProgressContent {
+                commentary: true,
+                reasoning: false,
+            },
         )
         .unwrap();
         assert!(reset.reset);
@@ -2604,6 +3194,10 @@ mod tests {
             Some(file.path()),
             Some(&reset.cursor),
             false,
+            ProgressContent {
+                commentary: true,
+                reasoning: false,
+            },
         )
         .unwrap();
         assert_eq!(newest.text, "\n\nNewest update");
@@ -2628,6 +3222,10 @@ mod tests {
             Some(file.path()),
             None,
             false,
+            ProgressContent {
+                commentary: true,
+                reasoning: false,
+            },
         )
         .unwrap();
         write!(
@@ -2644,6 +3242,10 @@ mod tests {
             Some(file.path()),
             Some(&base.cursor),
             false,
+            ProgressContent {
+                commentary: true,
+                reasoning: false,
+            },
         )
         .unwrap();
         assert!(result.reset);
@@ -2663,6 +3265,10 @@ mod tests {
             Some(file.path()),
             Some(&result.cursor),
             false,
+            ProgressContent {
+                commentary: true,
+                reasoning: false,
+            },
         )
         .unwrap();
         assert_eq!(recovered.text, "\n\nVerified new turn");

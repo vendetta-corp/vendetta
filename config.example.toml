@@ -34,7 +34,7 @@ include_title = false # Opt in to sending conversation titles, which may be priv
 
 # Optional agent messaging, inside the existing `muxscope notify start` worker.
 # Enable private-chat Topics for your Telegram bot in BotFather first.
-# OMP/Codex commentary creates then edits one message; no running placeholder. Finals stay separate.
+# OMP/Codex selected progress creates then edits one message; no running placeholder. Finals stay separate.
 # Topic titles start with ▶ running / ✓ ready / ■ exited; no automatic ready notices.
 # New OMP/Codex topics wait for a confirmed conversation/session ID.
 # Text, voice, and photo prompts also reach running agents normally.
@@ -48,8 +48,8 @@ include_title = false # Opt in to sending conversation titles, which may be priv
 # Confirmed chooser deletion also queues exact Telegram topic/message cleanup.
 # Cleanup waits durably while the worker is offline; uncertain operations never retry.
 # Ordinary exits/crashes and native Telegram Delete do not authorize topic cleanup.
-# Progress keeps the newest 4,000 UTF-16 units; no tool activity notices,
-# reasoning, tool arguments, or tool output.
+# Progress keeps the newest 4,000 rendered UTF-16 units; no tool activity notices,
+# tool arguments, or tool text.
 # OMP/OpenCode questions and image input use the installed native integrations.
 # Accepted question answers post a persistent receipt showing the chosen options.
 # Other providers receive photos as private files plus caption/path, not attachments.
@@ -59,6 +59,10 @@ include_title = false # Opt in to sending conversation titles, which may be priv
 # [messaging]
 # socket = "/tmp/tmux-1000/default" # Exact absolute socket; no guessed server.
 # master_project = "muxscope-master" # Omit for worker topics without a Master.
+# [messaging.progress]
+# commentary = true # Include provider commentary in edited progress messages.
+# reasoning = true # Forward provider-recorded reasoning; may contain sensitive context.
+# Both default on. Disable both to hide edited progress; final replies/images stay unchanged.
 # [messaging.telegram]
 # owner_id = 123456789
 # token = { env = "MUXSCOPE_TELEGRAM_TOKEN" } # Export before starting the worker.

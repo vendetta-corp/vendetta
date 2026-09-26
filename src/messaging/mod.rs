@@ -26,6 +26,7 @@ pub struct Settings {
     pub discord: Option<DiscordSettings>,
     pub(crate) transcription: Option<crate::transcription::Settings>,
     pub(crate) speech: Option<crate::speech::Settings>,
+    pub(crate) progress: crate::mcp_messages::ProgressContent,
 }
 
 #[derive(Clone, Deserialize)]
@@ -346,6 +347,7 @@ impl Runtime {
             let socket = socket.clone();
             let transcription = settings.transcription.clone();
             let speech = settings.speech.clone();
+            let progress = settings.progress;
             let master_project = settings.master_project.clone();
             let name = backend.name();
             let thread = thread::Builder::new()
@@ -367,6 +369,7 @@ impl Runtime {
                                 master_project.clone(), shutdown.clone(), transcriber)?;
                             router.configure_speech(speech.as_ref()
                                 .map(crate::speech::create).transpose()?);
+                            router.configure_progress(progress);
                             Ok(router)
                         })();
                         match connected {

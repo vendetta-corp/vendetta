@@ -94,10 +94,12 @@ credentials, or network is required. Optional messaging is explicitly configured
   OMP/Codex replies use exact transcripts; other providers use explicitly untrusted
   terminal snapshots, never presented as parsed assistant replies. Baseline startup
   and replacement processes without replaying old terminal contents.
-  OMP/Codex progress edits the exact running-message receipt with confirmed public
-  commentary only, keeping the newest 4,000 UTF-16 units and throttling edits.
-  Do not emit tool start/finish/failure notices.
-  Final answers stay separate. Never export reasoning, tool text, or arguments.
+  OMP/Codex progress edits the exact running-message receipt with the configured
+  commentary and provider-recorded reasoning; both default on in
+  `[messaging.progress]`. Keep the newest 4,000 rendered UTF-16 units and throttle edits.
+  OMP thinking text and readable Codex reasoning summaries are eligible; never
+  export encrypted/redacted reasoning, signatures, tool text, or arguments.
+  Do not emit tool start/finish/failure notices. Final answers stay separate.
   Baseline restarts without replay; recover late transcripts only for observed
   new runs. Across OMP transcript rewrites, resume only after an unchanged,
   unambiguous consumed record within the bounded scan, never a header alone or

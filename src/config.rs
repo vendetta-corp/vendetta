@@ -380,6 +380,39 @@ mod tests {
     use super::*;
 
     #[test]
+    fn messaging_progress_defaults_and_category_overrides() {
+        for (source, commentary, reasoning) in [
+            ("", true, true),
+            ("[messaging]", true, true),
+            ("[messaging.progress]", true, true),
+            ("[messaging.progress]\ncommentary = false", false, true),
+            ("[messaging.progress]\nreasoning = false", true, false),
+            (
+                "[messaging.progress]\ncommentary = true\nreasoning = true",
+                true,
+                true,
+            ),
+            (
+                "[messaging.progress]\ncommentary = false\nreasoning = false",
+                false,
+                false,
+            ),
+        ] {
+            let config: Config = toml::from_str(source).unwrap();
+            assert_eq!(config.messaging.progress.commentary, commentary, "{source}");
+            assert_eq!(config.messaging.progress.reasoning, reasoning, "{source}");
+        }
+        for source in [
+            "[messaging.progress]\nreasonning = false",
+            "[messaging.progress]\ncommentary = 'false'",
+            "[messaging.progress]\nreasoning = 0",
+            "[messaging]\nprogress_typo = {}",
+        ] {
+            assert!(toml::from_str::<Config>(source).is_err(), "{source}");
+        }
+    }
+
+    #[test]
     fn compact_defaults_thresholds_and_overrides() {
         let config: Config = toml::from_str("").unwrap();
         assert!(config.compact.active(40, 60));

@@ -667,11 +667,25 @@ disabled. HTTP requests run in-process with bounded deadlines; only explicit
 rate-limit rejections receive a bounded retry. Uncertain sends, topic mutations,
 input, or interrupts are never automatically replayed.
 
-For **OMP and Codex**, the first confirmed, user-visible assistant commentary
-creates one editable progress message from the exact conversation transcript.
-Later commentary edits that same message. No “Agent is running.” placeholder or
-header is sent; turns without commentary produce only their final answer.
-Tool activity notices, private reasoning, tool text, and arguments are not exported.
+For **OMP and Codex**, selected assistant commentary and provider-recorded reasoning
+create and update one editable progress message from the exact conversation
+transcript. Both categories default on:
+
+```toml
+[messaging.progress]
+commentary = true
+reasoning = true
+```
+
+Set either switch to `false` to exclude that category, or both to `false` to
+disable edited progress. Final replies and images are unaffected. After changing
+settings, run `muxscope notify stop` then `muxscope notify start`.
+Reasoning can contain sensitive context and is forwarded to the configured
+messaging destination. OMP uses recorded thinking text; Codex uses readable
+reasoning summaries when present. Encrypted/redacted reasoning, signatures,
+tool text, and arguments are never exported. Reasoning sections are labelled.
+No “Agent is running.” placeholder or tool activity notices are sent; turns
+without selected progress content produce only their final answer and images.
 Updates are throttled to about once every two seconds. Telegram progress uses the
 same rich formatting as final replies, retaining the newest **4,000 rendered UTF-16
 units** with formatting preserved at the cutoff. Discord progress stays literal,
@@ -682,8 +696,8 @@ when the last consumed, identified record is found unchanged and unambiguous wit
 the bounded recovery scan. Unknown replacements still baseline without replay.
 
 Progress starts with newly observed turns; restarting the worker does not replay
-old commentary. Commentary stays in memory, while the checkpoint retains only
-the running message ID and process/turn identity. An uncertain send or edit stops
+old progress. Selected progress text stays in memory, while the checkpoint retains
+only the running message ID and process/turn identity. An uncertain send or edit stops
 progress updates for that conversation without blocking final replies or replaying
 the uncertain request. Other providers retain their labelled terminal snapshots;
 automatic running notices are suppressed for all providers. Explicit `/status`

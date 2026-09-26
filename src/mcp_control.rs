@@ -233,6 +233,8 @@ struct ReadProgress {
     cursor: Option<String>,
     #[serde(default)]
     from_turn_start: bool,
+    #[serde(default)]
+    content: mcp_messages::ProgressContent,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -944,6 +946,7 @@ impl Control {
                     hint.as_deref(),
                     args.cursor.as_deref(),
                     args.from_turn_start,
+                    args.content,
                 )?;
                 if let Some(path) = result.path {
                     self.transcript_paths.insert(args.id.clone(), path);

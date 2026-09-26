@@ -79,8 +79,11 @@ def main():
             self.send_header('Content-Type', 'text/event-stream')
             self.end_headers()
             deltas = [({'role': 'assistant', 'content': reply}, None), ({}, 'stop')]
+            if number == 8:
+                deltas[0][0]['reasoning_content'] = 'Owned final reasoning 8.'
             if number in (6, 7):
                 deltas = [({'role': 'assistant', 'content': f'Owned commentary {number}.',
+                            'reasoning_content': f'Owned reasoning {number}.',
                             'tool_calls': [{'index': 0, 'id': f'owned-read-{number}',
                                             'type': 'function', 'function': {
                                                 'name': 'read', 'arguments': json.dumps({
