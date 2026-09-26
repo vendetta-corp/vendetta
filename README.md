@@ -745,7 +745,11 @@ blocks. Inline image bytes and verified OMP session blobs are supported;
 Remote URLs and terminal snapshots are not scanned. At most ten images are sent
 per message, with an 8 MiB limit per image. Already-consumed images are not replayed.
 Symlinked, unsafe, missing, or invalid files produce a notice instead of guessed output.
-WebP and images outside Telegram's photo geometry limits are sent as documents.
+Static WebP previews are converted losslessly to PNG and sent as Telegram photos,
+so they open in the normal photo viewer. JPEG and PNG photos are sent unchanged.
+Animated WebP, images outside Telegram's photo geometry limits, and WebP images
+whose converted PNG exceeds 8 MiB retain their original bytes as documents, with
+automatic content-type detection disabled.
 
 Native image acceptance means dispatch to the provider, not a completed model
 turn. OMP requires a configured model and API key before dispatch. If a native

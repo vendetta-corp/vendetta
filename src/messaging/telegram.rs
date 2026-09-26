@@ -687,6 +687,8 @@ impl Transport for Telegram {
             ),
             "Telegram image caption exceeds bounds"
         );
+        let converted = image.webp_photo()?;
+        let image = converted.as_ref().unwrap_or(image);
         let (method, field) = if image.photo_compatible() {
             ("sendPhoto", "photo")
         } else {
@@ -710,6 +712,12 @@ impl Transport for Telegram {
         if let Some(thread) = payload["message_thread_id"].as_i64() {
             prefix.push_str(&format!(
                 "--{boundary}\r\nContent-Disposition: form-data; name=\"message_thread_id\"\r\n\r\n{thread}\r\n"
+            ));
+        }
+        if method == "sendDocument" {
+            // Keep non-photo WebP files as documents, not automatically detected stickers.
+            prefix.push_str(&format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"disable_content_type_detection\"\r\n\r\ntrue\r\n"
             ));
         }
         if let Some(caption) = caption {
@@ -3021,15 +3029,85 @@ mod tests {
             assert_eq!(server.requests().len(), 3);
         }
     }
+    #[test]
+    fn webp_previews_upload_as_photos_with_preserved_pixels() {
+        let pixels = [255, 0, 0, 255, 0, 0, 255, 128];
+        let mut webp = Vec::new();
+        image_webp::WebPEncoder::new(&mut webp)
+            .encode(&pixels, 2, 1, image_webp::ColorType::Rgba8)
+            .unwrap();
+        let image = Image::from_bytes(webp).unwrap();
+        let server = Server::new(vec![identity(), sent()]);
+        let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
+        bot.send_image(&destination(), &image, None).unwrap();
+        let raw: Vec<_> = server.raw_requests.try_iter().collect();
+        let (path, headers, body) = &raw[1];
+        assert!(
+            path.ends_with("/sendPhoto"),
+            "WebP previews must use the photo viewer"
+        );
+        let boundary = headers
+            .lines()
+            .find_map(|header| {
+                let (key, value) = header.split_once(':')?;
+                key.eq_ignore_ascii_case("content-type").then(|| {
+                    value
+                        .trim()
+                        .strip_prefix("multipart/form-data; boundary=")
+                        .unwrap()
+                })
+            })
+            .unwrap();
+        let header = format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"photo\"; filename=\"image.png\"\r\nContent-Type: image/png\r\n\r\n"
+        );
+        let start = body
+            .windows(header.len())
+            .position(|part| part == header.as_bytes())
+            .unwrap()
+            + header.len();
+        let suffix = format!("\r\n--{boundary}--\r\n");
+        assert!(body.ends_with(suffix.as_bytes()));
+        let encoded = &body[start..body.len() - suffix.len()];
+        let mut reader = png::Decoder::new(std::io::Cursor::new(encoded))
+            .read_info()
+            .unwrap();
+        let mut decoded = vec![0; reader.output_buffer_size().unwrap()];
+        let frame = reader.next_frame(&mut decoded).unwrap();
+        assert_eq!(
+            (frame.width, frame.height, frame.color_type),
+            (2, 1, png::ColorType::Rgba)
+        );
+        assert_eq!(&decoded[..frame.buffer_size()], pixels);
+    }
+
+    #[test]
+    fn corrupt_webp_preview_fails_before_upload() {
+        let mut bytes = Vec::new();
+        image_webp::WebPEncoder::new(&mut bytes)
+            .encode(&[255, 0, 0, 0, 0, 255], 2, 1, image_webp::ColorType::Rgb8)
+            .unwrap();
+        bytes.truncate(bytes.len() - 6);
+        let image = Image::from_bytes(bytes).unwrap();
+        let server = Server::new(vec![identity()]);
+        let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
+        assert!(bot.send_image(&destination(), &image, None).is_err());
+        assert_eq!(server.requests().len(), 1);
+    }
 
     #[test]
     fn image_uploads_use_binary_multipart_and_trusted_owner_topic_filename() {
-        let webp = base64::engine::general_purpose::STANDARD
-            .decode("UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==")
+        let mut wide = png();
+        wide[16..20].copy_from_slice(&5001_u32.to_be_bytes());
+        wide[20..24].copy_from_slice(&5000_u32.to_be_bytes());
+        let mut wide_webp = Vec::new();
+        image_webp::WebPEncoder::new(&mut wide_webp)
+            .encode(&[0; 21 * 3], 21, 1, image_webp::ColorType::Rgb8)
             .unwrap();
         for (bytes, method, field, extension, mime) in [
             (png(), "sendPhoto", "photo", "png", "image/png"),
-            (webp, "sendDocument", "document", "webp", "image/webp"),
+            (wide, "sendDocument", "document", "png", "image/png"),
+            (wide_webp, "sendDocument", "document", "webp", "image/webp"),
         ] {
             let image = Image::from_bytes(bytes.clone()).unwrap();
             let server = Server::new(vec![identity(), sent()]);
@@ -3065,6 +3143,15 @@ mod tests {
                 assert!(
                     body.windows(part.len())
                         .any(|window| window == part.as_bytes())
+                );
+            }
+            if method == "sendDocument" {
+                let field = format!(
+                    "--{boundary}\r\nContent-Disposition: form-data; name=\"disable_content_type_detection\"\r\n\r\ntrue\r\n"
+                );
+                assert!(
+                    body.windows(field.len())
+                        .any(|part| part == field.as_bytes())
                 );
             }
             let header = format!(

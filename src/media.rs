@@ -5,7 +5,7 @@ use pulldown_cmark::{Event, Parser, Tag};
 use std::{
     collections::HashSet,
     fs::{self, File, OpenOptions},
-    io::Read,
+    io::{self, Cursor, Read, Write},
     os::{
         fd::AsRawFd,
         unix::fs::{MetadataExt, OpenOptionsExt},
@@ -90,13 +90,34 @@ pub(crate) fn image_reference_path(target: &str) -> Result<Option<(bool, PathBuf
     Ok(Some((scoped, path.to_owned())))
 }
 
-/// Encoded image bytes with bounded, probed dimensions; pixels are never decoded here.
+/// Encoded image bytes with bounded, probed dimensions; decoding is explicit.
 /// Deliberately neither Debug nor serializable: attachments must not enter logs or state.
 pub(crate) struct Image {
     bytes: Vec<u8>,
     kind: ImageType,
     width: usize,
     height: usize,
+}
+
+#[derive(Default)]
+struct PngOutput {
+    bytes: Vec<u8>,
+    exceeded: bool,
+}
+
+impl Write for PngOutput {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if bytes.len() > MAX_IMAGE_BYTES - self.bytes.len() {
+            self.exceeded = true;
+            return Err(io::Error::other("Converted image exceeds 8 MiB"));
+        }
+        self.bytes.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 impl Image {
@@ -199,7 +220,7 @@ impl Image {
         );
         // The extra byte detects growth even when metadata is untrustworthy or changes.
         let mut bytes = Vec::with_capacity(before.len() as usize + 1);
-        file.by_ref()
+        Read::by_ref(&mut file)
             .take(MAX_IMAGE_BYTES as u64 + 1)
             .read_to_end(&mut bytes)
             .context("Cannot read image file")?;
@@ -242,11 +263,66 @@ impl Image {
             _ => unreachable!("image type checked at construction"),
         }
     }
+    /// Convert static WebP to a photo-viewer format without changing its pixels.
+    /// Keep the original file when animation, dimensions, or PNG size require a document.
+    pub(crate) fn webp_photo(&self) -> Result<Option<Self>> {
+        if self.kind != ImageType::Webp || !self.photo_dimensions() {
+            return Ok(None);
+        }
+        let mut decoder = image_webp::WebPDecoder::new(Cursor::new(&self.bytes))
+            .context("Cannot decode WebP preview")?;
+        decoder.set_memory_limit(MAX_IMAGE_PIXELS * 4);
+        if decoder.is_animated() {
+            return Ok(None);
+        }
+        let (width, height) = decoder.dimensions();
+        ensure!(
+            (width as usize, height as usize) == (self.width, self.height),
+            "WebP preview dimensions changed during decoding"
+        );
+        let size = decoder
+            .output_buffer_size()
+            .context("Invalid WebP pixel buffer")?;
+        ensure!(
+            size <= MAX_IMAGE_PIXELS * 4,
+            "WebP pixel buffer exceeds bounds"
+        );
+        let mut pixels = vec![0; size];
+        decoder
+            .read_image(&mut pixels)
+            .context("Invalid WebP preview pixels")?;
+        let mut output = PngOutput::default();
+        let encoded = (|| -> Result<()> {
+            let mut encoder = png::Encoder::new(&mut output, width, height);
+            encoder.set_color(if decoder.has_alpha() {
+                png::ColorType::Rgba
+            } else {
+                png::ColorType::Rgb
+            });
+            encoder.set_depth(png::BitDepth::Eight);
+            let mut writer = encoder.write_header()?;
+            {
+                let mut stream = writer.stream_writer()?;
+                stream.write_all(&pixels)?;
+                stream.finish()?;
+            }
+            writer.finish()?;
+            Ok(())
+        })();
+        if output.exceeded {
+            return Ok(None);
+        }
+        encoded.context("Cannot encode WebP preview as PNG")?;
+        Self::from_bytes(output.bytes).map(Some)
+    }
+
+    fn photo_dimensions(&self) -> bool {
+        self.width + self.height <= 10_000
+            && self.width.max(self.height) <= self.width.min(self.height) * 20
+    }
 
     pub(crate) fn photo_compatible(&self) -> bool {
-        matches!(self.kind, ImageType::Jpeg | ImageType::Png)
-            && self.width + self.height <= 10_000
-            && self.width.max(self.height) <= self.width.min(self.height) * 20
+        matches!(self.kind, ImageType::Jpeg | ImageType::Png) && self.photo_dimensions()
     }
 }
 
@@ -349,6 +425,40 @@ mod tests {
         base64::engine::general_purpose::STANDARD
             .decode("UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==")
             .unwrap()
+    }
+
+    #[test]
+    fn webp_photo_keeps_rgb_pixels_without_adding_transparency() {
+        let pixels = [255, 0, 0, 0, 0, 255];
+        let mut bytes = Vec::new();
+        image_webp::WebPEncoder::new(&mut bytes)
+            .encode(&pixels, 2, 1, image_webp::ColorType::Rgb8)
+            .unwrap();
+        let source = Image::from_bytes(bytes).unwrap();
+        let converted = source.webp_photo().unwrap().unwrap();
+        assert!(converted.photo_compatible());
+        let mut reader = png::Decoder::new(Cursor::new(converted.bytes()))
+            .read_info()
+            .unwrap();
+        let mut decoded = vec![0; reader.output_buffer_size().unwrap()];
+        let frame = reader.next_frame(&mut decoded).unwrap();
+        assert_eq!(
+            (frame.width, frame.height, frame.color_type),
+            (2, 1, png::ColorType::Rgb)
+        );
+        assert_eq!(&decoded[..frame.buffer_size()], pixels);
+    }
+
+    #[test]
+    fn converted_png_output_enforces_the_encoded_byte_limit() {
+        let mut output = PngOutput::default();
+        output.write_all(&vec![7; MAX_IMAGE_BYTES - 1]).unwrap();
+        output.write_all(&[8]).unwrap();
+        assert!(!output.exceeded);
+        assert!(output.write_all(&[9]).is_err());
+        assert!(output.exceeded);
+        assert_eq!(output.bytes.len(), MAX_IMAGE_BYTES);
+        assert_eq!(output.bytes[MAX_IMAGE_BYTES - 1], 8);
     }
 
     #[test]
