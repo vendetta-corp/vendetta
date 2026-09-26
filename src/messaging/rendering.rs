@@ -497,6 +497,37 @@ mod tests {
     }
 
     #[test]
+    fn progress_quotes_reasoning_but_not_following_commentary() {
+        let rendered = render_progress(
+            "> Check **shape**\n> and clearance.\n> \n> Then compare.\n\nI’ll **change** it.",
+        );
+        assert_eq!(
+            entity_text(&rendered, "blockquote").join("\n\n"),
+            "Check shape\nand clearance.\n\nThen compare."
+        );
+        assert_eq!(entity_text(&rendered, "bold"), ["shape", "change"]);
+        assert_eq!(
+            rendered.payload["text"],
+            "Check shape\nand clearance.\n\nThen compare.\n\nI’ll change it."
+        );
+    }
+
+    #[test]
+    fn progress_quote_survives_memory_and_telegram_tail_limits() {
+        let mut text = format!("> {}\n\nVisible", "界".repeat(10000));
+        crate::mcp_messages::trim_progress(&mut text);
+        let rendered = render_progress(&text);
+        assert_eq!(
+            rendered.payload["text"],
+            format!("{}\n\nVisible", "界".repeat(MAX_UNITS - 9))
+        );
+        assert_eq!(
+            rendered.payload["entities"],
+            json!([{"type":"blockquote","offset":0,"length":MAX_UNITS - 9}])
+        );
+    }
+
+    #[test]
     fn progress_clips_styles_without_splitting_a_utf16_character() {
         let rendered = render_progress(&format!("**{}é**", "\u{1f680}".repeat(3000)));
         let expected = format!("{}é", "\u{1f680}".repeat(1999));

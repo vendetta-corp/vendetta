@@ -1768,22 +1768,25 @@ mod tests {
         let server = Server::new(vec![identity(), sent(), sent()]);
         let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
         let initial = bot
-            .render_progress("At **30°**, they look upright.")
+            .render_progress("> Considering **30°**.\n\nChecking.")
             .unwrap();
         let id = bot.send_tracked(&destination(), &initial).unwrap();
         assert_eq!(id, "8");
         let progress = bot
-            .render_progress("Use **45°** and `1 mm`; [details](https://example.org).")
+            .render_progress("> Try **45°**.\n\nUse `1 mm`; [details](https://example.org).")
             .unwrap();
         bot.edit(&destination(), &id, &progress).unwrap();
         let requests = server.requests();
         assert_eq!(requests[1].0, "sendMessage");
         assert_eq!(requests[1].1["chat_id"], 42);
         assert_eq!(requests[1].1["message_thread_id"], 7);
-        assert_eq!(requests[1].1["text"], "At 30°, they look upright.");
+        assert_eq!(requests[1].1["text"], "Considering 30°.\n\nChecking.");
         assert_eq!(
             requests[1].1["entities"],
-            json!([{"type":"bold","offset":3,"length":3}])
+            json!([
+                {"type":"blockquote","offset":0,"length":16},
+                {"type":"bold","offset":12,"length":3}
+            ])
         );
         assert_eq!(
             requests[2],
@@ -1792,11 +1795,12 @@ mod tests {
                 json!({
                     "chat_id": 42,
                     "message_id": 8,
-                    "text": "Use 45° and 1 mm; details.",
+                    "text": "Try 45°.\n\nUse 1 mm; details.",
                     "entities": [
+                        {"type":"blockquote","offset":0,"length":8},
                         {"type":"bold","offset":4,"length":3},
-                        {"type":"code","offset":12,"length":4},
-                        {"type":"text_link","offset":18,"length":7,"url":"https://example.org"}
+                        {"type":"code","offset":14,"length":4},
+                        {"type":"text_link","offset":20,"length":7,"url":"https://example.org"}
                     ],
                     "link_preview_options": {"is_disabled": true},
                 })

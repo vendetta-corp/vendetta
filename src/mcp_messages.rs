@@ -795,22 +795,55 @@ fn append_progress(provider: &str, value: &Value, text: &mut String, selected: P
 }
 
 fn append_progress_reasoning(text: &mut String, part: &str) {
-    const LABEL: &str = "\n\n**Reasoning**\n";
-    let mut start = part
-        .len()
-        .saturating_sub(MAX_PROGRESS_TEXT_BYTES - LABEL.len());
-    while !part.is_char_boundary(start) {
+    // Account for a quote prefix on every line before retaining a bounded tail.
+    let mut size = 4; // Separator and first "> ".
+    let mut start = part.len();
+    for (index, character) in part.char_indices().rev() {
+        let added = character.len_utf8() + if character == '\n' { 2 } else { 0 };
+        if size + added > MAX_PROGRESS_TEXT_BYTES {
+            break;
+        }
+        size += added;
+        start = index;
+    }
+    if start > 0 {
+        text.clear();
+    }
+    text.push_str("\n\n> ");
+    for line in part[start..].split_inclusive('\n') {
+        text.push_str(line);
+        if line.ends_with('\n') {
+            text.push_str("> ");
+        }
+    }
+    trim_progress(text);
+}
+
+pub(crate) fn trim_progress(text: &mut String) {
+    if text.len() <= MAX_PROGRESS_TEXT_BYTES {
+        return;
+    }
+    let mut start = text.len() - MAX_PROGRESS_TEXT_BYTES;
+    while !text.is_char_boundary(start) {
         start += 1;
     }
-    let part = &part[start..];
-    let mut remove =
-        (text.len() + LABEL.len() + part.len()).saturating_sub(MAX_PROGRESS_TEXT_BYTES);
-    while !text.is_char_boundary(remove) {
-        remove += 1;
+    let inside_quote = |start: usize| {
+        let line_start = text[..start].rfind('\n').map_or(0, |index| index + 1);
+        start > line_start && text[line_start..].starts_with("> ")
+    };
+    let mut quoted = inside_quote(start);
+    if quoted {
+        // Reserve the marker, then recheck in case this crosses a line boundary.
+        start += 2;
+        while !text.is_char_boundary(start) {
+            start += 1;
+        }
+        quoted = inside_quote(start);
     }
-    text.drain(..remove);
-    text.push_str(LABEL);
-    text.push_str(part);
+    text.drain(..start);
+    if quoted {
+        text.insert_str(0, "> ");
+    }
 }
 
 fn append_progress_suffix(text: &mut String, part: &str) {
@@ -822,12 +855,8 @@ fn append_progress_suffix(text: &mut String, part: &str) {
         text.clear();
     }
     let part = &part[start..];
-    let mut remove = (text.len() + part.len()).saturating_sub(MAX_PROGRESS_TEXT_BYTES);
-    while !text.is_char_boundary(remove) {
-        remove += 1;
-    }
-    text.drain(..remove);
     text.push_str(part);
+    trim_progress(text);
 }
 
 #[derive(Clone, Copy)]
@@ -1882,9 +1911,9 @@ mod tests {
                     )
                     .unwrap();
                     let expected = match (commentary, reasoning) {
-                        (true, true) => "\n\nBefore\n\n**Reasoning**\nConsider\n\nAfter",
+                        (true, true) => "\n\nBefore\n\n> Consider\n\nAfter",
                         (true, false) => "\n\nBefore\n\nAfter",
-                        (false, true) => "\n\n**Reasoning**\nConsider",
+                        (false, true) => "\n\n> Consider",
                         (false, false) => "",
                     };
                     // Adjacent OMP text blocks retain their existing concatenation
@@ -2018,10 +2047,7 @@ mod tests {
                 ProgressContent::default(),
             )
             .unwrap();
-            assert_eq!(
-                result.text,
-                "\n\n**Reasoning**\nCompleted reasoning\n\n**Reasoning**\nLast reasoning"
-            );
+            assert_eq!(result.text, "\n\n> Completed reasoning\n\n> Last reasoning");
             assert!(decode_progress_cursor(&result.cursor).unwrap().closed);
             let recovered = read_progress(
                 "omp",
@@ -2046,10 +2072,7 @@ mod tests {
                 ProgressContent::default(),
             )
             .unwrap();
-            assert_eq!(
-                next.text,
-                "\n\n**Reasoning**\nPRIVATE_REASONING\n\nNext turn"
-            );
+            assert_eq!(next.text, "\n\n> PRIVATE_REASONING\n\nNext turn");
             assert_ne!(next.turn_id, result.turn_id);
         }
     }
@@ -2118,23 +2141,36 @@ mod tests {
             ProgressContent::default(),
         )
         .unwrap();
+        assert_eq!(enabled.text, "\n\n> New reasoning\n\nNew commentary");
+    }
+
+    #[test]
+    fn progress_quotes_all_reasoning_lines_without_absorbing_commentary() {
+        let mut text = String::new();
+        append_progress_reasoning(&mut text, "First line\n\n**Second paragraph**\n");
+        append_progress_suffix(&mut text, "\n\nVisible commentary");
         assert_eq!(
-            enabled.text,
-            "\n\n**Reasoning**\nNew reasoning\n\nNew commentary"
+            text,
+            "\n\n> First line\n> \n> **Second paragraph**\n> \n\nVisible commentary"
         );
     }
 
     #[test]
-    fn progress_reasoning_retains_label_and_unicode_tail_within_bounds() {
-        let mut text = String::from("Earlier commentary");
-        append_progress_reasoning(
-            &mut text,
-            &format!("{}newest", "界".repeat(MAX_PROGRESS_TEXT_BYTES)),
-        );
-        assert!(text.starts_with("\n\n**Reasoning**\n"));
-        assert!(text.ends_with("界newest"));
-        assert!(text.len() <= MAX_PROGRESS_TEXT_BYTES);
-        assert!(!text.contains("Earlier"));
+    fn progress_quote_tail_stays_bounded_with_unicode_and_many_lines() {
+        for part in [
+            format!("{}newest", "界".repeat(MAX_PROGRESS_TEXT_BYTES)),
+            format!("{}newest", "界\n".repeat(MAX_PROGRESS_TEXT_BYTES)),
+        ] {
+            let mut text = String::from("Earlier commentary");
+            append_progress_reasoning(&mut text, &part);
+            assert!(text.starts_with("\n\n> "));
+            assert!(text.ends_with("newest"));
+            assert!(text.len() <= MAX_PROGRESS_TEXT_BYTES);
+            assert!(!text.contains("Earlier"));
+            for line in text.trim_start_matches('\n').split('\n') {
+                assert!(line.starts_with("> "));
+            }
+        }
     }
 
     #[test]

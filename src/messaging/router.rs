@@ -1555,13 +1555,7 @@ impl Router {
                     &batch.text
                 });
                 // Enough UTF-8 bytes for any 4000-unit Telegram tail, without retaining a turn.
-                if live.text.len() > 16 * 1024 {
-                    let mut start = live.text.len() - 16 * 1024;
-                    while !live.text.is_char_boundary(start) {
-                        start += 1;
-                    }
-                    live.text.drain(..start);
-                }
+                crate::mcp_messages::trim_progress(&mut live.text);
             }
         }
         if self.state.topics[index]
@@ -9521,7 +9515,7 @@ mod tests {
                     )
                     .unwrap();
                     if reasoning {
-                        expected.push_str(&format!("\n\n**Reasoning**\nReason {number}"));
+                        expected.push_str(&format!("\n\n> Reason {number}"));
                     }
                     if commentary {
                         expected.push_str(&format!("\n\nComment {number}"));
@@ -10436,9 +10430,12 @@ mod tests {
         fs::write(owned.join("progress-start"), "ready").unwrap();
         loop {
             router.tick().unwrap();
-            if harness.lock().sent.iter().any(|message| {
-                message["text"] == "**Reasoning**\nOwned reasoning 6.\n\nOwned commentary 6."
-            }) {
+            if harness
+                .lock()
+                .sent
+                .iter()
+                .any(|message| message["text"] == "> Owned reasoning 6.\n\nOwned commentary 6.")
+            {
                 break;
             }
             assert!(
@@ -10455,7 +10452,7 @@ mod tests {
             if harness.lock().edits.iter().any(|(target, id, message)| {
                 target == &receipt.0
                     && id == &receipt.1
-                    && message["text"] == "**Reasoning**\nOwned reasoning 6.\n\nOwned commentary 6.\n\n**Reasoning**\nOwned reasoning 7.\n\nOwned commentary 7."
+                    && message["text"] == "> Owned reasoning 6.\n\nOwned commentary 6.\n\n> Owned reasoning 7.\n\nOwned commentary 7."
             }) {
                 break;
             }
@@ -10494,7 +10491,7 @@ mod tests {
         assert!(harness.lock().edits.iter().any(|(target, id, message)| {
             target == &receipt.0
                 && id == &receipt.1
-                && message["text"] == "**Reasoning**\nOwned reasoning 6.\n\nOwned commentary 6.\n\n**Reasoning**\nOwned reasoning 7.\n\nOwned commentary 7.\n\n**Reasoning**\nOwned final reasoning 8."
+                && message["text"] == "> Owned reasoning 6.\n\nOwned commentary 6.\n\n> Owned reasoning 7.\n\nOwned commentary 7.\n\n> Owned final reasoning 8."
         }));
         assert!(harness.lock().edits.iter().all(|(_, _, message)| {
             !message["text"]

@@ -683,7 +683,8 @@ settings, run `muxscope notify stop` then `muxscope notify start`.
 Reasoning can contain sensitive context and is forwarded to the configured
 messaging destination. OMP uses recorded thinking text; Codex uses readable
 reasoning summaries when present. Encrypted/redacted reasoning, signatures,
-tool text, and arguments are never exported. Reasoning sections are labelled.
+tool text, and arguments are never exported. Telegram renders reasoning as quote
+blocks without a heading, with commentary outside the quotes.
 No “Agent is running.” placeholder or tool activity notices are sent; turns
 without selected progress content produce only their final answer and images.
 Updates are throttled to about once every two seconds. Telegram progress uses the
