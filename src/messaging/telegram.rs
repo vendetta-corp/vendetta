@@ -1768,23 +1768,28 @@ mod tests {
         let server = Server::new(vec![identity(), sent(), sent()]);
         let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
         let initial = bot
-            .render_progress("> Considering **30°**.\n\nChecking.")
+            .render_progress("> Considering **30°**.\n\n> Comparing.\n\nChecking.")
             .unwrap();
         let id = bot.send_tracked(&destination(), &initial).unwrap();
         assert_eq!(id, "8");
         let progress = bot
-            .render_progress("> Try **45°**.\n\nUse `1 mm`; [details](https://example.org).")
+            .render_progress(
+                "> Try **45°**.\n\n> Then verify.\n\nUse `1 mm`; [details](https://example.org).",
+            )
             .unwrap();
         bot.edit(&destination(), &id, &progress).unwrap();
         let requests = server.requests();
         assert_eq!(requests[1].0, "sendMessage");
         assert_eq!(requests[1].1["chat_id"], 42);
         assert_eq!(requests[1].1["message_thread_id"], 7);
-        assert_eq!(requests[1].1["text"], "Considering 30°.\n\nChecking.");
+        assert_eq!(
+            requests[1].1["text"],
+            "Considering 30°.\n\nComparing.\n\nChecking."
+        );
         assert_eq!(
             requests[1].1["entities"],
             json!([
-                {"type":"blockquote","offset":0,"length":16},
+                {"type":"blockquote","offset":0,"length":28},
                 {"type":"bold","offset":12,"length":3}
             ])
         );
@@ -1795,12 +1800,12 @@ mod tests {
                 json!({
                     "chat_id": 42,
                     "message_id": 8,
-                    "text": "Try 45°.\n\nUse 1 mm; details.",
+                    "text": "Try 45°.\n\nThen verify.\n\nUse 1 mm; details.",
                     "entities": [
-                        {"type":"blockquote","offset":0,"length":8},
+                        {"type":"blockquote","offset":0,"length":22},
                         {"type":"bold","offset":4,"length":3},
-                        {"type":"code","offset":14,"length":4},
-                        {"type":"text_link","offset":20,"length":7,"url":"https://example.org"}
+                        {"type":"code","offset":28,"length":4},
+                        {"type":"text_link","offset":34,"length":7,"url":"https://example.org"}
                     ],
                     "link_preview_options": {"is_disabled": true},
                 })

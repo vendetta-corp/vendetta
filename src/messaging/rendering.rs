@@ -59,6 +59,11 @@ struct Document {
     spans: Vec<Span>,
     active: Vec<Active>,
     pending_breaks: usize,
+    merge_quotes: bool,
+    quote_tail: Option<usize>,
+    // Only parser-inserted paragraph gaps may join quotes; actual commentary
+    // and code advance content_end beyond the preceding quote span.
+    content_end: usize,
 }
 
 impl Document {
@@ -145,10 +150,13 @@ impl Document {
             {
                 continue;
             }
-            if let Some(span) = active.span.and_then(|index| self.spans.get_mut(index))
-                && span.end == start
+            let quote = self.merge_quotes && active.style == Style::Quote;
+            let previous = active.span.or(if quote { self.quote_tail } else { None });
+            if let Some(span) = previous.and_then(|index| self.spans.get_mut(index))
+                && (span.end == start || (quote && span.end == self.content_end))
             {
                 span.end = self.units;
+                active.span = previous;
             } else {
                 active.span = Some(self.spans.len());
                 self.spans.push(Span {
@@ -157,12 +165,19 @@ impl Document {
                     style: active.style.clone(),
                 });
             }
+            if quote {
+                self.quote_tail = active.span;
+            }
         }
+        self.content_end = self.units;
     }
 }
 
-fn markdown(text: &str) -> Document {
-    let mut document = Document::default();
+fn markdown(text: &str, merge_quotes: bool) -> Document {
+    let mut document = Document {
+        merge_quotes,
+        ..Document::default()
+    };
     let mut lists: Vec<Option<u64>> = Vec::new();
     let mut links: Vec<Option<String>> = Vec::new();
     let options =
@@ -287,7 +302,7 @@ pub(super) fn render(text: &str, format: Format) -> Vec<Rendered> {
             text: text.to_owned(),
             ..Document::default()
         },
-        Format::Markdown => markdown(text),
+        Format::Markdown => markdown(text, false),
     };
     let mut chunks = Vec::new();
     let mut byte_start = 0;
@@ -332,7 +347,7 @@ pub(super) fn render(text: &str, format: Format) -> Vec<Rendered> {
 }
 
 pub(super) fn render_progress(text: &str) -> Rendered {
-    let mut document = markdown(text);
+    let mut document = markdown(text, true);
     // An opening fence or another incomplete construct can render no text yet.
     // Keep it literal until the next edit supplies content, rather than sending
     // an empty Telegram message and marking its delivery uncertain.
@@ -497,6 +512,23 @@ mod tests {
     }
 
     #[test]
+    fn progress_merges_consecutive_reasoning_quotes_but_not_commentary_or_code() {
+        let rendered = render_progress(
+            "> First **step**.\n\n> Second step.\n> \n> Third step.\n\nCommentary.\n\n> Fourth step.\n> `code`\n> Fifth step.",
+        );
+        assert_eq!(
+            entity_text(&rendered, "blockquote"),
+            [
+                "First step.\n\nSecond step.\n\nThird step.",
+                "Fourth step.\n",
+                "\nFifth step.",
+            ]
+        );
+        assert_eq!(entity_text(&rendered, "bold"), ["step"]);
+        assert_eq!(entity_text(&rendered, "code"), ["code"]);
+    }
+
+    #[test]
     fn progress_quotes_reasoning_but_not_following_commentary() {
         let rendered = render_progress(
             "> Check **shape**\n> and clearance.\n> \n> Then compare.\n\nI’ll **change** it.",
@@ -514,12 +546,12 @@ mod tests {
 
     #[test]
     fn progress_quote_survives_memory_and_telegram_tail_limits() {
-        let mut text = format!("> {}\n\nVisible", "界".repeat(10000));
+        let mut text = format!("> {}\n\n> Last\n\nVisible", "界".repeat(10000));
         crate::mcp_messages::trim_progress(&mut text);
         let rendered = render_progress(&text);
         assert_eq!(
             rendered.payload["text"],
-            format!("{}\n\nVisible", "界".repeat(MAX_UNITS - 9))
+            format!("{}\n\nLast\n\nVisible", "界".repeat(MAX_UNITS - 15))
         );
         assert_eq!(
             rendered.payload["entities"],
