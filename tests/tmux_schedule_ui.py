@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Rendered cron chooser smoke; isolated state/socket, no workers or agent prompts.
+"""Rendered cron/one-time chooser smoke; isolated state/socket, no workers or agent prompts.
 
 Run against the integrated build: python3 tests/tmux_schedule_ui.py --binary PATH.
 """
@@ -178,8 +178,67 @@ def main():
             key('Enter')
             wait(lambda: not any(r['schedule']['id'] == 'created-ui' for r in schedule('list')), 'delete failed')
             assert schedule('history', '--id', 'created-ui') == []
+            # One-offs use the same nine fields and key flow, with no worker/dispatch.
+            tmux('resize-window', '-t', chooser, '-x', '100', '-y', '30')
+            menu(1)
+            text('once-ui')
+            key('Tab')
+            fractional_at = 'at 2099-01-01T10:00:00.5+02:00'
+            exact_at = 'at 2099-01-01T10:00:00+02:00'
+            replace('30 11 * * *', fractional_at)
+            key('Enter')
+            wait(lambda: 'whole seconds' in screen(), 'fractional one-off was not rejected')
+            assert not any(r['schedule']['id'] == 'once-ui' for r in schedule('list'))
+            replace(fractional_at, exact_at)
+            key('Enter')
+            wait(lambda: 'Edit schedule' in screen(), 'one-off create did not complete')
+            once = next(r for r in schedule('list') if r['schedule']['id'] == 'once-ui')
+            assert once['schedule'].get('cron') is None
+            assert once['schedule']['at'] == '2099-01-01T08:00:00Z'
+            assert once['schedule']['enabled'] and once['last_claimed_at'] is None
+            key('Escape')
+            wait(lambda: 'once once-ui' in screen() and '2099-01-01T08:00:00Z' in screen(),
+                 'normalized one-off timestamp missing from tree')
+            key('/')
+            text('once-ui')
+            key('Enter', 'Home', 'Down', 'Enter')
+            wait(lambda: 'Edit schedule' in screen(), 'one-off row did not open manager')
+            menu(4)
+            wait(lambda: any(r['schedule']['id'] == 'once-ui' and not r['schedule']['enabled']
+                             for r in schedule('list')), 'one-off pause failed')
+            menu(0)
+            key('Tab')
+            wait(lambda: 'at 2099-01-01T08:00:00Z' in screen(), 'edit lost one-off timing syntax')
+            replace('at 2099-01-01T08:00:00Z', 'at 2099-02-01T09:00:00Z')
+            key('Enter')
+            wait(lambda: 'Edit schedule' in screen(), 'one-off edit did not complete')
+            changed_once = next(r for r in schedule('list') if r['schedule']['id'] == 'once-ui')
+            assert changed_once['schedule']['at'] == '2099-02-01T09:00:00Z'
+            assert changed_once['schedule'].get('cron') is None
+            assert not changed_once['schedule']['enabled']
+            assert changed_once['created_minute'] == once['created_minute']
+            menu(0)
+            key('Tab')
+            replace('at 2099-02-01T09:00:00Z', 'at 2000-01-01T00:00:00Z')
+            key('Enter')
+            wait(lambda: 'future' in screen(), 'past changed one-off was not rejected')
+            assert next(r for r in schedule('list') if r['schedule']['id'] == 'once-ui') == changed_once
+            key('Escape')
+            menu(0)
+            key('Tab')
+            replace('at 2099-02-01T09:00:00Z', '0 12 * * *')
+            key('Enter')
+            wait(lambda: 'Edit schedule' in screen(), 'one-off to cron conversion did not complete')
+            converted = next(r for r in schedule('list') if r['schedule']['id'] == 'once-ui')
+            assert converted['schedule']['cron'] == '0 12 * * *'
+            assert converted['schedule'].get('at') is None and not converted['schedule']['enabled']
+            menu(6)
+            key('Enter')
+            wait(lambda: not any(r['schedule']['id'] == 'once-ui' for r in schedule('list')), 'one-off cleanup failed')
+            assert schedule('history', '--id', 'once-ui') == []
+            assert tmux('list-panes', '-a', '-F', '#{pane_id}') == before
             assert schedule('status')['running'] is False
-            print('PASS rendered cron projects, relative hints, Tab headers, safe row actions, create/validation/edit/pause/cancel/delete/history and 40x24/40x12 forms; no dispatch')
+            print('PASS rendered cron/one-off projects, relative hints, Tab headers, safe row actions, create/validation/edit/pause/cancel/delete/history, timing conversion, failure atomicity and 40x24/40x12 forms; no dispatch')
         finally:
             subprocess.run(['tmux', '-S', socket, 'kill-server'], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
 

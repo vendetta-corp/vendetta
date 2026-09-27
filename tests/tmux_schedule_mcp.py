@@ -8,6 +8,7 @@ The only dispatch targets a nonexistent gemini conversation (launch unsupported)
 import argparse
 import fcntl
 import hashlib
+from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
@@ -265,6 +266,62 @@ def main():
                 assert created['prompt'] == fresh['prompt']
                 assert call('scheduler_status')['running'] is False
                 call('delete_schedule', {'id': fresh['id']})
+
+                # One-time dates share CLI/MCP validation, normalized absolute time,
+                # and durable no-replay history. The absent Gemini target is never launched.
+                future = (datetime.now(timezone.utc) + timedelta(days=1)).replace(microsecond=0)
+                once = {key: value for key, value in config.items() if key != 'cron'}
+                once.update(id='owned-once', at=future.astimezone(
+                    timezone(timedelta(hours=5, minutes=30))).isoformat())
+                status = call('scheduler_status')
+                assert datetime.fromisoformat(status['now']).utcoffset() == timedelta(0)
+                assert datetime.fromisoformat(status['local_now']).tzinfo is not None
+                created = call('create_schedule', once)
+                assert datetime.fromisoformat(created['at']) == future
+                assert created.get('cron') is None
+                for at in (future.replace(tzinfo=None).isoformat(),
+                           future.isoformat().replace('+00:00', '-00:00'),
+                           'tomorrow morning', '2026-02-30T09:00:00Z',
+                           (future + timedelta(microseconds=1)).isoformat(),
+                           (datetime.now(timezone.utc) - timedelta(days=1)).replace(microsecond=0).isoformat()):
+                    unchanged_on_error('update_schedule', {**once, 'at': at})
+                unchanged_on_error('update_schedule', {**once, 'cron': '* * * * *'})
+                unchanged_on_error('update_schedule', {key: value for key, value in once.items() if key != 'at'})
+                # Full replacement can switch timing kinds without losing record history.
+                config_cli('update', {**config, 'id': once['id']})
+                assert record()['schedule']['cron'] == config['cron']
+                due = datetime.fromtimestamp(int(time.time()) + 3, timezone.utc)
+                once['at'] = due.isoformat()
+                config_cli('update', once)
+                assert datetime.fromisoformat(record()['schedule']['at']) == due
+                assert call('start_scheduler')['running']
+                deadline = time.monotonic() + 15
+                while True:
+                    events = call('schedule_history', {'id': once['id']})
+                    if events and events[0]['finished_ms'] is not None:
+                        break
+                    assert time.monotonic() < deadline, 'One-time MCP schedule did not execute'
+                    time.sleep(.05)
+                assert len(events) == 1 and events[0]['status'] == 'failed', events
+                assert events[0]['started_ms'] >= int(due.timestamp()) * 1000
+                assert datetime.fromisoformat(events[0]['scheduled_at']) == due
+                assert events[0]['scheduled_minute'] is None
+                consumed = record()
+                assert consumed['schedule']['enabled'] is False and consumed['recovery_needed'] is True
+                assert datetime.fromisoformat(consumed['last_claimed_at']) == due
+                assert call('run_schedule', {'id': once['id']})[0]['status'] == 'blocked_uncertain'
+                assert call('schedule_history', {'id': once['id']}) == events
+                settled = call('enable_schedule', {'id': once['id'], 'acknowledge_uncertain': True})
+                assert settled['schedule']['enabled'] is False and settled['recovery_needed'] is False
+                assert call('schedule_history', {'id': once['id']}) == events
+                call('stop_scheduler')
+                call('start_scheduler')
+                command('tick')
+                call('stop_scheduler')
+                assert call('schedule_history', {'id': once['id']}) == events
+                call('delete_schedule', {'id': once['id']})
+                assert call('schedule_history', {'id': once['id']}) == events
+                print('PASS: one-time CLI/MCP date validation, clock context, timing edits, due dispatch and no replay')
                 assert not Path(socket).exists(), 'Smoke unexpectedly launched a tmux server'
                 print('PASS: scheduling MCP lifecycle, shared CLI update, strict arguments, failure atomicity, '
                       'recovery/no replay, nonblocking saved status and owned start/stop')

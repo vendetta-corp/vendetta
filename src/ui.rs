@@ -685,7 +685,8 @@ impl App {
         }
         let mut seed = crate::scheduling::Schedule {
             id: String::new(),
-            cron: "0 9 * * *".into(),
+            cron: Some("0 9 * * *".into()),
+            at: None,
             enabled: true,
             provider: "codex".into(),
             session_id: None,
@@ -2070,7 +2071,7 @@ impl App {
             )
         } else if self.selected_entry().is_some_and(|entry| entry.exited) {
             format!(
-                "{} restore  {} delete history  {} cron  {} tree/history  {} help",
+                "{} restore  {} delete history  {} schedule  {} tree/history  {} help",
                 self.config.keys.label(Action::Confirm),
                 self.config.keys.label(Action::Close),
                 self.config.keys.label(Action::Schedule),
@@ -2079,7 +2080,7 @@ impl App {
             )
         } else {
             [
-                (Action::Schedule, "cron"),
+                (Action::Schedule, "schedule"),
                 (Action::FocusHistory, "tree/history"),
                 (Action::Down, "move"),
                 (Action::NextProject, "project"),

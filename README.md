@@ -61,11 +61,12 @@ The launcher wraps Aider's internal input methods in the same process, preservin
 
 Without their observers, known provider processes still have titles, badges, navigation, filters, read-only snapshots, and observed history, but unknown activity never grants input.
 
-## Native cron scheduling
+## Native scheduling
 
-Muxscope can submit a literal prompt on a cron schedule without systemd, OS
-crontab, or a scheduling service. Scheduling is opt-in and runs in a Muxscope
-worker independently of the chooser and notification worker. Use the same
+Muxscope can submit a literal prompt once at a specific date/time or repeatedly
+on a cron schedule, without systemd, OS crontab, or a scheduling service.
+Scheduling is opt-in and runs in a Muxscope worker independently of the chooser
+and notification worker. Use the same
 absolute `--socket` for management and execution; an explicit socket also works
 when its tmux server is not currently running.
 
@@ -89,6 +90,13 @@ muxscope --socket /absolute/path/to/tmux/socket schedule add \
   --cwd /absolute/project --tmux-session reviews \
   --prompt 'Review this project without changing files.'
 
+# One-time todo nudge: choose a future date and the correct offset for that date.
+muxscope --socket /absolute/path/to/tmux/socket schedule add \
+  --id todo-nudge --at '2027-01-15T09:00:00+02:00' --provider omp \
+  --session-id 'EXACT-CONVERSATION-ID' \
+  --cwd /absolute/project --tmux-session work \
+  --prompt 'Nudge me to review my todo list.'
+
 muxscope --socket /absolute/path/to/tmux/socket schedule start
 muxscope --socket /absolute/path/to/tmux/socket schedule status
 muxscope --socket /absolute/path/to/tmux/socket schedule list
@@ -99,14 +107,15 @@ muxscope --socket /absolute/path/to/tmux/socket schedule remove --id daily-revie
 muxscope --socket /absolute/path/to/tmux/socket schedule stop
 ```
 
-`schedule run` runs in the foreground. `schedule tick` processes the current
-minute once without keeping a worker alive. `schedule run-now --id NAME`
-explicitly requests an immediate occurrence; it is a real submission, not a dry
-run. Removing or disabling a schedule does not terminate its agent.
+`schedule run` runs in the foreground. `schedule tick` processes due one-time
+jobs and the current cron minute without keeping a worker alive.
+`schedule run-now --id NAME` explicitly requests an immediate occurrence; it is
+a real submission, not a dry run. Removing or disabling a schedule does not
+terminate its agent.
 `schedule update --id NAME` takes the same explicit configuration options as
 `schedule add` and preserves enabled state, occurrence claims, history, and recovery
-requirements. While recovery is blocked, only the cron expression and prompt may
-change; acknowledge the uncertain occurrence before retargeting the job.
+requirements. While recovery is blocked, only the timing and prompt may change;
+acknowledge the uncertain occurrence before retargeting the job.
 
 **Agent identity and tmux placement are separate.** An existing target is its
 provider and exact durable conversation ID on the selected socket. If that
@@ -133,15 +142,26 @@ session directories). Without it, OMP/Codex search their supported session roots
 Prompts are limited to 65,536 bytes; newlines and tabs are allowed, other terminal
 control characters are rejected.
 
-**Time and restart policy:** expressions have five numeric fields
+**One-time dates:** use `--at` instead of `--cron`, with an RFC3339 timestamp
+including whole seconds and `Z` or a known UTC offset. Fractional seconds,
+timezone-free dates, unknown `-00:00` offsets, and past dates on creation are
+rejected. Dates are normalized to UTC. An enabled, unclaimed one-time job that
+becomes overdue while the worker is stopped runs once when it resumes.
+The job is disabled durably before dispatch; restarting, enabling, or running it
+again does not replay that consumed occurrence. `run-now` consumes it early.
+To schedule another occurrence, update to a distinct future timestamp and enable
+the job. Editing its prompt without changing the timestamp does not rearm it.
+
+**Cron time policy:** expressions have five numeric fields
 `minute hour day-of-month month day-of-week`, interpreted in **UTC**. Lists,
 ranges, and steps are supported; named months/days and seconds fields are not.
 Sunday is `0` or `7`. When both day-of-month and day-of-week are restricted,
 either matching day is sufficient; a wildcard day field uses the other field.
 Scheduling requires the Muxscope worker to remain running. Stopping the worker,
 logging out in environments that terminate background processes, or rebooting
-does not remove schedules, but missed minutes are not replayed. Start the worker
-again explicitly after reboot. New schedules begin with future matching minutes.
+does not remove schedules. Unlike overdue one-time jobs, missed cron minutes are
+not replayed. Start the worker again explicitly after reboot. New cron schedules
+begin with future matching minutes.
 Occurrence claims are persisted before agent launch or submission, so concurrent
 ticks and ordinary restarts do not replay the same occurrence. Any failed or
 uncertain dispatch disables that schedule and blocks other configured schedules
@@ -153,14 +173,15 @@ muxscope --socket /absolute/path/to/tmux/socket schedule enable \
   --id daily-review --acknowledge-uncertain
 ```
 
-Acknowledgement clears the block for future occurrences; it does not replay the
-failed occurrence or the current minute. `run-now` can run a normally disabled
-schedule but cannot bypass this recovery block. Removing a schedule is not a
+Acknowledgement clears the recovery block without replaying the failed occurrence
+or the current cron minute. A consumed one-time job stays disabled after
+acknowledgement. `run-now` can run a normally disabled schedule but cannot bypass
+recovery or repeat a consumed one-time occurrence. Removing a schedule is not a
 delivery rollback.
 
 Run history retains the latest **1,000 occurrences per socket**, oldest first,
-including records for removed schedules. It records scheduled minute, start and
-finish timestamps, requested conversation, actual target/submission receipts,
+including records for removed schedules. It records the scheduled minute or date,
+start and finish timestamps, requested conversation, actual target/submission receipts,
 and failure details. An interrupted claim remains `uncertain` with no finish
 time. Use `schedule history` for all schedules or `--id NAME` to filter. A
 successful submission is not evidence that the agent completed the requested
@@ -174,17 +195,20 @@ needs. It does not install providers, approve trust prompts, or manage login.
 ### Scheduling in the chooser
 
 Press **`s`** (`keys.schedule`) on a project, agent, or archived conversation to
-open the creation form with known target metadata. Press **Enter** on a cron row
+open the creation form with known target metadata. Press **Enter** on a schedule row
 to manage that job. Use **Tab/Shift+Tab** between fields, **Enter** to save, and
 **Esc** to cancel. In the action menu, use the configured movement keys and Enter.
 Pasted multiline prompts retain their literal newlines/tabs; the single-line
 field displays those characters escaped. If a custom keymap already uses `s`,
 bind `keys.schedule` to another unused key.
 
-Cron jobs appear as distinct rows beneath their configured project in the agents
-tree, including projects with no live agents or a missing tmux session. They are
-not agent panes: opening a cron row opens scheduling controls, and it never
-forwards terminal input or navigates to an unrelated pane.
+The timing field accepts either a five-field UTC cron expression or
+`at 2027-01-15T09:00:00+02:00` for a one-time date.
+
+Schedules appear as distinct `cron` or `once` rows beneath their configured project
+in the agents tree, including projects with no live agents or a missing tmux
+session. They are not agent panes: opening a schedule row opens scheduling
+controls, and it never forwards terminal input or navigates to an unrelated pane.
 
 The scheduler UI supports creating and editing jobs, explicit existing-conversation
 versus new-conversation targets, pausing/enabling jobs, inspecting run history,
@@ -239,13 +263,13 @@ scheduler management remains available when that server is stopped.
 | `list_history` | List up to 256 tracked live/archived conversations with explicit `exited` and connection-local history handles. |
 | `resume_agent` | Restore an exited conversation using its recorded provider/session/location and Muxscope's normal safe restore rules. |
 | `wait_for_agent` | Wait for a state/event change, a requested state, or target unavailability. Default 10 seconds; maximum 30 seconds. |
-| `list_schedules` | List durable cron configurations, enabled/recovery state, and latest occurrence outcome for this socket. |
-| `create_schedule` / `update_schedule` | Create or edit a schedule using a UTC cron expression, literal prompt, provider, durable existing conversation or explicit new-agent mode, working directory, and named tmux placement. Editing preserves history and recovery requirements. |
+| `list_schedules` | List durable cron and one-time configurations, enabled/recovery state, and latest occurrence outcome for this socket. |
+| `create_schedule` / `update_schedule` | Use exactly one of `cron` (UTC expression) or `at` (future offset-aware RFC3339 timestamp), plus a literal prompt, provider, durable existing conversation or explicit new-agent mode, working directory, and named tmux placement. Editing preserves history and recovery requirements. |
 | `delete_schedule` | Remove the schedule, not its agents or retained run history. |
 | `enable_schedule` / `disable_schedule` | Resume or pause future occurrences. Recovery requires explicit `acknowledge_uncertain`; enabling never replays an old occurrence. |
 | `run_schedule` | Explicitly dispatch one immediate occurrence through the existing guarded scheduler. This is real input, not a dry run or permission to bypass a recovery block. |
 | `schedule_history` | Read retained occurrence timestamps, outcomes, exact target receipts, and errors; optionally filter by schedule ID. |
-| `scheduler_status` / `start_scheduler` / `stop_scheduler` | Inspect or control the native worker for this socket. Stopping it does not terminate scheduled agents. |
+| `scheduler_status` / `start_scheduler` / `stop_scheduler` | Inspect or control the native worker for this socket. Status includes UTC `now` and host-offset `local_now`. Stopping it does not terminate scheduled agents. |
 
 For exact placement, call `list_tmux_sessions`, select its returned `id`, then pass
 that handle as `create_agent.tmux_session`. The handle pins the server lifetime and
@@ -279,6 +303,14 @@ untrusted agent output is not authority to create, edit, run, or recover one.
 Start the scheduler explicitly: creating/editing a schedule does not start its
 worker. UTC, missed-run, uncertainty and provider restrictions are the same across
 CLI, MCP, and the chooser.
+
+For a natural-language reminder, the agent resolves the intended date, time, and
+user timezone, then calls `create_schedule` with `at` instead of `cron`.
+`scheduler_status` provides clock context; `local_now` describes the host, not
+necessarily the user's timezone. Clarify ambiguous dates/timezones rather than
+guessing, and use the offset applicable on the requested date. The scheduled
+prompt reaches the selected conversation; its reply uses normal configured
+message delivery.
 
 Use `list_agents` after creating/resuming to obtain a live handle. Handles pin the
 server lifetime, pane/root process, agent PID/start time, provider, and conversation.

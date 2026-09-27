@@ -3,7 +3,7 @@
 //! `enable --acknowledge-uncertain`; neither restart nor enable replays a claim.
 //! History retains the latest 1000 occurrences across configuration removal.
 use anyhow::{Context, Result, bail, ensure};
-use chrono::{Datelike, TimeZone, Timelike, Utc};
+use chrono::{Datelike, Local, SecondsFormat, TimeZone, Timelike, Utc};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions, TryLockError};
@@ -29,8 +29,11 @@ pub enum Command {
     Add {
         #[arg(long)]
         id: String,
-        #[arg(long)]
-        cron: String,
+        #[arg(long, required_unless_present = "at", conflicts_with = "at")]
+        cron: Option<String>,
+        /// One-time RFC3339 timestamp with explicit offset and whole seconds.
+        #[arg(long, required_unless_present = "cron", conflicts_with = "cron")]
+        at: Option<String>,
         #[arg(long, value_parser = ["codex", "omp", "claude", "opencode", "gemini", "aider"])]
         provider: String,
         #[arg(long, required_unless_present = "new", conflicts_with = "new")]
@@ -51,12 +54,15 @@ pub enum Command {
         prompt: String,
     },
     /// Replace configuration without changing enabled/recovery state or history.
-    /// While recovery is needed, only cron/prompt may change until acknowledged.
+    /// While recovery is needed, only timing/prompt may change until acknowledged.
     Update {
         #[arg(long)]
         id: String,
-        #[arg(long)]
-        cron: String,
+        #[arg(long, required_unless_present = "at", conflicts_with = "at")]
+        cron: Option<String>,
+        /// One-time RFC3339 timestamp with explicit offset and whole seconds.
+        #[arg(long, required_unless_present = "cron", conflicts_with = "cron")]
+        at: Option<String>,
         #[arg(long, value_parser = ["codex", "omp", "claude", "opencode", "gemini", "aider"])]
         provider: String,
         #[arg(long, required_unless_present = "new", conflicts_with = "new")]
@@ -98,7 +104,7 @@ pub enum Command {
         #[arg(long)]
         id: String,
     },
-    /// Run the singleton worker in the foreground; no downtime catchup.
+    /// Run the singleton worker; overdue one-offs run once, cron has no catchup.
     Run {
         #[arg(long, hide = true)]
         startup_id: Option<String>,
@@ -108,7 +114,7 @@ pub enum Command {
     /// Request the owned worker to stop without signalling another process.
     Stop,
     Status,
-    /// Evaluate only the current UTC minute (never replay an earlier minute).
+    /// Evaluate due one-offs and only the current UTC cron minute.
     Tick,
     /// Explicitly dispatch one occurrence now, including disabled schedules.
     RunNow {
@@ -120,7 +126,10 @@ pub enum Command {
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
 pub struct Schedule {
     pub id: String,
-    pub cron: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cron: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
     pub enabled: bool,
     pub provider: String,
     pub session_id: Option<String>,
@@ -142,6 +151,8 @@ pub(crate) struct Record {
     pub schedule: Schedule,
     pub created_minute: i64,
     pub last_claimed_minute: Option<i64>,
+    #[serde(default)]
+    pub last_claimed_at: Option<String>,
     pub last_outcome: Option<Outcome>,
     #[serde(default)]
     pub recovery_needed: bool,
@@ -177,6 +188,8 @@ struct History {
     id: String,
     occurrence: String,
     scheduled_minute: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    scheduled_at: Option<String>,
     started_ms: i64,
     finished_ms: Option<i64>,
     provider: String,
@@ -383,9 +396,52 @@ fn validate_id(id: &str) -> Result<()> {
     Ok(())
 }
 
+fn parse_at(value: &str) -> Result<chrono::DateTime<Utc>> {
+    // Reject even zero-valued fractional notation rather than rounding it.
+    ensure!(
+        !value.contains(['.', ',']),
+        "One-time timestamp must use whole seconds"
+    );
+    ensure!(
+        !value.ends_with("-00:00"),
+        "One-time timestamp must have a known UTC offset"
+    );
+    let at = chrono::DateTime::parse_from_rfc3339(value)
+        .context("One-time timestamp must be RFC3339 with explicit Z or UTC offset")?;
+    ensure!(
+        at.nanosecond() == 0,
+        "One-time timestamp must use whole seconds"
+    );
+    Ok(at.with_timezone(&Utc))
+}
+
+fn normalize_at(value: &str) -> Result<String> {
+    Ok(parse_at(value)?.to_rfc3339_opts(SecondsFormat::Secs, true))
+}
+
+fn validate_changed_at(schedule: &Schedule, previous: Option<&Schedule>, now: i64) -> Result<()> {
+    if let Some(at) = &schedule.at
+        && previous.and_then(|previous| previous.at.as_deref()) != Some(at.as_str())
+    {
+        ensure!(
+            parse_at(at)?.timestamp() > now,
+            "One-time timestamp must be in the future"
+        );
+    }
+    Ok(())
+}
+
 fn validate(schedule: &Schedule) -> Result<()> {
     validate_id(&schedule.id)?;
-    Cron::parse(&schedule.cron)?;
+    match (&schedule.cron, &schedule.at) {
+        (Some(cron), None) => {
+            Cron::parse(cron)?;
+        }
+        (None, Some(at)) => {
+            parse_at(at)?;
+        }
+        _ => bail!("Choose exactly one nonempty timing choice: cron or at"),
+    }
     ensure!(
         matches!(
             schedule.provider.as_str(),
@@ -502,22 +558,27 @@ fn request_at(
             paths,
             socket,
             None,
-            Utc::now().timestamp().div_euclid(60),
+            Utc::now().timestamp(),
             None,
+            true,
         )?)?),
         Command::RunNow { id } => Ok(serde_json::to_value(execute(
             paths,
             socket,
             Some(&id),
-            Utc::now().timestamp().div_euclid(60),
+            Utc::now().timestamp(),
             expected,
+            true,
         )?)?),
         Command::Status => {
             let worker: Option<Worker> = paths.load("worker.json")?;
             let running = worker_running(paths, worker.as_ref())?;
-            Ok(
-                serde_json::json!({"running": running, "worker": worker, "schedules": paths.state()?.records}),
-            )
+            let now = Utc::now();
+            Ok(serde_json::json!({
+                "running": running, "worker": worker, "schedules": paths.state()?.records,
+                "now": now.to_rfc3339_opts(SecondsFormat::Secs, true),
+                "local_now": now.with_timezone(&Local).to_rfc3339_opts(SecondsFormat::Secs, false),
+            }))
         }
         command => {
             let _lock = paths.lock("state.lock")?;
@@ -528,6 +589,7 @@ fn request_at(
                 Command::Add {
                     id,
                     cron,
+                    at,
                     provider,
                     session_id,
                     new,
@@ -539,6 +601,7 @@ fn request_at(
                 | Command::Update {
                     id,
                     cron,
+                    at,
                     provider,
                     session_id,
                     new,
@@ -572,6 +635,7 @@ fn request_at(
                     let schedule = Schedule {
                         id,
                         cron,
+                        at: at.as_deref().map(normalize_at).transpose()?,
                         enabled: existing.is_none_or(|index| state.records[index].schedule.enabled),
                         provider,
                         session_id,
@@ -584,6 +648,11 @@ fn request_at(
                         prompt,
                     };
                     validate(&schedule)?;
+                    validate_changed_at(
+                        &schedule,
+                        existing.map(|index| &state.records[index].schedule),
+                        Utc::now().timestamp(),
+                    )?;
                     if let Some(index) = existing {
                         let previous = &state.records[index];
                         ensure!(
@@ -593,7 +662,7 @@ fn request_at(
                                     && previous.schedule.session_file == schedule.session_file
                                     && previous.schedule.cwd == schedule.cwd
                                     && previous.schedule.tmux_session == schedule.tmux_session),
-                            "Reconcile and enable --acknowledge-uncertain before changing an uncertain schedule target; only cron and prompt may be edited"
+                            "Reconcile and enable --acknowledge-uncertain before changing an uncertain schedule target; only timing and prompt may be edited"
                         );
                         // Replace configuration only: never clear claims, history,
                         // disabled state or uncertainty as a side effect of editing.
@@ -603,6 +672,7 @@ fn request_at(
                             schedule: schedule.clone(),
                             created_minute: Utc::now().timestamp().div_euclid(60),
                             last_claimed_minute: None,
+                            last_claimed_at: None,
                             last_outcome: None,
                             recovery_needed: false,
                         });
@@ -638,7 +708,17 @@ fn request_at(
                         !state.records[index].recovery_needed || acknowledge_uncertain,
                         "Delivery may be uncertain; reconcile the agent, then enable --acknowledge-uncertain"
                     );
-                    state.records[index].schedule.enabled = true;
+                    let record = &state.records[index];
+                    let completed = record
+                        .schedule
+                        .at
+                        .as_ref()
+                        .is_some_and(|at| record.last_claimed_at.as_ref() == Some(at));
+                    ensure!(
+                        !completed || (record.recovery_needed && acknowledge_uncertain),
+                        "One-time schedule is completed; update to a distinct future timestamp before enabling"
+                    );
+                    state.records[index].schedule.enabled = !completed;
                     state.records[index].recovery_needed = false;
                     // Acknowledgement never replays the occurrence, including
                     // one that was due in this same minute.
@@ -683,10 +763,11 @@ fn execute(
     paths: &Paths,
     socket: &Path,
     explicit: Option<&str>,
-    minute: i64,
+    now: i64,
     expected: Option<&Schedule>,
+    evaluate_cron: bool,
 ) -> Result<Vec<serde_json::Value>> {
-    execute_with(paths, explicit, minute, expected, |schedule| {
+    execute_with(paths, explicit, now, expected, evaluate_cron, |schedule| {
         crate::schedule_dispatch::dispatch(
             &crate::tmux::Tmux {
                 socket: socket.to_owned(),
@@ -699,10 +780,12 @@ fn execute(
 fn execute_with(
     paths: &Paths,
     explicit: Option<&str>,
-    minute: i64,
+    now: i64,
     expected: Option<&Schedule>,
+    evaluate_cron: bool,
     mut dispatch: impl FnMut(&Schedule) -> Result<serde_json::Value>,
 ) -> Result<Vec<serde_json::Value>> {
+    let minute = now.div_euclid(60);
     // Keep the flock through dispatch and completion. Thus management, manual
     // runs, worker ticks and other CLI ticks share one serialization boundary.
     let _lock = paths.lock("state.lock")?;
@@ -714,16 +797,35 @@ fn execute_with(
     let mut outcomes = Vec::new();
     for index in 0..state.records.len() {
         let record = &state.records[index];
+        let consumed = record
+            .schedule
+            .at
+            .as_ref()
+            .is_some_and(|at| record.last_claimed_at.as_ref() == Some(at));
         let eligible = match explicit {
             Some(id) => record.schedule.id == id,
-            None => {
-                record.schedule.enabled
-                    && minute > record.created_minute
-                    && record.last_claimed_minute.is_none_or(|last| minute > last)
-                    && Cron::parse(&record.schedule.cron)?.matches(minute)
-            }
+            None if !record.schedule.enabled || consumed => false,
+            None => match (&record.schedule.cron, &record.schedule.at) {
+                (Some(cron), None) => {
+                    evaluate_cron
+                        && minute > record.created_minute
+                        && record.last_claimed_minute.is_none_or(|last| minute > last)
+                        && Cron::parse(cron)?.matches(minute)
+                }
+                (None, Some(at)) => parse_at(at)?.timestamp() <= now,
+                _ => bail!("Invalid schedule timing"),
+            },
         };
         if !eligible {
+            continue;
+        }
+        if consumed {
+            let status = if record.recovery_needed {
+                "blocked_uncertain"
+            } else {
+                "completed"
+            };
+            outcomes.push(serde_json::json!({"id": record.schedule.id, "status": status}));
             continue;
         }
         let schedule = record.schedule.clone();
@@ -738,14 +840,20 @@ fn execute_with(
             outcomes.push(serde_json::json!({"id": schedule.id, "status": "blocked_uncertain"}));
             continue;
         }
-        let occurrence = if explicit.is_some() {
+        let occurrence = if let Some(at) = &schedule.at {
+            format!("at:{at}")
+        } else if explicit.is_some() {
             format!("manual:{}", nonce()?)
         } else {
             format!("minute:{minute}")
         };
         let record = &mut state.records[index];
-        // Manual runs are separate explicit occurrences and do not consume cron.
-        if explicit.is_none() {
+        // One-offs consume the same occurrence for both early manual and due runs.
+        // Persist consumption and disable before entering guarded dispatch.
+        if let Some(at) = &schedule.at {
+            record.last_claimed_at = Some(at.clone());
+            record.schedule.enabled = false;
+        } else if explicit.is_none() {
             record.last_claimed_minute = Some(minute);
         }
         let started_ms = Utc::now().timestamp_millis();
@@ -758,7 +866,8 @@ fn execute_with(
         state.history.push(History {
             id: schedule.id.clone(),
             occurrence,
-            scheduled_minute: explicit.is_none().then_some(minute),
+            scheduled_minute: (schedule.cron.is_some() && explicit.is_none()).then_some(minute),
+            scheduled_at: schedule.at.clone(),
             started_ms,
             finished_ms: None,
             provider: schedule.provider.clone(),
@@ -869,6 +978,7 @@ fn run(paths: &Paths, socket: &Path, startup_id: Option<String>) -> Result<()> {
         id: startup_id.unwrap_or(nonce()?),
     };
     paths.save("worker.json", &worker)?;
+    let mut last_second = None;
     let mut last_minute = None;
     loop {
         if paths
@@ -877,11 +987,13 @@ fn run(paths: &Paths, socket: &Path, startup_id: Option<String>) -> Result<()> {
         {
             break;
         }
-        let minute = Utc::now().timestamp().div_euclid(60);
-        if last_minute != Some(minute) {
-            // No iteration over intervening minutes, including after restart.
-            execute(paths, socket, None, minute, None)?;
+        let now = Utc::now().timestamp();
+        if last_second != Some(now) {
+            // Check additions each second without replaying intervening cron minutes.
+            let minute = now.div_euclid(60);
+            execute(paths, socket, None, now, None, last_minute != Some(minute))?;
             last_minute = Some(minute);
+            last_second = Some(now);
         }
         thread::sleep(Duration::from_millis(200));
     }
@@ -1056,6 +1168,17 @@ mod tests {
         atomic::{AtomicUsize, Ordering},
     };
 
+    // Most scenarios model an explicit tick, which always evaluates cron as well.
+    fn execute_with(
+        paths: &Paths,
+        explicit: Option<&str>,
+        now: i64,
+        expected: Option<&Schedule>,
+        dispatch: impl FnMut(&Schedule) -> Result<serde_json::Value>,
+    ) -> Result<Vec<serde_json::Value>> {
+        super::execute_with(paths, explicit, now, expected, true, dispatch)
+    }
+
     fn minute(date: &str) -> i64 {
         chrono::DateTime::parse_from_rfc3339(date)
             .unwrap()
@@ -1068,7 +1191,8 @@ mod tests {
         let paths = Paths::at(root.path().join("schedules")).unwrap();
         let schedule = Schedule {
             id: "test".into(),
-            cron: "* * * * *".into(),
+            cron: Some("* * * * *".into()),
+            at: None,
             enabled: true,
             provider: "omp".into(),
             session_id: Some("exact-id".into()),
@@ -1085,6 +1209,7 @@ mod tests {
                         schedule,
                         created_minute: 100,
                         last_claimed_minute: None,
+                        last_claimed_at: None,
                         last_outcome: None,
                         recovery_needed: false,
                     }],
@@ -1093,6 +1218,503 @@ mod tests {
             )
             .unwrap();
         (root, paths)
+    }
+    #[test]
+    fn add_rejects_invalid_timing_atomically_and_normalizes_explicit_offsets() {
+        let (_root, paths) = setup();
+        let socket = paths.dir.join("absent.sock");
+        let add = |cron: Option<&str>, at: Option<&str>| Command::Add {
+            id: "one-off".into(),
+            cron: cron.map(str::to_owned),
+            at: at.map(str::to_owned),
+            provider: "omp".into(),
+            session_id: None,
+            new: true,
+            session_file: None,
+            cwd: paths.dir.clone(),
+            tmux_session: "placement".into(),
+            prompt: "one-time prompt".into(),
+        };
+        let saved = fs::read(paths.dir.join("state.json")).unwrap();
+        for (cron, at) in [
+            (None, None),
+            (Some("* * * * *"), Some("9998-01-01T00:00:00Z")),
+            (None, Some("1970-01-01T00:00:00Z")),
+            (None, Some("9998-01-01T00:00:00")),
+            (None, Some("9998-01-01T00:00:00.000Z")),
+            (None, Some("")),
+            (Some(""), None),
+        ] {
+            assert!(request_at(&paths, &socket, add(cron, at), None).is_err());
+            assert_eq!(fs::read(paths.dir.join("state.json")).unwrap(), saved);
+        }
+        request_at(
+            &paths,
+            &socket,
+            add(None, Some("9998-01-01T03:00:00+03:00")),
+            None,
+        )
+        .unwrap();
+        let state = paths.state().unwrap();
+        assert_eq!(
+            state.records[1].schedule.at.as_deref(),
+            Some("9998-01-01T00:00:00Z")
+        );
+        assert_eq!(state.records[1].schedule.cron, None);
+        assert!(state.records[1].schedule.enabled);
+    }
+
+    #[test]
+    fn one_off_uncertainty_keeps_receipt_and_target_pin_until_acknowledged() {
+        let (_root, paths, due) = one_off("1970-01-01T00:01:45Z");
+        let receipt = serde_json::json!({"pane": "%42", "submitted": false});
+        execute_with(&paths, None, due, None, |_| {
+            Err(crate::schedule_dispatch::uncertain(
+                anyhow::anyhow!("uncertain delivery"),
+                receipt.clone(),
+            ))
+        })
+        .unwrap();
+        let socket = paths.dir.join("absent.sock");
+        let state = paths.state().unwrap();
+        assert_eq!(state.history[0].status, "uncertain");
+        assert_eq!(state.history[0].receipt.as_ref(), Some(&receipt));
+        let mut edited = state.records[0].schedule.clone();
+        edited.at = Some("9998-01-01T00:00:00Z".into());
+        request_at(&paths, &socket, update_command(&edited), None).unwrap();
+        let saved = fs::read(paths.dir.join("state.json")).unwrap();
+        edited.session_id = Some("another-conversation".into());
+        assert!(request_at(&paths, &socket, update_command(&edited), None).is_err());
+        assert!(
+            request_at(
+                &paths,
+                &socket,
+                Command::Enable {
+                    id: "test".into(),
+                    acknowledge_uncertain: false,
+                },
+                None
+            )
+            .is_err()
+        );
+        assert_eq!(fs::read(paths.dir.join("state.json")).unwrap(), saved);
+        let next = parse_at(edited.at.as_deref().unwrap()).unwrap().timestamp();
+        assert_eq!(
+            execute_with(&paths, Some("test"), next, None, |_| panic!(
+                "uncertain replay"
+            ))
+            .unwrap()[0]["status"],
+            "blocked_uncertain"
+        );
+        request_at(
+            &paths,
+            &socket,
+            Command::Enable {
+                id: "test".into(),
+                acknowledge_uncertain: true,
+            },
+            None,
+        )
+        .unwrap();
+        request_at(&paths, &socket, update_command(&edited), None).unwrap();
+        assert_eq!(
+            execute_with(&paths, None, next, None, |_| Ok(serde_json::json!({}))).unwrap()[0]["status"],
+            "succeeded"
+        );
+        assert_eq!(paths.state().unwrap().history.len(), 2);
+    }
+
+    fn one_off(at: &str) -> (tempfile::TempDir, Paths, i64) {
+        let (root, paths) = setup();
+        let mut state = paths.state().unwrap();
+        state.records[0].schedule.cron = None;
+        state.records[0].schedule.at = Some(normalize_at(at).unwrap());
+        let second = parse_at(at).unwrap().timestamp();
+        state.records[0].created_minute = second.div_euclid(60);
+        paths.save("state.json", &state).unwrap();
+        (root, paths, second)
+    }
+
+    #[test]
+    fn worker_second_pass_observes_new_one_off_without_evaluating_cron() {
+        let (_root, paths) = setup();
+        let due = 101 * 60 + 30;
+        let before = fs::metadata(paths.dir.join("state.json")).unwrap().ino();
+        assert!(
+            super::execute_with(&paths, None, due - 1, None, false, |_| {
+                panic!("cron must wait for minute evaluation")
+            })
+            .unwrap()
+            .is_empty()
+        );
+        assert_eq!(
+            fs::metadata(paths.dir.join("state.json")).unwrap().ino(),
+            before
+        );
+        let mut state = paths.state().unwrap();
+        let mut one_off = state.records[0].clone();
+        one_off.schedule.id = "added-mid-minute".into();
+        one_off.schedule.cron = None;
+        one_off.schedule.at = Some(
+            Utc.timestamp_opt(due, 0)
+                .unwrap()
+                .to_rfc3339_opts(SecondsFormat::Secs, true),
+        );
+        one_off.created_minute = due.div_euclid(60);
+        state.records.push(one_off);
+        paths.save("state.json", &state).unwrap();
+        let output = super::execute_with(&paths, None, due, None, false, |schedule| {
+            assert_eq!(schedule.id, "added-mid-minute");
+            Ok(serde_json::json!({}))
+        })
+        .unwrap();
+        assert_eq!(output[0]["id"], "added-mid-minute");
+        assert_eq!(output[0]["status"], "succeeded");
+        let output = super::execute_with(&paths, None, 102 * 60, None, true, |schedule| {
+            assert_eq!(schedule.id, "test");
+            Ok(serde_json::json!({}))
+        })
+        .unwrap();
+        assert_eq!(output[0]["id"], "test");
+        assert_eq!(paths.state().unwrap().history.len(), 2);
+    }
+
+    #[test]
+    fn one_off_seconds_boundary_and_empty_ticks_do_not_rewrite_state() {
+        let (_root, paths, due) = one_off("2026-09-27T12:34:45Z");
+        let before = fs::metadata(paths.dir.join("state.json")).unwrap();
+        assert!(
+            execute_with(&paths, None, due - 1, None, |_| {
+                panic!("one second early")
+            })
+            .unwrap()
+            .is_empty()
+        );
+        assert_eq!(
+            fs::metadata(paths.dir.join("state.json")).unwrap().ino(),
+            before.ino()
+        );
+        let result = execute_with(&paths, None, due, None, |_| {
+            let claim = paths.state().unwrap();
+            assert!(!claim.records[0].schedule.enabled);
+            assert_eq!(
+                claim.records[0].last_claimed_at.as_deref(),
+                Some("2026-09-27T12:34:45Z")
+            );
+            assert_eq!(
+                claim.history[0].scheduled_at.as_deref(),
+                Some("2026-09-27T12:34:45Z")
+            );
+            assert_eq!(claim.history[0].scheduled_minute, None);
+            Ok(serde_json::json!({"submitted": true}))
+        })
+        .unwrap();
+        assert_eq!(result[0]["status"], "succeeded");
+        assert!(
+            execute_with(&paths, None, due + 1, None, |_| panic!("replay"))
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(paths.state().unwrap().history.len(), 1);
+    }
+
+    #[test]
+    fn overdue_one_off_catches_up_once_after_restart() {
+        let (_root, paths, due) = one_off("2026-09-27T12:34:45Z");
+        let reopened = Paths::at(paths.dir.clone()).unwrap();
+        let output = execute_with(&reopened, None, due + 86400, None, |_| {
+            Ok(serde_json::json!({"submitted": true}))
+        })
+        .unwrap();
+        assert_eq!(output[0]["status"], "succeeded");
+        let restarted = Paths::at(paths.dir.clone()).unwrap();
+        assert!(
+            execute_with(&restarted, None, due + 172800, None, |_| panic!("replay"))
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(restarted.state().unwrap().history.len(), 1);
+    }
+
+    #[test]
+    fn timestamp_validation_rejects_ambiguity_fraction_and_past_changes() {
+        assert_eq!(
+            normalize_at("2026-09-27T15:34:45+03:00").unwrap(),
+            "2026-09-27T12:34:45Z"
+        );
+        for invalid in [
+            "",
+            "tomorrow",
+            "2026-09-27",
+            "2026-09-27T12:34:45",
+            "2026-09-27T12:34:45.1Z",
+            "2026-09-27T12:34:45.000Z",
+            "2026-09-27T12:34:60Z",
+            "2026-09-27T12:34:45-00:00",
+        ] {
+            assert!(parse_at(invalid).is_err(), "{invalid}");
+        }
+        let (_root, paths, due) = one_off("2026-09-27T12:34:45Z");
+        let schedule = paths.state().unwrap().records[0].schedule.clone();
+        assert!(validate_changed_at(&schedule, None, due - 1).is_ok());
+        assert!(validate_changed_at(&schedule, None, due).is_err());
+        assert!(validate_changed_at(&schedule, None, due + 1).is_err());
+        assert!(validate_changed_at(&schedule, Some(&schedule), due + 1).is_ok());
+        let mut invalid = schedule.clone();
+        invalid.cron = Some("* * * * *".into());
+        assert!(validate(&invalid).is_err());
+        invalid.at = None;
+        invalid.cron = None;
+        assert!(validate(&invalid).is_err());
+        invalid.cron = Some(" ".into());
+        assert!(validate(&invalid).is_err());
+    }
+
+    #[test]
+    fn manual_one_off_consumes_early_even_when_disabled() {
+        let (_root, paths, due) = one_off("2026-09-27T12:34:45Z");
+        let socket = paths.dir.join("absent.sock");
+        request_at(
+            &paths,
+            &socket,
+            Command::Disable { id: "test".into() },
+            None,
+        )
+        .unwrap();
+        let output = execute_with(&paths, Some("test"), due - 3600, None, |_| {
+            Ok(serde_json::json!({"submitted": true}))
+        })
+        .unwrap();
+        assert_eq!(output[0]["status"], "succeeded");
+        let saved = fs::read(paths.dir.join("state.json")).unwrap();
+        assert!(
+            request_at(
+                &paths,
+                &socket,
+                Command::Enable {
+                    id: "test".into(),
+                    acknowledge_uncertain: false,
+                },
+                None
+            )
+            .is_err()
+        );
+        assert_eq!(fs::read(paths.dir.join("state.json")).unwrap(), saved);
+        let output = execute_with(&paths, Some("test"), due - 1, None, |_| {
+            panic!("manual replay")
+        })
+        .unwrap();
+        assert_eq!(output[0]["status"], "completed");
+        assert!(
+            execute_with(&paths, None, due, None, |_| panic!("automatic replay"))
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(paths.state().unwrap().history.len(), 1);
+    }
+
+    #[test]
+    fn disabled_unclaimed_one_off_runs_once_after_reenable() {
+        let (_root, paths, due) = one_off("2026-09-27T12:34:45Z");
+        let socket = paths.dir.join("absent.sock");
+        request_at(
+            &paths,
+            &socket,
+            Command::Disable { id: "test".into() },
+            None,
+        )
+        .unwrap();
+        assert!(
+            execute_with(&paths, None, due, None, |_| panic!("disabled"))
+                .unwrap()
+                .is_empty()
+        );
+        request_at(
+            &paths,
+            &socket,
+            Command::Enable {
+                id: "test".into(),
+                acknowledge_uncertain: false,
+            },
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            execute_with(&paths, None, due + 1, None, |_| {
+                Ok(serde_json::json!({}))
+            })
+            .unwrap()[0]["status"],
+            "succeeded"
+        );
+    }
+
+    #[test]
+    fn failed_and_interrupted_one_off_claims_stay_consumed() {
+        for interrupted in [false, true] {
+            let (_root, paths, due) = one_off("2026-09-27T12:34:45Z");
+            let result = std::panic::catch_unwind(|| {
+                execute_with(&paths, None, due, None, |_| {
+                    let durable = paths.state().unwrap();
+                    assert!(!durable.records[0].schedule.enabled);
+                    assert!(durable.records[0].recovery_needed);
+                    if interrupted {
+                        panic!("crash after durable claim");
+                    }
+                    bail!("failed before submission");
+                })
+                .unwrap()
+            });
+            if interrupted {
+                assert!(result.is_err());
+            } else {
+                assert_eq!(result.unwrap()[0]["status"], "failed");
+            }
+            let restarted = Paths::at(paths.dir.clone()).unwrap();
+            let socket = paths.dir.join("absent.sock");
+            let saved = fs::read(paths.dir.join("state.json")).unwrap();
+            assert_eq!(
+                execute_with(&restarted, Some("test"), due + 1, None, |_| panic!(
+                    "manual replay before recovery"
+                ))
+                .unwrap()[0]["status"],
+                "blocked_uncertain"
+            );
+            assert!(
+                request_at(
+                    &restarted,
+                    &socket,
+                    Command::Enable {
+                        id: "test".into(),
+                        acknowledge_uncertain: false,
+                    },
+                    None
+                )
+                .is_err()
+            );
+            assert_eq!(fs::read(paths.dir.join("state.json")).unwrap(), saved);
+            request_at(
+                &restarted,
+                &socket,
+                Command::Enable {
+                    id: "test".into(),
+                    acknowledge_uncertain: true,
+                },
+                None,
+            )
+            .unwrap();
+            assert_eq!(
+                execute_with(&restarted, Some("test"), due + 1, None, |_| panic!(
+                    "manual replay"
+                ))
+                .unwrap()[0]["status"],
+                "completed"
+            );
+            assert!(
+                execute_with(&restarted, None, due + 1, None, |_| panic!(
+                    "automatic replay"
+                ))
+                .unwrap()
+                .is_empty()
+            );
+            let state = restarted.state().unwrap();
+            assert_eq!(state.history.len(), 1);
+            assert_eq!(
+                state.history[0].status,
+                if interrupted { "uncertain" } else { "failed" }
+            );
+            assert_eq!(state.history[0].finished_ms.is_none(), interrupted);
+        }
+    }
+
+    #[test]
+    fn failed_one_off_claim_persistence_never_dispatches_or_consumes() {
+        let (_root, paths, due) = one_off("2026-09-27T12:34:45Z");
+        let mut state = paths.state().unwrap();
+        state.history.push(History {
+            id: "previous".into(),
+            occurrence: "manual:previous".into(),
+            scheduled_minute: None,
+            scheduled_at: None,
+            started_ms: 0,
+            finished_ms: Some(0),
+            provider: "omp".into(),
+            session_id: None,
+            status: "succeeded".into(),
+            receipt: Some(serde_json::json!("")),
+            error: None,
+        });
+        let size = serde_json::to_vec(&state).unwrap().len();
+        state.history[0].receipt = Some(serde_json::json!("x".repeat(MAX_BYTES as usize - size)));
+        paths.save("state.json", &state).unwrap();
+        let saved = fs::read(paths.dir.join("state.json")).unwrap();
+        assert!(
+            execute_with(&paths, None, due, None, |_| panic!("claim was not durable")).is_err()
+        );
+        assert_eq!(fs::read(paths.dir.join("state.json")).unwrap(), saved);
+        let state = paths.state().unwrap();
+        assert!(state.records[0].schedule.enabled);
+        assert_eq!(state.records[0].last_claimed_at, None);
+        assert!(!state.records[0].recovery_needed);
+    }
+
+    #[test]
+    fn one_off_update_preserves_claims_and_rearms_only_distinct_time_with_enable() {
+        let (_root, paths, due) = one_off("1970-01-01T00:01:45Z");
+        execute_with(&paths, None, due, None, |_| Ok(serde_json::json!({}))).unwrap();
+        let socket = paths.dir.join("absent.sock");
+        let mut edited = paths.state().unwrap().records[0].schedule.clone();
+        edited.at = Some("1970-01-01T03:01:45+03:00".into());
+        edited.prompt = "metadata edit".into();
+        request_at(&paths, &socket, update_command(&edited), None).unwrap();
+        let state = paths.state().unwrap();
+        assert_eq!(
+            state.records[0].schedule.at.as_deref(),
+            Some("1970-01-01T00:01:45Z")
+        );
+        assert_eq!(
+            state.records[0].last_claimed_at,
+            state.records[0].schedule.at
+        );
+        assert!(!state.records[0].schedule.enabled);
+        let before = fs::read(paths.dir.join("state.json")).unwrap();
+        edited.at = Some("1970-01-01T00:01:46Z".into());
+        assert!(request_at(&paths, &socket, update_command(&edited), None).is_err());
+        assert_eq!(fs::read(paths.dir.join("state.json")).unwrap(), before);
+        edited.at = Some("9998-01-01T00:00:15Z".into());
+        request_at(&paths, &socket, update_command(&edited), None).unwrap();
+        let next = parse_at(edited.at.as_deref().unwrap()).unwrap().timestamp();
+        assert!(
+            execute_with(&paths, None, next, None, |_| panic!("still disabled"))
+                .unwrap()
+                .is_empty()
+        );
+        request_at(
+            &paths,
+            &socket,
+            Command::Enable {
+                id: "test".into(),
+                acknowledge_uncertain: false,
+            },
+            None,
+        )
+        .unwrap();
+        assert!(
+            execute_with(&paths, None, next - 1, None, |_| panic!("early"))
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            execute_with(&paths, None, next, None, |_| Ok(serde_json::json!({}))).unwrap()[0]["status"],
+            "succeeded"
+        );
+        assert!(
+            execute_with(&paths, None, next + 1, None, |_| panic!("replay"))
+                .unwrap()
+                .is_empty()
+        );
+        let state = paths.state().unwrap();
+        assert_eq!(state.history.len(), 2);
+        assert_eq!(state.records[0].last_claimed_at, edited.at);
     }
 
     #[test]
@@ -1162,19 +1784,19 @@ mod tests {
             Ok(serde_json::json!({}))
         };
         assert!(
-            execute_with(&paths, None, 100, None, dispatch)
+            execute_with(&paths, None, 100 * 60, None, dispatch)
                 .unwrap()
                 .is_empty()
         );
-        execute_with(&paths, None, 110, None, dispatch).unwrap();
+        execute_with(&paths, None, 110 * 60, None, dispatch).unwrap();
         let reopened = Paths::at(paths.dir.clone()).unwrap();
         assert!(
-            execute_with(&reopened, None, 110, None, dispatch)
+            execute_with(&reopened, None, 110 * 60, None, dispatch)
                 .unwrap()
                 .is_empty()
         );
         assert!(
-            execute_with(&reopened, None, 109, None, dispatch)
+            execute_with(&reopened, None, 109 * 60, None, dispatch)
                 .unwrap()
                 .is_empty()
         );
@@ -1183,7 +1805,7 @@ mod tests {
             reopened.state().unwrap().history[0].scheduled_minute,
             Some(110)
         );
-        execute_with(&reopened, Some("test"), 110, None, dispatch).unwrap();
+        execute_with(&reopened, Some("test"), 110 * 60, None, dispatch).unwrap();
         assert_eq!(count.load(Ordering::SeqCst), 2);
     }
 
@@ -1200,7 +1822,7 @@ mod tests {
                 thread::spawn(move || {
                     let paths = Paths::at(dir).unwrap();
                     barrier.wait();
-                    execute_with(&paths, None, 101, None, |_| {
+                    execute_with(&paths, None, 101 * 60, None, |_| {
                         count.fetch_add(1, Ordering::SeqCst);
                         thread::sleep(Duration::from_millis(10));
                         Ok(serde_json::json!({"session_id": "exact-id"}))
@@ -1223,7 +1845,7 @@ mod tests {
         state.records[0].schedule.session_id = None; // fresh mode must also fail closed
         paths.save("state.json", &state).unwrap();
         let result = std::panic::catch_unwind(|| {
-            execute_with(&paths, None, 101, None, |_| {
+            execute_with(&paths, None, 101 * 60, None, |_| {
                 let durable = paths.state().unwrap();
                 assert_eq!(durable.history[0].status, "uncertain");
                 assert!(durable.history[0].finished_ms.is_none());
@@ -1233,12 +1855,12 @@ mod tests {
         });
         assert!(result.is_err());
         let reopened = Paths::at(paths.dir.clone()).unwrap();
-        let output = execute_with(&reopened, Some("test"), 102, None, |_| {
+        let output = execute_with(&reopened, Some("test"), 102 * 60, None, |_| {
             panic!("must not replay")
         })
         .unwrap();
         assert_eq!(output[0]["status"], "blocked_uncertain");
-        execute_with(&reopened, None, 103, None, |_| {
+        execute_with(&reopened, None, 103 * 60, None, |_| {
             panic!("must not create again")
         })
         .unwrap();
@@ -1253,7 +1875,7 @@ mod tests {
         second.schedule.id = "second".into();
         state.records.push(second);
         paths.save("state.json", &state).unwrap();
-        execute_with(&paths, Some("test"), 101, None, |_| {
+        execute_with(&paths, Some("test"), 101 * 60, None, |_| {
             bail!("reject private prompt")
         })
         .unwrap();
@@ -1266,7 +1888,7 @@ mod tests {
             Some("reject [prompt redacted]")
         );
         assert!(state.history[0].finished_ms.is_some());
-        let output = execute_with(&paths, Some("second"), 102, None, |_| {
+        let output = execute_with(&paths, Some("second"), 102 * 60, None, |_| {
             panic!("duplicate identity")
         })
         .unwrap();
@@ -1282,6 +1904,7 @@ mod tests {
                 id: "test".into(),
                 occurrence: format!("manual:seed-{i}"),
                 scheduled_minute: None,
+                scheduled_at: None,
                 started_ms: i,
                 finished_ms: Some(i),
                 provider: "omp".into(),
@@ -1293,7 +1916,7 @@ mod tests {
             .collect();
         paths.save("state.json", &seed).unwrap();
         for i in 1000..1002 {
-            execute_with(&paths, Some("test"), 101, None, |_| {
+            execute_with(&paths, Some("test"), 101 * 60, None, |_| {
                 Ok(serde_json::json!({"session_id": format!("new-{i}")}))
             })
             .unwrap();
@@ -1332,7 +1955,7 @@ mod tests {
         fs::rename(paths.dir.join("state.json"), paths.dir.join("saved.json")).unwrap();
         fs::create_dir(paths.dir.join("state.json")).unwrap();
         assert!(
-            execute_with(&paths, Some("test"), 101, None, |_| panic!(
+            execute_with(&paths, Some("test"), 101 * 60, None, |_| panic!(
                 "must not dispatch"
             ))
             .is_err()
@@ -1358,6 +1981,7 @@ mod tests {
         Command::Update {
             id: schedule.id.clone(),
             cron: schedule.cron.clone(),
+            at: schedule.at.clone(),
             provider: schedule.provider.clone(),
             session_id: schedule.session_id.clone(),
             new: schedule.session_id.is_none(),
@@ -1371,7 +1995,7 @@ mod tests {
     #[test]
     fn shared_update_preserves_recovery_and_rejects_retargeting_atomically() {
         let (_root, paths) = setup();
-        execute_with(&paths, None, 101, None, |_| bail!("owned failure")).unwrap();
+        execute_with(&paths, None, 101 * 60, None, |_| bail!("owned failure")).unwrap();
         let before = paths.state().unwrap();
         let mut edited = before.records[0].schedule.clone();
         edited.prompt = "edited prompt".into();
@@ -1433,7 +2057,7 @@ mod tests {
             assert_eq!(fs::read(paths.dir.join("state.json")).unwrap(), saved);
         }
         assert!(
-            execute_with(&paths, Some("test"), 101, Some(&expected), |_| panic!(
+            execute_with(&paths, Some("test"), 101 * 60, Some(&expected), |_| panic!(
                 "stale confirmation must not dispatch"
             ))
             .is_err()
@@ -1453,7 +2077,7 @@ mod tests {
     #[test]
     fn snapshot_reads_claim_while_dispatch_holds_state_lock() {
         let (_root, paths) = setup();
-        execute_with(&paths, Some("test"), 101, None, |_| {
+        execute_with(&paths, Some("test"), 101 * 60, None, |_| {
             let dir = paths.dir.clone();
             let (send, receive) = std::sync::mpsc::channel();
             thread::spawn(move || {

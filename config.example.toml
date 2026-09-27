@@ -1,6 +1,6 @@
-# Native cron schedules are managed separately with `muxscope schedule --help`.
-# They are durable per tmux socket, use UTC, and require `muxscope schedule start`
-# (or foreground `schedule run`); no systemd or OS crontab is used.
+# Native cron and one-time schedules use `muxscope schedule --help`.
+# Cron uses UTC; one-time dates use RFC3339 with an explicit UTC offset.
+# Both are durable per tmux socket and require `schedule start` or `schedule run`.
 
 # Initial filter: all, agents, codex, omp, claude, opencode, gemini, aider.
 view = "agents"
@@ -215,6 +215,6 @@ close = ["x"]
 close_tagged = ["X"]
 rename = ["R"]
 native = ["b"]
-schedule = ["s"] # cron form for selection; Enter on a cron row opens its manager
+schedule = ["s"] # schedule form for selection; Enter on a schedule row opens its manager
 quit = ["q"]
 abort = ["Ctrl+c"]

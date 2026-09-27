@@ -1,4 +1,4 @@
-//! Keyboard-only cron manager. Backend requests never run on the input thread.
+//! Keyboard-only schedule manager. Backend requests never run on the input thread.
 use crate::{
     keys::{Action, Keys},
     scheduling::{self, Command, Record, Schedule},
@@ -12,7 +12,7 @@ use std::{path::Path, sync::mpsc, time::Instant};
 
 const FIELDS: [&str; 9] = [
     "ID",
-    "Cron (UTC)",
+    "Timing (cron UTC/at RFC3339)",
     "Provider",
     "Mode (existing/new)",
     "Exact session ID",
@@ -36,10 +36,32 @@ const MENU: [&str; 12] = [
     "Back",
 ];
 
+enum Confirmation {
+    Recover(String),
+    Remove(String),
+    RunNow(String),
+    Start,
+    Stop,
+}
+impl Confirmation {
+    fn command(self) -> Command {
+        match self {
+            Self::Recover(id) => Command::Enable {
+                id,
+                acknowledge_uncertain: true,
+            },
+            Self::Remove(id) => Command::Remove { id },
+            Self::RunNow(id) => Command::RunNow { id },
+            Self::Start => Command::Start,
+            Self::Stop => Command::Stop,
+        }
+    }
+}
+
 enum Page {
     Menu,
     Edit,
-    Confirm(Command, String),
+    Confirm(Confirmation, String),
     Output(String),
 }
 pub(crate) struct Manager {
@@ -60,7 +82,9 @@ impl Manager {
         let record = existing.then(|| seed.clone());
         let fields = vec![
             seed.id.clone(),
-            seed.cron,
+            seed.at
+                .map(|at| format!("at {at}"))
+                .unwrap_or_else(|| seed.cron.unwrap_or_default()),
             seed.provider,
             if seed.session_id.is_some() {
                 "existing".into()
@@ -191,11 +215,16 @@ impl Manager {
             return;
         }
         if [0, 1, 2, 6, 7, 8].iter().any(|i| f[*i].trim().is_empty()) {
-            self.message = "ID, cron, provider, cwd, tmux name and prompt are required".into();
+            self.message = "ID, timing, provider, cwd, tmux name and prompt are required".into();
             return;
         }
         let id = f[0].clone();
-        let cron = f[1].clone();
+        let timing = f[1].trim();
+        let (cron, at) = if let Some(at) = timing.strip_prefix("at ") {
+            (None, Some(at.trim().to_owned()))
+        } else {
+            (Some(timing.to_owned()), None)
+        };
         let provider = f[2].clone();
         let new = f[3] == "new";
         let session_id = (!new).then(|| f[4].clone());
@@ -207,6 +236,7 @@ impl Manager {
             Command::Update {
                 id,
                 cron,
+                at,
                 provider,
                 new,
                 session_id,
@@ -219,6 +249,7 @@ impl Manager {
             Command::Add {
                 id,
                 cron,
+                at,
                 provider,
                 new,
                 session_id,
@@ -321,7 +352,7 @@ impl Manager {
             if action == Some(Action::Confirm)
                 && let Page::Confirm(command, _) = std::mem::replace(&mut self.page, Page::Menu)
             {
-                self.send(socket, command);
+                self.send(socket, command.command());
             }
             return false;
         }
@@ -367,12 +398,9 @@ impl Manager {
                     4 => Command::Disable { id: id.unwrap() },
                     5 => {
                         self.page = Page::Confirm(
-                            Command::Enable {
-                                id: id.clone().unwrap(),
-                                acknowledge_uncertain: true,
-                            },
+                            Confirmation::Recover(id.clone().unwrap()),
                             format!(
-                                "Acknowledge uncertain occurrence for {} and enable future runs? Reconcile the previous delivery first; no replay.\n{}",
+                                "Acknowledge uncertain occurrence for {} and enable future runs? Reconcile previous delivery first; no replay. A consumed one-off stays disabled.\n{}",
                                 id.unwrap(),
                                 self.target_description()
                             ),
@@ -381,9 +409,7 @@ impl Manager {
                     }
                     6 => {
                         self.page = Page::Confirm(
-                            Command::Remove {
-                                id: id.clone().unwrap(),
-                            },
+                            Confirmation::Remove(id.clone().unwrap()),
                             format!(
                                 "Delete schedule {}? History is retained.\n{}",
                                 id.unwrap(),
@@ -394,11 +420,9 @@ impl Manager {
                     }
                     7 => {
                         self.page = Page::Confirm(
-                            Command::RunNow {
-                                id: id.clone().unwrap(),
-                            },
+                            Confirmation::RunNow(id.clone().unwrap()),
                             format!(
-                                "Dispatch {} NOW, even if paused?\n{}",
+                                "Dispatch {} NOW, even if paused? A one-off is consumed; it will not run again automatically.\n{}",
                                 id.unwrap(),
                                 self.target_description()
                             ),
@@ -407,9 +431,9 @@ impl Manager {
                     }
                     8 => {
                         self.page = Page::Confirm(
-                            Command::Start,
+                            Confirmation::Start,
                             format!(
-                                "Start worker for {}? All enabled schedules on this socket may dispatch at their next UTC occurrence.",
+                                "Start worker for {}? All enabled schedules on this socket may dispatch, including overdue unclaimed one-offs.",
                                 socket.display()
                             ),
                         );
@@ -417,7 +441,7 @@ impl Manager {
                     }
                     9 => {
                         self.page = Page::Confirm(
-                            Command::Stop,
+                            Confirmation::Stop,
                             format!(
                                 "Stop worker for {}? This does not cancel an in-flight dispatch.",
                                 socket.display()
@@ -457,7 +481,7 @@ impl Manager {
                     .fg(Color::Rgb(205, 214, 244)),
             )
             .title(format!(
-                " Cron UTC {} · worker {} ",
+                " Schedule {} · worker {} ",
                 self.fields[3],
                 if running { "running" } else { "stopped" }
             ));
@@ -469,10 +493,16 @@ impl Manager {
             Constraint::Length(2),
         ])
         .split(inner);
+        let timing_help = if matches!(self.page, Page::Edit) && self.selected == 1 {
+            " · at needs Z/offset, no fractions"
+        } else {
+            ""
+        };
         let help = format!(
-            "{} save/open · {} cancel\n{} fields · {}/{} scroll",
+            "{} save/open · {} cancel{}\n{} fields · {}/{} scroll",
             keys.label(Action::Confirm),
             keys.label(Action::Cancel),
+            timing_help,
             keys.label(Action::NextProject),
             keys.label(Action::Up),
             keys.label(Action::Down)
@@ -577,11 +607,28 @@ fn tail_fitting(text: &str, width: usize) -> &str {
 }
 pub(crate) fn row_label(record: &Record) -> String {
     format!(
-        "cron {} · {} UTC · {} · {}",
+        "{} {} · {}{} · {} · {}",
+        if record.schedule.at.is_some() {
+            "once"
+        } else {
+            "cron"
+        },
         record.schedule.id,
-        record.schedule.cron,
+        record
+            .schedule
+            .at
+            .as_deref()
+            .or(record.schedule.cron.as_deref())
+            .unwrap_or("invalid timing"),
+        if record.schedule.at.is_some() {
+            ""
+        } else {
+            " UTC"
+        },
         if record.recovery_needed {
             "RECOVERY"
+        } else if record.schedule.at.is_some() && record.schedule.at == record.last_claimed_at {
+            "completed"
         } else if record.schedule.enabled {
             "enabled"
         } else {
@@ -603,7 +650,8 @@ mod tests {
         let mut record = Record {
             schedule: Schedule {
                 id: "review".into(),
-                cron: "0 9 * * *".into(),
+                cron: None,
+                at: Some("2099-01-01T09:00:00Z".into()),
                 enabled: false,
                 provider: "codex".into(),
                 session_id: Some("exact-conversation".into()),
@@ -614,14 +662,17 @@ mod tests {
             },
             created_minute: 0,
             last_claimed_minute: None,
+            last_claimed_at: None,
             last_outcome: None,
             recovery_needed: false,
         };
         let mut manager = Manager::new(record.schedule.clone(), true);
         let before_save = Instant::now();
+        manager.fields[1] = "at 2099-02-01T09:00:00Z".into();
         manager.fields[8] = "Edited prompt".into();
         let mut saved = record.schedule.clone();
         saved.prompt.clone_from(&manager.fields[8]);
+        saved.at = Some("2099-02-01T09:00:00Z".into());
         let (tx, rx) = mpsc::channel();
         manager.pending = Some(rx);
         manager.saving = true;
@@ -632,13 +683,17 @@ mod tests {
         assert_eq!(manager.fields[8], "Edited prompt");
         assert_eq!(manager.record.as_ref().unwrap().prompt, "Edited prompt");
         assert_eq!(manager.saved.as_ref().unwrap()[8], "Edited prompt");
+        assert_eq!(manager.fields[1], "at 2099-02-01T09:00:00Z");
+        assert_eq!(manager.record.as_ref().unwrap().at, saved.at);
 
         record.schedule.prompt = "Later external edit".into();
+        record.schedule.at = Some("2099-03-01T09:00:00Z".into());
         manager.refresh(
             &[record],
             manager.refresh_after + std::time::Duration::from_nanos(1),
         );
         assert_eq!(manager.fields[8], "Later external edit");
+        assert_eq!(manager.fields[1], "at 2099-03-01T09:00:00Z");
         assert_eq!(
             manager.record.as_ref().unwrap().prompt,
             "Later external edit"

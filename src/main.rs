@@ -61,7 +61,7 @@ enum Action {
     Snapshot,
     /// Serve local agent-control tools over MCP stdio.
     Mcp,
-    /// Manage native UTC cron schedules and their Muxscope worker.
+    /// Manage native UTC cron and one-time schedules and their Muxscope worker.
     Schedule {
         #[command(subcommand)]
         command: scheduling::Command,

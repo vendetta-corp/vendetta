@@ -1,4 +1,4 @@
-//! Cron dispatch keeps durable provider conversations separate from tmux placement.
+//! Scheduled dispatch keeps durable provider conversations separate from tmux placement.
 //! A live exact match always stays in place. Launch/submit errors are deliberately
 //! propagated: the durable scheduler must retain its claim and never replay them.
 
@@ -41,7 +41,7 @@ impl std::error::Error for DispatchUncertain {
     }
 }
 
-fn uncertain(source: anyhow::Error, receipt: Value) -> anyhow::Error {
+pub(crate) fn uncertain(source: anyhow::Error, receipt: Value) -> anyhow::Error {
     if source.is::<DispatchUncertain>() {
         source
     } else {

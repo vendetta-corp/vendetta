@@ -275,7 +275,8 @@ struct Wait {
 #[serde(deny_unknown_fields)]
 struct ScheduleConfig {
     id: String,
-    cron: String,
+    cron: Option<String>,
+    at: Option<String>,
     provider: String,
     session_id: Option<String>,
     #[serde(default)]
@@ -878,6 +879,7 @@ impl Control {
                             Command::Add {
                                 id: args.id,
                                 cron: args.cron,
+                                at: args.at,
                                 provider: args.provider,
                                 session_id: args.session_id,
                                 new: args.new,
@@ -890,6 +892,7 @@ impl Control {
                             Command::Update {
                                 id: args.id,
                                 cron: args.cron,
+                                at: args.at,
                                 provider: args.provider,
                                 session_id: args.session_id,
                                 new: args.new,

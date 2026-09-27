@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise native cron with real owned OMP and loopback-only model traffic.
+"""Exercise cron and one-time scheduling with real owned OMP and loopback traffic.
 
 Run after the integrated owner build: python3 tests/tmux_schedule.py --binary PATH.
 Requires tmux and OMP. Waits for a real UTC minute boundary; never changes HOME or
@@ -10,6 +10,7 @@ native provider states.
 import argparse
 import concurrent.futures
 import http.server
+from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
@@ -61,9 +62,11 @@ def main():
             try:
                 assert self.path == '/v1/chat/completions', self.path
                 request = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+                request['_owned_received_at'] = time.time()
                 with lock:
                     requests.append(request)
                     number = len(requests)
+                    request['_owned_number'] = number
                 if held_prompt in user_texts(request):
                     held.set()
                     assert release.wait(45), 'Running schedule fixture was not released'
@@ -145,10 +148,11 @@ def main():
                          and item['session_id'] == session_id
                          and item['state'] in ('idle', 'input')), None)
 
-        def add(identifier, prompt, session_id=None, session_file=None, target='owned-placement'):
-            arguments = ['add', '--id', identifier, '--cron', '* * * * *', '--provider', 'omp',
+        def add(identifier, prompt, session_id=None, session_file=None, target='owned-placement', at=None):
+            arguments = ['add', '--id', identifier, '--provider', 'omp',
                          '--cwd', str(directory / 'project'), '--tmux-session', target,
                          '--prompt', prompt]
+            arguments += ['--at', at] if at else ['--cron', '* * * * *']
             arguments += ['--session-id', session_id] if session_id else ['--new']
             if session_file:
                 arguments += ['--session-file', str(session_file)]
@@ -349,11 +353,71 @@ def main():
                 remove('clock')
                 print('PASS actual cron worker fires; concurrent ticks and worker restart do not replay')
 
+                # Exact-second one-offs use the same real provider and worker.
+                # Create through MCP in an explicit local offset, then prove the
+                # model sees the prompt no earlier than that absolute instant.
+                wait_for(lambda: ready(session_id), 'OMP not ready for one-time prompt')
+                one_at = datetime.fromtimestamp(int(time.time()) + 3, timezone(timedelta(hours=3)))
+                once_prompt = 'Owned one-time todo nudge.'
+                call('create_schedule', {
+                    'id': 'once', 'at': one_at.isoformat(timespec='seconds'),
+                    'provider': 'omp', 'session_id': session_id,
+                    'cwd': str(directory / 'project'), 'tmux_session': 'owned-placement',
+                    'prompt': once_prompt,
+                })
+                assert schedule('start')['running']
+                once_request = received(once_prompt, 1)[0]
+                assert once_request['_owned_received_at'] >= one_at.timestamp(), 'One-off fired early'
+                current = wait_for(lambda: ready(session_id), 'One-time reply did not finish')
+                wait_for(lambda: f'OWNED_CRON_CONFIRMED_{once_request["_owned_number"]}' in
+                         subprocess.check_output(tmux + ['capture-pane', '-p', '-t', current['pane']],
+                                                 env=env, text=True),
+                         'One-time nudge reply was not rendered')
+                schedule('stop')
+                once_record = next(row for row in schedule('list') if row['schedule']['id'] == 'once')
+                assert once_record['schedule']['enabled'] is False
+                assert datetime.fromisoformat(once_record['last_claimed_at']) == one_at
+                assert once_record['last_outcome']['status'] == 'succeeded'
+                once_history = schedule('history', '--id', 'once')
+                assert datetime.fromisoformat(once_history[0]['scheduled_at']) == one_at
+                assert schedule('enable', '--id', 'once', success=False).returncode != 0
+                schedule('run-now', '--id', 'once', success=False)
+                with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+                    list(pool.map(lambda _: schedule('tick'), range(4)))
+                assert schedule('start')['running']
+                schedule('stop')
+                assert schedule('history', '--id', 'once') == once_history
+                received(once_prompt, 1)
+                remove('once')
+                print('PASS one-time MCP todo: offset-aware exact time, rendered reply, completed once across restart')
+
+                # An unclaimed one-off becomes overdue while the worker is down;
+                # unlike cron, it is delivered once on the next worker start.
+                late_at = datetime.fromtimestamp(int(time.time()) + 2, timezone.utc)
+                late_prompt = 'Owned overdue todo nudge.'
+                add('overdue', late_prompt, session_id, at=late_at.isoformat(timespec='seconds'))
+                wait_for(lambda: time.time() >= late_at.timestamp() + 1,
+                         'Owned one-off did not become overdue')
+                assert schedule('start')['running']
+                received(late_prompt, 1)
+                wait_for(lambda: ready(session_id), 'Overdue nudge did not finish')
+                schedule('stop')
+                late_history = schedule('history', '--id', 'overdue')
+                assert len(late_history) == 1 and late_history[0]['status'] == 'succeeded'
+                assert datetime.fromisoformat(late_history[0]['scheduled_at']) == late_at
+                assert schedule('start')['running']
+                schedule('tick')
+                schedule('stop')
+                assert schedule('history', '--id', 'overdue') == late_history
+                received(late_prompt, 1)
+                remove('overdue')
+                print('PASS overdue one-time CLI todo: one delivery after downtime, no replay on restart')
+
                 # All schedules were removed, and the worker restarted twice.
                 # History must retain actual durable identities, not opaque MCP IDs.
                 histories = {identifier: schedule('history', '--id', identifier)
                              for identifier in ('live', 'running', 'resume', 'missing',
-                                                'fresh', 'recreate', 'server-recreate', 'clock')}
+                                                'fresh', 'recreate', 'server-recreate', 'clock', 'once', 'overdue')}
                 for identifier, records in histories.items():
                     assert len(records) == (2 if identifier == 'fresh' else 1), (identifier, records)
                     for record in records:
