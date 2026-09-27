@@ -536,6 +536,29 @@ impl Transport for Telegram {
         Ok(rendering::render_progress(text))
     }
 
+    fn acknowledge_input(&mut self, destination: &Destination, message_id: &str) -> Result<()> {
+        let mut payload = self.destination(destination, false)?;
+        let id = message_id
+            .parse::<i64>()
+            .ok()
+            .filter(|id| *id > 0 && !message_id.starts_with(['0', '+']))
+            .ok_or_else(|| anyhow!("Invalid Telegram message ID"))?;
+        payload.as_object_mut().unwrap().remove("message_thread_id");
+        payload["message_id"] = json!(id);
+        payload["reaction"] = json!([{"type": "emoji", "emoji": "\u{1f44d}"}]);
+        payload["is_big"] = json!(false);
+        ensure!(
+            self.request_body_with_retry(
+                "setMessageReaction",
+                RequestBody::Json(&payload),
+                self.deadline(),
+                false,
+            )? == true,
+            "Telegram input acknowledgement returned an invalid result"
+        );
+        Ok(())
+    }
+
     fn send(&mut self, destination: &Destination, message: &Rendered) -> Result<()> {
         self.send_tracked(destination, message).map(|_| ())
     }
@@ -848,6 +871,7 @@ fn decode_update(update: &Value, owner: i64, account: &str) -> Result<Incoming> 
         .map(|id| id.to_string());
     let mut incoming = Incoming {
         sequence,
+        message_id: None,
         history: None,
         destination: Destination {
             channel,
@@ -996,6 +1020,7 @@ fn decode_update(update: &Value, owner: i64, account: &str) -> Result<Incoming> 
             incoming.reply_to = id.map(|id| id.to_string());
         }
         incoming.authorized = true;
+        incoming.message_id = Some(message["message_id"].as_i64().unwrap().to_string());
         incoming.text = text.map(str::to_owned);
         incoming.photo = photo;
         incoming.voice = voice;
@@ -1306,6 +1331,130 @@ mod tests {
     };
 
     #[test]
+    fn input_acknowledgement_targets_exact_user_message_over_native_http() {
+        let server = Server::new(vec![
+            identity(),
+            Reply::json(200, json!({"ok": true, "result": true})),
+        ]);
+        let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
+        let incoming =
+            decode_update(&json!({"update_id": 900, "message": message()}), 42, "123").unwrap();
+        assert!(incoming.authorized);
+        assert_eq!(incoming.sequence, 900);
+        assert_eq!(incoming.message_id.as_deref(), Some("8"));
+        bot.acknowledge_input(
+            &incoming.destination,
+            incoming.message_id.as_deref().unwrap(),
+        )
+        .unwrap();
+        let requests: Vec<_> = server.raw_requests.try_iter().collect();
+        assert_eq!(requests.len(), 2);
+        assert_eq!(
+            requests[1].0,
+            format!("/bot{}/setMessageReaction", test_token())
+        );
+        assert!(requests[1].1.starts_with("POST "));
+        assert_eq!(
+            serde_json::from_slice::<Value>(&requests[1].2).unwrap(),
+            json!({
+                "chat_id": 42,
+                "message_id": 8,
+                "reaction": [{"type": "emoji", "emoji": "\u{1f44d}"}],
+                "is_big": false,
+            })
+        );
+    }
+
+    #[test]
+    fn input_acknowledgement_rejects_failures_without_retry() {
+        for reply in [
+            Reply::json(200, json!({"ok": true, "result": false})),
+            Reply::json(200, json!({"ok": true, "result": {}})),
+            Reply::json(400, json!({"ok": false, "error_code": 400})),
+            Reply::json(200, json!({"ok": false, "error_code": 400})),
+            Reply::json(
+                429,
+                json!({"ok": false, "error_code": 429, "parameters": {"retry_after": 0}}),
+            ),
+            Reply::json(
+                200,
+                json!({"ok": false, "error_code": 429, "parameters": {"retry_after": 0}}),
+            ),
+            Reply {
+                disconnect: true,
+                ..Reply::bytes(Vec::new())
+            },
+            Reply {
+                delay: Duration::from_secs(1),
+                ..Reply::json(200, json!({"ok": true, "result": true}))
+            },
+        ] {
+            let server = Server::new(vec![identity(), reply]);
+            let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
+            bot.request_timeout = Duration::from_millis(100);
+            let error = bot.acknowledge_input(&destination(), "8").unwrap_err();
+            let error = format!("{error:#}");
+            assert!(!error.contains(&test_token()) && !error.contains("http"));
+            assert_eq!(
+                server
+                    .requests()
+                    .iter()
+                    .map(|(method, _)| method.as_str())
+                    .collect::<Vec<_>>(),
+                ["getMe", "setMessageReaction"]
+            );
+        }
+    }
+
+    #[test]
+    fn input_acknowledgement_validates_target_before_network() {
+        let server = Server::new(vec![identity()]);
+        let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
+        for id in ["", "0", "-1", "08", "+8", " 8", "9223372036854775808"] {
+            assert!(bot.acknowledge_input(&destination(), id).is_err(), "{id}");
+        }
+        let mut invalid = vec![destination(); 4];
+        invalid[0].channel = "43".into();
+        invalid[1].group = Some("7".into());
+        invalid[2].thread = Some("0".into());
+        invalid[3].thread = Some("07".into());
+        for destination in invalid {
+            assert!(bot.acknowledge_input(&destination, "8").is_err());
+        }
+        assert_eq!(server.requests().len(), 1);
+    }
+
+    #[test]
+    fn incoming_message_id_excludes_untrusted_updates_and_callback_prompts() {
+        let callback = decode_update(
+            &json!({"update_id": 900, "callback_query": callback_query()}),
+            42,
+            "123",
+        )
+        .unwrap();
+        assert!(callback.authorized);
+        assert_eq!(callback.callback.unwrap().message_id, "8");
+        assert!(callback.message_id.is_none());
+        for id in [Value::Null, json!(0), json!(-1), json!("8"), json!(1.5)] {
+            let mut message = message();
+            message["message_id"] = id;
+            let incoming =
+                decode_update(&json!({"update_id": 900, "message": message}), 42, "123").unwrap();
+            assert_eq!(incoming.sequence, 900);
+            assert!(!incoming.authorized);
+            assert!(incoming.message_id.is_none());
+        }
+        let mut reply = message();
+        let mut original = message();
+        original["message_id"] = json!(99);
+        reply["reply_to_message"] = original;
+        let incoming =
+            decode_update(&json!({"update_id": 900, "message": reply}), 42, "123").unwrap();
+        assert!(incoming.authorized);
+        assert_eq!(incoming.message_id.as_deref(), Some("8"));
+    }
+
+    #[test]
     fn speech_upload_rejects_foreign_receipts_and_never_retries() {
         for reply in [
             Reply::json(
@@ -1591,6 +1740,12 @@ mod tests {
         assert_eq!(updates[0].destination, destination());
         assert_eq!(updates[0].text.as_deref(), Some("owner request"));
         assert!(updates[0].authorized);
+        assert_eq!(updates[0].message_id.as_deref(), Some("8"));
+        assert!(
+            updates[1..]
+                .iter()
+                .all(|update| update.message_id.is_none())
+        );
         assert!(
             updates[1..]
                 .iter()

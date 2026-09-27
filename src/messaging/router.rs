@@ -2117,7 +2117,7 @@ impl Router {
                 self.state.topics[index].question_id = None;
                 self.state.topics[index].question_pending = false;
                 self.questions.remove(key);
-                self.save()?;
+                self.accepted_input(update)?;
                 let cleared = self.clear_question_menus(index)?;
                 self.callback_notice(
                     update,
@@ -3419,7 +3419,7 @@ impl Router {
             }
         }
         self.state.topics[index].pending = None;
-        self.save()?;
+        self.accepted_input(update)?;
         if let Some(transcript) = voice_transcript {
             self.notice(
                 &update.destination,
@@ -3428,6 +3428,26 @@ impl Router {
         }
         if file_delivery {
             self.notice(&update.destination, "Photo and caption delivered as a private local file reference, not a native attachment. The agent must open it with its own image/file tool; the file expires after 24 hours.")?;
+        }
+        Ok(())
+    }
+
+    fn accepted_input(&mut self, update: &Incoming) -> Result<()> {
+        if self.transport.platform() != "telegram" {
+            return self.save();
+        }
+        // Acceptance is final even if displaying it fails. Commit consumption
+        // before the single best-effort reaction; neither operation is replayed.
+        self.state.update = None;
+        self.save()?;
+        if update.authorized
+            && update.callback.is_none()
+            && let Some(message_id) = update.message_id.as_deref()
+            && self.active().is_ok()
+        {
+            let _ = self
+                .transport
+                .acknowledge_input(&update.destination, message_id);
         }
         Ok(())
     }
@@ -3533,7 +3553,7 @@ impl Router {
             receipt["id"] == agent.id && receipt["submitted"] == true,
             "Master reset outcome is uncertain; it will not be repeated"
         );
-        Ok(())
+        self.accepted_input(update)
     }
 
     fn reset_candidate<'a>(&self, index: usize, agents: &'a [Agent]) -> Option<&'a Agent> {
@@ -4877,6 +4897,9 @@ mod tests {
         fail_audio: bool,
         audio_state_path: Option<PathBuf>,
         telegram: bool,
+        acknowledgments: Vec<(Destination, String)>,
+        acknowledgment_state_path: Option<PathBuf>,
+        fail_acknowledgment: bool,
         fail_callback: bool,
         status_creates: Vec<(Destination, Value)>,
         status_reads: Vec<(Destination, String, Value)>,
@@ -4910,6 +4933,8 @@ mod tests {
         stop_after_group: Option<Arc<AtomicBool>>,
         fail_send_at: Option<usize>,
         stop_on_read: Option<Arc<AtomicBool>>,
+        stop_after_input: Option<Arc<AtomicBool>>,
+        break_store_after_input: Option<PathBuf>,
         stop_after_send: Option<Arc<AtomicBool>>,
         batches: HashMap<Option<String>, Value>,
         commentary: std::collections::VecDeque<Value>,
@@ -4987,6 +5012,25 @@ mod tests {
     }
 
     impl Transport for FakeTransport {
+        fn acknowledge_input(&mut self, destination: &Destination, message_id: &str) -> Result<()> {
+            let mut harness = self.0.lock();
+            if let Some(path) = &harness.acknowledgment_state_path {
+                let state: State = serde_json::from_slice(&fs::read(path)?)?;
+                assert!(state.update.is_none());
+                assert!(state.offset.is_some());
+                assert!(
+                    !state
+                        .topics
+                        .iter()
+                        .any(|topic| { matches!(topic.pending, Some(Pending::Input { .. })) })
+                );
+            }
+            harness
+                .acknowledgments
+                .push((destination.clone(), message_id.into()));
+            ensure!(!harness.fail_acknowledgment, "Reaction receipt lost");
+            Ok(())
+        }
         fn bot_username(&self) -> Option<&str> {
             Some("owned_bot")
         }
@@ -5104,6 +5148,7 @@ mod tests {
                 .filter(|(sequence, _, _, _)| offset.is_none_or(|offset| *sequence >= offset))
                 .map(|(sequence, text, destination, authorized)| Incoming {
                     sequence: *sequence,
+                    message_id: Some(format!("owner-message-{sequence}")),
                     history: None,
                     text: Some(text.clone()),
                     destination: destination.clone(),
@@ -6187,6 +6232,7 @@ mod tests {
     fn delete_click(router: &Router, yes: bool) -> Incoming {
         let confirmation = router.delete_confirmations.values().next().unwrap();
         let mut update = rich_update(100, confirmation.destination.clone());
+        update.message_id = None;
         update.callback = Some(super::super::Callback {
             id: "delete-callback".into(),
             data: format!("{}:{}", confirmation.token, if yes { "yes" } else { "no" }),
@@ -7109,6 +7155,12 @@ mod tests {
                     if harness.reject_input {
                         return Ok(json!({"id":args["id"],"submitted":false,"rejected":true}));
                     }
+                    if let Some(stop) = &harness.stop_after_input {
+                        stop.store(true, Ordering::Release);
+                    }
+                    if let Some(path) = &harness.break_store_after_input {
+                        fs::write(path, b"external repair in progress")?;
+                    }
                     Ok(json!({"id":args["id"],"submitted":true,"completed":false}))
                 }
                 "interrupt_agent" => {
@@ -7176,6 +7228,234 @@ mod tests {
         (directory, harness, router)
     }
 
+    #[test]
+    fn accepted_input_reaction_failure_never_replays_or_blocks_replies() {
+        let (directory, harness, mut router) = platform_fixture("idle", true);
+        router.tick().unwrap();
+        let destination = router.state.topics[0].destination.clone().unwrap();
+        {
+            let mut h = harness.lock();
+            h.fail_acknowledgment = true;
+            h.acknowledgment_state_path = Some(directory.path().join("state.json"));
+        }
+        update(&mut router, &harness, 42, "accepted prompt", false);
+        router.tick().unwrap();
+        assert_eq!(mutations(&harness).len(), 1);
+        assert_eq!(
+            harness.lock().acknowledgments,
+            [(destination.clone(), "owner-message-42".into())]
+        );
+        assert!(router.state.topics[0].pending.is_none());
+        assert!(router.state.notices.is_empty());
+        harness.lock().batches.insert(
+            Some("baseline".into()),
+            batch("finished", &[("reply", "completed answer")], false),
+        );
+        router.tick().unwrap();
+        assert_eq!(replies(&harness), ["completed answer"]);
+        drop(router);
+        let mut router = open(
+            directory.path().join("state.json"),
+            harness.clone(),
+            "",
+            Arc::new(AtomicBool::new(false)),
+        );
+        router.tick().unwrap();
+        assert_eq!(mutations(&harness).len(), 1);
+        assert_eq!(harness.lock().acknowledgments.len(), 1);
+        update(&mut router, &harness, 43, "next prompt", false);
+        router.tick().unwrap();
+        assert_eq!(mutations(&harness).len(), 2);
+        assert_eq!(
+            harness.lock().acknowledgments,
+            [
+                (destination.clone(), "owner-message-42".into()),
+                (destination, "owner-message-43".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn input_reactions_require_owner_message_and_positive_durable_acceptance() {
+        for boundary in [
+            "unauthorized",
+            "callback",
+            "no-id",
+            "discord",
+            "help",
+            "approval",
+            "rejected",
+            "uncertain",
+            "shutdown",
+            "save-failure",
+        ] {
+            let (directory, harness, mut router) = platform_fixture(
+                if boundary == "approval" {
+                    "approval"
+                } else {
+                    "idle"
+                },
+                boundary != "discord",
+            );
+            router.tick().unwrap();
+            let mut incoming = rich_update(42, router.state.topics[0].destination.clone().unwrap());
+            incoming.text = Some("owner prompt".into());
+            match boundary {
+                "unauthorized" => incoming.authorized = false,
+                "callback" => {
+                    incoming.callback = Some(super::super::Callback {
+                        id: "callback".into(),
+                        data: "stale-question".into(),
+                        message_id: "bot-message".into(),
+                    })
+                }
+                "no-id" => incoming.message_id = None,
+                "help" => incoming.text = Some("/help".into()),
+                "rejected" => harness.lock().reject_input = true,
+                "uncertain" => harness.lock().fail_input = true,
+                "shutdown" => harness.lock().stop_after_input = Some(router.stop.clone()),
+                "save-failure" => {
+                    harness.lock().break_store_after_input =
+                        Some(directory.path().join("state.json"))
+                }
+                _ => {}
+            }
+            harness.lock().rich_updates.push(incoming);
+            let result = router.tick();
+            assert_eq!(
+                result.is_err(),
+                matches!(boundary, "uncertain" | "shutdown" | "save-failure"),
+                "{boundary}"
+            );
+            assert!(harness.lock().acknowledgments.is_empty(), "{boundary}");
+            assert_eq!(
+                mutations(&harness).len(),
+                usize::from(matches!(
+                    boundary,
+                    "no-id" | "discord" | "rejected" | "uncertain" | "shutdown" | "save-failure"
+                )),
+                "{boundary}"
+            );
+        }
+    }
+
+    #[test]
+    fn accepted_native_queue_photo_and_voice_react_to_current_owner_message() {
+        for kind in ["queue", "photo", "voice"] {
+            let (directory, harness, mut router) = platform_fixture("running", true);
+            router.tick().unwrap();
+            harness.lock().acknowledgment_state_path = Some(directory.path().join("state.json"));
+            let destination = router.state.topics[0].destination.clone().unwrap();
+            if kind == "voice" {
+                harness.lock().voices.insert(
+                    "private-voice-file".into(),
+                    STANDARD
+                        .decode("UklGRiYAAABXQVZFZm10IBAAAAABAAEAwF0AAIC7AAACABAAZGF0YQIAAAAAAA==")
+                        .unwrap(),
+                );
+                router.transcriber = Some(Box::new(FakeTranscriber {
+                    harness: harness.clone(),
+                    text: "spoken prompt".into(),
+                }));
+                queue_voice(&router, &harness, 42);
+            } else {
+                let mut incoming = rich_update(42, destination.clone());
+                incoming.text = Some(
+                    if kind == "queue" {
+                        "/queue next prompt"
+                    } else {
+                        "describe"
+                    }
+                    .into(),
+                );
+                if kind == "photo" {
+                    let mut h = harness.lock();
+                    h.native_images.insert("live-a".into());
+                    h.photos.insert("photo".into(), image_bytes());
+                    incoming.photo = Some(super::super::RemotePhoto {
+                        id: "photo".into(),
+                        unique_id: "private-photo".into(),
+                        size: None,
+                    });
+                }
+                harness.lock().rich_updates.push(incoming);
+            }
+            router.tick().unwrap();
+            router.tick().unwrap();
+            assert_eq!(
+                harness.lock().acknowledgments,
+                [(destination, "owner-message-42".into())],
+                "{kind}"
+            );
+            let h = harness.lock();
+            let submissions: Vec<_> = h
+                .calls
+                .iter()
+                .filter(|(name, _)| matches!(name.as_str(), "send_message" | "send_image"))
+                .collect();
+            assert_eq!(submissions.len(), 1, "{kind}");
+            assert_eq!(
+                submissions[0].0,
+                if kind == "photo" {
+                    "send_image"
+                } else {
+                    "send_message"
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn typed_question_reacts_only_after_confirmed_submission() {
+        for outcome in ["accepted", "rejected", "uncertain", "callback"] {
+            let (directory, harness, mut router) = platform_fixture("input", true);
+            pending_question(&harness);
+            router.tick().unwrap();
+            let destination = router.state.topics[0].destination.clone().unwrap();
+            harness.lock().acknowledgment_state_path = Some(directory.path().join("state.json"));
+            if outcome == "callback" {
+                click(&harness, 1, destination, &button(&harness, "1"));
+            } else {
+                click(
+                    &harness,
+                    1,
+                    destination.clone(),
+                    &button(&harness, "Other / custom"),
+                );
+                router.tick().unwrap();
+                assert!(harness.lock().acknowledgments.is_empty());
+                let mut incoming = rich_update(2, destination);
+                incoming.reply_to = Some(harness.lock().send_attempts.to_string());
+                incoming.text = Some("typed answer".into());
+                let mut h = harness.lock();
+                h.reject_answer = outcome == "rejected";
+                h.fail_input = outcome == "uncertain";
+                h.rich_updates.push(incoming);
+            }
+            assert_eq!(router.tick().is_err(), outcome == "uncertain");
+            assert_eq!(native_answers(&harness).len(), 1, "{outcome}");
+            let expected = if outcome == "accepted" {
+                vec![(
+                    router.state.topics[0].destination.clone().unwrap(),
+                    "owner-message-2".into(),
+                )]
+            } else {
+                Vec::new()
+            };
+            assert_eq!(harness.lock().acknowledgments, expected, "{outcome}");
+            drop(router);
+            let mut router = open(
+                directory.path().join("state.json"),
+                harness.clone(),
+                "",
+                Arc::new(AtomicBool::new(false)),
+            );
+            let _ = router.tick();
+            assert_eq!(native_answers(&harness).len(), 1, "{outcome}");
+            assert_eq!(harness.lock().acknowledgments, expected, "{outcome}");
+        }
+    }
+
     fn reset_fixture() -> (TempDir, Arc<Mutex<Harness>>, Router) {
         let (directory, harness, mut router) = platform_fixture("idle", true);
         router.master_project = "project".into();
@@ -7214,6 +7494,15 @@ mod tests {
             harness.lock().after_reset = Some(vec![next]);
             update(&mut router, &harness, 1, "/new", root);
             router.tick().unwrap();
+            let reset_destination = if root {
+                super::tests::destination(None)
+            } else {
+                destination.clone().unwrap()
+            };
+            assert_eq!(
+                harness.lock().acknowledgments,
+                [(reset_destination, "owner-message-1".into())]
+            );
             assert!(matches!(
                 router.state.topics[0].pending,
                 Some(Pending::MasterReset { .. })
@@ -7226,6 +7515,7 @@ mod tests {
                 Arc::new(AtomicBool::new(false)),
             );
             let _ = router.tick();
+            assert_eq!(harness.lock().acknowledgments.len(), 1);
             assert_eq!(router.state.topics.len(), 1);
             assert_eq!(router.state.topics[0].destination, destination);
             assert_eq!(router.state.topics[0].process_key, process);
@@ -7285,6 +7575,7 @@ mod tests {
         assert_eq!(router.state.topics[0].conversation_key, "conversation-new");
         assert!(router.state.topics[0].pending.is_none());
         assert_eq!(mutations(&harness).len(), 1);
+        assert!(harness.lock().acknowledgments.is_empty());
     }
 
     #[test]
@@ -7444,6 +7735,7 @@ mod tests {
         harness.lock().reject_input = true;
         update(&mut router, &harness, 1, "/new", false);
         router.tick().unwrap();
+        assert!(harness.lock().acknowledgments.is_empty());
         assert!(router.state.topics[0].pending.is_none());
         assert_eq!(router.state.topics[0].conversation_key, "conversation-a");
         harness.lock().reject_input = false;
@@ -7619,6 +7911,7 @@ mod tests {
     fn status_click(router: &Router, action: &str) -> Incoming {
         let topic = &router.state.topics[0];
         let mut update = rich_update(500, topic.destination.clone().unwrap());
+        update.message_id = None;
         update.callback = Some(super::super::Callback {
             id: "status-callback".into(),
             data: format!("s:{}:{action}", topic.control.as_ref().unwrap().token),
@@ -7629,6 +7922,7 @@ mod tests {
 
     fn dashboard_click(router: &Router, data: &str) -> Incoming {
         let mut update = rich_update(1, router.transport.status_root().unwrap());
+        update.message_id = None;
         update.callback = Some(super::super::Callback {
             id: "dashboard-callback".into(),
             data: data.into(),
@@ -8657,6 +8951,7 @@ mod tests {
         text: &str,
     ) -> Incoming {
         let mut update = rich_update(sequence, destination.clone());
+        update.message_id = None;
         update.text = Some(text.into());
         update.history = Some(HistoryCursor {
             destination,
@@ -9740,6 +10035,13 @@ mod tests {
                                "message_thread_id":payload["message_thread_id"]})
                     }
                     "editForumTopic" => json!(true),
+                    "setMessageReaction" => {
+                        assert_eq!(payload["chat_id"], "42");
+                        assert_eq!(payload["reaction"], json!([{"type":"emoji","emoji":"👍"}]));
+                        assert_eq!(payload["is_big"], false);
+                        assert!(payload.get("message_thread_id").is_none());
+                        json!(true)
+                    }
                     _ => panic!("Unexpected Bot API call: {method}"),
                 };
                 requests.lock().push((method, header, body));
@@ -9927,6 +10229,7 @@ mod tests {
     fn rich_update(sequence: i64, destination: Destination) -> Incoming {
         Incoming {
             sequence,
+            message_id: Some(format!("owner-message-{sequence}")),
             history: None,
             destination,
             authorized: true,
@@ -9942,6 +10245,7 @@ mod tests {
 
     fn click(harness: &Arc<Mutex<Harness>>, sequence: i64, destination: Destination, data: &str) {
         let mut update = rich_update(sequence, destination);
+        update.message_id = None;
         update.callback = Some(super::super::Callback {
             id: format!("callback-{sequence}"),
             data: data.into(),

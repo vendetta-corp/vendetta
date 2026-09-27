@@ -60,6 +60,7 @@ def main():
     tmux_mcp.BINARY = args.binary.resolve()
     model_requests, api_requests, updates, errors = [], [], [], []
     messages = {}
+    failed_reaction_ids = set()
     lock = threading.Lock()
     terminating_pid = None
 
@@ -117,11 +118,22 @@ def main():
                         assert terminating_pid is not None, 'Unexpected topic deletion'
                         assert not Path(f'/proc/{terminating_pid}').exists(), 'Topic deleted before process exit'
                         result = True
+                    elif method == 'setMessageReaction':
+                        assert str(payload['chat_id']) == '42', payload
+                        assert 'message_thread_id' not in payload, payload
+                        assert payload['reaction'] == [{'type': 'emoji', 'emoji': '👍'}], payload
+                        assert payload['is_big'] is False, payload
+                        incoming = next(u['message'] for u in updates
+                                        if u.get('message', {}).get('message_id') == payload['message_id'])
+                        assert incoming['from'] == {'id': 42, 'is_bot': False}, incoming
+                        result = True
                     elif method in ('editForumTopic', 'answerCallbackQuery'):
                         result = True
                     else:
                         raise AssertionError(f'Unexpected Bot API call: {method}')
                 response = {'ok': True, 'result': result}
+                if method == 'setMessageReaction' and payload['message_id'] in failed_reaction_ids:
+                    response = {'ok': False, 'error_code': 500, 'description': 'Owned reaction failure'}
             except Exception as error:
                 errors.append(str(error))
                 response = {'ok': False, 'error_code': 400, 'description': str(error)}
@@ -289,7 +301,7 @@ def main():
                 assert all(p.exists() and p.read_bytes().startswith(data) for p, data in transcripts.items())
                 assert not any(m == 'deleteForumTopic' for m, _ in api_requests)
                 print('PASS /stop confirmed process exit with exited history, topic and transcripts retained')
-                inject(PROMPT)
+                accepted_sequence = inject(PROMPT)
                 resumed = wait_for(lambda: next((a for a in status()['agents'] if a['session_id'] == ids[0]
                                                 and a['state'] in ('idle', 'input')), None), 'Exact resume failed')
                 wait_for(lambda: any(m == 'sendMessage' and 'OWNED_LIFECYCLE_REPLY_3' in p['text']
@@ -299,6 +311,9 @@ def main():
                 user = next(m for m in reversed(model_requests[2]['messages']) if m['role'] == 'user')['content']
                 assert (user == PROMPT if isinstance(user, str) else
                         [b['text'] for b in user if b.get('type') == 'text'] == [PROMPT]), user
+                assert [p['message_id'] for m, p in api_requests if m == 'setMessageReaction'] == [
+                    1000 + accepted_sequence]
+                print('PASS confirmed prompt acceptance reacts on the exact owner message; controls do not')
                 stale_sequence = len(updates) + 1
                 (root / 'expected-rejection').write_text(str(stale_sequence + 1))
                 inject(confirmation=stale, choice='Yes, delete')
@@ -531,6 +546,8 @@ def main():
                            and seed_prompt in path.read_text() for path in original_files)
                 baseline = len(model_requests)
                 follow_up = 'OWNED_MASTER_FOLLOWUP_AFTER_RESET'
+                failed_reaction_id = 1000 + len(updates) + 1
+                failed_reaction_ids.add(failed_reaction_id)
                 inject(follow_up)
                 wait_for(lambda: len(model_requests) == baseline + 1, 'Fresh Master missed follow-up')
                 request_text = json.dumps(model_requests[-1])
@@ -542,6 +559,8 @@ def main():
                                     for method, payload in api_requests),
                          'Fresh Master reply missed original Telegram topic')
                 wait_for(live_master, 'Fresh Master did not finish')
+                assert sum(m == 'setMessageReaction' and p['message_id'] == failed_reaction_id
+                           for m, p in api_requests) == 1
 
                 # Exact old-conversation restore must not create another Master.
                 archived = next(h for h in call('list_history')['entries']
@@ -579,6 +598,9 @@ def main():
                 wait_for(bound_master, 'Restart lost Master topic')
                 reset_in_place(current, '/new@OwnedLifecycleBot')
                 assert len(model_requests) == baseline + 1, 'Reset/restart replayed model input'
+                assert sum(m == 'setMessageReaction' and p['message_id'] == failed_reaction_id
+                           for m, p in api_requests) == 1, 'Restart replayed an uncertain reaction'
+                print('PASS reaction failure does not block the reply or replay input/reaction after restart')
                 assert all(path.exists() for path in original_files), 'Reset deleted old saved conversation'
                 (root / 'master-reset-finish').write_text('done')
                 assert smoke.wait(timeout=15) == 0

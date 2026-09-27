@@ -128,6 +128,8 @@ pub(crate) struct HistoryCursor {
 #[derive(Clone)]
 pub(crate) struct Incoming {
     pub sequence: i64,
+    /// Exact authorized user-authored input; never an update sequence or callback prompt.
+    pub message_id: Option<String>,
     pub destination: Destination,
     /// Persisted atomically with the router's claim, before any owner action.
     pub history: Option<HistoryCursor>,
@@ -225,6 +227,10 @@ pub(crate) trait Transport: Send {
         destinations: &[Destination],
         history: &[HistoryCursor],
     ) -> Result<Vec<Incoming>>;
+    /// Optional best-effort acceptance display; callers must not replay on failure.
+    fn acknowledge_input(&mut self, _destination: &Destination, _message_id: &str) -> Result<()> {
+        anyhow::bail!("Input acknowledgement is not supported by this transport")
+    }
     /// Initial history boundary for a newly created topic, saved with its binding.
     fn created_cursor(&self, destination: &Destination) -> Option<HistoryCursor>;
     fn groups_projects(&self) -> bool;

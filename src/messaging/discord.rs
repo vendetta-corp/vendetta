@@ -1036,6 +1036,7 @@ impl Discord {
         }
         let mut incoming = Incoming {
             sequence: 0,
+            message_id: None,
             destination: destination.clone(),
             authorized: true,
             text: None,
@@ -1245,6 +1246,7 @@ impl Discord {
     fn cursor_update(destination: &Destination, message_id: u64) -> Incoming {
         Incoming {
             sequence: 0,
+            message_id: None,
             destination: destination.clone(),
             authorized: false,
             text: None,
