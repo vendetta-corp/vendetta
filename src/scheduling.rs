@@ -1007,9 +1007,12 @@ fn start(paths: &Paths, socket: &Path) -> Result<serde_json::Value> {
     }
     let id = nonce()?;
     // No worker logs: dispatch diagnostics could contain private prompts.
-    let mut child = Process::new(std::env::current_exe()?)
-        .arg("--socket")
-        .arg(socket)
+    let mut process = Process::new(std::env::current_exe()?);
+    process.arg("--socket").arg(socket);
+    if let Some(path) = crate::master_start::config_path() {
+        process.arg("--config").arg(path);
+    }
+    let mut child = process
         .args(["schedule", "run", "--startup-id", &id])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -2134,6 +2137,8 @@ mod tests {
             .unwrap();
         assert!(snapshot_at(&paths).unwrap().running);
         assert!(acquire_worker(&paths).unwrap().is_none());
+        // Other parallel tests may fork while this descriptor is open.
+        acquired.as_ref().unwrap().unlock().unwrap();
         drop(acquired);
         assert!(!snapshot_at(&paths).unwrap().running);
     }

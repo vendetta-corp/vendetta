@@ -1,9 +1,7 @@
 //! Driven only by tests/tmux_telegram_lifecycle.py on its private owned socket.
 use super::*;
 
-#[test]
-#[ignore = "requires parent-owned real OMP and loopback Telegram fixtures"]
-fn telegram_owned_lifecycle_smoke() {
+fn owned_router(master_project: &str) -> (PathBuf, Router) {
     let get = |name| std::env::var(name).expect(name);
     let socket = PathBuf::from(get("MUXSCOPE_LIFECYCLE_SOCKET"));
     let owned = socket.parent().unwrap().canonicalize().unwrap();
@@ -22,9 +20,6 @@ fn telegram_owned_lifecycle_smoke() {
     let socket_metadata = fs::symlink_metadata(&socket).unwrap();
     assert!(!socket_metadata.file_type().is_symlink());
     assert_eq!(socket_metadata.uid(), metadata.uid());
-    let ids: Vec<String> = serde_json::from_str(&get("MUXSCOPE_LIFECYCLE_IDS")).unwrap();
-    assert_eq!(ids.len(), 2);
-    assert_ne!(ids[0], ids[1]);
     let directory = owned.join("state/muxscope/notifications");
     fs::DirBuilder::new()
         .recursive(true)
@@ -32,7 +27,6 @@ fn telegram_owned_lifecycle_smoke() {
         .create(&directory)
         .unwrap();
     let state_path = directory.join("messaging-telegram-123-42.json");
-    assert!(!state_path.exists());
     let stop = Arc::new(AtomicBool::new(false));
     let settings = super::super::TelegramSettings {
         owner_id: 42,
@@ -47,16 +41,30 @@ fn telegram_owned_lifecycle_smoke() {
         &format!("123:{}", "x".repeat(35)),
     )
     .unwrap();
+    let config = crate::config::Config::load(None).unwrap();
+    crate::master_start::configure(&config.messaging, None).unwrap();
     let tmux = crate::tmux::Tmux::new(Some(socket)).unwrap();
-    let mut router = Router::open(
+    let router = Router::open(
         state_path,
         Backend::Direct(Box::new(Control::new(tmux))),
         Box::new(transport),
-        String::new(),
+        master_project.to_owned(),
         stop,
         None,
     )
     .unwrap();
+    (owned, router)
+}
+
+#[test]
+#[ignore = "requires parent-owned real OMP and loopback Telegram fixtures"]
+fn telegram_owned_lifecycle_smoke() {
+    let (owned, mut router) = owned_router("");
+    let ids: Vec<String> =
+        serde_json::from_str(&std::env::var("MUXSCOPE_LIFECYCLE_IDS").unwrap()).unwrap();
+    assert_eq!(ids.len(), 2);
+    assert_ne!(ids[0], ids[1]);
+    assert!(router.state.topics.is_empty());
     let agents = router.discover().unwrap();
     assert_eq!(agents.len(), 2);
     assert!(
@@ -71,41 +79,7 @@ fn telegram_owned_lifecycle_smoke() {
             Instant::now() < deadline,
             "Python lifecycle driver timed out"
         );
-        if let Err(error) = router.tick() {
-            let expected: i64 = fs::read_to_string(owned.join("expected-rejection"))
-                .expect("Unexpected router failure")
-                .parse()
-                .unwrap();
-            assert_eq!(router.state.offset, Some(expected), "{error:#}");
-            assert!(
-                !rejected_offsets.contains(&expected),
-                "Repeated router failure: {error:#}"
-            );
-            rejected_offsets.push(expected);
-        }
-        let agents = router.call("list_agents", json!({})).unwrap();
-        let history = router.call("list_history", json!({})).unwrap();
-        let topics: Vec<_> = router
-            .state
-            .topics
-            .iter()
-            .map(|topic| {
-                json!({
-                    "conversation_key": topic.conversation_key,
-                    "destination": topic.destination,
-                    "deleted": topic.deleted,
-                })
-            })
-            .collect();
-        let status = json!({"agents": agents["agents"], "history": history["entries"],
-                            "topics": topics, "offset": router.state.offset,
-                            "rejected_offsets": rejected_offsets});
-        fs::write(
-            owned.join("status.next"),
-            serde_json::to_vec(&status).unwrap(),
-        )
-        .unwrap();
-        fs::rename(owned.join("status.next"), owned.join("status.json")).unwrap();
+        tick_status(&mut router, &owned, &mut rejected_offsets);
         std::thread::sleep(Duration::from_millis(50));
     }
     let agents = router.discover().unwrap();
@@ -125,4 +99,92 @@ fn telegram_owned_lifecycle_smoke() {
     println!(
         "PASS real Router + Control + Telegram and chooser lifecycle; both exact topics deleted"
     );
+}
+
+fn tick_status(router: &mut Router, owned: &Path, rejected_offsets: &mut Vec<i64>) {
+    let reset_pending = router
+        .state
+        .topics
+        .iter()
+        .any(|topic| matches!(topic.pending, Some(Pending::MasterReset { .. })));
+    if let Err(error) = router.tick()
+        && !reset_pending
+        && !router
+            .state
+            .topics
+            .iter()
+            .any(|topic| matches!(topic.pending, Some(Pending::MasterReset { .. })))
+    {
+        let expected: i64 = fs::read_to_string(owned.join("expected-rejection"))
+            .expect("Unexpected router failure")
+            .parse()
+            .unwrap();
+        assert_eq!(router.state.offset, Some(expected), "{error:#}");
+        assert!(
+            !rejected_offsets.contains(&expected),
+            "Repeated router failure: {error:#}"
+        );
+        rejected_offsets.push(expected);
+    }
+    let agents = router.call("list_agents", json!({})).unwrap();
+    let history = router.call("list_history", json!({})).unwrap();
+    let topics: Vec<_> = router
+        .state
+        .topics
+        .iter()
+        .map(|topic| {
+            json!({
+                "conversation_key": topic.conversation_key,
+                "process_key": topic.process_key,
+                "destination": topic.destination,
+                "name": topic.name,
+                "deleted": topic.deleted,
+                "pending": topic.pending.is_some(),
+                "rename_pending": topic.rename.is_some(),
+            })
+        })
+        .collect();
+    let status = json!({"router_pid": std::process::id(), "agents": agents["agents"], "history": history["entries"],
+        "topics": topics, "offset": router.state.offset, "rejected_offsets": rejected_offsets});
+    fs::write(
+        owned.join("status.next"),
+        serde_json::to_vec(&status).unwrap(),
+    )
+    .unwrap();
+    fs::rename(owned.join("status.next"), owned.join("status.json")).unwrap();
+}
+
+#[test]
+#[ignore = "requires parent-owned real OMP and loopback Telegram fixtures"]
+fn telegram_owned_master_reset_smoke() {
+    let (owned, mut router) = owned_router("owned-master");
+    let before = router.discover().unwrap();
+    assert_eq!(before.len(), 1);
+    assert_eq!(before[0].project, "owned-master");
+    assert_eq!(before[0].provider, "omp");
+    let deadline = Instant::now() + Duration::from_secs(150);
+    let mut rejected_offsets = Vec::new();
+    while !owned.join("master-reset-finish").exists() {
+        assert!(
+            Instant::now() < deadline,
+            "Python Master reset driver timed out"
+        );
+        tick_status(&mut router, &owned, &mut rejected_offsets);
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let after = router.discover().unwrap();
+    assert_eq!(after.len(), 1);
+    assert_eq!(after[0].process_key, before[0].process_key);
+    assert_ne!(after[0].session_id, before[0].session_id);
+    assert!(rejected_offsets.is_empty());
+    assert_eq!(
+        router
+            .state
+            .topics
+            .iter()
+            .filter(|topic| !topic.deleted)
+            .count(),
+        1
+    );
+    println!("PASS native Master reset retains one exact process and one Telegram topic");
 }

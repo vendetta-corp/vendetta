@@ -118,6 +118,16 @@ enum Pending {
         sequence: i64,
         previous_process: String,
     },
+    // Only an exact owner /new may authorize changing a known conversation.
+    // Never replay submission, even if the process still shows the old session.
+    MasterReset {
+        sequence: i64,
+        project: String,
+        session: String,
+        window: String,
+        pane: String,
+        candidate: Option<String>,
+    },
     Interrupt {
         sequence: i64,
     },
@@ -746,6 +756,36 @@ impl State {
                 }) => ensure!(
                     *sequence >= 0 && bounded(previous_process, 8192),
                     "Invalid resume checkpoint"
+                ),
+                Some(Pending::MasterReset {
+                    sequence,
+                    project,
+                    session,
+                    window,
+                    pane,
+                    candidate,
+                }) => ensure!(
+                    self.platform == "telegram"
+                        && topic.provider == "omp"
+                        && topic.session_known
+                        && !topic.closed
+                        && !topic.closing
+                        && !topic.deleted
+                        && !topic.superseded
+                        && *sequence >= 0
+                        && self.offset.is_some_and(|offset| offset > *sequence)
+                        && bounded(project, 8192)
+                        && bounded(session, 256)
+                        && bounded(window, 256)
+                        && bounded(pane, 256)
+                        && crate::mcp_control::process_identity(&topic.process_key)
+                            .is_some_and(|(_, provider, _, _)| provider == "omp")
+                        && candidate.as_deref().is_none_or(|key| {
+                            bounded(key, 8192)
+                                && key != topic.conversation_key
+                                && key != topic.process_key
+                        }),
+                    "Invalid Master reset checkpoint"
                 ),
                 Some(Pending::Reply { message_id, chunk }) => ensure!(
                     bounded(message_id, 256) && *chunk <= 65536,
@@ -2604,6 +2644,9 @@ impl Router {
                     Pending::Resume { .. } => {
                         "Resume is unconfirmed; it will not be retried. Inspect the terminal. A new prompt can use the exact conversation once it is live."
                     }
+                    Pending::MasterReset { .. } => {
+                        "Master reset is unconfirmed and will not be resent. This topic stays pinned until the exact process exposes its new conversation."
+                    }
                     Pending::Interrupt { .. } => {
                         "An interrupt is unconfirmed. It will not be repeated automatically."
                     }
@@ -2899,6 +2942,14 @@ impl Router {
         if root && command == Some("/delete") {
             return self.notice(&update.destination, "Use /delete inside the exact agent topic you want to remove. The root chat cannot be deleted.");
         }
+        if root
+            && self.state.topics.iter().any(|topic| {
+                matches!(&topic.pending, Some(Pending::MasterReset { project, .. })
+                if project == &self.master_project)
+            })
+        {
+            return self.notice(&update.destination, "Master reset is still unconfirmed. Nothing was sent or started; the reset will not be repeated.");
+        }
         let key = if root {
             let agents = self.discover()?;
             if let Some(master) = self.master(&agents) {
@@ -2991,6 +3042,29 @@ impl Router {
             || (self.state.topics[index].superseded && command != Some("/delete"))
         {
             return self.notice(&update.destination, "This agent topic is blocked by an uncertain operation or superseded identity. Nothing was sent. Inspect its terminal and messaging state before recovery.");
+        }
+        if self.transport.platform() == "telegram" && commands::new_command(text) {
+            let agents = self.discover()?;
+            // Project names select the explicitly configured Master, never merge
+            // worker identities. The durable binding must still match exactly.
+            let master = self
+                .master(&agents)
+                .filter(|agent| agent.conversation_key == key);
+            let targets_master =
+                root || agents.iter().any(|agent| {
+                    agent.conversation_key == key && agent.project == self.master_project
+                }) || (!self.master_project.is_empty()
+                    && self.state.topics[index].project == self.master_project);
+            if targets_master {
+                ensure!(
+                    text.trim() == "/new",
+                    "Master reset requires /new without arguments"
+                );
+                let master = master
+                    .context("Master reset requires one live configured Master")?
+                    .clone();
+                return self.reset_master(index, update, &master, text);
+            }
         }
         if command == Some("/delete") {
             if self.transport.platform() == "discord" {
@@ -3358,6 +3432,213 @@ impl Router {
         Ok(())
     }
 
+    fn reset_master(
+        &mut self,
+        index: usize,
+        update: &Incoming,
+        agent: &Agent,
+        text: &str,
+    ) -> Result<()> {
+        let topic = &self.state.topics[index];
+        ensure!(
+            update.authorized
+                && text.trim() == "/new"
+                && update.callback.is_none()
+                && update.reply_to.is_none()
+                && update.photo.is_none()
+                && update.voice.is_none()
+                && update.reply_photo.is_none()
+                && update.reply_voice.is_none()
+                && topic.pending.is_none()
+                && topic.session_known
+                && !topic.closed
+                && !topic.closing
+                && !topic.deleted
+                && !topic.superseded
+                && topic.destination.is_some()
+                && topic.provider == "omp"
+                && agent.provider == "omp"
+                && topic.process_key == agent.process_key
+                && topic.conversation_key == agent.conversation_key
+                && !agent.session_id.is_empty()
+                && matches!(agent.state, AgentState::Idle | AgentState::Input)
+                && !agent.question_pending
+                && bounded(&agent.project, 8192)
+                && bounded(&agent.tmux_session_id, 256)
+                && bounded(&agent.window, 256)
+                && bounded(&agent.pane, 256)
+                && crate::mcp_control::process_identity(&agent.process_key)
+                    .is_some_and(|(_, provider, _, _)| provider == "omp")
+                && self
+                    .state
+                    .offset
+                    .is_some_and(|offset| offset > update.sequence),
+            "Master reset requires an idle known OMP conversation in its exact bound process"
+        );
+        ensure!(
+            self.question_state(agent)?.question.is_none(),
+            "Resolve the native question locally before /new"
+        );
+        let fresh = self.target(&agent.conversation_key, true)?;
+        ensure!(
+            fresh.id == agent.id
+                && fresh.process_key == agent.process_key
+                && fresh.tmux_session_id == agent.tmux_session_id
+                && fresh.window == agent.window
+                && fresh.pane == agent.pane
+                && fresh.session_id == agent.session_id
+                && !fresh.question_pending
+                && matches!(fresh.state, AgentState::Idle | AgentState::Input),
+            "Master changed before reset; nothing was sent"
+        );
+        let directory = self
+            .store
+            .path
+            .parent()
+            .context("Missing messaging directory")?;
+        let lock = File::open(directory)?;
+        lock.lock()?;
+        ensure!(
+            !crate::lifecycle::list(directory)?.iter().any(|request| {
+                request.conversation_key == agent.conversation_key
+                    || request.process_key == agent.process_key
+            }),
+            "Master has a local deletion request; reset was not sent"
+        );
+        self.state.topics[index].pending = Some(Pending::MasterReset {
+            sequence: update.sequence,
+            project: agent.project.clone(),
+            session: agent.tmux_session_id.clone(),
+            window: agent.window.clone(),
+            pane: agent.pane.clone(),
+            candidate: None,
+        });
+        self.save()?;
+        // The provider's supported /new terminal command resets in-process.
+        // The guarded idle submission may reject read-only preflight; every
+        // other outcome stays durable and is never submitted a second time.
+        let receipt = self.call(
+            "send_message",
+            json!({
+                "id": agent.id, "text": "/new", "require_idle": true,
+            }),
+        )?;
+        if receipt["id"] == agent.id && receipt["submitted"] == false && receipt["rejected"] == true
+        {
+            self.state.topics[index].pending = None;
+            self.save()?;
+            return self.notice(&update.destination, "Master reset was rejected before submission. Resolve the current provider state locally.");
+        }
+        ensure!(
+            receipt["id"] == agent.id && receipt["submitted"] == true,
+            "Master reset outcome is uncertain; it will not be repeated"
+        );
+        Ok(())
+    }
+
+    fn reset_candidate<'a>(&self, index: usize, agents: &'a [Agent]) -> Option<&'a Agent> {
+        let topic = &self.state.topics[index];
+        let Some(Pending::MasterReset {
+            project,
+            session,
+            window,
+            pane,
+            candidate,
+            ..
+        }) = &topic.pending
+        else {
+            return None;
+        };
+        let agent = self.master(agents)?;
+        (project == &self.master_project
+            && agent.provider == topic.provider
+            && agent.process_key == topic.process_key
+            && agent.tmux_session_id == *session
+            && agent.window == *window
+            && agent.pane == *pane
+            && !agent.session_id.is_empty()
+            && agent.conversation_key != topic.conversation_key
+            && agent.conversation_key != agent.process_key
+            && candidate
+                .as_ref()
+                .is_none_or(|key| key == &agent.conversation_key)
+            && !topic.deleted
+            && !topic.closing
+            && !topic.closed
+            && !topic.superseded
+            && !self.local_deletions.contains(&topic.conversation_key)
+            && !self.local_deletions.contains(&agent.conversation_key)
+            && !self
+                .state
+                .topics
+                .iter()
+                .any(|bound| bound.conversation_key == agent.conversation_key)
+            && !agents
+                .iter()
+                .any(|live| live.conversation_key == topic.conversation_key)
+            && !agent.question_pending
+            && matches!(agent.state, AgentState::Idle | AgentState::Input))
+        .then_some(agent)
+    }
+
+    fn complete_master_reset(&mut self, index: usize, agents: &[Agent]) -> Result<()> {
+        let Some(agent) = self.reset_candidate(index, agents).cloned() else {
+            return Ok(());
+        };
+        if let Some(Pending::MasterReset { candidate, .. }) = &mut self.state.topics[index].pending
+            && candidate.is_none()
+        {
+            // Pin the first verified new identity before transcript inspection.
+            // A second reset or racing switch cannot substitute another session.
+            *candidate = Some(agent.conversation_key.clone());
+            self.save()?;
+        }
+        let baseline = self.call("prepare_agent_messages", json!({"id": agent.id}))?;
+        ensure!(
+            baseline["id"] == agent.id,
+            "Master changed while baselining reset"
+        );
+        let cursor = baseline["cursor"]
+            .as_str()
+            .filter(|cursor| bounded(cursor, 8192))
+            .context("Invalid Master reset baseline")?
+            .to_owned();
+        let fresh = self.discover()?;
+        ensure!(
+            self.reset_candidate(index, &fresh).is_some_and(|current| {
+                current.id == agent.id
+                    && current.session_id == agent.session_id
+                    && current.conversation_key == agent.conversation_key
+            }),
+            "Master changed during reset confirmation; the topic remains blocked"
+        );
+        let old_key = self.state.topics[index].conversation_key.clone();
+        self.handles.remove(&old_key);
+        self.questions.remove(&old_key);
+        self.live_text.remove(&old_key);
+        self.delete_confirmations.remove(&old_key);
+        let topic = &mut self.state.topics[index];
+        topic.conversation_key = agent.conversation_key.clone();
+        topic.cursor = Some(cursor);
+        topic.supported = Some(true);
+        topic.progress.clear();
+        topic.retired_input = None;
+        topic.question_id = None;
+        topic.question_pending = false;
+        // Keep menu receipts so stale keyboards can still be cleared normally.
+        topic.running = None;
+        topic.control = None;
+        topic.latest_reply = None;
+        topic.final_reference = None;
+        topic.speech_intent = None;
+        topic.state = Some(agent.state);
+        topic.observed_ms = None;
+        topic.pending = None;
+        // StateFile marks a failed commit broken; active() then blocks every
+        // subsequent control operation until restart loads the durable binding.
+        self.save()
+    }
+
     fn reconcile(&mut self, agents: &[Agent]) -> Result<()> {
         // Serialize new bindings against the chooser's exact topic snapshot and
         // durable authority write. A topic cannot appear in that gap.
@@ -3379,6 +3660,15 @@ impl Router {
         };
         let master = self.master(agents).map(|agent| agent.id.clone());
         let mut failed = false;
+        for index in 0..self.state.topics.len() {
+            if matches!(
+                self.state.topics[index].pending,
+                Some(Pending::MasterReset { .. })
+            ) && self.complete_master_reset(index, agents).is_err()
+            {
+                failed = true;
+            }
+        }
         // Creation and final draining both get bounded round-robin work.
         for step in 0..agents.len().min(TOPICS_PER_TICK) {
             let agent = &agents[(self.next_agent + step) % agents.len()];
@@ -3810,6 +4100,15 @@ impl Router {
     }
 
     fn adopt(&mut self, agent: &Agent, master: bool) -> Result<()> {
+        if self.state.topics.iter().any(|topic| {
+            matches!(&topic.pending, Some(Pending::MasterReset { project, session, window, pane, .. })
+                if agent.project == *project || agent.process_key == topic.process_key
+                    || (agent.tmux_session_id == *session && agent.window == *window && agent.pane == *pane))
+        }) {
+            // A reset with a lost, replaced or ambiguous identity cannot mint a
+            // second Master topic or resurrect the old conversation.
+            return Ok(());
+        }
         if self.state.topics.iter().any(|topic| {
             topic.deleted
                 && (topic.conversation_key == agent.conversation_key
@@ -4597,6 +4896,10 @@ mod tests {
         fail_discovery: bool,
         fail_input: bool,
         reject_input: bool,
+        reset_state_path: Option<PathBuf>,
+        after_reset: Option<Vec<Value>>,
+        after_baseline: Option<Vec<Value>>,
+        break_store_on_baseline: Option<PathBuf>,
         fail_create: bool,
         groups_projects: bool,
         group_creates: Vec<String>,
@@ -6708,6 +7011,16 @@ mod tests {
                     Ok(snapshot)
                 }
                 "read_agent_messages" | "prepare_agent_messages" => {
+                    if name == "prepare_agent_messages"
+                        && let Some(agents) = harness.after_baseline.take()
+                    {
+                        harness.agents = agents;
+                    }
+                    if name == "prepare_agent_messages"
+                        && let Some(path) = &harness.break_store_on_baseline
+                    {
+                        fs::write(path, b"external repair in progress")?;
+                    }
                     let cursor = args["cursor"].as_str().map(str::to_owned);
                     let mut result = harness.batches.get(&cursor).cloned().unwrap_or_else(|| {
                         batch(cursor.as_deref().unwrap_or("baseline"), &[], false)
@@ -6774,6 +7087,24 @@ mod tests {
                     Ok(json!({"id":id,"submitted":true}))
                 }
                 "send_message" | "send_image" => {
+                    if args["text"] == "/new" && args["require_idle"] == true {
+                        if let Some(path) = &harness.reset_state_path {
+                            let state: State = serde_json::from_slice(&fs::read(path)?)?;
+                            assert!(matches!(
+                                state.topics[0].pending,
+                                Some(Pending::MasterReset {
+                                    sequence: 1,
+                                    candidate: None,
+                                    ..
+                                })
+                            ));
+                            assert_eq!(state.offset, Some(2));
+                            assert_eq!(state.topics[0].conversation_key, "conversation-a");
+                        }
+                        if let Some(agents) = harness.after_reset.take() {
+                            harness.agents = agents;
+                        }
+                    }
                     ensure!(!harness.fail_input, "paste receipt lost");
                     if harness.reject_input {
                         return Ok(json!({"id":args["id"],"submitted":false,"rejected":true}));
@@ -6843,6 +7174,446 @@ mod tests {
             Arc::new(AtomicBool::new(false)),
         );
         (directory, harness, router)
+    }
+
+    fn reset_fixture() -> (TempDir, Arc<Mutex<Harness>>, Router) {
+        let (directory, harness, mut router) = platform_fixture("idle", true);
+        router.master_project = "project".into();
+        {
+            let mut h = harness.lock();
+            h.agents[0]["process_key"] = json!(crate::mcp_control::process_key(
+                "owned-socket",
+                "omp",
+                123,
+                "456"
+            ));
+            h.agents[0]["tmux_session_id"] = json!("$1");
+            h.agents[0]["window"] = json!("@1");
+            h.agents[0]["pane"] = json!("%1");
+            h.reset_state_path = Some(directory.path().join("state.json"));
+        }
+        router.tick().unwrap();
+        (directory, harness, router)
+    }
+
+    fn reset_agent(harness: &Arc<Mutex<Harness>>) -> Value {
+        let mut next = harness.lock().agents[0].clone();
+        next["id"] = json!("live-new");
+        next["conversation_key"] = json!("conversation-new");
+        next["session_id"] = json!("session-new");
+        next
+    }
+
+    #[test]
+    fn master_reset_keeps_destination_and_followup_uses_new_session_after_restart() {
+        for root in [false, true] {
+            let (directory, harness, mut router) = reset_fixture();
+            let destination = router.state.topics[0].destination.clone();
+            let process = router.state.topics[0].process_key.clone();
+            let next = reset_agent(&harness);
+            harness.lock().after_reset = Some(vec![next]);
+            update(&mut router, &harness, 1, "/new", root);
+            router.tick().unwrap();
+            assert!(matches!(
+                router.state.topics[0].pending,
+                Some(Pending::MasterReset { .. })
+            ));
+            drop(router);
+            let mut router = open(
+                directory.path().join("state.json"),
+                harness.clone(),
+                "project",
+                Arc::new(AtomicBool::new(false)),
+            );
+            let _ = router.tick();
+            assert_eq!(router.state.topics.len(), 1);
+            assert_eq!(router.state.topics[0].destination, destination);
+            assert_eq!(router.state.topics[0].process_key, process);
+            assert_eq!(router.state.topics[0].conversation_key, "conversation-new");
+            assert!(router.state.topics[0].pending.is_none());
+            assert_eq!(router.state.offset, Some(2));
+            update(&mut router, &harness, 2, "follow-up", false);
+            router.tick().unwrap();
+            let calls = mutations(&harness);
+            assert_eq!(calls.len(), 2);
+            assert_eq!(
+                calls[0].1,
+                json!({"id":"live-a","text":"/new","require_idle":true})
+            );
+            assert_eq!(calls[1].1["id"], "live-new");
+            assert_eq!(calls[1].1["text"], "follow-up");
+            assert_eq!(harness.lock().creates, 1);
+            assert!(resume_calls(&harness).is_empty());
+        }
+    }
+
+    #[test]
+    fn master_reset_uncertain_submission_never_replays_or_restores_previous_session() {
+        let (directory, harness, mut router) = reset_fixture();
+        harness.lock().fail_input = true;
+        update(&mut router, &harness, 1, "/new", false);
+        assert!(router.tick().is_err());
+        drop(router);
+        harness.lock().fail_input = false;
+        let mut router = open(
+            directory.path().join("state.json"),
+            harness.clone(),
+            "project",
+            Arc::new(AtomicBool::new(false)),
+        );
+        for (sequence, text, root) in [
+            (2, "/new", false),
+            (3, "follow-up", false),
+            (4, "root", true),
+        ] {
+            update(&mut router, &harness, sequence, text, root);
+            let _ = router.tick();
+        }
+        let next = reset_agent(&harness);
+        harness.lock().agents.clear();
+        update(&mut router, &harness, 5, "do not resume", false);
+        let _ = router.tick();
+        assert!(matches!(
+            router.state.topics[0].pending,
+            Some(Pending::MasterReset { sequence: 1, .. })
+        ));
+        assert_eq!(mutations(&harness).len(), 1);
+        assert_eq!(harness.lock().creates, 1);
+        assert!(resume_calls(&harness).is_empty());
+        harness.lock().agents = vec![next];
+        let _ = router.tick();
+        assert_eq!(router.state.topics[0].conversation_key, "conversation-new");
+        assert!(router.state.topics[0].pending.is_none());
+        assert_eq!(mutations(&harness).len(), 1);
+    }
+
+    #[test]
+    fn master_reset_rejects_unsafe_requests_and_unknown_process_identity() {
+        for guard in [
+            "running",
+            "approval",
+            "unknown",
+            "question",
+            "process",
+            "placement",
+            "arguments",
+            "reply",
+            "unauthorized",
+            "ambiguous",
+        ] {
+            let (_directory, harness, mut router) = reset_fixture();
+            let mut incoming = rich_update(1, router.state.topics[0].destination.clone().unwrap());
+            incoming.text = Some("/new".into());
+            match guard {
+                "running" | "approval" | "unknown" => {
+                    harness.lock().agents[0]["state"] = json!(guard)
+                }
+                "question" => harness.lock().agents[0]["question_pending"] = json!(true),
+                "process" => {
+                    harness.lock().agents[0]["process_key"] = json!("unknown-process");
+                    router.state.topics[0].process_key = "unknown-process".into();
+                }
+                "placement" => harness.lock().agents[0]["pane"] = json!(""),
+                "arguments" => incoming.text = Some("/new argument".into()),
+                "reply" => incoming.reply_to = Some("old-question".into()),
+                "unauthorized" => incoming.authorized = false,
+                "ambiguous" => {
+                    let mut second = reset_agent(&harness);
+                    second["process_key"] = json!("another-process");
+                    harness.lock().agents.push(second);
+                }
+                _ => unreachable!(),
+            }
+            router.state.offset = Some(2);
+            let _ = router.handle(&incoming);
+            assert!(mutations(&harness).is_empty(), "{guard}");
+            assert!(router.state.topics[0].pending.is_none(), "{guard}");
+        }
+    }
+
+    #[test]
+    fn master_reset_identity_loss_replacement_and_conflicts_cannot_create_topic() {
+        for guard in [
+            "missing",
+            "unknown-session",
+            "replacement",
+            "placement",
+            "provider",
+            "duplicate",
+            "bound",
+            "local-delete",
+        ] {
+            let (_directory, harness, mut router) = reset_fixture();
+            let mut next = reset_agent(&harness);
+            if guard == "bound" {
+                let mut bound = next.clone();
+                bound["project"] = json!("worker");
+                bound["process_key"] = json!("other-process");
+                router
+                    .adopt(&serde_json::from_value(bound).unwrap(), false)
+                    .unwrap();
+            }
+            update(&mut router, &harness, 1, "/new", false);
+            router.tick().unwrap();
+            match guard {
+                "missing" => harness.lock().agents.clear(),
+                "unknown-session" => {
+                    next["session_id"] = json!("");
+                    next["conversation_key"] = next["process_key"].clone();
+                    harness.lock().agents = vec![next];
+                }
+                "replacement" => {
+                    next["process_key"] = json!(crate::mcp_control::process_key(
+                        "owned-socket",
+                        "omp",
+                        124,
+                        "457"
+                    ));
+                    harness.lock().agents = vec![next];
+                }
+                "placement" => {
+                    next["pane"] = json!("%2");
+                    harness.lock().agents = vec![next];
+                }
+                "provider" => {
+                    next["provider"] = json!("codex");
+                    harness.lock().agents = vec![next];
+                }
+                "duplicate" => harness.lock().agents = vec![next.clone(), next],
+                "local-delete" => {
+                    router.local_deletions.insert("conversation-a".into());
+                    assert!(
+                        router
+                            .reset_candidate(0, &[serde_json::from_value(next).unwrap()])
+                            .is_none()
+                    );
+                    continue;
+                }
+                "bound" => harness.lock().agents = vec![next],
+                _ => unreachable!(),
+            }
+            let creates = harness.lock().creates;
+            let _ = router.tick();
+            assert_eq!(
+                router.state.topics[0].conversation_key, "conversation-a",
+                "{guard}"
+            );
+            assert!(
+                matches!(
+                    router.state.topics[0].pending,
+                    Some(Pending::MasterReset { .. })
+                ),
+                "{guard}"
+            );
+            assert_eq!(harness.lock().creates, creates, "{guard}");
+            assert_eq!(mutations(&harness).len(), 1, "{guard}");
+        }
+    }
+
+    #[test]
+    fn master_reset_baseline_race_pins_candidate_and_keeps_old_binding() {
+        let (directory, harness, mut router) = reset_fixture();
+        update(&mut router, &harness, 1, "/new", false);
+        router.tick().unwrap();
+        let next = reset_agent(&harness);
+        let mut raced = next.clone();
+        raced["id"] = json!("racing-handle");
+        raced["conversation_key"] = json!("third-conversation");
+        raced["session_id"] = json!("third-session");
+        harness.lock().agents = vec![next];
+        harness.lock().after_baseline = Some(vec![raced]);
+        assert!(router.tick().is_err());
+        drop(router);
+        let mut router = open(
+            directory.path().join("state.json"),
+            harness.clone(),
+            "project",
+            Arc::new(AtomicBool::new(false)),
+        );
+        let _ = router.tick();
+        assert_eq!(router.state.topics[0].conversation_key, "conversation-a");
+        assert!(matches!(&router.state.topics[0].pending,
+            Some(Pending::MasterReset { candidate: Some(key), .. }) if key == "conversation-new"));
+        assert_eq!(harness.lock().creates, 1);
+        assert_eq!(mutations(&harness).len(), 1);
+    }
+
+    #[test]
+    fn master_reset_explicit_rejection_unblocks_without_changing_identity() {
+        let (_directory, harness, mut router) = reset_fixture();
+        harness.lock().reject_input = true;
+        update(&mut router, &harness, 1, "/new", false);
+        router.tick().unwrap();
+        assert!(router.state.topics[0].pending.is_none());
+        assert_eq!(router.state.topics[0].conversation_key, "conversation-a");
+        harness.lock().reject_input = false;
+        update(&mut router, &harness, 2, "ordinary prompt", false);
+        router.tick().unwrap();
+        assert_eq!(mutations(&harness)[1].1["id"], "live-a");
+        assert_eq!(harness.lock().creates, 1);
+    }
+
+    #[test]
+    fn worker_new_remains_literal_and_worker_creation_is_not_blocked_by_master_reset() {
+        let (_directory, harness, mut router) = reset_fixture();
+        update(&mut router, &harness, 1, "/new", false);
+        router.tick().unwrap();
+        let mut worker = agent("idle");
+        worker["id"] = json!("worker");
+        worker["project"] = json!("unrelated");
+        worker["conversation_key"] = json!("worker-conversation");
+        worker["process_key"] = json!("worker-process");
+        harness.lock().agents.push(worker);
+        let _ = router.tick();
+        let worker = router
+            .state
+            .topics
+            .iter()
+            .find(|topic| topic.conversation_key == "worker-conversation")
+            .unwrap();
+        let mut incoming = rich_update(2, worker.destination.clone().unwrap());
+        incoming.text = Some("/new argument".into());
+        router.state.offset = Some(3);
+        router.handle(&incoming).unwrap();
+        let calls = mutations(&harness);
+        assert_eq!(calls.len(), 2);
+        assert_eq!(calls[1].1["id"], "worker");
+        assert_eq!(calls[1].1["text"], "/new argument");
+        assert!(calls[1].1.get("require_idle").is_none());
+        assert_eq!(harness.lock().creates, 2);
+    }
+
+    #[test]
+    fn master_reset_retains_owner_cursor_but_invalidates_old_controls_and_delivery_state() {
+        let (_directory, harness, mut router) = reset_fixture();
+        let destination = router.state.topics[0].destination.clone().unwrap();
+        router
+            .record_history(&HistoryCursor {
+                destination: destination.clone(),
+                message_id: 42,
+            })
+            .unwrap();
+        router.confirm_delete(0, 0).unwrap();
+        let stale_delete = delete_click(&router, true);
+        {
+            let topic = &mut router.state.topics[0];
+            topic.latest_reply = Some("old-final".into());
+            topic.running = Some(RunningMessage {
+                process_key: topic.process_key.clone(),
+                turn_id: Some("old-turn".into()),
+                message_id: Some("old-running".into()),
+                uncertain: false,
+            });
+            topic.control = Some(StatusControl {
+                process_key: topic.process_key.clone(),
+                token: "a".repeat(32),
+            });
+            topic.progress.push(Progress {
+                message_id: "old-final".into(),
+                chunks: 1,
+                total_chunks: 2,
+                fingerprint: "a".repeat(64),
+            });
+            topic.question_menus.push("old-question".into());
+        }
+        let next = reset_agent(&harness);
+        let mut incoming = rich_update(1, destination.clone());
+        incoming.text = Some("/new".into());
+        router.state.offset = Some(2);
+        router.handle(&incoming).unwrap();
+        harness.lock().agents = vec![next];
+        let agents = router.discover().unwrap();
+        router.complete_master_reset(0, &agents).unwrap();
+        let topic = &router.state.topics[0];
+        assert_eq!(topic.destination.as_ref(), Some(&destination));
+        assert!(topic.progress.is_empty());
+        assert!(topic.running.is_none());
+        assert!(topic.control.is_none());
+        assert!(topic.latest_reply.is_none());
+        assert_eq!(topic.question_menus, ["old-question"]);
+        assert_eq!(router.state.history[0].message_id, 42);
+        router.handle(&stale_delete).unwrap();
+        let mut stale_reply = rich_update(3, destination);
+        stale_reply.text = Some("old answer".into());
+        stale_reply.reply_to = Some("old-question".into());
+        router.handle(&stale_reply).unwrap();
+        assert!(harness.lock().deleted_topics.is_empty());
+        assert_eq!(mutations(&harness).len(), 1);
+        assert_eq!(router.state.topics[0].conversation_key, "conversation-new");
+    }
+
+    #[test]
+    fn master_reset_checkpoint_rejects_unbounded_or_unpinned_authority() {
+        let (_directory, harness, mut router) = reset_fixture();
+        update(&mut router, &harness, 1, "/new", false);
+        router.tick().unwrap();
+        router.state.validate(router.transport.as_ref()).unwrap();
+        let original = serde_json::to_value(&router.state).unwrap();
+        for (field, value) in [
+            ("sequence", json!(-1)),
+            ("sequence", json!(2)),
+            ("project", json!("")),
+            ("project", json!("p".repeat(8193))),
+            ("session", json!("")),
+            ("window", json!("w".repeat(257))),
+            ("pane", json!("\n")),
+            ("candidate", json!("conversation-a")),
+            ("candidate", json!("c".repeat(8193))),
+        ] {
+            let mut changed = original.clone();
+            changed["topics"][0]["pending"][field] = value;
+            let state: State = serde_json::from_value(changed).unwrap();
+            assert!(
+                state.validate(router.transport.as_ref()).is_err(),
+                "{field}"
+            );
+        }
+        for process in [
+            "unknown",
+            "muxscope:process:v1/1:s/3:omp/1:0/1:1",
+            "muxscope:process:v1/1:s/3:omp/1:1/0:",
+        ] {
+            let mut changed = original.clone();
+            changed["topics"][0]["process_key"] = json!(process);
+            let state: State = serde_json::from_value(changed).unwrap();
+            assert!(
+                state.validate(router.transport.as_ref()).is_err(),
+                "{process}"
+            );
+        }
+    }
+
+    #[test]
+    fn master_reset_requires_durable_intent_before_any_submission() {
+        let (directory, harness, mut router) = reset_fixture();
+        let mut incoming = rich_update(1, router.state.topics[0].destination.clone().unwrap());
+        incoming.text = Some("/new".into());
+        router.state.offset = Some(2);
+        let path = directory.path().join("state.json");
+        fs::write(&path, b"external repair in progress").unwrap();
+        assert!(router.handle(&incoming).is_err());
+        assert!(mutations(&harness).is_empty());
+        assert_eq!(fs::read(&path).unwrap(), b"external repair in progress");
+        assert!(router.active().is_err());
+    }
+
+    #[test]
+    fn master_reset_failed_handoff_commit_disables_routing_without_overwriting_external_state() {
+        let (directory, harness, mut router) = reset_fixture();
+        update(&mut router, &harness, 1, "/new", false);
+        router.tick().unwrap();
+        let next = reset_agent(&harness);
+        harness.lock().agents = vec![next];
+        let path = directory.path().join("state.json");
+        harness.lock().break_store_on_baseline = Some(path.clone());
+        let agents = router.discover().unwrap();
+        assert!(router.complete_master_reset(0, &agents).is_err());
+        assert!(router.active().is_err());
+        let mut incoming = rich_update(2, router.state.topics[0].destination.clone().unwrap());
+        incoming.text = Some("must not submit".into());
+        assert!(router.handle(&incoming).is_err());
+        assert_eq!(mutations(&harness).len(), 1);
+        assert_eq!(fs::read(&path).unwrap(), b"external repair in progress");
     }
 
     fn status_click(router: &Router, action: &str) -> Incoming {

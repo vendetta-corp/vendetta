@@ -2202,6 +2202,7 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                         "The tmux server changed while refreshing; waiting for a fresh snapshot."
                     );
                     monitor.refresh(&mut panes);
+                    worker_tmux.observe_master_start(&server, &panes);
                     let history =
                         crate::history::refresh(&server, &panes, history_config.max_entries);
                     Ok((panes, history, server))

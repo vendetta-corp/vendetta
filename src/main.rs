@@ -119,6 +119,8 @@ fn main() -> Result<()> {
     if matches!(cli.command, Some(Action::InstallOpencode)) {
         return hooks::install_opencode();
     }
+    let config = config::Config::load(cli.config.clone())?;
+    master_start::configure(&config.messaging, cli.config.clone())?;
     if let Some(Action::Schedule { command }) = cli.command {
         return scheduling::command(cli.socket, command);
     }
@@ -143,7 +145,7 @@ fn main() -> Result<()> {
         Some(Action::Hud { command }) => hud::command(tmux, cli.config, command),
         Some(Action::Tabs { command }) => tabs::command(tmux, cli.config, command),
         _ => {
-            let mut config = config::Config::load(cli.config)?;
+            let mut config = config;
             if let Some(focus) = cli.focus {
                 config.focus = focus;
             }

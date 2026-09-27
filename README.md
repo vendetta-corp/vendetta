@@ -592,6 +592,20 @@ restart creates a new topic. Duplicate identities block routing rather than
 guessing. A uniquely matching `master_project` assigns the **Master** role and
 topic name to that agent, regardless of provider; it does not own Telegram.
 
+The configured Master project is a singleton on `messaging.socket`. Muxscope's
+MCP creation, chooser/history restoration, scheduling, and automatic startup
+refuse a second live or starting Master. Unknown occupied panes and unsettled
+launches block creation rather than guessing. Ordinary worker projects are
+unaffected. A schedule pinned to an older Master conversation cannot silently
+restore a second Master or redirect its prompt into a different conversation.
+
+In a live, idle **OMP Master** topic, `/new` resets the conversation **in the same
+process and Telegram topic**. Subsequent messages reach the new conversation;
+the old transcript stays saved. Native questions and approvals must be resolved
+locally first. Muxscope checkpoints the reset before submission and verifies the
+new conversation against the same exact process. During an unresolved reset,
+input stays blocked; restarts never repeat the reset or create another topic.
+
 To start a missing Master when a prompt arrives in General/root chat, configure:
 
 ```toml
@@ -644,7 +658,8 @@ General-chat prompt to start the Master again.
   `/command@ThisBot` removes only this bot's suffix; commands addressed to other
   bots are ignored. Send commands separately from media and reply messages.
   Provider questions, approvals, identity checks, and uncertain-input guards
-  remain active. This does not add special `/new` conversation lifecycle handling.
+  remain active. The OMP Master `/new` behavior is described above; ordinary
+  worker commands retain their provider's behavior.
   Telegram menu entries are optional: add `queue - Queue a prompt in OMP` and
   `transcribe - Read the latest delivered final aloud` through BotFather's
   `/setcommands`; the commands work without menu registration.

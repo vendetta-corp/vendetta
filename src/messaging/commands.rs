@@ -125,6 +125,12 @@ pub(super) fn parse<'a>(text: &'a str, bot: Option<&str>) -> Parsed<'a> {
     }
 }
 
+// Detection only: workers retain literal provider command routing. Master reset
+// validates the normalized command and rejects arguments.
+pub(super) fn new_command(text: &str) -> bool {
+    text.split_whitespace().next() == Some("/new")
+}
+
 pub(super) fn help() -> String {
     let mut text = String::from("Agent messaging commands:\n");
     for command in COMMANDS {
@@ -138,6 +144,7 @@ pub(super) fn help() -> String {
             command.description
         ));
     }
+    text.push_str("/new — In the live configured Telegram OMP Master, resets the conversation in the same process and topic. Requires idle input with no arguments, native question or approval; uncertain resets are never repeated. Worker commands retain normal provider behavior.\n");
     text.push_str("\nUnknown slash commands are sent literally through normal guarded agent input. Send commands separately from media and replies. Text, voice and photos use normal input; native questions, approvals, identity and uncertain-delivery guards remain active. Root messages require a unique configured Master. Provider approvals remain local. Ordinary exit and Telegram /stop preserve conversations; a new prompt can restore the exact saved conversation. Uncertain operations are never replayed.");
     text
 }

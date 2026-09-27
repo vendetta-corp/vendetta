@@ -6,6 +6,7 @@ After cargo test --locked and cargo build --release --locked:
 No credentials, real Telegram calls, or user tmux servers are used.
 """
 import argparse
+import concurrent.futures
 import fcntl
 import http.server
 import json
@@ -14,6 +15,7 @@ from pathlib import Path
 import pty
 import select
 import shlex
+import signal
 import shutil
 import struct
 import subprocess
@@ -27,6 +29,7 @@ from tmux_message_resume import wait_for
 
 ROOT = Path(__file__).resolve().parents[1]
 TEST = 'messaging::router::lifecycle_smoke::telegram_owned_lifecycle_smoke'
+MASTER_TEST = 'messaging::router::lifecycle_smoke::telegram_owned_master_reset_smoke'
 PROMPT = 'Resume this exact stopped conversation. Literal #{pane_id}; once.'
 
 
@@ -92,7 +95,8 @@ def main():
                 with lock:
                     api_requests.append((method, payload))
                     if method == 'getMe':
-                        result = {'id': 123, 'is_bot': True, 'has_topics_enabled': True}
+                        result = {'id': 123, 'is_bot': True, 'has_topics_enabled': True,
+                                  'username': 'OwnedLifecycleBot'}
                     elif method == 'getUpdates':
                         result = [u for u in updates if u['update_id'] >= payload.get('offset', 0)]
                     elif method == 'createForumTopic':
@@ -165,6 +169,9 @@ def main():
                    XDG_CONFIG_HOME=str(root / 'config'), TERM='xterm-256color',
                    PATH=str(root / 'bin') + os.pathsep + env['PATH'])
         socket = str(root / 'tmux.sock')
+        (root / 'config/muxscope').mkdir()
+        (root / 'config/muxscope/config.toml').write_text(
+            '[messaging]\nmaster_project = "owned-master"\nsocket = ' + json.dumps(socket) + '\n')
         tmux = [str(root / 'bin/tmux'), '-S', socket]
         rpc = smoke = None
         client = None
@@ -217,7 +224,8 @@ def main():
                     assert smoke.poll() is None, 'Rust driver exited; inspect captured smoke output'
                     assert not errors, errors
                     path = root / 'status.json'
-                    return json.loads(path.read_text()) if path.exists() else {}
+                    current = json.loads(path.read_text()) if path.exists() else {}
+                    return current if current.get('router_pid') == smoke.pid else {}
 
                 state = wait_for(lambda: (s if len(s.get('topics', [])) == 2 else None)
                                  if (s := status()) else None, 'Router did not bind both topics')
@@ -407,6 +415,176 @@ def main():
                 assert smoke.wait(timeout=15) == 0
                 smoke_log.seek(0)
                 print(smoke_log.read())
+
+                # A configured Master is a singleton even during concurrent startup.
+                master_shell = subprocess.check_output(tmux + [
+                    'new-session', '-d', '-P', '-F', '#{pane_id}', '-s', 'owned-master',
+                    '-c', str(root / 'project'), '/bin/sh', '-i'], env=env, text=True).strip()
+                wait_for(lambda: subprocess.check_output(tmux + [
+                    'display-message', '-p', '-t', master_shell, '#{pane_current_command}'],
+                    env=env, text=True).strip() == 'sh', 'Owned Master shell did not become idle')
+                create = {'provider': 'omp', 'project': 'owned-master', 'cwd': str(root / 'project')}
+                with (root / 'second-mcp.log').open('wb') as second_log:
+                    other_rpc = tmux_mcp.Rpc(socket, env, second_log, lambda: None)
+                    other_rpc.initialize()
+                    try:
+                        barrier = threading.Barrier(2)
+
+                        def create_master(connection):
+                            barrier.wait(timeout=5)
+                            return connection.request('tools/call', {
+                                'name': 'create_agent', 'arguments': create})
+
+                        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+                            results = list(pool.map(create_master, (rpc, other_rpc)))
+                        assert sum(not result.get('isError') for result in results) == 1, results
+                        rejected = next(result for result in results if result.get('isError'))
+                        assert 'master' in rejected['content'][0]['text'].lower(), rejected
+                    finally:
+                        other_rpc.close()
+
+                def live_master():
+                    agents = call('list_agents')['agents']
+                    masters = [a for a in agents if a['project'] == 'owned-master']
+                    assert len(masters) <= 1, masters
+                    return masters[0] if masters and masters[0]['state'] in ('idle', 'input') else None
+
+                def saved_session(path):
+                    with path.open() as source:
+                        header = json.loads(source.readline())
+                        if header.get('type') == 'title':
+                            header = json.loads(source.readline())
+                    return header.get('id') if header.get('type') == 'session' else None
+
+                def seed_master(prompt):
+                    agent = wait_for(live_master, 'Singleton Master did not become ready')
+                    wait_for(lambda: call('read_agent', {
+                        'id': agent['id'], 'lines': 1, 'check_input': True}).get('input_ready'),
+                        'Master native input bridge did not become ready')
+                    count = len(model_requests)
+                    assert call('send_message', {'id': agent['id'], 'text': prompt})['submitted']
+                    wait_for(lambda: len(model_requests) == count + 1, 'Master seed missed local model')
+                    return wait_for(live_master, 'Master seed did not finish')
+
+                # Retain a genuinely exited Master conversation for restore guards.
+                retired = seed_master('OWNED_RETIRED_MASTER')
+                retired_file = next(p for p in (root / 'sessions').rglob('*.jsonl')
+                                    if saved_session(p) == retired['session_id'])
+                call('list_history')
+                os.kill(retired['pid'], signal.SIGTERM)
+                wait_for(lambda: not any(a['project'] == 'owned-master'
+                                         for a in call('list_agents')['agents']),
+                         'Owned previous Master did not exit')
+                wait_for(lambda: any(h['session_id'] == retired['session_id'] and h['exited']
+                                     for h in call('list_history')['entries']),
+                         'Exited Master history was not retained')
+                call('create_agent', create)
+                seed_prompt = 'OWNED_MASTER_CONTEXT_BEFORE_RESET'
+                original = seed_master(seed_prompt)
+                assert original['session_id'] != retired['session_id']
+                original_files = [p for p in (root / 'sessions').rglob('*.jsonl')
+                                  if saved_session(p) == original['session_id']]
+                assert len(original_files) == 1, original_files
+
+                def start_master_router():
+                    return subprocess.Popen(
+                        [str(unit_binary), '--exact', MASTER_TEST, '--ignored', '--nocapture'],
+                        env=smoke_env, cwd=ROOT, stdout=smoke_log, stderr=subprocess.STDOUT)
+
+                smoke = start_master_router()
+
+                def bound_master():
+                    s = status()
+                    agents = [a for a in s.get('agents', []) if a['project'] == 'owned-master']
+                    topics = [t for t in s.get('topics', []) if not t['deleted']]
+                    if len(agents) == len(topics) == 1:
+                        agent, topic = agents[0], topics[0]
+                        if (agent['conversation_key'] == topic['conversation_key']
+                                and not topic['pending'] and not topic['rename_pending']):
+                            return agent, topic
+                    return None
+
+                original, topic = wait_for(bound_master, 'Master topic did not bind')
+                thread_id = int(topic['destination']['thread'])
+                original_process = original['process_key']
+                original_pane = original['pane']
+                creates = sum(method == 'createForumTopic' for method, _ in api_requests)
+                assert creates == 3, creates
+
+                def reset_in_place(previous, command='/new'):
+                    inject(command)
+
+                    def changed():
+                        pair = bound_master()
+                        return pair if pair and pair[0]['session_id'] != previous['session_id'] else None
+
+                    current, current_topic = wait_for(changed, 'Master reset did not retain its topic')
+                    assert current['process_key'] == original_process
+                    assert current['pane'] == original_pane
+                    assert int(current_topic['destination']['thread']) == thread_id
+                    assert 'Master' in current_topic['name']
+                    assert sum(method == 'createForumTopic' for method, _ in api_requests) == creates
+                    return current
+
+                current = reset_in_place(original)
+                assert all(saved_session(path) == original['session_id']
+                           and seed_prompt in path.read_text() for path in original_files)
+                baseline = len(model_requests)
+                follow_up = 'OWNED_MASTER_FOLLOWUP_AFTER_RESET'
+                inject(follow_up)
+                wait_for(lambda: len(model_requests) == baseline + 1, 'Fresh Master missed follow-up')
+                request_text = json.dumps(model_requests[-1])
+                assert follow_up in request_text and seed_prompt not in request_text
+                reply = f'OWNED_LIFECYCLE_REPLY_{baseline + 1}'
+                wait_for(lambda: any(method == 'sendMessage'
+                                    and payload.get('message_thread_id') == thread_id
+                                    and reply in payload.get('text', '')
+                                    for method, payload in api_requests),
+                         'Fresh Master reply missed original Telegram topic')
+                wait_for(live_master, 'Fresh Master did not finish')
+
+                # Exact old-conversation restore must not create another Master.
+                archived = next(h for h in call('list_history')['entries']
+                                if h['session_id'] == retired['session_id'] and h['exited'])
+                rejected = rpc.request('tools/call', {
+                    'name': 'resume_agent', 'arguments': {'id': archived['id']}})
+                assert rejected.get('isError'), rejected
+                assert 'master' in rejected['content'][0]['text'].lower(), rejected
+                scheduled = [str(tmux_mcp.BINARY), '--socket', socket, 'schedule']
+                subprocess.run(scheduled + [
+                    'add', '--id', 'old-master', '--cron', '* * * * *',
+                    '--provider', 'omp', '--session-id', retired['session_id'],
+                    '--session-file', str(retired_file), '--cwd', str(root / 'project'),
+                    '--tmux-session', 'owned-master', '--prompt', 'Never fork the old Master.'],
+                    env=env, check=True, capture_output=True, text=True)
+                before_panes = subprocess.check_output(
+                    tmux + ['list-panes', '-a', '-F', '#{pane_id}'], env=env, text=True)
+                outcome = subprocess.run(scheduled + ['run-now', '--id', 'old-master'],
+                                         env=env, check=True, capture_output=True, text=True)
+                assert json.loads(outcome.stdout)[0]['status'] in ('failed', 'uncertain'), outcome.stdout
+                history = subprocess.run(scheduled + ['history', '--id', 'old-master'],
+                                         env=env, check=True, capture_output=True, text=True)
+                assert 'master' in json.loads(history.stdout)[0]['error'].lower(), history.stdout
+                assert subprocess.check_output(
+                    tmux + ['list-panes', '-a', '-F', '#{pane_id}'], env=env, text=True) == before_panes
+                assert live_master()['process_key'] == original_process
+                assert len(model_requests) == baseline + 1
+                print('PASS concurrent Master creation, old-history restore and scheduled resume enforce singleton')
+
+                # A fresh router must retain the same binding and accept another explicit reset.
+                wait_for(bound_master, 'Master checkpoint remained busy')
+                smoke.terminate()
+                smoke.wait(timeout=10)
+                smoke = start_master_router()
+                wait_for(bound_master, 'Restart lost Master topic')
+                reset_in_place(current, '/new@OwnedLifecycleBot')
+                assert len(model_requests) == baseline + 1, 'Reset/restart replayed model input'
+                assert all(path.exists() for path in original_files), 'Reset deleted old saved conversation'
+                (root / 'master-reset-finish').write_text('done')
+                assert smoke.wait(timeout=15) == 0
+                smoke_log.seek(0)
+                print(smoke_log.read())
+                print('PASS /new keeps exact Master PID and Telegram topic; fresh context, reply delivery, restart, repeated reset')
         finally:
             if client is not None:
                 subprocess.run(tmux + ['detach-client', '-s', 'chooser-home'], env=env,

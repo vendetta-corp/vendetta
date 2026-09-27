@@ -485,7 +485,7 @@ fn tools() -> Vec<Value> {
         ),
         tool(
             "create_agent",
-            "Start a provider without an initial prompt in a detached fresh window. With tmux_session, use that exact list_tmux_sessions handle; missing/stale targets fail without fallback. With new_session_name, deliberately create a NEW named session; collisions fail. These options are mutually exclusive. By default reuse the session whose name exactly equals project, otherwise create that named session; never infer placement from titles or cwd. project is a label, not a provider conversation ID, and never renames a selected session. Returns exact tmux_session_id/window/pane and target; call list_agents after startup. Do not blindly retry.",
+            "Start a provider without an initial prompt in a detached fresh window. With tmux_session, use that exact list_tmux_sessions handle; missing/stale targets fail without fallback. With new_session_name, deliberately create a NEW named session; collisions fail. These options are mutually exclusive. By default reuse the session whose name exactly equals project, otherwise create that named session; never infer placement from titles or cwd. project is a label, not a provider conversation ID, and never renames a selected session. The configured Master project is a singleton: a live, starting, or uncertain Master blocks another launch. Returns exact tmux_session_id/window/pane and target; call list_agents after startup. Do not blindly retry.",
             json!({
                 "provider": {"type": "string", "enum": ["codex", "omp", "claude", "opencode"]},
                 "cwd": {"type": "string", "pattern": "^/", "description": "Absolute existing working directory"},
@@ -509,7 +509,7 @@ fn tools() -> Vec<Value> {
         ),
         tool(
             "resume_agent",
-            "Resume an exited agent using a history handle. Returns the exact tmux target; call list_agents after startup to discover its live handle. Do not blindly retry.",
+            "Resume an exited agent using a history handle. The configured Master project cannot restore an older conversation while another Master is live or starting; never silently retarget it. Returns the exact tmux target; call list_agents after startup to discover its live handle. Do not blindly retry.",
             json!({"id": history_id}),
             &["id"],
             false,

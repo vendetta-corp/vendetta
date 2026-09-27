@@ -276,6 +276,18 @@ impl Tmux {
             String::new()
         };
         let original = restore_session(&entry, &server, &sessions);
+        let project = original
+            .and_then(|session| {
+                sessions.lines().find_map(|line| {
+                    let (id, name) = line.split_once('\x1f')?;
+                    (id == session).then_some(name)
+                })
+            })
+            .unwrap_or(&entry.project);
+        let master = self.master_guard(project)?;
+        if master.is_some() {
+            self.ensure_master_absent(project)?;
+        }
         let window = entry
             .tab
             .split_once(": ")
@@ -357,6 +369,10 @@ impl Tmux {
         }
         args.extend(["--", &executable]);
         args.extend(resume);
+        if let Some(guard) = &master {
+            self.ensure_master_absent(project)?;
+            guard.claim(project)?;
+        }
         let (target, condition) = if let Some(socket_and_pid) = &socket_and_pid {
             // if-shell parses tmux commands, not a shell; preserve every argv.
             let mut command = args
@@ -423,6 +439,9 @@ impl Tmux {
             let command = format!("move-window -s {source} -t {destination}");
             let _ = self.call(&["if-shell", "-F", &condition, &command]);
         }
+        if let Some(guard) = &master {
+            guard.record(&self.master_receipt(&target)?)?;
+        }
         Ok(target)
     }
 
@@ -484,18 +503,163 @@ impl Tmux {
         destination: LaunchDestination<'_>,
         command: &[&str],
     ) -> Result<String> {
+        let project = self.launch_project(&destination)?;
+        let guard = self.master_guard(&project)?;
+        if let Some(guard) = &guard {
+            return self.launch_master_command(guard, &project, cwd, destination, command);
+        }
+        validate_launch(cwd, command)?;
+        self.launch_command_unchecked(cwd, destination, command)
+    }
+
+    fn master_guard(&self, project: &str) -> Result<Option<crate::master_start::Guard>> {
+        if crate::master_start::project(&self.socket)? == Some(project) {
+            Ok(Some(crate::master_start::Guard::acquire(
+                &self.socket,
+                project,
+            )?))
+        } else {
+            Ok(None)
+        }
+    }
+
+    fn launch_project(&self, destination: &LaunchDestination<'_>) -> Result<String> {
+        match destination {
+            LaunchDestination::New { name } => {
+                ensure!(
+                    !name.is_empty()
+                        && !name.starts_with('-')
+                        && !name.contains([':', '.'])
+                        && !name.chars().any(char::is_control),
+                    "Invalid new tmux session name"
+                );
+                Ok((*name).to_owned())
+            }
+            LaunchDestination::Existing { server, session_id } => {
+                ensure!(exact_id(session_id, '$'), "Invalid exact tmux session ID");
+                let current = self.call(&["display-message", "-p", "#{socket_path},#{pid}"])?;
+                ensure!(
+                    crate::history::server_identity(current.trim()) == *server,
+                    "Selected tmux server changed; refresh session discovery"
+                );
+                let sessions =
+                    self.call(&["list-sessions", "-F", "#{session_id}\x1f#{session_name}"])?;
+                sessions
+                    .lines()
+                    .find_map(|line| {
+                        let (id, name) = line.split_once('\x1f')?;
+                        (id == *session_id).then(|| name.to_owned())
+                    })
+                    .context("Selected tmux session disappeared; refresh session discovery")
+            }
+        }
+    }
+
+    /// Caller already holds the shared durable lock (automatic startup uses
+    /// this entry point to avoid acquiring the same lock twice).
+    pub(crate) fn launch_master_command(
+        &self,
+        guard: &crate::master_start::Guard,
+        project: &str,
+        cwd: &str,
+        destination: LaunchDestination<'_>,
+        command: &[&str],
+    ) -> Result<String> {
+        validate_launch(cwd, command)?;
         ensure!(
-            Path::new(cwd).is_absolute()
-                && Path::new(cwd).is_dir()
-                && !cwd.chars().any(char::is_control),
-            "cwd must be an existing absolute directory"
+            self.launch_project(&destination)? == project,
+            "Master launch destination changed"
         );
+        self.ensure_master_absent(project)?;
+        guard.claim(project)?;
+        let target = self.launch_command_unchecked(cwd, destination, command)?;
+        guard.record(&self.master_receipt(&target)?)?;
+        Ok(target)
+    }
+
+    pub(crate) fn ensure_master_absent(&self, project: &str) -> Result<()> {
+        if !self.server_running()? {
+            return Ok(());
+        }
+        let mut panes = self.panes()?;
+        crate::codex::Monitor::default().refresh(&mut panes);
+        let processes = crate::codex::processes();
         ensure!(
-            !command.is_empty()
-                && !command[0].is_empty()
-                && command.iter().all(|arg| !arg.contains('\0')),
-            "Launch command must be nonempty argv without NUL bytes"
+            processes.contains_key(&std::process::id()),
+            "Master process discovery unavailable; refusing launch"
         );
+        ensure_master_panes_absent(project, panes.iter(), &processes)
+    }
+
+    pub(crate) fn master_receipt(&self, target: &str) -> Result<crate::master_start::Receipt> {
+        let raw = self.call(&["display-message", "-p", "#{socket_path},#{pid}"])?;
+        let server = crate::history::server_identity(raw.trim());
+        let panes = self.panes()?;
+        let pane = panes
+            .iter()
+            .find(|pane| {
+                !pane.dead && format!("{}:{}.{}", pane.session, pane.window, pane.id) == target
+            })
+            .context("Master launch target disappeared; startup is uncertain")?;
+        let pane_start = crate::codex::process_start(pane.pid);
+        ensure!(
+            !server.is_empty() && !pane_start.is_empty(),
+            "Master pane process identity unavailable"
+        );
+        Ok(crate::master_start::Receipt {
+            target: target.into(),
+            server,
+            pane_pid: pane.pid,
+            pane_start,
+        })
+    }
+
+    /// Observation may settle only the exact recorded launch after its provider
+    /// has a ready conversation. Contention or errors keep the durable fence;
+    /// discovery must never adopt a different process or replay a launch.
+    pub(crate) fn observe_master_start(&self, server: &str, panes: &[Pane]) {
+        let Ok(Some(project)) = crate::master_start::project(&self.socket) else {
+            return;
+        };
+        let mut agents = panes
+            .iter()
+            .filter(|pane| !pane.dead && pane.session_name == project)
+            .flat_map(|pane| pane.agents.iter().map(move |agent| (pane, agent)));
+        let Some((pane, agent)) = agents.next() else {
+            return;
+        };
+        if agents.next().is_some()
+            || agent.session_id.is_empty()
+            || agent.question_pending
+            || !matches!(
+                agent.state,
+                crate::codex::State::Input | crate::codex::State::Idle
+            )
+            || crate::codex::process_start(agent.pid).is_empty()
+        {
+            return;
+        }
+        let Ok(guard) = crate::master_start::Guard::acquire(&self.socket, project) else {
+            return;
+        };
+        if !guard.pending().unwrap_or(true) {
+            return;
+        }
+        let target = format!("{}:{}.{}", pane.session, pane.window, pane.id);
+        if let Ok(receipt) = self.master_receipt(&target)
+            && receipt.server == server
+            && receipt.pane_pid == pane.pid
+        {
+            let _ = guard.confirm(&receipt);
+        }
+    }
+
+    fn launch_command_unchecked(
+        &self,
+        cwd: &str,
+        destination: LaunchDestination<'_>,
+        command: &[&str],
+    ) -> Result<String> {
         let cwd = cwd.replace('#', "##");
         let (existing, selection, server_pid) = match destination {
             LaunchDestination::Existing { server, session_id } => {
@@ -605,6 +769,48 @@ impl Tmux {
         self.call(&args)?;
         Ok(())
     }
+}
+
+fn validate_launch(cwd: &str, command: &[&str]) -> Result<()> {
+    ensure!(
+        Path::new(cwd).is_absolute()
+            && Path::new(cwd).is_dir()
+            && !cwd.chars().any(char::is_control),
+        "cwd must be an existing absolute directory"
+    );
+    ensure!(
+        !command.is_empty()
+            && !command[0].is_empty()
+            && command.iter().all(|arg| !arg.contains('\0')),
+        "Launch command must be nonempty argv without NUL bytes"
+    );
+    Ok(())
+}
+
+/// A snapshot agent is authoritative even when tmux reports a shell. Without
+/// an agent identity, only a verified empty shell is safe: a child or non-shell
+/// root can be a provider still starting, or one whose identity was lost.
+pub(crate) fn ensure_master_panes_absent<'a>(
+    project: &str,
+    panes: impl Iterator<Item = &'a Pane>,
+    processes: &std::collections::HashMap<u32, (u32, String)>,
+) -> Result<()> {
+    for pane in panes.filter(|pane| pane.session_name == project && !pane.dead) {
+        ensure!(
+            pane.agents.is_empty(),
+            "Master project {project} already has a live agent in {}; use the current Master rather than launching or restoring another conversation",
+            pane.id
+        );
+        let (_, command) = processes
+            .get(&pane.pid)
+            .context("Master pane process identity unavailable; inspect it before retrying")?;
+        ensure!(
+            is_shell(command) && !processes.values().any(|(parent, _)| *parent == pane.pid),
+            "Master project {project} has a live or unidentified process in {}; inspect the current Master before launching or restoring another conversation",
+            pane.id
+        );
+    }
+    Ok(())
 }
 
 fn exact_id(value: &str, prefix: char) -> bool {
@@ -894,6 +1100,117 @@ fn parse_pane(line: &str) -> Result<Pane> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn master_pane() -> Pane {
+        parse_pane(
+            &[
+                "$1",
+                "configured-master",
+                "0",
+                "0",
+                "@1",
+                "0",
+                "Master",
+                "1",
+                "%1",
+                "0",
+                "1",
+                "100",
+                "fish",
+                "/tmp",
+                "0",
+                "Master",
+            ]
+            .join("\x1f"),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn master_launch_and_old_restore_reject_live_nested_replacement() {
+        let mut pane = master_pane();
+        pane.agents.push(Agent {
+            provider: "omp".into(),
+            title: "Master".into(),
+            pid: 102,
+            session_id: "replacement-conversation".into(),
+            state: crate::codex::State::Input,
+            question_pending: false,
+            detail: String::new(),
+            updated_ms: 0,
+            source: "hook".into(),
+        });
+        let processes = [
+            (100, (1, "fish".into())),
+            (101, (100, "fish".into())),
+            (102, (101, "omp".into())),
+        ]
+        .into();
+        let error =
+            ensure_master_panes_absent("configured-master", [&pane].into_iter(), &processes)
+                .unwrap_err()
+                .to_string();
+        assert!(error.contains("already has a live agent"));
+        assert!(
+            ensure_master_panes_absent(
+                "configured-master",
+                [&pane].into_iter(),
+                &Default::default()
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn master_process_only_and_starting_children_block_launch() {
+        let pane = master_pane();
+        for processes in [
+            [(100, (1, "omp".into()))].into(),
+            [
+                (100, (1, "fish".into())),
+                (101, (100, "fish".into())),
+                (102, (101, "omp".into())),
+            ]
+            .into(),
+            [(100, (1, "fish".into())), (101, (100, "env".into()))].into(),
+            std::collections::HashMap::new(),
+        ] {
+            assert!(
+                ensure_master_panes_absent("configured-master", [&pane].into_iter(), &processes)
+                    .is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn master_absence_allows_empty_shell_dead_pane_and_ordinary_projects() {
+        let mut pane = master_pane();
+        let processes = [(100, (1, "fish".into()))].into();
+        assert!(
+            ensure_master_panes_absent("configured-master", [&pane].into_iter(), &processes)
+                .is_ok()
+        );
+        pane.dead = true;
+        assert!(
+            ensure_master_panes_absent(
+                "configured-master",
+                [&pane].into_iter(),
+                &Default::default()
+            )
+            .is_ok()
+        );
+        pane.dead = false;
+        pane.session_name = "ordinary-workers".into();
+        assert!(
+            ensure_master_panes_absent(
+                "configured-master",
+                [&pane].into_iter(),
+                &Default::default()
+            )
+            .is_ok()
+        );
+    }
+
     #[test]
     fn names_and_paths_are_not_shell_parsed() {
         let line = [

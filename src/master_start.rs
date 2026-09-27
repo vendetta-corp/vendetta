@@ -12,6 +12,57 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
+/// Loaded once from the CLI-selected configuration before any managed workers
+/// or controls are created. Socket scope is explicit; names on other servers
+/// are ordinary projects.
+struct Configuration {
+    socket: Option<PathBuf>,
+    project: String,
+    path: Option<PathBuf>,
+}
+
+impl Configuration {
+    fn project_for(&self, socket: &Path) -> Result<Option<&str>> {
+        if self.project.is_empty()
+            || (self.socket.as_deref() != Some(socket)
+                && self.socket.as_deref() != Some(absolute(socket)?.as_path()))
+        {
+            return Ok(None);
+        }
+        Ok(Some(&self.project))
+    }
+}
+
+static CONFIGURATION: std::sync::OnceLock<Configuration> = std::sync::OnceLock::new();
+
+pub(crate) fn configure(
+    settings: &crate::messaging::Settings,
+    path: Option<PathBuf>,
+) -> Result<()> {
+    let socket = settings.socket.as_deref().map(absolute).transpose()?;
+    let path = path.as_deref().map(absolute).transpose()?;
+    CONFIGURATION
+        .set(Configuration {
+            socket,
+            project: settings.master_project.clone(),
+            path,
+        })
+        .map_err(|_| anyhow::anyhow!("Master configuration was already initialized"))
+}
+
+pub(crate) fn config_path() -> Option<&'static Path> {
+    CONFIGURATION
+        .get()
+        .and_then(|config| config.path.as_deref())
+}
+
+pub(crate) fn project(socket: &Path) -> Result<Option<&'static str>> {
+    let Some(config) = CONFIGURATION.get() else {
+        return Ok(None);
+    };
+    config.project_for(socket)
+}
+
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Settings {
@@ -72,6 +123,13 @@ pub(crate) struct Guard {
     _lock: File,
 }
 
+impl Drop for Guard {
+    fn drop(&mut self) {
+        // Forked children can briefly retain the descriptor before exec.
+        let _ = self._lock.unlock();
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Confirmation {
@@ -121,6 +179,10 @@ impl Guard {
         lock.try_lock()
             .context("Master startup is already in progress; do not replay")?;
         Ok(Self { dir, _lock: lock })
+    }
+
+    pub(crate) fn pending(&self) -> Result<bool> {
+        Ok(self.dir.join("intent.json").try_exists()?)
     }
 
     /// Must run under the lock, after final live-agent/session discovery and
@@ -253,6 +315,109 @@ mod tests {
         let path = std::env::temp_dir().join(format!("muxscope-master-start-{}", nonce.trim()));
         private_directory(&path).unwrap();
         path
+    }
+
+    #[test]
+    fn configured_master_is_scoped_to_exact_socket_not_other_project_servers() {
+        let dir = directory();
+        let socket = dir.join("owned.sock");
+        let config = Configuration {
+            socket: Some(socket.clone()),
+            project: "owner-selected-master".into(),
+            path: None,
+        };
+        assert_eq!(
+            config.project_for(&socket).unwrap(),
+            Some("owner-selected-master")
+        );
+        assert_eq!(
+            config.project_for(&dir.join("./owned.sock")).unwrap(),
+            Some("owner-selected-master")
+        );
+        assert_eq!(config.project_for(&dir.join("other.sock")).unwrap(), None);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn concurrent_startup_receipt_blocks_until_exact_ready_confirmation() {
+        let dir = directory();
+        let guard = Guard::at(dir.clone()).unwrap();
+        guard.claim("configured-master").unwrap();
+        let receipt = Receipt {
+            target: "$1:@1.%1".into(),
+            server: "owned-server".into(),
+            pane_pid: 100,
+            pane_start: "start-100".into(),
+        };
+        guard.record(&receipt).unwrap();
+        let other_dir = dir.clone();
+        assert!(
+            std::thread::spawn(move || Guard::at(other_dir).is_err())
+                .join()
+                .unwrap()
+        );
+        // A concurrent fork can retain this open file description until exec.
+        let inherited_lock = guard._lock.try_clone().unwrap();
+        drop(guard);
+        let restarted = Guard::at(dir.clone()).unwrap();
+        assert!(restarted.pending().unwrap());
+        assert!(restarted.claim("configured-master").is_err());
+        restarted.confirm(&receipt).unwrap();
+        assert!(!restarted.pending().unwrap());
+        restarted.claim("configured-master").unwrap();
+        drop(restarted);
+        drop(inherited_lock);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn rejected_master_launch_is_atomic_and_unknown_launch_never_replays() {
+        let dir = directory();
+        let guard = Guard::at(dir.clone()).unwrap();
+        let tmux = crate::tmux::Tmux {
+            socket: dir.join("absent.sock"),
+        };
+        let cwd = dir.to_str().unwrap();
+        for (cwd, command, name) in [
+            ("relative", vec!["omp"], "configured-master"),
+            (cwd, vec![], "configured-master"),
+            (cwd, vec!["omp", "bad\0arg"], "configured-master"),
+            (cwd, vec!["omp"], "bad:name"),
+        ] {
+            assert!(
+                tmux.launch_master_command(
+                    &guard,
+                    "configured-master",
+                    cwd,
+                    crate::tmux::LaunchDestination::New { name },
+                    &command,
+                )
+                .is_err()
+            );
+            assert!(!guard.pending().unwrap());
+            assert!(!dir.join("receipt.json").exists());
+        }
+        guard.claim("configured-master").unwrap();
+        let intent = fs::read(dir.join("intent.json")).unwrap();
+        assert!(
+            tmux.launch_master_command(
+                &guard,
+                "configured-master",
+                cwd,
+                crate::tmux::LaunchDestination::New {
+                    name: "configured-master"
+                },
+                &["omp"],
+            )
+            .unwrap_err()
+            .to_string()
+            .contains("already attempted")
+        );
+        assert_eq!(fs::read(dir.join("intent.json")).unwrap(), intent);
+        assert!(!tmux.socket.exists());
+        assert!(!dir.join("receipt.json").exists());
+        drop(guard);
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

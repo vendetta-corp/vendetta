@@ -98,7 +98,7 @@ pub(crate) fn process_key(server: &str, provider: &str, pid: u32, start: &str) -
     serialized_key("process", &[server, provider, &pid, start])
 }
 
-fn process_identity(key: &str) -> Option<(&str, &str, u32, &str)> {
+pub(crate) fn process_identity(key: &str) -> Option<(&str, &str, u32, &str)> {
     let mut rest = key.strip_prefix("muxscope:process:v1")?;
     let mut parts = [""; 4];
     for part in &mut parts {
@@ -337,6 +337,7 @@ impl Control {
         ensure!(!server.is_empty(), "Cannot establish tmux server identity");
         let mut panes = self.tmux.panes()?;
         self.monitor.refresh(&mut panes);
+        self.tmux.observe_master_start(&server, &panes);
         Ok((server, panes))
     }
 
@@ -757,6 +758,16 @@ impl Control {
             candidates.next().is_none() && pane.agents.len() == 1,
             "Master project has ambiguous live agents"
         );
+        let processes = codex::processes();
+        ensure!(
+            processes.contains_key(&std::process::id()),
+            "Master process discovery unavailable"
+        );
+        crate::tmux::ensure_master_panes_absent(
+            project,
+            panes.iter().filter(|other| other.id != pane.id),
+            &processes,
+        )?;
         let identity = Self::identity(&server, pane, agent);
         ensure!(
             !identity.start.is_empty() && !identity.pane_start.is_empty(),
@@ -768,24 +779,7 @@ impl Control {
     }
 
     fn master_receipt(&mut self, target: &str) -> Result<crate::master_start::Receipt> {
-        let (server, panes) = self.snapshot()?;
-        let pane = panes
-            .iter()
-            .find(|pane| {
-                !pane.dead && format!("{}:{}.{}", pane.session, pane.window, pane.id) == target
-            })
-            .context("Master launch target disappeared; startup is uncertain")?;
-        let pane_start = codex::process_start(pane.pid);
-        ensure!(
-            !pane_start.is_empty(),
-            "Master pane process identity unavailable"
-        );
-        Ok(crate::master_start::Receipt {
-            target: target.into(),
-            server,
-            pane_pid: pane.pid,
-            pane_start,
-        })
+        self.tmux.master_receipt(target)
     }
 
     fn master_result(project: &str, pane: &Pane, created: bool) -> Value {
@@ -827,10 +821,13 @@ impl Control {
                 let mut command = Vec::with_capacity(settings.command.len() + 1);
                 command.push(cwd_env.as_str());
                 command.extend(settings.command.iter().map(String::as_str));
-                guard.claim(&project)?;
-                let target = self.tmux.launch_command(cwd, destination, &command)?;
-                let receipt = self.master_receipt(&target)?;
-                guard.record(&receipt)?;
+                let target = self.tmux.launch_master_command(
+                    &guard,
+                    &project,
+                    cwd,
+                    destination,
+                    &command,
+                )?;
                 let (session, rest) = target.split_once(':').context("Invalid launch target")?;
                 let (window, pane) = rest.split_once('.').context("Invalid launch target")?;
                 Ok(
