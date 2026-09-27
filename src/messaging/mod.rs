@@ -23,6 +23,7 @@ pub struct Settings {
     pub socket: Option<PathBuf>,
     pub master_project: String,
     pub(crate) master_start: Option<crate::master_start::Settings>,
+    pub sessions: crate::session_profiles::Settings,
     pub telegram: Option<TelegramSettings>,
     pub discord: Option<DiscordSettings>,
     pub(crate) transcription: Option<crate::transcription::Settings>,
@@ -54,6 +55,7 @@ impl Settings {
 }
 
 pub fn validate(settings: &Settings) -> Result<()> {
+    settings.sessions.validate()?;
     if let Some(start) = &settings.master_start {
         start.validate()?;
         ensure!(
@@ -376,6 +378,7 @@ impl Runtime {
             let progress = settings.progress;
             let master_project = settings.master_project.clone();
             let master_start = settings.master_start.clone();
+            let sessions = settings.sessions.clone();
             let name = backend.name();
             let thread = thread::Builder::new()
                 .name(format!("messaging-{name}"))
@@ -398,6 +401,7 @@ impl Runtime {
                                 .map(crate::speech::create).transpose()?);
                             router.configure_progress(progress);
                             router.configure_master_start(master_start.clone());
+                            router.configure_sessions(sessions.clone());
                             Ok(router)
                         })();
                         match connected {

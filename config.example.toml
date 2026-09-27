@@ -73,6 +73,20 @@ include_title = false # Opt in to sending conversation titles, which may be priv
 # commentary = true # Include provider commentary in edited progress messages.
 # reasoning = true # Forward provider-recorded reasoning; may contain sensitive context.
 # Both default on. Disable both to hide edited progress; final replies/images stay unchanged.
+# Telegram /session: choose project, choose profile, then confirm Start.
+# /cancel abandons the wizard. Existing /new reset behavior is unchanged.
+# [[messaging.sessions.projects]]
+# name = "my-project"
+# cwd = "/home/you/projects/my-project" # Existing absolute directory; never created.
+# [[messaging.sessions.profiles]]
+# name = "reader"
+# description = "Read and search without editing tools"
+# skills = [] # Omitted inherits OMP skills; [] disables skills.
+# tools = ["read", "grep", "glob", "web_search"] # Omitted inherits; [] disables tools.
+# model = "provider/model" # Optional model from your OMP configuration.
+# No configured profiles: offer default, inheriting OMP settings.
+# Profiles stay fixed on restore; tool filtering is not an OS sandbox.
+# Uses per-run flags, not an OMP account profile. Restart notify after config edits.
 # [messaging.telegram]
 # owner_id = 123456789
 # token = { env = "MUXSCOPE_TELEGRAM_TOKEN" } # Export before starting the worker.

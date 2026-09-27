@@ -75,6 +75,13 @@ pub(crate) enum LaunchDestination<'a> {
     },
 }
 
+#[derive(Debug)]
+pub(crate) struct LaunchReceipt {
+    pub target: String,
+    pub server_key: String,
+    pub launch_token: Option<String>,
+}
+
 impl Tmux {
     pub fn new(socket: Option<PathBuf>) -> Result<Self> {
         let socket = match socket {
@@ -247,6 +254,15 @@ impl Tmux {
         let mut entry = entry.clone();
         recover_metadata(&mut entry)?;
         let resume = resume_arguments(&entry)?;
+        let profile = crate::session_profiles::restore(&entry)?;
+        let profile_arguments = profile
+            .as_ref()
+            .map(|(_, profile)| profile.arguments())
+            .transpose()?
+            .unwrap_or_default();
+        let profile_environment = profile
+            .as_ref()
+            .map(|(token, _)| format!("{}={token}", crate::session_profiles::MARKER));
         let executable = provider_executable(&entry.provider, Path::new(&entry.cwd))?;
         let socket_and_pid = self
             .server_running()?
@@ -367,7 +383,12 @@ impl Tmux {
         {
             args.extend(["-n", name]);
         }
-        args.extend(["--", &executable]);
+        args.push("--");
+        if let Some(environment) = &profile_environment {
+            args.extend(["env", environment]);
+        }
+        args.push(&executable);
+        args.extend(profile_arguments.iter().map(String::as_str));
         args.extend(resume);
         if let Some(guard) = &master {
             self.ensure_master_absent(project)?;
@@ -453,6 +474,7 @@ impl Tmux {
         cwd: &str,
         session: &str,
         arguments: &[&str],
+        session_id: Option<&str>,
     ) -> Result<String> {
         let (server, sessions) = if self.server_running()? {
             let raw = self.call(&["display-message", "-p", "#{socket_path},#{pid}"])?;
@@ -473,6 +495,26 @@ impl Tmux {
                 })
             })
             .unwrap_or(LaunchDestination::New { name: session });
+        if let Some(id) = session_id
+            && let Some((token, profile)) = crate::session_profiles::lookup(
+                self.socket.to_str().context("Non-UTF8 tmux socket")?,
+                provider,
+                id,
+                None,
+            )?
+        {
+            let executable = provider_executable(provider, Path::new(cwd))?;
+            let environment = format!("{}={token}", crate::session_profiles::MARKER);
+            let profile_arguments = profile.arguments()?;
+            let mut command = vec![
+                "env",
+                &environment,
+                executable.to_str().context("Non-UTF8 provider path")?,
+            ];
+            command.extend(profile_arguments.iter().map(String::as_str));
+            command.extend_from_slice(arguments);
+            return Ok(self.launch_command(cwd, destination, &command)?.target);
+        }
         self.launch_agent(provider, cwd, destination, arguments)
     }
 
@@ -492,7 +534,35 @@ impl Tmux {
         let executable = provider_executable(provider, Path::new(cwd))?;
         let mut command = vec![executable.to_str().context("Non-UTF8 provider path")?];
         command.extend_from_slice(arguments);
-        self.launch_command(cwd, destination, &command)
+        Ok(self.launch_command(cwd, destination, &command)?.target)
+    }
+
+    pub(crate) fn launch_profile(
+        &self,
+        provider: &str,
+        cwd: &str,
+        destination: LaunchDestination<'_>,
+        profile: &crate::session_profiles::Profile,
+    ) -> Result<LaunchReceipt> {
+        ensure!(
+            provider == "omp",
+            "Session capability profiles currently require OMP"
+        );
+        let arguments = profile.arguments()?;
+        let executable = provider_executable(provider, Path::new(cwd))?;
+        // Persist before any launch side effect. A lost receipt must never erase
+        // the launch contract; the inherited marker is recorded by OMP hooks.
+        let token = crate::session_profiles::prepare(&self.socket, profile)?;
+        let environment = format!("{}={token}", crate::session_profiles::MARKER);
+        let mut command = vec![
+            "env",
+            &environment,
+            executable.to_str().context("Non-UTF8 provider path")?,
+        ];
+        command.extend(arguments.iter().map(String::as_str));
+        let mut receipt = self.launch_command(cwd, destination, &command)?;
+        receipt.launch_token = Some(token);
+        Ok(receipt)
     }
 
     /// Launch argv directly, sharing the exact placement and background semantics
@@ -502,7 +572,7 @@ impl Tmux {
         cwd: &str,
         destination: LaunchDestination<'_>,
         command: &[&str],
-    ) -> Result<String> {
+    ) -> Result<LaunchReceipt> {
         let project = self.launch_project(&destination)?;
         let guard = self.master_guard(&project)?;
         if let Some(guard) = &guard {
@@ -564,7 +634,7 @@ impl Tmux {
         cwd: &str,
         destination: LaunchDestination<'_>,
         command: &[&str],
-    ) -> Result<String> {
+    ) -> Result<LaunchReceipt> {
         validate_launch(cwd, command)?;
         ensure!(
             self.launch_project(&destination)? == project,
@@ -572,9 +642,14 @@ impl Tmux {
         );
         self.ensure_master_absent(project)?;
         guard.claim(project)?;
-        let target = self.launch_command_unchecked(cwd, destination, command)?;
-        guard.record(&self.master_receipt(&target)?)?;
-        Ok(target)
+        let receipt = self.launch_command_unchecked(cwd, destination, command)?;
+        let master = self.master_receipt(&receipt.target)?;
+        ensure!(
+            master.server == receipt.server_key,
+            "Master server changed after launch; do not replay"
+        );
+        guard.record(&master)?;
+        Ok(receipt)
     }
 
     pub(crate) fn ensure_master_absent(&self, project: &str) -> Result<()> {
@@ -659,9 +734,9 @@ impl Tmux {
         cwd: &str,
         destination: LaunchDestination<'_>,
         command: &[&str],
-    ) -> Result<String> {
+    ) -> Result<LaunchReceipt> {
         let cwd = cwd.replace('#', "##");
-        let (existing, selection, server_pid) = match destination {
+        let (existing, selection, server_pid, expected_server) = match destination {
             LaunchDestination::Existing { server, session_id } => {
                 ensure!(exact_id(session_id, '$'), "Invalid exact tmux session ID");
                 let current = self.call(&["display-message", "-p", "#{socket_path},#{pid}"])?;
@@ -671,7 +746,7 @@ impl Tmux {
                 );
                 let (_, pid, _, _) = crate::history::server_parts(server)
                     .context("Invalid selected tmux server identity")?;
-                (true, format!("{session_id}:"), Some(pid))
+                (true, format!("{session_id}:"), Some(pid), Some(server))
             }
             LaunchDestination::New { name } => {
                 ensure!(
@@ -681,7 +756,7 @@ impl Tmux {
                         && !name.chars().any(char::is_control),
                     "Invalid new tmux session name"
                 );
-                (false, name.to_owned(), None)
+                (false, name.to_owned(), None, None)
             }
         };
         let mut args = vec![
@@ -693,7 +768,7 @@ impl Tmux {
             "-d",
             "-P",
             "-F",
-            "#{session_id}:#{window_id}.#{pane_id}",
+            "#{session_id}:#{window_id}.#{pane_id}\x1f#{socket_path},#{pid}",
             "-c",
             &cwd,
         ];
@@ -714,10 +789,12 @@ impl Tmux {
         } else {
             self.call(&args)
         };
-        let target = launched
-            .context("Agent launch may have started; do not replay this occurrence")?
+        let launched =
+            launched.context("Agent launch may have started; do not replay this occurrence")?;
+        let (target, raw_server) = launched
             .trim()
-            .to_owned();
+            .split_once('\x1f')
+            .context("Agent launch returned no server identity; do not replay")?;
         ensure!(
             target.split_once(':').is_some_and(|(session, rest)| {
                 exact_id(session, '$')
@@ -727,7 +804,21 @@ impl Tmux {
             }),
             "Agent launch returned no exact target; selection changed or startup is uncertain, do not replay"
         );
-        Ok(target)
+        let server_key = crate::history::server_identity(raw_server);
+        ensure!(
+            crate::history::server_parts(&server_key)
+                .is_some_and(|(_, _, start, boot)| !start.is_empty() && boot.is_some()),
+            "Agent launch server identity is unavailable; do not replay"
+        );
+        ensure!(
+            expected_server.is_none_or(|server| server == server_key),
+            "Agent launch returned a different server; do not replay"
+        );
+        Ok(LaunchReceipt {
+            target: target.to_owned(),
+            server_key,
+            launch_token: None,
+        })
     }
 
     pub fn popup(
@@ -1246,6 +1337,7 @@ mod tests {
             pid: u32::MAX,
             process_start: "1".into(),
             session_id: "thread-123".into(),
+            session_profile_id: None,
             cwd: cwd.to_string_lossy().into_owned(),
             session_file: String::new(),
             exited: true,

@@ -2964,6 +2964,7 @@ mod tests {
             pid: pane.pid,
             process_start: "1".into(),
             session_id: "thread".into(),
+            session_profile_id: None,
             state,
             activity: None,
             detail: String::new(),

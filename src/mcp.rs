@@ -324,6 +324,7 @@ impl Protocol {
                         | "interrupt_agent"
                         | "close_agent"
                         | "create_agent"
+                        | "bind_session_profile"
                         | "list_history"
                         | "resume_agent"
                         | "wait_for_agent"
@@ -414,6 +415,18 @@ fn tools() -> Vec<Value> {
         "description": "Opaque agent handle from list_agents in this MCP connection"});
     let history_id = json!({"type": "string", "minLength": 1,
         "description": "Opaque history handle from list_history in this MCP connection"});
+    let session_profile = json!({
+        "type": "object", "additionalProperties": false,
+        "description": "Immutable OMP launch capability selection, not an OMP auth/state --profile. Omitted capability fields inherit the existing environment; empty lists disable that capability. No arbitrary CLI or approval settings.",
+        "properties": {
+            "name": {"type":"string","minLength":1,"maxLength":128},
+            "description": {"type":"string","maxLength":1024},
+            "skills": {"type":["array","null"],"maxItems":128,"items":{"type":"string","minLength":1,"maxLength":256},"description":"OMP skill glob patterns"},
+            "tools": {"type":["array","null"],"maxItems":128,"items":{"type":"string","minLength":1,"maxLength":256}},
+            "model": {"type":["string","null"],"minLength":1,"maxLength":256}
+        },
+        "required":["name"]
+    });
     let mut listed = vec![
         tool(
             "list_tmux_sessions",
@@ -426,7 +439,7 @@ fn tools() -> Vec<Value> {
         ),
         tool(
             "list_agents",
-            "List detected codex, omp, claude, opencode, gemini and aider agents and their opaque IDs, stable conversation_key/process_key identity fields, state, session and tmux pane metadata. Includes agents that cannot safely be controlled. States: running, input, approval, idle, unknown.",
+            "List detected codex, omp, claude, opencode, gemini and aider agents and their opaque IDs, stable conversation_key/process_key identity fields, exact lifetime-specific server_key, live launch_token (null for unprofiled processes), state, session and tmux pane metadata. Includes agents that cannot safely be controlled. States: running, input, approval, idle, unknown.",
             json!({}),
             &[],
             true,
@@ -485,15 +498,32 @@ fn tools() -> Vec<Value> {
         ),
         tool(
             "create_agent",
-            "Start a provider without an initial prompt in a detached fresh window. With tmux_session, use that exact list_tmux_sessions handle; missing/stale targets fail without fallback. With new_session_name, deliberately create a NEW named session; collisions fail. These options are mutually exclusive. By default reuse the session whose name exactly equals project, otherwise create that named session; never infer placement from titles or cwd. project is a label, not a provider conversation ID, and never renames a selected session. The configured Master project is a singleton: a live, starting, or uncertain Master blocks another launch. Returns exact tmux_session_id/window/pane and target; call list_agents after startup. Do not blindly retry.",
+            "Start a provider without an initial prompt in a detached fresh window. With tmux_session, use that exact list_tmux_sessions handle; missing/stale targets fail without fallback. With new_session_name, deliberately create a NEW named session; collisions fail. These options are mutually exclusive. By default reuse the session whose name exactly equals project, otherwise create that named session; never infer placement from titles or cwd. project is a label, not a provider conversation ID, and never renames a selected session. The configured Master project is a singleton: a live, starting, or uncertain Master blocks another launch. Returns exact tmux_session_id/window/pane and target; profiled launches also return immutable launch_token and exact server_key from that launch. Save both for guarded profile binding; call list_agents after startup. Do not blindly retry.",
             json!({
                 "provider": {"type": "string", "enum": ["codex", "omp", "claude", "opencode"]},
                 "cwd": {"type": "string", "pattern": "^/", "description": "Absolute existing working directory"},
                 "project": {"type": "string", "minLength": 1, "description": "Project label; also the exact default tmux session name when placement options are omitted"},
                 "tmux_session": {"type": "string", "minLength": 1, "description": "Existing-session handle from list_tmux_sessions in this MCP connection; mutually exclusive with new_session_name"},
                 "new_session_name": {"type": "string", "minLength": 1, "description": "Explicit new tmux session name; collisions fail. Mutually exclusive with tmux_session"},
+                "session_profile": session_profile,
             }),
             &["provider", "cwd", "project"],
+            false,
+            false,
+            true,
+        ),
+        tool(
+            "bind_session_profile",
+            "Confirm the immutable launch snapshot for an exact known OMP agent after discovery. Requires the launch_token and exact server_key saved from create_agent as expected_launch_token and expected_server_key. A replacement launch or server is rejected even with the same profile. Existing agents cannot be reconfigured. No hot swap or prompt is performed.",
+            json!({"id":id,"session_profile":session_profile,
+                "expected_launch_token":{"type":"string","minLength":1},
+                "expected_server_key":{"type":"string","minLength":1}}),
+            &[
+                "id",
+                "session_profile",
+                "expected_launch_token",
+                "expected_server_key",
+            ],
             false,
             false,
             true,

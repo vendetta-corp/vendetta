@@ -262,6 +262,16 @@ struct Create {
     project: String,
     tmux_session: Option<String>,
     new_session_name: Option<String>,
+    session_profile: Option<crate::session_profiles::Profile>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BindSessionProfile {
+    id: String,
+    session_profile: crate::session_profiles::Profile,
+    expected_launch_token: String,
+    expected_server_key: String,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -383,11 +393,13 @@ impl Control {
             &identity.start,
             &identity.session_id,
         );
+        let launch_token = crate::session_profiles::process_marker(agent.pid, &identity.start);
         json!({"id":id,"provider":agent.provider,"title":agent.title,"state":agent.state,
             "pid":agent.pid,"session_id":agent.session_id,"conversation_key":conversation_key,
             "process_key":process_key,"project":pane.session_name,"cwd":pane.cwd,"pane":pane.id,
             "window":pane.window,"updated_ms":agent.updated_ms,"detail":agent.detail,
             "tmux_session_id":pane.session,
+            "launch_token":launch_token,"server_key":identity.server,
             "source":agent.source,"question_pending":agent.question_pending})
     }
 
@@ -821,13 +833,14 @@ impl Control {
                 let mut command = Vec::with_capacity(settings.command.len() + 1);
                 command.push(cwd_env.as_str());
                 command.extend(settings.command.iter().map(String::as_str));
-                let target = self.tmux.launch_master_command(
+                let receipt = self.tmux.launch_master_command(
                     &guard,
                     &project,
                     cwd,
                     destination,
                     &command,
                 )?;
+                let target = receipt.target;
                 let (session, rest) = target.split_once(':').context("Invalid launch target")?;
                 let (window, pane) = rest.split_once('.').context("Invalid launch target")?;
                 Ok(
@@ -1181,6 +1194,13 @@ impl Control {
                     "Unsupported provider"
                 );
                 ensure!(
+                    args.session_profile.is_none() || args.provider == "omp",
+                    "Session capability profiles currently require OMP"
+                );
+                if let Some(profile) = &args.session_profile {
+                    profile.validate()?;
+                }
+                ensure!(
                     !args.project.is_empty() && !args.project.chars().any(char::is_control),
                     "Invalid project label"
                 );
@@ -1220,9 +1240,27 @@ impl Control {
                         name: args.new_session_name.as_deref().unwrap_or(&args.project),
                     },
                 };
-                let target = self
-                    .tmux
-                    .launch_agent(&args.provider, &args.cwd, destination, &[])?;
+                let (target, launch_token, server_key) =
+                    if let Some(profile) = &args.session_profile {
+                        let receipt = self.tmux.launch_profile(
+                            &args.provider,
+                            &args.cwd,
+                            destination,
+                            profile,
+                        )?;
+                        (
+                            receipt.target,
+                            receipt.launch_token,
+                            Some(receipt.server_key),
+                        )
+                    } else {
+                        (
+                            self.tmux
+                                .launch_agent(&args.provider, &args.cwd, destination, &[])?,
+                            None,
+                            None,
+                        )
+                    };
                 let (session, rest) = target.split_once(':').context("Invalid launch target")?;
                 let (window, pane) = rest.split_once('.').context("Invalid launch target")?;
                 Ok(json!({
@@ -1232,9 +1270,44 @@ impl Control {
                     "pane":pane,
                     "project":args.project,
                     "provider":args.provider,
+                    "launch_token":launch_token,
+                    "server_key":server_key,
                     "placement":if selected.is_some() {"existing_session"} else {"new_session"},
                     "next":"Call list_agents after startup; human trust/setup prompts may require intervention",
                 }))
+            }
+            "bind_session_profile" => {
+                let args: BindSessionProfile = serde_json::from_value(arguments)?;
+                args.session_profile.validate()?;
+                let (_, agent) = self.resolve(&args.id)?;
+                ensure!(
+                    agent.provider == "omp" && !agent.session_id.is_empty(),
+                    "Binding requires an exact known OMP conversation"
+                );
+                let identity = self
+                    .agents
+                    .get(&args.id)
+                    .context("Unknown exact agent handle")?;
+                let token = crate::session_profiles::process_marker(agent.pid, &identity.start)
+                    .context("Agent was not launched with a capability profile")?;
+                crate::session_profiles::verify_launch(
+                    &identity.server,
+                    &token,
+                    &args.expected_server_key,
+                    &args.expected_launch_token,
+                )?;
+                ensure!(
+                    codex::process_start(agent.pid) == identity.start,
+                    "Agent process changed during profile binding"
+                );
+                crate::session_profiles::bind(
+                    &identity.server,
+                    &agent.provider,
+                    &agent.session_id,
+                    &token,
+                    Some(&args.session_profile),
+                )?;
+                Ok(json!({"id":args.id,"bound":true}))
             }
             "list_history" => {
                 empty(&arguments)?;

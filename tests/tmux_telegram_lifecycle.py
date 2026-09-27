@@ -30,6 +30,7 @@ from tmux_message_resume import wait_for
 ROOT = Path(__file__).resolve().parents[1]
 TEST = 'messaging::router::lifecycle_smoke::telegram_owned_lifecycle_smoke'
 MASTER_TEST = 'messaging::router::lifecycle_smoke::telegram_owned_master_reset_smoke'
+WIZARD_TEST = 'messaging::router::lifecycle_smoke::telegram_owned_session_wizard_smoke'
 PROMPT = 'Resume this exact stopped conversation. Literal #{pane_id}; once.'
 
 
@@ -148,7 +149,7 @@ def main():
 
     with tempfile.TemporaryDirectory(prefix='muxscope-telegram-lifecycle-', dir='/tmp') as temporary:
         root = Path(temporary)
-        for name in ('agent', 'project', 'state', 'data', 'cache', 'config', 'sessions', 'bin'):
+        for name in ('agent', 'project', 'free-project', 'state', 'data', 'cache', 'config', 'sessions', 'bin'):
             (root / name).mkdir()
         servers = [http.server.ThreadingHTTPServer(('127.0.0.1', 0), handler)
                    for handler in (Model, Telegram)]
@@ -166,7 +167,7 @@ def main():
             }],
         }}}))
         omp_command = [args.omp, '--session-dir', str(root / 'sessions'), '--no-extensions',
-                       '--no-skills', '--no-rules', '--no-lsp', '--no-title', '--tools', 'read',
+                       '--no-skills', '--no-rules', '--no-lsp', '--no-title', '--tools', 'read,write',
                        '--thinking', 'off', '--approval-mode', 'write',
                        '--system-prompt', 'Owned loopback fixture.',
                        '-e', str(ROOT / 'integrations/omp.ts'),
@@ -185,7 +186,10 @@ def main():
         socket = str(root / 'tmux.sock')
         (root / 'config/muxscope').mkdir()
         (root / 'config/muxscope/config.toml').write_text(
-            '[messaging]\nmaster_project = "owned-master"\nsocket = ' + json.dumps(socket) + '\n')
+            '[messaging]\nmaster_project = "owned-master"\nsocket = ' + json.dumps(socket) + '\n'
+            '[[messaging.sessions.projects]]\nname = "wizard-project"\ncwd = ' + json.dumps(str(root / 'project')) + '\n'
+            '[[messaging.sessions.profiles]]\nname = "reader"\ndescription = "Owned read-only tools"\n'
+            'skills = []\ntools = ["read"]\nmodel = "muxscope-smoke/fixture"\n')
         tmux = [str(root / 'bin/tmux'), '-S', socket]
         rpc = smoke = None
         client = None
@@ -623,6 +627,116 @@ def main():
                 smoke_log.seek(0)
                 print(smoke_log.read())
                 print('PASS /new keeps exact Master PID and Telegram topic; fresh context, reply delivery, restart, repeated reset')
+
+                def start_wizard_router():
+                    return subprocess.Popen(
+                        [str(unit_binary), '--exact', WIZARD_TEST, '--ignored', '--nocapture'],
+                        env=smoke_env, cwd=ROOT, stdout=smoke_log, stderr=subprocess.STDOUT)
+
+                def menu(label):
+                    with lock:
+                        return next((m.copy() for m in reversed(list(messages.values()))
+                                     if any(b['text'] == label
+                                            for row in m.get('reply_markup', {}).get('inline_keyboard', [])
+                                            for b in row)), None)
+
+                def click(label, **kwargs):
+                    selected = wait_for(lambda: menu(label), f'Wizard button missing: {label}')
+                    inject(confirmation=selected, choice=label, **kwargs)
+                    return selected
+
+                smoke = start_wizard_router()
+                wait_for(bound_master, 'Wizard startup lost original Master')
+                master_topic = thread_id
+                original_process = live_master()['process_key']
+                before = len(call('list_agents')['agents'])
+                baseline = len(model_requests)
+                inject('/session')
+                click('wizard-project')
+                click('reader')
+                launch_menu = wait_for(lambda: menu('Start'), 'Launch confirmation missing')
+                inject(confirmation=launch_menu, choice='Start', owner=43)
+                assert len(call('list_agents')['agents']) == before, 'Unauthorized wizard launch'
+                inject(confirmation=launch_menu, choice='Start')
+
+                def wizard_agent(project):
+                    s = status()
+                    return next((a for a in s.get('agents', []) if a['project'] == project
+                                 and a['session_id'] and a['state'] in ('idle', 'input')
+                                 and any(t['conversation_key'] == a['conversation_key']
+                                         and t['destination'] and not t['pending']
+                                         for t in s.get('topics', []))), None)
+
+                created = wait_for(lambda: wizard_agent('wizard-project'),
+                                   'Profiled agent did not acquire a bound conversation without a prompt')
+                assert len(model_requests) == baseline, 'Wizard injected a hidden model prompt'
+                assert live_master()['process_key'] == original_process
+                assert Path(created['cwd']).resolve() == root / 'project'
+                inject(confirmation=launch_menu, choice='Start')
+                assert len(call('list_agents')['agents']) == before + 1, 'Launch button replay duplicated agent'
+                topic = next(t for t in status()['topics'] if t['conversation_key'] == created['conversation_key'])
+                thread_id = int(topic['destination']['thread'])
+                inject('OWNED_PROFILE_WIZARD_PROMPT')
+                wait_for(lambda: len(model_requests) == baseline + 1, 'New profile prompt missed model')
+                tools = {tool['function']['name'] for tool in model_requests[-1].get('tools', [])}
+                assert 'read' in tools and 'write' not in tools, tools
+                wait_for(lambda: wizard_agent('wizard-project'), 'Profiled prompt did not finish')
+                wait_for(lambda: any(m == 'sendMessage' and p.get('message_thread_id') == thread_id
+                                     and f'OWNED_LIFECYCLE_REPLY_{baseline + 1}' in p.get('text', '')
+                                     for m, p in api_requests), 'First profiled final missed its new topic')
+                inject('/stop')
+                wait_for(lambda: not Path(f"/proc/{created['pid']}").exists(), 'Profiled agent did not stop')
+                inject('OWNED_PROFILE_WIZARD_RESUME')
+                restored = wait_for(lambda: wizard_agent('wizard-project'), 'Profiled conversation did not restore')
+                assert restored['session_id'] == created['session_id']
+                assert restored['pid'] != created['pid']
+                wait_for(lambda: len(model_requests) == baseline + 2, 'Profiled resume missed model')
+                tools = {tool['function']['name'] for tool in model_requests[-1].get('tools', [])}
+                assert 'read' in tools and 'write' not in tools, tools
+                wait_for(lambda: any(m == 'sendMessage' and p.get('message_thread_id') == thread_id
+                                     and f'OWNED_LIFECYCLE_REPLY_{baseline + 2}' in p.get('text', '')
+                                     for m, p in api_requests), 'Resumed profiled final missed its original topic')
+                print('PASS project/profile wizard creates separate OMP and preserves profile on exact restore')
+
+                thread_id = master_topic
+                inject('/session')
+                click('wizard-project')
+                click('reader')
+                click('Start')
+                sibling = wait_for(lambda: next((a for a in status().get('agents', [])
+                                   if a['project'] == 'wizard-project' and a['session_id']
+                                   and a['session_id'] != restored['session_id']
+                                   and any(t['conversation_key'] == a['conversation_key']
+                                           and t['destination'] and not t['pending']
+                                           for t in status().get('topics', []))), None),
+                                   'Second project conversation did not bind')
+                assert sibling['tmux_session_id'] == restored['tmux_session_id']
+                assert sibling['pane'] != restored['pane']
+                print('PASS repeated project selection reuses its exact tmux session with a separate conversation')
+                inject('/session')
+                click('Type project/path')
+                inject(str(root / 'free-project'))
+                click('reader')
+                click('Start')
+                free_agent = wait_for(lambda: wizard_agent('free-project'), 'Free-typed project did not launch')
+                assert Path(free_agent['cwd']).resolve() == root / 'free-project'
+                assert live_master()['process_key'] == original_process
+                inject('/session')
+                click('Cancel')
+                count = len(call('list_agents')['agents'])
+                smoke.terminate()
+                smoke.wait(timeout=10)
+                smoke = start_wizard_router()
+                restarted_master = wait_for(lambda: wizard_agent('owned-master'),
+                                            'Wizard restart lost original Master')
+                assert restarted_master['process_key'] == original_process
+                inject(confirmation=launch_menu, choice='Start')
+                assert len(call('list_agents')['agents']) == count, 'Restart replayed old launch'
+                assert len(model_requests) == baseline + 2, 'Wizard leaked controls/path as model input'
+                assert not errors, errors
+                (root / 'wizard-finish').write_text('done')
+                assert smoke.wait(timeout=15) == 0
+                print('PASS free-typed project, cancel, unauthorized/stale controls, and restart preserve agents')
         finally:
             if client is not None:
                 subprocess.run(tmux + ['detach-client', '-s', 'chooser-home'], env=env,

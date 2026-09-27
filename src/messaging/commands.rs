@@ -9,6 +9,12 @@ struct Command {
 
 const COMMANDS: &[Command] = &[
     Command {
+        name: "session",
+        aliases: &[],
+        argument: None,
+        description: "create a separate OMP session with fixed launch capabilities",
+    },
+    Command {
         name: "agents",
         aliases: &[],
         argument: None,

@@ -259,7 +259,8 @@ scheduler management remains available when that server is stopped.
 | `send_message` | Paste literal prompt text and press Enter on an idle, waiting (`input`), or running agent without sending an interrupt. Set `require_idle = true` to reject running targets. `submitted = true` means submitted, not completed. `submitted = false, rejected = true` confirms rejection before terminal submission and includes a safe `reason` code; an error after submission starts remains uncertain. |
 | `interrupt_agent` | Send Ctrl+C to a running, idle, or waiting agent without closing its window. |
 | `close_agent` | With explicit owner authorization, send SIGTERM once to the exact pinned agent PID and wait up to five seconds for confirmed exit. Optional `guard_state: true` rejects approval/unknown states and pending questions immediately before shutdown; Telegram lifecycle actions enable it. The default remains dialog-agnostic termination, never a dialog answer. Does not signal other processes or remove conversation files. Direct-exec tmux panes may end naturally; shell-hosted panes remain. No escalation or automatic retry. |
-| `create_agent` | Launch Codex, omp, Claude Code, or OpenCode using `provider`, an existing absolute `cwd`, and `project`. By default, add a detached window to the session named exactly `project`, or create that session when absent. Select another existing session with `tmux_session`, or deliberately create a new one with `new_session_name`. No initial prompt or permission-bypass flags. |
+| `create_agent` | Launch Codex, omp, Claude Code, or OpenCode using `provider`, an existing absolute `cwd`, and `project`. By default, add a detached window to the session named exactly `project`, or create that session when absent. Select another existing session with `tmux_session`, or deliberately create a new one with `new_session_name`. OMP accepts an optional `session_profile` with `name`, `description`, `skills`, `tools`, and `model`. No initial prompt or permission-bypass flags. |
+| `bind_session_profile` | Bind a launched OMP profile to its exact known conversation. Requires the discovered agent `id`, original `session_profile`, and `expected_launch_token` / `expected_server_key` from the launch receipt; rejects replacement processes and server lifetimes. |
 | `list_history` | List up to 256 tracked live/archived conversations with explicit `exited` and connection-local history handles. |
 | `resume_agent` | Restore an exited conversation using its recorded provider/session/location and Muxscope's normal safe restore rules. |
 | `wait_for_agent` | Wait for a state/event change, a requested state, or target unavailability. Default 10 seconds; maximum 30 seconds. |
@@ -290,6 +291,8 @@ The requested `project` label does not rename a selected session.
 `window`, `pane`, `project`, `provider`, and `placement` (`existing_session` or
 `new_session`). `list_agents.tmux_session_id` identifies that tmux container;
 `list_agents.session_id` remains the **provider conversation ID**.
+Profiled OMP launches also return `launch_token` and the lifetime-specific
+`server_key`; retain both for exact profile binding after discovery.
 These are separate identities, not interchangeable selection arguments.
 After installing a new binary, reconnect/restart the **MCP server connection**
 to load the new tool schema; an already-running connection retains its old code.
@@ -413,6 +416,46 @@ Tokens remain in memory, never in Muxscope state or logs. Command stderr is
 discarded and lookup failures do not reveal command arguments or output. Rotate
 the token in its source and restart the notification worker.
 Stop any other poller for that bot before enabling this one.
+
+#### New Telegram sessions
+
+Send `/session`, choose an existing/configured project or **Type project/path**,
+choose a capability profile, then press **Start**. Typed input accepts a unique
+project name or an existing absolute directory; it does not create directories.
+An existing project gets a separate window in its exact tmux session. A new
+project gets a detached session. Each launch creates a separate OMP conversation
+and Telegram topic without sending an initial prompt. Existing agents and `/new`
+reset behavior are unchanged. **Back**, **Cancel**, or `/cancel` leave agents alone.
+
+Configure optional project shortcuts and launch profiles:
+
+```toml
+[[messaging.sessions.projects]]
+name = "my-project"
+cwd = "/home/you/projects/my-project"
+
+[[messaging.sessions.profiles]]
+name = "reader"
+description = "Read and search without editing tools"
+skills = []
+tools = ["read", "grep", "glob", "web_search"]
+# model = "provider/model" # Optional configured OMP model.
+```
+
+When no profiles are configured, **default** inherits OMP settings. For named profiles, omitted
+`skills`, `tools`, or `model` inherit their OMP settings; empty skill/tool lists
+disable those capabilities. Lists select OMP's per-run capabilities, not an OS
+sandbox. Profiles do not switch OMP accounts or credential/session directories.
+Local trust and approval dialogs still require local action.
+
+Profile settings are fixed for that conversation and retained on history,
+Telegram, and scheduled restores, even if the configured profile later changes.
+No hot-swapping or handoff is performed. Restart the notification worker after
+editing configuration. The wizard currently launches OMP only.
+
+Launches and topic creation are not retried after an uncertain result. A worker
+restart expires unfinished menus; send `/session` again. If launch status is
+uncertain, inspect the existing agents before starting another conversation.
 
 #### Discord setup
 

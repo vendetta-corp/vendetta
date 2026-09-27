@@ -35,6 +35,8 @@ const NOFOLLOW: i32 = 0x20000;
 const NONBLOCK: i32 = 0x800;
 #[path = "commands.rs"]
 mod commands;
+#[path = "session_wizard.rs"]
+mod session_wizard;
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -68,6 +70,10 @@ struct Agent {
     window: String,
     #[serde(default)]
     pane: String,
+    #[serde(default)]
+    launch_token: Option<String>,
+    #[serde(default)]
+    server_key: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -304,7 +310,7 @@ struct ProjectGroup {
     id: Option<String>,
 }
 
-/// Versioned platform-neutral metadata. Text and opaque Control handles never enter it.
+/// Versioned metadata, including immutable launch profiles; never prompts or opaque Control handles.
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct State {
@@ -322,6 +328,12 @@ struct State {
     topics: Vec<Topic>,
     #[serde(default)]
     dashboard: Vec<DashboardPage>,
+    #[serde(default)]
+    session_launches: Vec<session_wizard::Launch>,
+    #[serde(default)]
+    session_receipts: Vec<session_wizard::Receipt>,
+    #[serde(default)]
+    session_draft: Option<Destination>,
 }
 
 #[derive(PartialEq, Eq)]
@@ -524,6 +536,7 @@ fn valid_destination(destination: &Destination) -> bool {
 
 impl State {
     fn validate(&self, transport: &dyn Transport) -> Result<()> {
+        self.validate_sessions()?;
         ensure!(
             self.version == 1
                 && self.platform == transport.platform()
@@ -941,6 +954,8 @@ pub(crate) struct Router {
     last_status_observed_ms: i64,
     delete_confirmations: HashMap<String, DeleteConfirmation>,
     local_deletions: HashSet<String>,
+    sessions: crate::session_profiles::Settings,
+    session_wizard: Option<session_wizard::Wizard>,
 }
 
 impl Router {
@@ -981,6 +996,9 @@ impl Router {
             topics: Vec::new(),
             projects: Vec::new(),
             dashboard: Vec::new(),
+            session_launches: Vec::new(),
+            session_receipts: Vec::new(),
+            session_draft: None,
         });
         state.validate(transport.as_ref())?;
         Ok(Self {
@@ -1010,6 +1028,8 @@ impl Router {
             last_status_observed_ms: 0,
             delete_confirmations: HashMap::new(),
             local_deletions: HashSet::new(),
+            sessions: crate::session_profiles::Settings::default(),
+            session_wizard: None,
         })
     }
 
@@ -2802,6 +2822,9 @@ impl Router {
     }
 
     fn handle(&mut self, update: &Incoming) -> Result<()> {
+        if self.session_update(update)? {
+            return Ok(());
+        }
         if update
             .callback
             .as_ref()
@@ -2891,6 +2914,7 @@ impl Router {
         let text = normalized.as_ref();
         let command = local.map(|name| match name {
             "help" => "/help",
+            "session" => "/session",
             "agents" => "/agents",
             "status" => "/status",
             "read" => "/read",
@@ -2909,6 +2933,12 @@ impl Router {
             );
         }
         let photo_path = (local == Some("photo")).then_some(arguments);
+        if command == Some("/session") {
+            return self.notice(
+                &update.destination,
+                "Session creation is available on Telegram only.",
+            );
+        }
         if command == Some("/help") {
             return self.notice(&update.destination, &commands::help());
         }
@@ -3735,6 +3765,7 @@ impl Router {
     }
 
     fn reconcile(&mut self, agents: &[Agent]) -> Result<()> {
+        self.complete_session_launches(agents)?;
         // Serialize new bindings against the chooser's exact topic snapshot and
         // durable authority write. A topic cannot appear in that gap.
         let _creation_lock = if self.transport.platform() == "telegram" {
@@ -4195,6 +4226,9 @@ impl Router {
     }
 
     fn adopt(&mut self, agent: &Agent, master: bool) -> Result<()> {
+        if self.pending_session_launch(agent) {
+            return Ok(());
+        }
         if self.state.topics.iter().any(|topic| {
             matches!(&topic.pending, Some(Pending::MasterReset { project, session, window, pane, .. })
                 if agent.project == *project || agent.process_key == topic.process_key
@@ -4292,6 +4326,34 @@ impl Router {
             self.state.topics.len() < MAX_TOPICS,
             "Messaging topic limit reached"
         );
+        let cursor = if self
+            .state
+            .session_launches
+            .iter()
+            .any(|launch| launch.completed.as_deref() == Some(agent.conversation_key.as_str()))
+        {
+            if !matches!(agent.state, AgentState::Idle | AgentState::Input)
+                || agent.question_pending
+            {
+                return Ok(());
+            }
+            // New OMP sessions have an identity before their first transcript.
+            // Reserve the existing guarded baseline, without submitting a prompt.
+            let baseline = self.call("prepare_agent_messages", json!({"id": agent.id}))?;
+            ensure!(
+                baseline["id"] == agent.id,
+                "New session baseline identity changed"
+            );
+            Some(
+                baseline["cursor"]
+                    .as_str()
+                    .filter(|cursor| bounded(cursor, 8192))
+                    .context("Invalid new session reply baseline")?
+                    .to_owned(),
+            )
+        } else {
+            None
+        };
         let group = self.project_group(&agent.project)?;
         self.active()?;
         self.state.topics.push(Topic {
@@ -4315,7 +4377,7 @@ impl Router {
             closing: false,
             state: None,
             observed_ms: None,
-            cursor: None,
+            cursor,
             supported: None,
             progress: Vec::new(),
             question_id: None,
@@ -12668,6 +12730,569 @@ mod tests {
             )]
         );
         assert_eq!(master_launch_count(&harness), 1);
+    }
+
+    fn session_fixture() -> (TempDir, Arc<Mutex<Harness>>, Router) {
+        let (directory, harness, mut router) = platform_fixture("idle", true);
+        let mut backend = std::mem::replace(
+            &mut router.control,
+            Backend::Script(Box::new(|_, _| bail!("backend replaced"))),
+        );
+        let shared = harness.clone();
+        let cwd = directory.path().to_owned();
+        let state_path = cwd.join("state.json");
+        router.control = Backend::Script(Box::new(move |name, args| match name {
+            "list_tmux_sessions" => Ok(json!({"sessions":[{
+                "id":"exact-local-handle","tmux_session_name":"existing","cwd":cwd,
+                "tmux_session_id":"$7","attached_clients":0
+            }]})),
+            "create_agent" => {
+                let state: Value = serde_json::from_slice(&fs::read(&state_path)?)?;
+                let launch = state["session_launches"]
+                    .as_array()
+                    .unwrap()
+                    .last()
+                    .unwrap();
+                assert!(launch["placement"].is_null());
+                assert_eq!(launch["profile"]["name"], args["session_profile"]["name"]);
+                let mut h = shared.lock();
+                h.calls.push((name.into(), args));
+                ensure!(!h.fail_master_start, "lost launch receipt");
+                Ok(
+                    json!({"target":"$7:@9.%12","tmux_session_id":"$7","window":"@9","pane":"%12","provider":"omp","launch_token":"launch-exact","server_key":"server-exact"}),
+                )
+            }
+            "bind_session_profile" => {
+                assert_eq!(args["expected_launch_token"], "launch-exact");
+                assert_eq!(args["expected_server_key"], "server-exact");
+                shared.lock().calls.push((name.into(), args.clone()));
+                Ok(json!({"bound":true,"id":args["id"]}))
+            }
+            _ => backend.call(name, args),
+        }));
+        (directory, harness, router)
+    }
+
+    fn wizard_click(
+        harness: &Arc<Mutex<Harness>>,
+        destination: Destination,
+        label: &str,
+    ) -> Incoming {
+        let h = harness.lock();
+        let data = h
+            .sent
+            .iter()
+            .rev()
+            .filter_map(|message| message["reply_markup"]["inline_keyboard"].as_array())
+            .flat_map(|rows| rows.iter())
+            .filter_map(Value::as_array)
+            .flatten()
+            .find(|button| button["text"] == label)
+            .unwrap()["callback_data"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let mut update = rich_update(1, destination);
+        update.callback = Some(super::super::Callback {
+            id: "wizard-click".into(),
+            data,
+            message_id: h.tracked.last().unwrap().1.clone(),
+        });
+        update
+    }
+
+    fn wizard_begin(router: &mut Router, destination: Destination) {
+        let mut update = rich_update(1, destination);
+        update.text = Some("/session".into());
+        router.handle(&update).unwrap();
+    }
+
+    #[test]
+    fn session_wizard_exact_receipts_owner_destination_stale_and_cancel() {
+        let (_directory, harness, mut router) = session_fixture();
+        let dest = destination(None);
+        wizard_begin(&mut router, dest.clone());
+        let project = wizard_click(&harness, dest.clone(), "existing");
+        for attack in ["owner", "destination", "receipt"] {
+            let mut forged = project.clone();
+            match attack {
+                "owner" => forged.authorized = false,
+                "destination" => forged.destination = destination(Some("unrelated")),
+                _ => forged.callback.as_mut().unwrap().message_id = "wrong-message".into(),
+            }
+            router.handle(&forged).unwrap();
+        }
+        assert!(
+            !harness
+                .lock()
+                .sent
+                .iter()
+                .any(|v| v["text"].as_str().unwrap().contains("Choose launch-time"))
+        );
+        router.handle(&project).unwrap();
+        let menu_count = harness.lock().sent.len();
+        router.handle(&project).unwrap();
+        assert_eq!(harness.lock().sent.len(), menu_count);
+        router
+            .handle(&wizard_click(&harness, dest, "Cancel"))
+            .unwrap();
+        assert!(router.session_wizard.is_none());
+        assert!(router.state.session_draft.is_none());
+        assert!(
+            !harness
+                .lock()
+                .calls
+                .iter()
+                .any(|(n, _)| n == "create_agent")
+        );
+        assert!(harness.lock().acknowledgments.is_empty());
+    }
+
+    #[test]
+    fn session_wizard_freepath_profile_separate_topic_and_duplicate_start() {
+        let (directory, harness, mut router) = session_fixture();
+        router.tick().unwrap();
+        let original = router.state.topics[0].destination.clone().unwrap();
+        let old_key = router.state.topics[0].conversation_key.clone();
+        router.configure_sessions(serde_json::from_value(json!({"profiles":[{
+            "name":"reader","description":"Read only","tools":["read"],"skills":[],"model":"fixture/model"
+        }]})).unwrap());
+        wizard_begin(&mut router, original.clone());
+        router
+            .handle(&wizard_click(
+                &harness,
+                original.clone(),
+                "Type project/path",
+            ))
+            .unwrap();
+        let mut text = rich_update(2, original.clone());
+        text.text = Some("relative/path".into());
+        router.handle(&text).unwrap();
+        assert!(
+            !harness
+                .lock()
+                .calls
+                .iter()
+                .any(|(n, _)| n == "send_message")
+        );
+        text.text = Some(directory.path().to_str().unwrap().into());
+        router.handle(&text).unwrap();
+        router
+            .handle(&wizard_click(&harness, original.clone(), "reader"))
+            .unwrap();
+        let start = wizard_click(&harness, original, "Start");
+        router.handle(&start).unwrap();
+        router.handle(&start).unwrap();
+        let calls = harness.lock().calls.clone();
+        let launches: Vec<_> = calls.iter().filter(|(n, _)| n == "create_agent").collect();
+        assert_eq!(launches.len(), 1);
+        let args = &launches[0].1;
+        assert_eq!(args["cwd"], directory.path().to_str().unwrap());
+        assert!(args["tmux_session"].is_null());
+        assert!(
+            args["new_session_name"]
+                .as_str()
+                .unwrap()
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        );
+        assert_eq!(args["session_profile"]["tools"], json!(["read"]));
+        assert_eq!(args["session_profile"]["skills"], json!([]));
+        let mut new_agent = agent("idle");
+        new_agent["id"] = json!("new-agent");
+        new_agent["conversation_key"] = json!("new-process");
+        new_agent["process_key"] = json!("new-process");
+        new_agent["session_id"] = json!("");
+        new_agent["tmux_session_id"] = json!("$7");
+        new_agent["window"] = json!("@9");
+        new_agent["pane"] = json!("%12");
+        new_agent["launch_token"] = json!("launch-exact");
+        new_agent["server_key"] = json!("server-exact");
+        harness.lock().agents.push(new_agent);
+        router.tick().unwrap();
+        assert_eq!(harness.lock().creates, 1);
+        harness.lock().agents[1]["session_id"] = json!("known-new-session");
+        harness.lock().agents[1]["conversation_key"] = json!("new-conversation");
+        harness.lock().agents[1]["question_pending"] = json!(true);
+        router.tick().unwrap();
+        assert_eq!(harness.lock().creates, 1);
+        let dest = destination(None);
+        wizard_begin(&mut router, dest.clone());
+        for label in ["existing", "reader", "Start"] {
+            router
+                .handle(&wizard_click(&harness, dest.clone(), label))
+                .unwrap();
+        }
+        harness.lock().agents[1]["question_pending"] = json!(false);
+        router.tick().unwrap();
+        assert_eq!(harness.lock().creates, 2);
+        assert_eq!(router.state.topics[0].conversation_key, old_key);
+        assert_ne!(
+            router.state.topics[0].destination,
+            router.state.topics[1].destination
+        );
+        assert!(router.state.topics[1].cursor.is_some());
+        assert!(
+            harness
+                .lock()
+                .calls
+                .iter()
+                .any(|(n, a)| n == "bind_session_profile" && a["id"] == "new-agent")
+        );
+        assert!(harness.lock().acknowledgments.is_empty());
+    }
+
+    #[test]
+    fn session_wizard_unknown_launch_and_restart_never_replay() {
+        let (directory, harness, mut router) = session_fixture();
+        let dest = destination(None);
+        wizard_begin(&mut router, dest.clone());
+        router
+            .handle(&wizard_click(&harness, dest.clone(), "existing"))
+            .unwrap();
+        router
+            .handle(&wizard_click(&harness, dest.clone(), "default"))
+            .unwrap();
+        let start = wizard_click(&harness, dest.clone(), "Start");
+        harness.lock().fail_master_start = true;
+        assert!(router.handle(&start).is_err());
+        router.handle(&start).unwrap();
+        let args = harness
+            .lock()
+            .calls
+            .iter()
+            .find(|(n, _)| n == "create_agent")
+            .unwrap()
+            .1
+            .clone();
+        assert_eq!(args["tmux_session"], "exact-local-handle");
+        assert!(args["new_session_name"].is_null());
+        drop(router);
+        let mut router = open(
+            directory.path().join("state.json"),
+            harness.clone(),
+            "",
+            Arc::new(AtomicBool::new(false)),
+        );
+        router.handle(&start).unwrap();
+        wizard_begin(&mut router, dest);
+        router.tick().unwrap();
+        assert_eq!(
+            harness
+                .lock()
+                .calls
+                .iter()
+                .filter(|(n, _)| n == "create_agent")
+                .count(),
+            1
+        );
+        assert!(
+            serde_json::to_value(&router.state.session_launches).unwrap()[0]["placement"].is_null()
+        );
+    }
+
+    #[test]
+    fn session_wizard_restart_draft_and_retired_replies_never_become_prompts() {
+        let (directory, harness, mut router) = session_fixture();
+        let dest = destination(None);
+        wizard_begin(&mut router, dest.clone());
+        router
+            .handle(&wizard_click(&harness, dest.clone(), "Type project/path"))
+            .unwrap();
+        let reply = harness.lock().send_attempts.to_string();
+        drop(router);
+        let mut router = open(
+            directory.path().join("state.json"),
+            harness.clone(),
+            "",
+            Arc::new(AtomicBool::new(false)),
+        );
+        let mut text = rich_update(2, dest);
+        text.text = Some(directory.path().to_str().unwrap().into());
+        router.handle(&text).unwrap();
+        text.text = Some("/cancel".into());
+        router.handle(&text).unwrap();
+        text.text = Some("stale project reply".into());
+        text.reply_to = Some(reply);
+        router.handle(&text).unwrap();
+        assert!(
+            !harness.lock().calls.iter().any(|(n, _)| matches!(
+                n.as_str(),
+                "create_agent" | "send_message" | "start_master"
+            ))
+        );
+        assert!(harness.lock().acknowledgments.is_empty());
+    }
+
+    #[test]
+    fn session_wizard_paginated_projects_and_snapshot_survive_launch_restart() {
+        let (directory, harness, mut router) = session_fixture();
+        router.configure_sessions(serde_json::from_value(json!({
+            "projects": (0..8).map(|i| json!({"name":format!("project-{i}"),"cwd":directory.path()})).collect::<Vec<_>>(),
+            "profiles": [{"name":"pinned","description":"Original capabilities","tools":["read"],"skills":[]}]
+        })).unwrap());
+        let dest = destination(None);
+        wizard_begin(&mut router, dest.clone());
+        router
+            .handle(&wizard_click(&harness, dest.clone(), "Next"))
+            .unwrap();
+        router
+            .handle(&wizard_click(&harness, dest.clone(), "project-7"))
+            .unwrap();
+        router
+            .handle(&wizard_click(&harness, dest.clone(), "pinned"))
+            .unwrap();
+        router.configure_sessions(crate::session_profiles::Settings::default());
+        router
+            .handle(&wizard_click(&harness, dest, "Start"))
+            .unwrap();
+        drop(router);
+        let mut router = open(
+            directory.path().join("state.json"),
+            harness.clone(),
+            "",
+            Arc::new(AtomicBool::new(false)),
+        );
+        let shared = harness.clone();
+        router.control = Backend::Script(Box::new(move |name, args| {
+            ensure!(name == "bind_session_profile", "Unexpected mutation");
+            assert_eq!(args["session_profile"]["name"], "pinned");
+            assert_eq!(args["session_profile"]["tools"], json!(["read"]));
+            shared.lock().calls.push((name.into(), args.clone()));
+            Ok(json!({"bound":true,"id":args["id"]}))
+        }));
+        let mut observed = agent("idle");
+        observed["id"] = json!("exact-new-handle");
+        observed["process_key"] = json!("exact-new-process");
+        observed["conversation_key"] = json!("exact-new-conversation");
+        observed["tmux_session_id"] = json!("$7");
+        observed["window"] = json!("@9");
+        observed["pane"] = json!("%99");
+        observed["launch_token"] = json!("launch-exact");
+        observed["server_key"] = json!("server-exact");
+        let mut observed: Agent = serde_json::from_value(observed).unwrap();
+        router
+            .complete_session_launches(&[observed.clone()])
+            .unwrap();
+        assert!(
+            !harness
+                .lock()
+                .calls
+                .iter()
+                .any(|(n, _)| n == "bind_session_profile")
+        );
+        observed.pane = "%12".into();
+        router
+            .complete_session_launches(&[observed.clone()])
+            .unwrap();
+        router.complete_session_launches(&[observed]).unwrap();
+        assert_eq!(
+            harness
+                .lock()
+                .calls
+                .iter()
+                .filter(|(n, _)| n == "bind_session_profile")
+                .count(),
+            1
+        );
+        assert_eq!(
+            harness
+                .lock()
+                .calls
+                .iter()
+                .filter(|(n, _)| n == "create_agent")
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn session_wizard_media_and_uncertain_menu_delivery_fail_closed() {
+        let (_directory, harness, mut router) = session_fixture();
+        let dest = destination(None);
+        wizard_begin(&mut router, dest.clone());
+        router
+            .handle(&wizard_click(&harness, dest.clone(), "Type project/path"))
+            .unwrap();
+        let mut media = rich_update(2, dest.clone());
+        media.photo = Some(super::super::RemotePhoto {
+            id: "image".into(),
+            unique_id: "image-key".into(),
+            size: None,
+        });
+        media.text = Some("/tmp".into());
+        router.handle(&media).unwrap();
+        assert!(
+            !harness
+                .lock()
+                .calls
+                .iter()
+                .any(|(n, _)| matches!(n.as_str(), "send_message" | "send_image" | "create_agent"))
+        );
+        router
+            .handle(&wizard_click(&harness, dest.clone(), "Cancel"))
+            .unwrap();
+        let fail_at = harness.lock().send_attempts + 1;
+        harness.lock().fail_send_at = Some(fail_at);
+        let mut start = rich_update(3, dest.clone());
+        start.text = Some("/session".into());
+        assert!(router.handle(&start).is_err());
+        let attempts = harness.lock().send_attempts;
+        assert!(router.handle(&start).is_err());
+        assert_eq!(harness.lock().send_attempts, attempts);
+        assert!(router.notice_pending(&dest));
+        assert!(harness.lock().acknowledgments.is_empty());
+    }
+
+    #[test]
+    fn session_wizard_replacements_and_bind_races_do_not_block_other_topics() {
+        for mismatch in ["process", "server", "bind-race", "bad-receipt"] {
+            let (_directory, harness, mut router) = session_fixture();
+            router.tick().unwrap();
+            let dest = destination(None);
+            wizard_begin(&mut router, dest.clone());
+            for choice in ["existing", "default", "Start"] {
+                router
+                    .handle(&wizard_click(&harness, dest.clone(), choice))
+                    .unwrap();
+            }
+            let mut replacement = agent("idle");
+            replacement["id"] = json!("replacement");
+            replacement["process_key"] = json!("replacement-process");
+            replacement["conversation_key"] = json!("replacement-conversation");
+            replacement["session_id"] = json!("replacement-session");
+            replacement["tmux_session_id"] = json!("$7");
+            replacement["window"] = json!("@9");
+            replacement["pane"] = json!("%12");
+            replacement["launch_token"] = json!(if mismatch == "process" {
+                "replacement-token"
+            } else {
+                "launch-exact"
+            });
+            replacement["server_key"] = json!(if mismatch == "server" {
+                "replacement-server"
+            } else {
+                "server-exact"
+            });
+            let mut unrelated = agent("idle");
+            unrelated["id"] = json!("unrelated");
+            unrelated["process_key"] = json!("unrelated-process");
+            unrelated["conversation_key"] = json!("unrelated-conversation");
+            unrelated["session_id"] = json!("unrelated-session");
+            unrelated["tmux_session_id"] = json!("$20");
+            unrelated["window"] = json!("@20");
+            unrelated["pane"] = json!("%20");
+            harness.lock().agents.extend([replacement, unrelated]);
+            if matches!(mismatch, "bind-race" | "bad-receipt") {
+                let mut backend = std::mem::replace(
+                    &mut router.control,
+                    Backend::Script(Box::new(|_, _| bail!("backend replaced"))),
+                );
+                router.control = Backend::Script(Box::new(move |name, args| {
+                    if name == "bind_session_profile" {
+                        if mismatch == "bind-race" {
+                            bail!("launch replaced after discovery");
+                        }
+                        return Ok(json!({"bound":true,"id":"different-process"}));
+                    }
+                    backend.call(name, args)
+                }));
+            }
+            router.tick().unwrap();
+            assert!(
+                router
+                    .state
+                    .topics
+                    .iter()
+                    .any(|t| t.conversation_key == "unrelated-conversation")
+            );
+            // Even if ordinary discovery adopts the replacement, it is not our launch.
+            assert!(
+                serde_json::to_value(&router.state.session_launches).unwrap()[0]["completed"]
+                    .is_null()
+            );
+            wizard_begin(&mut router, dest);
+            assert!(router.session_wizard.is_none());
+            assert_eq!(
+                harness
+                    .lock()
+                    .calls
+                    .iter()
+                    .filter(|(n, _)| n == "create_agent")
+                    .count(),
+                1
+            );
+            if matches!(mismatch, "process" | "server") {
+                assert!(
+                    !harness
+                        .lock()
+                        .calls
+                        .iter()
+                        .any(|(n, _)| n == "bind_session_profile")
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn session_wizard_full_receipt_history_remains_usable_and_evicted_replies_fail_closed() {
+        let (directory, harness, mut router) = session_fixture();
+        router.tick().unwrap();
+        let dest = router.state.topics[0].destination.clone().unwrap();
+        router.state.session_receipts = serde_json::from_value(json!(
+            (0..4096)
+                .map(|i| json!({"destination":dest,"id":format!("retired-{i}")}))
+                .collect::<Vec<_>>()
+        ))
+        .unwrap();
+        wizard_begin(&mut router, dest.clone());
+        let stale_menu = wizard_click(&harness, dest.clone(), "existing");
+        for _ in 0..32 {
+            router
+                .handle(&wizard_click(&harness, dest.clone(), "Type project/path"))
+                .unwrap();
+            router
+                .handle(&wizard_click(&harness, dest.clone(), "Back"))
+                .unwrap();
+        }
+        router.handle(&stale_menu).unwrap();
+        router
+            .handle(&wizard_click(&harness, dest.clone(), "existing"))
+            .unwrap();
+        router
+            .handle(&wizard_click(&harness, dest.clone(), "default"))
+            .unwrap();
+        router
+            .handle(&wizard_click(&harness, dest.clone(), "Cancel"))
+            .unwrap();
+        assert_eq!(router.state.session_receipts.len(), 4096);
+        assert!(
+            !serde_json::to_value(&router.state.session_receipts)
+                .unwrap()
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|r| r["id"] == "retired-0")
+        );
+        drop(router);
+        let mut router = open(
+            directory.path().join("state.json"),
+            harness.clone(),
+            "",
+            Arc::new(AtomicBool::new(false)),
+        );
+        for target in [dest, destination(None)] {
+            let mut stale = rich_update(5, target);
+            stale.text = Some("evicted wizard reply must not become a prompt".into());
+            stale.reply_to = Some("retired-0".into());
+            router.handle(&stale).unwrap();
+        }
+        assert!(
+            !harness.lock().calls.iter().any(|(n, _)| matches!(
+                n.as_str(),
+                "create_agent" | "send_message" | "start_master"
+            ))
+        );
     }
 
     include!("router_speech_tests.rs");

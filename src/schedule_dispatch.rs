@@ -239,6 +239,7 @@ pub(crate) fn dispatch(tmux: &Tmux, schedule: &Schedule) -> Result<Value> {
             &schedule.cwd,
             &schedule.tmux_session,
             &arguments,
+            schedule.session_id.as_deref(),
         )
         .map_err(|error| uncertain(error, startup_receipt.clone()))?;
     startup_receipt["target"] = json!(target);

@@ -1012,9 +1012,9 @@ fn decode_update(update: &Value, owner: i64, account: &str) -> Result<Incoming> 
                         .filter_map(Value::as_array)
                         .flatten()
                         .any(|button| {
-                            button["callback_data"]
-                                .as_str()
-                                .is_some_and(|data| data.starts_with("q:"))
+                            button["callback_data"].as_str().is_some_and(|data| {
+                                data.starts_with("q:") || data.starts_with("w:")
+                            })
                         })
                 }))
         {

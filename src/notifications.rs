@@ -1205,6 +1205,7 @@ mod tests {
             pid: 42,
             process_start: "100".into(),
             session_id: "conversation".into(),
+            session_profile_id: None,
             cwd: "PRIVATE_CWD".into(),
             session_file: "PRIVATE_FILE".into(),
             exited: false,

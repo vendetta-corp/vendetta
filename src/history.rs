@@ -77,6 +77,8 @@ pub struct Entry {
     pub cwd: String,
     #[serde(default)]
     pub session_file: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_profile_id: Option<String>,
     #[serde(skip)]
     pub exited: bool,
     pub state: State,
@@ -139,6 +141,10 @@ impl Entry {
             && self.session_id != saved.session_id
         {
             return;
+        }
+        if self.session_profile_id.is_none() {
+            self.session_profile_id
+                .clone_from(&saved.session_profile_id);
         }
         for (field, value) in [
             (&mut self.session_id, &saved.session_id),
@@ -266,6 +272,9 @@ pub fn record_hook(signal: &HookState) -> Result<()> {
         pid: signal.pid,
         process_start: signal.process_start.clone(),
         session_id: signal.session_id.clone(),
+        session_profile_id: (signal.provider == "omp")
+            .then(|| crate::session_profiles::process_marker(signal.pid, &signal.process_start))
+            .flatten(),
         cwd: std::env::current_dir()
             .map(|path| path.to_string_lossy().into_owned())
             .unwrap_or_default(),
@@ -304,6 +313,17 @@ pub fn record_hook(signal: &HookState) -> Result<()> {
         // this pane. Never attribute the pane's current OSC title to it.
     }
     append(&directory(), "hook", &entry)?;
+    if let Some(token) = &entry.session_profile_id
+        && !entry.session_id.is_empty()
+    {
+        crate::session_profiles::bind(
+            &entry.server,
+            &entry.provider,
+            &entry.session_id,
+            token,
+            None,
+        )?;
+    }
     Ok(())
 }
 
@@ -603,6 +623,23 @@ fn load(dir: &Path, server: &str, now: i64) -> Vec<Entry> {
     entries
 }
 
+pub(crate) fn session_profile_marker(
+    server: &str,
+    provider: &str,
+    session_id: &str,
+) -> Option<String> {
+    if session_id.is_empty() {
+        return None;
+    }
+    load(&directory(), server, chrono::Utc::now().timestamp_millis())
+        .into_iter()
+        .find_map(|entry| {
+            (entry.provider == provider && entry.session_id == session_id)
+                .then_some(entry.session_profile_id)
+                .flatten()
+        })
+}
+
 pub(crate) fn session_file(
     server: &str,
     provider: &str,
@@ -809,14 +846,19 @@ pub(crate) fn live_entries(server: &str, panes: &[Pane]) -> Vec<Entry> {
         .map(|item| {
             let pane = item.pane;
             let agent = item.agent;
+            let process_start = crate::codex::process_start(agent.pid);
+            let session_profile_id = (agent.provider == "omp")
+                .then(|| crate::session_profiles::process_marker(agent.pid, &process_start))
+                .flatten();
             Entry {
                 server: server.into(),
                 pane: pane.id.clone(),
                 tmux_session: pane.session.clone(),
                 provider: agent.provider.clone(),
                 pid: agent.pid,
-                process_start: crate::codex::process_start(agent.pid),
+                process_start,
                 session_id: agent.session_id.clone(),
+                session_profile_id,
                 cwd: fs::read_link(format!("/proc/{}/cwd", agent.pid))
                     .map(|path| path.to_string_lossy().into_owned())
                     .unwrap_or_else(|_| pane.cwd.clone()),
@@ -1052,6 +1094,7 @@ mod tests {
             pid: u32::MAX,
             process_start: "99".into(),
             session_id: "thread".into(),
+            session_profile_id: None,
             cwd: String::new(),
             session_file: String::new(),
             exited: false,

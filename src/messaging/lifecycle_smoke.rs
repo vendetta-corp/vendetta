@@ -44,7 +44,7 @@ fn owned_router(master_project: &str) -> (PathBuf, Router) {
     let config = crate::config::Config::load(None).unwrap();
     crate::master_start::configure(&config.messaging, None).unwrap();
     let tmux = crate::tmux::Tmux::new(Some(socket)).unwrap();
-    let router = Router::open(
+    let mut router = Router::open(
         state_path,
         Backend::Direct(Box::new(Control::new(tmux))),
         Box::new(transport),
@@ -53,6 +53,7 @@ fn owned_router(master_project: &str) -> (PathBuf, Router) {
         None,
     )
     .unwrap();
+    router.configure_sessions(config.messaging.sessions.clone());
     (owned, router)
 }
 
@@ -187,4 +188,22 @@ fn telegram_owned_master_reset_smoke() {
         1
     );
     println!("PASS native Master reset retains one exact process and one Telegram topic");
+}
+
+#[test]
+#[ignore = "requires parent-owned real OMP and loopback Telegram fixtures"]
+fn telegram_owned_session_wizard_smoke() {
+    let (owned, mut router) = owned_router("owned-master");
+    let deadline = Instant::now() + Duration::from_secs(180);
+    let mut rejected_offsets = Vec::new();
+    while !owned.join("wizard-finish").exists() {
+        assert!(
+            Instant::now() < deadline,
+            "Python session wizard driver timed out"
+        );
+        tick_status(&mut router, &owned, &mut rejected_offsets);
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(rejected_offsets.is_empty());
+    println!("PASS native Telegram session wizard preserves exact conversations");
 }

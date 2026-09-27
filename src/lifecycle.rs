@@ -362,6 +362,7 @@ mod tests {
             pid: 42_424_242,
             process_start: "100".into(),
             session_id: "owned-conversation".into(),
+            session_profile_id: None,
             cwd: String::new(),
             session_file: String::new(),
             exited: true,
