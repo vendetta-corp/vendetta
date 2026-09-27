@@ -721,8 +721,8 @@ General-chat prompt to start the Master again.
   interrupts, or message delivery) remain blocked.
 - Telegram adds a thumbs-up reaction to the owner's message after confirmed agent
   acceptance, including typed question answers. It means accepted, not completed
-  or read. Rejected or uncertain submissions get no reaction. A failed reaction
-  is not retried and never causes the prompt to be resent.
+  or read. Confirmed rejections get a thumbs-down; uncertain submissions stay
+  unmarked. Failed reactions are not retried and never cause prompts to be resent.
 - Voice and photo input use the same idle/ready/running policy as text, including
   the final submission check. Pending questions, approvals, unknown state,
   restarted agents, and ambiguous targets reject ordinary input. Review

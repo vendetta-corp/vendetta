@@ -189,6 +189,13 @@ pub(crate) struct Rendered {
     pub payload: Value,
 }
 
+/// Confirmed input disposition; uncertain outcomes must remain unmarked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum InputOutcome {
+    Accepted,
+    Rejected,
+}
+
 /// A metadata rename never shares the agent-input uncertainty checkpoint.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RenameOutcome {
@@ -227,8 +234,13 @@ pub(crate) trait Transport: Send {
         destinations: &[Destination],
         history: &[HistoryCursor],
     ) -> Result<Vec<Incoming>>;
-    /// Optional best-effort acceptance display; callers must not replay on failure.
-    fn acknowledge_input(&mut self, _destination: &Destination, _message_id: &str) -> Result<()> {
+    /// Optional best-effort outcome display; callers must not replay on failure.
+    fn acknowledge_input(
+        &mut self,
+        _destination: &Destination,
+        _message_id: &str,
+        _outcome: InputOutcome,
+    ) -> Result<()> {
         anyhow::bail!("Input acknowledgement is not supported by this transport")
     }
     /// Initial history boundary for a newly created topic, saved with its binding.

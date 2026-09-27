@@ -1,5 +1,5 @@
 use super::{
-    Destination, Format, HistoryCursor, Incoming, RenameOutcome, Transport,
+    Destination, Format, HistoryCursor, Incoming, InputOutcome, RenameOutcome, Transport,
     photo_cache::Cache,
     questions::{Action, Draft},
 };
@@ -1990,7 +1990,8 @@ impl Router {
     }
 
     fn question_update(&mut self, index: usize, agent: &Agent, update: &Incoming) -> Result<bool> {
-        let pending = self.sync_question(index, agent, false)?;
+        let pending = self.sync_question(index, agent, false);
+        let pending = self.input_preflight(update, pending)?;
         let key = &agent.conversation_key;
         let Some(draft) = self.questions.get_mut(key) else {
             if update.callback.is_some() {
@@ -1998,11 +1999,11 @@ impl Router {
                 return Ok(true);
             }
             if update.reply_to.is_some() {
-                self.notice(&update.destination, "This question reply is stale. It was not sent as a new prompt; use the current question's buttons.")?;
+                self.rejected_input(update, "This question reply is stale. It was not sent as a new prompt; use the current question's buttons.")?;
                 return Ok(true);
             }
             if pending {
-                self.notice(&update.destination, "Answer this structured question in the provider terminal. A native question bridge is not available; nothing was sent.")?;
+                self.rejected_input(update, "Answer this structured question in the provider terminal. A native question bridge is not available; nothing was sent.")?;
             }
             return Ok(pending);
         };
@@ -2011,7 +2012,7 @@ impl Router {
             || update.reply_voice.is_some()
             || update.reply_photo.is_some()
         {
-            self.notice(&update.destination, "Photos and voice notes are not structured question answers. Answer or cancel this question first, then send the attachment.")?;
+            self.rejected_input(update, "Photos and voice notes are not structured question answers. Answer or cancel this question first, then send the attachment.")?;
             return Ok(true);
         }
         let nonce = draft.nonce().to_owned();
@@ -2023,12 +2024,14 @@ impl Router {
                 update.text.as_deref().unwrap_or_default(),
             )
         } else {
+            self.input_outcome(update, InputOutcome::Rejected)?;
             self.show_question(key, &update.destination)?;
             return Ok(true);
         };
         let action = match action {
             Ok(action) => action,
             Err(_) => {
+                self.input_outcome(update, InputOutcome::Rejected)?;
                 self.callback_notice(
                     update,
                     "Question view changed. Use the latest question buttons.",
@@ -2097,7 +2100,11 @@ impl Router {
                         "Question answer outcome is uncertain"
                     );
                     self.state.topics[index].pending = None;
-                    self.save()?;
+                    if receipt["submitted"] == false {
+                        self.input_outcome(update, InputOutcome::Rejected)?;
+                    } else {
+                        self.save()?;
+                    }
                     self.callback_notice(
                         update,
                         "Question changed or was answered locally. Nothing was submitted.",
@@ -2117,7 +2124,7 @@ impl Router {
                 self.state.topics[index].question_id = None;
                 self.state.topics[index].question_pending = false;
                 self.questions.remove(key);
-                self.accepted_input(update)?;
+                self.input_outcome(update, InputOutcome::Accepted)?;
                 let cleared = self.clear_question_menus(index)?;
                 self.callback_notice(
                     update,
@@ -2839,7 +2846,11 @@ impl Router {
             .iter()
             .any(|topic| topic.deleted && topic.destination.as_ref() == Some(&update.destination))
         {
+            self.input_outcome(update, InputOutcome::Rejected)?;
             return Ok(());
+        }
+        if self.notice_pending(&update.destination) {
+            self.input_outcome(update, InputOutcome::Rejected)?;
         }
         ensure!(
             !self.notice_pending(&update.destination),
@@ -2848,7 +2859,7 @@ impl Router {
         if update.voice.is_some()
             && (update.photo.is_some() || update.callback.is_some() || update.text.is_some())
         {
-            return self.notice(&update.destination, "Send voice notes separately from text, photos, and question answers. Nothing was submitted.");
+            return self.rejected_input(update, "Send voice notes separately from text, photos, and question answers. Nothing was submitted.");
         }
         let raw_text = update.text.as_deref().unwrap_or_default();
         let parsed = commands::parse(raw_text, self.transport.bot_username());
@@ -2856,7 +2867,7 @@ impl Router {
             commands::Parsed::Plain => (None, std::borrow::Cow::Borrowed(raw_text), "", false),
             commands::Parsed::OtherBot => return Ok(()),
             commands::Parsed::Invalid(message) => {
-                return self.notice(&update.destination, &message);
+                return self.rejected_input(update, &message);
             }
             commands::Parsed::Slash {
                 local,
@@ -2872,8 +2883,8 @@ impl Router {
                 || update.reply_photo.is_some()
                 || update.reply_to.is_some())
         {
-            return self.notice(
-                &update.destination,
+            return self.rejected_input(
+                update,
                 "Send slash commands separately from media and replies. Nothing was sent.",
             );
         }
@@ -2892,8 +2903,8 @@ impl Router {
         });
         let queue = local == Some("queue");
         if queue && update.destination.thread.is_none() {
-            return self.notice(
-                &update.destination,
+            return self.rejected_input(
+                update,
                 "Use /queue <prompt> inside a live OMP agent topic. Nothing was sent.",
             );
         }
@@ -2948,10 +2959,11 @@ impl Router {
                 if project == &self.master_project)
             })
         {
-            return self.notice(&update.destination, "Master reset is still unconfirmed. Nothing was sent or started; the reset will not be repeated.");
+            return self.rejected_input(update, "Master reset is still unconfirmed. Nothing was sent or started; the reset will not be repeated.");
         }
         let key = if root {
-            let agents = self.discover()?;
+            let agents = self.discover();
+            let agents = self.input_preflight(update, agents)?;
             if let Some(master) = self.master(&agents) {
                 let master = master.clone();
                 if self.master_start.is_some()
@@ -2966,7 +2978,8 @@ impl Router {
                         AgentState::Idle | AgentState::Input | AgentState::Running
                     )
                 {
-                    self.confirm_root_master(&master)?;
+                    let confirmation = self.confirm_root_master(&master);
+                    self.input_preflight(update, confirmation)?;
                 }
                 master.conversation_key.clone()
             } else if self.master_start.is_some()
@@ -2989,15 +3002,15 @@ impl Router {
             {
                 match self.start_root_master() {
                     Ok(master) => master.conversation_key,
-                    Err(error) => return self.notice(
-                        &update.destination,
+                    Err(error) => return self.rejected_input(
+                        update,
                         &format!(
                             "Nothing was submitted and this prompt will not be replayed. {error}"
                         ),
                     ),
                 }
             } else {
-                return self.notice(&update.destination, &format!("No unique Master is configured and live. Open an agent topic to select a target.\n\n{}", commands::help()));
+                return self.rejected_input(update, &format!("No unique Master is configured and live. Open an agent topic to select a target.\n\n{}", commands::help()));
             }
         } else if let Some(topic) = self
             .state
@@ -3007,7 +3020,7 @@ impl Router {
         {
             topic.conversation_key.clone()
         } else {
-            return self.notice(&update.destination, "This topic is not bound to a live agent conversation. Use /agents or /help; no text was sent.");
+            return self.rejected_input(update, "This topic is not bound to a live agent conversation. Use /agents or /help; no text was sent.");
         };
         let Some(index) = self
             .state
@@ -3015,10 +3028,10 @@ impl Router {
             .iter()
             .position(|topic| topic.conversation_key == key)
         else {
-            return self.notice(&update.destination, "The selected agent topic is not ready yet. Nothing was sent; retry after it appears.");
+            return self.rejected_input(update, "The selected agent topic is not ready yet. Nothing was sent; retry after it appears.");
         };
         if self.local_deletions.contains(&key) {
-            return self.notice(&update.destination, "This conversation has an explicit local deletion request. Routing is blocked; inspect its durable deletion receipt.");
+            return self.rejected_input(update, "This conversation has an explicit local deletion request. Routing is blocked; inspect its durable deletion receipt.");
         }
         if command == Some("/transcribe") {
             return self.queue_speech(index, &update.destination);
@@ -3041,10 +3054,11 @@ impl Router {
                 )))
             || (self.state.topics[index].superseded && command != Some("/delete"))
         {
-            return self.notice(&update.destination, "This agent topic is blocked by an uncertain operation or superseded identity. Nothing was sent. Inspect its terminal and messaging state before recovery.");
+            return self.rejected_input(update, "This agent topic is blocked by an uncertain operation or superseded identity. Nothing was sent. Inspect its terminal and messaging state before recovery.");
         }
         if self.transport.platform() == "telegram" && commands::new_command(text) {
-            let agents = self.discover()?;
+            let agents = self.discover();
+            let agents = self.input_preflight(update, agents)?;
             // Project names select the explicitly configured Master, never merge
             // worker identities. The durable binding must still match exactly.
             let master = self
@@ -3056,13 +3070,14 @@ impl Router {
                 }) || (!self.master_project.is_empty()
                     && self.state.topics[index].project == self.master_project);
             if targets_master {
-                ensure!(
-                    text.trim() == "/new",
-                    "Master reset requires /new without arguments"
-                );
+                if text.trim() != "/new" {
+                    self.input_outcome(update, InputOutcome::Rejected)?;
+                    bail!("Master reset requires /new without arguments");
+                }
                 let master = master
-                    .context("Master reset requires one live configured Master")?
-                    .clone();
+                    .cloned()
+                    .context("Master reset requires one live configured Master");
+                let master = self.input_preflight(update, master)?;
                 return self.reset_master(index, update, &master, text);
             }
         }
@@ -3083,19 +3098,20 @@ impl Router {
             if ordinary_prompt && self.state.topics[index].session_known {
                 match self.prompt_target(index, update.sequence, Duration::from_secs(30)) {
                     Ok(agent) => agent,
-                    Err(error) => return self.notice(
-                        &update.destination,
+                    Err(error) => return self.rejected_input(
+                        update,
                         &format!(
                             "Nothing was submitted and this prompt will not be replayed. {error}"
                         ),
                     ),
                 }
             } else {
-                self.target(&key, root)?
+                let target = self.target(&key, root);
+                self.input_preflight(update, target)?
             };
         if queue && agent.provider != "omp" {
-            return self.notice(
-                &update.destination,
+            return self.rejected_input(
+                update,
                 "/queue is an OMP command. Use it inside a live OMP agent topic; nothing was sent.",
             );
         }
@@ -3140,18 +3156,20 @@ impl Router {
             );
             return self.notice(&update.destination, status(agent.state));
         }
-        let snapshot = self.read_snapshot(&agent)?;
+        let snapshot = self.read_snapshot(&agent);
+        let snapshot = self.input_preflight(update, snapshot)?;
         if command == Some("/read") {
             return self.notice(&update.destination, &format!("Terminal snapshot (untrusted; read-only, not a completed assistant reply):\n{}", if snapshot.is_empty() { "(empty)" } else { &snapshot }));
         }
         // Exact list/read/list: the snapshot is data, never authorization or a prompt.
-        let current = self.target(&key, root)?;
+        let current = self.target(&key, root);
+        let current = self.input_preflight(update, current)?;
         if current.id != agent.id
             || current.process_key != agent.process_key
             || current.conversation_key != agent.conversation_key
         {
-            return self.notice(
-                &update.destination,
+            return self.rejected_input(
+                update,
                 "Agent changed while reading. Nothing was sent; inspect /status before retrying.",
             );
         }
@@ -3188,7 +3206,7 @@ impl Router {
             return self.save();
         }
         if matches!(current.state, AgentState::Approval | AgentState::Unknown) {
-            return self.notice(&update.destination, status(current.state));
+            return self.rejected_input(update, status(current.state));
         }
         if command == Some("/stop") {
             if current.state != AgentState::Running {
@@ -3203,12 +3221,19 @@ impl Router {
                 "Interrupt sent. This does not approve any terminal prompt.",
             );
         }
-        if slash && (current.question_pending || self.question_state(&current)?.question.is_some())
-        {
-            return self.notice(
-                &update.destination,
-                "Resolve the current native question before sending a slash command. Nothing was sent.",
-            );
+        if slash {
+            let question = if current.question_pending {
+                true
+            } else {
+                let inspection = self.question_state(&current);
+                self.input_preflight(update, inspection)?.question.is_some()
+            };
+            if question {
+                return self.rejected_input(
+                    update,
+                    "Resolve the current native question before sending a slash command. Nothing was sent.",
+                );
+            }
         }
         if !slash && self.question_update(index, &current, update)? {
             return Ok(());
@@ -3218,44 +3243,49 @@ impl Router {
                 .chars()
                 .any(|ch| ch.is_control() && ch != '\n' && ch != '\t')
         {
-            return self.notice(&update.destination, "Your message was not sent: use at most 65536 UTF-8 bytes and no control characters other than tabs/newlines.");
+            return self.rejected_input(update, "Your message was not sent: use at most 65536 UTF-8 bytes and no control characters other than tabs/newlines.");
         }
-        // Establish a baseline before accepting a prompt, so its response cannot be mistaken for startup history.
-        if crate::mcp_messages::supports(&current.provider)
-            && self.state.topics[index].cursor.is_none()
-        {
-            if root && self.master_start.is_some() {
-                let baseline = self.call("prepare_agent_messages", json!({"id": current.id}))?;
+        let baseline = (|| -> Result<()> {
+            // Establish a baseline before accepting a prompt, so its response cannot be mistaken for startup history.
+            if crate::mcp_messages::supports(&current.provider)
+                && self.state.topics[index].cursor.is_none()
+            {
+                if root && self.master_start.is_some() {
+                    let baseline =
+                        self.call("prepare_agent_messages", json!({"id": current.id}))?;
+                    ensure!(
+                        baseline["id"] == current.id,
+                        "Master changed while baselining"
+                    );
+                    let cursor = baseline["cursor"]
+                        .as_str()
+                        .filter(|cursor| bounded(cursor, 8192))
+                        .context("Invalid Master reply baseline")?;
+                    self.state.topics[index].cursor = Some(cursor.into());
+                    self.save()?;
+                } else {
+                    self.drain(index, &current)?;
+                }
                 ensure!(
-                    baseline["id"] == current.id,
-                    "Master changed while baselining"
+                    self.state.topics[index].cursor.is_some(),
+                    "Agent transcript is not ready; input was not sent"
                 );
-                let cursor = baseline["cursor"]
-                    .as_str()
-                    .filter(|cursor| bounded(cursor, 8192))
-                    .context("Invalid Master reply baseline")?;
-                self.state.topics[index].cursor = Some(cursor.into());
-                self.save()?;
-            } else {
-                self.drain(index, &current)?;
+                let fresh = self.target(&key, root)?;
+                ensure!(
+                    fresh.id == current.id
+                        && fresh.process_key == current.process_key
+                        && fresh.conversation_key == current.conversation_key
+                        && !fresh.question_pending
+                        && matches!(
+                            fresh.state,
+                            AgentState::Idle | AgentState::Input | AgentState::Running
+                        ),
+                    "Agent changed while baselining; input was not sent"
+                );
             }
-            ensure!(
-                self.state.topics[index].cursor.is_some(),
-                "Agent transcript is not ready; input was not sent"
-            );
-            let fresh = self.target(&key, root)?;
-            ensure!(
-                fresh.id == current.id
-                    && fresh.process_key == current.process_key
-                    && fresh.conversation_key == current.conversation_key
-                    && !fresh.question_pending
-                    && matches!(
-                        fresh.state,
-                        AgentState::Idle | AgentState::Input | AgentState::Running
-                    ),
-                "Agent changed while baselining; input was not sent"
-            );
-        }
+            Ok(())
+        })();
+        self.input_preflight(update, baseline)?;
         let mut voice_transcript = None;
         let mut reply_transcript = None;
         for (voice, transcript) in [
@@ -3264,21 +3294,21 @@ impl Router {
         ] {
             let Some(voice) = voice else { continue };
             let Some(transcriber) = self.transcriber.as_mut() else {
-                return self.notice(&update.destination, "Voice transcription is not configured. Enable messaging.transcription before sending voice prompts.");
+                return self.rejected_input(update, "Voice transcription is not configured. Enable messaging.transcription before sending voice prompts.");
             };
             let audio = match self.transport.download_voice(voice) {
                 Ok(audio) => audio,
                 Err(error) => {
                     eprintln!("Voice download/validation failed; nothing submitted: {error}");
-                    return self.notice(
-                        &update.destination,
+                    return self.rejected_input(
+                        update,
                         &format!("Voice download or audio validation failed: {error}. Nothing was submitted."),
                     );
                 }
             };
             let result = match transcriber.transcribe(audio, &self.stop) {
                 Ok(text) => text,
-                Err(_) => return self.notice(&update.destination, "Voice transcription failed. Check the configured transcription service and subscription login, then retry. Nothing was submitted."),
+                Err(_) => return self.rejected_input(update, "Voice transcription failed. Check the configured transcription service and subscription login, then retry. Nothing was submitted."),
             };
             if result.trim().is_empty()
                 || result.len() > 65536
@@ -3286,9 +3316,12 @@ impl Router {
                     .chars()
                     .any(|ch| ch.is_control() && ch != '\n' && ch != '\t')
             {
-                return self.notice(&update.destination, "Voice transcription returned empty, oversized, or invalid text. Nothing was submitted.");
+                return self.rejected_input(update, "Voice transcription returned empty, oversized, or invalid text. Nothing was submitted.");
             }
-            let fresh = self.target(&key, root)?;
+            let fresh = self.target(&key, root);
+            let fresh = self.input_preflight(update, fresh)?;
+            let inspection = self.question_state(&fresh);
+            let inspection = self.input_preflight(update, inspection)?;
             if fresh.id != current.id
                 || fresh.process_key != current.process_key
                 || !matches!(
@@ -3297,9 +3330,9 @@ impl Router {
                 )
                 || fresh.conversation_key != current.conversation_key
                 || fresh.question_pending
-                || self.question_state(&fresh)?.question.is_some()
+                || inspection.question.is_some()
             {
-                return self.notice(&update.destination, "Agent changed or started a question while transcribing. The voice prompt was not submitted.");
+                return self.rejected_input(update, "Agent changed or started a question while transcribing. The voice prompt was not submitted.");
             }
             *transcript = Some(result);
         }
@@ -3327,27 +3360,32 @@ impl Router {
         {
             let image = self.transport.download(photo).map_err(|_| {
                 anyhow::anyhow!("Photo download or image validation failed; nothing was submitted")
-            })?;
-            let fresh = self.target(&key, root)?;
-            ensure!(
-                fresh.id == current.id
-                    && fresh.process_key == current.process_key
-                    && fresh.conversation_key == current.conversation_key
-                    && matches!(
-                        fresh.state,
-                        AgentState::Idle | AgentState::Input | AgentState::Running
-                    )
-                    && !fresh.question_pending,
-                "Agent changed while downloading the photo; nothing was submitted"
-            );
+            });
+            let image = self.input_preflight(update, image)?;
+            let fresh = self.target(&key, root);
+            let fresh = self.input_preflight(update, fresh)?;
+            if fresh.id != current.id
+                || fresh.process_key != current.process_key
+                || fresh.conversation_key != current.conversation_key
+                || !matches!(
+                    fresh.state,
+                    AgentState::Idle | AgentState::Input | AgentState::Running
+                )
+                || fresh.question_pending
+            {
+                self.input_outcome(update, InputOutcome::Rejected)?;
+                bail!("Agent changed while downloading the photo; nothing was submitted");
+            }
             if matches!(current.provider.as_str(), "omp" | "opencode") {
-                let inspection = self.question_state(&fresh)?;
+                let inspection = self.question_state(&fresh);
+                let inspection = self.input_preflight(update, inspection)?;
                 if !inspection.images_supported || inspection.question.is_some() {
-                    return self.notice(&update.destination, "Native photo input is unavailable or a question is active. Reload the installed provider integration, then retry; no file-path fallback was used.");
+                    return self.rejected_input(update, "Native photo input is unavailable or a question is active. Reload the installed provider integration, then retry; no file-path fallback was used.");
                 }
                 images.push(image);
             } else {
-                let path = self.media.put(&image)?;
+                let path = self.media.put(&image);
+                let path = self.input_preflight(update, path)?;
                 prompt = format!(
                     "{prompt}{}Messaging photo delivered as a private local image file (not a native attachment): {}\nRead it with your image/file tool. The file expires after 24 hours; native provider permissions still apply.",
                     if prompt.is_empty() { "" } else { "\n\n" },
@@ -3363,8 +3401,8 @@ impl Router {
             );
         }
         if prompt.len() > 65536 {
-            return self.notice(
-                &update.destination,
+            return self.rejected_input(
+                update,
                 "Your message and reply context exceed 65536 UTF-8 bytes. Nothing was submitted.",
             );
         }
@@ -3385,7 +3423,7 @@ impl Router {
             && receipt["rejected"] == true
         {
             self.state.topics[index].pending = None;
-            self.save()?;
+            self.input_outcome(update, InputOutcome::Rejected)?;
             let reason = serde_json::from_value::<crate::mcp_control::InputBlockReason>(
                 receipt["reason"].clone(),
             )
@@ -3419,7 +3457,7 @@ impl Router {
             }
         }
         self.state.topics[index].pending = None;
-        self.accepted_input(update)?;
+        self.input_outcome(update, InputOutcome::Accepted)?;
         if let Some(transcript) = voice_transcript {
             self.notice(
                 &update.destination,
@@ -3432,24 +3470,57 @@ impl Router {
         Ok(())
     }
 
-    fn accepted_input(&mut self, update: &Incoming) -> Result<()> {
+    fn input_outcome(&mut self, update: &Incoming, outcome: InputOutcome) -> Result<()> {
         if self.transport.platform() != "telegram" {
             return self.save();
         }
-        // Acceptance is final even if displaying it fails. Commit consumption
+        // The outcome is final even if displaying it fails. Commit consumption
         // before the single best-effort reaction; neither operation is replayed.
         self.state.update = None;
         self.save()?;
+        let text = update.text.as_deref().unwrap_or_default();
+        let input = outcome == InputOutcome::Accepted
+            || match commands::parse(text, self.transport.bot_username()) {
+                commands::Parsed::Plain
+                | commands::Parsed::Slash {
+                    local: None | Some("queue"),
+                    ..
+                } => true,
+                // Invalid local commands are controls except /queue's missing prompt.
+                // Parsed::Invalid already excludes commands addressed to another bot.
+                commands::Parsed::Invalid(_) => matches!(
+                    text.split_whitespace()
+                        .next()
+                        .and_then(|token| token.split('@').next()),
+                    Some("/queue" | "/q")
+                ),
+                _ => false,
+            };
         if update.authorized
             && update.callback.is_none()
+            && input
             && let Some(message_id) = update.message_id.as_deref()
             && self.active().is_ok()
         {
             let _ = self
                 .transport
-                .acknowledge_input(&update.destination, message_id);
+                .acknowledge_input(&update.destination, message_id, outcome);
         }
         Ok(())
+    }
+
+    fn rejected_input(&mut self, update: &Incoming, message: &str) -> Result<()> {
+        self.input_outcome(update, InputOutcome::Rejected)?;
+        self.notice(&update.destination, message)
+    }
+
+    // Only use before dispatching this owner input. A failed read/download is
+    // not evidence about earlier mutations; their durable checkpoints stay intact.
+    fn input_preflight<T>(&mut self, update: &Incoming, result: Result<T>) -> Result<T> {
+        if result.is_err() {
+            self.input_outcome(update, InputOutcome::Rejected)?;
+        }
+        result
     }
 
     fn reset_master(
@@ -3459,72 +3530,76 @@ impl Router {
         agent: &Agent,
         text: &str,
     ) -> Result<()> {
-        let topic = &self.state.topics[index];
-        ensure!(
-            update.authorized
-                && text.trim() == "/new"
-                && update.callback.is_none()
-                && update.reply_to.is_none()
-                && update.photo.is_none()
-                && update.voice.is_none()
-                && update.reply_photo.is_none()
-                && update.reply_voice.is_none()
-                && topic.pending.is_none()
-                && topic.session_known
-                && !topic.closed
-                && !topic.closing
-                && !topic.deleted
-                && !topic.superseded
-                && topic.destination.is_some()
-                && topic.provider == "omp"
-                && agent.provider == "omp"
-                && topic.process_key == agent.process_key
-                && topic.conversation_key == agent.conversation_key
-                && !agent.session_id.is_empty()
-                && matches!(agent.state, AgentState::Idle | AgentState::Input)
-                && !agent.question_pending
-                && bounded(&agent.project, 8192)
-                && bounded(&agent.tmux_session_id, 256)
-                && bounded(&agent.window, 256)
-                && bounded(&agent.pane, 256)
-                && crate::mcp_control::process_identity(&agent.process_key)
-                    .is_some_and(|(_, provider, _, _)| provider == "omp")
-                && self
-                    .state
-                    .offset
-                    .is_some_and(|offset| offset > update.sequence),
-            "Master reset requires an idle known OMP conversation in its exact bound process"
-        );
-        ensure!(
-            self.question_state(agent)?.question.is_none(),
-            "Resolve the native question locally before /new"
-        );
-        let fresh = self.target(&agent.conversation_key, true)?;
-        ensure!(
-            fresh.id == agent.id
-                && fresh.process_key == agent.process_key
-                && fresh.tmux_session_id == agent.tmux_session_id
-                && fresh.window == agent.window
-                && fresh.pane == agent.pane
-                && fresh.session_id == agent.session_id
-                && !fresh.question_pending
-                && matches!(fresh.state, AgentState::Idle | AgentState::Input),
-            "Master changed before reset; nothing was sent"
-        );
-        let directory = self
-            .store
-            .path
-            .parent()
-            .context("Missing messaging directory")?;
-        let lock = File::open(directory)?;
-        lock.lock()?;
-        ensure!(
-            !crate::lifecycle::list(directory)?.iter().any(|request| {
-                request.conversation_key == agent.conversation_key
-                    || request.process_key == agent.process_key
-            }),
-            "Master has a local deletion request; reset was not sent"
-        );
+        let preflight = (|| -> Result<File> {
+            let topic = &self.state.topics[index];
+            ensure!(
+                update.authorized
+                    && text.trim() == "/new"
+                    && update.callback.is_none()
+                    && update.reply_to.is_none()
+                    && update.photo.is_none()
+                    && update.voice.is_none()
+                    && update.reply_photo.is_none()
+                    && update.reply_voice.is_none()
+                    && topic.pending.is_none()
+                    && topic.session_known
+                    && !topic.closed
+                    && !topic.closing
+                    && !topic.deleted
+                    && !topic.superseded
+                    && topic.destination.is_some()
+                    && topic.provider == "omp"
+                    && agent.provider == "omp"
+                    && topic.process_key == agent.process_key
+                    && topic.conversation_key == agent.conversation_key
+                    && !agent.session_id.is_empty()
+                    && matches!(agent.state, AgentState::Idle | AgentState::Input)
+                    && !agent.question_pending
+                    && bounded(&agent.project, 8192)
+                    && bounded(&agent.tmux_session_id, 256)
+                    && bounded(&agent.window, 256)
+                    && bounded(&agent.pane, 256)
+                    && crate::mcp_control::process_identity(&agent.process_key)
+                        .is_some_and(|(_, provider, _, _)| provider == "omp")
+                    && self
+                        .state
+                        .offset
+                        .is_some_and(|offset| offset > update.sequence),
+                "Master reset requires an idle known OMP conversation in its exact bound process"
+            );
+            ensure!(
+                self.question_state(agent)?.question.is_none(),
+                "Resolve the native question locally before /new"
+            );
+            let fresh = self.target(&agent.conversation_key, true)?;
+            ensure!(
+                fresh.id == agent.id
+                    && fresh.process_key == agent.process_key
+                    && fresh.tmux_session_id == agent.tmux_session_id
+                    && fresh.window == agent.window
+                    && fresh.pane == agent.pane
+                    && fresh.session_id == agent.session_id
+                    && !fresh.question_pending
+                    && matches!(fresh.state, AgentState::Idle | AgentState::Input),
+                "Master changed before reset; nothing was sent"
+            );
+            let directory = self
+                .store
+                .path
+                .parent()
+                .context("Missing messaging directory")?;
+            let lock = File::open(directory)?;
+            lock.lock()?;
+            ensure!(
+                !crate::lifecycle::list(directory)?.iter().any(|request| {
+                    request.conversation_key == agent.conversation_key
+                        || request.process_key == agent.process_key
+                }),
+                "Master has a local deletion request; reset was not sent"
+            );
+            Ok(lock)
+        })();
+        let _lock = self.input_preflight(update, preflight)?;
         self.state.topics[index].pending = Some(Pending::MasterReset {
             sequence: update.sequence,
             project: agent.project.clone(),
@@ -3546,14 +3621,14 @@ impl Router {
         if receipt["id"] == agent.id && receipt["submitted"] == false && receipt["rejected"] == true
         {
             self.state.topics[index].pending = None;
-            self.save()?;
+            self.input_outcome(update, InputOutcome::Rejected)?;
             return self.notice(&update.destination, "Master reset was rejected before submission. Resolve the current provider state locally.");
         }
         ensure!(
             receipt["id"] == agent.id && receipt["submitted"] == true,
             "Master reset outcome is uncertain; it will not be repeated"
         );
-        self.accepted_input(update)
+        self.input_outcome(update, InputOutcome::Accepted)
     }
 
     fn reset_candidate<'a>(&self, index: usize, agents: &'a [Agent]) -> Option<&'a Agent> {
@@ -4897,7 +4972,7 @@ mod tests {
         fail_audio: bool,
         audio_state_path: Option<PathBuf>,
         telegram: bool,
-        acknowledgments: Vec<(Destination, String)>,
+        acknowledgments: Vec<(Destination, String, InputOutcome)>,
         acknowledgment_state_path: Option<PathBuf>,
         fail_acknowledgment: bool,
         fail_callback: bool,
@@ -4919,6 +4994,7 @@ mod tests {
         fail_discovery: bool,
         fail_input: bool,
         reject_input: bool,
+        input_receipt: Option<Value>,
         reset_state_path: Option<PathBuf>,
         after_reset: Option<Vec<Value>>,
         after_baseline: Option<Vec<Value>>,
@@ -4957,6 +5033,7 @@ mod tests {
         questions: HashMap<String, Value>,
         native_images: HashSet<String>,
         reject_answer: bool,
+        answer_receipt: Option<Value>,
         sent_images: Vec<(Destination, Vec<u8>, Option<String>)>,
         callbacks: Vec<(String, String)>,
         views: Vec<(String, Value)>,
@@ -5012,7 +5089,12 @@ mod tests {
     }
 
     impl Transport for FakeTransport {
-        fn acknowledge_input(&mut self, destination: &Destination, message_id: &str) -> Result<()> {
+        fn acknowledge_input(
+            &mut self,
+            destination: &Destination,
+            message_id: &str,
+            outcome: InputOutcome,
+        ) -> Result<()> {
             let mut harness = self.0.lock();
             if let Some(path) = &harness.acknowledgment_state_path {
                 let state: State = serde_json::from_slice(&fs::read(path)?)?;
@@ -5027,7 +5109,7 @@ mod tests {
             }
             harness
                 .acknowledgments
-                .push((destination.clone(), message_id.into()));
+                .push((destination.clone(), message_id.into(), outcome));
             ensure!(!harness.fail_acknowledgment, "Reaction receipt lost");
             Ok(())
         }
@@ -7110,6 +7192,9 @@ mod tests {
                 })),
                 "answer_agent_question" => {
                     ensure!(!harness.fail_input, "question receipt lost");
+                    if let Some(receipt) = &harness.answer_receipt {
+                        return Ok(receipt.clone());
+                    }
                     let id = args["id"].as_str().unwrap();
                     if harness.reject_answer
                         || harness
@@ -7152,6 +7237,9 @@ mod tests {
                         }
                     }
                     ensure!(!harness.fail_input, "paste receipt lost");
+                    if let Some(receipt) = &harness.input_receipt {
+                        return Ok(receipt.clone());
+                    }
                     if harness.reject_input {
                         return Ok(json!({"id":args["id"],"submitted":false,"rejected":true}));
                     }
@@ -7229,6 +7317,225 @@ mod tests {
     }
 
     #[test]
+    fn rejected_input_display_failure_never_replays_or_blocks_later_acceptance_and_final() {
+        let (directory, harness, mut router) = platform_fixture("idle", true);
+        router.tick().unwrap();
+        let destination = router.state.topics[0].destination.clone().unwrap();
+        {
+            let mut h = harness.lock();
+            h.reject_input = true;
+            h.fail_acknowledgment = true;
+            h.acknowledgment_state_path = Some(directory.path().join("state.json"));
+        }
+        update(&mut router, &harness, 42, "rejected prompt", false);
+        router.tick().unwrap();
+        assert!(router.state.topics[0].pending.is_none());
+        assert!(router.state.notices.is_empty());
+        drop(router);
+        let mut router = open(
+            directory.path().join("state.json"),
+            harness.clone(),
+            "",
+            Arc::new(AtomicBool::new(false)),
+        );
+        router.tick().unwrap();
+        assert_eq!(mutations(&harness).len(), 1);
+        assert_eq!(
+            harness.lock().acknowledgments,
+            [(
+                destination.clone(),
+                "owner-message-42".into(),
+                InputOutcome::Rejected
+            )]
+        );
+        harness.lock().reject_input = false;
+        update(&mut router, &harness, 43, "accepted prompt", false);
+        router.tick().unwrap();
+        harness.lock().batches.insert(
+            Some("baseline".into()),
+            batch("finished", &[("reply", "completed answer")], false),
+        );
+        router.tick().unwrap();
+        assert_eq!(mutations(&harness).len(), 2);
+        assert_eq!(replies(&harness), ["completed answer"]);
+        assert_eq!(
+            harness.lock().acknowledgments,
+            [
+                (
+                    destination.clone(),
+                    "owner-message-42".into(),
+                    InputOutcome::Rejected
+                ),
+                (
+                    destination,
+                    "owner-message-43".into(),
+                    InputOutcome::Accepted
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn rejection_receipts_require_exact_id_and_explicit_false_submission() {
+        for receipt in [
+            json!({"id":"different-agent","submitted":false,"rejected":true}),
+            json!({"id":"live-a","rejected":true}),
+            json!({"id":"live-a","submitted":false}),
+            json!({"id":"live-a","submitted":false,"rejected":false}),
+        ] {
+            let (directory, harness, mut router) = platform_fixture("idle", true);
+            router.tick().unwrap();
+            harness.lock().input_receipt = Some(receipt.clone());
+            update(&mut router, &harness, 42, "prompt", false);
+            assert!(router.tick().is_err(), "{receipt}");
+            assert!(matches!(
+                router.state.topics[0].pending,
+                Some(Pending::Input { sequence: 42 })
+            ));
+            assert!(harness.lock().acknowledgments.is_empty(), "{receipt}");
+            drop(router);
+            let mut router = open(
+                directory.path().join("state.json"),
+                harness.clone(),
+                "",
+                Arc::new(AtomicBool::new(false)),
+            );
+            let _ = router.tick();
+            assert_eq!(mutations(&harness).len(), 1, "{receipt}");
+            assert!(harness.lock().acknowledgments.is_empty(), "{receipt}");
+        }
+    }
+
+    #[test]
+    fn confirmed_preflight_refusals_react_without_submitting() {
+        for refusal in [
+            "approval",
+            "unknown",
+            "invalid",
+            "oversized",
+            "unbound",
+            "blocked",
+            "identity",
+            "photo",
+            "voice-unconfigured",
+            "voice-download",
+            "transcription",
+            "empty-transcription",
+            "question",
+            "question-mismatch",
+            "stale-reply",
+            "empty-queue",
+        ] {
+            let (directory, harness, mut router) = platform_fixture(
+                if matches!(refusal, "approval" | "unknown") {
+                    refusal
+                } else {
+                    "idle"
+                },
+                true,
+            );
+            if matches!(refusal, "question" | "question-mismatch") {
+                pending_question(&harness);
+            }
+            router.tick().unwrap();
+            let mut destination = router.state.topics[0].destination.clone().unwrap();
+            if refusal == "unbound" {
+                destination.thread = Some("unbound-topic".into());
+            }
+            let mut incoming = rich_update(42, destination.clone());
+            incoming.text = Some("owner prompt".into());
+            match refusal {
+                "invalid" => incoming.text = Some("invalid\u{1}".into()),
+                "empty-queue" => incoming.text = Some("/q@owned_bot".into()),
+                "oversized" => incoming.text = Some("a".repeat(65537)),
+                "blocked" => router.state.topics[0].superseded = true,
+                "identity" => {
+                    let mut changed = agent("idle");
+                    changed["process_key"] = json!("different-process");
+                    harness.lock().after_read = Some(vec![changed]);
+                }
+                "photo" => {
+                    incoming.photo = Some(super::super::RemotePhoto {
+                        id: "missing-photo".into(),
+                        unique_id: "photo".into(),
+                        size: None,
+                    })
+                }
+                "voice-unconfigured"
+                | "voice-download"
+                | "transcription"
+                | "empty-transcription" => {
+                    incoming.text = None;
+                    incoming.voice = Some(super::super::RemoteVoice {
+                        id: "voice".into(),
+                        unique_id: "voice".into(),
+                        size: None,
+                        duration: 1,
+                    });
+                    if refusal != "voice-unconfigured" {
+                        router.transcriber = Some(Box::new(FakeTranscriber {
+                            harness: harness.clone(),
+                            text: if refusal == "empty-transcription" {
+                                ""
+                            } else {
+                                "spoken"
+                            }
+                            .into(),
+                        }));
+                    }
+                    if matches!(refusal, "transcription" | "empty-transcription") {
+                        harness.lock().voices.insert(
+                            "voice".into(),
+                            STANDARD.decode("UklGRiYAAABXQVZFZm10IBAAAAABAAEAwF0AAIC7AAACABAAZGF0YQIAAAAAAA==").unwrap(),
+                        );
+                        harness.lock().fail_transcription = refusal == "transcription";
+                    }
+                }
+                "question-mismatch" | "stale-reply" => {
+                    incoming.reply_to = Some("stale-menu".into())
+                }
+                _ => {}
+            }
+            harness.lock().acknowledgment_state_path = Some(directory.path().join("state.json"));
+            harness.lock().rich_updates.push(incoming);
+            let _ = router.tick();
+            assert!(mutations(&harness).is_empty(), "{refusal}");
+            assert!(native_answers(&harness).is_empty(), "{refusal}");
+            assert_eq!(
+                harness.lock().acknowledgments,
+                [(
+                    destination,
+                    "owner-message-42".into(),
+                    InputOutcome::Rejected
+                )],
+                "{refusal}"
+            );
+        }
+    }
+
+    #[test]
+    fn informational_and_control_commands_do_not_display_input_outcomes() {
+        for command in [
+            "/help",
+            "/agents",
+            "/status",
+            "/status invalid",
+            "/read",
+            "/photo missing",
+            "/transcribe",
+            "/stop",
+            "/delete",
+            "/q@another_bot",
+        ] {
+            let (_directory, harness, mut router) = platform_fixture("approval", true);
+            router.tick().unwrap();
+            update(&mut router, &harness, 42, command, false);
+            let _ = router.tick();
+            assert!(harness.lock().acknowledgments.is_empty(), "{command}");
+        }
+    }
+
+    #[test]
     fn accepted_input_reaction_failure_never_replays_or_blocks_replies() {
         let (directory, harness, mut router) = platform_fixture("idle", true);
         router.tick().unwrap();
@@ -7243,7 +7550,11 @@ mod tests {
         assert_eq!(mutations(&harness).len(), 1);
         assert_eq!(
             harness.lock().acknowledgments,
-            [(destination.clone(), "owner-message-42".into())]
+            [(
+                destination.clone(),
+                "owner-message-42".into(),
+                InputOutcome::Accepted
+            )]
         );
         assert!(router.state.topics[0].pending.is_none());
         assert!(router.state.notices.is_empty());
@@ -7269,14 +7580,22 @@ mod tests {
         assert_eq!(
             harness.lock().acknowledgments,
             [
-                (destination.clone(), "owner-message-42".into()),
-                (destination, "owner-message-43".into()),
+                (
+                    destination.clone(),
+                    "owner-message-42".into(),
+                    InputOutcome::Accepted
+                ),
+                (
+                    destination,
+                    "owner-message-43".into(),
+                    InputOutcome::Accepted
+                ),
             ]
         );
     }
 
     #[test]
-    fn input_reactions_require_owner_message_and_positive_durable_acceptance() {
+    fn input_reactions_require_owner_message_and_confirmed_durable_outcome() {
         for boundary in [
             "unauthorized",
             "callback",
@@ -7327,7 +7646,16 @@ mod tests {
                 matches!(boundary, "uncertain" | "shutdown" | "save-failure"),
                 "{boundary}"
             );
-            assert!(harness.lock().acknowledgments.is_empty(), "{boundary}");
+            let expected = if matches!(boundary, "approval" | "rejected") {
+                vec![(
+                    router.state.topics[0].destination.clone().unwrap(),
+                    "owner-message-42".into(),
+                    InputOutcome::Rejected,
+                )]
+            } else {
+                Vec::new()
+            };
+            assert_eq!(harness.lock().acknowledgments, expected, "{boundary}");
             assert_eq!(
                 mutations(&harness).len(),
                 usize::from(matches!(
@@ -7384,7 +7712,11 @@ mod tests {
             router.tick().unwrap();
             assert_eq!(
                 harness.lock().acknowledgments,
-                [(destination, "owner-message-42".into())],
+                [(
+                    destination,
+                    "owner-message-42".into(),
+                    InputOutcome::Accepted
+                )],
                 "{kind}"
             );
             let h = harness.lock();
@@ -7406,14 +7738,23 @@ mod tests {
     }
 
     #[test]
-    fn typed_question_reacts_only_after_confirmed_submission() {
-        for outcome in ["accepted", "rejected", "uncertain", "callback"] {
+    fn typed_question_reacts_only_after_confirmed_outcome() {
+        for outcome in [
+            "accepted",
+            "rejected",
+            "uncertain",
+            "wrong-id",
+            "missing-submitted",
+            "callback",
+            "callback-rejected",
+        ] {
             let (directory, harness, mut router) = platform_fixture("input", true);
             pending_question(&harness);
             router.tick().unwrap();
             let destination = router.state.topics[0].destination.clone().unwrap();
             harness.lock().acknowledgment_state_path = Some(directory.path().join("state.json"));
-            if outcome == "callback" {
+            if matches!(outcome, "callback" | "callback-rejected") {
+                harness.lock().reject_answer = outcome == "callback-rejected";
                 click(&harness, 1, destination, &button(&harness, "1"));
             } else {
                 click(
@@ -7430,14 +7771,30 @@ mod tests {
                 let mut h = harness.lock();
                 h.reject_answer = outcome == "rejected";
                 h.fail_input = outcome == "uncertain";
+                h.answer_receipt = match outcome {
+                    "wrong-id" => {
+                        Some(json!({"id":"different-agent","submitted":false,"rejected":true}))
+                    }
+                    "missing-submitted" => Some(json!({"id":"live-a","rejected":true})),
+                    _ => None,
+                };
                 h.rich_updates.push(incoming);
             }
-            assert_eq!(router.tick().is_err(), outcome == "uncertain");
+            assert_eq!(
+                router.tick().is_err(),
+                matches!(outcome, "uncertain" | "wrong-id"),
+                "{outcome}"
+            );
             assert_eq!(native_answers(&harness).len(), 1, "{outcome}");
-            let expected = if outcome == "accepted" {
+            let expected = if matches!(outcome, "accepted" | "rejected") {
                 vec![(
                     router.state.topics[0].destination.clone().unwrap(),
                     "owner-message-2".into(),
+                    if outcome == "accepted" {
+                        InputOutcome::Accepted
+                    } else {
+                        InputOutcome::Rejected
+                    },
                 )]
             } else {
                 Vec::new()
@@ -7501,7 +7858,11 @@ mod tests {
             };
             assert_eq!(
                 harness.lock().acknowledgments,
-                [(reset_destination, "owner-message-1".into())]
+                [(
+                    reset_destination,
+                    "owner-message-1".into(),
+                    InputOutcome::Accepted
+                )]
             );
             assert!(matches!(
                 router.state.topics[0].pending,
@@ -7575,7 +7936,20 @@ mod tests {
         assert_eq!(router.state.topics[0].conversation_key, "conversation-new");
         assert!(router.state.topics[0].pending.is_none());
         assert_eq!(mutations(&harness).len(), 1);
-        assert!(harness.lock().acknowledgments.is_empty());
+        assert_eq!(
+            harness
+                .lock()
+                .acknowledgments
+                .iter()
+                .map(|(_, id, outcome)| (id.as_str(), *outcome))
+                .collect::<Vec<_>>(),
+            [
+                ("owner-message-2", InputOutcome::Rejected),
+                ("owner-message-3", InputOutcome::Rejected),
+                ("owner-message-4", InputOutcome::Rejected),
+                ("owner-message-5", InputOutcome::Rejected),
+            ]
+        );
     }
 
     #[test]
@@ -7735,7 +8109,14 @@ mod tests {
         harness.lock().reject_input = true;
         update(&mut router, &harness, 1, "/new", false);
         router.tick().unwrap();
-        assert!(harness.lock().acknowledgments.is_empty());
+        assert_eq!(
+            harness.lock().acknowledgments,
+            [(
+                router.state.topics[0].destination.clone().unwrap(),
+                "owner-message-1".into(),
+                InputOutcome::Rejected,
+            )]
+        );
         assert!(router.state.topics[0].pending.is_none());
         assert_eq!(router.state.topics[0].conversation_key, "conversation-a");
         harness.lock().reject_input = false;

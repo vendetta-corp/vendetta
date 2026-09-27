@@ -121,7 +121,9 @@ def main():
                     elif method == 'setMessageReaction':
                         assert str(payload['chat_id']) == '42', payload
                         assert 'message_thread_id' not in payload, payload
-                        assert payload['reaction'] == [{'type': 'emoji', 'emoji': '👍'}], payload
+                        assert payload['reaction'] in (
+                            [{'type': 'emoji', 'emoji': '👍'}],
+                            [{'type': 'emoji', 'emoji': '👎'}]), payload
                         assert payload['is_big'] is False, payload
                         incoming = next(u['message'] for u in updates
                                         if u.get('message', {}).get('message_id') == payload['message_id'])
@@ -286,6 +288,16 @@ def main():
                 assert resolved['reply_markup']['inline_keyboard'] == [], resolved
                 assert 'cancel' in resolved['text'].lower(), resolved
                 print('PASS /delete before confirmation and No preserve both processes; controls removed')
+                rejected_message_id = 1000 + len(updates) + 1
+                failed_reaction_ids.add(rejected_message_id)
+                rejected_sequence = inject('OWNED_INVALID_PROMPT\x01')
+                assert rejected_message_id == 1000 + rejected_sequence
+                assert [(p['message_id'], p['reaction']) for m, p in api_requests
+                        if m == 'setMessageReaction'] == [
+                            (rejected_message_id, [{'type': 'emoji', 'emoji': '👎'}])]
+                assert len(model_requests) == 2, 'Rejected prompt reached the model'
+                intact()
+                print('PASS confirmed invalid prompt gets thumbs-down; reaction failure preserves agents')
                 inject('/delete')
                 stale = wait_for(confirmation, 'Second confirmation missing')
                 inject(confirmation=stale, choice='Yes, delete', owner=43)
@@ -311,9 +323,11 @@ def main():
                 user = next(m for m in reversed(model_requests[2]['messages']) if m['role'] == 'user')['content']
                 assert (user == PROMPT if isinstance(user, str) else
                         [b['text'] for b in user if b.get('type') == 'text'] == [PROMPT]), user
-                assert [p['message_id'] for m, p in api_requests if m == 'setMessageReaction'] == [
-                    1000 + accepted_sequence]
-                print('PASS confirmed prompt acceptance reacts on the exact owner message; controls do not')
+                assert [(p['message_id'], p['reaction']) for m, p in api_requests
+                        if m == 'setMessageReaction'] == [
+                            (rejected_message_id, [{'type': 'emoji', 'emoji': '👎'}]),
+                            (1000 + accepted_sequence, [{'type': 'emoji', 'emoji': '👍'}])]
+                print('PASS acceptance reacts after failed rejection display; controls do not')
                 stale_sequence = len(updates) + 1
                 (root / 'expected-rejection').write_text(str(stale_sequence + 1))
                 inject(confirmation=stale, choice='Yes, delete')
@@ -600,6 +614,8 @@ def main():
                 assert len(model_requests) == baseline + 1, 'Reset/restart replayed model input'
                 assert sum(m == 'setMessageReaction' and p['message_id'] == failed_reaction_id
                            for m, p in api_requests) == 1, 'Restart replayed an uncertain reaction'
+                assert sum(m == 'setMessageReaction' and p['message_id'] == rejected_message_id
+                           for m, p in api_requests) == 1, 'Restart replayed a failed rejection reaction'
                 print('PASS reaction failure does not block the reply or replay input/reaction after restart')
                 assert all(path.exists() for path in original_files), 'Reset deleted old saved conversation'
                 (root / 'master-reset-finish').write_text('done')
