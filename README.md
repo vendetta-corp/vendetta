@@ -419,21 +419,27 @@ Stop any other poller for that bot before enabling this one.
 
 #### New Telegram sessions
 
-Send `/session`, choose an existing/configured project or **Type project/path**,
-choose a capability profile, then press **Start**. Typed input accepts a unique
-project name or an existing absolute directory; it does not create directories.
-An existing project gets a separate window in its exact tmux session. A new
-project gets a detached session. Each launch creates a separate OMP conversation
-and Telegram topic without sending an initial prompt. Existing agents and `/new`
-reset behavior are unchanged. **Back**, **Cancel**, or `/cancel` leave agents alone.
+Send a message in a new, unbound Telegram chat/topic to open the session chooser.
+Choose a currently running tmux session or **Type project/path**, choose a
+capability profile, then press **Start**. Typed input accepts a unique running
+session name or an existing absolute directory; it does not create directories.
+An existing session gets a separate agent window; a new project gets a detached
+tmux session.
 
-Configure optional project shortcuts and launch profiles:
+After the new OMP conversation is identified and bound to the original chat/topic,
+Muxscope asks whether to use your first message as its initial prompt. **Yes**
+submits it once through the normal text/photo/voice guards; **No** sends nothing.
+Replies stay in that chat/topic. Nothing is submitted before confirmation.
+The retained message stays in memory only and expires after 15 minutes or a worker
+restart; expired or uncertain submissions are never replayed.
+
+Existing bound conversations and configured Master/General routing are unchanged.
+Use `/session` explicitly to create a separate conversation and topic from an
+existing chat. **Back** revisits the previous step; **Cancel** or `/cancel` abandon selection.
+
+Configure optional launch profiles:
 
 ```toml
-[[messaging.sessions.projects]]
-name = "my-project"
-cwd = "/home/you/projects/my-project"
-
 [[messaging.sessions.profiles]]
 name = "reader"
 description = "Read and search without editing tools"

@@ -15,15 +15,7 @@ const MAX_BYTES: u64 = 16 * 1024 * 1024;
 #[derive(Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
-    pub projects: Vec<Project>,
     pub profiles: Vec<Profile>,
-}
-
-#[derive(Clone, Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct Project {
-    pub name: String,
-    pub cwd: PathBuf,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -42,27 +34,8 @@ fn text(value: &str, max: usize) -> bool {
 
 impl Settings {
     pub fn validate(&self) -> Result<()> {
-        ensure!(
-            self.projects.len() <= 100 && self.profiles.len() <= 100,
-            "Too many session projects or profiles"
-        );
+        ensure!(self.profiles.len() <= 100, "Too many session profiles");
         let mut names = HashSet::new();
-        for project in &self.projects {
-            ensure!(
-                text(&project.name, 128)
-                    && !project.name.starts_with('-')
-                    && !project.name.contains([':', '.'])
-                    && names.insert(&project.name),
-                "Invalid or duplicate session project name"
-            );
-            ensure!(
-                project.cwd.is_absolute()
-                    && project.cwd.is_dir()
-                    && project.cwd.to_str().is_some_and(|s| text(s, 4096)),
-                "Session project cwd must be an existing absolute directory"
-            );
-        }
-        names.clear();
         for profile in &self.profiles {
             profile.validate()?;
             ensure!(
@@ -607,21 +580,12 @@ mod tests {
     }
 
     #[test]
-    fn project_validation_rejects_duplicates_and_relative_paths() {
-        let dir = tempfile::tempdir().unwrap();
-        let project = Project {
-            name: "project".into(),
-            cwd: dir.path().into(),
-        };
+    fn profile_settings_reject_duplicate_names() {
         let mut settings = Settings {
-            projects: vec![project.clone()],
             profiles: vec![profile()],
         };
         settings.validate().unwrap();
-        settings.projects.push(project);
-        assert!(settings.validate().is_err());
-        settings.projects.pop();
-        settings.projects[0].cwd = "relative".into();
+        settings.profiles.push(profile());
         assert!(settings.validate().is_err());
     }
 }

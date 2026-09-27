@@ -724,7 +724,10 @@ impl State {
             match &topic.destination {
                 Some(destination) => ensure!(
                     valid_destination(destination)
-                        && destination.thread.is_some()
+                        && (destination.thread.is_some()
+                            || (self.platform == "telegram"
+                                && self
+                                    .root_session_binding(destination, &topic.conversation_key)))
                         && destinations
                             .insert((&destination.channel, &destination.thread), destination)
                             .is_none(),
@@ -956,6 +959,7 @@ pub(crate) struct Router {
     local_deletions: HashSet<String>,
     sessions: crate::session_profiles::Settings,
     session_wizard: Option<session_wizard::Wizard>,
+    initial_sessions: Vec<session_wizard::Initial>,
 }
 
 impl Router {
@@ -1030,6 +1034,7 @@ impl Router {
             local_deletions: HashSet::new(),
             sessions: crate::session_profiles::Settings::default(),
             session_wizard: None,
+            initial_sessions: Vec::new(),
         })
     }
 
@@ -2825,6 +2830,10 @@ impl Router {
         if self.session_update(update)? {
             return Ok(());
         }
+        self.handle_input(update, None)
+    }
+
+    fn handle_input(&mut self, update: &Incoming, initial: Option<&Agent>) -> Result<()> {
         if update
             .callback
             .as_ref()
@@ -2885,7 +2894,11 @@ impl Router {
             return self.rejected_input(update, "Send voice notes separately from text, photos, and question answers. Nothing was submitted.");
         }
         let raw_text = update.text.as_deref().unwrap_or_default();
-        let parsed = commands::parse(raw_text, self.transport.bot_username());
+        let parsed = if initial.is_some() {
+            commands::Parsed::Plain
+        } else {
+            commands::parse(raw_text, self.transport.bot_username())
+        };
         let (local, normalized, arguments, slash) = match parsed {
             commands::Parsed::Plain => (None, std::borrow::Cow::Borrowed(raw_text), "", false),
             commands::Parsed::OtherBot => return Ok(()),
@@ -2973,14 +2986,20 @@ impl Router {
             return self.notice(&update.destination, &lines.join("\n"));
         }
         // Unknown commands deliberately continue through the normal guarded input path.
-        let root = update.destination.thread.is_none();
+        let root = update.destination.thread.is_none()
+            && (!self.master_project.is_empty()
+                || !self
+                    .state
+                    .topics
+                    .iter()
+                    .any(|topic| topic.destination.as_ref() == Some(&update.destination)));
         if root && command == Some("/transcribe") {
             return self.notice(
                 &update.destination,
                 "Use /transcribe inside an exact bound Telegram agent topic.",
             );
         }
-        if root && command == Some("/delete") {
+        if update.destination.thread.is_none() && command == Some("/delete") {
             return self.notice(&update.destination, "Use /delete inside the exact agent topic you want to remove. The root chat cannot be deleted.");
         }
         if root
@@ -2991,7 +3010,27 @@ impl Router {
         {
             return self.rejected_input(update, "Master reset is still unconfirmed. Nothing was sent or started; the reset will not be repeated.");
         }
-        let key = if root {
+        let key = if let Some(expected) = initial {
+            ensure!(
+                update.authorized
+                    && !self.notice_pending(&update.destination)
+                    && self
+                        .state
+                        .topics
+                        .iter()
+                        .any(
+                            |topic| topic.destination.as_ref() == Some(&update.destination)
+                                && topic.conversation_key == expected.conversation_key
+                                && topic.process_key == expected.process_key
+                                && topic.pending.is_none()
+                                && !topic.deleted
+                                && !topic.superseded
+                                && !topic.closing
+                        ),
+                "Initial prompt binding changed"
+            );
+            expected.conversation_key.clone()
+        } else if root {
             let agents = self.discover();
             let agents = self.input_preflight(update, agents)?;
             if let Some(master) = self.master(&agents) {
@@ -3066,7 +3105,8 @@ impl Router {
         if command == Some("/transcribe") {
             return self.queue_speech(index, &update.destination);
         }
-        let ordinary_prompt = !root
+        let ordinary_prompt = initial.is_none()
+            && !root
             && command.is_none()
             && update.callback.is_none()
             && update.authorized
@@ -3086,7 +3126,10 @@ impl Router {
         {
             return self.rejected_input(update, "This agent topic is blocked by an uncertain operation or superseded identity. Nothing was sent. Inspect its terminal and messaging state before recovery.");
         }
-        if self.transport.platform() == "telegram" && commands::new_command(text) {
+        if initial.is_none()
+            && self.transport.platform() == "telegram"
+            && commands::new_command(text)
+        {
             let agents = self.discover();
             let agents = self.input_preflight(update, agents)?;
             // Project names select the explicitly configured Master, never merge
@@ -3136,9 +3179,17 @@ impl Router {
                     ),
                 }
             } else {
-                let target = self.target(&key, root);
+                let target = self.target(&key, root && initial.is_none());
                 self.input_preflight(update, target)?
             };
+        if let Some(expected) = initial {
+            ensure!(
+                agent.id == expected.id
+                    && agent.process_key == expected.process_key
+                    && agent.conversation_key == expected.conversation_key,
+                "Initial prompt agent was replaced"
+            );
+        }
         if queue && agent.provider != "omp" {
             return self.rejected_input(
                 update,
@@ -3192,7 +3243,7 @@ impl Router {
             return self.notice(&update.destination, &format!("Terminal snapshot (untrusted; read-only, not a completed assistant reply):\n{}", if snapshot.is_empty() { "(empty)" } else { &snapshot }));
         }
         // Exact list/read/list: the snapshot is data, never authorization or a prompt.
-        let current = self.target(&key, root);
+        let current = self.target(&key, root && initial.is_none());
         let current = self.input_preflight(update, current)?;
         if current.id != agent.id
             || current.process_key != agent.process_key
@@ -3265,7 +3316,13 @@ impl Router {
                 );
             }
         }
-        if !slash && self.question_update(index, &current, update)? {
+        if initial.is_some() {
+            let inspection = self.question_state(&current);
+            let inspection = self.input_preflight(update, inspection)?;
+            if current.question_pending || inspection.question.is_some() {
+                return self.rejected_input(update, "A provider question is active. The first message was not submitted; resolve it in the terminal.");
+            }
+        } else if !slash && self.question_update(index, &current, update)? {
             return Ok(());
         }
         if text.len() > 65536
@@ -3300,7 +3357,7 @@ impl Router {
                     self.state.topics[index].cursor.is_some(),
                     "Agent transcript is not ready; input was not sent"
                 );
-                let fresh = self.target(&key, root)?;
+                let fresh = self.target(&key, root && initial.is_none())?;
                 ensure!(
                     fresh.id == current.id
                         && fresh.process_key == current.process_key
@@ -3348,7 +3405,7 @@ impl Router {
             {
                 return self.rejected_input(update, "Voice transcription returned empty, oversized, or invalid text. Nothing was submitted.");
             }
-            let fresh = self.target(&key, root);
+            let fresh = self.target(&key, root && initial.is_none());
             let fresh = self.input_preflight(update, fresh)?;
             let inspection = self.question_state(&fresh);
             let inspection = self.input_preflight(update, inspection)?;
@@ -3392,7 +3449,7 @@ impl Router {
                 anyhow::anyhow!("Photo download or image validation failed; nothing was submitted")
             });
             let image = self.input_preflight(update, image)?;
-            let fresh = self.target(&key, root);
+            let fresh = self.target(&key, root && initial.is_none());
             let fresh = self.input_preflight(update, fresh)?;
             if fresh.id != current.id
                 || fresh.process_key != current.process_key
@@ -3812,6 +3869,7 @@ impl Router {
         if !agents.is_empty() {
             self.next_agent = (self.next_agent + TOPICS_PER_TICK) % agents.len();
         }
+        self.offer_initial_sessions(agents)?;
         let count = self.state.topics.len();
         for step in 0..count.min(TOPICS_PER_TICK) {
             self.active()?;
@@ -4354,6 +4412,15 @@ impl Router {
         } else {
             None
         };
+        let original_destination = self.session_destination(agent);
+        ensure!(
+            original_destination.as_ref().is_none_or(|destination| !self
+                .state
+                .topics
+                .iter()
+                .any(|topic| topic.destination.as_ref() == Some(destination))),
+            "Original topic is already bound"
+        );
         let group = self.project_group(&agent.project)?;
         self.active()?;
         self.state.topics.push(Topic {
@@ -4361,9 +4428,13 @@ impl Router {
             conversation_key: agent.conversation_key.clone(),
             process_key: agent.process_key.clone(),
             session_known: !agent.session_id.is_empty(),
-            pending: Some(Pending::Create),
+            pending: if original_destination.is_some() {
+                None
+            } else {
+                Some(Pending::Create)
+            },
             retired_input: None,
-            destination: None,
+            destination: original_destination,
             name: if self.transport.status_root().is_some() {
                 stable_topic_name(agent, master)
             } else {
@@ -4434,7 +4505,12 @@ impl Router {
 
     fn rename_topic(&mut self, index: usize, name: String) -> Result<()> {
         self.active()?;
-        if self.transport.status_root().is_some() {
+        if self.transport.status_root().is_some()
+            || self.state.topics[index]
+                .destination
+                .as_ref()
+                .is_some_and(|destination| destination.thread.is_none())
+        {
             return Ok(());
         }
         ensure!(
@@ -5087,6 +5163,7 @@ mod tests {
         rich_updates: Vec<Incoming>,
         photos: HashMap<String, Vec<u8>>,
         voices: HashMap<String, Vec<u8>>,
+        photo_downloads: usize,
         voice_downloads: usize,
         transcriptions: usize,
         fail_transcription: bool,
@@ -5469,6 +5546,7 @@ mod tests {
             Ok(())
         }
         fn download(&mut self, photo: &super::super::RemotePhoto) -> Result<crate::media::Image> {
+            self.0.lock().photo_downloads += 1;
             let bytes = self
                 .0
                 .lock()
@@ -7475,7 +7553,6 @@ mod tests {
             "unknown",
             "invalid",
             "oversized",
-            "unbound",
             "blocked",
             "identity",
             "photo",
@@ -7500,10 +7577,7 @@ mod tests {
                 pending_question(&harness);
             }
             router.tick().unwrap();
-            let mut destination = router.state.topics[0].destination.clone().unwrap();
-            if refusal == "unbound" {
-                destination.thread = Some("unbound-topic".into());
-            }
+            let destination = router.state.topics[0].destination.clone().unwrap();
             let mut incoming = rich_update(42, destination.clone());
             incoming.text = Some("owner prompt".into());
             match refusal {
@@ -12807,6 +12881,366 @@ mod tests {
         router.handle(&update).unwrap();
     }
 
+    fn auto_session_launch(router: &mut Router, harness: &Arc<Mutex<Harness>>, starter: &Incoming) {
+        router.handle(starter).unwrap();
+        assert!(mutations(harness).is_empty());
+        for label in ["existing", "default", "Start"] {
+            router
+                .handle(&wizard_click(harness, starter.destination.clone(), label))
+                .unwrap();
+        }
+        let mut observed = agent("idle");
+        observed["id"] = json!("auto-agent");
+        observed["process_key"] = json!("auto-process");
+        observed["conversation_key"] = json!("auto-conversation");
+        observed["tmux_session_id"] = json!("$7");
+        observed["window"] = json!("@9");
+        observed["pane"] = json!("%12");
+        observed["launch_token"] = json!("launch-exact");
+        observed["server_key"] = json!("server-exact");
+        harness.lock().agents = vec![observed];
+    }
+
+    fn auto_session_ready(router: &mut Router, harness: &Arc<Mutex<Harness>>, starter: &Incoming) {
+        auto_session_launch(router, harness, starter);
+        router.tick().unwrap();
+        assert_eq!(harness.lock().creates, 0);
+        let topic = router
+            .state
+            .topics
+            .iter()
+            .find(|topic| topic.conversation_key == "auto-conversation")
+            .unwrap();
+        assert_eq!(topic.destination.as_ref(), Some(&starter.destination));
+        assert!(topic.pending.is_none());
+        assert!(mutations(harness).is_empty());
+    }
+
+    #[test]
+    fn auto_session_yes_submits_literal_starter_once_and_no_allows_future_prompts() {
+        for (prompt, answer, thread) in [
+            ("/delete", "Yes", Some("fresh-topic")),
+            ("/stop", "Yes", Some("fresh-topic")),
+            ("/new", "Yes", Some("fresh-topic")),
+            ("private starter", "No", Some("fresh-topic")),
+            ("private root starter", "No", None),
+        ] {
+            let (directory, harness, mut router) = session_fixture();
+            let dest = destination(thread);
+            let mut starter = rich_update(1, dest.clone());
+            starter.text = Some(prompt.into());
+            auto_session_ready(&mut router, &harness, &starter);
+            let state = fs::read_to_string(directory.path().join("state.json")).unwrap();
+            assert!(!state.contains(prompt));
+            let click = wizard_click(&harness, dest.clone(), answer);
+            router.handle(&click).unwrap();
+            router.handle(&click).unwrap();
+            if answer == "Yes" {
+                assert_eq!(
+                    mutations(&harness),
+                    vec![(
+                        "send_message".into(),
+                        json!({"id":"auto-agent","text":prompt})
+                    )]
+                );
+            } else {
+                assert!(mutations(&harness).is_empty());
+                starter.sequence = 2;
+                starter.text = Some("fresh subsequent prompt".into());
+                router.handle(&starter).unwrap();
+                assert_eq!(
+                    mutations(&harness),
+                    vec![(
+                        "send_message".into(),
+                        json!({"id":"auto-agent","text":"fresh subsequent prompt"})
+                    )]
+                );
+            }
+            assert!(router.state.session_draft.is_none());
+        }
+    }
+
+    #[test]
+    fn auto_session_confirmation_guards_owner_destination_receipt_and_process() {
+        for boundary in [
+            "owner",
+            "thread",
+            "receipt",
+            "process",
+            "conversation",
+            "missing",
+            "approval",
+            "question",
+        ] {
+            let (_directory, harness, mut router) = session_fixture();
+            let mut starter = rich_update(1, destination(Some("fresh-topic")));
+            starter.text = Some("private original".into());
+            auto_session_ready(&mut router, &harness, &starter);
+            let valid = wizard_click(&harness, starter.destination.clone(), "Yes");
+            let mut click = valid.clone();
+            match boundary {
+                "owner" => click.authorized = false,
+                "thread" => click.destination.thread = Some("other".into()),
+                "receipt" => click.callback.as_mut().unwrap().message_id = "other".into(),
+                "process" => harness.lock().agents[0]["process_key"] = json!("replacement"),
+                "conversation" => {
+                    harness.lock().agents[0]["conversation_key"] = json!("replacement")
+                }
+                "missing" => harness.lock().agents.clear(),
+                "approval" => harness.lock().agents[0]["state"] = json!("approval"),
+                "question" => harness.lock().agents[0]["question_pending"] = json!(true),
+                _ => unreachable!(),
+            }
+            let _ = router.handle(&click);
+            assert!(mutations(&harness).is_empty(), "{boundary}");
+            if matches!(boundary, "owner" | "thread" | "receipt") {
+                router.handle(&valid).unwrap();
+                assert_eq!(
+                    mutations(&harness),
+                    vec![(
+                        "send_message".into(),
+                        json!({"id":"auto-agent","text":"private original"})
+                    )]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn auto_session_restart_and_uncertain_submission_never_replay() {
+        for boundary in ["restart", "uncertain-input", "rejected-input", "expired"] {
+            let (directory, harness, mut router) = session_fixture();
+            let mut starter = rich_update(1, destination(Some("fresh-topic")));
+            starter.text = Some("private unreplayable original".into());
+            auto_session_ready(&mut router, &harness, &starter);
+            let click = wizard_click(&harness, starter.destination.clone(), "Yes");
+            if boundary == "expired" {
+                router.initial_sessions[0].expires = Instant::now();
+            }
+            if boundary != "restart" {
+                harness.lock().fail_input = boundary == "uncertain-input";
+                harness.lock().reject_input = boundary == "rejected-input";
+                let _ = router.handle(&click);
+            }
+            if boundary == "expired" {
+                assert!(mutations(&harness).is_empty());
+                starter.sequence = 2;
+                starter.text = Some("new prompt after expiry".into());
+                router.handle(&starter).unwrap();
+                assert_eq!(
+                    mutations(&harness),
+                    vec![(
+                        "send_message".into(),
+                        json!({"id":"auto-agent","text":"new prompt after expiry"})
+                    )]
+                );
+            }
+            let before = mutations(&harness);
+            drop(router);
+            let mut router = open(
+                directory.path().join("state.json"),
+                harness.clone(),
+                "",
+                Arc::new(AtomicBool::new(false)),
+            );
+            router.handle(&click).unwrap();
+            assert_eq!(mutations(&harness), before);
+            assert!(
+                !fs::read_to_string(directory.path().join("state.json"))
+                    .unwrap()
+                    .contains("private unreplayable original")
+            );
+        }
+    }
+
+    #[test]
+    fn auto_session_preserves_configured_master_root_and_tombstones() {
+        let (_directory, harness, mut router) = session_fixture();
+        router.master_project = "project".into();
+        router.tick().unwrap();
+        let mut root = rich_update(1, destination(None));
+        root.text = Some("master prompt".into());
+        router.handle(&root).unwrap();
+        assert!(router.session_wizard.is_none());
+        assert_eq!(
+            mutations(&harness),
+            vec![(
+                "send_message".into(),
+                json!({"id":"live-a","text":"master prompt"})
+            )]
+        );
+        let mut deleted = rich_update(2, router.state.topics[0].destination.clone().unwrap());
+        deleted.text = Some("do not resurrect".into());
+        router.state.topics[0].deleted = true;
+        router.handle(&deleted).unwrap();
+        assert!(router.session_wizard.is_none());
+        assert_eq!(mutations(&harness).len(), 1);
+        let mut callback = rich_update(3, destination(Some("never-bound")));
+        callback.callback = Some(super::super::Callback {
+            id: "provider".into(),
+            data: "q:stale".into(),
+            message_id: "stale".into(),
+        });
+        let _ = router.handle(&callback);
+        assert!(router.session_wizard.is_none());
+        assert_eq!(mutations(&harness).len(), 1);
+    }
+
+    #[test]
+    fn auto_session_lost_confirmation_receipt_and_lost_original_fail_closed() {
+        for boundary in ["lost-receipt", "lost-original"] {
+            let (directory, harness, mut router) = session_fixture();
+            let mut starter = rich_update(1, destination(Some("fresh-topic")));
+            starter.text = Some("private retained original".into());
+            auto_session_launch(&mut router, &harness, &starter);
+            if boundary == "lost-receipt" {
+                let next = harness.lock().send_attempts + 1;
+                harness.lock().fail_send_at = Some(next);
+                assert!(router.tick().is_err());
+                assert!(router.notice_pending(&starter.destination));
+                harness.lock().fail_send_at = None;
+                let attempts = harness.lock().send_attempts;
+                let _ = router.tick();
+                assert_eq!(harness.lock().send_attempts, attempts);
+            } else {
+                // Model restart loss without replacing the synthetic launch backend.
+                router.initial_sessions.clear();
+                router.tick().unwrap();
+                assert!(harness.lock().sent.iter().any(|message| {
+                    message["text"]
+                        .as_str()
+                        .is_some_and(|text| text.contains("lost on restart"))
+                }));
+                starter.sequence = 2;
+                starter.text = Some("new prompt after expired original".into());
+                router.handle(&starter).unwrap();
+                assert_eq!(
+                    mutations(&harness),
+                    vec![(
+                        "send_message".into(),
+                        json!({"id":"auto-agent","text":"new prompt after expired original"})
+                    )]
+                );
+            }
+            assert!(
+                !fs::read_to_string(directory.path().join("state.json"))
+                    .unwrap()
+                    .contains("private retained original")
+            );
+            assert!(
+                !harness
+                    .lock()
+                    .calls
+                    .iter()
+                    .any(|(name, args)| name == "send_message"
+                        && args["text"] == "private retained original")
+            );
+        }
+    }
+
+    #[test]
+    fn auto_session_voice_and_reply_media_wait_for_yes_and_exact_target() {
+        for media in ["voice", "reply-voice", "photo", "reply-photo"] {
+            for boundary in ["yes", "no", "replaced", "approval"] {
+                let (directory, harness, mut router) = session_fixture();
+                let mut starter = rich_update(1, destination(Some("fresh-topic")));
+                let voice = super::super::RemoteVoice {
+                    id: "private-voice-file".into(),
+                    unique_id: "voice-private-id".into(),
+                    size: None,
+                    duration: 1,
+                };
+                let photo = super::super::RemotePhoto {
+                    id: "private-photo-file".into(),
+                    unique_id: "photo-private-id".into(),
+                    size: None,
+                };
+                match media {
+                    "voice" => starter.voice = Some(voice),
+                    "reply-voice" => {
+                        starter.reply_voice = Some(voice);
+                        starter.text = Some("Explain this recording".into());
+                    }
+                    "photo" => starter.photo = Some(photo),
+                    "reply-photo" => {
+                        starter.text = Some("Explain this picture".into());
+                        starter.reply_to = Some("original-bot-image".into());
+                        starter.reply_photo = Some(super::super::ReplyPhoto {
+                            photo,
+                            caption: Some("private quoted caption".into()),
+                        });
+                    }
+                    _ => unreachable!(),
+                }
+                router.transcriber = Some(Box::new(FakeTranscriber {
+                    harness: harness.clone(),
+                    text: "private transcript".into(),
+                }));
+                harness.lock().voices.insert(
+                    "private-voice-file".into(),
+                    STANDARD
+                        .decode("UklGRiYAAABXQVZFZm10IBAAAAABAAEAwF0AAIC7AAACABAAZGF0YQIAAAAAAA==")
+                        .unwrap(),
+                );
+                harness
+                    .lock()
+                    .photos
+                    .insert("private-photo-file".into(), image_bytes());
+                harness.lock().native_images.insert("auto-agent".into());
+                auto_session_ready(&mut router, &harness, &starter);
+                assert_eq!(harness.lock().voice_downloads, 0);
+                assert_eq!(harness.lock().photo_downloads, 0);
+                assert_eq!(harness.lock().transcriptions, 0);
+                let click = wizard_click(
+                    &harness,
+                    starter.destination.clone(),
+                    if boundary == "no" { "No" } else { "Yes" },
+                );
+                if boundary == "replaced" {
+                    harness.lock().agents[0]["process_key"] = json!("replacement");
+                }
+                if boundary == "approval" {
+                    harness.lock().agents[0]["state"] = json!("approval");
+                }
+                let result = router.handle(&click);
+                if boundary == "yes" {
+                    result.unwrap();
+                    let calls = harness.lock().calls.clone();
+                    let sent: Vec<_> = calls
+                        .iter()
+                        .filter(|(name, _)| name == "send_message" || name == "send_image")
+                        .collect();
+                    assert_eq!(sent.len(), 1, "{media}");
+                    assert_eq!(sent[0].1["id"], "auto-agent");
+                    if media.contains("voice") {
+                        assert!(
+                            sent[0].1["text"]
+                                .as_str()
+                                .unwrap()
+                                .contains("private transcript")
+                        );
+                    } else {
+                        assert_eq!(sent[0].0, "send_image");
+                        assert_eq!(sent[0].1["images"].as_array().unwrap().len(), 1);
+                    }
+                } else {
+                    assert_eq!(harness.lock().voice_downloads, 0, "{media}/{boundary}");
+                    assert_eq!(harness.lock().photo_downloads, 0, "{media}/{boundary}");
+                    assert!(mutations(&harness).is_empty());
+                }
+                let state = fs::read_to_string(directory.path().join("state.json")).unwrap();
+                for secret in [
+                    "private-voice-file",
+                    "private-photo-file",
+                    "private transcript",
+                    "private quoted caption",
+                ] {
+                    assert!(!state.contains(secret), "{media}/{boundary}: {secret}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn session_wizard_exact_receipts_owner_destination_stale_and_cancel() {
         let (_directory, harness, mut router) = session_fixture();
@@ -13028,9 +13462,22 @@ mod tests {
     fn session_wizard_paginated_projects_and_snapshot_survive_launch_restart() {
         let (directory, harness, mut router) = session_fixture();
         router.configure_sessions(serde_json::from_value(json!({
-            "projects": (0..8).map(|i| json!({"name":format!("project-{i}"),"cwd":directory.path()})).collect::<Vec<_>>(),
             "profiles": [{"name":"pinned","description":"Original capabilities","tools":["read"],"skills":[]}]
         })).unwrap());
+        let mut backend = std::mem::replace(
+            &mut router.control,
+            Backend::Script(Box::new(|_, _| bail!("backend replaced"))),
+        );
+        let cwd = directory.path().to_owned();
+        router.control = Backend::Script(Box::new(move |name, args| {
+            if name == "list_tmux_sessions" {
+                Ok(json!({"sessions": (0..8).map(|i| json!({
+                    "id":format!("running-handle-{i}"),"tmux_session_name":format!("project-{i}"),"cwd":cwd
+                })).collect::<Vec<_>>()}))
+            } else {
+                backend.call(name, args)
+            }
+        }));
         let dest = destination(None);
         wizard_begin(&mut router, dest.clone());
         router
@@ -13046,6 +13493,16 @@ mod tests {
         router
             .handle(&wizard_click(&harness, dest, "Start"))
             .unwrap();
+        let create = harness
+            .lock()
+            .calls
+            .iter()
+            .find(|(name, _)| name == "create_agent")
+            .unwrap()
+            .1
+            .clone();
+        assert_eq!(create["tmux_session"], "running-handle-7");
+        assert!(create["new_session_name"].is_null());
         drop(router);
         let mut router = open(
             directory.path().join("state.json"),

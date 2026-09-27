@@ -21,6 +21,10 @@ pub(super) struct Launch {
     launch_token: Option<String>,
     #[serde(default)]
     server_key: Option<String>,
+    #[serde(default)]
+    pub(super) auto_bind: bool,
+    #[serde(default)]
+    initial_claimed: bool,
     pub(super) completed: Option<String>,
 }
 
@@ -50,6 +54,13 @@ pub(super) struct Wizard {
     project: Option<Project>,
     profile: Option<usize>,
     step: Step,
+    auto_bind: bool,
+}
+
+pub(super) struct Initial {
+    update: Incoming,
+    pub(super) expires: Instant,
+    confirmation: Option<(String, String, Agent)>,
 }
 
 fn nonce() -> Result<String> {
@@ -129,20 +140,6 @@ impl Router {
                 handle: Some(handle.to_owned()),
             });
         }
-        for configured in &self.sessions.projects {
-            let configured_cwd = directory(&configured.cwd)?;
-            if projects.iter().any(|project| {
-                project.name == configured.name
-                    && directory(&project.cwd).is_ok_and(|cwd| cwd == configured_cwd)
-            }) {
-                continue;
-            }
-            projects.push(Project {
-                name: configured.name.clone(),
-                cwd: configured_cwd,
-                handle: None,
-            });
-        }
         ensure!(projects.len() <= LIMIT, "Too many projects");
         if let Some(old) = &self.state.session_draft {
             ensure!(
@@ -163,6 +160,7 @@ impl Router {
             project: None,
             profile: None,
             step: Step::Projects(0),
+            auto_bind: false,
         });
         self.show_session_wizard()
     }
@@ -251,6 +249,9 @@ impl Router {
     }
 
     pub(super) fn session_update(&mut self, update: &Incoming) -> Result<bool> {
+        if self.initial_session_update(update)? {
+            return Ok(true);
+        }
         if self.transport.platform() != "telegram" {
             return Ok(false);
         }
@@ -275,6 +276,63 @@ impl Router {
                 .any(|r| r.destination == update.destination && r.id == *id)
         });
         let active = self.state.session_draft.as_ref() == Some(&update.destination);
+        if update.authorized
+            && update.callback.is_none()
+            && !command
+            && self.initial_sessions.iter().any(|initial| {
+                initial.update.destination == update.destination
+                    && initial.confirmation.is_some()
+                    && initial.expires > Instant::now()
+            })
+        {
+            self.notice(
+                &update.destination,
+                "Choose Yes or No on the first-message confirmation before sending another prompt.",
+            )?;
+            return Ok(true);
+        }
+        let fresh = update.authorized
+            && update.callback.is_none()
+            && update.message_id.is_some()
+            && (update.reply_to.is_none()
+                || update.reply_photo.is_some()
+                || update.reply_voice.is_some())
+            && (update.text.is_some() || update.photo.is_some() || update.voice.is_some())
+            && self.valid_incoming_destination(&update.destination)
+            && (update.destination.thread.is_some() || self.master_project.is_empty())
+            && !self.notice_pending(&update.destination)
+            && !self
+                .state
+                .topics
+                .iter()
+                .any(|topic| topic.destination.as_ref() == Some(&update.destination))
+            && !self
+                .state
+                .session_launches
+                .iter()
+                .any(|launch| launch.destination == update.destination);
+        if fresh && !command && !active && !receipt {
+            ensure!(
+                self.initial_sessions.len() < 128,
+                "Too many pending first messages"
+            );
+            ensure!(
+                update.text.as_ref().is_none_or(|text| text.len() <= 65536)
+                    && update.reply_photo.as_ref().is_none_or(|reply| reply
+                        .caption
+                        .as_ref()
+                        .is_none_or(|text| text.len() <= 65536)),
+                "First message is too large"
+            );
+            self.open_session_wizard(&update.destination)?;
+            self.session_wizard.as_mut().unwrap().auto_bind = true;
+            self.initial_sessions.push(Initial {
+                update: update.clone(),
+                expires: Instant::now() + Duration::from_secs(900),
+                confirmation: None,
+            });
+            return Ok(true);
+        }
         if !command && callback.is_none() && !receipt && !active {
             return Ok(false);
         }
@@ -288,6 +346,8 @@ impl Router {
             && update.voice.is_none()
         {
             self.session_wizard = None;
+            self.initial_sessions
+                .retain(|initial| initial.update.destination != update.destination);
             self.state.session_draft = None;
             self.save()?;
             self.notice(
@@ -457,6 +517,8 @@ impl Router {
             self.notice(&update.destination, "Session selection is active. Use its buttons or Cancel; media and prompts are not sent to any agent.")?;
         }
         if cancel {
+            self.initial_sessions
+                .retain(|initial| initial.update.destination != update.destination);
             self.state.session_draft = None;
             self.save()?;
             return Ok(true);
@@ -474,13 +536,14 @@ impl Router {
 
     fn launch_session(&mut self, wizard: Wizard) -> Result<()> {
         self.state.session_launches.retain(|launch| {
-            launch.completed.as_ref().is_none_or(|key| {
-                !self
-                    .state
-                    .topics
-                    .iter()
-                    .any(|topic| &topic.conversation_key == key)
-            })
+            (launch.auto_bind && launch.destination.thread.is_none())
+                || launch.completed.as_ref().is_none_or(|key| {
+                    !self
+                        .state
+                        .topics
+                        .iter()
+                        .any(|topic| &topic.conversation_key == key)
+                })
         });
         ensure!(
             self.state.session_launches.len() < 128,
@@ -511,6 +574,8 @@ impl Router {
             launch_token: None,
             server_key: None,
             completed: None,
+            auto_bind: wizard.auto_bind,
+            initial_claimed: false,
         });
         self.state.session_draft = None;
         self.save()?;
@@ -539,7 +604,11 @@ impl Router {
         self.state.session_launches.last_mut().unwrap().launch_token = Some(launch_token);
         self.state.session_launches.last_mut().unwrap().server_key = Some(server_key);
         self.save()?;
-        self.notice(&wizard.destination, "OMP launch requested. A separate topic will appear only after exact session identification. No prompt was sent; inspect the terminal for any setup or trust questions.")
+        self.notice(&wizard.destination, if self.state.session_launches.last().unwrap().auto_bind {
+            "OMP launch requested. This topic will bind only after exact session identification. Your first message has not been sent; Yes/No will appear after binding. Setup or trust questions require manual approval in the terminal."
+        } else {
+            "OMP launch requested. A separate topic will appear only after exact session identification. No prompt was sent; inspect the terminal for any setup or trust questions."
+        })
     }
 
     pub(super) fn pending_session_launch(&self, agent: &Agent) -> bool {
@@ -586,6 +655,150 @@ impl Router {
         }
         Ok(())
     }
+
+    pub(super) fn session_destination(&self, agent: &Agent) -> Option<Destination> {
+        self.state
+            .session_launches
+            .iter()
+            .find(|launch| {
+                launch.auto_bind
+                    && launch.completed.as_deref() == Some(agent.conversation_key.as_str())
+                    && launch.matches_agent(agent)
+            })
+            .map(|launch| launch.destination.clone())
+    }
+
+    pub(super) fn offer_initial_sessions(&mut self, agents: &[Agent]) -> Result<()> {
+        while let Some(index) = self
+            .initial_sessions
+            .iter()
+            .position(|initial| initial.expires <= Instant::now())
+        {
+            let initial = self.initial_sessions.remove(index);
+            if !self.notice_pending(&initial.update.destination) {
+                self.notice(&initial.update.destination, "Your retained first message expired. It will not be submitted. Finish session selection or send a new prompt after binding.")?;
+            }
+        }
+        for index in 0..self.state.session_launches.len() {
+            let launch = &self.state.session_launches[index];
+            if !launch.auto_bind || launch.initial_claimed {
+                continue;
+            }
+            let Some(agent) = agents.iter().find(|agent| {
+                launch.completed.as_deref() == Some(agent.conversation_key.as_str())
+                    && launch.matches_agent(agent)
+                    && unique(agents, agent)
+            }) else {
+                continue;
+            };
+            let destination = launch.destination.clone();
+            if !self.state.topics.iter().any(|topic| {
+                topic.conversation_key == agent.conversation_key
+                    && topic.process_key == agent.process_key
+                    && topic.destination.as_ref() == Some(&destination)
+                    && topic.pending.is_none()
+                    && !topic.deleted
+                    && !topic.superseded
+            }) {
+                continue;
+            }
+            // Claim before display: a lost receipt must never mint another confirmation.
+            self.state.session_launches[index].initial_claimed = true;
+            self.save()?;
+            let Some(initial_index) = self.initial_sessions.iter().position(|initial| {
+                initial.update.destination == destination && initial.expires > Instant::now()
+            }) else {
+                self.notice(&destination, "Your first message expired or was lost on restart. Nothing was sent. Send a new prompt here.")?;
+                continue;
+            };
+            let token = nonce()?;
+            let mut parts = self.transport.render("Use your first message as the initial prompt? Yes submits its text, photo or voice and any replied-to media to this exact new agent. No sends nothing.", Format::Plain)?;
+            ensure!(
+                parts.len() == 1 && !self.notice_pending(&destination),
+                "Initial prompt confirmation unavailable"
+            );
+            parts[0].payload["reply_markup"] = json!({"inline_keyboard":[[
+                {"text":"Yes","callback_data":format!("i:{token}:yes")},
+                {"text":"No","callback_data":format!("i:{token}:no")}
+            ]]});
+            self.state.notices.push(NoticeIntent {
+                destination: destination.clone(),
+                chunk: 0,
+            });
+            self.save()?;
+            let receipt = self.transport.send_tracked(&destination, &parts[0])?;
+            ensure!(bounded(&receipt, 128), "Invalid initial prompt receipt");
+            self.state.session_receipts.push(Receipt {
+                destination,
+                id: receipt.clone(),
+            });
+            self.state.retire_session_receipts();
+            self.state.notices.pop();
+            self.save()?;
+            self.initial_sessions[initial_index].confirmation =
+                Some((token, receipt, agent.clone()));
+        }
+        Ok(())
+    }
+
+    fn initial_session_update(&mut self, update: &Incoming) -> Result<bool> {
+        let Some(callback) = update
+            .callback
+            .as_ref()
+            .filter(|callback| callback.data.starts_with("i:"))
+        else {
+            return Ok(false);
+        };
+        if !update.authorized {
+            return Ok(true);
+        }
+        let Some(index) = self.initial_sessions.iter().position(|initial| {
+            initial.update.destination == update.destination
+                && initial
+                    .confirmation
+                    .as_ref()
+                    .is_some_and(|(token, receipt, _)| {
+                        callback.message_id == *receipt
+                            && (callback.data == format!("i:{token}:yes")
+                                || callback.data == format!("i:{token}:no"))
+                    })
+        }) else {
+            self.callback_notice(
+                update,
+                "First-message confirmation expired or invalid. This click sent nothing.",
+            );
+            return Ok(true);
+        };
+        let initial = self.initial_sessions.remove(index);
+        if initial.expires <= Instant::now() {
+            self.callback_notice(update, "First message expired. Nothing was sent.");
+            self.notice(
+                &update.destination,
+                "Your first message expired. Nothing was sent. Send a new prompt here.",
+            )?;
+            return Ok(true);
+        }
+        if callback.data.ends_with(":no") {
+            self.callback_notice(update, "No prompt sent.");
+            self.notice(
+                &update.destination,
+                "First message discarded. No prompt was sent.",
+            )?;
+            return Ok(true);
+        }
+        let (_, _, agent) = initial.confirmation.unwrap();
+        self.callback_notice(
+            update,
+            "Submitting the first message only to the confirmed agent.",
+        );
+        // Consume memory before entering guarded dispatch. Unknown outcomes never replay.
+        let result = self.handle_input(&initial.update, Some(&agent));
+        if result.is_err() {
+            self.notice(&update.destination, "First-message submission failed or its outcome is uncertain. It will not be replayed; inspect the agent before sending another prompt.")?;
+        }
+        result?;
+        Ok(true)
+    }
 }
 
 impl Launch {
@@ -606,6 +819,14 @@ impl Launch {
 }
 
 impl State {
+    pub(super) fn root_session_binding(&self, destination: &Destination, key: &str) -> bool {
+        self.session_launches.iter().any(|launch| {
+            launch.auto_bind
+                && launch.destination == *destination
+                && launch.completed.as_deref() == Some(key)
+        })
+    }
+
     fn retire_session_receipts(&mut self) {
         // Unmatched reply_to messages remain guarded by the normal question-reply path.
         let retired = self.session_receipts.len().saturating_sub(LIMIT);

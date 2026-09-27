@@ -73,11 +73,11 @@ include_title = false # Opt in to sending conversation titles, which may be priv
 # commentary = true # Include provider commentary in edited progress messages.
 # reasoning = true # Forward provider-recorded reasoning; may contain sensitive context.
 # Both default on. Disable both to hide edited progress; final replies/images stay unchanged.
-# Telegram /session: choose project, choose profile, then confirm Start.
-# /cancel abandons the wizard. Existing /new reset behavior is unchanged.
-# [[messaging.sessions.projects]]
-# name = "my-project"
-# cwd = "/home/you/projects/my-project" # Existing absolute directory; never created.
+# A first message in an unbound Telegram chat/topic opens the session chooser.
+# Choose a running tmux session (or type a path), choose a profile, then Start.
+# After binding, Yes/No asks whether to submit the first message; replies stay here.
+# First messages are memory-only and expire after 15 minutes or worker restart.
+# /session explicitly creates a separate conversation/topic; /cancel abandons selection.
 # [[messaging.sessions.profiles]]
 # name = "reader"
 # description = "Read and search without editing tools"

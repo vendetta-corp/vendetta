@@ -61,6 +61,7 @@ def main():
     tmux_mcp.BINARY = args.binary.resolve()
     model_requests, api_requests, updates, errors = [], [], [], []
     messages = {}
+    initial_bindings = {}
     failed_reaction_ids = set()
     lock = threading.Lock()
     terminating_pid = None
@@ -106,6 +107,19 @@ def main():
                             m == method for m, _ in api_requests), 'name': payload['name']}
                     elif method == 'sendMessage':
                         message_id = len(messages) + 1
+                        buttons = payload.get('reply_markup', {}).get('inline_keyboard', [])
+                        if any(b['text'] == 'Yes' for row in buttons for b in row):
+                            persisted = root / 'state/muxscope/notifications/messaging-telegram-123-42.json'
+                            state = json.loads(persisted.read_text())
+                            binding = next((t for t in state['topics']
+                                            if t.get('destination')
+                                            and str(t['destination']['channel']) == str(payload['chat_id'])
+                                            and str(t['destination']['thread']) ==
+                                            str(payload.get('message_thread_id'))
+                                            and not t['deleted'] and not t.get('pending')), None)
+                            assert binding and binding['process_key'] and binding['conversation_key'], (
+                                'First-message question sent before durable exact topic binding')
+                            initial_bindings[message_id] = binding.copy()
                         result = {'message_id': message_id, 'date': 1, 'chat': {'id': 42, 'type': 'private'},
                                   'message_thread_id': payload.get('message_thread_id'),
                                   'from': {'id': 123, 'is_bot': True},
@@ -187,7 +201,6 @@ def main():
         (root / 'config/muxscope').mkdir()
         (root / 'config/muxscope/config.toml').write_text(
             '[messaging]\nmaster_project = "owned-master"\nsocket = ' + json.dumps(socket) + '\n'
-            '[[messaging.sessions.projects]]\nname = "wizard-project"\ncwd = ' + json.dumps(str(root / 'project')) + '\n'
             '[[messaging.sessions.profiles]]\nname = "reader"\ndescription = "Owned read-only tools"\n'
             'skills = []\ntools = ["read"]\nmodel = "muxscope-smoke/fixture"\n')
         tmux = [str(root / 'bin/tmux'), '-S', socket]
@@ -257,12 +270,14 @@ def main():
                         if text is not None:
                             update = {'message': {'message_id': 1000 + sequence, 'date': 1,
                                       'chat': {'id': 42, 'type': 'private'},
-                                      'message_thread_id': thread_id, 'from': {'id': owner, 'is_bot': False},
+                                      'message_thread_id': thread_id if thread is None else thread,
+                                      'from': {'id': owner, 'is_bot': False},
                                       'text': text}}
                         else:
                             button = next(b for row in confirmation['reply_markup']['inline_keyboard']
                                           for b in row if b['text'] == choice)
-                            message = {**confirmation, 'message_thread_id': thread or thread_id}
+                            message = {**confirmation,
+                                       'message_thread_id': thread_id if thread is None else thread}
                             update = {'callback_query': {'id': f'click-{sequence}',
                                       'from': {'id': owner, 'is_bot': False}, 'message': message,
                                       'chat_instance': 'owned', 'data': button['callback_data']}}
@@ -633,10 +648,12 @@ def main():
                         [str(unit_binary), '--exact', WIZARD_TEST, '--ignored', '--nocapture'],
                         env=smoke_env, cwd=ROOT, stdout=smoke_log, stderr=subprocess.STDOUT)
 
-                def menu(label):
+                def menu(label, destination=None):
                     with lock:
                         return next((m.copy() for m in reversed(list(messages.values()))
-                                     if any(b['text'] == label
+                                     if (destination is None
+                                         or m.get('message_thread_id') == destination)
+                                     and any(b['text'] == label
                                             for row in m.get('reply_markup', {}).get('inline_keyboard', [])
                                             for b in row)), None)
 
@@ -645,6 +662,12 @@ def main():
                     inject(confirmation=selected, choice=label, **kwargs)
                     return selected
 
+                # Picker entries must come from real tmux sessions, not configured projects.
+                subprocess.run(tmux + ['new-session', '-d', '-s', 'wizard-project',
+                                       '-c', str(root / 'project'), '/bin/sh'], env=env, check=True)
+                project_session_id = subprocess.check_output(
+                    tmux + ['display-message', '-p', '-t', '=wizard-project:',
+                            '#{session_id}'], env=env, text=True).strip()
                 smoke = start_wizard_router()
                 wait_for(bound_master, 'Wizard startup lost original Master')
                 master_topic = thread_id
@@ -672,10 +695,12 @@ def main():
                 assert len(model_requests) == baseline, 'Wizard injected a hidden model prompt'
                 assert live_master()['process_key'] == original_process
                 assert Path(created['cwd']).resolve() == root / 'project'
+                assert created['tmux_session_id'] == project_session_id
                 inject(confirmation=launch_menu, choice='Start')
                 assert len(call('list_agents')['agents']) == before + 1, 'Launch button replay duplicated agent'
                 topic = next(t for t in status()['topics'] if t['conversation_key'] == created['conversation_key'])
                 thread_id = int(topic['destination']['thread'])
+                assert thread_id != master_topic, 'Explicit /session rebound the existing topic'
                 inject('OWNED_PROFILE_WIZARD_PROMPT')
                 wait_for(lambda: len(model_requests) == baseline + 1, 'New profile prompt missed model')
                 tools = {tool['function']['name'] for tool in model_requests[-1].get('tools', [])}
@@ -733,10 +758,115 @@ def main():
                 inject(confirmation=launch_menu, choice='Start')
                 assert len(call('list_agents')['agents']) == count, 'Restart replayed old launch'
                 assert len(model_requests) == baseline + 2, 'Wizard leaked controls/path as model input'
+                print('PASS free-typed project, cancel, unauthorized/stale controls, and restart preserve agents')
+
+                def bound_in_thread(destination):
+                    s = status()
+                    binding = next((t for t in s.get('topics', [])
+                                    if t.get('destination')
+                                    and str(t['destination']['thread']) == str(destination)
+                                    and not t['deleted'] and not t['pending']), None)
+                    return next((a for a in s.get('agents', [])
+                                 if binding and a['conversation_key'] == binding['conversation_key']
+                                 and a['session_id'] and a['state'] in ('idle', 'input')), None)
+
+                def auto_session(destination, first_message):
+                    nonlocal thread_id
+                    thread_id = destination
+                    assert not any(t.get('destination')
+                                   and str(t['destination']['thread']) == str(destination)
+                                   for t in status()['topics']), 'Auto destination was already known'
+                    before_requests = len(model_requests)
+                    before_agents = {a['process_key'] for a in status()['agents']}
+                    before_topics = sum(m == 'createForumTopic' for m, _ in api_requests)
+                    first_sequence = inject(first_message)
+                    picker = wait_for(lambda: menu('wizard-project', destination),
+                                      'First message did not open running-session picker')
+                    assert len(model_requests) == before_requests, 'Picker submitted first message'
+                    assert menu('Yes', destination) is None, 'Asked about prompt before launch'
+                    inject(confirmation=picker, choice='wizard-project')
+                    click('reader')
+                    assert len(model_requests) == before_requests, 'Profile selection submitted prompt'
+                    assert menu('Yes', destination) is None, 'Asked about prompt before Start'
+                    click('Start')
+                    question = wait_for(lambda: menu('Yes', destination),
+                                        'Bound agent did not offer first-message confirmation')
+                    agent = wait_for(lambda: bound_in_thread(destination),
+                                     'First-message confirmation has no exact conversation binding')
+                    receipt_binding = initial_bindings[question['message_id']]
+                    assert receipt_binding['conversation_key'] == agent['conversation_key']
+                    assert receipt_binding['process_key'] == agent['process_key']
+                    assert agent['process_key'] not in before_agents
+                    assert agent['tmux_session_id'] == project_session_id
+                    assert Path(agent['cwd']).resolve() == root / 'project'
+                    assert any(b['text'] == 'No'
+                               for row in question['reply_markup']['inline_keyboard'] for b in row)
+                    assert len(model_requests) == before_requests, 'Launch submitted unconfirmed prompt'
+                    assert sum(m == 'createForumTopic' for m, _ in api_requests) == before_topics, (
+                        'Automatic wizard created a second topic')
+                    persisted = root / 'state/muxscope/notifications/messaging-telegram-123-42.json'
+                    assert first_message not in persisted.read_text(), 'First message persisted by router'
+                    return question, agent, 1000 + first_sequence
+
+                initial = 'OWNED_AUTO_FIRST_MESSAGE_LITERAL_#{pane_id}'
+                accepted, auto_agent, first_id = auto_session(7001, initial)
+                auto_baseline = len(model_requests)
+                inject(confirmation=accepted, choice='Yes', owner=43)
+                inject(confirmation=accepted, choice='Yes', thread=master_topic)
+                wrong_receipt = {**accepted, 'message_id': accepted['message_id'] + 100000}
+                inject(confirmation=wrong_receipt, choice='Yes')
+                wrong_bot = {**accepted, 'from': {'id': 124, 'is_bot': True}}
+                inject(confirmation=wrong_bot, choice='Yes')
+                assert len(model_requests) == auto_baseline, 'Mismatched confirmation submitted prompt'
+                inject(confirmation=accepted, choice='Yes')
+                wait_for(lambda: len(model_requests) == auto_baseline + 1,
+                         'Yes did not submit retained first message')
+                user_messages = [m for m in model_requests[-1]['messages'] if m['role'] == 'user']
+                assert json.dumps(user_messages).count(initial) == 1, user_messages
+                tools = {tool['function']['name'] for tool in model_requests[-1].get('tools', [])}
+                assert 'read' in tools and 'write' not in tools, tools
+                reply = f'OWNED_LIFECYCLE_REPLY_{auto_baseline + 1}'
+                wait_for(lambda: any(m == 'sendMessage' and p.get('message_thread_id') == 7001
+                                     and reply in p.get('text', '') for m, p in api_requests),
+                         'Auto first-message reply missed originating topic')
+                assert not any(m == 'sendMessage' and p.get('message_thread_id') != 7001
+                               and reply in p.get('text', '') for m, p in api_requests)
+                inject(confirmation=accepted, choice='Yes')
+                assert len(model_requests) == auto_baseline + 1, 'Yes replay resubmitted first message'
+                assert sum(m == 'setMessageReaction' and p['message_id'] == first_id
+                           and p['reaction'] == [{'type': 'emoji', 'emoji': '👍'}]
+                           for m, p in api_requests) == 1
+                finished = wait_for(lambda: bound_in_thread(7001), 'Auto first prompt did not finish')
+                assert finished['process_key'] == auto_agent['process_key']
+                print('PASS unbound first message binds original topic before Yes; exact confirmation submits once')
+
+                declined, no_agent, no_id = auto_session(7002, 'OWNED_AUTO_DECLINED_FIRST_MESSAGE')
+                inject(confirmation=declined, choice='No')
+                inject(confirmation=declined, choice='Yes')
+                assert len(model_requests) == auto_baseline + 1, 'No or replay submitted declined prompt'
+                assert bound_in_thread(7002)['process_key'] == no_agent['process_key']
+                assert not any(m == 'setMessageReaction' and p['message_id'] == no_id
+                               and p['reaction'] == [{'type': 'emoji', 'emoji': '👍'}]
+                               for m, p in api_requests)
+                print('PASS No leaves newly bound agent idle and discards the triggering message')
+
+                expired, pending_agent, _ = auto_session(7003, 'OWNED_AUTO_RESTART_EXPIRES_FIRST_MESSAGE')
+                before_restart = {a['process_key'] for a in status()['agents']}
+                smoke.terminate()
+                smoke.wait(timeout=10)
+                smoke = start_wizard_router()
+                restarted = wait_for(lambda: bound_in_thread(7003), 'Restart lost auto topic binding')
+                assert restarted['process_key'] == pending_agent['process_key']
+                inject(confirmation=expired, choice='Yes')
+                inject(confirmation=accepted, choice='Yes', thread=7001)
+                inject(confirmation=declined, choice='Yes', thread=7002)
+                assert len(model_requests) == auto_baseline + 1, 'Restart replay submitted retained prompt'
+                assert {a['process_key'] for a in status()['agents']} == before_restart
+                assert live_master()['process_key'] == original_process
+                print('PASS restart expires pending first message and never replays accepted or declined prompts')
                 assert not errors, errors
                 (root / 'wizard-finish').write_text('done')
                 assert smoke.wait(timeout=15) == 0
-                print('PASS free-typed project, cancel, unauthorized/stale controls, and restart preserve agents')
         finally:
             if client is not None:
                 subprocess.run(tmux + ['detach-client', '-s', 'chooser-home'], env=env,
