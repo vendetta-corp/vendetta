@@ -40,7 +40,7 @@ Open **`/hooks` in Codex** to review and trust the new Muxscope hooks. Codex ski
 
 Restart omp and resume your conversation to load an installed or upgraded extension. OMP's session `/reload` does not reload extension code. Running, completed, and `ask` question states come from lifecycle events. Interactive and headless root sessions (including `-p --mode json` and RPC) publish status; in-process task agents cannot overwrite their root's record. Separately launched omp subprocesses publish their own status under their own PID. Native permission dialogs require an omp release that emits `tool_approval_requested` and `tool_approval_resolved`. When extensions are disabled, Muxscope can still detect the process but cannot receive its lifecycle events.
 
-Claude Code: `muxscope install-claude` merges observer hooks into `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR/settings.json`). Start a new Claude Code session and review the hooks through `/hooks`; Muxscope does not bypass trust or approval controls. Hooks observe prompts starting, tool execution, questions, permission requests, turn completion, and session lifecycle. Subagent events do not overwrite the root session's status.
+Claude Code: `muxscope install-claude` merges observer hooks into `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR/settings.json`). Start a new Claude Code session and review the hooks through `/hooks`; installing observer hooks does not change trust or approval settings. Hooks observe prompts starting, tool execution, questions, permission requests, turn completion, and session lifecycle. Subagent events do not overwrite the root session's status.
 
 OpenCode: `muxscope install-opencode` installs `muxscope.ts` under `~/.config/opencode/plugins/` (respecting `XDG_CONFIG_HOME` and `OPENCODE_CONFIG_DIR`). Restart OpenCode to load it. The plugin observes local root-session status, questions, permissions, errors, and completion. Normal local TUI sessions run the plugin in the same process. With `opencode attach`, the plugin belongs to the server, not the attaching terminal; remote activity cannot be attributed to that local pane and remains process-only there.
 
@@ -259,7 +259,7 @@ scheduler management remains available when that server is stopped.
 | `send_message` | Paste literal prompt text and press Enter on an idle, waiting (`input`), or running agent without sending an interrupt. Set `require_idle = true` to reject running targets. `submitted = true` means submitted, not completed. `submitted = false, rejected = true` confirms rejection before terminal submission and includes a safe `reason` code; an error after submission starts remains uncertain. |
 | `interrupt_agent` | Send Ctrl+C to a running, idle, or waiting agent without closing its window. |
 | `close_agent` | With explicit owner authorization, send SIGTERM once to the exact pinned agent PID and wait up to five seconds for confirmed exit. Optional `guard_state: true` rejects approval/unknown states and pending questions immediately before shutdown; Telegram lifecycle actions enable it. The default remains dialog-agnostic termination, never a dialog answer. Does not signal other processes or remove conversation files. Direct-exec tmux panes may end naturally; shell-hosted panes remain. No escalation or automatic retry. |
-| `create_agent` | Launch Codex, omp, Claude Code, or OpenCode using `provider`, an existing absolute `cwd`, and `project`. By default, add a detached window to the session named exactly `project`, or create that session when absent. Select another existing session with `tmux_session`, or deliberately create a new one with `new_session_name`. OMP accepts an optional `session_profile` with `name`, `description`, `skills`, `tools`, and `model`. No initial prompt or permission-bypass flags. |
+| `create_agent` | Launch Codex, omp, Claude Code, or OpenCode using `provider`, an existing absolute `cwd`, and `project`. By default, add a detached window to the session named exactly `project`, or create that session when absent. Select another existing session with `tmux_session`, or deliberately create a new one with `new_session_name`. OMP accepts an optional `session_profile` with `name`, `description`, `skills`, `tools`, and `model`. No initial prompt. Uses the configured per-harness YOLO launch policy, enabled by default. |
 | `bind_session_profile` | Bind a launched OMP profile to its exact known conversation. Requires the discovered agent `id`, original `session_profile`, and `expected_launch_token` / `expected_server_key` from the launch receipt; rejects replacement processes and server lifetimes. |
 | `list_history` | List up to 256 tracked live/archived conversations with explicit `exited` and connection-local history handles. |
 | `resume_agent` | Restore an exited conversation using its recorded provider/session/location and Muxscope's normal safe restore rules. |
@@ -296,6 +296,47 @@ Profiled OMP launches also return `launch_token` and the lifetime-specific
 These are separate identities, not interchangeable selection arguments.
 After installing a new binary, reconnect/restart the **MCP server connection**
 to load the new tool schema; an already-running connection retains its old code.
+
+### Harness launch permissions
+
+Muxscope-managed Codex, OMP, Claude Code, and OpenCode launches use **YOLO mode
+by default**. This auto-approves ordinary tool execution; Codex also runs without
+its sandbox. Use only in trusted projects with appropriately restricted access.
+The policy applies to new sessions, capability-profile launches, history/Telegram
+restores, and scheduled launches/restores.
+
+Configure each launchable harness independently:
+
+```toml
+[harnesses.codex]
+yolo = true
+[harnesses.omp]
+yolo = true
+[harnesses.claude]
+yolo = true
+[harnesses.opencode]
+yolo = true
+```
+
+Set `yolo = false` to omit Muxscope's override for that harness. Its own
+configuration, inherited environment, and launcher flags then determine permissions;
+this does not forcibly turn off a provider's existing auto-approval setting.
+
+| Harness | YOLO override |
+| --- | --- |
+| Codex | `--dangerously-bypass-approvals-and-sandbox` |
+| OMP | `--approval-mode=yolo` |
+| Claude Code | `--dangerously-skip-permissions` |
+| OpenCode | Process-local `OPENCODE_PERMISSION="allow"` JSON string |
+
+OpenCode uses its [documented permission environment override](https://opencode.ai/docs/cli/#environment-variables).
+[OMP's explicit tool policies and provider safety checks](https://github.com/can1357/oh-my-pi/blob/main/docs/approval-mode.md)
+remain authoritative. Muxscope never answers approval/trust dialogs.
+Existing agents and explicit custom Master command arguments are unchanged.
+Restart notification/scheduler workers and reconnect MCP after configuration changes.
+Managed launch/restore supports these four harnesses; Gemini and Aider remain observable.
+
+### Scheduling through MCP
 
 Scheduling tools persist **provider conversation IDs**, not connection-local
 agent/history handles. Their `tmux_session` is a **durable session name**, unlike

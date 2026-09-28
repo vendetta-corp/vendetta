@@ -43,6 +43,7 @@ fn owned_router(master_project: &str) -> (PathBuf, Router) {
     .unwrap();
     let config = crate::config::Config::load(None).unwrap();
     crate::master_start::configure(&config.messaging, None).unwrap();
+    crate::harnesses::configure(&config.harnesses).unwrap();
     let tmux = crate::tmux::Tmux::new(Some(socket)).unwrap();
     let mut router = Router::open(
         state_path,

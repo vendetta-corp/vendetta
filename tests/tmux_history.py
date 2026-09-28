@@ -15,11 +15,14 @@ import tempfile
 import termios
 import time
 
+from tmux_mcp import assert_native_launch
+
 ROOT = Path(__file__).resolve().parents[1]
 BINARY = ROOT / "target/release/muxscope"
 SERVER = f"codex-tui-muxscope-history-{os.getpid()}"
 ENV = {**os.environ, "TERM": "xterm-256color"}
 ENV.pop("TMUX", None)
+ENV.pop("OPENCODE_PERMISSION", None)
 # This scenario verifies gray archive rendering even under a colorless CI runner.
 ENV.pop("NO_COLOR", None)
 wire = bytearray()
@@ -84,7 +87,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         f"with open({str(launch_log)!r}, 'a') as log:\n"
         "    log.write(json.dumps(dict(provider=os.path.basename(sys.argv[0]), "
         "argv=sys.argv[1:], cwd=os.getcwd(), pid=os.getpid(), "
-        "pane=os.environ['TMUX_PANE'])) + '\\n')\n"
+        "pane=os.environ['TMUX_PANE'], opencode_permission=os.environ.get('OPENCODE_PERMISSION'))) + '\\n')\n"
         "while True:\n"
         "    signal.pause()\n"
     )
@@ -480,7 +483,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
             key("F5" if remapped else "Enter")
             launch = wait_for(lambda: launches()[index] if len(launches()) > index else None,
                               f"{provider} restore did not launch")
-            assert launch["provider"] == provider and launch["argv"] == expected_argv, launch
+            assert_native_launch(launch, provider, expected_argv)
             assert launch["cwd"] == str(workdir), launch
             assert launch["pane"] not in panes_before, "restore reused an existing shell pane"
             wait_for(lambda: current().endswith(launch["pane"]), "restore did not navigate to the launched pane")
@@ -518,7 +521,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         relaunched = wait_for(lambda: launches()[5] if len(launches()) > 5 else None,
                               "sparse hook lost the saved omp resume metadata")
         assert relaunched["provider"] == "omp"
-        assert relaunched["argv"] == ["--resume", str(transcript)], relaunched
+        assert_native_launch(relaunched, "omp", ["--resume", str(transcript)])
         assert relaunched["cwd"] == str(workdir), relaunched
         wait_for(lambda: current().endswith(relaunched["pane"]), "second restore did not navigate")
         assert transcript.read_text() == "owned omp sentinel\n"
@@ -560,7 +563,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         key("Enter")
         restarted = wait_for(lambda: launches()[6] if len(launches()) > 6 else None,
                              "tree restore after server restart did not launch")
-        assert restarted["argv"] == ["resume", "restart-exact-conversation"], restarted
+        assert_native_launch(restarted, "codex", ["resume", "restart-exact-conversation"])
         assert restarted["cwd"] == str(workdir), restarted
         wait_for(lambda: current().endswith(restarted["pane"]), "tree restore did not navigate")
         assert tmux("display-message", "-p", "-t", restarted["pane"], "#{session_name}") == "restart-project"
@@ -639,7 +642,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         key("Enter")
         recovered = wait_for(lambda: launches()[launch_count] if len(launches()) > launch_count else None,
                              "old cwd-less archive failed exact metadata recovery")
-        assert recovered["provider"] == "omp" and recovered["argv"] == ["--resume", str(recovery_file)], recovered
+        assert_native_launch(recovered, "omp", ["--resume", str(recovery_file)])
         assert recovered["cwd"] == str(workdir), recovered
         wait_for(lambda: current().endswith(recovered["pane"]), "recovered archive failed navigation")
         print("PASS legacy cwd-less archive restores using exact provider header metadata")
@@ -664,7 +667,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
             key("0")
             launched = wait_for(lambda: launches()[launch_count] if len(launches()) > launch_count else None,
                                 f"{focus} immediate hint did not restore the archive")
-            assert launched["argv"] == ["resume", hinted["session_id"]], launched
+            assert_native_launch(launched, "codex", ["resume", hinted["session_id"]])
             assert launched["pane"] not in panes_before, "hint restored over a surviving pane"
             wait_for(lambda: current().endswith(launched["pane"]), "hint failed to open its restored conversation")
         print("PASS direct and explicit immediate hints restore archives in history and tree")
@@ -717,7 +720,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
             restored = wait_for(lambda: launches()[launch_count] if len(launches()) > launch_count else None,
                                 f"{mode} placement restore did not launch")
             wait_for(lambda: current().endswith(restored["pane"]), "placement restore did not navigate")
-            assert restored["argv"] == ["resume", archived["session_id"]], restored
+            assert_native_launch(restored, "codex", ["resume", archived["session_id"]])
             assert restored["cwd"] == str(workdir), restored
             destination = tmux("display-message", "-p", "-t", restored["pane"], "#{session_id}:#{window_index}")
             windows_after = tmux("list-windows", "-t", origin, "-F", "#{window_id}").splitlines()

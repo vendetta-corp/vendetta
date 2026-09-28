@@ -3,6 +3,7 @@ mod config;
 mod credentials;
 mod desktop;
 mod graphics;
+mod harnesses;
 mod history;
 mod hooks;
 mod hud;
@@ -122,6 +123,7 @@ fn main() -> Result<()> {
     }
     let config = config::Config::load(cli.config.clone())?;
     master_start::configure(&config.messaging, cli.config.clone())?;
+    harnesses::configure(&config.harnesses)?;
     if let Some(Action::Schedule { command }) = cli.command {
         return scheduling::command(cli.socket, command);
     }

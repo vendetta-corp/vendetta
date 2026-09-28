@@ -15,9 +15,9 @@ import json
 import os
 from pathlib import Path
 import select
-import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -110,6 +110,10 @@ def main():
                    XDG_STATE_HOME=str(directory / 'state'), XDG_DATA_HOME=str(directory / 'data'),
                    XDG_CACHE_HOME=str(directory / 'cache'), XDG_CONFIG_HOME=str(directory / 'config'),
                    TERM='xterm-256color', PATH=str(directory / 'bin') + os.pathsep + env['PATH'])
+        # Keep this scheduling fixture's explicit native write policy; the
+        # default YOLO permission behavior is exercised by the permission smoke.
+        config = directory / 'muxscope.toml'
+        config.write_text('[harnesses.omp]\nyolo = false\n')
         # Native dispatch invokes `omp`; pin every owned launch to the same local
         # model, extension and session directory while preserving resume arguments.
         fixed = [str(real_omp), '--session-dir', str(directory / 'sessions'),
@@ -119,11 +123,19 @@ def main():
                  '-e', str(ROOT / 'integrations/omp.ts'),
                  '--provider', 'muxscope-smoke', '--model', 'fixture']
         wrapper = directory / 'bin/omp'
-        wrapper.write_text('#!/bin/sh\nexec ' + shlex.join(fixed) + ' "$@"\n')
+        launch_log = directory / 'launches.jsonl'
+        wrapper.write_text(
+            f'#!{sys.executable}\n'
+            'import json, os, sys\n'
+            f'with open({str(launch_log)!r}, "a") as log:\n'
+            '    log.write(json.dumps(dict(pid=os.getpid(), argv=sys.argv[1:], '
+            'cwd=os.getcwd())) + "\\n")\n'
+            f'fixed = {fixed!r}\n'
+            'os.execv(fixed[0], fixed + sys.argv[1:])\n')
         wrapper.chmod(0o755)
         socket = str(directory / 'tmux.sock')
         tmux = ['tmux', '-S', socket]
-        cli = [str(tmux_mcp.BINARY), '--socket', socket, 'schedule']
+        cli = [str(tmux_mcp.BINARY), '--socket', socket, '--config', str(config), 'schedule']
         rpc = None
         foreground = None
 
@@ -177,6 +189,12 @@ def main():
             return set(subprocess.check_output(tmux + ['list-panes', '-a', '-F', '#{pane_id}'],
                                                env=env, text=True).splitlines())
 
+        def assert_native_arguments(agent, arguments):
+            launches = [json.loads(line) for line in launch_log.read_text().splitlines()]
+            launch = next(item for item in launches if item['pid'] == agent['pid'])
+            assert launch['argv'] == arguments, launch
+            assert launch['cwd'] == str(directory / 'project'), launch
+
         def transcript(session_id):
             for path in (directory / 'sessions').rglob('*.jsonl'):
                 with path.open() as source:
@@ -196,7 +214,7 @@ def main():
                                    str(wrapper), '--cwd', str(directory / 'project')],
                            env=env, check=True)
             with (directory / 'mcp.log').open('wb') as mcp_errors:
-                rpc = tmux_mcp.Rpc(socket, env, mcp_errors, lambda: None)
+                rpc = tmux_mcp.Rpc(socket, env, mcp_errors, lambda: None, config=config)
                 rpc.initialize()
                 original = wait_for(lambda: next((item for item in agents()
                                                   if item['provider'] == 'omp'
@@ -241,6 +259,7 @@ def main():
                 resumed = wait_for(lambda: ready(session_id), 'Exact stopped session did not resume')
                 assert resumed['project'] == 'owned-placement', resumed
                 assert resumed['pid'] != current['pid'], 'Resume reused dead process identity'
+                assert_native_arguments(resumed, ['--resume', str(session_file)])
                 assert placement < pane_set(), 'Resume did not preserve existing tmux placement'
                 remove('resume')
                 print('PASS stopped exact session resumes into existing tmux session')
@@ -273,6 +292,7 @@ def main():
                                                    and item['project'] == 'owned-fresh'
                                                    and item['state'] in ('idle', 'input')), None),
                                      'New mode did not produce a fresh ready session')
+                    assert_native_arguments(fresh, [])
                     fresh_ids.append(fresh['session_id'])
                 assert len(set(fresh_ids)) == 2 and session_id not in fresh_ids
                 remove('fresh')
@@ -289,6 +309,7 @@ def main():
                 received(recreate_prompt, 1)
                 recreated = wait_for(lambda: ready(session_id), 'Missing tmux placement was not recreated')
                 assert recreated['project'] == 'owned-placement'
+                assert_native_arguments(recreated, ['--resume', str(session_file)])
                 remove('recreate')
                 print('PASS exact resume recreates missing owned tmux session')
 
@@ -312,6 +333,7 @@ def main():
                 received(server_prompt, 1)
                 recreated = wait_for(lambda: ready(session_id), 'Stopped tmux server was not recreated')
                 assert recreated['project'] == 'owned-placement'
+                assert_native_arguments(recreated, ['--resume', str(session_file)])
                 remove('server-recreate')
                 print('PASS exact resume recreates stopped tmux server with stale socket inode')
 
@@ -326,6 +348,11 @@ def main():
                     assert foreground.wait(timeout=10) == 0
                     foreground = None
                 assert not schedule('status')['running']
+                # Make the detached worker launch, not merely send to a live
+                # process, so dropping its selected config cannot pass silently.
+                assert call('close_agent', {'id': recreated['id']})['terminated']
+                wait_for(lambda: not Path(f'/proc/{recreated["pid"]}').exists(),
+                         'Owned OMP did not exit before detached-worker restore')
                 # Leave enough setup time to ensure the next minute is after add.
                 if time.time() % 60 > 45:
                     time.sleep(61 - time.time() % 60)
@@ -337,6 +364,9 @@ def main():
                 wait_for(lambda: int(time.time() // 60) > created_minute,
                          'Real UTC minute boundary did not arrive', timeout=65)
                 received(cron_prompt, 1)
+                clock_agent = wait_for(lambda: ready(session_id), 'Cron restored OMP did not finish')
+                assert clock_agent['pid'] != recreated['pid'], 'Cron reused a dead process'
+                assert_native_arguments(clock_agent, ['--resume', str(session_file)])
                 # Worker, multiple independent ticks and restart all share the same
                 # durable claim: no replay of this already-observed occurrence.
                 with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:

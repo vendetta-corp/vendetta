@@ -78,7 +78,19 @@ def main():
             self.send_header('Content-Type', 'text/event-stream')
             self.end_headers()
             reply = f'OWNED_LIFECYCLE_REPLY_{len(model_requests)}'
-            for delta, finish in [({'role': 'assistant', 'content': reply}, None), ({}, 'stop')]:
+            permission_probe = next((value for value in ('OWNED_YOLO_ENABLED', 'OWNED_YOLO_DISABLED')
+                                     if request['messages'][-1]['role'] == 'user'
+                                     and value in json.dumps(request['messages'][-1])), None)
+            if permission_probe:
+                arguments = {'path': str(root / 'project' / f'{permission_probe}.txt'),
+                             'content': permission_probe, 'i': 'Writing owned permission fixture'}
+                deltas = [({'role': 'assistant', 'tool_calls': [{
+                    'index': 0, 'id': 'owned-permission-write', 'type': 'function',
+                    'function': {'name': 'write', 'arguments': json.dumps(arguments)}}]}, None),
+                    ({}, 'tool_calls')]
+            else:
+                deltas = [({'role': 'assistant', 'content': reply}, None), ({}, 'stop')]
+            for delta, finish in deltas:
                 chunk = {'id': 'owned', 'object': 'chat.completion.chunk', 'created': 1,
                          'model': 'fixture', 'choices': [{'index': 0, 'delta': delta,
                                                          'finish_reason': finish}]}
@@ -182,7 +194,7 @@ def main():
         }}}))
         omp_command = [args.omp, '--session-dir', str(root / 'sessions'), '--no-extensions',
                        '--no-skills', '--no-rules', '--no-lsp', '--no-title', '--tools', 'read,write',
-                       '--thinking', 'off', '--approval-mode', 'write',
+                       '--thinking', 'off', '--approval-mode', 'always-ask',
                        '--system-prompt', 'Owned loopback fixture.',
                        '-e', str(ROOT / 'integrations/omp.ts'),
                        '--provider', 'muxscope-smoke', '--model', 'fixture']
@@ -921,6 +933,40 @@ def main():
                 assert not errors, errors
                 (root / 'wizard-finish').write_text('done')
                 assert smoke.wait(timeout=15) == 0
+
+                # Exercise native tool approval behavior, not merely launch argv.
+                for enabled, marker in [(True, 'OWNED_YOLO_ENABLED'), (False, 'OWNED_YOLO_DISABLED')]:
+                    if not enabled:
+                        config_path = root / 'config/muxscope/config.toml'
+                        config_path.write_text(config_path.read_text() + '\n[harnesses.omp]\nyolo = false\n')
+                        rpc.close()
+                        rpc = tmux_mcp.Rpc(socket, env, mcp_log, lambda: None)
+                        rpc.initialize()
+                    placement = call('create_agent', {
+                        'provider': 'omp', 'project': 'yolo-enabled' if enabled else 'yolo-disabled',
+                        'cwd': str(root / 'project'),
+                    })
+                    def permission_agent():
+                        return next((a for a in call('list_agents')['agents']
+                                     if a['pane'] == placement['pane'] and a['session_id']), None)
+                    observed = wait_for(permission_agent, 'Permission probe agent not identified')
+                    wait_for(lambda: call('read_agent', {'id': observed['id'], 'check_input': True}).get('input_ready'),
+                             'Permission probe agent not ready')
+                    submitted = call('send_message', {'id': observed['id'], 'text': marker})
+                    assert submitted['submitted'], submitted
+                    output = root / 'project' / f'{marker}.txt'
+                    if enabled:
+                        wait_for(output.exists, 'Default YOLO did not execute the owned write tool')
+                        assert output.read_text() == marker
+                        wait_for(lambda: permission_agent()['state'] in ('idle', 'input'),
+                                 'YOLO tool turn did not finish')
+                        print('PASS default OMP YOLO executes owned write without an approval dialog')
+                    else:
+                        blocked = wait_for(lambda: (a if (a := permission_agent()) and a['state'] == 'approval' else None),
+                                           'Disabled YOLO did not preserve native write approval')
+                        assert not output.exists(), 'Disabled YOLO performed an unapproved write'
+                        assert call('read_agent', {'id': blocked['id'], 'check_input': True})['input_ready'] is False
+                        print('PASS OMP yolo=false preserves native approval; no dialog was answered or file written')
         finally:
             if client is not None:
                 subprocess.run(tmux + ['detach-client', '-s', 'chooser-home'], env=env,

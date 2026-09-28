@@ -21,6 +21,19 @@ refresh_ms = 1000
 # name, activity, or status (approval/input first)
 sort = "activity"
 
+# Managed launches/restores auto-approve ordinary tools by default.
+# Codex YOLO also disables its sandbox. Use only with trusted projects/access.
+# false omits Muxscope's override; native settings/environment still apply.
+# Restart notification/scheduler workers and reconnect MCP after changes.
+[harnesses.codex]
+yolo = true
+[harnesses.omp]
+yolo = true
+[harnesses.claude]
+yolo = true
+[harnesses.opencode]
+yolo = true
+
 [notifications]
 # Opt-in worker: muxscope notify start. Independent of chooser, HUD, and tabs.
 # Native Linux notifications require notify-send and a desktop notification daemon.

@@ -17,6 +17,19 @@ import time
 
 BINARY = Path(__file__).resolve().parents[1] / 'target/release/muxscope'
 PROVIDERS = ('codex', 'omp', 'claude', 'opencode', 'gemini', 'aider')
+YOLO_ARGS = {
+    'codex': ['--dangerously-bypass-approvals-and-sandbox'],
+    'omp': ['--approval-mode=yolo'],
+    'claude': ['--dangerously-skip-permissions'],
+    'opencode': [],
+}
+
+
+def assert_native_launch(launch, provider, arguments, *, yolo=True, inherited_permission=None):
+    assert launch['provider'] == provider, launch
+    assert launch['argv'] == (YOLO_ARGS[provider] if yolo else []) + arguments, launch
+    expected_permission = '"allow"' if provider == 'opencode' and yolo else inherited_permission
+    assert launch['opencode_permission'] == expected_permission, launch
 
 
 def process_start(pid):
@@ -30,8 +43,11 @@ def atomic_json(path, value):
 
 
 class Rpc:
-    def __init__(self, socket, env, stderr, drain):
-        self.process = subprocess.Popen([str(BINARY), '--socket', socket, 'mcp'],
+    def __init__(self, socket, env, stderr, drain, config=None):
+        command = [str(BINARY), '--socket', socket]
+        if config is not None:
+            command += ['--config', str(config)]
+        self.process = subprocess.Popen(command + ['mcp'],
                                         env=env, stdin=subprocess.PIPE,
                                         stdout=subprocess.PIPE, stderr=stderr)
         self.sequence = 0
@@ -98,7 +114,7 @@ class Rpc:
 def main():
     assert BINARY.is_file(), f'Build the release binary first: {BINARY}'
     env = {**os.environ, 'TERM': 'xterm-256color'}
-    for key in ('TMUX', 'TMUX_PANE'):
+    for key in ('TMUX', 'TMUX_PANE', 'OPENCODE_PERMISSION'):
         env.pop(key, None)
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 48, 180, 0, 0))
@@ -106,6 +122,8 @@ def main():
     rpc = None
     with tempfile.TemporaryDirectory(prefix='muxscope-mcp-') as temporary:
         temp = Path(temporary)
+        config = temp / 'config.toml'
+        config.write_text('')
         socket = str(temp / 'tmux.sock')
         prefix = ['tmux', '-S', socket]
         state = temp / 'state'
@@ -148,7 +166,8 @@ with open(received, 'ab', buffering=0) as log:
                             f'received = str(pathlib.Path({str(temp)!r}) / ("launch-" + os.environ["TMUX_PANE"]))\n'
                             f'with open({str(launch_log)!r}, "a") as log:\n'
                             '    log.write(json.dumps(dict(provider=provider, argv=sys.argv[1:], cwd=os.getcwd(), '
-                            'pid=os.getpid(), pane=os.environ["TMUX_PANE"], received=received)) + "\\n")\n'
+                            'pid=os.getpid(), pane=os.environ["TMUX_PANE"], received=received, '
+                            'opencode_permission=os.environ.get("OPENCODE_PERMISSION"))) + "\\n")\n'
                             'start = pathlib.Path(f"/proc/{os.getpid()}/stat").read_text().rsplit(")", 1)[1].split()[19]\n'
                             'hook = dict(provider=provider, pid=os.getpid(), process_start=start, '
                             'session_id="launched-" + str(os.getpid()), state="idle", detail="Fixture ready", '
@@ -318,7 +337,7 @@ while True:
             original_focus = focus()
             stderr_path = temp / 'mcp.stderr'
             with stderr_path.open('wb') as stderr:
-                rpc = Rpc(socket, env, stderr, drain)
+                rpc = Rpc(socket, env, stderr, drain, config=config)
                 rpc.initialize()
                 assert focus() == original_focus
                 agents = call('list_agents')['agents']
@@ -352,7 +371,7 @@ while True:
                     }
                 for lines in (0, 2001):
                     call('read_agent', {'id': handle, 'lines': lines}, error=True)
-                other_rpc = Rpc(socket, env, stderr, drain)
+                other_rpc = Rpc(socket, env, stderr, drain, config=config)
                 try:
                     other_rpc.initialize()
                     peer_result = other_rpc.request('tools/call', {
@@ -528,7 +547,8 @@ while True:
                     result = call('create_agent', {'provider': provider, 'cwd': str(workdir), 'project': project})
                     launch = wait_for(lambda: launches()[count] if len(launches()) > count else None,
                                       f'{provider} create did not execute fixture')
-                    assert launch['provider'] == provider and launch['argv'] == [] and launch['cwd'] == str(workdir), launch
+                    assert_native_launch(launch, provider, [])
+                    assert launch['cwd'] == str(workdir), launch
                     assert tmux('display-message', '-p', '-t', result['target'], '#{pane_id}') == launch['pane'], result
                     assert tmux('display-message', '-p', '-t', result['target'], '#{session_name}') == project, result
                     wait_for(lambda: any(a['pid'] == launch['pid'] for a in call('list_agents')['agents']),
@@ -676,7 +696,7 @@ while True:
                 )
                 # A newly authorized handle in another MCP connection can
                 # continue the exact same conversation/file cursor.
-                reconnect = Rpc(socket, env, stderr, drain)
+                reconnect = Rpc(socket, env, stderr, drain, config=config)
                 try:
                     reconnect.initialize()
                     peers = reconnect.request('tools/call', {
@@ -789,7 +809,8 @@ while True:
                     result = call('resume_agent', {'id': archived['id']})
                     launch = wait_for(lambda: launches()[count] if len(launches()) > count else None,
                                       f'{provider} resume did not execute fixture')
-                    assert launch['provider'] == provider and launch['argv'] == argv and launch['cwd'] == str(workdir), launch
+                    assert_native_launch(launch, provider, argv)
+                    assert launch['cwd'] == str(workdir), launch
                     assert tmux('display-message', '-p', '-t', result['target'], '#{pane_id}') == launch['pane'], result
                     wait_for(lambda: Path(launch['received']).exists(), 'resumed fixture was not ready')
                     assert Path(launch['received']).read_bytes() == b'', 'resume sent unsolicited input'
@@ -805,6 +826,68 @@ while True:
                 assert focus() == original_focus
                 assert all(logs[p].read_bytes() == b'' for p in PROVIDERS if p != 'codex')
                 print('PASS archived native resume argv/cwd/target for every supported provider, no focus changes')
+
+                # Each selected config gets its own actual muxscope process:
+                # disabling one harness must not disable another or mutate a
+                # policy already installed in the original MCP process.
+                default_rpc = rpc
+                for index, disabled in enumerate(PROVIDERS[:4]):
+                    selected_config = temp / f'{disabled}-native.toml'
+                    selected_config.write_text(f'[harnesses.{disabled}]\nyolo = false\n')
+                    control = PROVIDERS[(index + 1) % 4]
+                    rpc = Rpc(socket, env, stderr, drain, config=selected_config)
+                    configured_panes = []
+                    inherited_permission = '"deny"' if disabled == 'opencode' else None
+                    if inherited_permission is not None:
+                        tmux('set-environment', '-g', 'OPENCODE_PERMISSION', inherited_permission)
+                    try:
+                        rpc.initialize()
+                        for provider in (disabled, control):
+                            count = len(launches())
+                            created = call('create_agent', {
+                                'provider': provider, 'cwd': str(workdir),
+                                'project': f'configured-{disabled}-{provider}',
+                            })
+                            launch = wait_for(lambda: launches()[count] if len(launches()) > count else None,
+                                              'configured fresh agent did not launch')
+                            configured_panes.append(launch['pane'])
+                            assert_native_launch(launch, provider, [], yolo=provider != disabled,
+                                                 inherited_permission=inherited_permission)
+                            assert launch['cwd'] == str(workdir), launch
+                            assert tmux('display-message', '-p', '-t', created['target'], '#{pane_id}') == launch['pane']
+                            wait_for(lambda: Path(launch['received']).exists(), 'configured agent not ready')
+                            assert Path(launch['received']).read_bytes() == b'', 'configured create replayed input'
+
+                        identity = f'configured-resume-{disabled}'
+                        archived = dict(archives[index], session_id=identity, session_file='',
+                                        pid=42425000 + index, project=identity)
+                        atomic_json(history / f'configured-{disabled}.json', [archived])
+                        entry = next(entry for entry in call('list_history')['entries']
+                                     if entry['session_id'] == identity)
+                        assert entry['exited'], entry
+                        count = len(launches())
+                        restored = call('resume_agent', {'id': entry['id']})
+                        launch = wait_for(lambda: launches()[count] if len(launches()) > count else None,
+                                          'configured exact resume did not launch')
+                        configured_panes.append(launch['pane'])
+                        resume_args = ['resume' if disabled == 'codex' else
+                                       '--session' if disabled == 'opencode' else '--resume', identity]
+                        assert_native_launch(launch, disabled, resume_args, yolo=False,
+                                             inherited_permission=inherited_permission)
+                        assert launch['cwd'] == str(workdir), launch
+                        assert tmux('display-message', '-p', '-t', restored['target'], '#{pane_id}') == launch['pane']
+                        wait_for(lambda: Path(launch['received']).exists(), 'configured resume not ready')
+                        assert Path(launch['received']).read_bytes() == b'', 'configured resume replayed input'
+                        call('resume_agent', {'id': entry['id']}, error=True)
+                        assert len(launches()) == count + 1, 'configured resume was replayed'
+                    finally:
+                        rpc.close()
+                        rpc = default_rpc
+                        if inherited_permission is not None:
+                            tmux('set-environment', '-gu', 'OPENCODE_PERMISSION')
+                        for pane in configured_panes:
+                            tmux('kill-pane', '-t', pane)
+                print('PASS selected per-harness false config, independent defaults, exact restore and no replay')
 
                 older = tmux('new-session', '-d', '-s', 'aaa-recency', '-P',
                              '-F', '#{session_id}', 'sleep', '600')
@@ -862,7 +945,8 @@ while True:
                     assert result['target'] == f'{result["tmux_session_id"]}:{result["window"]}.{result["pane"]}'
                     if expected_session is not None:
                         assert result['tmux_session_id'] == expected_session, result
-                    assert launch['argv'] == [] and launch['cwd'] == str(workdir), launch
+                    assert_native_launch(launch, 'codex', [])
+                    assert launch['cwd'] == str(workdir), launch
                     wait_for(lambda: Path(launch['received']).exists(), 'placed raw fixture was not ready')
                     assert Path(launch['received']).read_bytes() == b'', 'placement submitted input'
                     return result
@@ -888,7 +972,7 @@ while True:
                 ):
                     call('create_agent', {'provider': 'codex', 'cwd': str(workdir),
                                           'project': 'must-not-create', **invalid}, error=True)
-                other_rpc = Rpc(socket, env, stderr, drain)
+                other_rpc = Rpc(socket, env, stderr, drain, config=config)
                 try:
                     other_rpc.initialize()
                     rejected = other_rpc.request('tools/call', {
@@ -1047,7 +1131,7 @@ while True:
                 assert focus() == original_focus
                 print('PASS stdin EOF exits without touching agents or client focus')
 
-                rpc = Rpc(socket, env, stderr, drain)
+                rpc = Rpc(socket, env, stderr, drain, config=config)
                 rpc.initialize()
                 old_sessions = rpc.request('tools/call', {
                     'name': 'list_tmux_sessions', 'arguments': {},

@@ -254,6 +254,7 @@ impl Tmux {
         let mut entry = entry.clone();
         recover_metadata(&mut entry)?;
         let resume = resume_arguments(&entry)?;
+        let policy = crate::harnesses::policy(&entry.provider)?;
         let profile = crate::session_profiles::restore(&entry)?;
         let profile_arguments = profile
             .as_ref()
@@ -384,10 +385,7 @@ impl Tmux {
             args.extend(["-n", name]);
         }
         args.push("--");
-        if let Some(environment) = &profile_environment {
-            args.extend(["env", environment]);
-        }
-        args.push(&executable);
+        policy.append_command(&mut args, &executable, profile_environment.as_deref());
         args.extend(profile_arguments.iter().map(String::as_str));
         args.extend(resume);
         if let Some(guard) = &master {
@@ -504,13 +502,20 @@ impl Tmux {
             )?
         {
             let executable = provider_executable(provider, Path::new(cwd))?;
+            let policy = crate::harnesses::policy(provider)?;
             let environment = format!("{}={token}", crate::session_profiles::MARKER);
             let profile_arguments = profile.arguments()?;
-            let mut command = vec![
-                "env",
-                &environment,
+            let mut command = Vec::with_capacity(
+                3 + policy.environment.len()
+                    + policy.arguments.len()
+                    + profile_arguments.len()
+                    + arguments.len(),
+            );
+            policy.append_command(
+                &mut command,
                 executable.to_str().context("Non-UTF8 provider path")?,
-            ];
+                Some(&environment),
+            );
             command.extend(profile_arguments.iter().map(String::as_str));
             command.extend_from_slice(arguments);
             return Ok(self.launch_command(cwd, destination, &command)?.target);
@@ -527,12 +532,16 @@ impl Tmux {
         destination: LaunchDestination<'_>,
         arguments: &[&str],
     ) -> Result<String> {
-        ensure!(
-            matches!(provider, "codex" | "omp" | "claude" | "opencode"),
-            "Unsupported launch provider"
-        );
+        let policy = crate::harnesses::policy(provider)?;
         let executable = provider_executable(provider, Path::new(cwd))?;
-        let mut command = vec![executable.to_str().context("Non-UTF8 provider path")?];
+        let mut command = Vec::with_capacity(
+            2 + policy.environment.len() + policy.arguments.len() + arguments.len(),
+        );
+        policy.append_command(
+            &mut command,
+            executable.to_str().context("Non-UTF8 provider path")?,
+            None,
+        );
         command.extend_from_slice(arguments);
         Ok(self.launch_command(cwd, destination, &command)?.target)
     }
@@ -549,16 +558,20 @@ impl Tmux {
             "Session capability profiles currently require OMP"
         );
         let arguments = profile.arguments()?;
+        let policy = crate::harnesses::policy(provider)?;
         let executable = provider_executable(provider, Path::new(cwd))?;
         // Persist before any launch side effect. A lost receipt must never erase
         // the launch contract; the inherited marker is recorded by OMP hooks.
         let token = crate::session_profiles::prepare(&self.socket, profile)?;
         let environment = format!("{}={token}", crate::session_profiles::MARKER);
-        let mut command = vec![
-            "env",
-            &environment,
+        let mut command = Vec::with_capacity(
+            3 + policy.environment.len() + policy.arguments.len() + arguments.len(),
+        );
+        policy.append_command(
+            &mut command,
             executable.to_str().context("Non-UTF8 provider path")?,
-        ];
+            Some(&environment),
+        );
         command.extend(arguments.iter().map(String::as_str));
         let mut receipt = self.launch_command(cwd, destination, &command)?;
         receipt.launch_token = Some(token);

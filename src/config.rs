@@ -23,6 +23,7 @@ pub struct Config {
     pub tabs: Tabs,
     pub notifications: crate::notifications::Settings,
     pub messaging: crate::messaging::Settings,
+    pub(crate) harnesses: crate::harnesses::Settings,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, clap::ValueEnum)]
@@ -275,6 +276,7 @@ impl Default for Config {
             tabs: Tabs::default(),
             notifications: crate::notifications::Settings::default(),
             messaging: crate::messaging::Settings::default(),
+            harnesses: crate::harnesses::Settings::default(),
         }
     }
 }
@@ -378,6 +380,58 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn harness_defaults_and_independent_overrides() {
+        let providers = [
+            ("codex", "--dangerously-bypass-approvals-and-sandbox"),
+            ("omp", "--approval-mode=yolo"),
+            ("claude", "--dangerously-skip-permissions"),
+            ("opencode", ""),
+        ];
+        for source in ["", "[harnesses]", "[harnesses.omp]"] {
+            let config: Config = toml::from_str(source).unwrap();
+            for (provider, flag) in providers {
+                let policy = config.harnesses.policy(provider).unwrap();
+                if provider == "opencode" {
+                    assert!(policy.arguments.is_empty());
+                    assert_eq!(policy.environment, ["OPENCODE_PERMISSION=\"allow\""]);
+                } else {
+                    assert_eq!(policy.arguments, [flag]);
+                    assert!(policy.environment.is_empty());
+                }
+            }
+        }
+        let file = tempfile::NamedTempFile::new().unwrap();
+        for (disabled, _) in providers {
+            std::fs::write(file.path(), format!("[harnesses.{disabled}]\nyolo = false")).unwrap();
+            let config = Config::load(Some(file.path().into())).unwrap();
+            for (provider, _) in providers {
+                let policy = config.harnesses.policy(provider).unwrap();
+                assert_eq!(
+                    policy.arguments.is_empty() && policy.environment.is_empty(),
+                    provider == disabled,
+                    "{disabled}: {provider}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn harness_unknown_fields_and_non_boolean_values_are_rejected() {
+        for source in [
+            "[harnesses.unknown]\nyolo = true",
+            "[harnesses.gemini]\nyolo = true",
+            "[harnesses.aider]\nyolo = true",
+            "[harnesses]\nyolo = false",
+            "[harnesses.omp]\nyoloo = true",
+            "[harnesses.codex]\nyolo = 'false'",
+            "[harnesses.claude]\nyolo = 0",
+            "[harnesses.opencode]\npermission = 'allow'",
+        ] {
+            assert!(toml::from_str::<Config>(source).is_err(), "{source}");
+        }
+    }
 
     #[test]
     fn messaging_progress_defaults_and_category_overrides() {
