@@ -346,13 +346,15 @@ pub(crate) trait Transport: Send {
     fn render_styled(&self, text: &StyledText) -> Result<Vec<Rendered>> {
         self.render(&text.text, Format::Plain)
     }
-    fn render_progress_footer(&self, text: &str, footer: &StyledText) -> Result<Rendered> {
+    fn render_progress_footer(&self, text: &str, footer: &StyledText) -> Result<Vec<Rendered>> {
+        let limit = if footer.units <= 4000 {
+            4000usize.saturating_sub(footer.units + 2)
+        } else {
+            4000
+        };
+        let text = utf16_tail(text, limit);
         let separator = if text.is_empty() { "" } else { "\n\n" };
-        let text = utf16_tail(
-            text,
-            4000usize.saturating_sub(footer.units + separator.len()),
-        );
-        self.render_progress(&format!("{text}{separator}{}", footer.text))
+        self.render(&format!("{text}{separator}{}", footer.text), Format::Plain)
     }
     fn send(&mut self, destination: &Destination, message: &Rendered) -> Result<()>;
     fn send_tracked(&mut self, destination: &Destination, message: &Rendered) -> Result<String>;

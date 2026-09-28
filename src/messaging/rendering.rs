@@ -371,15 +371,45 @@ pub(super) fn render_styled(text: &super::super::StyledText) -> Vec<Rendered> {
     render_document(literal_document(text), "", MAX_UNITS)
 }
 
-pub(super) fn render_progress_footer(text: &str, footer: &super::super::StyledText) -> Rendered {
-    progress_document(text, Some(footer))
+pub(super) fn render_progress_footer(
+    text: &str,
+    footer: &super::super::StyledText,
+) -> Vec<Rendered> {
+    let limit = if footer.units <= MAX_UNITS {
+        MAX_UNITS.saturating_sub(footer.units + 2)
+    } else {
+        MAX_UNITS
+    };
+    let mut document = progress_document(text, limit);
+    // Parse commentary separately: unfinished Markdown must never style the
+    // literal footer, including when either part spans multiple messages.
+    if !document.text.is_empty() && !footer.text.is_empty() {
+        document.push("\n\n");
+    }
+    let offset = document.units;
+    document.push(&footer.text);
+    document
+        .spans
+        .extend(footer.bold.iter().map(|&(start, end)| Span {
+            start: offset + start,
+            end: offset + end,
+            style: Style::Bold,
+        }));
+    render_document(document, "", MAX_UNITS)
 }
 
 pub(super) fn render_progress(text: &str) -> Rendered {
-    progress_document(text, None)
+    let document = progress_document(text, MAX_UNITS);
+    Rendered {
+        payload: json!({
+            "text": document.text,
+            "entities": document.entities(0, document.units),
+            "link_preview_options": {"is_disabled": true},
+        }),
+    }
 }
 
-fn progress_document(text: &str, footer: Option<&super::super::StyledText>) -> Rendered {
+fn progress_document(text: &str, limit: usize) -> Document {
     let mut document = markdown(text, true);
     // An opening fence or another incomplete construct can render no text yet.
     // Keep it literal until the next edit supplies content, rather than sending
@@ -387,40 +417,26 @@ fn progress_document(text: &str, footer: Option<&super::super::StyledText>) -> R
     if document.text.is_empty() {
         document.push(text);
     }
-    // Literal footer spans are appended only after parsing has ended, so an open
-    // fence/quote in commentary cannot consume or style the plan.
-    if let Some(footer) = footer {
-        document.active.clear();
-        document.pending_breaks = 0;
-        if !document.text.is_empty() {
-            document.push("\n\n");
-        }
-        let offset = document.units;
-        document.push(&footer.text);
-        document
-            .spans
-            .extend(footer.bold.iter().map(|&(start, end)| Span {
-                start: offset + start,
-                end: offset + end,
-                style: Style::Bold,
-            }));
-    }
     let mut start = document.text.len();
     let mut units = 0;
     for (index, character) in document.text.char_indices().rev() {
-        if units + character.len_utf16() > MAX_UNITS {
+        if units + character.len_utf16() > limit {
             break;
         }
         units += character.len_utf16();
         start = index;
     }
-    Rendered {
-        payload: json!({
-            "text": &document.text[start..],
-            "entities": document.entities(document.units - units, document.units),
-            "link_preview_options": {"is_disabled": true},
-        }),
-    }
+    let removed_units = document.units - units;
+    document.text.drain(..start);
+    document.units = units;
+    document.spans.retain_mut(|span| {
+        span.start = span.start.saturating_sub(removed_units);
+        span.end = span.end.saturating_sub(removed_units);
+        span.end > span.start
+    });
+    document.active.clear();
+    document.pending_breaks = 0;
+    document
 }
 
 #[cfg(test)]
@@ -654,12 +670,14 @@ mod tests {
         footer.push_bold(phase);
         footer.push(": ");
         footer.push(task);
-        let rendered = render_progress_footer("body 😀", &footer);
+        let pages = render_progress_footer("body 😀", &footer);
+        assert_eq!(pages.len(), 1);
+        let rendered = &pages[0];
         assert_eq!(
             rendered.payload["text"],
             format!("body 😀\n\n{}", footer.text)
         );
-        assert_eq!(entity_text(&rendered, "bold"), ["Todo — 0/1 done", phase]);
+        assert_eq!(entity_text(rendered, "bold"), ["Todo — 0/1 done", phase]);
         assert!(
             rendered.payload["entities"]
                 .as_array()
@@ -683,7 +701,9 @@ mod tests {
             format!("> {}", "😀 reasoning ".repeat(1000)),
             format!("**{}**", "😀 commentary ".repeat(1000)),
         ] {
-            let rendered = render_progress_footer(&source, &footer);
+            let pages = render_progress_footer(&source, &footer);
+            assert_eq!(pages.len(), 1);
+            let rendered = &pages[0];
             let text = rendered.payload["text"].as_str().unwrap();
             let units = text.encode_utf16().count();
             assert!(units <= MAX_UNITS);
@@ -695,13 +715,97 @@ mod tests {
                 assert!(end <= units);
                 assert!(end <= footer_start || (start >= footer_start && entity["type"] == "bold"));
             }
-            let bold = entity_text(&rendered, "bold");
+            let bold = entity_text(rendered, "bold");
             assert!(bold.iter().any(|text| text == "Todo — 0/1 done"));
             assert!(bold.iter().any(|text| text == "Phase 😀"));
             // Decoding every span detects offsets splitting an astral character.
             for kind in ["bold", "pre", "blockquote"] {
-                entity_text(&rendered, kind);
+                entity_text(rendered, kind);
             }
+        }
+    }
+
+    #[test]
+    fn oversized_footer_preserves_whitespace_and_styles_without_commentary_leaks() {
+        let mut footer = super::super::super::StyledText::default();
+        footer.push_bold("Todo");
+        footer.push("\n\n");
+        let phase = format!(" \t😀{}\n ", "<b>**phase**</b> ".repeat(500));
+        footer.push_bold(&phase);
+        footer.push("\n⊘ ");
+        footer.push(&format!(
+            " \t[task](https://evil.invalid) `code`\n{}\n  ",
+            "😀".repeat(5000)
+        ));
+        for source in [
+            String::new(),
+            "```rust".to_owned(),
+            format!("```rust\n{}latest", "😀 body ".repeat(1000)),
+            format!("> {}latest", "😀 reasoning ".repeat(1000)),
+            format!("**{}latest", "😀 commentary ".repeat(1000)),
+        ] {
+            let pages = render_progress_footer(&source, &footer);
+            let text = joined(&pages);
+            let prefix = text.strip_suffix(&footer.text).unwrap();
+            if source.is_empty() {
+                assert!(prefix.is_empty());
+            } else {
+                let commentary = prefix.strip_suffix("\n\n").unwrap();
+                assert!(commentary.encode_utf16().count() <= MAX_UNITS);
+                assert!(commentary.ends_with(if source == "```rust" {
+                    "```rust"
+                } else {
+                    "latest"
+                }));
+            }
+            let footer_start = prefix.encode_utf16().count();
+            let mut page_start = 0;
+            let mut footer_bold = String::new();
+            for page in &pages {
+                let units: Vec<_> = page.payload["text"]
+                    .as_str()
+                    .unwrap()
+                    .encode_utf16()
+                    .collect();
+                assert!(units.len() <= MAX_UNITS);
+                assert!(page.payload.get("parse_mode").is_none());
+                for entity in page.payload["entities"].as_array().unwrap() {
+                    let start = entity["offset"].as_u64().unwrap() as usize;
+                    let end = start + entity["length"].as_u64().unwrap() as usize;
+                    assert!(start < end && end <= units.len());
+                    let literal = String::from_utf16(&units[start..end]).unwrap();
+                    if page_start + end > footer_start {
+                        assert!(page_start + start >= footer_start);
+                        assert_eq!(entity["type"], "bold");
+                        footer_bold.push_str(&literal);
+                    }
+                }
+                page_start += units.len();
+            }
+            assert_eq!(footer_bold, format!("Todo{phase}"));
+        }
+    }
+
+    #[test]
+    fn footer_chunk_boundaries_preserve_every_utf16_character() {
+        for units in [MAX_UNITS - 1, MAX_UNITS, MAX_UNITS + 1] {
+            let mut footer = super::super::super::StyledText::default();
+            footer.push_bold(&format!("{}😀", "x".repeat(units - 2)));
+            let pages = render_progress_footer("", &footer);
+            assert_eq!(joined(&pages), footer.text);
+            let mut bold = String::new();
+            for page in pages {
+                assert!(
+                    page.payload["text"]
+                        .as_str()
+                        .unwrap()
+                        .encode_utf16()
+                        .count()
+                        <= MAX_UNITS
+                );
+                bold.extend(entity_text(&page, "bold"));
+            }
+            assert_eq!(bold, footer.text);
         }
     }
 

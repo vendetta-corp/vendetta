@@ -53,8 +53,8 @@ include_title = false # Opt in to sending conversation titles, which may be priv
 # New OMP/Codex topics wait for a confirmed conversation/session ID.
 # Text, voice, and photo prompts also reach running agents normally.
 # /queue <prompt> (/q alias) uses OMP's native follow-up queue in a live OMP topic.
-# OMP todos stay at the bottom of progress edits with four short task previews.
-# Telegram uses bold headings; /todo reads the full native plan without truncation.
+# OMP todos follow progress text in full, preserving every phase and task.
+# Long plans span editable messages. Telegram headings are bold; /todo is read-only.
 # Requires the updated OMP observer and restart/resume; task text is not checkpointed.
 # Unknown slash commands reach the provider literally, with normal input guards.
 # Own @bot suffix is stripped; commands addressed to another bot are ignored.

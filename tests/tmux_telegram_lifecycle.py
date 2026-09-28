@@ -678,9 +678,9 @@ def main():
                     phase_labels = [entity_text(payload, entity) for entity in entities
                                     if entity['type'] == 'bold' and entity['offset'] > start]
                     assert any('Owned phase' in label for label in phase_labels), phase_labels
+                    assert phase_labels == ['Owned phase', TODO_LONG_PHASE], phase_labels
+                    assert '\n\n' in footer, 'Full plan needs clearly separated phases'
                     if full:
-                        assert phase_labels == ['Owned phase', TODO_LONG_PHASE], phase_labels
-                        assert '\n\n' in footer, 'Full plan needs clearly separated phases'
                         return footer
                     assert re.search(r'\d+\s*/\s*5', footer.splitlines()[0]), footer
                     prefix = text.encode('utf-16-le')[:start * 2].decode('utf-16-le')
@@ -689,18 +689,9 @@ def main():
                         'Missing distinct divider after commentary', prefix)
                     rows = [line for line in footer.splitlines()
                             if line.startswith(('✓ ', '▶ ', '○ ', '⚠ ', '⊘ '))]
-                    assert len(rows) == 4, rows
-                    assert '/todo' in footer, 'Omitted tasks require full-plan hint'
-                    assert '/todo' in footer.splitlines()[-1], 'Todo is not the final segment'
-                    assert len(phase_labels) == len(rows), 'Each preview needs one bold phase label'
-                    for label in phase_labels:
-                        assert units(label.rstrip(':')) <= 24, label
-                        assert label == 'Owned phase' or (
-                            label.endswith('…') and TODO_LONG_PHASE.startswith(label[:-1])), label
-                    for row in rows:
-                        labels = [label for label in phase_labels if label in row]
-                        assert labels, 'Preview phase must be bold and inline with its task'
-                        assert units(row) <= 2 + 24 + 3 + 80, row
+                    assert len(rows) == len(TODO_TASKS), rows
+                    assert all(row.endswith(task) for row, task in zip(rows, TODO_TASKS)), (
+                        'Todo task text or order changed', rows)
                     for comment in TODO_COMMENTS:
                         if comment in text:
                             assert comment in prefix, 'Commentary appeared below Todo'
@@ -729,15 +720,14 @@ def main():
 
                 def rendered(statuses, comment):
                     icons = {'done': '✓', 'in_progress': '▶', 'pending': '○', 'blocked': '⚠'}
-                    priority = {'in_progress': 0, 'blocked': 1, 'pending': 2, 'done': 3}
-                    selected = sorted(range(len(statuses)), key=lambda i: priority[statuses[i]])[:4]
+                    selected = range(len(statuses))
                     for payload in reversed(progress_edits()):
                         text = plain(payload)
                         if comment not in text or 'Todo' not in text:
                             continue
                         rows = [line for line in text.splitlines()
                                 if line.startswith(('✓ ', '▶ ', '○ ', '⚠ ', '⊘ '))]
-                        if len(rows) != 4 or any(
+                        if len(rows) != len(TODO_TASKS) or any(
                                 not row.startswith(icons[statuses[i]] + ' ')
                                 or TODO_TASKS[i].split(' 🧪')[0] not in row
                                 for row, i in zip(rows, selected)):
@@ -747,13 +737,8 @@ def main():
                         assert re.search(rf'\b{statuses.count("done")}\s*/\s*5\b',
                                          footer.splitlines()[0]), footer
                         for row, i in zip(rows, selected):
-                            if i < 4:
-                                assert row.endswith(TODO_TASKS[i]), 'Short title was rewritten'
-                            else:
-                                assert row.endswith('…') and TODO_LONG_TASK not in footer, row
-                                assert '<b>literal</b>' in row, 'Task HTML was interpreted'
-                        for i in set(range(len(statuses))) - set(selected):
-                            assert TODO_TASKS[i] not in footer, 'Preview exceeded task limit'
+                            assert row.endswith(TODO_TASKS[i]), 'Task text was shortened or rewritten'
+                        assert '<b>literal</b>' in footer, 'Task HTML was interpreted'
                         return payload
                     return None
 
@@ -845,7 +830,7 @@ def main():
                         assert not any(task.encode() in path.read_bytes() for task in TODO_TASKS), path
                 probe.unlink()
                 print('PASS native todo success/rejection, rich isolated bottom footer on exact receipt, '
-                      'four Unicode previews, literal full read-only /todo, separate final and private state')
+                      'all full Unicode tasks in phase order, literal read-only /todo, separate final and private state')
 
                 # Documents remain inert bytes. All Telegram getFile and file
                 # requests terminate on the owned loopback fixture above.

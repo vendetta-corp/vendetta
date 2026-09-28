@@ -880,10 +880,11 @@ where Telegram requires. Final-answer quote formatting is unchanged.
 No “Agent is running.” placeholder or tool activity notices are sent; turns
 without selected progress content or native todo updates produce only their final
 answer and images. Updates are throttled to about once every two seconds.
-Telegram progress uses the same rich formatting as final replies, bounded to
-**4,000 rendered UTF-16 units**. Space for the todo footer is reserved before
-retaining the newest commentary/reasoning. Discord progress stays literal,
-bounded to **2,000 UTF-16 units** including formatting escapes.
+Telegram progress uses the same rich formatting as final replies, with at most
+**4,000 rendered UTF-16 units per message**. Space for a fitting todo footer is
+reserved before retaining the newest commentary/reasoning; longer plans continue
+across messages without truncation. Discord progress stays literal, with at most
+**2,000 UTF-16 units per message** including formatting escapes.
 The completed answer is sent separately with the usual formatting and images.
 Sending another prompt while OMP is running starts a fresh progress bubble when
 the agent responds to that steer. Later updates edit the new bubble instead of
@@ -892,14 +893,15 @@ OMP's in-turn transcript rewrites preserve progress and final-reply cursors only
 when the last consumed, identified record is found unchanged and unambiguous within
 the bounded recovery scan. Unknown replacements still baseline without replay.
 
-OMP's native todo list stays **at the bottom of the progress message**, after all
-commentary/reasoning, on creation and every edit. Telegram separates it with a
-divider, a bold completion count, and bold inline phase labels. Up to four short
-task previews show working and blocked tasks first, then pending tasks. Long
-labels end with `…`; `/todo` retrieves the complete plan with separate phase
-headings. Task text stays literal, and commentary formatting cannot spill into
-the checklist. Status icons are `✓` done, `▶` working, `○` pending, `⚠` blocked,
-and `⊘` abandoned. Finishing a turn does not mark unfinished tasks complete.
+OMP's complete native todo list follows the commentary/reasoning on creation and
+every edit. Every phase and task appears in its original order with its full text.
+Telegram separates the plan with a divider, a bold completion count, and bold phase
+headings. Long plans continue across tracked messages; updates edit those same
+messages, and surplus pages are cleared when the plan shrinks. `/todo` retrieves
+the complete current plan without sending input. Task text stays literal, and
+commentary formatting cannot spill into the checklist. Status icons are `✓` done,
+`▶` working, `○` pending, `⚠` blocked, and `⊘` abandoned. Finishing a turn does not
+mark unfinished tasks complete.
 
 Only committed native todo state is shown; failed mutations leave the displayed
 plan unchanged. Task text stays in memory, never in Muxscope's checkpoints.
@@ -912,7 +914,7 @@ too; read-only `/todo` remains available.
 
 Progress starts with newly observed turns; restarting the worker does not replay
 old progress. Selected progress text stays in memory, while the checkpoint retains
-only the running message ID and process/turn identity. An uncertain send or edit stops
+only the running message IDs and process/turn identity. An uncertain send or edit stops
 progress updates for that conversation without blocking final replies or replaying
 the uncertain request. Other providers retain their labelled terminal snapshots;
 automatic running notices are suppressed for all providers. Explicit `/status`

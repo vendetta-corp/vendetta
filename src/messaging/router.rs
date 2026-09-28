@@ -29,6 +29,7 @@ const UPDATES_PER_TICK: usize = 16;
 const PAGES_PER_TICK: usize = 4;
 const CHUNKS_PER_DRAIN: usize = 16;
 const MAX_QUESTION_MENUS: usize = 128;
+const MAX_RUNNING_PAGES: usize = 256;
 const RENAME_RECHECK: Duration = Duration::from_secs(30);
 // Linux flags, matching the notification worker's no-follow state handling.
 const NOFOLLOW: i32 = 0x20000;
@@ -176,6 +177,8 @@ struct RunningMessage {
     process_key: String,
     turn_id: Option<String>,
     message_id: Option<String>,
+    #[serde(default)]
+    additional_message_ids: Vec<String>,
     uncertain: bool,
 }
 
@@ -253,6 +256,11 @@ impl TodoPlan {
     fn full(&self) -> super::StyledText {
         let mut text = super::StyledText::default();
         text.push_bold("Todo");
+        self.append_phases(&mut text);
+        text
+    }
+
+    fn append_phases(&self, text: &mut super::StyledText) {
         for phase in &self.phases {
             text.push("\n\n");
             text.push_bold(&phase.name);
@@ -263,10 +271,9 @@ impl TodoPlan {
                 text.push(&item.text);
             }
         }
-        text
     }
 
-    fn compact(&self) -> super::StyledText {
+    fn footer(&self) -> super::StyledText {
         let count = self
             .phases
             .iter()
@@ -281,58 +288,9 @@ impl TodoPlan {
         let mut text = super::StyledText::default();
         text.push("────────\n");
         text.push_bold(&format!("Todo — {done}/{count} done"));
-        let mut shown = 0;
-        let mut shortened = false;
-        for status in [
-            TodoStatus::InProgress,
-            TodoStatus::Blocked,
-            TodoStatus::Pending,
-            TodoStatus::Done,
-            TodoStatus::Abandoned,
-        ] {
-            for phase in &self.phases {
-                for item in &phase.items {
-                    if item.status != status || shown == 4 {
-                        continue;
-                    }
-                    let (phase_name, phase_shortened) = todo_preview(&phase.name, 24);
-                    let (task, task_shortened) = todo_preview(&item.text, 80);
-                    shortened |= phase_shortened || task_shortened;
-                    text.push("\n");
-                    text.push(item.status.icon());
-                    text.push(" ");
-                    text.push_bold(&phase_name);
-                    text.push(": ");
-                    text.push(&task);
-                    shown += 1;
-                }
-            }
-        }
-        if shortened || shown < count || self.phases.iter().any(|phase| phase.items.is_empty()) {
-            text.push("\n/todo — full current plan");
-        }
+        self.append_phases(&mut text);
         text
     }
-}
-
-fn todo_preview(text: &str, limit: usize) -> (String, bool) {
-    let mut preview = String::new();
-    let mut units = 0;
-    for (index, word) in text.split_whitespace().enumerate() {
-        for ch in (index > 0).then_some(' ').into_iter().chain(word.chars()) {
-            if units + ch.len_utf16() > limit {
-                while units > limit - 1 {
-                    units -= preview.pop().expect("nonempty preview").len_utf16();
-                }
-                preview.push('…');
-                return (preview, true);
-            }
-            preview.push(ch);
-            units += ch.len_utf16();
-        }
-    }
-    let changed = preview != text;
-    (preview, changed)
 }
 
 #[derive(Deserialize, Serialize)]
@@ -849,6 +807,21 @@ impl State {
                             .message_id
                             .as_deref()
                             .is_none_or(|id| bounded(id, 256))
+                        && running.additional_message_ids.len() < MAX_RUNNING_PAGES
+                        && (running.additional_message_ids.is_empty()
+                            || running.message_id.is_some())
+                        && running
+                            .additional_message_ids
+                            .iter()
+                            .all(|id| bounded(id, 256))
+                        && running
+                            .message_id
+                            .iter()
+                            .chain(&running.additional_message_ids)
+                            .collect::<HashSet<_>>()
+                            .len()
+                            == usize::from(running.message_id.is_some())
+                                + running.additional_message_ids.len()
                         && (running.uncertain || running.message_id.is_some()),
                     "Invalid running-message checkpoint"
                 );
@@ -1965,7 +1938,7 @@ impl Router {
         // Initial native plans are baselined; only new commentary or an authoritative
         // plan change may publish. Task text never enters the durable receipt.
         let changed = !live.text.is_empty() || live.todo_dirty;
-        let footer = live.todos.as_ref().map(TodoPlan::compact);
+        let footer = live.todos.as_ref().map(TodoPlan::footer);
         let commentary = if live.text.is_empty() && footer.is_none() && live.todo_dirty && same_turn
         {
             "No current plan."
@@ -1975,81 +1948,63 @@ impl Router {
             &live.text
         };
         let start = !same_turn && changed && (!commentary.is_empty() || footer.is_some());
-        if start {
-            let destination = topic
-                .destination
-                .clone()
-                .context("Unbound progress topic")?;
-            ensure!(
-                !self.notice_pending(&destination),
-                "Progress destination has an uncertain notice"
-            );
-            let fresh = self.target(&agent.conversation_key, false)?;
-            ensure!(
-                fresh.id == agent.id
-                    && fresh.process_key == agent.process_key
-                    && fresh.session_id == agent.session_id,
-                "Progress target changed"
-            );
-            let rendered = match &footer {
-                Some(footer) => self.transport.render_progress_footer(commentary, footer)?,
-                None => self.transport.render_progress(commentary)?,
+        if !start {
+            let Some(running) = &topic.running else {
+                return Ok(());
             };
-            let checksum = fingerprint(std::slice::from_ref(&rendered), &[])?;
-            self.state.topics[index].running = Some(RunningMessage {
-                process_key: agent.process_key.clone(),
-                turn_id: live.turn_id.clone(),
-                message_id: None,
-                uncertain: true,
-            });
-            self.save()?;
-            self.active()?;
-            let id = self
-                .transport
-                .send_tracked(&destination, &rendered)
-                .map_err(|_| anyhow::anyhow!("Running-message send outcome is uncertain"))?;
-            ensure!(bounded(&id, 256), "Invalid running-message receipt");
-            let running = self.state.topics[index].running.as_mut().unwrap();
-            running.message_id = Some(id);
-            running.uncertain = false;
-            self.save()?;
-            live.sent = Some(checksum);
-            live.todo_dirty = false;
-            live.next_edit = Some(Instant::now() + Duration::from_secs(2));
-            return Ok(());
+            if running.process_key != agent.process_key
+                || !changed
+                || (commentary.is_empty() && footer.is_none())
+                || running
+                    .turn_id
+                    .as_ref()
+                    .is_some_and(|id| Some(id) != live.turn_id.as_ref())
+                || (agent.state == AgentState::Running
+                    && live.next_edit.is_some_and(|at| Instant::now() < at))
+            {
+                return Ok(());
+            }
+            ensure!(
+                running.message_id.is_some(),
+                "Missing running-message receipt"
+            );
         }
-        let Some(running) = &self.state.topics[index].running else {
-            return Ok(());
-        };
-        if running.process_key != agent.process_key
-            || !changed
-            || (commentary.is_empty() && footer.is_none())
-            || running
-                .turn_id
-                .as_ref()
-                .is_some_and(|id| Some(id) != live.turn_id.as_ref())
-            || (agent.state == AgentState::Running
-                && live.next_edit.is_some_and(|at| Instant::now() < at))
-        {
-            return Ok(());
-        }
-        let destination = self.state.topics[index]
+        let destination = topic
             .destination
             .clone()
             .context("Unbound progress topic")?;
-        let message_id = running
-            .message_id
-            .clone()
-            .context("Missing running-message receipt")?;
+        ensure!(
+            !self.notice_pending(&destination),
+            "Progress destination has an uncertain notice"
+        );
         let rendered = match &footer {
             Some(footer) => self.transport.render_progress_footer(commentary, footer)?,
-            None => self.transport.render_progress(commentary)?,
+            None => vec![self.transport.render_progress(commentary)?],
         };
-        let checksum = fingerprint(std::slice::from_ref(&rendered), &[])?;
-        if live.sent.as_deref() == Some(&checksum) {
+        ensure!(
+            !rendered.is_empty() && rendered.len() <= MAX_RUNNING_PAGES,
+            "Invalid running-message page count"
+        );
+        let checksum = fingerprint(&rendered, &[])?;
+        if !start && live.sent.as_deref() == Some(&checksum) {
             live.todo_dirty = false;
             return Ok(());
         }
+        let existing_pages = if start {
+            0
+        } else {
+            1 + topic.running.as_ref().unwrap().additional_message_ids.len()
+        };
+        // Telegram cannot delete progress pages. Resolve surplus slots in place,
+        // retaining their receipts so subsequent growth edits instead of resending.
+        let resolved = if rendered.len() < existing_pages {
+            Some(
+                self.transport
+                    .render_progress("No additional Todo items.")?,
+            )
+        } else {
+            None
+        };
         let fresh = self.target(&agent.conversation_key, false)?;
         ensure!(
             fresh.id == agent.id
@@ -2057,16 +2012,56 @@ impl Router {
                 && fresh.session_id == agent.session_id,
             "Progress target changed"
         );
-        let running = self.state.topics[index].running.as_mut().unwrap();
-        running.turn_id = live.turn_id.clone();
-        running.uncertain = true;
-        self.save()?;
-        self.active()?;
-        self.transport
-            .edit(&destination, &message_id, &rendered)
-            .map_err(|_| anyhow::anyhow!("Running-message edit outcome is uncertain"))?;
-        self.state.topics[index].running.as_mut().unwrap().uncertain = false;
-        self.save()?;
+        if start {
+            self.state.topics[index].running = Some(RunningMessage {
+                process_key: agent.process_key.clone(),
+                turn_id: live.turn_id.clone(),
+                message_id: None,
+                additional_message_ids: Vec::new(),
+                uncertain: true,
+            });
+        }
+        for page in 0..rendered.len().max(existing_pages) {
+            let rendered = rendered.get(page).or(resolved.as_ref()).unwrap();
+            let running = self.state.topics[index].running.as_mut().unwrap();
+            running.turn_id = live.turn_id.clone();
+            running.uncertain = true;
+            self.save()?;
+            self.active()?;
+            let running = self.state.topics[index].running.as_ref().unwrap();
+            let message_id = if page == 0 {
+                running.message_id.as_ref()
+            } else {
+                running.additional_message_ids.get(page - 1)
+            };
+            if let Some(id) = message_id {
+                self.transport
+                    .edit(&destination, id, rendered)
+                    .map_err(|_| anyhow::anyhow!("Running-message edit outcome is uncertain"))?;
+            } else {
+                let id = self
+                    .transport
+                    .send_tracked(&destination, rendered)
+                    .map_err(|_| anyhow::anyhow!("Running-message send outcome is uncertain"))?;
+                let running = self.state.topics[index].running.as_mut().unwrap();
+                ensure!(
+                    bounded(&id, 256)
+                        && running.message_id.as_ref() != Some(&id)
+                        && !running.additional_message_ids.contains(&id),
+                    "Invalid running-message receipt"
+                );
+                if page == 0 {
+                    running.message_id = Some(id);
+                } else {
+                    running.additional_message_ids.push(id);
+                }
+            }
+            self.state.topics[index].running.as_mut().unwrap().uncertain = false;
+            if let Err(error) = self.save() {
+                self.state.topics[index].running.as_mut().unwrap().uncertain = true;
+                return Err(error);
+            }
+        }
         live.sent = Some(checksum);
         live.todo_dirty = false;
         live.next_edit = Some(Instant::now() + Duration::from_secs(2));
@@ -5660,6 +5655,8 @@ mod tests {
         edits: Vec<(Destination, String, Value)>,
         fail_edit: bool,
         fail_edit_only: bool,
+        fail_edit_at: Option<usize>,
+        paginate_plain: bool,
         cleared_keyboards: Vec<(Destination, String)>,
         calls: Vec<(String, Value)>,
         documents: HashMap<String, Vec<u8>>,
@@ -5991,6 +5988,21 @@ mod tests {
                 return Ok(Vec::new());
             }
             let (parts, markdown): (Vec<_>, _) = match format {
+                Format::Plain if self.0.lock().paginate_plain => {
+                    let mut parts = Vec::new();
+                    let mut start = 0;
+                    let mut units = 0;
+                    for (offset, ch) in text.char_indices() {
+                        if units + ch.len_utf16() > 4096 {
+                            parts.push(&text[start..offset]);
+                            start = offset;
+                            units = 0;
+                        }
+                        units += ch.len_utf16();
+                    }
+                    parts.push(&text[start..]);
+                    (parts, false)
+                }
                 Format::Plain | Format::Question => (vec![text], false),
                 Format::Markdown => (text.split('|').collect(), true),
             };
@@ -6028,7 +6040,9 @@ mod tests {
                 .edits
                 .push((destination.clone(), id.into(), message.payload.clone()));
             ensure!(
-                !harness.fail_edit && !harness.fail_edit_only,
+                !harness.fail_edit
+                    && !harness.fail_edit_only
+                    && harness.fail_edit_at != Some(harness.edits.len()),
                 "lost edit receipt"
             );
             Ok(())
@@ -8852,6 +8866,7 @@ mod tests {
                 process_key: topic.process_key.clone(),
                 turn_id: Some("old-turn".into()),
                 message_id: Some("old-running".into()),
+                additional_message_ids: Vec::new(),
                 uncertain: false,
             });
             topic.control = Some(StatusControl {
@@ -12919,57 +12934,268 @@ mod tests {
     }
 
     #[test]
-    fn todo_preview_bounds_and_prioritizes_without_changing_plan() {
-        let plan: TodoPlan = serde_json::from_value(json!({"phases":[{
-            "name": "Phase 😀".repeat(20), "items":[
+    fn todo_footer_preserves_full_phases_tasks_and_native_order() {
+        let phase = format!("  <b>Phase</b>\n{}  ", "😀".repeat(40));
+        let task = format!(
+            " [literal](https://example.invalid)\n{}\t ",
+            "long 😀 ".repeat(100)
+        );
+        let plan: TodoPlan = serde_json::from_value(json!({"phases":[
+            {"name":phase, "items":[
                 {"text":"completed", "status":"done"},
                 {"text":"pending one", "status":"pending"},
                 {"text":"pending two", "status":"pending"},
-                {"text":"pending three", "status":"pending"},
                 {"text":"active task", "status":"in_progress"},
-                {"text":format!("blocked {}", "😀".repeat(100)), "status":"blocked"}
-            ]
-        }]}))
+                {"text":task, "status":"blocked"},
+                {"text":"stopped", "status":"abandoned"}
+            ]},
+            {"name":"Empty phase", "items":[]},
+            {"name":"Last phase", "items":[{"text":"last task", "status":"pending"}]}
+        ]}))
         .unwrap();
-        let original = plan.clone();
-        let compact = plan.compact();
-        let rows: Vec<_> = compact
-            .text
-            .lines()
-            .filter(|line| {
-                ["▶", "⚠", "○", "✓", "⊘"]
+        let footer = plan.footer();
+        assert_eq!(
+            footer.text,
+            format!(
+                "────────\nTodo — 1/7 done\n\n{phase}\n✓ completed\n○ pending one\n○ pending two\n▶ active task\n⚠ {task}\n⊘ stopped\n\nEmpty phase\n\nLast phase\n○ last task"
+            )
+        );
+        assert!(
+            footer
+                .text
+                .ends_with(plan.full().text.strip_prefix("Todo").unwrap())
+        );
+    }
+
+    #[test]
+    fn todo_pages_grow_shrink_and_reuse_receipts_after_restart() {
+        let (directory, harness, mut router) = fixture("running");
+        harness.lock().paginate_plain = true;
+        commentary(&harness, "turn-1", "");
+        router.tick().unwrap();
+        harness.lock().todos = Some(todo_plan("Small plan", "pending"));
+        router.tick().unwrap();
+        let primary = harness.lock().tracked[0].clone();
+        let long = format!("Private plan {}", "😀".repeat(4500));
+        harness.lock().todos = Some(todo_plan(&long, "blocked"));
+        allow_progress_edit(&mut router);
+        router.tick().unwrap();
+        let receipts = harness.lock().tracked.clone();
+        assert_eq!(receipts.len(), 3);
+        assert_eq!(receipts[0], primary);
+        {
+            let h = harness.lock();
+            let text = format!(
+                "{}{}{}",
+                h.edits[0].2["text"].as_str().unwrap(),
+                h.sent[h.sent.len() - 2]["text"].as_str().unwrap(),
+                h.sent[h.sent.len() - 1]["text"].as_str().unwrap()
+            );
+            assert!(text.ends_with(&long));
+        }
+        let running = router.state.topics[0].running.as_ref().unwrap();
+        assert_eq!(running.message_id.as_ref(), Some(&primary.1));
+        assert_eq!(
+            running.additional_message_ids,
+            receipts[1..]
+                .iter()
+                .map(|(_, id)| id.clone())
+                .collect::<Vec<_>>()
+        );
+        harness.lock().todos = Some(todo_plan("Only remaining task", "done"));
+        allow_progress_edit(&mut router);
+        router.tick().unwrap();
+        {
+            let h = harness.lock();
+            let edits = &h.edits[h.edits.len() - 3..];
+            for (edit, receipt) in edits.iter().zip(&receipts) {
+                assert_eq!((&edit.0, &edit.1), (&receipt.0, &receipt.1));
+            }
+            assert!(
+                edits[0].2["text"]
+                    .as_str()
+                    .unwrap()
+                    .ends_with("✓ Only remaining task")
+            );
+            assert!(
+                edits[1..]
                     .iter()
-                    .any(|icon| line.starts_with(*icon))
-            })
-            .collect();
-        assert_eq!(rows.len(), 4);
-        assert!(rows[0].starts_with("▶"));
-        assert!(rows[1].starts_with("⚠"));
-        assert!(rows[2..].iter().all(|line| line.starts_with("○")));
-        for row in rows {
-            let (phase, task) = row.split_once(": ").unwrap();
-            assert!(phase.encode_utf16().count() <= 26);
-            assert!(task.encode_utf16().count() <= 80);
+                    .all(|edit| edit.2["text"] == "No additional Todo items.")
+            );
         }
-        assert!(compact.text.contains('…'));
-        assert!(compact.text.contains("/todo"));
-        assert!(!compact.text.contains("completed"));
-        assert!(plan == original);
-        for source in [
-            "😀".repeat(40),
-            " \tline\n next  ".to_owned(),
-            "x".repeat(80),
+        let saved = fs::read_to_string(directory.path().join("state.json")).unwrap();
+        assert!(!saved.contains("Private plan") && !saved.contains("Only remaining task"));
+        let edits = harness.lock().edits.len();
+        drop(router);
+        let mut router = open(
+            directory.path().join("state.json"),
+            harness.clone(),
+            "",
+            Arc::new(AtomicBool::new(false)),
+        );
+        commentary(&harness, "turn-1", "");
+        router.tick().unwrap();
+        assert_eq!(harness.lock().edits.len(), edits);
+        harness.lock().todos = Some(todo_plan(&long, "in_progress"));
+        router.tick().unwrap();
+        assert_eq!(harness.lock().tracked, receipts);
+        assert_eq!(harness.lock().edits.len(), edits + 3);
+        harness.lock().todos = Some(Value::Null);
+        allow_progress_edit(&mut router);
+        router.tick().unwrap();
+        let h = harness.lock();
+        let edits = &h.edits[h.edits.len() - 3..];
+        assert_eq!(edits[0].2["text"], "No current plan.");
+        assert!(
+            edits[1..]
+                .iter()
+                .all(|edit| edit.2["text"] == "No additional Todo items.")
+        );
+        assert_eq!(h.tracked, receipts);
+    }
+
+    #[test]
+    fn todo_partial_page_mutations_checkpoint_and_never_replay_uncertainty() {
+        for operation in ["create", "grow", "edit", "shrink"] {
+            let (directory, harness, mut router) = fixture("running");
+            harness.lock().paginate_plain = true;
+            commentary(&harness, "turn-1", "");
+            router.tick().unwrap();
+            let long = "Private page task ".repeat(550);
+            if operation != "create" {
+                harness.lock().todos = Some(todo_plan(
+                    if operation == "grow" { "Small" } else { &long },
+                    "pending",
+                ));
+                router.tick().unwrap();
+            }
+            {
+                let mut h = harness.lock();
+                h.todos = Some(todo_plan(
+                    if operation == "shrink" {
+                        "Short"
+                    } else {
+                        &long
+                    },
+                    "done",
+                ));
+                if matches!(operation, "create" | "grow") {
+                    h.fail_send_at = Some(h.send_attempts + 2);
+                } else {
+                    h.fail_edit_at = Some(h.edits.len() + 2);
+                }
+            }
+            allow_progress_edit(&mut router);
+            assert!(router.tick().is_err(), "{operation}");
+            let (sends, edits, receipts) = {
+                let h = harness.lock();
+                (h.send_attempts, h.edits.len(), h.tracked.clone())
+            };
+            let running = router.state.topics[0].running.as_ref().unwrap();
+            assert!(running.uncertain);
+            assert_eq!(running.message_id.as_ref(), Some(&receipts[0].1));
+            assert_eq!(running.additional_message_ids.len(), receipts.len() - 1);
+            assert_eq!(
+                receipts.len(),
+                match operation {
+                    "create" => 1,
+                    "grow" => 2,
+                    _ => 3,
+                }
+            );
+            assert!(router.tick().is_err());
+            {
+                let h = harness.lock();
+                assert_eq!((h.send_attempts, h.edits.len()), (sends, edits));
+            }
+            drop(router);
+            {
+                let mut h = harness.lock();
+                h.fail_send_at = None;
+                h.fail_edit_at = None;
+            }
+            let mut router = open(
+                directory.path().join("state.json"),
+                harness.clone(),
+                "",
+                Arc::new(AtomicBool::new(false)),
+            );
+            let running = router.state.topics[0].running.as_ref().unwrap();
+            assert!(running.uncertain);
+            assert_eq!(running.message_id.as_ref(), Some(&receipts[0].1));
+            assert_eq!(
+                running.additional_message_ids,
+                receipts[1..]
+                    .iter()
+                    .map(|(_, id)| id.clone())
+                    .collect::<Vec<_>>()
+            );
+            commentary(
+                &harness,
+                "turn-1",
+                "New progress must not replay uncertain pages",
+            );
+            assert!(router.tick().is_err(), "{operation}");
+            let h = harness.lock();
+            assert_eq!((h.send_attempts, h.edits.len()), (sends, edits));
+            assert_eq!(h.tracked, receipts);
+            let saved = fs::read_to_string(directory.path().join("state.json")).unwrap();
+            assert!(!saved.contains("Private page task"));
+        }
+    }
+
+    #[test]
+    fn running_page_receipts_are_additive_bounded_and_unique() {
+        let (_directory, harness, mut router) = fixture("running");
+        router.tick().unwrap();
+        let legacy = json!({
+            "process_key":"process-a", "turn_id":"turn-1",
+            "message_id":"primary", "uncertain":false
+        });
+        let running: RunningMessage = serde_json::from_value(legacy.clone()).unwrap();
+        assert!(running.additional_message_ids.is_empty());
+        router.state.topics[0].running = Some(running);
+        assert!(
+            router
+                .state
+                .validate(&FakeTransport(harness.clone()))
+                .is_ok()
+        );
+        for extra in [
+            vec!["primary".to_owned()],
+            vec!["duplicate".to_owned(), "duplicate".to_owned()],
+            vec![String::new()],
+            vec!["x".repeat(257)],
+            (0..MAX_RUNNING_PAGES)
+                .map(|i| format!("page-{i}"))
+                .collect(),
         ] {
-            let (preview, changed) = todo_preview(&source, 80);
-            assert!(preview.encode_utf16().count() <= 80);
-            assert_eq!(changed, preview != source);
+            router.state.topics[0]
+                .running
+                .as_mut()
+                .unwrap()
+                .additional_message_ids = extra;
+            assert!(
+                router
+                    .state
+                    .validate(&FakeTransport(harness.clone()))
+                    .is_err()
+            );
         }
-        let (preview, shortened) = todo_preview(&"😀".repeat(41), 80);
-        assert!(shortened);
-        assert_eq!(preview, format!("{}…", "😀".repeat(39)));
-        let (preview, shortened) = todo_preview(" \tline\n next  ", 80);
-        assert!(shortened);
-        assert_eq!(preview, "line next");
+        let running = router.state.topics[0].running.as_mut().unwrap();
+        running.additional_message_ids = (1..MAX_RUNNING_PAGES)
+            .map(|i| format!("page-{i}"))
+            .collect();
+        assert!(
+            router
+                .state
+                .validate(&FakeTransport(harness.clone()))
+                .is_ok()
+        );
+        let running = router.state.topics[0].running.as_mut().unwrap();
+        running.message_id = None;
+        running.uncertain = true;
+        assert!(router.state.validate(&FakeTransport(harness)).is_err());
     }
 
     #[test]
