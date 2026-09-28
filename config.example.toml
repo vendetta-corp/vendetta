@@ -96,20 +96,22 @@ include_title = false # Opt in to sending conversation titles, which may be priv
 # reasoning = true # Forward provider-recorded reasoning; may contain sensitive context.
 # Both default on. Disable both to hide edited progress; final replies/images stay unchanged.
 # A first message in an unbound Telegram chat/topic opens the session chooser.
-# Choose a running tmux session (or type a path), a harness, a native agent/profile, then Start.
+# Choose a running tmux session (or type a path), choose a profile, then Start.
 # Projects follow TUI agent-history order, including Telegram activity.
 # Untracked sessions follow by tmux activity; reopening refreshes the order.
 # The chooser cancels automatically after five idle minutes; valid selections reset its timer.
 # After binding, Yes/No asks whether to submit the first message; replies stay here.
 # First messages are memory-only and expire after 15 minutes or worker restart.
 # /session explicitly creates a separate conversation/topic; /cancel abandons selection.
-# OMP is the default harness; Codex, Claude Code, and OpenCode are also selectable.
-# Add OMP custom agents in ~/.omp/agent/agents/*.md or project .omp/agents/*.md.
-# Native discovery also includes enabled extension and bundled agents.
-# Requires OMP's `agents list --json --cwd DIR` and `--agent NAME` support.
-# Reopen the picker to discover changes; no Muxscope profile entries are needed.
-# Other harnesses offer their native default; native custom discovery targets OMP.
-# Native agent selection survives restore. Tool restrictions are not an OS sandbox.
+# [[messaging.sessions.profiles]]
+# name = "reader"
+# description = "Read and search without editing tools"
+# skills = [] # Omitted inherits OMP skills; [] disables skills.
+# tools = ["read", "grep", "glob", "web_search"] # Omitted inherits; [] disables tools.
+# model = "provider/model" # Optional model from your OMP configuration.
+# No configured profiles: offer default, inheriting OMP settings.
+# Profiles stay fixed on restore; tool filtering is not an OS sandbox.
+# Uses per-run flags, not an OMP account profile. Restart notify after config edits.
 # [messaging.telegram]
 # owner_id = 123456789
 # token = { env = "MUXSCOPE_TELEGRAM_TOKEN" } # Export before starting the worker.

@@ -111,7 +111,6 @@ def main():
     terminating_pid = None
     todo_gates = [threading.Event() for _ in range(6)]
     todo_requests = []
-    native_spawn_requests = []
     document_files = {
         'owned-document': {'file_id': 'owned-document', 'file_unique_id': 'owned-document-unique',
                            'file_size': len(DOCUMENT_BYTES), 'file_name': DOCUMENT_NAME,
@@ -244,55 +243,12 @@ def main():
             if TODO_PROMPT in json.dumps(last_user):
                 self.todo_response(request)
                 return
-            system_text = json.dumps([message for message in request['messages']
-                                      if message['role'] in ('system', 'developer')])
-            coordinator = 'OWNED_NATIVE_COORDINATOR_INSTRUCTIONS' in system_text
-            child = ('OWNED_NATIVE_READER_INSTRUCTIONS' in system_text
-                     and 'OWNED_NATIVE_CHILD_TASK' in json.dumps(last_user))
-            if coordinator or child:
-                native_spawn_requests.append(request)
-                tools = {tool['function']['name'] for tool in request.get('tools', [])}
-                completed = any(message['role'] in ('tool', 'user')
-                                and 'OWNED_NATIVE_CHILD_RESULT' in json.dumps(message)
-                                for message in request['messages'])
-                if child:
-                    if not ('read' in tools and 'write' not in tools and 'task' not in tools):
-                        errors.append('Native child lost its read-only/spawn restriction')
-                    function, arguments = 'yield', {'data': 'OWNED_NATIVE_CHILD_RESULT'}
-                elif completed:
-                    function, arguments = 'yield', {'data': 'OWNED_NATIVE_COORDINATOR_COMPLETE'}
-                else:
-                    if 'task' not in tools:
-                        errors.append('Native coordinator lost its declared task capability')
-                    function, arguments = 'task', {
-                        'context': 'Owned loopback native delegation.',
-                        'tasks': [{'agent': 'reader', 'task': 'OWNED_NATIVE_CHILD_TASK'}],
-                    }
-                deltas = [({'role': 'assistant', 'tool_calls': [{
-                    'index': 0, 'id': f'owned-native-{len(native_spawn_requests)}', 'type': 'function',
-                    'function': {'name': function, 'arguments': json.dumps(arguments)}}]}, None),
-                    ({}, 'tool_calls')]
-                for delta, finish in deltas:
-                    chunk = {'id': 'owned-native', 'object': 'chat.completion.chunk', 'created': 1,
-                             'model': 'fixture', 'choices': [{'index': 0, 'delta': delta,
-                                                             'finish_reason': finish}]}
-                    self.wfile.write(('data: ' + json.dumps(chunk) + '\n\n').encode())
-                    self.wfile.flush()
-                self.wfile.write(b'data: [DONE]\n\n')
-                self.wfile.flush()
-                return
             if permission_probe:
                 arguments = {'path': str(root / 'project' / f'{permission_probe}.txt'),
                              'content': permission_probe, 'i': 'Writing owned permission fixture'}
                 deltas = [({'role': 'assistant', 'tool_calls': [{
                     'index': 0, 'id': 'owned-permission-write', 'type': 'function',
                     'function': {'name': 'write', 'arguments': json.dumps(arguments)}}]}, None),
-                    ({}, 'tool_calls')]
-            elif any(marker in system_text for marker in (
-                    'OWNED_NATIVE_READER_INSTRUCTIONS', 'OWNED_GLOBAL_READER_INSTRUCTIONS')):
-                deltas = [({'role': 'assistant', 'tool_calls': [{
-                    'index': 0, 'id': f'owned-native-reader-{len(model_requests)}', 'type': 'function',
-                    'function': {'name': 'yield', 'arguments': json.dumps({'data': reply})}}]}, None),
                     ({}, 'tool_calls')]
             else:
                 deltas = [({'role': 'assistant', 'content': reply}, None), ({}, 'stop')]
@@ -514,15 +470,14 @@ def main():
             }],
         }}}))
         omp_command = [args.omp, '--session-dir', str(root / 'sessions'), '--no-extensions',
-                       '--no-skills', '--no-rules', '--no-lsp', '--no-title',
+                       '--no-skills', '--no-rules', '--no-lsp', '--no-title', '--tools', 'read,write,todo',
                        '--thinking', 'off', '--approval-mode', 'always-ask',
+                       '--system-prompt', 'Owned loopback fixture.',
                        '-e', str(ROOT / 'integrations/omp.ts'),
                        '--provider', 'openai', '--model', 'fixture']
         for name, command in [('omp', omp_command), ('tmux', [real_tmux, '-f', '/dev/null'])]:
             wrapper = root / 'bin' / name
-            discovery = ('if [ "$1" = agents ]; then exec ' + shlex.quote(args.omp) + ' "$@"; fi\n'
-                         if name == 'omp' else '')
-            wrapper.write_text('#!/bin/sh\n' + discovery + 'exec ' + shlex.join(command) + ' "$@"\n')
+            wrapper.write_text('#!/bin/sh\nexec ' + shlex.join(command) + ' "$@"\n')
             wrapper.chmod(0o700)
         env = dict(os.environ)
         for key in ('TMUX', 'TMUX_PANE', 'OMP_PROFILE', 'PI_PROFILE'):
@@ -534,25 +489,9 @@ def main():
         socket = str(root / 'tmux.sock')
         (root / 'config/muxscope').mkdir()
         (root / 'config/muxscope/config.toml').write_text(
-            '[messaging]\nmaster_project = "owned-master"\nsocket = ' + json.dumps(socket) +
-            '\n[harnesses.omp]\nargs = ' + json.dumps([
-                '--approval-mode=yolo', '--extension', str(root / 'agent')]) + '\n')
-        (root / 'agent/agents').mkdir()
-        # Native user-scoped extension discovery keeps every fixture outside HOME.
-        (root / 'agent/agents/reader.md').write_text(
-            '---\nname: reader\ndescription: Owned global native agent\n'
-            'tools: [read, write]\nspawns: false\nmodel: openai/fixture\nthinking-level: off\n'
-            '---\nOWNED_GLOBAL_READER_INSTRUCTIONS.\n')
-        native_project = root / 'project/.omp'
-        (native_project / 'agents').mkdir(parents=True)
-        (native_project / 'agents/reader.md').write_text(
-            '---\nname: reader\ndescription: Owned project read-only native agent\n'
-            'tools: [read]\nspawns: false\nmodel: openai/fixture\nthinking-level: off\n'
-            'read-summarize: false\nblocking: true\n---\nOWNED_NATIVE_READER_INSTRUCTIONS.\n')
-        (native_project / 'agents/coordinator.md').write_text(
-            '---\nname: coordinator\ndescription: Owned native delegation coordinator\n'
-            'tools: [read, task]\nspawns: [reader]\nmodel: openai/fixture\nthinking-level: off\n'
-            '---\nOWNED_NATIVE_COORDINATOR_INSTRUCTIONS.\n')
+            '[messaging]\nmaster_project = "owned-master"\nsocket = ' + json.dumps(socket) + '\n'
+            '[[messaging.sessions.profiles]]\nname = "reader"\ndescription = "Owned read-only tools"\n'
+            'skills = []\ntools = ["read"]\nmodel = "openai/fixture"\n')
         tmux = [str(root / 'bin/tmux'), '-S', socket]
         rpc = smoke = None
         client = None
@@ -1649,24 +1588,12 @@ def main():
                 original_process = live_master()['process_key']
                 before = len(call('list_agents')['agents'])
                 baseline = len(model_requests)
-                catalog = call('list_launch_options', {'cwd': str(root / 'project')})
-                assert catalog['provider'] == 'omp'
-                assert catalog['providers'] == ['omp', 'codex', 'claude', 'opencode']
-                readers = [profile for profile in catalog['profiles'] if profile['name'] == 'reader']
-                assert len(readers) == 1 and readers[0]['source'] == 'project', readers
-                assert any(profile['name'] is None for profile in catalog['profiles']), catalog
-                assert any(profile['name'] == 'scout' for profile in catalog['profiles']), catalog
-                global_catalog = call('list_launch_options', {'cwd': str(root / 'free-project')})
-                assert next(profile for profile in global_catalog['profiles']
-                            if profile['name'] == 'reader')['source'] == 'user'
-                assert len(model_requests) == baseline, 'Native discovery called the model'
                 inject('/session')
                 project_menu = wait_for(lambda: menu('wizard-project'), 'Running project menu missing')
                 assert not any(button['text'] == 'owned-master'
                                for row in project_menu['reply_markup']['inline_keyboard']
                                for button in row), 'Master project was offered for a new worker session'
                 click('wizard-project')
-                click('OMP (default)')
                 click('reader')
                 launch_menu = wait_for(lambda: menu('Start'), 'Launch confirmation missing')
                 inject(confirmation=launch_menu, choice='Start', owner=43)
@@ -1696,20 +1623,12 @@ def main():
                 wait_for(lambda: len(model_requests) == baseline + 1, 'New profile prompt missed model')
                 tools = {tool['function']['name'] for tool in model_requests[-1].get('tools', [])}
                 assert 'read' in tools and 'write' not in tools, tools
-                request_text = json.dumps(model_requests[-1])
-                assert 'OWNED_NATIVE_READER_INSTRUCTIONS' in request_text
-                assert 'OWNED_GLOBAL_READER_INSTRUCTIONS' not in request_text
                 wait_for(lambda: wizard_agent('wizard-project'), 'Profiled prompt did not finish')
                 wait_for(lambda: any(m == 'sendMessage' and p.get('message_thread_id') == thread_id
                                      and f'OWNED_LIFECYCLE_REPLY_{baseline + 1}' in p.get('text', '')
                                      for m, p in api_requests), 'First profiled final missed its new topic')
                 inject('/stop')
                 wait_for(lambda: not Path(f"/proc/{created['pid']}").exists(), 'Profiled agent did not stop')
-                reader_path = native_project / 'agents/reader.md'
-                original_reader = reader_path.read_text()
-                reader_path.write_text(original_reader.replace('tools: [read]', 'tools: [write]')
-                                       .replace('OWNED_NATIVE_READER_INSTRUCTIONS',
-                                                'OWNED_CHANGED_READER_INSTRUCTIONS'))
                 inject('OWNED_PROFILE_WIZARD_RESUME')
                 restored = wait_for(lambda: wizard_agent('wizard-project'), 'Profiled conversation did not restore')
                 assert restored['session_id'] == created['session_id']
@@ -1717,18 +1636,14 @@ def main():
                 wait_for(lambda: len(model_requests) == baseline + 2, 'Profiled resume missed model')
                 tools = {tool['function']['name'] for tool in model_requests[-1].get('tools', [])}
                 assert 'read' in tools and 'write' not in tools, tools
-                assert 'OWNED_NATIVE_READER_INSTRUCTIONS' in json.dumps(model_requests[-1])
                 wait_for(lambda: any(m == 'sendMessage' and p.get('message_thread_id') == thread_id
                                      and f'OWNED_LIFECYCLE_REPLY_{baseline + 2}' in p.get('text', '')
                                      for m, p in api_requests), 'Resumed profiled final missed its original topic')
-                assert 'OWNED_CHANGED_READER_INSTRUCTIONS' not in json.dumps(model_requests[-1])
-                reader_path.write_text(original_reader)
-                print('PASS native agent wizard uses project definition and preserves it on restore after the file changes')
+                print('PASS project/profile wizard creates separate OMP and preserves profile on exact restore')
 
                 thread_id = master_topic
                 inject('/session')
                 click('wizard-project')
-                click('OMP (default)')
                 click('reader')
                 click('Start')
                 sibling = wait_for(lambda: next((a for a in status().get('agents', [])
@@ -1744,7 +1659,6 @@ def main():
                 inject('/session')
                 click('Type project/path')
                 inject(str(root / 'free-project'))
-                click('OMP (default)')
                 click('reader')
                 click('Start')
                 free_agent = wait_for(lambda: wizard_agent('free-project'), 'Free-typed project did not launch')
@@ -1812,7 +1726,6 @@ def main():
                                             'Automatic timeout did not release new-message entry')
                 inject(confirmation=idle_menu, choice='Cancel')
                 inject(confirmation=replacement_menu, choice='wizard-project')
-                click('OMP (default)')
                 click('reader')
                 click('Cancel')
                 assert len(model_requests) == baseline + 2, 'Timed-out prompt was submitted'
@@ -1835,7 +1748,6 @@ def main():
                                           'New message stayed trapped in expired draft')
                     inject(confirmation=old_menu, choice='Cancel')
                     inject(confirmation=fresh_menu, choice='wizard-project')
-                    click('OMP (default)')
                     click('reader')
                     click('Cancel')
                     assert {a['process_key'] for a in status()['agents']} == recovery_agents
@@ -1867,7 +1779,6 @@ def main():
                     assert len(model_requests) == before_requests, 'Picker submitted first message'
                     assert menu('Yes', destination) is None, 'Asked about prompt before launch'
                     inject(confirmation=picker, choice='wizard-project')
-                    click('OMP (default)')
                     click('reader')
                     assert len(model_requests) == before_requests, 'Profile selection submitted prompt'
                     assert menu('Yes', destination) is None, 'Asked about prompt before Start'
@@ -1971,46 +1882,11 @@ def main():
                 (root / 'wizard-finish').write_text('done')
                 assert smoke.wait(timeout=15) == 0
 
-                # Master/MCP launch and native OMP self-spawn consume the same definitions.
-                baseline = len(model_requests)
-                placement = call('create_agent', {
-                    'project': 'native-coordinator', 'cwd': str(root / 'project'),
-                    'profile': 'coordinator',
-                })
-
-                def native_coordinator():
-                    return next((a for a in call('list_agents')['agents']
-                                 if a['pane'] == placement['pane'] and a['session_id']), None)
-
-                coordinator = wait_for(native_coordinator, 'Native coordinator was not identified')
-                wait_for(lambda: call('read_agent', {'id': coordinator['id'], 'check_input': True})
-                         .get('input_ready'), 'Native coordinator was not ready')
-                assert len(model_requests) == baseline, 'Native named launch injected a prompt'
-                assert call('bind_agent_launch', {
-                    'id': coordinator['id'], 'expected_launch_token': placement['launch_token'],
-                    'expected_server_key': placement['server_key'],
-                })['bound']
-                assert call('send_message', {
-                    'id': coordinator['id'], 'text': 'OWNED_NATIVE_SPAWN',
-                })['submitted']
-                wait_for(lambda: len(native_spawn_requests) >= 3,
-                         'Native coordinator did not receive its child result', timeout=90)
-                wait_for(lambda: native_coordinator()['state'] in ('idle', 'input'),
-                         'Native coordinator did not finish', timeout=30)
-                assert len(native_spawn_requests) == 3, 'Native delegation repeated or lost a turn'
-                child_request = native_spawn_requests[1]
-                assert 'OWNED_NATIVE_READER_INSTRUCTIONS' in json.dumps(child_request)
-                assert 'OWNED_GLOBAL_READER_INSTRUCTIONS' not in json.dumps(child_request)
-                assert 'OWNED_NATIVE_CHILD_RESULT' in json.dumps(native_spawn_requests[-1])
-                assert not errors, errors
-                print('PASS MCP native root selection and OMP native self-spawn share project definitions and restrictions')
-
                 # Exercise native tool approval behavior, not merely launch argv.
                 for enabled, marker in [(True, 'OWNED_YOLO_ENABLED'), (False, 'OWNED_YOLO_DISABLED')]:
                     if not enabled:
                         config_path = root / 'config/muxscope/config.toml'
-                        config_path.write_text(config_path.read_text().split('[harnesses.omp]', 1)[0]
-                                               + '[harnesses.omp]\nargs = []\n')
+                        config_path.write_text(config_path.read_text() + '\n[harnesses.omp]\nargs = []\n')
                         rpc.close()
                         rpc = tmux_mcp.Rpc(socket, env, mcp_log, lambda: None)
                         rpc.initialize()

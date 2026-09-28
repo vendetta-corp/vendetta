@@ -59,7 +59,7 @@ fn owned_router(master_project: &str) -> (PathBuf, Router) {
             .unwrap(),
     )
     .unwrap();
-    let router = Router::open(
+    let mut router = Router::open(
         state_path,
         Backend::Direct(Box::new(Control::new(tmux))),
         Box::new(transport),
@@ -68,6 +68,7 @@ fn owned_router(master_project: &str) -> (PathBuf, Router) {
         Some(transcription),
     )
     .unwrap();
+    router.configure_sessions(config.messaging.sessions.clone());
     (owned, router)
 }
 

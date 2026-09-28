@@ -28,8 +28,7 @@ DEFAULT_ARGS = {
 def assert_native_launch(launch, provider, arguments, *, native_args=None, native_env=None,
                          inherited_permission=None):
     assert launch['provider'] == provider, launch
-    placement = ['--cwd', launch['cwd']] if provider == 'omp' else []
-    assert launch['argv'] == (DEFAULT_ARGS[provider] if native_args is None else native_args) + placement + arguments, launch
+    assert launch['argv'] == (DEFAULT_ARGS[provider] if native_args is None else native_args) + arguments, launch
     if native_env is None:
         native_env = {'OPENCODE_PERMISSION': '"allow"'} if provider == 'opencode' else {}
     assert launch['opencode_permission'] == native_env.get('OPENCODE_PERMISSION', inherited_permission), launch
@@ -166,9 +165,6 @@ with open(received, 'ab', buffering=0) as log:
             fake.write_text(f'#!{sys.executable}\n'
                             'import ctypes, json, os, pathlib, sys, time, tty\n'
                             f'provider = {provider!r}\n'
-                            'if provider == "omp" and sys.argv[1:3] == ["agents", "list"]:\n'
-                            '    print(json.dumps(dict(version=1, agents=[])))\n'
-                            '    sys.exit(0)\n'
                             f'received = str(pathlib.Path({str(temp)!r}) / ("launch-" + os.environ["TMUX_PANE"]))\n'
                             f'with open({str(launch_log)!r}, "a") as log:\n'
                             '    log.write(json.dumps(dict(provider=provider, argv=sys.argv[1:], cwd=os.getcwd(), '
@@ -850,7 +846,6 @@ while True:
                     ('custom', literal_args, {'MUXSCOPE_NATIVE_FIXTURE': custom_env}),
                     ('args-only', literal_args, None),
                     ('env-only', None, {'MUXSCOPE_NATIVE_FIXTURE': custom_env}),
-                    ('restricted-path', [], {'PATH': str(fake_bin)}),
                 ]
                 for case_index, (index, selected, mode, native_args, native_env) in enumerate(
                     (index, provider, mode, arguments, environment)

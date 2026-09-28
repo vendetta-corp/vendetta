@@ -256,44 +256,22 @@ struct AnswerQuestion {
     #[serde(default)]
     cancel: bool,
 }
-fn default_provider() -> String {
-    "omp".into()
-}
-
-fn launch_cwd(cwd: &str) -> Result<&Path> {
-    let path = Path::new(cwd);
-    ensure!(
-        path.is_absolute() && path.is_dir() && !cwd.chars().any(char::is_control),
-        "cwd must be an existing absolute directory"
-    );
-    Ok(path)
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct LaunchOptions {
-    cwd: String,
-    #[serde(default = "default_provider")]
-    provider: String,
-    tmux_session: Option<String>,
-}
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Create {
-    #[serde(default = "default_provider")]
     provider: String,
     cwd: String,
     project: String,
     tmux_session: Option<String>,
     new_session_name: Option<String>,
-    profile: Option<String>,
+    session_profile: Option<crate::session_profiles::Profile>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct BindAgentLaunch {
+struct BindSessionProfile {
     id: String,
+    session_profile: crate::session_profiles::Profile,
     expected_launch_token: String,
     expected_server_key: String,
 }
@@ -1235,47 +1213,22 @@ impl Control {
                 let args: Close = serde_json::from_value(arguments)?;
                 self.close_agent(&args.id, args.guard_state)
             }
-            "list_launch_options" => {
-                let args: LaunchOptions = serde_json::from_value(arguments)?;
-                let cwd = launch_cwd(&args.cwd)?;
-                let selected =
-                    args.tmux_session
-                        .as_ref()
-                        .map(|id| {
-                            self.tmux_sessions.get(id).cloned().context(
-                                "Unknown tmux session handle; call list_tmux_sessions first",
-                            )
-                        })
-                        .transpose()?;
-                if let Some(selected) = &selected {
-                    ensure!(
-                        self.discover_sessions()?
-                            .iter()
-                            .any(|session| session.server == selected.server
-                                && session.tmux_session_id == selected.session_id),
-                        "Selected tmux session is no longer available"
-                    );
-                }
-                let profiles = crate::session_profiles::discover(
-                    &args.provider,
-                    cwd,
-                    &self.tmux,
-                    selected.as_ref().map(|session| session.session_id.as_str()),
-                )?;
-                Ok(json!({
-                    "provider": args.provider,
-                    "providers": crate::session_profiles::PROVIDERS,
-                    "profiles": profiles,
-                }))
-            }
             "create_agent" => {
                 let args: Create = serde_json::from_value(arguments)?;
-                let profile = crate::session_profiles::Profile {
-                    provider: args.provider.clone(),
-                    name: args.profile,
-                };
-                profile.validate()?;
-                launch_cwd(&args.cwd)?;
+                ensure!(
+                    matches!(
+                        args.provider.as_str(),
+                        "codex" | "omp" | "claude" | "opencode"
+                    ),
+                    "Unsupported provider"
+                );
+                ensure!(
+                    args.session_profile.is_none() || args.provider == "omp",
+                    "Session capability profiles currently require OMP"
+                );
+                if let Some(profile) = &args.session_profile {
+                    profile.validate()?;
+                }
                 ensure!(
                     !args.project.is_empty() && !args.project.chars().any(char::is_control),
                     "Invalid project label"
@@ -1283,6 +1236,11 @@ impl Control {
                 ensure!(
                     args.tmux_session.is_none() || args.new_session_name.is_none(),
                     "Choose tmux_session or new_session_name, not both"
+                );
+                let cwd = Path::new(&args.cwd);
+                ensure!(
+                    cwd.is_absolute() && cwd.is_dir() && !args.cwd.chars().any(char::is_control),
+                    "cwd must be an existing absolute directory"
                 );
                 let selected = if let Some(id) = &args.tmux_session {
                     Some(
@@ -1311,12 +1269,27 @@ impl Control {
                         name: args.new_session_name.as_deref().unwrap_or(&args.project),
                     },
                 };
-                let receipt =
-                    self.tmux
-                        .launch_profile(&args.provider, &args.cwd, destination, &profile)?;
-                let target = receipt.target;
-                let launch_token = receipt.launch_token;
-                let server_key = receipt.server_key;
+                let (target, launch_token, server_key) =
+                    if let Some(profile) = &args.session_profile {
+                        let receipt = self.tmux.launch_profile(
+                            &args.provider,
+                            &args.cwd,
+                            destination,
+                            profile,
+                        )?;
+                        (
+                            receipt.target,
+                            receipt.launch_token,
+                            Some(receipt.server_key),
+                        )
+                    } else {
+                        (
+                            self.tmux
+                                .launch_agent(&args.provider, &args.cwd, destination, &[])?,
+                            None,
+                            None,
+                        )
+                    };
                 let (session, rest) = target.split_once(':').context("Invalid launch target")?;
                 let (window, pane) = rest.split_once('.').context("Invalid launch target")?;
                 Ok(json!({
@@ -1332,20 +1305,20 @@ impl Control {
                     "next":"Call list_agents after startup; human trust/setup prompts may require intervention",
                 }))
             }
-            "bind_agent_launch" => {
-                let args: BindAgentLaunch = serde_json::from_value(arguments)?;
+            "bind_session_profile" => {
+                let args: BindSessionProfile = serde_json::from_value(arguments)?;
+                args.session_profile.validate()?;
                 let (_, agent) = self.resolve(&args.id)?;
                 ensure!(
-                    crate::session_profiles::PROVIDERS.contains(&agent.provider.as_str())
-                        && !agent.session_id.is_empty(),
-                    "Binding requires an exact known native provider conversation"
+                    agent.provider == "omp" && !agent.session_id.is_empty(),
+                    "Binding requires an exact known OMP conversation"
                 );
                 let identity = self
                     .agents
                     .get(&args.id)
                     .context("Unknown exact agent handle")?;
                 let token = crate::session_profiles::process_marker(agent.pid, &identity.start)
-                    .context("Agent was not launched with a native launch snapshot")?;
+                    .context("Agent was not launched with a capability profile")?;
                 crate::session_profiles::verify_launch(
                     &identity.server,
                     &token,
@@ -1354,14 +1327,14 @@ impl Control {
                 )?;
                 ensure!(
                     codex::process_start(agent.pid) == identity.start,
-                    "Agent process changed during launch binding"
+                    "Agent process changed during profile binding"
                 );
                 crate::session_profiles::bind(
                     &identity.server,
                     &agent.provider,
                     &agent.session_id,
                     &token,
-                    None,
+                    Some(&args.session_profile),
                 )?;
                 Ok(json!({"id":args.id,"bound":true}))
             }
@@ -1568,38 +1541,6 @@ fn empty(value: &Value) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn native_launch_requests_reject_mutable_capabilities() {
-        for obsolete in [
-            json!({"session_profile": {"name": "reviewer"}}),
-            json!({"profile": {"name": "reviewer", "tools": []}}),
-        ] {
-            let mut request = json!({"cwd": "/", "project": "project"});
-            request
-                .as_object_mut()
-                .unwrap()
-                .extend(obsolete.as_object().unwrap().clone());
-            assert!(serde_json::from_value::<Create>(request).is_err());
-        }
-        let binding = json!({
-            "id": "agent", "expected_launch_token": "token", "expected_server_key": "server"
-        });
-        for (key, value) in [
-            ("provider", json!("omp")),
-            ("profile", json!("reviewer")),
-            ("session_profile", json!({"name": "reviewer"})),
-        ] {
-            let mut request = binding.clone();
-            request[key] = value;
-            assert!(serde_json::from_value::<BindAgentLaunch>(request).is_err());
-        }
-        for missing in ["id", "expected_launch_token", "expected_server_key"] {
-            let mut request = binding.clone();
-            request.as_object_mut().unwrap().remove(missing);
-            assert!(serde_json::from_value::<BindAgentLaunch>(request).is_err());
-        }
-    }
 
     #[test]
     fn replacement_recovery_requires_exact_live_and_exited_process_evidence() {

@@ -1070,6 +1070,7 @@ pub(crate) struct Router {
     last_status_observed_ms: i64,
     delete_confirmations: HashMap<String, DeleteConfirmation>,
     local_deletions: HashSet<String>,
+    sessions: crate::session_profiles::Settings,
     session_wizard: Option<session_wizard::Wizard>,
     initial_sessions: Vec<session_wizard::Initial>,
     albums: Vec<album::Collection>,
@@ -1147,6 +1148,7 @@ impl Router {
             last_status_observed_ms: 0,
             delete_confirmations: HashMap::new(),
             local_deletions: HashSet::new(),
+            sessions: crate::session_profiles::Settings::default(),
             session_wizard: None,
             initial_sessions: Vec::new(),
             albums: Vec::new(),
@@ -4908,24 +4910,20 @@ impl Router {
             {
                 return Ok(());
             }
-            if crate::mcp_messages::supports(&agent.provider) {
-                // New sessions can have an identity before their first transcript.
-                // Reserve the existing guarded baseline, without submitting a prompt.
-                let baseline = self.call("prepare_agent_messages", json!({"id": agent.id}))?;
-                ensure!(
-                    baseline["id"] == agent.id,
-                    "New session baseline identity changed"
-                );
-                Some(
-                    baseline["cursor"]
-                        .as_str()
-                        .filter(|cursor| bounded(cursor, 8192))
-                        .context("Invalid new session reply baseline")?
-                        .to_owned(),
-                )
-            } else {
-                None
-            }
+            // New OMP sessions have an identity before their first transcript.
+            // Reserve the existing guarded baseline, without submitting a prompt.
+            let baseline = self.call("prepare_agent_messages", json!({"id": agent.id}))?;
+            ensure!(
+                baseline["id"] == agent.id,
+                "New session baseline identity changed"
+            );
+            Some(
+                baseline["cursor"]
+                    .as_str()
+                    .filter(|cursor| bounded(cursor, 8192))
+                    .context("Invalid new session reply baseline")?
+                    .to_owned(),
+            )
         } else {
             None
         };
@@ -12143,7 +12141,7 @@ mod tests {
         router.finish_albums().unwrap();
         assert!(router.session_wizard.is_some());
         assert_eq!(router.initial_sessions.len(), 1);
-        for label in ["existing", "OMP (default)", "default", "Start"] {
+        for label in ["existing", "default", "Start"] {
             router
                 .handle(&wizard_click(&harness, destination.clone(), label))
                 .unwrap();
@@ -15091,22 +15089,6 @@ mod tests {
                 "id":"exact-local-handle","tmux_session_name":"existing","cwd":cwd,
                 "tmux_session_id":"$7","attached_clients":0
             }]})),
-            "list_launch_options" => {
-                shared.lock().calls.push((name.into(), args.clone()));
-                let mut profiles = vec![json!({
-                    "name":null,"label":"default","description":"Native default","source":"native"
-                })];
-                if args["provider"] == "omp" {
-                    profiles.extend([
-                        json!({"name":"reader","label":"reader","description":"Native reader","source":"fixture"}),
-                        json!({"name":"pinned","label":"pinned","description":"Native pinned","source":"fixture"}),
-                    ]);
-                }
-                Ok(
-                    json!({"provider":args["provider"],"providers":["omp","codex","claude","opencode"],
-                    "profiles":profiles}),
-                )
-            }
             "create_agent" => {
                 let state: Value = serde_json::from_slice(&fs::read(&state_path)?)?;
                 let launch = state["session_launches"]
@@ -15115,17 +15097,15 @@ mod tests {
                     .last()
                     .unwrap();
                 assert!(launch["placement"].is_null());
-                assert_eq!(launch["profile"]["provider"], args["provider"]);
-                assert_eq!(launch["profile"]["name"], args["profile"]);
-                let provider = args["provider"].clone();
+                assert_eq!(launch["profile"]["name"], args["session_profile"]["name"]);
                 let mut h = shared.lock();
                 h.calls.push((name.into(), args));
                 ensure!(!h.fail_master_start, "lost launch receipt");
                 Ok(
-                    json!({"target":"$7:@9.%12","tmux_session_id":"$7","window":"@9","pane":"%12","provider":provider,"launch_token":"launch-exact","server_key":"server-exact"}),
+                    json!({"target":"$7:@9.%12","tmux_session_id":"$7","window":"@9","pane":"%12","provider":"omp","launch_token":"launch-exact","server_key":"server-exact"}),
                 )
             }
-            "bind_agent_launch" => {
+            "bind_session_profile" => {
                 assert_eq!(args["expected_launch_token"], "launch-exact");
                 assert_eq!(args["expected_server_key"], "server-exact");
                 shared.lock().calls.push((name.into(), args.clone()));
@@ -15241,7 +15221,7 @@ mod tests {
     fn auto_session_launch(router: &mut Router, harness: &Arc<Mutex<Harness>>, starter: &Incoming) {
         router.handle(starter).unwrap();
         assert!(mutations(harness).is_empty());
-        for label in ["existing", "OMP (default)", "default", "Start"] {
+        for label in ["existing", "default", "Start"] {
             router
                 .handle(&wizard_click(harness, starter.destination.clone(), label))
                 .unwrap();
@@ -15691,9 +15671,9 @@ mod tests {
         assert!(
             !harness
                 .lock()
-                .calls
+                .sent
                 .iter()
-                .any(|(name, _)| name == "list_launch_options")
+                .any(|v| v["text"].as_str().unwrap().contains("Choose launch-time"))
         );
         router.handle(&project).unwrap();
         let menu_count = harness.lock().sent.len();
@@ -15720,6 +15700,9 @@ mod tests {
         router.tick().unwrap();
         let original = router.state.topics[0].destination.clone().unwrap();
         let old_key = router.state.topics[0].conversation_key.clone();
+        router.configure_sessions(serde_json::from_value(json!({"profiles":[{
+            "name":"reader","description":"Read only","tools":["read"],"skills":[],"model":"fixture/model"
+        }]})).unwrap());
         wizard_begin(&mut router, original.clone());
         router
             .handle(&wizard_click(
@@ -15741,9 +15724,6 @@ mod tests {
         text.text = Some(directory.path().to_str().unwrap().into());
         router.handle(&text).unwrap();
         router
-            .handle(&wizard_click(&harness, original.clone(), "OMP (default)"))
-            .unwrap();
-        router
             .handle(&wizard_click(&harness, original.clone(), "reader"))
             .unwrap();
         let start = wizard_click(&harness, original, "Start");
@@ -15762,8 +15742,8 @@ mod tests {
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
         );
-        assert_eq!(args["provider"], "omp");
-        assert_eq!(args["profile"], "reader");
+        assert_eq!(args["session_profile"]["tools"], json!(["read"]));
+        assert_eq!(args["session_profile"]["skills"], json!([]));
         let mut new_agent = agent("idle");
         new_agent["id"] = json!("new-agent");
         new_agent["conversation_key"] = json!("new-process");
@@ -15784,7 +15764,7 @@ mod tests {
         assert_eq!(harness.lock().creates, 1);
         let dest = destination(None);
         wizard_begin(&mut router, dest.clone());
-        for label in ["existing", "OMP (default)", "reader", "Start"] {
+        for label in ["existing", "reader", "Start"] {
             router
                 .handle(&wizard_click(&harness, dest.clone(), label))
                 .unwrap();
@@ -15803,7 +15783,7 @@ mod tests {
                 .lock()
                 .calls
                 .iter()
-                .any(|(n, a)| n == "bind_agent_launch" && a["id"] == "new-agent")
+                .any(|(n, a)| n == "bind_session_profile" && a["id"] == "new-agent")
         );
         assert!(harness.lock().acknowledgments.is_empty());
     }
@@ -15815,9 +15795,6 @@ mod tests {
         wizard_begin(&mut router, dest.clone());
         router
             .handle(&wizard_click(&harness, dest.clone(), "existing"))
-            .unwrap();
-        router
-            .handle(&wizard_click(&harness, dest.clone(), "OMP (default)"))
             .unwrap();
         router
             .handle(&wizard_click(&harness, dest.clone(), "default"))
@@ -15836,11 +15813,6 @@ mod tests {
             .clone();
         assert_eq!(args["tmux_session"], "exact-local-handle");
         assert!(args["new_session_name"].is_null());
-        // An unrecognized selector must not discard the durable dispatch claim.
-        let mut intents = serde_json::to_value(&router.state.session_launches).unwrap();
-        intents[0]["profile"] = json!({"unrecognized_selection": "opaque"});
-        router.state.session_launches = serde_json::from_value(intents).unwrap();
-        router.save().unwrap();
         drop(router);
         let mut router = open(
             directory.path().join("state.json"),
@@ -15895,7 +15867,7 @@ mod tests {
                 // An old control must not cancel the newly opened menu.
                 router.handle(&old_cancel).unwrap();
                 assert_eq!(router.state.session_draft.as_ref(), Some(&destination));
-                for label in ["existing", "OMP (default)", "default", "Start"] {
+                for label in ["existing", "default", "Start"] {
                     router
                         .handle(&wizard_click(&harness, destination.clone(), label))
                         .unwrap();
@@ -15953,144 +15925,11 @@ mod tests {
     }
 
     #[test]
-    fn session_wizard_native_selection_binds_every_harness_without_a_prompt() {
-        for provider in crate::session_profiles::PROVIDERS {
-            let (_directory, harness, mut router) = session_fixture();
-            let dest = destination(None);
-            wizard_begin(&mut router, dest.clone());
-            let harness_label = if *provider == "omp" {
-                "OMP (default)"
-            } else {
-                provider
-            };
-            for choice in ["existing", harness_label, "default", "Start"] {
-                router
-                    .handle(&wizard_click(&harness, dest.clone(), choice))
-                    .unwrap();
-            }
-            let mut observed = agent("idle");
-            for (key, value) in [
-                ("provider", *provider),
-                ("id", "native-agent"),
-                ("process_key", "native-process"),
-                ("conversation_key", "native-conversation"),
-                ("tmux_session_id", "$7"),
-                ("window", "@9"),
-                ("pane", "%12"),
-                ("launch_token", "launch-exact"),
-                ("server_key", "server-exact"),
-            ] {
-                observed[key] = json!(value);
-            }
-            router
-                .complete_session_launches(&[serde_json::from_value(observed).unwrap()])
-                .unwrap();
-            let journal = serde_json::to_value(&router.state.session_launches).unwrap();
-            assert_eq!(journal[0]["completed"], "native-conversation");
-            let calls = harness.lock().calls.clone();
-            let create = &calls
-                .iter()
-                .find(|(name, _)| name == "create_agent")
-                .unwrap()
-                .1;
-            assert_eq!(create["provider"], *provider);
-            assert!(create.get("profile").is_none());
-            assert_eq!(
-                calls
-                    .iter()
-                    .filter(|(name, _)| name == "bind_agent_launch")
-                    .count(),
-                1
-            );
-            assert!(mutations(&harness).is_empty());
-        }
-    }
-
-    #[test]
-    fn session_wizard_long_native_description_keeps_confirmation_actionable() {
-        let (_directory, harness, mut router) = session_fixture();
-        harness.lock().paginate_plain = true;
-        let mut backend = std::mem::replace(
-            &mut router.control,
-            Backend::Script(Box::new(|_, _| bail!("backend replaced"))),
-        );
-        router.control = Backend::Script(Box::new(move |name, args| {
-            let mut result = backend.call(name, args)?;
-            if name == "list_launch_options" {
-                result["profiles"][1]["description"] = json!("x".repeat(4096));
-            }
-            Ok(result)
-        }));
-        let dest = destination(None);
-        wizard_begin(&mut router, dest.clone());
-        for choice in ["existing", "OMP (default)", "reader", "Start"] {
-            router
-                .handle(&wizard_click(&harness, dest.clone(), choice))
-                .unwrap();
-        }
-        assert_eq!(
-            harness
-                .lock()
-                .calls
-                .iter()
-                .filter(|(name, _)| name == "create_agent")
-                .count(),
-            1
-        );
-    }
-
-    #[test]
-    fn session_wizard_unknown_selector_receipts_never_authorize_binding() {
-        for selection in [
-            json!({"provider":"omp","name":{"future":"selector"}}),
-            json!({"provider":"omp","name":null,"future":"selector"}),
-        ] {
-            let (_directory, harness, mut router) = session_fixture();
-            let dest = destination(None);
-            wizard_begin(&mut router, dest.clone());
-            for choice in ["existing", "OMP (default)", "default", "Start"] {
-                router
-                    .handle(&wizard_click(&harness, dest.clone(), choice))
-                    .unwrap();
-            }
-            let mut intents = serde_json::to_value(&router.state.session_launches).unwrap();
-            intents[0]["profile"] = selection;
-            router.state.session_launches = serde_json::from_value(intents).unwrap();
-            router.state.validate_sessions().unwrap();
-            let mut observed = agent("idle");
-            for (key, value) in [
-                ("provider", "omp"),
-                ("id", "native-agent"),
-                ("process_key", "native-process"),
-                ("conversation_key", "native-conversation"),
-                ("tmux_session_id", "$7"),
-                ("window", "@9"),
-                ("pane", "%12"),
-                ("launch_token", "launch-exact"),
-                ("server_key", "server-exact"),
-            ] {
-                observed[key] = json!(value);
-            }
-            router
-                .complete_session_launches(&[serde_json::from_value(observed).unwrap()])
-                .unwrap();
-            assert!(
-                serde_json::to_value(&router.state.session_launches).unwrap()[0]["completed"]
-                    .is_null()
-            );
-            assert!(
-                !harness
-                    .lock()
-                    .calls
-                    .iter()
-                    .any(|(name, _)| name == "bind_agent_launch")
-            );
-        }
-    }
-
-    #[test]
     fn session_wizard_paginated_projects_and_snapshot_survive_launch_restart() {
         let (directory, harness, mut router) = session_fixture();
+        router.configure_sessions(serde_json::from_value(json!({
+            "profiles": [{"name":"pinned","description":"Original capabilities","tools":["read"],"skills":[]}]
+        })).unwrap());
         let mut backend = std::mem::replace(
             &mut router.control,
             Backend::Script(Box::new(|_, _| bail!("backend replaced"))),
@@ -16101,18 +15940,6 @@ mod tests {
                 Ok(json!({"sessions": (0..8).map(|i| json!({
                     "id":format!("running-handle-{i}"),"tmux_session_name":format!("project-{i}"),"cwd":cwd
                 })).collect::<Vec<_>>()}))
-            } else if name == "list_launch_options" && args["provider"] == "omp" {
-                let mut options = backend.call(name, args)?;
-                let profiles = options["profiles"].as_array_mut().unwrap();
-                let pinned = profiles.pop().unwrap();
-                profiles.extend((0..5).map(|i| {
-                    json!({
-                        "name":format!("native-{i}"),"label":format!("native-{i}"),
-                        "description":"Native profile","source":"fixture"
-                    })
-                }));
-                profiles.push(pinned);
-                Ok(options)
             } else {
                 backend.call(name, args)
             }
@@ -16126,33 +15953,9 @@ mod tests {
             .handle(&wizard_click(&harness, dest.clone(), "project-7"))
             .unwrap();
         router
-            .handle(&wizard_click(&harness, dest.clone(), "OMP (default)"))
-            .unwrap();
-        let stale_default = wizard_click(&harness, dest.clone(), "default");
-        router
-            .handle(&wizard_click(&harness, dest.clone(), "Next"))
-            .unwrap();
-        // A previous-page receipt cannot select an off-page profile.
-        router.handle(&stale_default).unwrap();
-        // Changing harness re-discovers native definitions and resets pagination.
-        router
-            .handle(&wizard_click(&harness, dest.clone(), "Back"))
-            .unwrap();
-        router
-            .handle(&wizard_click(&harness, dest.clone(), "codex"))
-            .unwrap();
-        router
-            .handle(&wizard_click(&harness, dest.clone(), "Back"))
-            .unwrap();
-        router
-            .handle(&wizard_click(&harness, dest.clone(), "OMP (default)"))
-            .unwrap();
-        router
-            .handle(&wizard_click(&harness, dest.clone(), "Next"))
-            .unwrap();
-        router
             .handle(&wizard_click(&harness, dest.clone(), "pinned"))
             .unwrap();
+        router.configure_sessions(crate::session_profiles::Settings::default());
         router
             .handle(&wizard_click(&harness, dest, "Start"))
             .unwrap();
@@ -16166,7 +15969,6 @@ mod tests {
             .clone();
         assert_eq!(create["tmux_session"], "running-handle-7");
         assert!(create["new_session_name"].is_null());
-        assert_eq!(create["profile"], "pinned");
         drop(router);
         let mut router = open(
             directory.path().join("state.json"),
@@ -16176,9 +15978,9 @@ mod tests {
         );
         let shared = harness.clone();
         router.control = Backend::Script(Box::new(move |name, args| {
-            ensure!(name == "bind_agent_launch", "Unexpected mutation");
-            assert_eq!(args["expected_launch_token"], "launch-exact");
-            assert_eq!(args["expected_server_key"], "server-exact");
+            ensure!(name == "bind_session_profile", "Unexpected mutation");
+            assert_eq!(args["session_profile"]["name"], "pinned");
+            assert_eq!(args["session_profile"]["tools"], json!(["read"]));
             shared.lock().calls.push((name.into(), args.clone()));
             Ok(json!({"bound":true,"id":args["id"]}))
         }));
@@ -16200,7 +16002,7 @@ mod tests {
                 .lock()
                 .calls
                 .iter()
-                .any(|(n, _)| n == "bind_agent_launch")
+                .any(|(n, _)| n == "bind_session_profile")
         );
         observed.pane = "%12".into();
         router
@@ -16212,7 +16014,7 @@ mod tests {
                 .lock()
                 .calls
                 .iter()
-                .filter(|(n, _)| n == "bind_agent_launch")
+                .filter(|(n, _)| n == "bind_session_profile")
                 .count(),
             1
         );
@@ -16267,12 +16069,12 @@ mod tests {
 
     #[test]
     fn session_wizard_replacements_and_bind_races_do_not_block_other_topics() {
-        for mismatch in ["process", "server", "provider", "bind-race", "bad-receipt"] {
+        for mismatch in ["process", "server", "bind-race", "bad-receipt"] {
             let (_directory, harness, mut router) = session_fixture();
             router.tick().unwrap();
             let dest = destination(None);
             wizard_begin(&mut router, dest.clone());
-            for choice in ["existing", "OMP (default)", "default", "Start"] {
+            for choice in ["existing", "default", "Start"] {
                 router
                     .handle(&wizard_click(&harness, dest.clone(), choice))
                     .unwrap();
@@ -16285,9 +16087,6 @@ mod tests {
             replacement["tmux_session_id"] = json!("$7");
             replacement["window"] = json!("@9");
             replacement["pane"] = json!("%12");
-            if mismatch == "provider" {
-                replacement["provider"] = json!("codex");
-            }
             replacement["launch_token"] = json!(if mismatch == "process" {
                 "replacement-token"
             } else {
@@ -16313,7 +16112,7 @@ mod tests {
                     Backend::Script(Box::new(|_, _| bail!("backend replaced"))),
                 );
                 router.control = Backend::Script(Box::new(move |name, args| {
-                    if name == "bind_agent_launch" {
+                    if name == "bind_session_profile" {
                         if mismatch == "bind-race" {
                             bail!("launch replaced after discovery");
                         }
@@ -16346,13 +16145,13 @@ mod tests {
                     .count(),
                 1
             );
-            if matches!(mismatch, "process" | "server" | "provider") {
+            if matches!(mismatch, "process" | "server") {
                 assert!(
                     !harness
                         .lock()
                         .calls
                         .iter()
-                        .any(|(n, _)| n == "bind_agent_launch")
+                        .any(|(n, _)| n == "bind_session_profile")
                 );
             }
         }
@@ -16382,9 +16181,6 @@ mod tests {
         router.handle(&stale_menu).unwrap();
         router
             .handle(&wizard_click(&harness, dest.clone(), "existing"))
-            .unwrap();
-        router
-            .handle(&wizard_click(&harness, dest.clone(), "OMP (default)"))
             .unwrap();
         router
             .handle(&wizard_click(&harness, dest.clone(), "default"))
