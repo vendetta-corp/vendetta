@@ -537,6 +537,14 @@ impl Transport for Telegram {
         Ok(rendering::render_progress(text))
     }
 
+    fn render_styled(&self, text: &super::StyledText) -> Result<Vec<Rendered>> {
+        Ok(rendering::render_styled(text))
+    }
+
+    fn render_progress_footer(&self, text: &str, footer: &super::StyledText) -> Result<Rendered> {
+        Ok(rendering::render_progress_footer(text, footer))
+    }
+
     fn acknowledge_input(
         &mut self,
         destination: &Destination,

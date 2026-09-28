@@ -888,10 +888,13 @@ when the last consumed, identified record is found unchanged and unambiguous wit
 the bounded recovery scan. Unknown replacements still baseline without replay.
 
 OMP's native todo list stays **at the bottom of the progress message**, after all
-commentary/reasoning, on creation and every edit. Status icons are `✓` done,
-`▶` working, `○` pending, `⚠` blocked, and `⊘` abandoned. Long plans show a compact
-active-phase summary; `/todo` retrieves the full current plan. Finishing a turn
-does not mark unfinished tasks complete.
+commentary/reasoning, on creation and every edit. Telegram separates it with a
+divider, a bold completion count, and bold inline phase labels. Up to four short
+task previews show working and blocked tasks first, then pending tasks. Long
+labels end with `…`; `/todo` retrieves the complete plan with separate phase
+headings. Task text stays literal, and commentary formatting cannot spill into
+the checklist. Status icons are `✓` done, `▶` working, `○` pending, `⚠` blocked,
+and `⊘` abandoned. Finishing a turn does not mark unfinished tasks complete.
 
 Only committed native todo state is shown; failed mutations leave the displayed
 plan unchanged. Task text stays in memory, never in Muxscope's checkpoints.

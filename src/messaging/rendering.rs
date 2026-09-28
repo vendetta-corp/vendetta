@@ -304,6 +304,10 @@ pub(super) fn render(text: &str, format: Format) -> Vec<Rendered> {
         },
         Format::Markdown => markdown(text, false),
     };
+    render_document(document, prefix, limit)
+}
+
+fn render_document(document: Document, prefix: &str, limit: usize) -> Vec<Rendered> {
     let mut chunks = Vec::new();
     let mut byte_start = 0;
     let mut unit_start = 0;
@@ -346,13 +350,60 @@ pub(super) fn render(text: &str, format: Format) -> Vec<Rendered> {
     chunks
 }
 
+fn literal_document(text: &super::super::StyledText) -> Document {
+    Document {
+        text: text.text.clone(),
+        units: text.units,
+        spans: text
+            .bold
+            .iter()
+            .map(|&(start, end)| Span {
+                start,
+                end,
+                style: Style::Bold,
+            })
+            .collect(),
+        ..Document::default()
+    }
+}
+
+pub(super) fn render_styled(text: &super::super::StyledText) -> Vec<Rendered> {
+    render_document(literal_document(text), "", MAX_UNITS)
+}
+
+pub(super) fn render_progress_footer(text: &str, footer: &super::super::StyledText) -> Rendered {
+    progress_document(text, Some(footer))
+}
+
 pub(super) fn render_progress(text: &str) -> Rendered {
+    progress_document(text, None)
+}
+
+fn progress_document(text: &str, footer: Option<&super::super::StyledText>) -> Rendered {
     let mut document = markdown(text, true);
     // An opening fence or another incomplete construct can render no text yet.
     // Keep it literal until the next edit supplies content, rather than sending
     // an empty Telegram message and marking its delivery uncertain.
     if document.text.is_empty() {
         document.push(text);
+    }
+    // Literal footer spans are appended only after parsing has ended, so an open
+    // fence/quote in commentary cannot consume or style the plan.
+    if let Some(footer) = footer {
+        document.active.clear();
+        document.pending_breaks = 0;
+        if !document.text.is_empty() {
+            document.push("\n\n");
+        }
+        let offset = document.units;
+        document.push(&footer.text);
+        document
+            .spans
+            .extend(footer.bold.iter().map(|&(start, end)| Span {
+                start: offset + start,
+                end: offset + end,
+                style: Style::Bold,
+            }));
     }
     let mut start = document.text.len();
     let mut units = 0;
@@ -590,5 +641,103 @@ mod tests {
         let content = render_progress("```rust\nlet x = 1;");
         assert_eq!(content.payload["text"], "let x = 1;");
         assert_eq!(entity_text(&content, "pre"), ["let x = 1;"]);
+    }
+
+    #[test]
+    fn literal_todo_labels_never_create_markdown_or_html_entities() {
+        let phase = "<b>**😀 phase**</b>";
+        let task = "[click](https://evil.invalid) `code` <i>text</i> **bold**";
+        let mut footer = super::super::super::StyledText::default();
+        footer.push("────────\n");
+        footer.push_bold("Todo — 0/1 done");
+        footer.push("\n▶ ");
+        footer.push_bold(phase);
+        footer.push(": ");
+        footer.push(task);
+        let rendered = render_progress_footer("body 😀", &footer);
+        assert_eq!(
+            rendered.payload["text"],
+            format!("body 😀\n\n{}", footer.text)
+        );
+        assert_eq!(entity_text(&rendered, "bold"), ["Todo — 0/1 done", phase]);
+        assert!(
+            rendered.payload["entities"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|entity| entity["type"] == "bold")
+        );
+        assert!(rendered.payload.get("parse_mode").is_none());
+    }
+
+    #[test]
+    fn footer_is_isolated_from_open_fences_and_quotes_with_utf16_offsets() {
+        let mut footer = super::super::super::StyledText::default();
+        footer.push("────────\n");
+        footer.push_bold("Todo — 0/1 done");
+        footer.push("\n⚠ ");
+        footer.push_bold("Phase 😀");
+        footer.push(": task 😀");
+        for source in [
+            format!("```rust\n{}", "😀 body ".repeat(1000)),
+            format!("> {}", "😀 reasoning ".repeat(1000)),
+            format!("**{}**", "😀 commentary ".repeat(1000)),
+        ] {
+            let rendered = render_progress_footer(&source, &footer);
+            let text = rendered.payload["text"].as_str().unwrap();
+            let units = text.encode_utf16().count();
+            assert!(units <= MAX_UNITS);
+            assert!(text.ends_with(&footer.text));
+            let footer_start = units - footer.units;
+            for entity in rendered.payload["entities"].as_array().unwrap() {
+                let start = entity["offset"].as_u64().unwrap() as usize;
+                let end = start + entity["length"].as_u64().unwrap() as usize;
+                assert!(end <= units);
+                assert!(end <= footer_start || (start >= footer_start && entity["type"] == "bold"));
+            }
+            let bold = entity_text(&rendered, "bold");
+            assert!(bold.iter().any(|text| text == "Todo — 0/1 done"));
+            assert!(bold.iter().any(|text| text == "Phase 😀"));
+            // Decoding every span detects offsets splitting an astral character.
+            for kind in ["bold", "pre", "blockquote"] {
+                entity_text(&rendered, kind);
+            }
+        }
+    }
+
+    #[test]
+    fn full_literal_plan_preserves_all_text_and_phase_spans_across_chunks() {
+        let mut plan = super::super::super::StyledText::default();
+        plan.push_bold("Todo");
+        plan.push("\n\n");
+        let phase = format!("😀 {}", "<b>**phase**</b> ".repeat(500));
+        plan.push_bold(&phase);
+        plan.push("\n⊘ ");
+        plan.push(&format!(
+            " \t[task](https://evil.invalid)\n{}\n  ",
+            "😀".repeat(5000)
+        ));
+        let chunks = render_styled(&plan);
+        assert_eq!(joined(&chunks), plan.text);
+        let mut bold = String::new();
+        for chunk in chunks {
+            assert!(
+                chunk.payload["text"]
+                    .as_str()
+                    .unwrap()
+                    .encode_utf16()
+                    .count()
+                    <= MAX_UNITS
+            );
+            assert!(
+                chunk.payload["entities"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|entity| entity["type"] == "bold")
+            );
+            bold.extend(entity_text(&chunk, "bold"));
+        }
+        assert_eq!(bold, format!("Todo{phase}"));
     }
 }

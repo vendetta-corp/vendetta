@@ -17,6 +17,42 @@ use std::path::PathBuf;
 const QUESTION_REPLY_PREFIX: &str = "Muxscope question reply:\n";
 const QUESTION_PREFIX: &str = "Muxscope question:\n";
 
+/// Literal text with explicit UTF-16 bold ranges, never parsed as user Markdown.
+#[derive(Default)]
+pub(crate) struct StyledText {
+    text: String,
+    bold: Vec<(usize, usize)>,
+    units: usize,
+}
+
+impl StyledText {
+    fn push(&mut self, text: &str) {
+        self.text.push_str(text);
+        self.units += text.encode_utf16().count();
+    }
+
+    fn push_bold(&mut self, text: &str) {
+        let start = self.units;
+        self.push(text);
+        if self.units > start {
+            self.bold.push((start, self.units));
+        }
+    }
+}
+
+fn utf16_tail(text: &str, limit: usize) -> &str {
+    let mut units = 0;
+    let mut start = text.len();
+    for (offset, ch) in text.char_indices().rev() {
+        if units + ch.len_utf16() > limit {
+            break;
+        }
+        units += ch.len_utf16();
+        start = offset;
+    }
+    &text[start..]
+}
+
 pub(crate) const MAX_DOCUMENT_BYTES: usize = 20 * 1024 * 1024;
 
 #[derive(Clone, Default, Deserialize)]
@@ -307,6 +343,17 @@ pub(crate) trait Transport: Send {
     fn delete_topic(&mut self, destination: &Destination) -> Result<()>;
     fn render(&self, text: &str, format: Format) -> Result<Vec<Rendered>>;
     fn render_progress(&self, text: &str) -> Result<Rendered>;
+    fn render_styled(&self, text: &StyledText) -> Result<Vec<Rendered>> {
+        self.render(&text.text, Format::Plain)
+    }
+    fn render_progress_footer(&self, text: &str, footer: &StyledText) -> Result<Rendered> {
+        let separator = if text.is_empty() { "" } else { "\n\n" };
+        let text = utf16_tail(
+            text,
+            4000usize.saturating_sub(footer.units + separator.len()),
+        );
+        self.render_progress(&format!("{text}{separator}{}", footer.text))
+    }
     fn send(&mut self, destination: &Destination, message: &Rendered) -> Result<()>;
     fn send_tracked(&mut self, destination: &Destination, message: &Rendered) -> Result<String>;
     fn edit(

@@ -250,99 +250,89 @@ struct Todos {
 }
 
 impl TodoPlan {
-    fn full(&self) -> String {
-        let mut text = String::from("Todo");
+    fn full(&self) -> super::StyledText {
+        let mut text = super::StyledText::default();
+        text.push_bold("Todo");
         for phase in &self.phases {
-            text.push('\n');
-            text.push_str(&phase.name);
+            text.push("\n\n");
+            text.push_bold(&phase.name);
             for item in &phase.items {
-                text.push_str(&format!("\n{} {}", item.status.icon(), item.text));
+                text.push("\n");
+                text.push(item.status.icon());
+                text.push(" ");
+                text.push(&item.text);
             }
         }
         text
     }
 
-    fn compact(&self) -> String {
-        let units = 4 + self
+    fn compact(&self) -> super::StyledText {
+        let count = self
             .phases
             .iter()
-            .map(|phase| {
-                1 + phase.name.encode_utf16().count()
-                    + phase
-                        .items
-                        .iter()
-                        .map(|item| 3 + item.text.encode_utf16().count())
-                        .sum::<usize>()
-            })
+            .map(|phase| phase.items.len())
             .sum::<usize>();
-        if units <= 1800 {
-            return self.full();
-        }
-        let count = self.phases.iter().flat_map(|p| &p.items).count();
         let done = self
             .phases
             .iter()
-            .flat_map(|p| &p.items)
-            .filter(|i| i.status == TodoStatus::Done)
+            .flat_map(|phase| &phase.items)
+            .filter(|item| item.status == TodoStatus::Done)
             .count();
-        let current = [
+        let mut text = super::StyledText::default();
+        text.push("────────\n");
+        text.push_bold(&format!("Todo — {done}/{count} done"));
+        let mut shown = 0;
+        let mut shortened = false;
+        for status in [
             TodoStatus::InProgress,
             TodoStatus::Blocked,
             TodoStatus::Pending,
-        ]
-        .iter()
-        .find_map(|status| {
-            self.phases.iter().find_map(|phase| {
-                phase
-                    .items
-                    .iter()
-                    .find(|item| item.status == *status)
-                    .map(|item| (phase, item))
-            })
-        });
-        let mut text = format!("Todo — {done}/{count} done");
-        if let Some((phase, item)) = current {
-            text.push_str(&format!(
-                "\n{}\n{} {}",
-                utf16_prefix(&phase.name, 300),
-                item.status.icon(),
-                utf16_prefix(&item.text, 1000)
-            ));
+            TodoStatus::Done,
+            TodoStatus::Abandoned,
+        ] {
+            for phase in &self.phases {
+                for item in &phase.items {
+                    if item.status != status || shown == 4 {
+                        continue;
+                    }
+                    let (phase_name, phase_shortened) = todo_preview(&phase.name, 24);
+                    let (task, task_shortened) = todo_preview(&item.text, 80);
+                    shortened |= phase_shortened || task_shortened;
+                    text.push("\n");
+                    text.push(item.status.icon());
+                    text.push(" ");
+                    text.push_bold(&phase_name);
+                    text.push(": ");
+                    text.push(&task);
+                    shown += 1;
+                }
+            }
         }
-        text.push_str("\n/todo — full current plan");
+        if shortened || shown < count || self.phases.iter().any(|phase| phase.items.is_empty()) {
+            text.push("\n/todo — full current plan");
+        }
         text
     }
 }
 
-fn utf16_prefix(text: &str, limit: usize) -> &str {
+fn todo_preview(text: &str, limit: usize) -> (String, bool) {
+    let mut preview = String::new();
     let mut units = 0;
-    for (offset, ch) in text.char_indices() {
-        units += ch.len_utf16();
-        if units > limit {
-            return &text[..offset];
+    for (index, word) in text.split_whitespace().enumerate() {
+        for ch in (index > 0).then_some(' ').into_iter().chain(word.chars()) {
+            if units + ch.len_utf16() > limit {
+                while units > limit - 1 {
+                    units -= preview.pop().expect("nonempty preview").len_utf16();
+                }
+                preview.push('…');
+                return (preview, true);
+            }
+            preview.push(ch);
+            units += ch.len_utf16();
         }
     }
-    text
-}
-
-fn progress_composite(commentary: &str, todos: Option<&TodoPlan>) -> String {
-    let todo = todos.map(TodoPlan::compact).unwrap_or_default();
-    let separator = if !commentary.is_empty() && !todo.is_empty() {
-        "\n\n"
-    } else {
-        ""
-    };
-    let budget = 4000 - todo.encode_utf16().count() - separator.len();
-    let mut units = 0;
-    let mut start = commentary.len();
-    for (offset, ch) in commentary.char_indices().rev() {
-        if units + ch.len_utf16() > budget {
-            break;
-        }
-        units += ch.len_utf16();
-        start = offset;
-    }
-    format!("{}{separator}{todo}", &commentary[start..])
+    let changed = preview != text;
+    (preview, changed)
 }
 
 #[derive(Deserialize, Serialize)]
@@ -1975,11 +1965,16 @@ impl Router {
         // Initial native plans are baselined; only new commentary or an authoritative
         // plan change may publish. Task text never enters the durable receipt.
         let changed = !live.text.is_empty() || live.todo_dirty;
-        let mut composite = progress_composite(&live.text, live.todos.as_ref());
-        if composite.is_empty() && live.todo_dirty && same_turn {
-            composite.push_str("No current plan.");
-        }
-        let start = !same_turn && changed && !composite.is_empty();
+        let footer = live.todos.as_ref().map(TodoPlan::compact);
+        let commentary = if live.text.is_empty() && footer.is_none() && live.todo_dirty && same_turn
+        {
+            "No current plan."
+        } else if footer.is_none() {
+            super::utf16_tail(&live.text, 4000)
+        } else {
+            &live.text
+        };
+        let start = !same_turn && changed && (!commentary.is_empty() || footer.is_some());
         if start {
             let destination = topic
                 .destination
@@ -1996,7 +1991,10 @@ impl Router {
                     && fresh.session_id == agent.session_id,
                 "Progress target changed"
             );
-            let rendered = self.transport.render_progress(&composite)?;
+            let rendered = match &footer {
+                Some(footer) => self.transport.render_progress_footer(commentary, footer)?,
+                None => self.transport.render_progress(commentary)?,
+            };
             let checksum = fingerprint(std::slice::from_ref(&rendered), &[])?;
             self.state.topics[index].running = Some(RunningMessage {
                 process_key: agent.process_key.clone(),
@@ -2025,7 +2023,7 @@ impl Router {
         };
         if running.process_key != agent.process_key
             || !changed
-            || composite.is_empty()
+            || (commentary.is_empty() && footer.is_none())
             || running
                 .turn_id
                 .as_ref()
@@ -2043,7 +2041,10 @@ impl Router {
             .message_id
             .clone()
             .context("Missing running-message receipt")?;
-        let rendered = self.transport.render_progress(&composite)?;
+        let rendered = match &footer {
+            Some(footer) => self.transport.render_progress_footer(commentary, footer)?,
+            None => self.transport.render_progress(commentary)?,
+        };
         let checksum = fingerprint(std::slice::from_ref(&rendered), &[])?;
         if live.sent.as_deref() == Some(&checksum) {
             live.todo_dirty = false;
@@ -3213,14 +3214,17 @@ impl Router {
             let agent = self.target(&key, false)?;
             ensure!(agent.process_key == process, "Todo topic target changed");
             let snapshot = self.read_todos(&agent)?;
-            let text = if !snapshot.supported {
-                "This harness does not support authoritative todos.".to_owned()
-            } else if let Some(plan) = snapshot.todos {
-                plan.full()
-            } else {
-                "No current plan.".to_owned()
-            };
-            return self.notice(&update.destination, &text);
+            if !snapshot.supported {
+                return self.notice(
+                    &update.destination,
+                    "This harness does not support authoritative todos.",
+                );
+            }
+            if let Some(plan) = snapshot.todos {
+                let parts = self.transport.render_styled(&plan.full())?;
+                return self.notice_parts(&update.destination, &parts);
+            }
+            return self.notice(&update.destination, "No current plan.");
         }
         if command == Some("/agents") {
             let agents = self.discover()?;
@@ -12569,25 +12573,81 @@ mod tests {
     }
 
     #[test]
-    fn todo_composite_reserves_unicode_suffix_and_compacts_long_plans() {
-        let plan: TodoPlan = serde_json::from_value(todo_plan("Ship 😀", "in_progress")).unwrap();
-        let composite = progress_composite(&"😀".repeat(4000), Some(&plan));
-        assert!(composite.encode_utf16().count() <= 4000);
-        assert!(composite.ends_with("\n\nTodo\nImplementation\n▶ Ship 😀"));
-        let long: TodoPlan = serde_json::from_value(json!({"phases":[{
-            "name":"Active 😀".repeat(100), "items":[
-                {"text":"done", "status":"done"},
-                {"text":"abandoned", "status":"abandoned"},
-                {"text":"😀".repeat(4000), "status":"blocked"}
+    fn todo_preview_bounds_and_prioritizes_without_changing_plan() {
+        let plan: TodoPlan = serde_json::from_value(json!({"phases":[{
+            "name": "Phase 😀".repeat(20), "items":[
+                {"text":"completed", "status":"done"},
+                {"text":"pending one", "status":"pending"},
+                {"text":"pending two", "status":"pending"},
+                {"text":"pending three", "status":"pending"},
+                {"text":"active task", "status":"in_progress"},
+                {"text":format!("blocked {}", "😀".repeat(100)), "status":"blocked"}
             ]
         }]}))
         .unwrap();
-        let compact = progress_composite(&"x".repeat(8000), Some(&long));
-        assert!(compact.encode_utf16().count() <= 4000);
-        assert!(compact.contains("Todo — 1/3 done"));
-        assert!(compact.contains("⚠ "));
-        assert!(compact.ends_with("/todo — full current plan"));
-        assert!(long.full().contains("⊘ abandoned"));
+        let original = plan.clone();
+        let compact = plan.compact();
+        let rows: Vec<_> = compact
+            .text
+            .lines()
+            .filter(|line| {
+                ["▶", "⚠", "○", "✓", "⊘"]
+                    .iter()
+                    .any(|icon| line.starts_with(*icon))
+            })
+            .collect();
+        assert_eq!(rows.len(), 4);
+        assert!(rows[0].starts_with("▶"));
+        assert!(rows[1].starts_with("⚠"));
+        assert!(rows[2..].iter().all(|line| line.starts_with("○")));
+        for row in rows {
+            let (phase, task) = row.split_once(": ").unwrap();
+            assert!(phase.encode_utf16().count() <= 26);
+            assert!(task.encode_utf16().count() <= 80);
+        }
+        assert!(compact.text.contains('…'));
+        assert!(compact.text.contains("/todo"));
+        assert!(!compact.text.contains("completed"));
+        assert!(plan == original);
+        for source in [
+            "😀".repeat(40),
+            " \tline\n next  ".to_owned(),
+            "x".repeat(80),
+        ] {
+            let (preview, changed) = todo_preview(&source, 80);
+            assert!(preview.encode_utf16().count() <= 80);
+            assert_eq!(changed, preview != source);
+        }
+        let (preview, shortened) = todo_preview(&"😀".repeat(41), 80);
+        assert!(shortened);
+        assert_eq!(preview, format!("{}…", "😀".repeat(39)));
+        let (preview, shortened) = todo_preview(" \tline\n next  ", 80);
+        assert!(shortened);
+        assert_eq!(preview, "line next");
+    }
+
+    #[test]
+    fn todo_full_preserves_original_labels_and_all_statuses() {
+        let phase = "  <b>**😀 phase**</b>\nsecond line ";
+        let task = format!(
+            " \t[click](https://evil.invalid) `code`\n{}\n  ",
+            "😀".repeat(4000)
+        );
+        let plan: TodoPlan = serde_json::from_value(json!({"phases":[{
+            "name":phase, "items":[
+                {"text":task, "status":"blocked"},
+                {"text":"finished", "status":"done"},
+                {"text":"stopped", "status":"abandoned"}
+            ]
+        }]}))
+        .unwrap();
+        let full = plan.full();
+        assert!(full.text.contains(phase));
+        assert!(full.text.contains(&task));
+        assert!(full.text.contains("⚠ "));
+        assert!(full.text.contains("✓ finished"));
+        assert!(full.text.contains("⊘ stopped"));
+        assert!(!full.text.contains('…'));
     }
 
     #[test]
@@ -12600,10 +12660,6 @@ mod tests {
         harness.lock().todos = Some(todo_plan("Private task", "in_progress"));
         router.tick().unwrap();
         let receipt = harness.lock().tracked[0].clone();
-        assert_eq!(
-            harness.lock().sent.last().unwrap()["text"],
-            "Todo\nImplementation\n▶ Private task"
-        );
         commentary(&harness, "turn-1", "Later commentary");
         allow_progress_edit(&mut router);
         router.tick().unwrap();
@@ -12611,21 +12667,34 @@ mod tests {
             let h = harness.lock();
             let edit = h.edits.last().unwrap();
             assert_eq!((&edit.0, &edit.1), (&receipt.0, &receipt.1));
-            assert_eq!(
-                edit.2["text"],
-                "Later commentary\n\nTodo\nImplementation\n▶ Private task"
-            );
+            let text = edit.2["text"].as_str().unwrap();
+            assert!(text.find("Later commentary").unwrap() < text.find("Private task").unwrap());
+            assert!(text.ends_with("Private task"));
         }
         harness.lock().todos = Some(todo_plan("Private task", "blocked"));
         harness.lock().agents[0]["state"] = json!("input");
         router.tick().unwrap();
         assert!(
-            harness.lock().edits.last().unwrap().2["text"]
-                .as_str()
+            router.live_text["conversation-a"]
+                .todos
+                .as_ref()
                 .unwrap()
-                .ends_with("⚠ Private task"),
+                .phases[0]
+                .items[0]
+                .status
+                == TodoStatus::Blocked,
             "final state must not complete tasks"
         );
+        {
+            let h = harness.lock();
+            let text = h.edits.last().unwrap().2["text"].as_str().unwrap();
+            let row = text
+                .lines()
+                .find(|row| row.contains("Private task"))
+                .unwrap();
+            assert!(row.starts_with("⚠"));
+            assert!(!row.contains("✓"));
+        }
         harness.lock().todos = Some(Value::Null);
         router.tick().unwrap();
         assert_eq!(
@@ -12708,7 +12777,10 @@ mod tests {
         router.tick().unwrap();
         assert!(mutations(&harness).is_empty());
         assert!(harness.lock().tracked.is_empty());
-        let expected = serde_json::from_value::<TodoPlan>(plan).unwrap().full();
+        let expected = serde_json::from_value::<TodoPlan>(plan)
+            .unwrap()
+            .full()
+            .text;
         assert!(
             harness
                 .lock()
@@ -12739,14 +12811,14 @@ mod tests {
             router.tick().unwrap();
             assert!(harness.lock().edits.is_empty());
         }
-        assert_eq!(
-            router.live_text["conversation-a"]
-                .todos
-                .as_ref()
-                .unwrap()
-                .full(),
-            "Todo\nImplementation\n⚠ Valid"
-        );
+        let retained = &router.live_text["conversation-a"]
+            .todos
+            .as_ref()
+            .unwrap()
+            .phases[0]
+            .items[0];
+        assert_eq!(retained.text, "Valid");
+        assert!(retained.status == TodoStatus::Blocked);
     }
 
     #[test]

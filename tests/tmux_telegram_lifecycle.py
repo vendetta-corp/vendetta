@@ -40,6 +40,12 @@ WIZARD_TEST = 'messaging::router::lifecycle_smoke::telegram_owned_session_wizard
 PROMPT = 'Resume this exact stopped conversation. Literal #{pane_id}; once.'
 TODO_PROMPT = 'OWNED_NATIVE_TODO_SEQUENCE'
 TODO_TASKS = ['OWNED_TODO_DONE', 'OWNED_TODO_ACTIVE', 'OWNED_TODO_BLOCKED', 'OWNED_TODO_PENDING']
+TODO_LONG_PHASE = 'Owned 🧪 <b>literal</b> phase with a deliberately long descriptive name'
+TODO_LONG_TASK = (
+    'OWNED_TODO_LONG 🧪 <b>literal</b> [not a link](https://example.invalid) '
+    '**not bold** `not code` retain every original word when retrieving the complete native plan'
+)
+TODO_TASKS.append(TODO_LONG_TASK)
 TODO_COMMENTS = ['OWNED_TODO_COMMENT_BEFORE', 'OWNED_TODO_COMMENT_LATER',
                  'OWNED_TODO_COMMENT_BLOCK', 'OWNED_TODO_COMMENT_REJECT']
 TODO_FINAL = 'OWNED_TODO_FINAL'
@@ -189,7 +195,7 @@ def main():
                 assert stage < len(todo_gates), 'Native todo sequence unexpectedly replayed'
                 if stage == 0:
                     assert any(t['function']['name'] == 'todo' for t in request.get('tools', []))
-                    emit({'role': 'assistant', 'content': TODO_COMMENTS[0]})
+                    emit({'role': 'assistant', 'content': '> ' + TODO_COMMENTS[0]})
                 if stage:
                     assert todo_gates[stage].wait(40), f'Todo stage {stage} observation timed out'
                 if stage == 5:
@@ -197,10 +203,14 @@ def main():
                     emit({}, 'stop')
                 else:
                     if 2 <= stage <= 4:
-                        emit({'role': 'assistant', 'content': TODO_COMMENTS[stage - 1]})
+                        comment = TODO_COMMENTS[stage - 1]
+                        emit({'role': 'assistant',
+                              'content': '\n\n' + ('```text\n' if stage == 4 else '> ') + comment})
                     operations = [
                         {'op': 'view'},
-                        {'op': 'init', 'list': [{'phase': 'Owned phase', 'items': TODO_TASKS}]},
+                        {'op': 'init', 'list': [
+                            {'phase': 'Owned phase', 'items': TODO_TASKS[:4]},
+                            {'phase': TODO_LONG_PHASE, 'items': [TODO_LONG_TASK]}]},
                         {'op': 'done', 'task': TODO_TASKS[0]},
                         {'op': 'block', 'task': TODO_TASKS[2], 'reason': 'Owned dependency'},
                         {'op': 'done', 'task': 'OWNED_TODO_MISSING_TASK'},
@@ -550,7 +560,69 @@ def main():
                 inject(TODO_PROMPT)
 
                 def plain(payload):
-                    return html.unescape(re.sub(r'<[^>]*>', '', payload['text']))
+                    # Entity payloads already contain literal text, including untrusted HTML.
+                    if payload.get('parse_mode') == 'HTML':
+                        return html.unescape(re.sub(r'<[^>]*>', '', payload['text']))
+                    return payload['text']
+
+                def units(text):
+                    return len(text.encode('utf-16-le')) // 2
+
+                def entity_text(payload, entity):
+                    encoded = plain(payload).encode('utf-16-le')
+                    start = entity['offset'] * 2
+                    return encoded[start:start + entity['length'] * 2].decode('utf-16-le')
+
+                def assert_todo_entities(payload, full=False):
+                    text = plain(payload)
+                    assert 'parse_mode' not in payload, 'Todo must use explicit Telegram entities'
+                    assert units(text) <= 4000, 'Rendered Telegram message exceeds budget'
+                    entities = payload.get('entities', [])
+                    for entity in entities:
+                        assert 0 <= entity['offset'] < units(text)
+                        assert 0 < entity['length'] <= units(text) - entity['offset']
+                        entity_text(payload, entity)  # Also rejects split UTF-16 surrogate pairs.
+                    headings = [entity for entity in entities if entity['type'] == 'bold'
+                                and entity_text(payload, entity).startswith('Todo')]
+                    assert len(headings) == 1, 'Expected one bold Todo heading'
+                    heading = headings[0]
+                    start = heading['offset']
+                    footer = text.encode('utf-16-le')[start * 2:].decode('utf-16-le')
+                    for entity in entities:
+                        if entity['offset'] + entity['length'] > start:
+                            assert entity['type'] in ('bold', 'bot_command'), (
+                                'Task text inherited or injected formatting', entity)
+                            assert entity['offset'] >= start, 'Commentary entity crosses into Todo'
+                    phase_labels = [entity_text(payload, entity) for entity in entities
+                                    if entity['type'] == 'bold' and entity['offset'] > start]
+                    assert any('Owned phase' in label for label in phase_labels), phase_labels
+                    if full:
+                        assert phase_labels == ['Owned phase', TODO_LONG_PHASE], phase_labels
+                        assert '\n\n' in footer, 'Full plan needs clearly separated phases'
+                        return footer
+                    assert re.search(r'\d+\s*/\s*5', footer.splitlines()[0]), footer
+                    prefix = text.encode('utf-16-le')[:start * 2].decode('utf-16-le')
+                    divider = prefix.rstrip().splitlines()[-1]
+                    assert divider.strip() and not any(char.isalnum() for char in divider), (
+                        'Missing distinct divider after commentary', prefix)
+                    rows = [line for line in footer.splitlines()
+                            if line.startswith(('✓ ', '▶ ', '○ ', '⚠ ', '⊘ '))]
+                    assert len(rows) == 4, rows
+                    assert '/todo' in footer, 'Omitted tasks require full-plan hint'
+                    assert '/todo' in footer.splitlines()[-1], 'Todo is not the final segment'
+                    assert len(phase_labels) == len(rows), 'Each preview needs one bold phase label'
+                    for label in phase_labels:
+                        assert units(label.rstrip(':')) <= 24, label
+                        assert label == 'Owned phase' or (
+                            label.endswith('…') and TODO_LONG_PHASE.startswith(label[:-1])), label
+                    for row in rows:
+                        labels = [label for label in phase_labels if label in row]
+                        assert labels, 'Preview phase must be bold and inline with its task'
+                        assert units(row) <= 2 + 24 + 3 + 80, row
+                    for comment in TODO_COMMENTS:
+                        if comment in text:
+                            assert comment in prefix, 'Commentary appeared below Todo'
+                    return footer
 
                 receipt = None
 
@@ -575,24 +647,38 @@ def main():
 
                 def rendered(statuses, comment):
                     icons = {'done': '✓', 'in_progress': '▶', 'pending': '○', 'blocked': '⚠'}
-                    expected = [f'{icons[state]} {task}' for state, task in zip(statuses, TODO_TASKS)]
+                    priority = {'in_progress': 0, 'blocked': 1, 'pending': 2, 'done': 3}
+                    selected = sorted(range(len(statuses)), key=lambda i: priority[statuses[i]])[:4]
                     for payload in reversed(progress_edits()):
                         text = plain(payload)
-                        if comment not in text or not all(line in text for line in expected):
+                        if comment not in text or 'Todo' not in text:
+                            continue
+                        rows = [line for line in text.splitlines()
+                                if line.startswith(('✓ ', '▶ ', '○ ', '⚠ ', '⊘ '))]
+                        if len(rows) != 4 or any(
+                                not row.startswith(icons[statuses[i]] + ' ')
+                                or TODO_TASKS[i].split(' 🧪')[0] not in row
+                                for row, i in zip(rows, selected)):
                             continue
                         assert payload['message_id'] == receipt, 'Progress switched Telegram receipt'
-                        assert len(payload['text'].encode('utf-16-le')) // 2 <= 4000
-                        heading = text.rfind('Todo')
-                        assert heading > text.index(comment), text
-                        assert text.rstrip().endswith(expected[-1]), text
-                        assert all(text.index(line) > heading for line in expected), text
+                        footer = assert_todo_entities(payload)
+                        assert re.search(rf'\b{statuses.count("done")}\s*/\s*5\b',
+                                         footer.splitlines()[0]), footer
+                        for row, i in zip(rows, selected):
+                            if i < 4:
+                                assert row.endswith(TODO_TASKS[i]), 'Short title was rewritten'
+                            else:
+                                assert row.endswith('…') and TODO_LONG_TASK not in footer, row
+                                assert '<b>literal</b>' in row, 'Task HTML was interpreted'
+                        for i in set(range(len(statuses))) - set(selected):
+                            assert TODO_TASKS[i] not in footer, 'Preview exceeded task limit'
                         return payload
                     return None
 
                 expected_states = [
-                    ['in_progress', 'pending', 'pending', 'pending'],
-                    ['done', 'in_progress', 'pending', 'pending'],
-                    ['done', 'in_progress', 'blocked', 'pending'],
+                    ['in_progress', 'pending', 'pending', 'pending', 'pending'],
+                    ['done', 'in_progress', 'pending', 'pending', 'pending'],
+                    ['done', 'in_progress', 'blocked', 'pending', 'pending'],
                 ]
                 for stage, expected in enumerate(expected_states, 1):
                     wait_for(lambda: len(todo_requests) == stage + 2,
@@ -629,7 +715,7 @@ def main():
                 native_phases = results['owned-todo-tool-3']['details']['phases']
                 assert results['owned-todo-tool-4']['details']['phases'] == native_phases
                 assert [task['status'] for phase in native_phases for task in phase['tasks']] == [
-                    'completed', 'in_progress', 'blocked', 'pending']
+                    'completed', 'in_progress', 'blocked', 'pending', 'pending']
                 todo_gates[5].set()
 
                 def final_message():
@@ -653,8 +739,9 @@ def main():
                                                    and all(task in p.get('text', '') for task in TODO_TASKS)), None),
                                       '/todo did not retrieve the current native plan')
                 assert todo_reply['message_thread_id'] == thread_id
-                for icon, task in zip(('✓', '▶', '⚠', '○'), TODO_TASKS):
-                    assert f'{icon} {task}' in plain(todo_reply)
+                full_todo = assert_todo_entities(todo_reply, full=True)
+                for icon, task in zip(('✓', '▶', '⚠', '○', '○'), TODO_TASKS):
+                    assert f'{icon} {task}' in full_todo, 'Full plan changed original task text'
                 assert len(model_requests) == request_count, '/todo submitted a model request'
                 assert {p: p.read_bytes() for p in (root / 'sessions').rglob('*.jsonl')} == before_read
                 assert status()['todos'] == before_rejection
@@ -663,13 +750,10 @@ def main():
                 has_todo = False
                 for payload in edits:
                     text = plain(payload)
-                    assert len(payload['text'].encode('utf-16-le')) // 2 <= 4000
+                    assert units(text) <= 4000
                     has_todo = has_todo or any(task in text for task in TODO_TASKS)
                     if has_todo:
-                        assert all(task in text for task in TODO_TASKS), 'An edit removed live Todo'
-                        assert text.rstrip().endswith(f'○ {TODO_TASKS[-1]}'), text
-                        assert all(text.index(comment) < text.rfind('Todo')
-                                   for comment in TODO_COMMENTS if comment in text), text
+                        assert_todo_entities(payload)
                 for method, payload in api_requests[todo_api_start:]:
                     if method in ('sendMessage', 'editMessageText'):
                         assert not any(secret in payload.get('text', '') for secret in (
@@ -678,8 +762,8 @@ def main():
                     if path.is_file():
                         assert not any(task.encode() in path.read_bytes() for task in TODO_TASKS), path
                 probe.unlink()
-                print('PASS native todo success/rejection, bottom-anchored Unicode progress on exact receipt, '
-                      'separate final and read-only /todo; no task text in Muxscope state')
+                print('PASS native todo success/rejection, rich isolated bottom footer on exact receipt, '
+                      'four Unicode previews, literal full read-only /todo, separate final and private state')
 
                 # Documents remain inert bytes. All Telegram getFile and file
                 # requests terminate on the owned loopback fixture above.
