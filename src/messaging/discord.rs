@@ -1049,6 +1049,10 @@ impl Discord {
             reply_document: None,
             callback: None,
             history: None,
+            media_group_id: None,
+            album_invalid: false,
+            album: Vec::new(),
+            album_target: None,
         };
         if interaction {
             if data["type"] != 3
@@ -1260,6 +1264,10 @@ impl Discord {
             reply_photo: None,
             reply_document: None,
             callback: None,
+            media_group_id: None,
+            album_invalid: false,
+            album: Vec::new(),
+            album_target: None,
             history: Some(HistoryCursor {
                 destination: destination.clone(),
                 message_id,

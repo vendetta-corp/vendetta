@@ -49,6 +49,8 @@ EMPTY_DOCUMENT_CAPTION = 'OWNED_EMPTY_DOCUMENT_CAPTION'
 DOCUMENT_NAME = '../../OWNED_PRIVATE_FILE "quoted".bin'
 EMPTY_DOCUMENT_NAME = '../OWNED_ZERO_BYTE.txt'
 DOCUMENT_BYTES = b'OWNED_PRIVATE_FILE_CONTENT\x00\xff\r\nPK\x03\x04not an archive\n'
+HEIC_CAPTIONS = [f'OWNED_HEIC_CAPTION_{index} literal #{{pane_id}}; "quoted"\nline two'
+                 for index in range(3)]
 
 
 def test_binary(explicit):
@@ -102,6 +104,23 @@ def main():
             'file_name': f'OWNED_ORIGINAL_{index}.HEIC', 'mime_type': 'image/heic',
         }
     document_downloads = []
+    failed_file_ids = set()
+    update_batches = []
+
+    def native_album_prompts():
+        prompts = []
+        for path in (root / 'sessions').rglob('*.jsonl'):
+            for line in path.read_text().splitlines(keepends=True):
+                if not line.endswith('\n'):
+                    continue
+                message = json.loads(line).get('message', {})
+                if message.get('role') == 'user':
+                    content = message['content']
+                    text = content if isinstance(content, str) else '\n'.join(
+                        block.get('text', '') for block in content)
+                    if 'OWNED_ORIGINAL_' in text:
+                        prompts.append(text)
+        return prompts
 
     class Model(http.server.BaseHTTPRequestHandler):
         def log_message(self, *_args):
@@ -111,6 +130,20 @@ def main():
             request = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
             assert self.path == '/v1/chat/completions', self.path
             model_requests.append(request)
+            # Validate the very first album-bearing native request, not eventual
+            # accumulated context after three independently accepted prompts.
+            album_users = [message for message in request['messages']
+                           if message['role'] == 'user'
+                           and 'OWNED_ORIGINAL_' in json.dumps(message)]
+            if album_users:
+                try:
+                    assert len(album_users) == 1, 'Album split across owner prompts'
+                    for file_id in heic_ids:
+                        assert json.dumps(album_users[0]).count(
+                            document_files[file_id]['file_name']) == 1, (
+                                'First album request missing or duplicating a member')
+                except AssertionError as error:
+                    errors.append(f'Atomic native album request: {error}')
             self.send_response(200)
             self.send_header('Content-Type', 'text/event-stream')
             self.end_headers()
@@ -213,8 +246,20 @@ def main():
                                   'username': 'OwnedLifecycleBot'}
                     elif method == 'getUpdates':
                         result = [u for u in updates if u['update_id'] >= payload.get('offset', 0)]
+                        if result:
+                            update_batches.append((time.monotonic(),
+                                                   [u['update_id'] for u in result]))
                     elif method == 'getFile':
                         file_id = payload['file_id']
+                        if file_id in failed_file_ids:
+                            body = json.dumps({'ok': False, 'error_code': 400,
+                                               'description': 'Owned missing album member'}).encode()
+                            self.send_response(200)
+                            self.send_header('Content-Type', 'application/json')
+                            self.send_header('Content-Length', str(len(body)))
+                            self.end_headers()
+                            self.wfile.write(body)
+                            return
                         result = {**document_files[file_id], 'file_path': f'documents/{file_id}'}
                     elif method == 'createForumTopic':
                         result = {'message_thread_id': 100 + sum(
@@ -256,6 +301,16 @@ def main():
                         assert payload['is_big'] is False, payload
                         incoming = next(u['message'] for u in updates
                                         if u.get('message', {}).get('message_id') == payload['message_id'])
+                        if incoming.get('media_group_id') == 'owned-heic-album':
+                            if payload['reaction'] == [{'type': 'emoji', 'emoji': '👍'}]:
+                                assert all(file_id in document_downloads for file_id in heic_ids), (
+                                    'Album acknowledged before all originals downloaded')
+                                delivered = [stamp for stamp, batch in update_batches
+                                             if any(u['update_id'] in batch
+                                                    and u.get('message', {}).get('document', {}).get('file_id')
+                                                    == heic_ids[-1] for u in updates)]
+                                assert delivered and time.monotonic() - delivered[0] >= 2, (
+                                    'Album acknowledged before final member quiet boundary')
                         assert incoming['from'] == {'id': 42, 'is_bot': False}, incoming
                         result = True
                     elif method in ('editForumTopic', 'answerCallbackQuery'):
@@ -379,7 +434,8 @@ def main():
                 thread_id = int(topic['destination']['thread'])
 
                 def inject(text=None, confirmation=None, choice=None, owner=42, thread=None,
-                           document=None, reply_document=None, reply_owner=42, reply_thread=None):
+                           document=None, reply_document=None, reply_owner=42, reply_thread=None,
+                           media_group=None):
                     with lock:
                         sequence = len(updates) + 1
                         if text is not None or document is not None:
@@ -390,6 +446,8 @@ def main():
                                       **({'document': document_files[document],
                                           **({'caption': text} if text is not None else {})}
                                          if document is not None else {'text': text})}}
+                            if media_group is not None:
+                                update['message']['media_group_id'] = media_group
                             if reply_document is not None:
                                 update['message']['reply_to_message'] = {
                                     'message_id': 900, 'date': 1,
@@ -722,46 +780,45 @@ def main():
                 assert all(user_texts(model_requests[-1]).count(prompt) == 1 for prompt in document_prompts)
                 assert first_paths[0].read_bytes() == DOCUMENT_BYTES
 
-                # Telegram albums are separate updates sharing media_group_id.
-                # Submit all three together, without captions, as in an iPhone file upload.
+                # Each member arrives in a distinct getUpdates response, with
+                # later members resetting the quiet window before it expires.
                 heic_api_start = len(api_requests)
                 heic_download_start = len(document_downloads)
-                with lock:
-                    heic_sequences = []
-                    for file_id in heic_ids:
-                        sequence = len(updates) + 1
-                        heic_sequences.append(sequence)
-                        updates.append({'update_id': sequence, 'message': {
-                            'message_id': 1000 + sequence, 'date': 1,
-                            'chat': {'id': 42, 'type': 'private'},
-                            'message_thread_id': thread_id,
-                            'from': {'id': 42, 'is_bot': False},
-                            'media_group_id': 'owned-heic-album',
-                            'document': document_files[file_id],
-                        }})
-                wait_for(lambda: (status().get('offset') or 0) > heic_sequences[-1],
-                         'Grouped HEIC updates were not consumed')
+                heic_request_start = len(model_requests)
+                heic_sequences = []
+                for index, file_id in enumerate(heic_ids):
+                    heic_sequences.append(inject(
+                        HEIC_CAPTIONS[index], document=file_id, media_group='owned-heic-album'))
+                    time.sleep(0.35)
+                    assert len(model_requests) == heic_request_start, (
+                        'Partial album reached model before collection completed')
+                    assert document_downloads[heic_download_start:] == [], (
+                        'Partial album started native file submission')
+                    assert not any(method in ('getFile', 'setMessageReaction')
+                                   for method, _ in api_requests[heic_api_start:]), (
+                        'Album downloaded or acknowledged before quiet completion')
+                deliveries = [next((stamp for stamp, batch in update_batches if sequence in batch), None)
+                              for sequence in heic_sequences]
+                assert all(stamp is not None for stamp in deliveries)
+                assert all(0 < later - earlier < 2
+                           for earlier, later in zip(deliveries, deliveries[1:])), deliveries
+                assert all(sum(sequence in batch for sequence in heic_sequences) <= 1
+                           for _, batch in update_batches), 'Album was not split across responses'
 
-                def heic_model_context():
-                    if not model_requests:
-                        return None
-                    texts = []
-                    for message in model_requests[-1]['messages']:
-                        if message['role'] == 'user':
-                            content = message['content']
-                            texts.append(content if isinstance(content, str) else
-                                         '\n'.join(part.get('text', '') for part in content))
-                    combined = '\n'.join(texts)
-                    return combined if all(document_files[file_id]['file_name'] in combined
-                                           for file_id in heic_ids) else None
-
-                context = wait_for(heic_model_context, 'Not all three HEIC originals reached the native model')
-                wait_for(lambda: ready(resumed['pane']), 'Grouped HEIC native input did not finish')
+                wait_for(lambda: len(model_requests) > heic_request_start,
+                         'Collected HEIC album did not reach actual native model')
+                first_request = model_requests[heic_request_start]
+                album_prompts = [text for text in user_texts(first_request)
+                                 if 'OWNED_ORIGINAL_' in text]
+                assert len(album_prompts) == 1, 'First album request must contain ONE owner prompt'
+                context = album_prompts[0]
                 previous_position = -1
-                for file_id in heic_ids:
+                for file_id, caption in zip(heic_ids, HEIC_CAPTIONS):
                     filename = document_files[file_id]['file_name']
                     quoted_name = f'Original filename (quoted): {json.dumps(filename)}'
-                    assert context.count(quoted_name) == 1, 'HEIC original duplicated in native context'
+                    assert context.count(quoted_name) == 1, 'First request lost or duplicated HEIC member'
+                    assert context.count(f'Caption (quoted): {json.dumps(caption)}') == 1, (
+                        'Album caption changed')
                     position = context.index(quoted_name)
                     assert position > previous_position, 'HEIC original order changed'
                     previous_position = position
@@ -770,17 +827,78 @@ def main():
                     assert path.read_bytes() == document_bodies[file_id], 'HEIC original bytes changed'
                     assert path.stat().st_mode & 0o777 == 0o600
                     assert path.parent.stat().st_mode & 0o777 == 0o700
+                wait_for(lambda: any(method == 'sendMessage'
+                                     and f'OWNED_LIFECYCLE_REPLY_{heic_request_start + 1}' in payload['text']
+                                     for method, payload in api_requests[heic_api_start:]),
+                         'Album model final was not delivered')
+                wait_for(lambda: ready(resumed['pane']), 'Grouped HEIC native input did not finish')
                 assert document_downloads[heic_download_start:] == heic_ids
                 assert [(payload['message_id'], payload['reaction'])
                         for method, payload in api_requests[heic_api_start:]
                         if method == 'setMessageReaction'] == [
                             (1000 + sequence, [{'type': 'emoji', 'emoji': '👍'}])
                             for sequence in heic_sequences]
-                print('PASS three grouped captionless HEIC documents reach the actual native model in order, '
-                      'with each original filename and unchanged private file bytes exactly once')
+                # Provider todo continuations are not extra owner submissions.
+                # Every subsequent request must retain precisely the one album prompt.
+                for request in model_requests[heic_request_start:]:
+                    assert [text for text in user_texts(request) if 'OWNED_ORIGINAL_' in text] == [context]
+                assert native_album_prompts() == [context], 'Native session accepted more than one album prompt'
+                assert not errors, errors
+                print('PASS first native album request contains all three ordered HEIC originals '
+                      'and literal captions in ONE owner prompt; split responses stay quiet, '
+                      'all member acknowledgements follow full submission')
+
+                # A tombstoned group must not reopen for a newly arriving message.
+                # A rejected member must poison its entire new group, not submit siblings.
+                rejected_request_start = len(model_requests)
+                rejected_api_start = len(api_requests)
+                rejected_download_start = len(document_downloads)
+                inject('OWNED_LATE_ALBUM_MEMBER', document='owned-empty',
+                       media_group='owned-heic-album')
+                for overrides in ({'owner': 43}, {'thread': 999999}):
+                    inject('OWNED_UNAUTHORIZED_ALBUM', document='owned-empty',
+                           media_group='owned-ignored-album', **overrides)
+                time.sleep(2.5)
+                assert len(model_requests) == rejected_request_start, 'Late/unauthorized album submitted'
+                assert len(document_downloads) == rejected_download_start
+                assert not any(method == 'getFile'
+                               for method, _ in api_requests[rejected_api_start:])
+
+                failed_file_ids.add('owned-empty')
+                failed_api_start = len(api_requests)
+                for file_id in ('owned-document', 'owned-empty', 'owned-document'):
+                    inject('OWNED_FAILED_ALBUM', document=file_id, media_group='owned-failed-album')
+                wait_for(lambda: any(method == 'getFile' and payload['file_id'] == 'owned-empty'
+                                     for method, payload in api_requests[failed_api_start:]),
+                         'Failed album member was not exercised')
+                time.sleep(2.5)
+                assert len(model_requests) == rejected_request_start, 'Failed album submitted siblings'
+                assert not any(method == 'setMessageReaction'
+                               and payload['reaction'] == [{'type': 'emoji', 'emoji': '👍'}]
+                               for method, payload in api_requests[rejected_api_start:]), (
+                    'Rejected album claimed accepted member input')
+                failed_file_ids.clear()
+                failed_downloads = list(document_downloads)
+                # Even a now-downloadable late member cannot replay the failed group.
+                inject('OWNED_FAILED_ALBUM_LATE', document='owned-empty',
+                       media_group='owned-failed-album')
+                time.sleep(2.5)
+                status()
+                assert document_downloads == failed_downloads, 'Failed album late member downloaded again'
+                assert not any(method == 'setMessageReaction'
+                               and payload['reaction'] == [{'type': 'emoji', 'emoji': '👍'}]
+                               for method, payload in api_requests[rejected_api_start:]), (
+                    'Late failed album member claimed accepted input')
+                assert len(model_requests) == rejected_request_start, 'Failed album reopened after rejection'
+                assert native_album_prompts() == [context], 'Rejected album changed native owner input'
+                assert not errors, errors
+                print('PASS late tombstoned album, failed member and unrelated owner/topic '
+                      'never create a partial or replayed native prompt')
                 private_markers = (DOCUMENT_NAME, EMPTY_DOCUMENT_NAME, DOCUMENT_CAPTION,
                                    REPLY_DOCUMENT_CAPTION, EMPTY_DOCUMENT_CAPTION,
-                                   'OWNED_PRIVATE_FILE_CONTENT')
+                                   'OWNED_PRIVATE_FILE_CONTENT', *HEIC_CAPTIONS, *heic_ids,
+                                   *(document_files[file_id]['file_name'] for file_id in heic_ids),
+                                   'OWNED_FAILED_ALBUM', 'OWNED_LATE_ALBUM_MEMBER')
                 for path in (root / 'state/muxscope').rglob('*'):
                     if path.is_file() and path.suffix in ('.json', '.next'):
                         checkpoint = path.read_bytes()

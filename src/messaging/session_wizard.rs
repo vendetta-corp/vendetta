@@ -371,15 +371,21 @@ impl Router {
                 "Too many pending first messages"
             );
             ensure!(
-                update.text.as_ref().is_none_or(|text| text.len() <= 65536)
-                    && update.reply_photo.as_ref().is_none_or(|reply| reply
-                        .caption
-                        .as_ref()
-                        .is_none_or(|text| text.len() <= 65536))
-                    && update.reply_document.as_ref().is_none_or(|reply| reply
-                        .caption
-                        .as_ref()
-                        .is_none_or(|text| text.len() <= 65536)),
+                std::iter::once(update).chain(&update.album).all(|member| {
+                    member.text.as_ref().is_none_or(|text| text.len() <= 65536)
+                        && member.reply_photo.as_ref().is_none_or(|reply| {
+                            reply
+                                .caption
+                                .as_ref()
+                                .is_none_or(|text| text.len() <= 65536)
+                        })
+                        && member.reply_document.as_ref().is_none_or(|reply| {
+                            reply
+                                .caption
+                                .as_ref()
+                                .is_none_or(|text| text.len() <= 65536)
+                        })
+                }),
                 "First message is too large"
             );
             self.open_session_wizard(&update.destination)?;

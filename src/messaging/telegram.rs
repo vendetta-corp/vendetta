@@ -908,6 +908,10 @@ fn decode_update(update: &Value, owner: i64, account: &str) -> Result<Incoming> 
         reply_photo: None,
         reply_document: None,
         callback: None,
+        media_group_id: None,
+        album_invalid: false,
+        album: Vec::new(),
+        album_target: None,
     };
     // An update has one event. Unknown, edited, service, and mixed events fail
     // closed, without deriving authorization or content from nested messages.
@@ -920,10 +924,29 @@ fn decode_update(update: &Value, owner: i64, account: &str) -> Result<Incoming> 
         object.len() == 2 && object.keys().all(|key| key == "update_id" || key == event)
     }) || message["chat"]["type"] != "private"
         || message["chat"]["id"].as_i64() != Some(owner)
-        || !message["message_id"].as_i64().is_some_and(|id| id > 0)
-        || !message["date"].as_i64().is_some_and(|date| date > 0)
         || (message.get("message_thread_id").is_some() && incoming.destination.thread.is_none())
         || (message["is_topic_message"] == true && incoming.destination.thread.is_none())
+    {
+        return Ok(incoming);
+    }
+    if query.is_none()
+        && message["from"]["id"].as_i64() == Some(owner)
+        && message["from"]["is_bot"] == false
+        && let Some(group) = message["media_group_id"]
+            .as_str()
+            .filter(|id| opaque(id, 128))
+    {
+        incoming.media_group_id = Some(group.to_owned());
+        incoming.authorized = true;
+        incoming.message_id = message["message_id"]
+            .as_i64()
+            .filter(|id| *id > 0)
+            .map(|id| id.to_string());
+        incoming.album_invalid = true;
+    }
+    if !message["date"].as_i64().is_some_and(|date| date > 0)
+        || !message["message_id"].as_i64().is_some_and(|id| id > 0)
+        || (message.get("media_group_id").is_some() && incoming.media_group_id.is_none())
     {
         return Ok(incoming);
     }
@@ -1076,6 +1099,10 @@ fn decode_update(update: &Value, owner: i64, account: &str) -> Result<Incoming> 
         incoming.photo = photo;
         incoming.document = document;
         incoming.voice = voice;
+        incoming.album_invalid = incoming.media_group_id.is_some()
+            && ((incoming.photo.is_none() && incoming.document.is_none())
+                || incoming.voice.is_some()
+                || incoming.reply_to.is_some());
     }
     Ok(incoming)
 }
@@ -2455,6 +2482,33 @@ mod tests {
         });
         message["caption"] = json!("Original\n\"quoted\" caption");
         message
+    }
+
+    #[test]
+    fn album_identity_survives_bad_media_but_not_author_or_topic_forgery() {
+        for bad in ["file", "date", "message-id", "reply", "author", "topic"] {
+            let mut message = document_message();
+            message["media_group_id"] = json!("album-1");
+            match bad {
+                "file" => message["document"]["file_id"] = json!(""),
+                "date" => message["date"] = json!(0),
+                "message-id" => message["message_id"] = json!(0),
+                "reply" => message["reply_to_message"] = json!({"document": {}, "from":{"id":43}}),
+                "author" => message["from"]["id"] = json!(43),
+                "topic" => message["message_thread_id"] = json!(-1),
+                _ => unreachable!(),
+            }
+            let incoming =
+                decode_update(&json!({"update_id":1,"message":message}), 42, "123").unwrap();
+            if matches!(bad, "author" | "topic") {
+                assert!(!incoming.authorized);
+                assert!(incoming.media_group_id.is_none());
+            } else {
+                assert!(incoming.authorized);
+                assert!(incoming.album_invalid);
+                assert_eq!(incoming.media_group_id.as_deref(), Some("album-1"));
+            }
+        }
     }
 
     #[test]

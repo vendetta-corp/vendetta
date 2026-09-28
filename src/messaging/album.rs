@@ -1,0 +1,314 @@
+use super::*;
+
+const MAX_RECEIPTS: usize = 4096;
+const MAX_PENDING: usize = 128;
+const QUIET: Duration = Duration::from_secs(2);
+const DEADLINE: Duration = Duration::from_secs(10);
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Receipt {
+    pub(super) destination: Destination,
+    pub(super) group: String,
+    pub(super) collecting: bool,
+    pub(super) sequence: i64,
+    pub(super) received_ms: i64,
+    pub(super) message_ids: Vec<String>,
+    pub(super) deferred_count: usize,
+}
+
+pub(super) struct Collection {
+    receipt: usize,
+    pub(super) first: Instant,
+    pub(super) last: Instant,
+    members: Vec<Incoming>,
+    target: Option<(String, String)>,
+    invalid: bool,
+}
+
+pub(super) struct Deferred {
+    receipt: usize,
+    update: Incoming,
+}
+
+impl Router {
+    fn album_binding(&mut self, destination: &Destination) -> Result<Option<(String, String)>> {
+        if let Some(topic) = self
+            .state
+            .topics
+            .iter()
+            .find(|topic| topic.destination.as_ref() == Some(destination))
+        {
+            return Ok(Some((
+                topic.conversation_key.clone(),
+                topic.process_key.clone(),
+            )));
+        }
+        if destination.thread.is_none() && !self.master_project.is_empty() {
+            let agents = self.discover()?;
+            return Ok(self
+                .master(&agents)
+                .map(|agent| (agent.conversation_key.clone(), agent.process_key.clone())));
+        }
+        Ok(None)
+    }
+    pub(super) fn validate_albums(state: &State) -> Result<()> {
+        ensure!(
+            state.albums.len() <= MAX_RECEIPTS,
+            "Too many album receipts"
+        );
+        for (index, receipt) in state.albums.iter().enumerate() {
+            ensure!(
+                valid_destination(&receipt.destination)
+                    && bounded(&receipt.group, 128)
+                    && receipt.sequence >= 0
+                    && receipt.received_ms > 0,
+                "Invalid album receipt"
+            );
+            ensure!(
+                receipt.deferred_count <= MAX_PENDING,
+                "Too many deferred album inputs"
+            );
+            ensure!(
+                receipt.message_ids.len() <= 10
+                    && receipt.message_ids.iter().all(|id| bounded(id, 256)),
+                "Invalid album message receipts"
+            );
+            ensure!(
+                !state.albums[..index]
+                    .iter()
+                    .any(|prior| prior.destination == receipt.destination
+                        && prior.group == receipt.group),
+                "Duplicate album receipt"
+            );
+        }
+        Ok(())
+    }
+
+    pub(super) fn collect_album(&mut self, update: &Incoming) -> Result<bool> {
+        let Some(group) = &update.media_group_id else {
+            if let Some(receipt) = self
+                .albums
+                .iter()
+                .rev()
+                .find(|album| self.state.albums[album.receipt].destination == update.destination)
+                .map(|album| album.receipt)
+                .or_else(|| {
+                    self.deferred_inputs
+                        .iter()
+                        .rev()
+                        .find(|input| input.update.destination == update.destination)
+                        .map(|input| input.receipt)
+                })
+            {
+                if self.deferred_inputs.len() >= MAX_PENDING || update.callback.is_some() {
+                    self.rejected_input(update, "Album input is pending and this later control or overflow input could not be retained. Nothing from this update was submitted.")?;
+                    return Ok(true);
+                }
+                if self.deferred_inputs.iter().any(|input| {
+                    input.update.destination == update.destination
+                        && input.update.message_id == update.message_id
+                }) {
+                    return Ok(true);
+                }
+                let mut update = update.clone();
+                update.album_target = self.album_binding(&update.destination)?;
+                self.state.albums[receipt].deferred_count += 1;
+                self.save()?;
+                self.deferred_inputs.push(Deferred { receipt, update });
+                return Ok(true);
+            }
+            return Ok(false);
+        };
+        let receipt = self.state.albums.iter().position(|receipt| {
+            receipt.destination == update.destination && receipt.group == *group
+        });
+        if let Some(receipt) = receipt {
+            if update
+                .message_id
+                .as_ref()
+                .is_some_and(|id| self.state.albums[receipt].message_ids.contains(id))
+            {
+                return Ok(true);
+            }
+            let Some(album) = self
+                .albums
+                .iter_mut()
+                .find(|album| album.receipt == receipt)
+            else {
+                self.rejected_input(update, "This album is already closed or was interrupted by restart. The late member was not submitted; no album was replayed.")?;
+                return Ok(true);
+            };
+            if album.members.iter().any(|member| {
+                member.sequence == update.sequence || member.message_id == update.message_id
+            }) {
+                return Ok(true);
+            }
+            album.last = Instant::now();
+            if self.state.albums[receipt].message_ids.len() < 10
+                && let Some(id) = &update.message_id
+            {
+                self.state.albums[receipt].message_ids.push(id.clone());
+            }
+            album.invalid |= update.album_invalid || album.members.len() >= 10;
+            if album.members.len() < 10 {
+                album.members.push(update.clone());
+            } else {
+                // The overflow member is rejected along with all retained siblings.
+                self.input_outcome(update, InputOutcome::Rejected)?;
+            }
+            return Ok(true);
+        }
+        if self.state.albums.len() >= MAX_RECEIPTS {
+            // Receipts are never evicted: refusing new albums preserves restart safety.
+            self.rejected_input(update, "Album receipt capacity reached. Nothing was submitted; album input remains blocked until its durable receipts are administratively resolved.")?;
+            return Ok(true);
+        }
+        let target = self.album_binding(&update.destination);
+        let invalid = update.album_invalid || target.is_err() || self.albums.len() >= MAX_PENDING;
+        let target = target.ok().flatten();
+        let receipt = self.state.albums.len();
+        self.state.albums.push(Receipt {
+            destination: update.destination.clone(),
+            group: group.clone(),
+            collecting: !invalid,
+            sequence: update.sequence,
+            received_ms: chrono::Utc::now().timestamp_millis(),
+            message_ids: update.message_id.iter().cloned().collect(),
+            deferred_count: 0,
+        });
+        // Persist the tombstone before retaining any private contents in memory.
+        self.save()?;
+        if invalid {
+            self.rejected_input(update, "The entire album was rejected because its member, destination, or collection capacity was invalid. Nothing was submitted.")?;
+            return Ok(true);
+        }
+        let now = Instant::now();
+        self.albums.push(Collection {
+            receipt,
+            first: now,
+            last: now,
+            members: vec![update.clone()],
+            target,
+            invalid: update.album_invalid,
+        });
+        Ok(true)
+    }
+
+    pub(super) fn finish_albums(&mut self) -> Result<()> {
+        // A collecting receipt without an in-memory collection was interrupted.
+        let interrupted: Vec<_> = self
+            .state
+            .albums
+            .iter()
+            .enumerate()
+            .filter(|(index, receipt)| {
+                (receipt.collecting && !self.albums.iter().any(|album| album.receipt == *index))
+                    || (receipt.deferred_count > 0
+                        && !self
+                            .deferred_inputs
+                            .iter()
+                            .any(|input| input.receipt == *index))
+            })
+            .map(|(index, receipt)| (index, receipt.destination.clone()))
+            .collect();
+        for (index, destination) in interrupted {
+            self.state.albums[index].collecting = false;
+            self.state.albums[index].deferred_count = 0;
+            self.save()?;
+            self.notice(&destination, "An album collection or its deferred follow-up was interrupted by restart. Unsubmitted private contents were discarded and will not be replayed. Inspect the conversation before retrying.")?;
+        }
+        loop {
+            self.release_deferred_inputs()?;
+            let Some(index) = self.albums.iter().position(|album| {
+                let receipt = &self.state.albums[album.receipt];
+                (album.last.elapsed() >= QUIET
+                    || album.first.elapsed() >= DEADLINE
+                    || album.invalid)
+                    && !self.albums.iter().any(|earlier| {
+                        earlier.receipt < album.receipt
+                            && self.state.albums[earlier.receipt].destination == receipt.destination
+                    })
+                    && !self.deferred_inputs.iter().any(|input| {
+                        input.update.destination == receipt.destination
+                            && input.update.sequence < receipt.sequence
+                    })
+            }) else {
+                break;
+            };
+            let mut album = self.albums.remove(index);
+            let receipt = &mut self.state.albums[album.receipt];
+            receipt.collecting = false;
+            self.save()?;
+            album.members.sort_by_key(|member| {
+                member
+                    .message_id
+                    .as_deref()
+                    .and_then(|id| id.parse::<i64>().ok())
+                    .unwrap_or(member.sequence)
+            });
+            let mut update = album.members.remove(0);
+            update.album = album.members;
+            update.album_target = album.target.clone();
+            let members = std::iter::once(&update).chain(&update.album);
+            let mut images = 0usize;
+            let mut documents = 0usize;
+            let mut document_bytes = 0u64;
+            for member in members {
+                images +=
+                    usize::from(member.photo.is_some()) + usize::from(member.reply_photo.is_some());
+                for document in member
+                    .document
+                    .iter()
+                    .chain(member.reply_document.iter().map(|reply| &reply.document))
+                {
+                    documents += 1;
+                    let size = document.size.unwrap_or(0);
+                    album.invalid |= size > super::super::MAX_DOCUMENT_BYTES as u64;
+                    document_bytes = document_bytes.saturating_add(size);
+                }
+            }
+            album.invalid |= images > 2 || documents > 10 || document_bytes > 40 * 1024 * 1024;
+            let binding = self.album_binding(&update.destination);
+            if album.invalid
+                || album.last.saturating_duration_since(album.first) + QUIET > DEADLINE
+                || binding.as_ref().is_err()
+                || binding.ok().flatten() != album.target
+            {
+                self.rejected_input(&update, "The entire album was rejected: a member was invalid, collection exceeded its bounds, or the bound agent changed. Nothing was submitted.")?;
+                continue;
+            }
+            self.dispatch_collected_input(&update)?;
+        }
+        Ok(())
+    }
+
+    fn release_deferred_inputs(&mut self) -> Result<()> {
+        while let Some(index) = self.deferred_inputs.iter().position(|input| {
+            !self.albums.iter().any(|album| {
+                let receipt = &self.state.albums[album.receipt];
+                receipt.destination == input.update.destination
+                    && receipt.sequence < input.update.sequence
+            })
+        }) {
+            let input = self.deferred_inputs.remove(index);
+            self.state.albums[input.receipt].deferred_count -= 1;
+            self.dispatch_collected_input(&input.update)?;
+        }
+        Ok(())
+    }
+
+    fn dispatch_collected_input(&mut self, update: &Incoming) -> Result<()> {
+        self.state.update = Some(UpdateClaim {
+            sequence: update.sequence,
+            destination: update.destination.clone(),
+        });
+        self.save()?;
+        if self.handle(update).is_err() && !self.notice_pending(&update.destination) {
+            let _ = self.notice(&update.destination, "The collected input could not be completed and will not be replayed. Any attempted submission may have an uncertain outcome; inspect the agent terminal before retrying.");
+        }
+        self.active()?;
+        self.state.update = None;
+        self.save()
+    }
+}

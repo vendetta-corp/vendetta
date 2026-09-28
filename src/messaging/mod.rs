@@ -153,6 +153,12 @@ pub(crate) struct Incoming {
     /// Replied-to file and caption, verified as owner- or this-bot-authored in the same chat/topic.
     pub reply_document: Option<ReplyDocument>,
     pub callback: Option<Callback>,
+    /// Authorized Telegram album identity, retained even when its media is malformed.
+    pub media_group_id: Option<String>,
+    pub album_invalid: bool,
+    /// Additional members in message order; only populated after quiet collection.
+    pub album: Vec<Incoming>,
+    pub album_target: Option<(String, String)>,
 }
 
 #[derive(Clone)]

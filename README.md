@@ -954,9 +954,21 @@ private local file paths, with the original filename, MIME hint, and caption.
 The agent can use its file/conversion tools subject to native permissions;
 Muxscope does not execute or unpack uploads.
 
-Captions are optional. Grouped uploads are delivered as individual Telegram
-messages in order, including groups of captionless HEIC files. Replying to your
-or this bot's file in the same chat/topic includes its original file and quoted
+Captions are optional. Telegram albums are collected and delivered as **one
+prompt**, with all original files and captions in order. Collection waits for
+two seconds without a new member, since Telegram provides no album-end event.
+Albums accept up to ten members, with at most 40 MiB of document data; native
+images retain their two-image/16 MiB limit. Later instructions wait behind the
+album rather than reaching the agent first.
+
+A malformed member, failed download, changed target, or ten-second collection
+deadline rejects the whole pending album instead of submitting its surviving
+members. Late members of a closed album are rejected visibly. Interrupted
+collections and queued instructions are discarded on worker restart, never
+partially reconstructed or replayed. Durable group receipts contain only bounded
+routing identifiers, not attachment metadata or text.
+
+Replying to your or this bot's file in the same chat/topic includes its original file and quoted
 caption alongside your new text, voice note, photo, or file. A referenced file
 precedes the current file. Failed downloads, changed identities, or active
 questions/approvals prevent submission rather than dropping attachment context.

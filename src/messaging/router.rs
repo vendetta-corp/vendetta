@@ -33,6 +33,8 @@ const RENAME_RECHECK: Duration = Duration::from_secs(30);
 // Linux flags, matching the notification worker's no-follow state handling.
 const NOFOLLOW: i32 = 0x20000;
 const NONBLOCK: i32 = 0x800;
+#[path = "album.rs"]
+mod album;
 #[path = "commands.rs"]
 mod commands;
 #[path = "session_wizard.rs"]
@@ -479,6 +481,8 @@ struct State {
     session_receipts: Vec<session_wizard::Receipt>,
     #[serde(default)]
     session_draft: Option<Destination>,
+    #[serde(default)]
+    albums: Vec<album::Receipt>,
 }
 
 #[derive(PartialEq, Eq)]
@@ -682,6 +686,7 @@ fn valid_destination(destination: &Destination) -> bool {
 impl State {
     fn validate(&self, transport: &dyn Transport) -> Result<()> {
         self.validate_sessions()?;
+        Router::validate_albums(self)?;
         ensure!(
             self.version == 1
                 && self.platform == transport.platform()
@@ -1105,6 +1110,8 @@ pub(crate) struct Router {
     sessions: crate::session_profiles::Settings,
     session_wizard: Option<session_wizard::Wizard>,
     initial_sessions: Vec<session_wizard::Initial>,
+    albums: Vec<album::Collection>,
+    deferred_inputs: Vec<album::Deferred>,
 }
 
 impl Router {
@@ -1148,6 +1155,7 @@ impl Router {
             session_launches: Vec::new(),
             session_receipts: Vec::new(),
             session_draft: None,
+            albums: Vec::new(),
         });
         state.validate(transport.as_ref())?;
         Ok(Self {
@@ -1180,6 +1188,8 @@ impl Router {
             sessions: crate::session_profiles::Settings::default(),
             session_wizard: None,
             initial_sessions: Vec::new(),
+            albums: Vec::new(),
+            deferred_inputs: Vec::new(),
         })
     }
 
@@ -2456,6 +2466,7 @@ impl Router {
             let owned_update = update.authorized
                 && self.valid_incoming_destination(&update.destination)
                 && (update.photo.is_some()
+                    || update.media_group_id.is_some()
                     || update.document.is_some()
                     || update.voice.is_some()
                     || update.callback.is_some()
@@ -2472,6 +2483,13 @@ impl Router {
                     sequence: update.sequence,
                     destination: update.destination.clone(),
                 });
+            }
+            // Album identity/deferred receipts and the consumed offset must
+            // enter the same checkpoint; a crash must not expose partial siblings.
+            if owned_update && self.collect_album(&update)? {
+                self.state.update = None;
+                self.save()?;
+                continue;
             }
             self.save()?;
             if !owned_update {
@@ -2493,6 +2511,7 @@ impl Router {
             self.state.update = None;
             self.save()?;
         }
+        self.finish_albums()?;
         // Display operations never preempt input or final delivery, and their
         // uncertainty is independent of agent mutation checkpoints.
         if self.transport.status_root().is_some() {
@@ -3358,6 +3377,8 @@ impl Router {
             return self.queue_speech(index, &update.destination);
         }
         let ordinary_prompt = initial.is_none()
+            && update.media_group_id.is_none()
+            && update.album_target.is_none()
             && !root
             && command.is_none()
             && update.callback.is_none()
@@ -3437,6 +3458,14 @@ impl Router {
                 let target = self.target(&key, root && initial.is_none());
                 self.input_preflight(update, target)?
             };
+        if update.album_target.as_ref().is_some_and(|(key, process)| {
+            *key != agent.conversation_key || *process != agent.process_key
+        }) {
+            return self.rejected_input(
+                update,
+                "The agent bound when album collection began has changed. Nothing was submitted.",
+            );
+        }
         if let Some(expected) = initial {
             ensure!(
                 agent.id == expected.id
@@ -3630,11 +3659,24 @@ impl Router {
         self.input_preflight(update, baseline)?;
         let mut voice_transcript = None;
         let mut reply_transcript = None;
-        for (voice, transcript) in [
-            (&update.voice, &mut voice_transcript),
-            (&update.reply_voice, &mut reply_transcript),
-        ] {
-            let Some(voice) = voice else { continue };
+        let mut album_reply_transcripts = Vec::new();
+        for (number, voice, current_voice) in update
+            .voice
+            .as_ref()
+            .map(|voice| (0, voice, true))
+            .into_iter()
+            .chain(
+                std::iter::once(update)
+                    .chain(&update.album)
+                    .enumerate()
+                    .filter_map(|(number, member)| {
+                        member
+                            .reply_voice
+                            .as_ref()
+                            .map(|voice| (number, voice, false))
+                    }),
+            )
+        {
             let Some(transcriber) = self.transcriber.as_mut() else {
                 return self.rejected_input(update, "Voice transcription is not configured. Enable messaging.transcription before sending voice prompts.");
             };
@@ -3676,11 +3718,34 @@ impl Router {
             {
                 return self.rejected_input(update, "Agent changed or started a question while transcribing. The voice prompt was not submitted.");
             }
-            *transcript = Some(result);
+            if current_voice {
+                voice_transcript = Some(result);
+            } else if number == 0 {
+                reply_transcript = Some(result);
+            } else {
+                album_reply_transcripts.push((number + 1, result));
+            }
         }
         let mut file_delivery = false;
         let text = voice_transcript.as_deref().unwrap_or(text);
         let mut prompt = text.to_owned();
+        if update.media_group_id.is_some() {
+            prompt.clear();
+            for (number, member) in std::iter::once(update).chain(&update.album).enumerate() {
+                prompt.push_str(&format!(
+                    "Album member {} caption (quoted): {}\n",
+                    number + 1,
+                    serde_json::to_string(member.text.as_deref().unwrap_or_default())?
+                ));
+                if let Some(reply) = &member.reply_photo {
+                    prompt.push_str(&format!(
+                        "Member {} replied-to image caption (quoted): {}\n",
+                        number + 1,
+                        serde_json::to_string(reply.caption.as_deref().unwrap_or_default())?
+                    ));
+                }
+            }
+        }
         if let Some(reply) = &update.reply_photo {
             prompt = format!(
                 "Image 1 is the replied-to image. Original caption (quoted):\n{}\n\nCurrent message{}:\n{prompt}",
@@ -3693,24 +3758,35 @@ impl Router {
             );
         }
         let mut documents = Vec::new();
-        for (document, caption, label) in update
-            .reply_document
-            .as_ref()
-            .map(|reply| {
-                (
-                    &reply.document,
-                    reply.caption.as_deref(),
-                    "Replied-to document",
-                )
-            })
-            .into_iter()
-            .chain(
-                update
-                    .document
-                    .as_ref()
-                    .map(|document| (document, update.text.as_deref(), "Current document")),
-            )
+        let mut document_bytes = 0usize;
+        for (document, caption, label) in
+            std::iter::once(update)
+                .chain(&update.album)
+                .flat_map(|member| {
+                    member
+                        .reply_document
+                        .as_ref()
+                        .map(|reply| {
+                            (
+                                &reply.document,
+                                reply.caption.as_deref(),
+                                "Replied-to document",
+                            )
+                        })
+                        .into_iter()
+                        .chain(
+                            member.document.as_ref().map(|document| {
+                                (document, member.text.as_deref(), "Current document")
+                            }),
+                        )
+                })
         {
+            if documents.len() >= 10 {
+                return self.rejected_input(
+                    update,
+                    "The album and references exceed ten documents. Nothing was submitted.",
+                );
+            }
             let validated =
                 self.validate_attachment_target(update, &current, root && initial.is_none());
             self.input_preflight(update, validated)?;
@@ -3725,6 +3801,13 @@ impl Router {
             }
             let bytes = self.transport.download_document(document);
             let bytes = self.input_preflight(update, bytes)?;
+            document_bytes = document_bytes.saturating_add(bytes.len());
+            if document_bytes > 40 * 1024 * 1024 {
+                return self.rejected_input(
+                    update,
+                    "Documents exceed the combined 40 MiB limit. Nothing was submitted.",
+                );
+            }
             if bytes.len() > super::MAX_DOCUMENT_BYTES {
                 return self.rejected_input(
                     update,
@@ -3756,12 +3839,31 @@ impl Router {
             );
         }
         let mut images = Vec::new();
-        for photo in [
-            update.reply_photo.as_ref().map(|reply| &reply.photo),
-            update.photo.as_ref(),
-        ]
-        .into_iter()
-        .flatten()
+        let photo_count = std::iter::once(update)
+            .chain(&update.album)
+            .map(|member| {
+                usize::from(member.photo.is_some()) + usize::from(member.reply_photo.is_some())
+            })
+            .sum::<usize>();
+        if update.media_group_id.is_some() && photo_count > 2 {
+            return self.rejected_input(update, "The entire album exceeds the native two-image limit. Nothing was submitted; no file fallback was used.");
+        }
+        if update.media_group_id.is_some()
+            && photo_count > 0
+            && !matches!(current.provider.as_str(), "omp" | "opencode")
+        {
+            return self.rejected_input(update, "Native album images are unsupported by this agent. Nothing was submitted; no file fallback was used.");
+        }
+        for photo in std::iter::once(update)
+            .chain(&update.album)
+            .flat_map(|member| {
+                [
+                    member.reply_photo.as_ref().map(|reply| &reply.photo),
+                    member.photo.as_ref(),
+                ]
+                .into_iter()
+                .flatten()
+            })
         {
             let image = self.transport.download(photo).map_err(|_| {
                 anyhow::anyhow!("Photo download or image validation failed; nothing was submitted")
@@ -3805,13 +3907,22 @@ impl Router {
                 serde_json::to_string(&transcript)?
             );
         }
+        for (number, transcript) in album_reply_transcripts {
+            prompt.push_str(&format!(
+                "\nAlbum member {number} replied-to voice (transcribed, quoted context): {}\n",
+                serde_json::to_string(&transcript)?
+            ));
+        }
         if prompt.len() > 65536 {
             return self.rejected_input(
                 update,
                 "Your message and reply context exceed 65536 UTF-8 bytes. Nothing was submitted.",
             );
         }
-        if update.document.is_some() || update.reply_document.is_some() {
+        if update.document.is_some()
+            || update.reply_document.is_some()
+            || update.media_group_id.is_some()
+        {
             let validated =
                 self.validate_attachment_target(update, &current, root && initial.is_none());
             self.input_preflight(update, validated)?;
@@ -3942,6 +4053,14 @@ impl Router {
             let _ = self
                 .transport
                 .acknowledge_input(&update.destination, message_id, outcome);
+        }
+        for member in &update.album {
+            if let Some(message_id) = member.message_id.as_deref() {
+                self.active()?;
+                let _ = self
+                    .transport
+                    .acknowledge_input(&update.destination, message_id, outcome);
+            }
         }
         Ok(())
     }
@@ -5740,6 +5859,10 @@ mod tests {
                     reply_document: None,
                     callback: None,
                     reply_to: None,
+                    media_group_id: None,
+                    album_invalid: false,
+                    album: Vec::new(),
+                    album_target: None,
                 });
             Ok(text
                 .chain(
@@ -11147,6 +11270,10 @@ mod tests {
             reply_document: None,
             callback: None,
             reply_to: None,
+            media_group_id: None,
+            album_invalid: false,
+            album: Vec::new(),
+            album_target: None,
         }
     }
 
@@ -11168,6 +11295,495 @@ mod tests {
                     .map(|path| serde_json::from_str(path).unwrap())
             })
             .collect()
+    }
+
+    fn album_member(sequence: i64, destination: Destination) -> Incoming {
+        let mut update = rich_update(sequence, destination);
+        update.message_id = Some(sequence.to_string());
+        update.media_group_id = Some("album-group".into());
+        update.document = Some(remote_document(&format!("file-{sequence}")));
+        update.text = Some(format!("caption-{sequence}"));
+        update
+    }
+
+    fn quiet_album(router: &mut Router) {
+        for album in &mut router.albums {
+            album.last = Instant::now() - Duration::from_secs(3);
+        }
+    }
+
+    #[test]
+    fn albums_wait_for_quiet_and_submit_every_member_once_across_polls() {
+        for split in [false, true] {
+            let (directory, harness, mut router) = platform_fixture("running", true);
+            router.tick().unwrap();
+            let destination = router.state.topics[0].destination.clone().unwrap();
+            for sequence in 1..=3 {
+                harness
+                    .lock()
+                    .documents
+                    .insert(format!("file-{sequence}"), vec![sequence as u8]);
+                harness
+                    .lock()
+                    .rich_updates
+                    .push(album_member(sequence, destination.clone()));
+                if split {
+                    router.tick().unwrap();
+                    assert!(mutations(&harness).is_empty());
+                    assert!(harness.lock().acknowledgments.is_empty());
+                }
+            }
+            router.tick().unwrap();
+            assert_eq!(harness.lock().document_downloads, 0);
+            let mut duplicate = album_member(4, destination.clone());
+            duplicate.message_id = Some("2".into());
+            harness.lock().rich_updates.push(duplicate);
+            let last = router.albums[0].last;
+            router.tick().unwrap();
+            assert_eq!(router.albums[0].last, last);
+            quiet_album(&mut router);
+            router.tick().unwrap();
+            let calls = mutations(&harness);
+            assert_eq!(calls.len(), 1);
+            let prompt = calls[0].1["text"].as_str().unwrap();
+            let paths = document_paths(prompt);
+            assert_eq!(paths.len(), 3);
+            for (index, path) in paths.iter().enumerate() {
+                assert_eq!(fs::read(path).unwrap(), [index as u8 + 1]);
+                assert!(prompt.contains(&format!("caption-{}", index + 1)));
+            }
+            assert_eq!(
+                harness
+                    .lock()
+                    .acknowledgments
+                    .iter()
+                    .map(|(_, id, outcome)| (id.clone(), *outcome))
+                    .collect::<Vec<_>>(),
+                vec![
+                    ("1".into(), InputOutcome::Accepted),
+                    ("2".into(), InputOutcome::Accepted),
+                    ("3".into(), InputOutcome::Accepted)
+                ]
+            );
+            harness
+                .lock()
+                .rich_updates
+                .push(album_member(5, destination));
+            router.tick().unwrap();
+            assert_eq!(mutations(&harness).len(), 1);
+            assert_eq!(harness.lock().document_downloads, 3);
+            assert_eq!(
+                harness.lock().acknowledgments.last().unwrap().2,
+                InputOutcome::Rejected
+            );
+            let state = fs::read_to_string(directory.path().join("state.json")).unwrap();
+            assert!(
+                !state.contains("file-1")
+                    && !state.contains("caption-1")
+                    && !state.contains("private \\\"file")
+            );
+        }
+    }
+
+    #[test]
+    fn album_failures_never_submit_siblings() {
+        for boundary in [
+            "invalid",
+            "download",
+            "count",
+            "image-count",
+            "document-size",
+            "total-size",
+            "deadline",
+            "replacement",
+        ] {
+            let (_directory, harness, mut router) = platform_fixture("running", true);
+            router.tick().unwrap();
+            let destination = router.state.topics[0].destination.clone().unwrap();
+            let count = if boundary == "count" { 11 } else { 3 };
+            for sequence in 1..=count {
+                let mut member = album_member(sequence, destination.clone());
+                if boundary != "download" || sequence != 2 {
+                    harness
+                        .lock()
+                        .documents
+                        .insert(format!("file-{sequence}"), vec![1]);
+                }
+                if sequence == 2 && boundary == "invalid" {
+                    member.album_invalid = true;
+                }
+                if boundary == "image-count" {
+                    member.document = None;
+                    member.photo = Some(super::super::RemotePhoto {
+                        id: format!("image-{sequence}"),
+                        unique_id: format!("unique-{sequence}"),
+                        size: None,
+                    });
+                }
+                if boundary == "document-size" && sequence == 2 {
+                    member.document.as_mut().unwrap().size =
+                        Some(super::super::MAX_DOCUMENT_BYTES as u64 + 1);
+                }
+                if boundary == "total-size" {
+                    member.document.as_mut().unwrap().size =
+                        Some(super::super::MAX_DOCUMENT_BYTES as u64);
+                }
+                harness.lock().rich_updates.push(member);
+            }
+            router.tick().unwrap();
+            if boundary == "deadline" {
+                router.albums[0].first = Instant::now() - Duration::from_secs(11);
+            } else {
+                quiet_album(&mut router);
+            }
+            if boundary == "replacement" {
+                harness.lock().agents[0]["process_key"] = json!("replacement-process");
+            }
+            let _ = router.tick();
+            assert!(mutations(&harness).is_empty(), "{boundary}");
+            assert!(
+                !harness
+                    .lock()
+                    .calls
+                    .iter()
+                    .any(|(name, _)| name == "send_image"),
+                "{boundary}"
+            );
+            assert!(
+                !harness
+                    .lock()
+                    .acknowledgments
+                    .iter()
+                    .any(|(_, _, outcome)| *outcome == InputOutcome::Accepted),
+                "{boundary}"
+            );
+        }
+    }
+
+    #[test]
+    fn interrupted_and_uncertain_albums_are_never_replayed_after_restart() {
+        for uncertain in [false, true] {
+            let (directory, harness, mut router) = platform_fixture("running", true);
+            router.tick().unwrap();
+            let destination = router.state.topics[0].destination.clone().unwrap();
+            for sequence in 1..=2 {
+                harness
+                    .lock()
+                    .documents
+                    .insert(format!("file-{sequence}"), vec![1]);
+                harness
+                    .lock()
+                    .rich_updates
+                    .push(album_member(sequence, destination.clone()));
+            }
+            router.tick().unwrap();
+            if uncertain {
+                harness.lock().fail_input = true;
+                quiet_album(&mut router);
+                let _ = router.tick();
+            }
+            assert!(harness.lock().acknowledgments.is_empty());
+            let count = mutations(&harness).len();
+            assert_eq!(count, usize::from(uncertain));
+            drop(router);
+            let mut router = open(
+                directory.path().join("state.json"),
+                harness.clone(),
+                "",
+                Arc::new(AtomicBool::new(false)),
+            );
+            harness
+                .lock()
+                .rich_updates
+                .push(album_member(3, destination));
+            let _ = router.tick();
+            assert_eq!(mutations(&harness).len(), count);
+            assert!(router.albums.is_empty());
+        }
+    }
+
+    #[test]
+    fn pending_album_defers_followups_without_overtaking() {
+        let (_directory, harness, mut router) = platform_fixture("running", true);
+        router.tick().unwrap();
+        let destination = router.state.topics[0].destination.clone().unwrap();
+        harness.lock().documents.insert("file-1".into(), vec![1]);
+        harness
+            .lock()
+            .rich_updates
+            .push(album_member(1, destination.clone()));
+        let mut later = rich_update(2, destination);
+        later.text = Some("later prompt".into());
+        harness.lock().rich_updates.push(later);
+        router.tick().unwrap();
+        assert!(mutations(&harness).is_empty());
+        assert!(harness.lock().acknowledgments.is_empty());
+        quiet_album(&mut router);
+        router.tick().unwrap();
+        let calls = mutations(&harness);
+        assert_eq!(calls.len(), 2);
+        assert!(
+            !calls[0].1["text"]
+                .as_str()
+                .unwrap()
+                .contains("later prompt")
+        );
+        assert_eq!(calls[1].1["text"], "later prompt");
+    }
+    #[test]
+    fn deferred_input_stays_between_albums_and_is_discarded_on_restart() {
+        for restart in [false, true] {
+            let (directory, harness, mut router) = platform_fixture("running", true);
+            router.tick().unwrap();
+            let destination = router.state.topics[0].destination.clone().unwrap();
+            for sequence in [1, 3] {
+                harness
+                    .lock()
+                    .documents
+                    .insert(format!("file-{sequence}"), vec![sequence as u8]);
+                let mut member = album_member(sequence, destination.clone());
+                member.media_group_id = Some(format!("album-{sequence}"));
+                harness.lock().rich_updates.push(member);
+            }
+            let mut later = rich_update(2, destination);
+            later.text = Some("between albums".into());
+            harness.lock().rich_updates.push(later);
+            router.tick().unwrap();
+            assert!(mutations(&harness).is_empty());
+            if restart {
+                drop(router);
+                let mut router = open(
+                    directory.path().join("state.json"),
+                    harness.clone(),
+                    "",
+                    Arc::new(AtomicBool::new(false)),
+                );
+                let _ = router.tick();
+                assert!(mutations(&harness).is_empty());
+                assert!(router.deferred_inputs.is_empty());
+                assert!(
+                    router
+                        .state
+                        .albums
+                        .iter()
+                        .all(|receipt| receipt.deferred_count == 0 && !receipt.collecting)
+                );
+            } else {
+                quiet_album(&mut router);
+                router.tick().unwrap();
+                let calls = mutations(&harness);
+                assert_eq!(calls.len(), 3);
+                assert!(calls[0].1["text"].as_str().unwrap().contains("caption-1"));
+                assert_eq!(calls[1].1["text"], "between albums");
+                assert!(calls[2].1["text"].as_str().unwrap().contains("caption-3"));
+            }
+        }
+    }
+
+    #[test]
+    fn album_scope_is_exact_and_ten_documents_remain_supported() {
+        let (_directory, harness, mut router) = platform_fixture("running", true);
+        router.tick().unwrap();
+        let destination = router.state.topics[0].destination.clone().unwrap();
+        for sequence in 1..=10 {
+            harness
+                .lock()
+                .documents
+                .insert(format!("file-{sequence}"), vec![sequence as u8]);
+            harness
+                .lock()
+                .rich_updates
+                .push(album_member(sequence, destination.clone()));
+        }
+        let mut foreign = album_member(11, destination.clone());
+        foreign.authorized = false;
+        foreign.album_invalid = true;
+        harness.lock().rich_updates.push(foreign);
+        router.tick().unwrap();
+        quiet_album(&mut router);
+        router.tick().unwrap();
+        let calls = mutations(&harness);
+        assert_eq!(calls.len(), 1);
+        let paths = document_paths(calls[0].1["text"].as_str().unwrap());
+        assert_eq!(paths.len(), 10);
+        assert_eq!(fs::read(&paths[9]).unwrap(), [10]);
+        let other = Destination {
+            thread: Some("other-topic".into()),
+            ..destination
+        };
+        let member = album_member(12, other);
+        assert!(router.collect_album(&member).unwrap());
+        assert_eq!(router.state.albums.len(), 2);
+        assert!(router.state.albums[1].collecting);
+    }
+
+    #[test]
+    fn album_original_bytes_enforce_combined_document_limit() {
+        for overflow in [false, true] {
+            let (_directory, harness, mut router) = platform_fixture("running", true);
+            router.tick().unwrap();
+            let destination = router.state.topics[0].destination.clone().unwrap();
+            for sequence in 1..=if overflow { 3 } else { 2 } {
+                let size = if sequence == 3 {
+                    1
+                } else {
+                    super::super::MAX_DOCUMENT_BYTES
+                };
+                harness
+                    .lock()
+                    .documents
+                    .insert(format!("file-{sequence}"), vec![sequence as u8; size]);
+                harness
+                    .lock()
+                    .rich_updates
+                    .push(album_member(sequence, destination.clone()));
+            }
+            router.tick().unwrap();
+            quiet_album(&mut router);
+            router.tick().unwrap();
+            assert_eq!(mutations(&harness).len(), usize::from(!overflow));
+            if !overflow {
+                let calls = mutations(&harness);
+                let paths = document_paths(calls[0].1["text"].as_str().unwrap());
+                assert_eq!(
+                    fs::metadata(&paths[0]).unwrap().len(),
+                    super::super::MAX_DOCUMENT_BYTES as u64
+                );
+                assert_eq!(
+                    fs::metadata(&paths[1]).unwrap().len(),
+                    super::super::MAX_DOCUMENT_BYTES as u64
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn unbound_album_opens_one_wizard_only_after_quiet_and_retains_every_file() {
+        let (_directory, harness, mut router) = session_fixture();
+        let destination = destination(Some("fresh-topic"));
+        for sequence in 1..=3 {
+            harness
+                .lock()
+                .documents
+                .insert(format!("file-{sequence}"), vec![sequence as u8]);
+            let member = album_member(sequence, destination.clone());
+            router.collect_album(&member).unwrap();
+        }
+        assert!(router.session_wizard.is_none());
+        assert!(mutations(&harness).is_empty());
+        quiet_album(&mut router);
+        router.finish_albums().unwrap();
+        assert!(router.session_wizard.is_some());
+        assert_eq!(router.initial_sessions.len(), 1);
+        for label in ["existing", "default", "Start"] {
+            router
+                .handle(&wizard_click(&harness, destination.clone(), label))
+                .unwrap();
+        }
+        let mut observed = agent("idle");
+        for (key, value) in [
+            ("id", "auto-agent"),
+            ("process_key", "auto-process"),
+            ("conversation_key", "auto-conversation"),
+            ("tmux_session_id", "$7"),
+            ("window", "@9"),
+            ("pane", "%12"),
+            ("launch_token", "launch-exact"),
+            ("server_key", "server-exact"),
+        ] {
+            observed[key] = json!(value);
+        }
+        harness.lock().agents = vec![observed];
+        router.tick().unwrap();
+        assert!(mutations(&harness).is_empty());
+        router
+            .handle(&wizard_click(&harness, destination, "Yes"))
+            .unwrap();
+        let calls = mutations(&harness);
+        assert_eq!(calls.len(), 1);
+        let paths = document_paths(calls[0].1["text"].as_str().unwrap());
+        assert_eq!(paths.len(), 3);
+        assert_eq!(fs::read(&paths[2]).unwrap(), [3]);
+    }
+
+    #[test]
+    fn native_image_album_keeps_member_captions_and_quoted_document_in_one_submission() {
+        let (_directory, harness, mut router) = platform_fixture("running", true);
+        router.tick().unwrap();
+        let destination = router.state.topics[0].destination.clone().unwrap();
+        harness.lock().native_images.insert("live-a".into());
+        for sequence in 1..=2 {
+            let mut member = album_member(sequence, destination.clone());
+            member.document = None;
+            member.photo = Some(super::super::RemotePhoto {
+                id: format!("image-{sequence}"),
+                unique_id: format!("image-unique-{sequence}"),
+                size: None,
+            });
+            harness
+                .lock()
+                .photos
+                .insert(format!("image-{sequence}"), image_bytes());
+            if sequence == 2 {
+                member.reply_document = Some(super::super::ReplyDocument {
+                    document: remote_document("quoted-file"),
+                    caption: Some("quoted document context".into()),
+                });
+                harness
+                    .lock()
+                    .documents
+                    .insert("quoted-file".into(), b"original quoted bytes".to_vec());
+            }
+            harness.lock().rich_updates.push(member);
+        }
+        router.tick().unwrap();
+        assert!(
+            !harness
+                .lock()
+                .calls
+                .iter()
+                .any(|(name, _)| name == "send_image")
+        );
+        quiet_album(&mut router);
+        router.tick().unwrap();
+        let calls = harness.lock().calls.clone();
+        let sent: Vec<_> = calls
+            .iter()
+            .filter(|(name, _)| matches!(name.as_str(), "send_image" | "send_message"))
+            .collect();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].0, "send_image");
+        let prompt = sent[0].1["text"].as_str().unwrap();
+        assert!(
+            prompt.contains("caption-1")
+                && prompt.contains("caption-2")
+                && prompt.contains("quoted document context")
+        );
+        assert_eq!(
+            fs::read(&document_paths(prompt)[0]).unwrap(),
+            b"original quoted bytes"
+        );
+        assert_eq!(sent[0].1["images"].as_array().unwrap().len(), 2);
+        for index in 0..2 {
+            assert_eq!(
+                STANDARD
+                    .decode(sent[0].1["images"][index]["data"].as_str().unwrap())
+                    .unwrap(),
+                image_bytes()
+            );
+        }
+        assert_eq!(
+            harness
+                .lock()
+                .acknowledgments
+                .iter()
+                .map(|(_, id, outcome)| (id.clone(), *outcome))
+                .collect::<Vec<_>>(),
+            vec![
+                ("1".into(), InputOutcome::Accepted),
+                ("2".into(), InputOutcome::Accepted)
+            ]
+        );
     }
 
     #[test]
