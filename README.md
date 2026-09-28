@@ -437,6 +437,9 @@ restart; expired or uncertain submissions are never replayed.
 Existing bound conversations and configured Master/General routing are unchanged.
 Use `/session` explicitly to create a separate conversation and topic from an
 existing chat. **Back** revisits the previous step; **Cancel** or `/cancel` abandon selection.
+After five minutes without a valid selection, the chooser automatically cancels,
+discards its held message, and removes its buttons. Valid selections restart this
+idle timer. Cancel also removes the buttons and posts a confirmation in the chat.
 
 Configure optional launch profiles:
 

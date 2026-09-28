@@ -659,7 +659,15 @@ def main():
 
                 def click(label, **kwargs):
                     selected = wait_for(lambda: menu(label), f'Wizard button missing: {label}')
+                    before_click = len(api_requests)
                     inject(confirmation=selected, choice=label, **kwargs)
+                    if label == 'Cancel':
+                        assert not messages[selected['message_id']].get('reply_markup', {}).get('inline_keyboard')
+                        feedback = [payload for method, payload in api_requests[before_click:]
+                                    if method == 'sendMessage'
+                                    and payload.get('message_thread_id') == selected.get('message_thread_id')]
+                        assert len(feedback) == 1, 'Cancel did not deliver one persistent confirmation'
+                        print('PASS Cancel feedback:', feedback[0]['text'])
                     return selected
 
                 # Picker entries must come from real tmux sessions, not configured projects.
@@ -763,6 +771,25 @@ def main():
                 assert len(call('list_agents')['agents']) == count, 'Restart replayed old launch'
                 assert len(model_requests) == baseline + 2, 'Wizard leaked controls/path as model input'
                 print('PASS free-typed project, cancel, unauthorized/stale controls, and restart preserve agents')
+
+                thread_id = 7100
+                inject('OWNED_IDLE_MENU_PROMPT')
+                idle_menu = wait_for(lambda: menu('Cancel', thread_id), 'Idle picker did not open')
+                (root / 'expire-wizard').write_text('expire owned menu deadline')
+                wait_for(lambda: not messages[idle_menu['message_id']].get('reply_markup', {}).get('inline_keyboard'),
+                         'Idle picker buttons remained active without another owner message')
+                state_path = root / 'state/muxscope/notifications/messaging-telegram-123-42.json'
+                assert json.loads(state_path.read_text())['session_draft'] is None
+                inject('OWNED_MESSAGE_AFTER_AUTOMATIC_TIMEOUT')
+                replacement_menu = wait_for(lambda: (m if (m := menu('wizard-project', thread_id))
+                                                     and m['message_id'] != idle_menu['message_id'] else None),
+                                            'Automatic timeout did not release new-message entry')
+                inject(confirmation=idle_menu, choice='Cancel')
+                inject(confirmation=replacement_menu, choice='wizard-project')
+                click('reader')
+                click('Cancel')
+                assert len(model_requests) == baseline + 2, 'Timed-out prompt was submitted'
+                print('PASS idle timeout clears buttons and draft without input; next message opens a fresh picker')
 
                 recovery_agents = {a['process_key'] for a in status()['agents']}
                 for cancel_first, recovery_thread in [(True, 7101), (False, 7102)]:

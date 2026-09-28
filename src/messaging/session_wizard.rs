@@ -2,6 +2,7 @@ use super::*;
 
 const PAGE: usize = 6;
 const LIMIT: usize = 4096;
+const MENU_IDLE_TIMEOUT: Duration = Duration::from_secs(300);
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -157,7 +158,7 @@ impl Router {
             token: nonce()?,
             receipt: None,
             text_receipt: None,
-            expires: Instant::now() + Duration::from_secs(900),
+            expires: Instant::now() + MENU_IDLE_TIMEOUT,
             projects,
             profiles: self.sessions.profiles.clone(),
             project: None,
@@ -251,6 +252,28 @@ impl Router {
         Ok(())
     }
 
+    pub(super) fn expire_session_menu(&mut self) -> Result<Option<Destination>> {
+        if self.state.session_draft.is_none()
+            || self
+                .session_wizard
+                .as_ref()
+                .is_some_and(|wizard| wizard.expires > Instant::now())
+        {
+            return Ok(None);
+        }
+        let destination = self.state.session_draft.take().unwrap();
+        let wizard = self.session_wizard.take();
+        self.initial_sessions
+            .retain(|initial| initial.update.destination != destination);
+        // Release the draft before any display operation. Lost edits are not replayed.
+        self.save()?;
+        if let Some(receipt) = wizard.and_then(|wizard| wizard.receipt) {
+            self.active()?;
+            let _ = self.transport.clear_keyboard(&destination, &receipt);
+        }
+        Ok(Some(destination))
+    }
+
     pub(super) fn session_update(&mut self, update: &Incoming) -> Result<bool> {
         if self.initial_session_update(update)? {
             return Ok(true);
@@ -278,21 +301,8 @@ impl Router {
                 .iter()
                 .any(|r| r.destination == update.destination && r.id == *id)
         });
-        // The draft is durable, but menu state and retained input are memory-only.
-        // Release an abandoned draft before considering a new owner message.
-        let expired_destination = if update.authorized
-            && self.state.session_draft.is_some()
-            && self
-                .session_wizard
-                .as_ref()
-                .is_none_or(|wizard| wizard.expires <= Instant::now())
-        {
-            self.session_wizard = None;
-            let destination = self.state.session_draft.take();
-            self.initial_sessions
-                .retain(|initial| Some(&initial.update.destination) != destination.as_ref());
-            self.save()?;
-            destination
+        let expired_destination = if update.authorized {
+            self.expire_session_menu()?
         } else {
             None
         };
@@ -391,11 +401,15 @@ impl Router {
             && update.photo.is_none()
             && update.voice.is_none()
         {
-            self.session_wizard = None;
+            let wizard = self.session_wizard.take();
             self.initial_sessions
                 .retain(|initial| initial.update.destination != update.destination);
             self.state.session_draft = None;
             self.save()?;
+            if let Some(receipt) = wizard.and_then(|wizard| wizard.receipt) {
+                self.active()?;
+                let _ = self.transport.clear_keyboard(&update.destination, &receipt);
+            }
             self.notice(
                 &update.destination,
                 "Session selection cancelled. Nothing was launched.",
@@ -567,11 +581,22 @@ impl Router {
                 .retain(|initial| initial.update.destination != update.destination);
             self.state.session_draft = None;
             self.save()?;
+            if let Some(receipt) = wizard.receipt {
+                self.active()?;
+                let _ = self.transport.clear_keyboard(&update.destination, &receipt);
+            }
+            self.notice(
+                &update.destination,
+                "Session selection cancelled. Nothing was launched.",
+            )?;
             return Ok(true);
         }
         if launch {
             self.launch_session(wizard)?;
             return Ok(true);
+        }
+        if changed {
+            wizard.expires = Instant::now() + MENU_IDLE_TIMEOUT;
         }
         self.session_wizard = Some(wizard);
         if changed {

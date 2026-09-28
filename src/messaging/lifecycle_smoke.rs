@@ -201,6 +201,15 @@ fn telegram_owned_session_wizard_smoke() {
             Instant::now() < deadline,
             "Python session wizard driver timed out"
         );
+        let expire = owned.join("expire-wizard");
+        if expire.exists() {
+            router
+                .session_wizard
+                .as_mut()
+                .expect("Owned wizard must be open")
+                .expires = Instant::now();
+            fs::remove_file(expire).unwrap();
+        }
         tick_status(&mut router, &owned, &mut rejected_offsets);
         std::thread::sleep(Duration::from_millis(50));
     }

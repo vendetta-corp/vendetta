@@ -2170,6 +2170,13 @@ impl Router {
     /// Polling and draining are bounded. Failed discovery never authorizes closing topics.
     pub(crate) fn tick(&mut self) -> Result<()> {
         self.active()?;
+        let session_cleanup_failed = match self.expire_session_menu() {
+            Ok(Some(destination)) if !self.notice_pending(&destination) => self
+                .notice(&destination, "Session selection timed out and was cancelled. Nothing was launched or submitted. Send a new message to start again.")
+                .is_err(),
+            Ok(_) => false,
+            Err(_) => true,
+        };
         self.consume_local_deletions()?;
         let media_failed = if Instant::now() >= self.next_media_cleanup {
             self.next_media_cleanup = Instant::now() + Duration::from_secs(60);
@@ -2179,6 +2186,7 @@ impl Router {
         };
         let discovery = self.discover();
         let mut failed = media_failed
+            || session_cleanup_failed
             || discovery.is_err()
             || !self.state.notices.is_empty()
             || self.state.topics.iter().any(|topic| {
@@ -12898,6 +12906,54 @@ mod tests {
                 offered
             );
             assert!(harness.calls.iter().all(|(name, _)| name != "create_agent"));
+        }
+    }
+
+    #[test]
+    fn idle_session_menu_cancels_without_input_even_when_discovery_or_display_fails() {
+        for fail_edit in [false, true] {
+            let (_directory, harness, mut router) = session_fixture();
+            let dest = destination(Some("idle-menu"));
+            let mut message = rich_update(1, dest.clone());
+            message.text = Some("held prompt".into());
+            router.handle(&message).unwrap();
+            let old_cancel = wizard_click(&harness, dest.clone(), "Cancel");
+            let nearly_expired = Instant::now() + Duration::from_secs(1);
+            router.session_wizard.as_mut().unwrap().expires = nearly_expired;
+            router
+                .handle(&wizard_click(&harness, dest.clone(), "existing"))
+                .unwrap();
+            let renewed = router.session_wizard.as_ref().unwrap().expires;
+            assert!(renewed > nearly_expired);
+            router.handle(&old_cancel).unwrap();
+            assert_eq!(router.session_wizard.as_ref().unwrap().expires, renewed);
+            let menu_id = wizard_click(&harness, dest.clone(), "Cancel")
+                .callback
+                .unwrap()
+                .message_id;
+            router.session_wizard.as_mut().unwrap().expires = Instant::now();
+            harness.lock().fail_discovery = true;
+            harness.lock().fail_edit = fail_edit;
+            assert!(router.tick().is_err());
+            assert!(router.state.session_draft.is_none());
+            assert!(router.session_wizard.is_none());
+            assert!(router.initial_sessions.is_empty());
+            assert_eq!(harness.lock().cleared_keyboards, [(dest.clone(), menu_id)]);
+            let _ = router.tick();
+            assert_eq!(harness.lock().cleared_keyboards.len(), 1);
+            harness.lock().fail_discovery = false;
+            harness.lock().fail_edit = false;
+            message.sequence = 2;
+            router.handle(&message).unwrap();
+            assert_eq!(router.state.session_draft.as_ref(), Some(&dest));
+            assert!(mutations(&harness).is_empty());
+            assert!(
+                !harness
+                    .lock()
+                    .calls
+                    .iter()
+                    .any(|(name, _)| name == "create_agent")
+            );
         }
     }
 
