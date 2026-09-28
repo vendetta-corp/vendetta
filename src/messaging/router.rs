@@ -12881,6 +12881,26 @@ mod tests {
         router.handle(&update).unwrap();
     }
 
+    #[test]
+    fn session_picker_excludes_only_the_configured_master_project() {
+        for (master, offered) in [("", true), ("exist", true), ("existing", false)] {
+            let (_directory, harness, mut router) = session_fixture();
+            router.master_project = master.into();
+            wizard_begin(&mut router, destination(Some("new-chat")));
+            let harness = harness.lock();
+            let menu = harness.sent.last().unwrap();
+            let buttons = menu["reply_markup"]["inline_keyboard"].as_array().unwrap();
+            assert_eq!(
+                buttons
+                    .iter()
+                    .flat_map(|row| row.as_array().unwrap())
+                    .any(|button| button["text"] == "existing"),
+                offered
+            );
+            assert!(harness.calls.iter().all(|(name, _)| name != "create_agent"));
+        }
+    }
+
     fn auto_session_launch(router: &mut Router, harness: &Arc<Mutex<Harness>>, starter: &Incoming) {
         router.handle(starter).unwrap();
         assert!(mutations(harness).is_empty());

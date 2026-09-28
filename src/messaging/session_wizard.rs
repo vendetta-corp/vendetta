@@ -128,6 +128,9 @@ impl Router {
             let name = entry["tmux_session_name"]
                 .as_str()
                 .context("Missing session name")?;
+            if name == self.master_project {
+                continue;
+            }
             let handle = entry["id"].as_str().context("Missing session handle")?;
             let cwd = entry["cwd"].as_str().context("Missing session directory")?;
             ensure!(

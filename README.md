@@ -425,6 +425,7 @@ Choose a currently running tmux session, listed most recently active first, or
 session name or an existing absolute directory; it does not create directories.
 An existing session gets a separate agent window; a new project gets a detached
 tmux session.
+The configured Master project is excluded from the picker.
 
 After the new OMP conversation is identified and bound to the original chat/topic,
 Muxscope asks whether to use your first message as its initial prompt. **Yes**

@@ -675,6 +675,10 @@ def main():
                 before = len(call('list_agents')['agents'])
                 baseline = len(model_requests)
                 inject('/session')
+                project_menu = wait_for(lambda: menu('wizard-project'), 'Running project menu missing')
+                assert not any(button['text'] == 'owned-master'
+                               for row in project_menu['reply_markup']['inline_keyboard']
+                               for button in row), 'Master project was offered for a new worker session'
                 click('wizard-project')
                 click('reader')
                 launch_menu = wait_for(lambda: menu('Start'), 'Launch confirmation missing')
