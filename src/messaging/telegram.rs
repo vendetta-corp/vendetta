@@ -1129,6 +1129,8 @@ struct MessageContent<'a> {
 
 fn message_content(message: &Value, bot_message: bool) -> Option<MessageContent<'_>> {
     // Deliberately exclude edit_date, service fields, other media and sender_chat.
+    // Forwarding metadata describes the original message, never the sender who
+    // authorizes this input. Telegram may include both origin and forward_* fields.
     if !message.as_object()?.keys().all(|key| {
         matches!(
             key.as_str(),
@@ -1145,6 +1147,12 @@ fn message_content(message: &Value, bot_message: bool) -> Option<MessageContent<
                 | "quote"
                 | "reply_to_story"
                 | "forward_origin"
+                | "forward_from"
+                | "forward_from_chat"
+                | "forward_from_message_id"
+                | "forward_signature"
+                | "forward_sender_name"
+                | "forward_date"
                 | "is_automatic_forward"
                 | "has_protected_content"
                 | "link_preview_options"
@@ -2912,6 +2920,43 @@ mod tests {
         );
         assert!(incoming.voice.is_none());
         assert!(incoming.reply_to.is_none());
+    }
+
+    #[test]
+    fn forwarded_voice_and_its_reply_keep_audio_without_trusting_forward_author() {
+        let mut forwarded = voice_message();
+        forwarded["forward_origin"] =
+            json!({"type":"user","date":123,"sender_user":{"id":99,"is_bot":false}});
+        forwarded["forward_from"] = json!({"id":99,"is_bot":false});
+        forwarded["forward_date"] = json!(123);
+        let mut created = message();
+        created.as_object_mut().unwrap().remove("text");
+        created["forum_topic_created"] = json!({"name":"Owned topic","icon_color":1});
+        forwarded["reply_to_message"] = created;
+        let incoming =
+            decode_update(&json!({"update_id":1,"message":forwarded}), 42, "123").unwrap();
+        assert!(incoming.authorized);
+        assert_eq!(incoming.voice.unwrap().id, "voice-file");
+
+        let mut reply = message();
+        reply["text"] = json!(".");
+        reply["reply_to_message"] = forwarded.clone();
+        let incoming = decode_update(&json!({"update_id":2,"message":reply}), 42, "123").unwrap();
+        assert!(incoming.authorized);
+        assert_eq!(incoming.reply_voice.unwrap().id, "voice-file");
+        assert_eq!(incoming.text.as_deref(), Some("."));
+
+        forwarded["from"]["id"] = json!(99);
+        forwarded["forward_from"]["id"] = json!(42);
+        forwarded["forward_origin"]["sender_user"]["id"] = json!(42);
+        let incoming =
+            decode_update(&json!({"update_id":3,"message":forwarded}), 42, "123").unwrap();
+        assert!(!incoming.authorized);
+        assert!(incoming.voice.is_none());
+        reply["reply_to_message"] = forwarded;
+        let incoming = decode_update(&json!({"update_id":4,"message":reply}), 42, "123").unwrap();
+        assert!(!incoming.authorized);
+        assert!(incoming.reply_voice.is_none() && incoming.text.is_none());
     }
 
     #[test]

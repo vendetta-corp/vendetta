@@ -1131,6 +1131,10 @@ without persistent recording files, and transcribed within the configured deadli
 does not persist recordings or transcripts locally. Transcription runs in the existing
 messaging worker; other work on that transport waits, but the other transport remains independent.
 
+Forwarding a voice note into a Telegram topic works like recording one there.
+In a new, unbound topic, finish session selection and choose **Yes** to submit it.
+Authorization follows who sent the forward, not its original author.
+
 Reply directly to one of your voice notes in the same chat/topic to include its
 transcription as quoted context alongside your new text, voice note, or photo.
 The referenced audio is transcribed on demand. The combined prompt is limited

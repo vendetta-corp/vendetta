@@ -15298,6 +15298,55 @@ mod tests {
     }
 
     #[test]
+    fn auto_session_confirms_voice_and_voice_reply_once_without_losing_audio() {
+        for reply in [false, true] {
+            let (directory, harness, mut router) = session_fixture();
+            harness.lock().voices.insert(
+                "private-voice-file".into(),
+                STANDARD
+                    .decode("UklGRiYAAABXQVZFZm10IBAAAAABAAEAwF0AAIC7AAACABAAZGF0YQIAAAAAAA==")
+                    .unwrap(),
+            );
+            router.transcriber = Some(Box::new(FakeTranscriber {
+                harness: harness.clone(),
+                text: "owned initial voice transcription".into(),
+            }));
+            let mut starter = rich_update(1, destination(Some("fresh-topic")));
+            let voice = super::super::RemoteVoice {
+                id: "private-voice-file".into(),
+                unique_id: "private-voice-identity".into(),
+                size: None,
+                duration: 1,
+            };
+            if reply {
+                starter.reply_voice = Some(voice);
+                starter.text = Some(".".into());
+            } else {
+                starter.voice = Some(voice);
+            }
+            auto_session_ready(&mut router, &harness, &starter);
+            let click = wizard_click(&harness, starter.destination.clone(), "Yes");
+            router.handle(&click).unwrap();
+            router.handle(&click).unwrap();
+            let sent = mutations(&harness);
+            assert_eq!(sent.len(), 1);
+            assert_eq!(sent[0].1["id"], "auto-agent");
+            let prompt = sent[0].1["text"].as_str().unwrap();
+            assert!(prompt.contains("owned initial voice transcription"));
+            if reply {
+                assert!(prompt.contains("Current message:\n."));
+            } else {
+                assert_eq!(prompt, "owned initial voice transcription");
+            }
+            assert!(
+                !fs::read_to_string(directory.path().join("state.json"))
+                    .unwrap()
+                    .contains("owned initial voice transcription")
+            );
+        }
+    }
+
+    #[test]
     fn auto_session_confirmation_guards_owner_destination_receipt_and_process() {
         for boundary in [
             "owner",

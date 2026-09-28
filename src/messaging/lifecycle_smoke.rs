@@ -45,13 +45,27 @@ fn owned_router(master_project: &str) -> (PathBuf, Router) {
     crate::master_start::configure(&config.messaging, None).unwrap();
     crate::harnesses::configure(&config.harnesses).unwrap();
     let tmux = crate::tmux::Tmux::new(Some(socket)).unwrap();
+    let transcription = crate::transcription::create_for_test(
+        &crate::transcription::Settings {
+            token: Some(crate::credentials::TokenSource::Env {
+                env: "MUXSCOPE_LIFECYCLE_TRANSCRIPTION_TOKEN".into(),
+            }),
+            ..Default::default()
+        },
+        get("MUXSCOPE_LIFECYCLE_API")
+            .strip_prefix("http://")
+            .unwrap()
+            .parse()
+            .unwrap(),
+    )
+    .unwrap();
     let mut router = Router::open(
         state_path,
         Backend::Direct(Box::new(Control::new(tmux))),
         Box::new(transport),
         master_project.to_owned(),
         stop,
-        None,
+        Some(transcription),
     )
     .unwrap();
     router.configure_sessions(config.messaging.sessions.clone());

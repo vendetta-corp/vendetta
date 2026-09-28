@@ -16,6 +16,7 @@ import concurrent.futures
 import fcntl
 import html
 import http.server
+import io
 import json
 import os
 from pathlib import Path
@@ -32,6 +33,7 @@ import termios
 import threading
 import time
 import zlib
+import wave
 
 import tmux_mcp
 from tmux_message_resume import wait_for
@@ -61,6 +63,7 @@ EMPTY_DOCUMENT_NAME = '../OWNED_ZERO_BYTE.txt'
 DOCUMENT_BYTES = b'OWNED_PRIVATE_FILE_CONTENT\x00\xff\r\nPK\x03\x04not an archive\n'
 HEIC_CAPTIONS = [f'OWNED_HEIC_CAPTION_{index} literal #{{pane_id}}; "quoted"\nline two'
                  for index in range(3)]
+VOICE_TRANSCRIPT = 'OWNED_FORWARDED_VOICE_TRANSCRIPT literal #{pane_id}'
 
 
 def tiny_png(index):
@@ -136,6 +139,31 @@ def main():
     document_downloads = []
     failed_file_ids = set()
     update_batches = []
+    transcription_requests = []
+    wav_buffer = io.BytesIO()
+    with wave.open(wav_buffer, 'wb') as audio:
+        audio.setnchannels(1)
+        audio.setsampwidth(2)
+        audio.setframerate(24000)
+        audio.writeframes(b'\x00\x00' * 24000)
+    voice_bytes = subprocess.run(
+        ['ffmpeg', '-v', 'error', '-f', 'wav', '-i', 'pipe:0',
+         '-c:a', 'libopus', '-f', 'ogg', 'pipe:1'],
+        input=wav_buffer.getvalue(), capture_output=True, check=True).stdout
+    document_bodies['owned-voice'] = voice_bytes
+    document_files['owned-voice'] = {
+        'file_id': 'owned-voice', 'file_unique_id': 'owned-voice-unique',
+        'duration': 1, 'mime_type': 'audio/ogg', 'file_size': len(voice_bytes),
+    }
+    token_parts = [
+        json.dumps({'alg': 'RS256', 'typ': 'JWT'}).encode(),
+        json.dumps({'exp': 4102444800,
+                    'https://api.openai.com/auth':
+                    {'chatgpt_account_id': 'owned-lifecycle'}}).encode(),
+        b'synthetic-signature',
+    ]
+    transcription_token = '.'.join(base64.urlsafe_b64encode(p).decode().rstrip('=')
+                                   for p in token_parts)
 
     def native_album_prompts(marker='OWNED_ORIGINAL_', include_content=False):
         prompts = []
@@ -300,7 +328,21 @@ def main():
                 self.send_error(400)
 
         def do_POST(self):
-            payload = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+            raw = self.rfile.read(int(self.headers['Content-Length']))
+            if self.path == '/backend-api/transcribe':
+                assert self.headers['Authorization'] == f'Bearer {transcription_token}'
+                assert self.headers['ChatGPT-Account-Id'] == 'owned-lifecycle'
+                assert b'filename="dictation.wav"' in raw
+                assert b'RIFF' in raw and b'WAVE' in raw and len(raw) > 48000
+                transcription_requests.append(raw)
+                body = json.dumps({'text': VOICE_TRANSCRIPT}).encode()
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json')
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            payload = json.loads(raw)
             method = self.path.rsplit('/', 1)[-1]
             try:
                 with lock:
@@ -494,7 +536,8 @@ def main():
                 assert transcripts, 'No saved OMP transcripts'
                 smoke_env = {**env, 'MUXSCOPE_LIFECYCLE_SOCKET': socket,
                              'MUXSCOPE_LIFECYCLE_IDS': json.dumps(ids),
-                             'MUXSCOPE_LIFECYCLE_API': f'http://127.0.0.1:{servers[1].server_port}'}
+                             'MUXSCOPE_LIFECYCLE_API': f'http://127.0.0.1:{servers[1].server_port}',
+                             'MUXSCOPE_LIFECYCLE_TRANSCRIPTION_TOKEN': transcription_token}
                 smoke = subprocess.Popen([str(unit_binary), '--exact', TEST, '--ignored', '--nocapture'],
                                          env=smoke_env, cwd=ROOT, stdout=smoke_log, stderr=subprocess.STDOUT)
 
@@ -513,10 +556,11 @@ def main():
 
                 def inject(text=None, confirmation=None, choice=None, owner=42, thread=None,
                            document=None, reply_document=None, reply_owner=42, reply_thread=None,
-                           media_group=None, photo=None, reply_photo=None):
+                           media_group=None, photo=None, reply_photo=None,
+                           voice=False, reply_voice=False):
                     with lock:
                         sequence = len(updates) + 1
-                        if text is not None or document is not None or photo is not None:
+                        if text is not None or document is not None or photo is not None or voice:
                             update = {'message': {'message_id': 1000 + sequence, 'date': 1,
                                       'chat': {'id': 42, 'type': 'private'},
                                       'message_thread_id': thread_id if thread is None else thread,
@@ -529,6 +573,23 @@ def main():
                                 update['message']['photo'] = [document_files[photo]]
                                 if text is not None:
                                     update['message']['caption'] = text
+                            if voice or reply_voice:
+                                note = {
+                                    'message_id': 902, 'date': 1,
+                                    'chat': {'id': 42, 'type': 'private'},
+                                    'message_thread_id': thread_id,
+                                    'from': {'id': 42, 'is_bot': False},
+                                    'forward_origin': {'type': 'user', 'date': 1,
+                                                       'sender_user': {'id': 42, 'is_bot': False}},
+                                    'forward_from': {'id': 42, 'is_bot': False},
+                                    'forward_date': 1,
+                                    'voice': document_files['owned-voice'],
+                                }
+                                if voice:
+                                    message_id = update['message']['message_id']
+                                    update['message'] = {**note, 'message_id': message_id}
+                                else:
+                                    update['message']['reply_to_message'] = note
                             if media_group is not None:
                                 update['message']['media_group_id'] = media_group
                             if reply_document is not None:
@@ -1703,7 +1764,7 @@ def main():
                                  if binding and a['conversation_key'] == binding['conversation_key']
                                  and a['session_id'] and a['state'] in ('idle', 'input')), None)
 
-                def auto_session(destination, first_message):
+                def auto_session(destination, first_message, voice=False):
                     nonlocal thread_id
                     thread_id = destination
                     assert not any(t.get('destination')
@@ -1712,7 +1773,7 @@ def main():
                     before_requests = len(model_requests)
                     before_agents = {a['process_key'] for a in status()['agents']}
                     before_topics = sum(m == 'createForumTopic' for m, _ in api_requests)
-                    first_sequence = inject(first_message)
+                    first_sequence = inject(None if voice else first_message, voice=voice)
                     picker = wait_for(lambda: menu('wizard-project', destination),
                                       'First message did not open running-session picker')
                     assert len(model_requests) == before_requests, 'Picker submitted first message'
@@ -1741,8 +1802,8 @@ def main():
                     assert first_message not in persisted.read_text(), 'First message persisted by router'
                     return question, agent, 1000 + first_sequence
 
-                initial = 'OWNED_AUTO_FIRST_MESSAGE_LITERAL_#{pane_id}'
-                accepted, auto_agent, first_id = auto_session(7001, initial)
+                initial = VOICE_TRANSCRIPT
+                accepted, auto_agent, first_id = auto_session(7001, initial, voice=True)
                 auto_baseline = len(model_requests)
                 inject(confirmation=accepted, choice='Yes', owner=43)
                 inject(confirmation=accepted, choice='Yes', thread=master_topic)
@@ -1771,7 +1832,27 @@ def main():
                            for m, p in api_requests) == 1
                 finished = wait_for(lambda: bound_in_thread(7001), 'Auto first prompt did not finish')
                 assert finished['process_key'] == auto_agent['process_key']
-                print('PASS unbound first message binds original topic before Yes; exact confirmation submits once')
+                assert len(transcription_requests) == 1
+                assert document_downloads.count('owned-voice') == 1
+                assert any(m == 'sendMessage' and p.get('message_thread_id') == 7001
+                           and p.get('text') == f'Voice message sent to agent:\n\n{VOICE_TRANSCRIPT}'
+                           for m, p in api_requests)
+                print('PASS forwarded first voice: exact topic binding, Yes, real Ogg decode, '
+                      'loopback transcription, native OMP input, reply and transcript echo once')
+                inject('.', reply_voice=True)
+                wait_for(lambda: len(model_requests) == auto_baseline + 2,
+                         'Reply to forwarded voice missed native model')
+                user_messages = [m for m in model_requests[-1]['messages'] if m['role'] == 'user']
+                current_prompt = json.dumps(user_messages[-1])
+                assert VOICE_TRANSCRIPT in current_prompt and 'Current message:\\n.' in current_prompt
+                assert len(transcription_requests) == 2
+                assert document_downloads.count('owned-voice') == 2
+                wait_for(lambda: bound_in_thread(7001), 'Voice reply did not finish')
+                persisted = root / 'state/muxscope/notifications/messaging-telegram-123-42.json'
+                assert VOICE_TRANSCRIPT not in persisted.read_text()
+                auto_baseline += 1
+                print('PASS reply to forwarded voice retains quoted audio and current message; '
+                      'no transcription in durable messaging state')
 
                 declined, no_agent, no_id = auto_session(7002, 'OWNED_AUTO_DECLINED_FIRST_MESSAGE')
                 inject(confirmation=declined, choice='No')

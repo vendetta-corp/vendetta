@@ -123,6 +123,15 @@ pub(crate) fn create(settings: &Settings) -> Result<Box<dyn Transcriber>> {
     }
 }
 
+#[cfg(test)]
+pub(crate) fn create_for_test(
+    settings: &Settings,
+    address: std::net::SocketAddr,
+) -> Result<Box<dyn Transcriber>> {
+    validate(settings)?;
+    Ok(Box::new(OpenAi::for_test(settings, address)?))
+}
+
 // Resolve the explicit credential source for each upload; never store credentials.
 struct OpenAi {
     settings: Settings,
