@@ -646,11 +646,7 @@ impl Control {
         if !self.tmux.server_running()? {
             return Ok(Vec::new());
         }
-        let server = self
-            .tmux
-            .call(&["display-message", "-p", "#{socket_path},#{pid}"])?;
-        let server = history::server_identity(server.trim());
-        ensure!(!server.is_empty(), "Cannot establish tmux server identity");
+        let (server, panes) = self.snapshot()?;
         let rows = self.tmux.call(&[
             "list-sessions",
             "-F",
@@ -663,6 +659,15 @@ impl Control {
             history::server_identity(current.trim()) == server,
             "Tmux server changed during session discovery"
         );
+        // Match a newly opened chooser's history, grouping each project at its
+        // highest-ranked agent. Terminal activity alone misses messaging use.
+        let mut ranks = HashMap::new();
+        for (rank, entry) in history::refresh(&server, &panes, usize::MAX)
+            .into_iter()
+            .enumerate()
+        {
+            ranks.entry(entry.project).or_insert(rank);
+        }
         let mut sessions = Vec::new();
         for row in rows.lines() {
             let fields: Vec<_> = row.split('\x1f').collect();
@@ -700,8 +705,11 @@ impl Control {
             });
         }
         sessions.sort_unstable_by(|a, b| {
-            b.activity
-                .cmp(&a.activity)
+            ranks
+                .get(&a.tmux_session_name)
+                .unwrap_or(&usize::MAX)
+                .cmp(ranks.get(&b.tmux_session_name).unwrap_or(&usize::MAX))
+                .then_with(|| b.activity.cmp(&a.activity))
                 .then_with(|| a.tmux_session_name.cmp(&b.tmux_session_name))
                 .then_with(|| a.tmux_session_id.cmp(&b.tmux_session_id))
         });

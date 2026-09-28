@@ -949,6 +949,58 @@ while True:
                 # Keep these sessions until final server cleanup, after client detachment.
                 print('PASS sessions sort by recent activity, reuse moves them ahead, exact handles stay stable')
 
+                # Agent events (including remote prompts) do not touch tmux's
+                # session clock. They must still reorder the new-session picker.
+                recency_agents = {}
+                for session in (older, newer):
+                    selected_session = next(s for s in sessions if s['tmux_session_id'] == session)
+                    count = len(launches())
+                    created = call('create_agent', {
+                        'provider': 'codex', 'cwd': str(workdir),
+                        'tmux_session': selected_session['id'],
+                        'project': selected_session['tmux_session_name'],
+                    })
+                    launch = wait_for(lambda: launches()[count] if len(launches()) > count else None,
+                                      'Recency agent did not launch')
+                    wait_for(lambda: any(a['pid'] == launch['pid'] for a in call('list_agents')['agents']),
+                             'Recency agent was not discovered')
+                    recency_agents[session] = (created['pane'], launch['pid'])
+                terminal_activity = {
+                    session: tmux('display-message', '-p', '-t', session, '#{session_activity}')
+                    for session in (older, newer)
+                }
+                event_time = int(time.time() * 1000)
+
+                def agent_event(session, state, timestamp):
+                    path = hooks / f'{recency_agents[session][1]}.json'
+                    record = json.loads(path.read_text())
+                    record.update(state=state, updated_ms=timestamp)
+                    atomic_json(path, record)
+
+                def assert_agent_order(expected):
+                    listed = call('list_tmux_sessions')['sessions']
+                    actual = [s['tmux_session_id'] for s in listed
+                              if s['tmux_session_id'] in recency_agents]
+                    assert actual == expected, ('Session picker ignored agent history', actual, expected)
+                    assert next(s['id'] for s in listed if s['tmux_session_id'] == older) == older_handle
+                    for session, previous in terminal_activity.items():
+                        assert tmux('display-message', '-p', '-t', session,
+                                    '#{session_activity}') == previous, 'Ranking changed terminal usage'
+
+                agent_event(older, 'idle', event_time)
+                agent_event(newer, 'idle', event_time + 1)
+                assert_agent_order([newer, older])
+                agent_event(older, 'input', event_time + 2)
+                assert_agent_order([older, newer])
+                agent_event(newer, 'running', event_time)
+                assert_agent_order([newer, older])
+                # Exited history remains useful when the project has only its shell.
+                for pane, pid in recency_agents.values():
+                    tmux('kill-pane', '-t', pane)
+                    wait_for(lambda: not Path(f'/proc/{pid}').exists(), 'Recency agent did not exit')
+                assert_agent_order([older, newer])
+                print('PASS picker follows shared live/archived agent recency without changing tmux activity; handles stay stable')
+
                 session_id = tmux('new-session', '-d', '-s', 'selected-shell', '-c', str(workdir).replace('#', '##'),
                                   '-P', '-F', '#{session_id}', 'sleep', '600')
                 selected = next(s for s in call('list_tmux_sessions')['sessions']

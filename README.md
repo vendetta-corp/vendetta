@@ -253,7 +253,7 @@ scheduler management remains available when that server is stopped.
 | Tool | Behavior |
 | --- | --- |
 | `list_agents` | List detected agents with connection-local handles, states, projects, pane locations, and stable conversation/process keys. Linked panes are deduplicated. |
-| `list_tmux_sessions` | List existing sessions, including those without agents, most recently active first (session name breaks ties). Returns a connection-local selection `id`, exact `tmux_session_id`, `tmux_session_name`, initial `cwd`, and `attached_clients`. |
+| `list_tmux_sessions` | List existing sessions, including those without agents, in the TUI history's agent-activity order. Each project takes its highest-ranked agent; sessions without tracked history follow by tmux activity, then name. Returns a connection-local selection `id`, exact `tmux_session_id`, `tmux_session_name`, initial `cwd`, and `attached_clients`. |
 | `read_agent` | Read up to 2,000 terminal lines (default 200), bounded to 256 KiB. Set `check_input = true` to also obtain `input_ready` and a safe `input_blocked_reason` from the same preflight used by prompt submission. This is terminal output, not a complete conversation transcript. |
 | `read_agent_messages` | Read new completed assistant replies from an exact OMP/Codex conversation, including explicit OMP tool-result images. Omit `cursor` to establish a baseline without replaying history; pass the returned cursor to continue. |
 | `send_message` | Paste literal prompt text and press Enter on an idle, waiting (`input`), or running agent without sending an interrupt. Set `require_idle = true` to reject running targets. `submitted = true` means submitted, not completed. `submitted = false, rejected = true` confirms rejection before terminal submission and includes a safe `reason` code; an error after submission starts remains uncertain. |
@@ -467,8 +467,13 @@ Stop any other poller for that bot before enabling this one.
 #### New Telegram sessions
 
 Send a message in a new, unbound Telegram chat/topic to open the session chooser.
-Choose a currently running tmux session, listed most recently active first, or
-**Type project/path**. Choose a capability profile, then press **Start**. Typed input accepts a unique running
+Choose a currently running tmux session or **Type project/path**.
+Projects follow the TUI history's opening order: running agents first, then other
+live agents by recent activity, then exited history. Each project appears once,
+at its highest-ranked agent. This includes activity from Telegram; sessions without
+tracked history follow by tmux terminal activity. The list stays fixed while the
+picker is open; reopening picks up current activity.
+Choose a capability profile, then press **Start**. Typed input accepts a unique running
 session name or an existing absolute directory; it does not create directories.
 An existing session gets a separate agent window; a new project gets a detached
 tmux session.

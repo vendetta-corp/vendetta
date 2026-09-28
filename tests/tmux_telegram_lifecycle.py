@@ -1583,8 +1583,42 @@ def main():
                 free_agent = wait_for(lambda: wizard_agent('free-project'), 'Free-typed project did not launch')
                 assert Path(free_agent['cwd']).resolve() == root / 'free-project'
                 assert live_master()['process_key'] == original_process
-                inject('/session')
-                click('Cancel')
+                terminal_activity = {
+                    name: subprocess.check_output(tmux + [
+                        'display-message', '-p', '-t', f'={name}:', '#{session_activity}'],
+                        env=env, text=True).strip()
+                    for name in ('wizard-project', 'free-project')
+                }
+                for agent, expected_order in (
+                    (free_agent, ['free-project', 'wizard-project']),
+                    (restored, ['wizard-project', 'free-project']),
+                ):
+                    topic = next(t for t in status()['topics']
+                                 if t['conversation_key'] == agent['conversation_key'])
+                    thread_id = int(topic['destination']['thread'])
+                    previous_requests = len(model_requests)
+                    inject('OWNED_RECENCY_' + agent['project'])
+                    wait_for(lambda: any(
+                        method == 'sendMessage'
+                        and payload.get('message_thread_id') == thread_id
+                        and f'OWNED_LIFECYCLE_REPLY_{previous_requests + 1}' in payload.get('text', '')
+                        for method, payload in api_requests),
+                        'Remote activity turn did not complete')
+                    baseline += 1
+                    thread_id = master_topic
+                    inject('/session')
+                    picker = wait_for(lambda: menu('wizard-project'), 'Recency picker missing')
+                    displayed = [button['text']
+                                 for row in picker['reply_markup']['inline_keyboard']
+                                 for button in row if button['text'] in expected_order]
+                    assert displayed == expected_order, (
+                        'Telegram picker ignored latest native agent activity', displayed, expected_order)
+                    for name, previous in terminal_activity.items():
+                        assert subprocess.check_output(tmux + [
+                            'display-message', '-p', '-t', f'={name}:', '#{session_activity}'],
+                            env=env, text=True).strip() == previous, 'Remote ranking changed tmux usage'
+                    click('Cancel')
+                print('PASS Telegram picker follows recent native agent activity across both projects without terminal use')
                 count = len(call('list_agents')['agents'])
                 smoke.terminate()
                 smoke.wait(timeout=10)
