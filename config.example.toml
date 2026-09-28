@@ -85,7 +85,7 @@ include_title = false # Opt in to sending conversation titles, which may be priv
 # socket = "/tmp/tmux-1000/default" # Exact absolute socket; no guessed server.
 # master_project = "muxscope-master" # Omit for worker topics without a Master.
 # One live Master on this socket; managed launches/restores cannot create a second.
-# Telegram OMP Master /new resets its conversation in the same process and topic.
+# Telegram OMP /new resets worker or Master conversations in the same process and topic.
 # Start a missing Master for a new General/root-chat prompt; commands never launch it.
 # [messaging.master_start]
 # cwd = "/home/you/.local/share/muxscope/master" # Existing absolute directory.

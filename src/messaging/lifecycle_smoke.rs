@@ -108,14 +108,14 @@ fn tick_status(router: &mut Router, owned: &Path, rejected_offsets: &mut Vec<i64
         .state
         .topics
         .iter()
-        .any(|topic| matches!(topic.pending, Some(Pending::MasterReset { .. })));
+        .any(|topic| matches!(topic.pending, Some(Pending::ConversationReset { .. })));
     if let Err(error) = router.tick()
         && !reset_pending
         && !router
             .state
             .topics
             .iter()
-            .any(|topic| matches!(topic.pending, Some(Pending::MasterReset { .. })))
+            .any(|topic| matches!(topic.pending, Some(Pending::ConversationReset { .. })))
     {
         let expected: i64 = fs::read_to_string(owned.join("expected-rejection"))
             .expect("Unexpected router failure")
@@ -182,17 +182,23 @@ fn tick_status(router: &mut Router, owned: &Path, rejected_offsets: &mut Vec<i64
 #[test]
 #[ignore = "requires parent-owned real OMP and loopback Telegram fixtures"]
 fn telegram_owned_master_reset_smoke() {
-    let (owned, mut router) = owned_router("owned-master");
+    let worker = std::env::var("MUXSCOPE_WORKER_RESET_SMOKE").as_deref() == Ok("1");
+    let (owned, mut router) = owned_router(if worker { "" } else { "owned-master" });
+    let finish = if worker {
+        "worker-reset-finish"
+    } else {
+        "master-reset-finish"
+    };
     let before = router.discover().unwrap();
     assert_eq!(before.len(), 1);
     assert_eq!(before[0].project, "owned-master");
     assert_eq!(before[0].provider, "omp");
     let deadline = Instant::now() + Duration::from_secs(150);
     let mut rejected_offsets = Vec::new();
-    while !owned.join("master-reset-finish").exists() {
+    while !owned.join(finish).exists() {
         assert!(
             Instant::now() < deadline,
-            "Python Master reset driver timed out"
+            "Python conversation reset driver timed out"
         );
         tick_status(&mut router, &owned, &mut rejected_offsets);
         std::thread::sleep(Duration::from_millis(50));
@@ -211,7 +217,7 @@ fn telegram_owned_master_reset_smoke() {
             .count(),
         1
     );
-    println!("PASS native Master reset retains one exact process and one Telegram topic");
+    println!("PASS native conversation reset retains one exact process and one Telegram topic");
 }
 
 #[test]

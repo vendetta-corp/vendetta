@@ -706,8 +706,8 @@ launches block creation rather than guessing. Ordinary worker projects are
 unaffected. A schedule pinned to an older Master conversation cannot silently
 restore a second Master or redirect its prompt into a different conversation.
 
-In a live, idle **OMP Master** topic, `/new` resets the conversation **in the same
-process and Telegram topic**. Subsequent messages reach the new conversation;
+In a live, idle **OMP topic (worker or Master)**, `/new` without arguments resets
+the conversation **in the same process and Telegram topic**. Subsequent messages reach the new conversation;
 the old transcript stays saved. Native questions and approvals must be resolved
 locally first. Muxscope checkpoints the reset before submission and verifies the
 new conversation against the same exact process. During an unresolved reset,
@@ -768,8 +768,8 @@ General-chat prompt to start the Master again.
   `/command@ThisBot` removes only this bot's suffix; commands addressed to other
   bots are ignored. Send commands separately from media and reply messages.
   Provider questions, approvals, identity checks, and uncertain-input guards
-  remain active. The OMP Master `/new` behavior is described above; ordinary
-  worker commands retain their provider's behavior.
+  remain active. OMP `/new` keeps its topic as described above; other providers
+  retain their native command behavior.
   Telegram menu entries are optional: add `queue - Queue a prompt in OMP` and
   `transcribe - Read the latest delivered final aloud` through BotFather's
   `/setcommands`; the commands work without menu registration.

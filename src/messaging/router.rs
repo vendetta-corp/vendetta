@@ -129,7 +129,7 @@ enum Pending {
     },
     // Only an exact owner /new may authorize changing a known conversation.
     // Never replay submission, even if the process still shows the old session.
-    MasterReset {
+    ConversationReset {
         sequence: i64,
         project: String,
         session: String,
@@ -886,7 +886,7 @@ impl State {
                     *sequence >= 0 && bounded(previous_process, 8192),
                     "Invalid resume checkpoint"
                 ),
-                Some(Pending::MasterReset {
+                Some(Pending::ConversationReset {
                     sequence,
                     project,
                     session,
@@ -914,7 +914,7 @@ impl State {
                                 && key != topic.conversation_key
                                 && key != topic.process_key
                         }),
-                    "Invalid Master reset checkpoint"
+                    "Invalid conversation reset checkpoint"
                 ),
                 Some(Pending::Reply { message_id, chunk }) => ensure!(
                     bounded(message_id, 256) && *chunk <= 65536,
@@ -2904,8 +2904,8 @@ impl Router {
                     Pending::Resume { .. } => {
                         "Resume is unconfirmed; it will not be retried. Inspect the terminal. A new prompt can use the exact conversation once it is live."
                     }
-                    Pending::MasterReset { .. } => {
-                        "Master reset is unconfirmed and will not be resent. This topic stays pinned until the exact process exposes its new conversation."
+                    Pending::ConversationReset { .. } => {
+                        "Conversation reset is unconfirmed and will not be resent. This topic stays pinned until the exact process exposes its new conversation."
                     }
                     Pending::Interrupt { .. } => {
                         "An interrupt is unconfirmed. It will not be repeated automatically."
@@ -3270,7 +3270,7 @@ impl Router {
         }
         if root
             && self.state.topics.iter().any(|topic| {
-                matches!(&topic.pending, Some(Pending::MasterReset { project, .. })
+                matches!(&topic.pending, Some(Pending::ConversationReset { project, .. })
                 if project == &self.master_project)
             })
         {
@@ -3417,16 +3417,20 @@ impl Router {
                     agent.conversation_key == key && agent.project == self.master_project
                 }) || (!self.master_project.is_empty()
                     && self.state.topics[index].project == self.master_project);
-            if targets_master {
+            if targets_master || self.state.topics[index].provider == "omp" {
                 if text.trim() != "/new" {
                     self.input_outcome(update, InputOutcome::Rejected)?;
-                    bail!("Master reset requires /new without arguments");
+                    bail!("Conversation reset requires /new without arguments");
                 }
-                let master = master
-                    .cloned()
-                    .context("Master reset requires one live configured Master");
-                let master = self.input_preflight(update, master)?;
-                return self.reset_master(index, update, &master, text);
+                let agent = if targets_master {
+                    master
+                        .cloned()
+                        .context("Master reset requires one live configured Master")
+                } else {
+                    self.target(&key, false)
+                };
+                let agent = self.input_preflight(update, agent)?;
+                return self.reset_conversation(index, update, &agent, text);
             }
         }
         if command == Some("/delete") {
@@ -4104,7 +4108,7 @@ impl Router {
         result
     }
 
-    fn reset_master(
+    fn reset_conversation(
         &mut self,
         index: usize,
         update: &Incoming,
@@ -4148,13 +4152,16 @@ impl Router {
                         .state
                         .offset
                         .is_some_and(|offset| offset > update.sequence),
-                "Master reset requires an idle known OMP conversation in its exact bound process"
+                "Reset requires an idle known OMP conversation in its exact bound process"
             );
             ensure!(
                 self.question_state(agent)?.question.is_none(),
                 "Resolve the native question locally before /new"
             );
-            let fresh = self.target(&agent.conversation_key, true)?;
+            let fresh = self.target(
+                &agent.conversation_key,
+                agent.project == self.master_project,
+            )?;
             ensure!(
                 fresh.id == agent.id
                     && fresh.process_key == agent.process_key
@@ -4164,7 +4171,7 @@ impl Router {
                     && fresh.session_id == agent.session_id
                     && !fresh.question_pending
                     && matches!(fresh.state, AgentState::Idle | AgentState::Input),
-                "Master changed before reset; nothing was sent"
+                "Agent changed before reset; nothing was sent"
             );
             let directory = self
                 .store
@@ -4178,12 +4185,12 @@ impl Router {
                     request.conversation_key == agent.conversation_key
                         || request.process_key == agent.process_key
                 }),
-                "Master has a local deletion request; reset was not sent"
+                "Agent has a local deletion request; reset was not sent"
             );
             Ok(lock)
         })();
         let _lock = self.input_preflight(update, preflight)?;
-        self.state.topics[index].pending = Some(Pending::MasterReset {
+        self.state.topics[index].pending = Some(Pending::ConversationReset {
             sequence: update.sequence,
             project: agent.project.clone(),
             session: agent.tmux_session_id.clone(),
@@ -4205,18 +4212,21 @@ impl Router {
         {
             self.state.topics[index].pending = None;
             self.input_outcome(update, InputOutcome::Rejected)?;
-            return self.notice(&update.destination, "Master reset was rejected before submission. Resolve the current provider state locally.");
+            return self.notice(
+                &update.destination,
+                "Reset was rejected before submission. Resolve the current provider state locally.",
+            );
         }
         ensure!(
             receipt["id"] == agent.id && receipt["submitted"] == true,
-            "Master reset outcome is uncertain; it will not be repeated"
+            "Reset outcome is uncertain; it will not be repeated"
         );
         self.input_outcome(update, InputOutcome::Accepted)
     }
 
     fn reset_candidate<'a>(&self, index: usize, agents: &'a [Agent]) -> Option<&'a Agent> {
         let topic = &self.state.topics[index];
-        let Some(Pending::MasterReset {
+        let Some(Pending::ConversationReset {
             project,
             session,
             window,
@@ -4227,8 +4237,15 @@ impl Router {
         else {
             return None;
         };
-        let agent = self.master(agents)?;
-        (project == &self.master_project
+        let agent = if project == &self.master_project {
+            self.master(agents)?
+        } else {
+            agents
+                .iter()
+                .find(|agent| agent.process_key == topic.process_key)?
+        };
+        (agent.project == *project
+            && unique(agents, agent)
             && agent.provider == topic.provider
             && agent.process_key == topic.process_key
             && agent.tmux_session_id == *session
@@ -4259,11 +4276,12 @@ impl Router {
         .then_some(agent)
     }
 
-    fn complete_master_reset(&mut self, index: usize, agents: &[Agent]) -> Result<()> {
+    fn complete_conversation_reset(&mut self, index: usize, agents: &[Agent]) -> Result<()> {
         let Some(agent) = self.reset_candidate(index, agents).cloned() else {
             return Ok(());
         };
-        if let Some(Pending::MasterReset { candidate, .. }) = &mut self.state.topics[index].pending
+        if let Some(Pending::ConversationReset { candidate, .. }) =
+            &mut self.state.topics[index].pending
             && candidate.is_none()
         {
             // Pin the first verified new identity before transcript inspection.
@@ -4274,12 +4292,12 @@ impl Router {
         let baseline = self.call("prepare_agent_messages", json!({"id": agent.id}))?;
         ensure!(
             baseline["id"] == agent.id,
-            "Master changed while baselining reset"
+            "Agent changed while baselining reset"
         );
         let cursor = baseline["cursor"]
             .as_str()
             .filter(|cursor| bounded(cursor, 8192))
-            .context("Invalid Master reset baseline")?
+            .context("Invalid conversation reset baseline")?
             .to_owned();
         let fresh = self.discover()?;
         ensure!(
@@ -4288,7 +4306,7 @@ impl Router {
                     && current.session_id == agent.session_id
                     && current.conversation_key == agent.conversation_key
             }),
-            "Master changed during reset confirmation; the topic remains blocked"
+            "Agent changed during reset confirmation; the topic remains blocked"
         );
         let old_key = self.state.topics[index].conversation_key.clone();
         self.handles.remove(&old_key);
@@ -4342,8 +4360,8 @@ impl Router {
         for index in 0..self.state.topics.len() {
             if matches!(
                 self.state.topics[index].pending,
-                Some(Pending::MasterReset { .. })
-            ) && self.complete_master_reset(index, agents).is_err()
+                Some(Pending::ConversationReset { .. })
+            ) && self.complete_conversation_reset(index, agents).is_err()
             {
                 failed = true;
             }
@@ -4784,12 +4802,13 @@ impl Router {
             return Ok(());
         }
         if self.state.topics.iter().any(|topic| {
-            matches!(&topic.pending, Some(Pending::MasterReset { project, session, window, pane, .. })
-                if agent.project == *project || agent.process_key == topic.process_key
+            matches!(&topic.pending, Some(Pending::ConversationReset { project, session, window, pane, .. })
+                if (project == &self.master_project && agent.project == *project)
+                    || agent.process_key == topic.process_key
                     || (agent.tmux_session_id == *session && agent.window == *window && agent.pane == *pane))
         }) {
             // A reset with a lost, replaced or ambiguous identity cannot mint a
-            // second Master topic or resurrect the old conversation.
+            // second topic or resurrect the old conversation.
             return Ok(());
         }
         if self.state.topics.iter().any(|topic| {
@@ -7918,7 +7937,7 @@ mod tests {
                             let state: State = serde_json::from_slice(&fs::read(path)?)?;
                             assert!(matches!(
                                 state.topics[0].pending,
-                                Some(Pending::MasterReset {
+                                Some(Pending::ConversationReset {
                                     sequence: 1,
                                     candidate: None,
                                     ..
@@ -8557,7 +8576,7 @@ mod tests {
             );
             assert!(matches!(
                 router.state.topics[0].pending,
-                Some(Pending::MasterReset { .. })
+                Some(Pending::ConversationReset { .. })
             ));
             drop(router);
             let mut router = open(
@@ -8590,6 +8609,70 @@ mod tests {
     }
 
     #[test]
+    fn worker_reset_keeps_destination_and_followup_uses_new_session_after_restart() {
+        let (directory, harness, mut router) = reset_fixture();
+        router.master_project = "another-project".into();
+        let destination = router.state.topics[0].destination.clone();
+        let process = router.state.topics[0].process_key.clone();
+        let next = reset_agent(&harness);
+        harness.lock().after_reset = Some(vec![next]);
+        update(&mut router, &harness, 1, "/new", false);
+        router.tick().unwrap();
+        drop(router);
+        let mut router = open(
+            directory.path().join("state.json"),
+            harness.clone(),
+            "another-project",
+            Arc::new(AtomicBool::new(false)),
+        );
+        // The tick reports the pending checkpoint observed before reconciliation.
+        assert!(router.tick().is_err());
+        assert_eq!(router.state.topics.len(), 1);
+        assert_eq!(router.state.topics[0].destination, destination);
+        assert_eq!(router.state.topics[0].process_key, process);
+        assert_eq!(router.state.topics[0].conversation_key, "conversation-new");
+        update(&mut router, &harness, 2, "worker follow-up", false);
+        router.tick().unwrap();
+        let calls = mutations(&harness);
+        assert_eq!(calls.len(), 2);
+        assert_eq!(calls[1].1["id"], "live-new");
+        assert_eq!(calls[1].1["text"], "worker follow-up");
+        assert_eq!(harness.lock().creates, 1);
+        assert!(resume_calls(&harness).is_empty());
+    }
+
+    #[test]
+    fn worker_reset_uncertainty_blocks_replay_not_other_workers_in_the_project() {
+        let (directory, harness, mut router) = reset_fixture();
+        router.master_project.clear();
+        harness.lock().fail_input = true;
+        update(&mut router, &harness, 1, "/new", false);
+        assert!(router.tick().is_err());
+        drop(router);
+        harness.lock().fail_input = false;
+        let mut router = open(
+            directory.path().join("state.json"),
+            harness.clone(),
+            "",
+            Arc::new(AtomicBool::new(false)),
+        );
+        let mut other = reset_agent(&harness);
+        other["process_key"] = json!("other-process");
+        other["pane"] = json!("%2");
+        harness.lock().agents.push(other);
+        assert!(router.tick().is_err());
+        assert_eq!(harness.lock().creates, 2);
+        for (sequence, text) in [(2, "/new"), (3, "follow-up")] {
+            update(&mut router, &harness, sequence, text, false);
+            let _ = router.tick();
+        }
+        assert_eq!(mutations(&harness).len(), 1);
+        assert!(resume_calls(&harness).is_empty());
+        assert_eq!(router.state.topics[0].conversation_key, "conversation-a");
+        assert!(router.state.topics[0].pending.is_some());
+    }
+
+    #[test]
     fn master_reset_uncertain_submission_never_replays_or_restores_previous_session() {
         let (directory, harness, mut router) = reset_fixture();
         harness.lock().fail_input = true;
@@ -8617,7 +8700,7 @@ mod tests {
         let _ = router.tick();
         assert!(matches!(
             router.state.topics[0].pending,
-            Some(Pending::MasterReset { sequence: 1, .. })
+            Some(Pending::ConversationReset { sequence: 1, .. })
         ));
         assert_eq!(mutations(&harness).len(), 1);
         assert_eq!(harness.lock().creates, 1);
@@ -8644,8 +8727,8 @@ mod tests {
     }
 
     #[test]
-    fn master_reset_rejects_unsafe_requests_and_unknown_process_identity() {
-        for guard in [
+    fn conversation_reset_rejects_unsafe_requests_and_unknown_process_identity() {
+        for (guard, master) in [
             "running",
             "approval",
             "unknown",
@@ -8656,8 +8739,14 @@ mod tests {
             "reply",
             "unauthorized",
             "ambiguous",
-        ] {
+        ]
+        .into_iter()
+        .flat_map(|guard| [true, false].map(|master| (guard, master)))
+        {
             let (_directory, harness, mut router) = reset_fixture();
+            if !master {
+                router.master_project.clear();
+            }
             let mut incoming = rich_update(1, router.state.topics[0].destination.clone().unwrap());
             incoming.text = Some("/new".into());
             match guard {
@@ -8674,8 +8763,13 @@ mod tests {
                 "reply" => incoming.reply_to = Some("old-question".into()),
                 "unauthorized" => incoming.authorized = false,
                 "ambiguous" => {
-                    let mut second = reset_agent(&harness);
-                    second["process_key"] = json!("another-process");
+                    let second = if master {
+                        let mut second = reset_agent(&harness);
+                        second["process_key"] = json!("another-process");
+                        second
+                    } else {
+                        harness.lock().agents[0].clone()
+                    };
                     harness.lock().agents.push(second);
                 }
                 _ => unreachable!(),
@@ -8688,8 +8782,8 @@ mod tests {
     }
 
     #[test]
-    fn master_reset_identity_loss_replacement_and_conflicts_cannot_create_topic() {
-        for guard in [
+    fn conversation_reset_identity_loss_replacement_and_conflicts_cannot_create_topic() {
+        for (guard, master) in [
             "missing",
             "unknown-session",
             "replacement",
@@ -8698,8 +8792,14 @@ mod tests {
             "duplicate",
             "bound",
             "local-delete",
-        ] {
+        ]
+        .into_iter()
+        .flat_map(|guard| [true, false].map(|master| (guard, master)))
+        {
             let (_directory, harness, mut router) = reset_fixture();
+            if !master {
+                router.master_project = "another-project".into();
+            }
             let mut next = reset_agent(&harness);
             if guard == "bound" {
                 let mut bound = next.clone();
@@ -8757,7 +8857,7 @@ mod tests {
             assert!(
                 matches!(
                     router.state.topics[0].pending,
-                    Some(Pending::MasterReset { .. })
+                    Some(Pending::ConversationReset { .. })
                 ),
                 "{guard}"
             );
@@ -8789,7 +8889,7 @@ mod tests {
         let _ = router.tick();
         assert_eq!(router.state.topics[0].conversation_key, "conversation-a");
         assert!(matches!(&router.state.topics[0].pending,
-            Some(Pending::MasterReset { candidate: Some(key), .. }) if key == "conversation-new"));
+            Some(Pending::ConversationReset { candidate: Some(key), .. }) if key == "conversation-new"));
         assert_eq!(harness.lock().creates, 1);
         assert_eq!(mutations(&harness).len(), 1);
     }
@@ -8818,11 +8918,12 @@ mod tests {
     }
 
     #[test]
-    fn worker_new_remains_literal_and_worker_creation_is_not_blocked_by_master_reset() {
+    fn other_provider_new_remains_literal_and_creation_is_not_blocked_by_master_reset() {
         let (_directory, harness, mut router) = reset_fixture();
         update(&mut router, &harness, 1, "/new", false);
         router.tick().unwrap();
         let mut worker = agent("idle");
+        worker["provider"] = json!("codex");
         worker["id"] = json!("worker");
         worker["project"] = json!("unrelated");
         worker["conversation_key"] = json!("worker-conversation");
@@ -8888,7 +8989,7 @@ mod tests {
         router.handle(&incoming).unwrap();
         harness.lock().agents = vec![next];
         let agents = router.discover().unwrap();
-        router.complete_master_reset(0, &agents).unwrap();
+        router.complete_conversation_reset(0, &agents).unwrap();
         let topic = &router.state.topics[0];
         assert_eq!(topic.destination.as_ref(), Some(&destination));
         assert!(topic.progress.is_empty());
@@ -8972,7 +9073,7 @@ mod tests {
         let path = directory.path().join("state.json");
         harness.lock().break_store_on_baseline = Some(path.clone());
         let agents = router.discover().unwrap();
-        assert!(router.complete_master_reset(0, &agents).is_err());
+        assert!(router.complete_conversation_reset(0, &agents).is_err());
         assert!(router.active().is_err());
         let mut incoming = rich_update(2, router.state.topics[0].destination.clone().unwrap());
         incoming.text = Some("must not submit".into());

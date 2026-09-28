@@ -1344,10 +1344,11 @@ def main():
                                   if saved_session(p) == original['session_id']]
                 assert len(original_files) == 1, original_files
 
-                def start_master_router():
+                def start_master_router(worker=False):
                     return subprocess.Popen(
                         [str(unit_binary), '--exact', MASTER_TEST, '--ignored', '--nocapture'],
-                        env=smoke_env, cwd=ROOT, stdout=smoke_log, stderr=subprocess.STDOUT)
+                        env={**smoke_env, 'MUXSCOPE_WORKER_RESET_SMOKE': '1' if worker else '0'},
+                        cwd=ROOT, stdout=smoke_log, stderr=subprocess.STDOUT)
 
                 smoke = start_master_router()
 
@@ -1369,7 +1370,7 @@ def main():
                 creates = sum(method == 'createForumTopic' for method, _ in api_requests)
                 assert creates == 3, creates
 
-                def reset_in_place(previous, command='/new'):
+                def reset_in_place(previous, command='/new', master=True):
                     inject(command)
 
                     def changed():
@@ -1380,7 +1381,7 @@ def main():
                     assert current['process_key'] == original_process
                     assert current['pane'] == original_pane
                     assert int(current_topic['destination']['thread']) == thread_id
-                    assert 'Master' in current_topic['name']
+                    assert ('Master' in current_topic['name']) == master
                     assert sum(method == 'createForumTopic' for method, _ in api_requests) == creates
                     return current
 
@@ -1452,6 +1453,40 @@ def main():
                 smoke_log.seek(0)
                 print(smoke_log.read())
                 print('PASS /new keeps exact Master PID and Telegram topic; fresh context, reply delivery, restart, repeated reset')
+
+                # The same process is now routed as a worker, with no configured Master.
+                smoke = start_master_router(worker=True)
+                wait_for(lambda: bound_master()
+                         and 'Master' not in bound_master()[1]['name'],
+                         'Worker routing did not replace Master role')
+                previous = live_master()
+                current = reset_in_place(previous, master=False)
+                baseline = len(model_requests)
+                follow_up = 'OWNED_WORKER_FOLLOWUP_AFTER_RESET'
+                inject(follow_up)
+                wait_for(lambda: len(model_requests) == baseline + 1,
+                         'Fresh worker missed follow-up')
+                request_text = json.dumps(model_requests[-1])
+                assert follow_up in request_text and seed_prompt not in request_text
+                assert 'OWNED_MASTER_FOLLOWUP_AFTER_RESET' not in request_text
+                reply = f'OWNED_LIFECYCLE_REPLY_{baseline + 1}'
+                wait_for(lambda: any(method == 'sendMessage'
+                                    and payload.get('message_thread_id') == thread_id
+                                    and reply in payload.get('text', '')
+                                    for method, payload in api_requests),
+                         'Fresh worker reply missed original Telegram topic')
+                wait_for(live_master, 'Fresh worker did not finish')
+                wait_for(bound_master, 'Worker checkpoint remained busy')
+                smoke.terminate()
+                smoke.wait(timeout=10)
+                smoke = start_master_router(worker=True)
+                wait_for(bound_master, 'Restart lost worker topic')
+                reset_in_place(current, '/new@OwnedLifecycleBot', master=False)
+                assert len(model_requests) == baseline + 1, 'Worker reset replayed input'
+                assert all(path.exists() for path in original_files)
+                (root / 'worker-reset-finish').write_text('done')
+                assert smoke.wait(timeout=15) == 0
+                print('PASS worker /new keeps exact PID/topic, fresh context, reply delivery and restart')
 
                 def start_wizard_router():
                     return subprocess.Popen(
