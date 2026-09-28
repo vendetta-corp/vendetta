@@ -13426,6 +13426,55 @@ mod tests {
     }
 
     #[test]
+    fn expired_session_drafts_cancel_and_accept_new_messages_without_commands() {
+        for timeout in [false, true] {
+            for cancel_first in [false, true] {
+                let (_directory, harness, mut router) = session_fixture();
+                let destination = destination(Some("new-chat"));
+                let mut message = rich_update(1, destination.clone());
+                message.text = Some("old retained prompt".into());
+                router.handle(&message).unwrap();
+                let old_cancel = wizard_click(&harness, destination.clone(), "Cancel");
+                if timeout {
+                    router.session_wizard.as_mut().unwrap().expires = Instant::now();
+                } else {
+                    // Restart preserves the durable draft, not its menu or private input.
+                    router.session_wizard = None;
+                    router.initial_sessions.clear();
+                }
+                if cancel_first {
+                    router.handle(&old_cancel).unwrap();
+                    assert!(router.state.session_draft.is_none());
+                    assert!(router.initial_sessions.is_empty());
+                }
+                message.sequence = 2;
+                message.text = Some("new retained prompt".into());
+                router.handle(&message).unwrap();
+                assert_eq!(router.state.session_draft.as_ref(), Some(&destination));
+                assert_eq!(router.initial_sessions.len(), 1);
+                // An old control must not cancel the newly opened menu.
+                router.handle(&old_cancel).unwrap();
+                assert_eq!(router.state.session_draft.as_ref(), Some(&destination));
+                for label in ["existing", "default", "Start"] {
+                    router
+                        .handle(&wizard_click(&harness, destination.clone(), label))
+                        .unwrap();
+                }
+                assert_eq!(
+                    harness
+                        .lock()
+                        .calls
+                        .iter()
+                        .filter(|(name, _)| name == "create_agent")
+                        .count(),
+                    1
+                );
+                assert!(mutations(&harness).is_empty());
+            }
+        }
+    }
+
+    #[test]
     fn session_wizard_restart_draft_and_retired_replies_never_become_prompts() {
         let (directory, harness, mut router) = session_fixture();
         let dest = destination(None);
@@ -13434,6 +13483,10 @@ mod tests {
             .handle(&wizard_click(&harness, dest.clone(), "Type project/path"))
             .unwrap();
         let reply = harness.lock().send_attempts.to_string();
+        let control = std::mem::replace(
+            &mut router.control,
+            Backend::Script(Box::new(|_, _| bail!("replaced"))),
+        );
         drop(router);
         let mut router = open(
             directory.path().join("state.json"),
@@ -13441,6 +13494,7 @@ mod tests {
             "",
             Arc::new(AtomicBool::new(false)),
         );
+        router.control = control;
         let mut text = rich_update(2, dest);
         text.text = Some(directory.path().to_str().unwrap().into());
         router.handle(&text).unwrap();

@@ -48,7 +48,7 @@ pub(super) struct Wizard {
     token: String,
     receipt: Option<String>,
     text_receipt: Option<String>,
-    expires: Instant,
+    pub(super) expires: Instant,
     projects: Vec<Project>,
     profiles: Vec<crate::session_profiles::Profile>,
     project: Option<Project>,
@@ -275,6 +275,41 @@ impl Router {
                 .iter()
                 .any(|r| r.destination == update.destination && r.id == *id)
         });
+        // The draft is durable, but menu state and retained input are memory-only.
+        // Release an abandoned draft before considering a new owner message.
+        let expired_destination = if update.authorized
+            && self.state.session_draft.is_some()
+            && self
+                .session_wizard
+                .as_ref()
+                .is_none_or(|wizard| wizard.expires <= Instant::now())
+        {
+            self.session_wizard = None;
+            let destination = self.state.session_draft.take();
+            self.initial_sessions
+                .retain(|initial| Some(&initial.update.destination) != destination.as_ref());
+            self.save()?;
+            destination
+        } else {
+            None
+        };
+        let expired_here = expired_destination.as_ref() == Some(&update.destination);
+        if expired_here
+            && (callback.is_some_and(|callback| {
+                callback.data.ends_with(":cancel")
+                    && self.state.session_receipts.iter().any(|receipt| {
+                        receipt.destination == update.destination
+                            && receipt.id == callback.message_id
+                    })
+            }) || (update.callback.is_none()
+                && update.text.as_deref() == Some("/cancel")
+                && update.photo.is_none()
+                && update.voice.is_none()))
+        {
+            self.callback_notice(update, "Cancelled.");
+            self.notice(&update.destination, "Session selection cancelled. Nothing was launched. Send a new message to start again.")?;
+            return Ok(true);
+        }
         let active = self.state.session_draft.as_ref() == Some(&update.destination);
         if update.authorized
             && update.callback.is_none()
@@ -331,6 +366,14 @@ impl Router {
                 expires: Instant::now() + Duration::from_secs(900),
                 confirmation: None,
             });
+            return Ok(true);
+        }
+        if expired_here && !command {
+            self.callback_notice(
+                update,
+                "Session menu expired. Send a new message to start again.",
+            );
+            self.notice(&update.destination, "Session menu expired. Nothing was sent. Send a new message to start again, or use /session.")?;
             return Ok(true);
         }
         if !command && callback.is_none() && !receipt && !active {

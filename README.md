@@ -460,8 +460,10 @@ No hot-swapping or handoff is performed. Restart the notification worker after
 editing configuration. The wizard currently launches OMP only.
 
 Launches and topic creation are not retried after an uncertain result. A worker
-restart expires unfinished menus; send `/session` again. If launch status is
-uncertain, inspect the existing agents before starting another conversation.
+restart expires unfinished menus. **Cancel** can dismiss an expired selection;
+a new message in an unbound chat/topic opens a fresh chooser without a slash command.
+Old controls cannot cancel its replacement. If launch status is uncertain, inspect
+the existing agents before starting another conversation.
 
 #### Discord setup
 

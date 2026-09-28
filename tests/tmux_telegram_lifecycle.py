@@ -760,6 +760,29 @@ def main():
                 assert len(model_requests) == baseline + 2, 'Wizard leaked controls/path as model input'
                 print('PASS free-typed project, cancel, unauthorized/stale controls, and restart preserve agents')
 
+                recovery_agents = {a['process_key'] for a in status()['agents']}
+                for cancel_first, recovery_thread in [(True, 7101), (False, 7102)]:
+                    thread_id = recovery_thread
+                    inject('OWNED_EXPIRED_DRAFT_ORIGINAL')
+                    old_menu = wait_for(lambda: menu('Cancel', recovery_thread),
+                                        'Recovery fixture did not open picker')
+                    smoke.terminate()
+                    smoke.wait(timeout=10)
+                    smoke = start_wizard_router()
+                    if cancel_first:
+                        inject(confirmation=old_menu, choice='Cancel')
+                    inject('OWNED_NEW_MESSAGE_AFTER_EXPIRED_DRAFT')
+                    fresh_menu = wait_for(lambda: (m if (m := menu('wizard-project', recovery_thread))
+                                                   and m['message_id'] != old_menu['message_id'] else None),
+                                          'New message stayed trapped in expired draft')
+                    inject(confirmation=old_menu, choice='Cancel')
+                    inject(confirmation=fresh_menu, choice='wizard-project')
+                    click('reader')
+                    click('Cancel')
+                    assert {a['process_key'] for a in status()['agents']} == recovery_agents
+                    assert len(model_requests) == baseline + 2, 'Expired menu recovery submitted a prompt'
+                print('PASS expired Cancel and direct messages reopen fresh menus; old controls cannot cancel them')
+
                 def bound_in_thread(destination):
                     s = status()
                     binding = next((t for t in s.get('topics', [])
