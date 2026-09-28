@@ -59,16 +59,36 @@ impl Cache {
     }
 
     pub(super) fn put(&mut self, image: &Image) -> Result<PathBuf> {
+        self.put_bytes(image.bytes(), "image-", image.extension())
+    }
+
+    pub(super) fn put_document(
+        &mut self,
+        bytes: &[u8],
+        file_name: Option<&str>,
+    ) -> Result<PathBuf> {
+        ensure!(
+            bytes.len() <= super::MAX_DOCUMENT_BYTES,
+            "Document exceeds size limit"
+        );
+        let extension = file_name
+            .and_then(|name| name.rsplit_once('.').map(|(_, extension)| extension))
+            .filter(|extension| safe_extension(extension))
+            .unwrap_or("bin");
+        self.put_bytes(bytes, "document-", extension)
+    }
+
+    fn put_bytes(&mut self, payload: &[u8], prefix: &str, extension: &str) -> Result<PathBuf> {
         let directory = self
             .directory(true)?
             .context("Photo cache is unavailable")?;
         let (count, bytes) = self.clean(&directory, SystemTime::now())?;
         ensure!(
-            count < MAX_FILES && image.bytes().len() as u64 <= MAX_BYTES.saturating_sub(bytes),
-            "Photo cache is full; retained images cannot be evicted before 24 hours"
+            count < MAX_FILES && payload.len() as u64 <= MAX_BYTES.saturating_sub(bytes),
+            "Photo cache is full; retained attachments cannot be evicted before 24 hours"
         );
         for _ in 0..8 {
-            let name = random_name(image.extension())?;
+            let name = random_name(prefix, extension)?;
             let anchored = directory.anchored.join(&name);
             let mut file = match OpenOptions::new()
                 .write(true)
@@ -86,14 +106,14 @@ impl Cache {
                 .context("Cannot inspect newly cached image")?;
             let result = (|| -> Result<()> {
                 validate_file(&created, self.owner)?;
-                file.write_all(image.bytes())
+                file.write_all(payload)
                     .context("Cannot write cached image")?;
                 file.sync_all().context("Cannot sync cached image")?;
                 let current =
                     fs::symlink_metadata(&anchored).context("Cannot recheck cached image")?;
                 validate_file(&current, self.owner)?;
                 ensure!(
-                    same_file(&created, &current) && current.len() == image.bytes().len() as u64,
+                    same_file(&created, &current) && current.len() == payload.len() as u64,
                     "Cached image changed while being written"
                 );
                 self.validate_directory(&directory)?;
@@ -270,23 +290,38 @@ fn recognized_name(name: &str) -> bool {
     let Some((stem, extension)) = name.rsplit_once('.') else {
         return false;
     };
-    let Some(nonce) = stem.strip_prefix("image-") else {
+    let nonce = if let Some(nonce) = stem.strip_prefix("image-") {
+        if !matches!(extension, "jpg" | "png" | "webp") {
+            return false;
+        }
+        nonce
+    } else if let Some(nonce) = stem.strip_prefix("document-") {
+        if !safe_extension(extension) {
+            return false;
+        }
+        nonce
+    } else {
         return false;
     };
-    matches!(extension, "jpg" | "png" | "webp")
-        && nonce.len() == 32
+    nonce.len() == 32
         && nonce
             .bytes()
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
-fn random_name(extension: &str) -> Result<String> {
+fn safe_extension(extension: &str) -> bool {
+    !extension.is_empty()
+        && extension.len() <= 16
+        && extension.bytes().all(|byte| byte.is_ascii_alphanumeric())
+}
+
+fn random_name(prefix: &str, extension: &str) -> Result<String> {
     let mut nonce = [0u8; 16];
     File::open("/dev/urandom")
         .and_then(|mut random| random.read_exact(&mut nonce))
         .context("Cannot generate cached image name")?;
-    let mut name = String::with_capacity(43);
-    name.push_str("image-");
+    let mut name = String::with_capacity(prefix.len() + 33 + extension.len());
+    name.push_str(prefix);
     const HEX: &[u8; 16] = b"0123456789abcdef";
     for byte in nonce {
         name.push(HEX[(byte >> 4) as usize] as char);
@@ -350,6 +385,117 @@ mod tests {
         let mut restarted = Cache::new(path).unwrap();
         restarted.cleanup().unwrap();
         assert_eq!(fs::read(stored).unwrap(), image.bytes());
+    }
+
+    #[test]
+    fn documents_keep_bytes_private_and_names_generated_across_restart() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("cache");
+        let mut cache = Cache::new(path.clone()).unwrap();
+        let payload = b"PK\0\xff\noriginal bytes";
+        for (name, extension) in [
+            (None, "bin"),
+            (Some("../../$(touch forbidden)\nreport.PDF"), "PDF"),
+            (Some("../../../escape"), "bin"),
+            (Some("file.x/y"), "bin"),
+            (Some("file.\nsh"), "bin"),
+            (Some("file.abcdefghijklmnopq"), "bin"),
+        ] {
+            let stored = cache.put_document(payload, name).unwrap();
+            assert_eq!(stored.parent(), Some(path.as_path()));
+            assert_eq!(stored.extension().unwrap(), extension);
+            assert!(
+                stored
+                    .file_name()
+                    .unwrap()
+                    .to_str()
+                    .unwrap()
+                    .starts_with("document-")
+            );
+            let metadata = fs::symlink_metadata(&stored).unwrap();
+            assert_eq!(metadata.mode() & 0o7777, 0o600);
+            assert_eq!(metadata.uid(), cache.owner);
+            assert_eq!(metadata.nlink(), 1);
+            drop(cache);
+            cache = Cache::new(path.clone()).unwrap();
+            assert_eq!(fs::read(stored).unwrap(), payload);
+        }
+        let empty = cache.put_document(&[], Some("empty.txt")).unwrap();
+        assert_eq!(fs::read(&empty).unwrap(), Vec::<u8>::new());
+        File::options()
+            .write(true)
+            .open(&empty)
+            .unwrap()
+            .set_times(FileTimes::new().set_modified(SystemTime::now() - RETENTION))
+            .unwrap();
+        drop(cache);
+        Cache::new(path.clone()).unwrap();
+        assert!(!empty.exists());
+        assert_eq!(fs::read_dir(path).unwrap().count(), 6);
+    }
+
+    #[test]
+    fn document_size_and_shared_capacity_fail_without_partial_files() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("cache");
+        let mut cache = Cache::new(path.clone()).unwrap();
+        let payload = vec![0x5a; super::super::MAX_DOCUMENT_BYTES];
+        let stored = cache.put_document(&payload, Some("boundary.zip")).unwrap();
+        assert_eq!(fs::read(&stored).unwrap(), payload);
+        assert!(
+            cache
+                .put_document(&vec![0; payload.len() + 1], None)
+                .is_err()
+        );
+        assert_eq!(fs::read_dir(&path).unwrap().count(), 1);
+        fixture(
+            &path,
+            0,
+            MAX_BYTES - payload.len() as u64,
+            SystemTime::now(),
+        );
+        assert!(cache.put_document(b"x", None).is_err());
+        assert!(cache.put(&png()).is_err());
+        assert_eq!(fs::read_dir(&path).unwrap().count(), 2);
+        // Empty files consume the shared file quota even when the byte quota is full.
+        for _ in 2..MAX_FILES {
+            cache.put_document(&[], None).unwrap();
+        }
+        assert!(cache.put_document(&[], None).is_err());
+        assert_eq!(fs::read_dir(&path).unwrap().count(), MAX_FILES);
+        assert_eq!(fs::read(stored).unwrap(), payload);
+    }
+
+    #[test]
+    fn document_cleanup_refuses_symlinks_modes_and_hardlinks_atomically() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("cache");
+        let mut cache = Cache::new(path.clone()).unwrap();
+        let old = cache.put_document(b"expired", None).unwrap();
+        File::options()
+            .write(true)
+            .open(&old)
+            .unwrap()
+            .set_times(FileTimes::new().set_modified(SystemTime::now() - RETENTION))
+            .unwrap();
+        let target = root.path().join("target");
+        fs::write(&target, b"do not touch").unwrap();
+        let alias = path.join("document-00000000000000000000000000000000.bin");
+        symlink(&target, &alias).unwrap();
+        assert!(Cache::new(path.clone()).is_err());
+        assert!(old.exists());
+        assert_eq!(fs::read(&target).unwrap(), b"do not touch");
+        fs::remove_file(&alias).unwrap();
+        fs::hard_link(&old, &alias).unwrap();
+        assert!(cache.put_document(b"new", None).is_err());
+        assert!(old.exists() && alias.exists());
+        fs::remove_file(alias).unwrap();
+        fs::set_permissions(&old, fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(cache.cleanup().is_err());
+        assert!(old.exists());
+        fs::set_permissions(&old, fs::Permissions::from_mode(0o600)).unwrap();
+        cache.cleanup().unwrap();
+        assert!(!old.exists());
     }
 
     #[test]

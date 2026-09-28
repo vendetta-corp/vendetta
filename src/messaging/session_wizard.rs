@@ -317,6 +317,8 @@ impl Router {
             }) || (update.callback.is_none()
                 && update.text.as_deref() == Some("/cancel")
                 && update.photo.is_none()
+                && update.document.is_none()
+                && update.reply_document.is_none()
                 && update.voice.is_none()))
         {
             self.callback_notice(update, "Cancelled.");
@@ -344,8 +346,12 @@ impl Router {
             && update.message_id.is_some()
             && (update.reply_to.is_none()
                 || update.reply_photo.is_some()
-                || update.reply_voice.is_some())
-            && (update.text.is_some() || update.photo.is_some() || update.voice.is_some())
+                || update.reply_voice.is_some()
+                || update.reply_document.is_some())
+            && (update.text.is_some()
+                || update.photo.is_some()
+                || update.document.is_some()
+                || update.voice.is_some())
             && self.valid_incoming_destination(&update.destination)
             && (update.destination.thread.is_some() || self.master_project.is_empty())
             && !self.notice_pending(&update.destination)
@@ -367,6 +373,10 @@ impl Router {
             ensure!(
                 update.text.as_ref().is_none_or(|text| text.len() <= 65536)
                     && update.reply_photo.as_ref().is_none_or(|reply| reply
+                        .caption
+                        .as_ref()
+                        .is_none_or(|text| text.len() <= 65536))
+                    && update.reply_document.as_ref().is_none_or(|reply| reply
                         .caption
                         .as_ref()
                         .is_none_or(|text| text.len() <= 65536)),
@@ -399,6 +409,8 @@ impl Router {
             && update.text.as_deref() == Some("/cancel")
             && update.callback.is_none()
             && update.photo.is_none()
+            && update.document.is_none()
+            && update.reply_document.is_none()
             && update.voice.is_none()
         {
             let wizard = self.session_wizard.take();
@@ -418,6 +430,8 @@ impl Router {
         }
         if command {
             if update.photo.is_some()
+                || update.document.is_some()
+                || update.reply_document.is_some()
                 || update.voice.is_some()
                 || update.reply_to.is_some()
                 || update.callback.is_some()
@@ -540,6 +554,8 @@ impl Router {
                 .as_ref()
                 .is_none_or(|id| wizard.text_receipt.as_ref() == Some(id))
             && update.photo.is_none()
+            && update.document.is_none()
+            && update.reply_document.is_none()
             && update.voice.is_none()
             && update.reply_photo.is_none()
             && update.reply_voice.is_none()
@@ -783,7 +799,7 @@ impl Router {
                 continue;
             };
             let token = nonce()?;
-            let mut parts = self.transport.render("Use your first message as the initial prompt? Yes submits its text, photo or voice and any replied-to media to this exact new agent. No sends nothing.", Format::Plain)?;
+            let mut parts = self.transport.render("Use your first message as the initial prompt? Yes submits its text, photo, file or voice and any replied-to media to this exact new agent. No sends nothing.", Format::Plain)?;
             ensure!(
                 parts.len() == 1 && !self.notice_pending(&destination),
                 "Initial prompt confirmation unavailable"

@@ -43,6 +43,12 @@ TODO_TASKS = ['OWNED_TODO_DONE', 'OWNED_TODO_ACTIVE', 'OWNED_TODO_BLOCKED', 'OWN
 TODO_COMMENTS = ['OWNED_TODO_COMMENT_BEFORE', 'OWNED_TODO_COMMENT_LATER',
                  'OWNED_TODO_COMMENT_BLOCK', 'OWNED_TODO_COMMENT_REJECT']
 TODO_FINAL = 'OWNED_TODO_FINAL'
+DOCUMENT_CAPTION = 'OWNED_DOCUMENT_CAPTION literal #{pane_id}; "quoted"'
+REPLY_DOCUMENT_CAPTION = 'OWNED_REPLY_DOCUMENT_CAPTION'
+EMPTY_DOCUMENT_CAPTION = 'OWNED_EMPTY_DOCUMENT_CAPTION'
+DOCUMENT_NAME = '../../OWNED_PRIVATE_FILE "quoted".bin'
+EMPTY_DOCUMENT_NAME = '../OWNED_ZERO_BYTE.txt'
+DOCUMENT_BYTES = b'OWNED_PRIVATE_FILE_CONTENT\x00\xff\r\nPK\x03\x04not an archive\n'
 
 
 def test_binary(explicit):
@@ -78,6 +84,24 @@ def main():
     terminating_pid = None
     todo_gates = [threading.Event() for _ in range(6)]
     todo_requests = []
+    document_files = {
+        'owned-document': {'file_id': 'owned-document', 'file_unique_id': 'owned-document-unique',
+                           'file_size': len(DOCUMENT_BYTES), 'file_name': DOCUMENT_NAME,
+                           'mime_type': 'application/octet-stream'},
+        'owned-empty': {'file_id': 'owned-empty', 'file_unique_id': 'owned-empty-unique',
+                        'file_size': 0, 'file_name': EMPTY_DOCUMENT_NAME, 'mime_type': 'text/plain'},
+    }
+    document_bodies = {'owned-document': DOCUMENT_BYTES, 'owned-empty': b''}
+    heic_ids = [f'owned-heic-{index}' for index in range(3)]
+    for index, file_id in enumerate(heic_ids):
+        # Opaque original bytes: document delivery must not decode or transcode them.
+        document_bodies[file_id] = b'\x00\x00\x00\x18ftypheic\x00\x00\x00\x00heicmif1' + bytes([index])
+        document_files[file_id] = {
+            'file_id': file_id, 'file_unique_id': f'{file_id}-unique',
+            'file_size': len(document_bodies[file_id]),
+            'file_name': f'OWNED_ORIGINAL_{index}.HEIC', 'mime_type': 'image/heic',
+        }
+    document_downloads = []
 
     class Model(http.server.BaseHTTPRequestHandler):
         def log_message(self, *_args):
@@ -161,6 +185,23 @@ def main():
         def log_message(self, *_args):
             pass
 
+        def do_GET(self):
+            try:
+                prefix = '/file/bot123:' + 'x' * 35 + '/documents/'
+                assert self.path.startswith(prefix), self.path
+                file_id = self.path[len(prefix):]
+                body = document_bodies[file_id]
+                with lock:
+                    document_downloads.append(file_id)
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/octet-stream')
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            except Exception as error:
+                errors.append(f'Synthetic file download: {error}')
+                self.send_error(400)
+
         def do_POST(self):
             payload = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
             method = self.path.rsplit('/', 1)[-1]
@@ -172,6 +213,9 @@ def main():
                                   'username': 'OwnedLifecycleBot'}
                     elif method == 'getUpdates':
                         result = [u for u in updates if u['update_id'] >= payload.get('offset', 0)]
+                    elif method == 'getFile':
+                        file_id = payload['file_id']
+                        result = {**document_files[file_id], 'file_path': f'documents/{file_id}'}
                     elif method == 'createForumTopic':
                         result = {'message_thread_id': 100 + sum(
                             m == method for m, _ in api_requests), 'name': payload['name']}
@@ -334,15 +378,27 @@ def main():
                 topic = next(t for t in state['topics'] if t['conversation_key'] == target['conversation_key'])
                 thread_id = int(topic['destination']['thread'])
 
-                def inject(text=None, confirmation=None, choice=None, owner=42, thread=None):
+                def inject(text=None, confirmation=None, choice=None, owner=42, thread=None,
+                           document=None, reply_document=None, reply_owner=42, reply_thread=None):
                     with lock:
                         sequence = len(updates) + 1
-                        if text is not None:
+                        if text is not None or document is not None:
                             update = {'message': {'message_id': 1000 + sequence, 'date': 1,
                                       'chat': {'id': 42, 'type': 'private'},
                                       'message_thread_id': thread_id if thread is None else thread,
                                       'from': {'id': owner, 'is_bot': False},
-                                      'text': text}}
+                                      **({'document': document_files[document],
+                                          **({'caption': text} if text is not None else {})}
+                                         if document is not None else {'text': text})}}
+                            if reply_document is not None:
+                                update['message']['reply_to_message'] = {
+                                    'message_id': 900, 'date': 1,
+                                    'chat': {'id': 42, 'type': 'private'},
+                                    'message_thread_id': thread_id if reply_thread is None else reply_thread,
+                                    'from': {'id': reply_owner, 'is_bot': reply_owner == 123},
+                                    'document': document_files[reply_document],
+                                    'caption': REPLY_DOCUMENT_CAPTION,
+                                }
                         else:
                             button = next(b for row in confirmation['reply_markup']['inline_keyboard']
                                           for b in row if b['text'] == choice)
@@ -566,6 +622,174 @@ def main():
                 probe.unlink()
                 print('PASS native todo success/rejection, bottom-anchored Unicode progress on exact receipt, '
                       'separate final and read-only /todo; no task text in Muxscope state')
+
+                # Documents remain inert bytes. All Telegram getFile and file
+                # requests terminate on the owned loopback fixture above.
+                document_request_start = len(model_requests)
+                file_api_start = len(api_requests)
+                for overrides in (
+                    {'owner': 43},
+                    {'thread': 999999},
+                    {'reply_document': 'owned-document', 'reply_owner': 43},
+                    {'reply_document': 'owned-document', 'reply_thread': other_thread},
+                ):
+                    inject(EMPTY_DOCUMENT_CAPTION, document='owned-empty', **overrides)
+                    assert len(model_requests) == document_request_start, (
+                        'Unauthorized/cross-topic document submitted partial context')
+                    assert not document_downloads, 'Rejected document downloaded bytes'
+                    assert not any(method == 'getFile' for method, _ in api_requests[file_api_start:]), (
+                        'Rejected document requested a Telegram file')
+
+                def user_texts(request):
+                    return [message['content'] if isinstance(message['content'], str) else
+                            '\n'.join(block.get('text', '') for block in message['content'])
+                            for message in request['messages'] if message['role'] == 'user']
+
+                document_prompts = []
+
+                def document_turn(caption, **kwargs):
+                    before = len(model_requests)
+                    baseline = set(user_texts(model_requests[-1]))
+                    api_start = len(api_requests)
+                    sequence = inject(caption, **kwargs)
+
+                    def delivered():
+                        for number, request in enumerate(model_requests[before:], before + 1):
+                            for text in user_texts(request):
+                                if (text not in baseline and 'Private local path (quoted): ' in text
+                                        and caption in text):
+                                    return number, text
+                        return None
+
+                    number, prompt = wait_for(delivered, 'Document did not reach actual native model context')
+                    wait_for(lambda: any(method == 'sendMessage'
+                                         and f'OWNED_LIFECYCLE_REPLY_{number}' in payload['text']
+                                         for method, payload in api_requests[api_start:]),
+                             'Document native model final was not delivered')
+                    wait_for(lambda: ready(resumed['pane']), 'Document native turn did not finish')
+                    # Native todo reminders may cause additional model requests;
+                    # the owner-authored document prompt must still occur exactly once.
+                    assert user_texts(model_requests[-1]).count(prompt) == 1, 'Document prompt replayed'
+                    assert [(payload['message_id'], payload['reaction'])
+                            for method, payload in api_requests[api_start:]
+                            if method == 'setMessageReaction'] == [
+                                (1000 + sequence, [{'type': 'emoji', 'emoji': '👍'}])]
+                    document_prompts.append(prompt)
+                    return prompt
+
+                def check_document_prompt(prompt, expected):
+                    paths = [Path(json.loads(line.split(': ', 1)[1]))
+                             for line in prompt.splitlines()
+                             if line.startswith('Private local path (quoted): ')]
+                    assert len(paths) == len(expected), prompt
+                    for path, (file_id, caption) in zip(paths, expected):
+                        metadata = document_files[file_id]
+                        cache = root / 'state/muxscope/notifications/messaging-telegram-123-42.media'
+                        assert path.is_absolute() and path.parent == cache, path
+                        assert not path.is_symlink() and not path.parent.is_symlink(), path
+                        assert path.stat().st_mode & 0o777 == 0o600, path
+                        assert path.parent.stat().st_mode & 0o777 == 0o700, path.parent
+                        assert path.read_bytes() == document_bodies[file_id], path
+                        assert 'OWNED_' not in path.name, 'Original filename used as cache path'
+                        for label, value in (
+                            ('Original filename', metadata['file_name']),
+                            ('MIME type', metadata['mime_type']),
+                            ('Caption', caption),
+                            ('Private local path', str(path)),
+                        ):
+                            quoted = f'{label} (quoted): {json.dumps(value)}'
+                            assert prompt.count(quoted) == 1, (quoted, prompt)
+                    return paths
+
+                prompt = document_turn(DOCUMENT_CAPTION, document='owned-document')
+                first_paths = check_document_prompt(prompt, [('owned-document', DOCUMENT_CAPTION)])
+                assert document_downloads == ['owned-document']
+                assert 'Current document' in prompt and 'Replied-to document' not in prompt
+                for reply_owner in (42, 123):
+                    prompt = document_turn(EMPTY_DOCUMENT_CAPTION, document='owned-empty',
+                                           reply_document='owned-document', reply_owner=reply_owner)
+                    paths = check_document_prompt(prompt, [
+                        ('owned-document', REPLY_DOCUMENT_CAPTION),
+                        ('owned-empty', EMPTY_DOCUMENT_CAPTION),
+                    ])
+                    assert paths[0] != paths[1]
+                    assert prompt.index('Replied-to document') < prompt.index('Current document')
+                    assert prompt.index(str(paths[0])) < prompt.index(str(paths[1]))
+                assert document_downloads == [
+                    'owned-document', 'owned-document', 'owned-empty', 'owned-document', 'owned-empty']
+                assert [payload['file_id'] for method, payload in api_requests[file_api_start:]
+                        if method == 'getFile'] == document_downloads
+                assert all(user_texts(model_requests[-1]).count(prompt) == 1 for prompt in document_prompts)
+                assert first_paths[0].read_bytes() == DOCUMENT_BYTES
+
+                # Telegram albums are separate updates sharing media_group_id.
+                # Submit all three together, without captions, as in an iPhone file upload.
+                heic_api_start = len(api_requests)
+                heic_download_start = len(document_downloads)
+                with lock:
+                    heic_sequences = []
+                    for file_id in heic_ids:
+                        sequence = len(updates) + 1
+                        heic_sequences.append(sequence)
+                        updates.append({'update_id': sequence, 'message': {
+                            'message_id': 1000 + sequence, 'date': 1,
+                            'chat': {'id': 42, 'type': 'private'},
+                            'message_thread_id': thread_id,
+                            'from': {'id': 42, 'is_bot': False},
+                            'media_group_id': 'owned-heic-album',
+                            'document': document_files[file_id],
+                        }})
+                wait_for(lambda: (status().get('offset') or 0) > heic_sequences[-1],
+                         'Grouped HEIC updates were not consumed')
+
+                def heic_model_context():
+                    if not model_requests:
+                        return None
+                    texts = []
+                    for message in model_requests[-1]['messages']:
+                        if message['role'] == 'user':
+                            content = message['content']
+                            texts.append(content if isinstance(content, str) else
+                                         '\n'.join(part.get('text', '') for part in content))
+                    combined = '\n'.join(texts)
+                    return combined if all(document_files[file_id]['file_name'] in combined
+                                           for file_id in heic_ids) else None
+
+                context = wait_for(heic_model_context, 'Not all three HEIC originals reached the native model')
+                wait_for(lambda: ready(resumed['pane']), 'Grouped HEIC native input did not finish')
+                previous_position = -1
+                for file_id in heic_ids:
+                    filename = document_files[file_id]['file_name']
+                    quoted_name = f'Original filename (quoted): {json.dumps(filename)}'
+                    assert context.count(quoted_name) == 1, 'HEIC original duplicated in native context'
+                    position = context.index(quoted_name)
+                    assert position > previous_position, 'HEIC original order changed'
+                    previous_position = position
+                    following = context[position:].split('Private local path (quoted): ', 1)[1]
+                    path = Path(json.loads(following.splitlines()[0]))
+                    assert path.read_bytes() == document_bodies[file_id], 'HEIC original bytes changed'
+                    assert path.stat().st_mode & 0o777 == 0o600
+                    assert path.parent.stat().st_mode & 0o777 == 0o700
+                assert document_downloads[heic_download_start:] == heic_ids
+                assert [(payload['message_id'], payload['reaction'])
+                        for method, payload in api_requests[heic_api_start:]
+                        if method == 'setMessageReaction'] == [
+                            (1000 + sequence, [{'type': 'emoji', 'emoji': '👍'}])
+                            for sequence in heic_sequences]
+                print('PASS three grouped captionless HEIC documents reach the actual native model in order, '
+                      'with each original filename and unchanged private file bytes exactly once')
+                private_markers = (DOCUMENT_NAME, EMPTY_DOCUMENT_NAME, DOCUMENT_CAPTION,
+                                   REPLY_DOCUMENT_CAPTION, EMPTY_DOCUMENT_CAPTION,
+                                   'OWNED_PRIVATE_FILE_CONTENT')
+                for path in (root / 'state/muxscope').rglob('*'):
+                    if path.is_file() and path.suffix in ('.json', '.next'):
+                        checkpoint = path.read_bytes()
+                        assert not any(marker.encode() in checkpoint
+                                       or json.dumps(marker)[1:-1].encode() in checkpoint
+                                       for marker in private_markers), path
+                print('PASS native generic document and owner/bot replied-file prompts exactly once; '
+                      'literal quoted metadata, exact binary/zero-byte cache in private modes, '
+                      'unauthorized/cross-topic no-download guards and no private checkpoint text')
 
                 inject('/delete')
                 accepted = wait_for(confirmation, 'Final confirmation missing')

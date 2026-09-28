@@ -1042,9 +1042,11 @@ impl Discord {
             text: None,
             reply_to: None,
             photo: None,
+            document: None,
             voice: None,
             reply_voice: None,
             reply_photo: None,
+            reply_document: None,
             callback: None,
             history: None,
         };
@@ -1252,9 +1254,11 @@ impl Discord {
             text: None,
             reply_to: None,
             photo: None,
+            document: None,
             voice: None,
             reply_voice: None,
             reply_photo: None,
+            reply_document: None,
             callback: None,
             history: Some(HistoryCursor {
                 destination: destination.clone(),

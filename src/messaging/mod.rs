@@ -17,6 +17,8 @@ use std::path::PathBuf;
 const QUESTION_REPLY_PREFIX: &str = "Muxscope question reply:\n";
 const QUESTION_PREFIX: &str = "Muxscope question:\n";
 
+pub(crate) const MAX_DOCUMENT_BYTES: usize = 20 * 1024 * 1024;
+
 #[derive(Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
@@ -142,11 +144,14 @@ pub(crate) struct Incoming {
     /// Exact bot-authored question prompt being replied to, verified by the adapter.
     pub reply_to: Option<String>,
     pub photo: Option<RemotePhoto>,
+    pub document: Option<RemoteDocument>,
     pub voice: Option<RemoteVoice>,
     /// Replied-to voice note, verified as owner-authored in the same chat/topic.
     pub reply_voice: Option<RemoteVoice>,
     /// Replied-to image and caption, verified as owner- or this-bot-authored in the same chat/topic.
     pub reply_photo: Option<ReplyPhoto>,
+    /// Replied-to file and caption, verified as owner- or this-bot-authored in the same chat/topic.
+    pub reply_document: Option<ReplyDocument>,
     pub callback: Option<Callback>,
 }
 
@@ -160,6 +165,21 @@ pub(crate) struct RemotePhoto {
 #[derive(Clone)]
 pub(crate) struct ReplyPhoto {
     pub photo: RemotePhoto,
+    pub caption: Option<String>,
+}
+
+#[derive(Clone)]
+pub(crate) struct RemoteDocument {
+    pub id: String,
+    pub unique_id: String,
+    pub size: Option<u64>,
+    pub file_name: Option<String>,
+    pub mime_type: Option<String>,
+}
+
+#[derive(Clone)]
+pub(crate) struct ReplyDocument {
+    pub document: RemoteDocument,
     pub caption: Option<String>,
 }
 
@@ -291,6 +311,10 @@ pub(crate) trait Transport: Send {
     ) -> Result<()>;
     fn clear_keyboard(&mut self, destination: &Destination, message_id: &str) -> Result<()>;
     fn download(&mut self, photo: &RemotePhoto) -> Result<crate::media::Image>;
+    /// Return original bytes only; metadata is untrusted and errors must be sanitized.
+    fn download_document(&mut self, _document: &RemoteDocument) -> Result<Vec<u8>> {
+        anyhow::bail!("Document downloads are not supported by this transport")
+    }
     /// Errors are displayed to the owner: return sanitized diagnostics only,
     /// never credential URLs, file identifiers, response bodies, or audio content.
     fn download_voice(&mut self, voice: &RemoteVoice) -> Result<crate::transcription::Audio>;

@@ -476,7 +476,7 @@ The configured Master project is excluded from the picker.
 
 After the new OMP conversation is identified and bound to the original chat/topic,
 Muxscope asks whether to use your first message as its initial prompt. **Yes**
-submits it once through the normal text/photo/voice guards; **No** sends nothing.
+submits it once through the normal text/photo/file/voice guards; **No** sends nothing.
 Replies stay in that chat/topic. Nothing is submitted before confirmation.
 The retained message stays in memory only and expires after 15 minutes or a worker
 restart; expired or uncertain submissions are never replayed.
@@ -828,7 +828,7 @@ General-chat prompt to start the Master again.
   acceptance, including typed question answers. It means accepted, not completed
   or read. Confirmed rejections get a thumbs-down; uncertain submissions stay
   unmarked. Failed reactions are not retried and never cause prompts to be resent.
-- Voice and photo input use the same idle/ready/running policy as text, including
+- Voice, photo, and file input use the same idle/ready/running policy as text, including
   the final submission check. Pending questions, approvals, unknown state,
   restarted agents, and ambiguous targets reject ordinary input. Review
   provider safety checks interactively in the terminal; messaging never approves
@@ -944,10 +944,29 @@ files have private permissions, random names, a 24-hour retention period, and a
 128 MiB/256-file limit; a full cache rejects new files rather than deleting fresh
 ones. Photo captions are never interpreted as messaging commands.
 
+Telegram also accepts **arbitrary documents up to 20 MiB each**, including
+HEIC/HEIF originals, PDFs, ZIPs, text, binaries, and empty files. Send originals
+using **Send as File / Without Compression**. Their bytes are preserved without
+conversion; thumbnails are never substituted for the original file.
+JPEG/PNG/WebP image documents retain the native image path and its limits above.
+HEIC and other general documents are supplied to every provider as quoted
+private local file paths, with the original filename, MIME hint, and caption.
+The agent can use its file/conversion tools subject to native permissions;
+Muxscope does not execute or unpack uploads.
+
+Captions are optional. Grouped uploads are delivered as individual Telegram
+messages in order, including groups of captionless HEIC files. Replying to your
+or this bot's file in the same chat/topic includes its original file and quoted
+caption alongside your new text, voice note, photo, or file. A referenced file
+precedes the current file. Failed downloads, changed identities, or active
+questions/approvals prevent submission rather than dropping attachment context.
+Files share the private cache limits above; their contents, names, and captions
+are not stored in Muxscope's routing checkpoints.
+
 Reply directly to an image in the same chat/topic to include the actual image
 and its original caption as quoted context alongside your new message. This
 works for your images and images sent by this bot, including JPEG/PNG/WebP
-documents. Your reply can be text, a voice note, or another image.
+documents. Your reply can be text, a voice note, another image, or a file.
 
 When another image is attached, the referenced image comes first and the new
 image second. OMP/OpenCode receive both in **one native submission**; other

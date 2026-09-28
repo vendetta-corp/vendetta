@@ -1,6 +1,7 @@
 use super::{
-    Callback, Destination, Format, Incoming, InputOutcome, RemotePhoto, RemoteVoice, RenameOutcome,
-    Rendered, ReplyPhoto, TelegramSettings, Transport,
+    Callback, Destination, Format, Incoming, InputOutcome, MAX_DOCUMENT_BYTES, RemoteDocument,
+    RemotePhoto, RemoteVoice, RenameOutcome, Rendered, ReplyDocument, ReplyPhoto, TelegramSettings,
+    Transport,
 };
 use crate::media::{Image, MAX_IMAGE_BYTES};
 use crate::transcription::{Audio, MAX_AUDIO_BYTES, MAX_AUDIO_SECONDS};
@@ -692,6 +693,16 @@ impl Transport for Telegram {
         )?)
     }
 
+    fn download_document(&mut self, document: &RemoteDocument) -> Result<Vec<u8>> {
+        self.download_file(
+            &document.id,
+            &document.unique_id,
+            document.size,
+            MAX_DOCUMENT_BYTES,
+            true,
+        )
+    }
+
     fn download_voice(&mut self, voice: &RemoteVoice) -> Result<Audio> {
         ensure!(
             voice.duration > 0 && voice.duration <= MAX_AUDIO_SECONDS,
@@ -891,9 +902,11 @@ fn decode_update(update: &Value, owner: i64, account: &str) -> Result<Incoming> 
         text: None,
         reply_to: None,
         photo: None,
+        document: None,
         voice: None,
         reply_voice: None,
         reply_photo: None,
+        reply_document: None,
         callback: None,
     };
     // An update has one event. Unknown, edited, service, and mixed events fail
@@ -949,7 +962,12 @@ fn decode_update(update: &Value, owner: i64, account: &str) -> Result<Incoming> 
         }
     } else if message["from"]["id"].as_i64() == Some(owner)
         && message["from"]["is_bot"] == false
-        && let Some((text, photo, voice)) = message_content(message, false)
+        && let Some(MessageContent {
+            text,
+            photo,
+            voice,
+            document,
+        }) = message_content(message, false)
     {
         let reply = &message["reply_to_message"];
         if reply.get("voice").is_some() {
@@ -963,7 +981,13 @@ fn decode_update(update: &Value, owner: i64, account: &str) -> Result<Incoming> 
             {
                 return Ok(incoming);
             }
-            let Some((None, None, Some(voice))) = message_content(reply, false) else {
+            let Some(MessageContent {
+                text: None,
+                photo: None,
+                voice: Some(voice),
+                document: None,
+            }) = message_content(reply, false)
+            else {
                 return Ok(incoming);
             };
             incoming.reply_voice = Some(voice);
@@ -988,13 +1012,31 @@ fn decode_update(update: &Value, owner: i64, account: &str) -> Result<Incoming> 
             {
                 return Ok(incoming);
             }
-            let Some((caption, Some(photo), None)) = message_content(reply, bot) else {
-                return Ok(incoming);
-            };
-            incoming.reply_photo = Some(ReplyPhoto {
-                photo,
-                caption: caption.map(str::to_owned),
-            });
+            match message_content(reply, bot) {
+                Some(MessageContent {
+                    text: caption,
+                    photo: Some(photo),
+                    voice: None,
+                    document: None,
+                }) => {
+                    incoming.reply_photo = Some(ReplyPhoto {
+                        photo,
+                        caption: caption.map(str::to_owned),
+                    });
+                }
+                Some(MessageContent {
+                    text: caption,
+                    photo: None,
+                    voice: None,
+                    document: Some(document),
+                }) => {
+                    incoming.reply_document = Some(ReplyDocument {
+                        document,
+                        caption: caption.map(str::to_owned),
+                    });
+                }
+                _ => return Ok(incoming),
+            }
         }
         if reply["from"]["is_bot"] == true
             && reply["from"]["id"]
@@ -1032,15 +1074,21 @@ fn decode_update(update: &Value, owner: i64, account: &str) -> Result<Incoming> 
         incoming.message_id = Some(message["message_id"].as_i64().unwrap().to_string());
         incoming.text = text.map(str::to_owned);
         incoming.photo = photo;
+        incoming.document = document;
         incoming.voice = voice;
     }
     Ok(incoming)
 }
 
-fn message_content(
-    message: &Value,
-    bot_message: bool,
-) -> Option<(Option<&str>, Option<RemotePhoto>, Option<RemoteVoice>)> {
+#[derive(Default)]
+struct MessageContent<'a> {
+    text: Option<&'a str>,
+    photo: Option<RemotePhoto>,
+    voice: Option<RemoteVoice>,
+    document: Option<RemoteDocument>,
+}
+
+fn message_content(message: &Value, bot_message: bool) -> Option<MessageContent<'_>> {
     // Deliberately exclude edit_date, service fields, other media and sender_chat.
     if !message.as_object()?.keys().all(|key| {
         matches!(
@@ -1095,7 +1143,10 @@ fn message_content(
         {
             return None;
         }
-        return Some((None, None, Some(remote_voice(voice)?)));
+        return Some(MessageContent {
+            voice: Some(remote_voice(voice)?),
+            ..Default::default()
+        });
     }
     match (
         message.get("text"),
@@ -1104,11 +1155,12 @@ fn message_content(
     ) {
         (Some(text), None, None) if message.get("caption").is_none() => {
             let text = text.as_str()?;
-            (!text.is_empty() && text.encode_utf16().count() <= rendering::MAX_UNITS).then_some((
-                Some(text),
-                None,
-                None,
-            ))
+            (!text.is_empty() && text.encode_utf16().count() <= rendering::MAX_UNITS).then_some(
+                MessageContent {
+                    text: Some(text),
+                    ..Default::default()
+                },
+            )
         }
         (None, photo, document) if photo.is_some() != document.is_some() => {
             let caption = match message.get("caption") {
@@ -1144,11 +1196,19 @@ fn message_content(
                     document["mime_type"].as_str(),
                     Some("image/jpeg" | "image/png" | "image/webp")
                 ) {
-                    return None;
+                    return Some(MessageContent {
+                        text: caption,
+                        document: Some(remote_document(document)?),
+                        ..Default::default()
+                    });
                 }
                 document
             };
-            Some((caption, Some(remote_photo(file)?), None))
+            Some(MessageContent {
+                text: caption,
+                photo: Some(remote_photo(file)?),
+                ..Default::default()
+            })
         }
         _ => None,
     }
@@ -1160,6 +1220,22 @@ fn remote_photo(file: &Value) -> Option<RemotePhoto> {
         id: id.to_owned(),
         unique_id: unique_id.to_owned(),
         size,
+    })
+}
+
+fn remote_document(file: &Value) -> Option<RemoteDocument> {
+    let (id, unique_id, size) = file_reference(file, MAX_DOCUMENT_BYTES)?;
+    // Preserve hints verbatim for quoted presentation; never interpret them as paths or commands.
+    let metadata = |key| match file.get(key) {
+        Some(value) => value.as_str().map(|value| Some(value.to_owned())),
+        None => Some(None),
+    };
+    Some(RemoteDocument {
+        id: id.to_owned(),
+        unique_id: unique_id.to_owned(),
+        size,
+        file_name: metadata("file_name")?,
+        mime_type: metadata("mime_type")?,
     })
 }
 
@@ -2368,6 +2444,189 @@ mod tests {
         message
     }
 
+    fn document_message() -> Value {
+        let mut message = message();
+        message.as_object_mut().unwrap().remove("text");
+        message["document"] = json!({
+            "file_id": "original", "file_unique_id": "unique",
+            "file_name": "../../$(touch forbidden)\nreport.PDF",
+            "mime_type": "application/x-unknown\r\nuntrusted",
+            "thumbnail": {"file_id": "never-download-this"}
+        });
+        message["caption"] = json!("Original\n\"quoted\" caption");
+        message
+    }
+
+    #[test]
+    fn documents_preserve_untrusted_metadata_and_accept_size_boundaries() {
+        for size in [None, Some(0), Some(MAX_DOCUMENT_BYTES as u64)] {
+            let mut message = document_message();
+            if let Some(size) = size {
+                message["document"]["file_size"] = json!(size);
+            }
+            let incoming =
+                decode_update(&json!({"update_id":1,"message":message}), 42, "123").unwrap();
+            assert!(incoming.authorized);
+            assert_eq!(incoming.message_id.as_deref(), Some("8"));
+            assert_eq!(
+                incoming.text.as_deref(),
+                Some("Original\n\"quoted\" caption")
+            );
+            assert!(incoming.photo.is_none());
+            let document = incoming.document.unwrap();
+            assert_eq!(document.id, "original");
+            assert_eq!(document.unique_id, "unique");
+            assert_eq!(document.size, size);
+            assert_eq!(
+                document.file_name.as_deref(),
+                Some("../../$(touch forbidden)\nreport.PDF")
+            );
+            assert_eq!(
+                document.mime_type.as_deref(),
+                Some("application/x-unknown\r\nuntrusted")
+            );
+        }
+        for (key, value) in [
+            ("file_size", json!(MAX_DOCUMENT_BYTES + 1)),
+            ("file_size", json!(-1)),
+            ("file_size", Value::Null),
+            ("file_id", json!("bad\nid")),
+            ("file_unique_id", json!("")),
+            ("file_name", json!(42)),
+            ("mime_type", json!([])),
+        ] {
+            let mut message = document_message();
+            message["document"][key] = value;
+            let incoming =
+                decode_update(&json!({"update_id":1,"message":message}), 42, "123").unwrap();
+            assert!(!incoming.authorized, "{key}");
+            assert!(incoming.document.is_none() && incoming.text.is_none());
+        }
+        let mut message = document_message();
+        message["document"]
+            .as_object_mut()
+            .unwrap()
+            .remove("mime_type");
+        message["document"]
+            .as_object_mut()
+            .unwrap()
+            .remove("file_name");
+        let incoming = decode_update(&json!({"update_id":1,"message":message}), 42, "123").unwrap();
+        let document = incoming.document.unwrap();
+        assert!(document.file_name.is_none() && document.mime_type.is_none());
+    }
+
+    #[test]
+    fn document_replies_preserve_caption_with_mixed_media_and_reject_foreign_context() {
+        for author in [
+            json!({"id":42,"is_bot":false}),
+            json!({"id":123,"is_bot":true}),
+        ] {
+            for mut current in [
+                message(),
+                photo_message(),
+                voice_message(),
+                document_message(),
+            ] {
+                let mut original = document_message();
+                original["from"] = author.clone();
+                current["reply_to_message"] = original;
+                let incoming =
+                    decode_update(&json!({"update_id":1,"message":current}), 42, "123").unwrap();
+                assert!(incoming.authorized);
+                let reply = incoming.reply_document.unwrap();
+                assert_eq!(reply.document.id, "original");
+                assert_eq!(
+                    reply.caption.as_deref(),
+                    Some("Original\n\"quoted\" caption")
+                );
+            }
+        }
+        for boundary in [
+            "owner", "bot", "chat", "topic", "size", "identity", "caption",
+        ] {
+            let mut original = document_message();
+            match boundary {
+                "owner" => original["from"]["id"] = json!(43),
+                "bot" => original["from"] = json!({"id":999,"is_bot":true}),
+                "chat" => original["chat"]["id"] = json!(43),
+                "topic" => original["message_thread_id"] = json!(9),
+                "size" => original["document"]["file_size"] = json!(MAX_DOCUMENT_BYTES + 1),
+                "identity" => original["document"]["file_unique_id"] = json!(""),
+                "caption" => original["caption"] = json!(false),
+                _ => unreachable!(),
+            }
+            let mut current = document_message();
+            current["reply_to_message"] = original;
+            let incoming =
+                decode_update(&json!({"update_id":1,"message":current}), 42, "123").unwrap();
+            assert!(!incoming.authorized, "{boundary}");
+            assert!(incoming.document.is_none() && incoming.text.is_none());
+        }
+    }
+
+    #[test]
+    fn document_downloads_preserve_original_bytes_empty_files_and_exact_limit() {
+        for bytes in [
+            Vec::new(),
+            b"PK\0\xff\nraw archive bytes".to_vec(),
+            vec![0xa5; MAX_DOCUMENT_BYTES],
+        ] {
+            let mut info = file_info("documents/original.bin");
+            info.as_object_mut().unwrap().remove("file_size");
+            // Telegram may rotate file_id; stable unique identity must still match.
+            info["file_id"] = json!("rotated-file");
+            let server = Server::new(vec![
+                identity(),
+                file_reply(info),
+                Reply::bytes(bytes.clone()),
+            ]);
+            let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
+            let document = remote_document(&document_message()["document"]).unwrap();
+            assert_eq!(bot.download_document(&document).unwrap(), bytes);
+        }
+    }
+
+    #[test]
+    fn document_download_rejects_mismatch_declared_and_actual_oversize() {
+        let document = remote_document(&document_message()["document"]).unwrap();
+        let server = Server::new(vec![identity()]);
+        let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
+        let mut oversized = document.clone();
+        oversized.size = Some(MAX_DOCUMENT_BYTES as u64 + 1);
+        assert!(bot.download_document(&oversized).is_err());
+        assert_eq!(server.requests().len(), 1);
+        for (key, value) in [
+            ("file_unique_id", json!("foreign")),
+            ("file_id", json!("bad\nid")),
+            ("file_size", json!(MAX_DOCUMENT_BYTES + 1)),
+            ("file_path", json!("../escape")),
+        ] {
+            let mut info = file_info("documents/original.bin");
+            info[key] = value;
+            let server = Server::new(vec![identity(), file_reply(info)]);
+            let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
+            let error = bot.download_document(&document).unwrap_err().to_string();
+            assert!(!error.contains(&test_token()) && !error.contains("http"));
+            assert_eq!(server.requests().len(), 2);
+        }
+        for chunked in [false, true] {
+            let mut info = file_info("documents/original.bin");
+            info.as_object_mut().unwrap().remove("file_size");
+            let server = Server::new(vec![
+                identity(),
+                file_reply(info),
+                Reply {
+                    chunked,
+                    ..Reply::bytes(vec![0; MAX_DOCUMENT_BYTES + 1])
+                },
+            ]);
+            let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
+            assert!(bot.download_document(&document).is_err());
+            assert_eq!(server.requests().len(), 3);
+        }
+    }
+
     fn voice() -> RemoteVoice {
         remote_voice(&voice_message()["voice"]).unwrap()
     }
@@ -2474,7 +2733,6 @@ mod tests {
             "size",
             "caption_type",
             "caption_size",
-            "unsupported_document",
             "null_document",
         ] {
             let mut original = photo_message();
@@ -2507,15 +2765,9 @@ mod tests {
                 "size" => original["photo"][1]["file_size"] = json!(MAX_IMAGE_BYTES + 1),
                 "caption_type" => original["caption"] = json!(42),
                 "caption_size" => original["caption"] = json!("x".repeat(1025)),
-                "unsupported_document" | "null_document" => {
+                "null_document" => {
                     original.as_object_mut().unwrap().remove("photo");
-                    original["document"] = if boundary == "null_document" {
-                        Value::Null
-                    } else {
-                        let mut document = file_info("documents/file.pdf");
-                        document["mime_type"] = json!("application/pdf");
-                        document
-                    };
+                    original["document"] = Value::Null;
                 }
                 _ => unreachable!(),
             }
@@ -2956,7 +3208,10 @@ mod tests {
         assert!(updates[0].text.is_none());
         assert_eq!(updates[1].text.as_deref(), Some("Explain the image"));
         assert!(updates[2].text.is_none());
-        assert!(updates[3..].iter().all(|update| !update.authorized
+        assert!(updates[3].authorized);
+        assert_eq!(updates[3].document.as_ref().unwrap().id, "original");
+        assert!(updates[3].photo.is_none());
+        assert!(updates[4..].iter().all(|update| !update.authorized
             && update.text.is_none()
             && update.photo.is_none()
             && update.callback.is_none()));

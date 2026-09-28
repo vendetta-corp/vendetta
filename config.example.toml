@@ -74,6 +74,8 @@ include_title = false # Opt in to sending conversation titles, which may be priv
 # Other providers receive photos as private files plus caption/path, not attachments.
 # JPEG/PNG/WebP: 8 MiB and 64 MP maximum. /photo <path> exports an image.
 # Image replies include the original/caption; a second image shares one submission.
+# Telegram files (HEIC/PDF/ZIP/etc.): 20 MiB each, unchanged bytes via private paths.
+# File captions and same-topic owner/bot reply context are preserved; cache lasts 24h.
 # Provider approvals stay local; reload omp / restart OpenCode after upgrades.
 # [messaging]
 # socket = "/tmp/tmux-1000/default" # Exact absolute socket; no guessed server.
