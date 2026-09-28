@@ -403,33 +403,119 @@ mod tests {
             }
         }
         let file = tempfile::NamedTempFile::new().unwrap();
-        for (disabled, _) in providers {
-            std::fs::write(file.path(), format!("[harnesses.{disabled}]\nyolo = false")).unwrap();
+        for (cleared, _) in providers {
+            std::fs::write(
+                file.path(),
+                format!("[harnesses.{cleared}]\nargs = []\nenv = {{}}"),
+            )
+            .unwrap();
             let config = Config::load(Some(file.path().into())).unwrap();
             for (provider, _) in providers {
                 let policy = config.harnesses.policy(provider).unwrap();
                 assert_eq!(
                     policy.arguments.is_empty() && policy.environment.is_empty(),
-                    provider == disabled,
-                    "{disabled}: {provider}"
+                    provider == cleared,
+                    "{cleared}: {provider}"
                 );
             }
         }
     }
 
     #[test]
-    fn harness_unknown_fields_and_non_boolean_values_are_rejected() {
+    fn harness_unknown_fields_and_invalid_types_are_rejected() {
         for source in [
-            "[harnesses.unknown]\nyolo = true",
-            "[harnesses.gemini]\nyolo = true",
-            "[harnesses.aider]\nyolo = true",
-            "[harnesses]\nyolo = false",
-            "[harnesses.omp]\nyoloo = true",
-            "[harnesses.codex]\nyolo = 'false'",
-            "[harnesses.claude]\nyolo = 0",
+            "[harnesses.unknown]\nargs = []",
+            "[harnesses.gemini]\nargs = []",
+            "[harnesses.aider]\nargs = []",
+            "[harnesses]\nargs = []",
+            "[harnesses.omp]\nyolo = true",
+            "[harnesses.codex]\nyolo = false",
+            "[harnesses.claude]\nargs = '--verbose'",
+            "[harnesses.claude]\nargs = [1]",
+            "[harnesses.opencode]\nenv = []",
+            "[harnesses.opencode]\nenv = { KEY = false }",
             "[harnesses.opencode]\npermission = 'allow'",
         ] {
             assert!(toml::from_str::<Config>(source).is_err(), "{source}");
+        }
+    }
+
+    #[test]
+    fn harness_fields_override_independently_and_preserve_literal_values() {
+        let config: Config = toml::from_str(
+            r#"
+            [harnesses.codex]
+            env = { TOKEN = 'a=b $HOME "quoted"', EMPTY = '', '-odd' = 'literal' }
+            [harnesses.omp]
+            args = ['', '--model', 'a model', '$HOME', '$(touch never)', '--model']
+            [harnesses.claude]
+            env = {}
+            [harnesses.opencode]
+            args = ['--port', '1234']
+            "#,
+        )
+        .unwrap();
+        let codex = config.harnesses.policy("codex").unwrap();
+        assert_eq!(
+            codex.arguments,
+            ["--dangerously-bypass-approvals-and-sandbox"]
+        );
+        assert_eq!(
+            codex.environment,
+            ["-odd=literal", "EMPTY=", "TOKEN=a=b $HOME \"quoted\""]
+        );
+        let omp = config.harnesses.policy("omp").unwrap();
+        assert_eq!(
+            omp.arguments,
+            [
+                "",
+                "--model",
+                "a model",
+                "$HOME",
+                "$(touch never)",
+                "--model"
+            ]
+        );
+        assert!(omp.environment.is_empty());
+        let claude = config.harnesses.policy("claude").unwrap();
+        assert_eq!(claude.arguments, ["--dangerously-skip-permissions"]);
+        assert!(claude.environment.is_empty());
+        let opencode = config.harnesses.policy("opencode").unwrap();
+        assert_eq!(opencode.arguments, ["--port", "1234"]);
+        assert_eq!(opencode.environment, ["OPENCODE_PERMISSION=\"allow\""]);
+
+        let cleared: Config = toml::from_str(
+            "[harnesses.codex]\nargs = []\nenv = { KEY = 'value' }\n\
+             [harnesses.opencode]\nenv = {}",
+        )
+        .unwrap();
+        let codex = cleared.harnesses.policy("codex").unwrap();
+        assert!(codex.arguments.is_empty());
+        assert_eq!(codex.environment, ["KEY=value"]);
+        assert!(
+            cleared
+                .harnesses
+                .policy("opencode")
+                .unwrap()
+                .environment
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn malformed_launch_environment_and_nul_arguments_fail_at_configuration() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        for field in [
+            r#"env = { "" = "value" }"#,
+            r#"env = { "A=B" = "value" }"#,
+            r#"env = { "A\u0000B" = "value" }"#,
+            r#"env = { KEY = "a\u0000b" }"#,
+            r#"args = ["a\u0000b"]"#,
+        ] {
+            let source = format!("[harnesses.omp]\n{field}");
+            assert!(toml::from_str::<Config>(&source).is_err(), "{source}");
+            std::fs::write(file.path(), source).unwrap();
+            assert!(Config::load(Some(file.path().into())).is_err(), "{field}");
         }
     }
 

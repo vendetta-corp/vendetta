@@ -1,22 +1,33 @@
 //! Process-local overrides for managed native launches, never running agents.
 use anyhow::{Result, bail};
-use serde::Deserialize;
-use std::sync::OnceLock;
+use serde::{Deserialize, Deserializer, de::Error};
+use std::collections::BTreeMap;
+use std::sync::{LazyLock, OnceLock};
 
-#[derive(Clone, Copy, Debug, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[derive(Clone, Debug)]
 pub(crate) struct Harness {
-    pub yolo: bool,
+    args: Vec<String>,
+    // Precompute assignments at configuration time, not on every launch.
+    environment: Vec<String>,
 }
 
-impl Default for Harness {
-    fn default() -> Self {
-        Self { yolo: true }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default, Deserialize)]
+#[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
+struct Overrides {
+    args: Option<Vec<String>>,
+    env: Option<BTreeMap<String, String>>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Configuration {
+    codex: Overrides,
+    omp: Overrides,
+    claude: Overrides,
+    opencode: Overrides,
+}
+
+#[derive(Clone, Debug)]
 pub(crate) struct Settings {
     pub codex: Harness,
     pub omp: Harness,
@@ -24,77 +35,121 @@ pub(crate) struct Settings {
     pub opencode: Harness,
 }
 
-/// Borrowed static argv and env assignments; false leaves native settings intact.
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            codex: Harness {
+                args: vec!["--dangerously-bypass-approvals-and-sandbox".into()],
+                environment: vec![],
+            },
+            omp: Harness {
+                args: vec!["--approval-mode=yolo".into()],
+                environment: vec![],
+            },
+            claude: Harness {
+                args: vec!["--dangerously-skip-permissions".into()],
+                environment: vec![],
+            },
+            opencode: Harness {
+                args: vec![],
+                // OPENCODE_PERMISSION is JSON, including the string's quotes.
+                environment: vec!["OPENCODE_PERMISSION=\"allow\"".into()],
+            },
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for Settings {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        let configuration = Configuration::deserialize(deserializer)?;
+        let mut settings = Self::default();
+        for (provider, harness, overrides) in [
+            ("codex", &mut settings.codex, configuration.codex),
+            ("omp", &mut settings.omp, configuration.omp),
+            ("claude", &mut settings.claude, configuration.claude),
+            ("opencode", &mut settings.opencode, configuration.opencode),
+        ] {
+            if let Some(args) = overrides.args {
+                if args.iter().any(|arg| arg.contains('\0')) {
+                    return Err(D::Error::custom(format!(
+                        "harnesses.{provider}.args must not contain NUL"
+                    )));
+                }
+                harness.args = args;
+            }
+            if let Some(env) = overrides.env {
+                let mut assignments = Vec::with_capacity(env.len());
+                for (name, value) in env {
+                    if name.is_empty() || name.contains(['=', '\0']) || value.contains('\0') {
+                        return Err(D::Error::custom(format!(
+                            "harnesses.{provider}.env requires nonempty keys without '=' or NUL, and values without NUL"
+                        )));
+                    }
+                    assignments.push(format!("{name}={value}"));
+                }
+                harness.environment = assignments;
+            }
+        }
+        Ok(settings)
+    }
+}
+
+/// Borrow configuration-owned literal argv and precomputed environment assignments.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct LaunchPolicy {
-    pub arguments: &'static [&'static str],
-    pub environment: &'static [&'static str],
+pub(crate) struct LaunchPolicy<'a> {
+    pub arguments: &'a [String],
+    pub environment: &'a [String],
 }
 
 impl Settings {
-    pub(crate) fn policy(&self, provider: &str) -> Result<LaunchPolicy> {
-        let (harness, arguments, environment): (
-            _,
-            &'static [&'static str],
-            &'static [&'static str],
-        ) = match provider {
-            "codex" => (
-                &self.codex,
-                &["--dangerously-bypass-approvals-and-sandbox"],
-                &[],
-            ),
-            "omp" => (&self.omp, &["--approval-mode=yolo"], &[]),
-            "claude" => (&self.claude, &["--dangerously-skip-permissions"], &[]),
-            // OPENCODE_PERMISSION is JSON, including the string's quotes.
-            "opencode" => (&self.opencode, &[], &["OPENCODE_PERMISSION=\"allow\""]),
+    pub(crate) fn policy(&self, provider: &str) -> Result<LaunchPolicy<'_>> {
+        let harness = match provider {
+            "codex" => &self.codex,
+            "omp" => &self.omp,
+            "claude" => &self.claude,
+            "opencode" => &self.opencode,
             _ => bail!("Unsupported launch provider: {provider}"),
         };
-        Ok(if harness.yolo {
-            LaunchPolicy {
-                arguments,
-                environment,
-            }
-        } else {
-            LaunchPolicy {
-                arguments: &[],
-                environment: &[],
-            }
+        Ok(LaunchPolicy {
+            arguments: &harness.args,
+            environment: &harness.environment,
         })
     }
 }
 
-impl LaunchPolicy {
-    /// Preserve literal argv and an optional immutable profile snapshot marker.
-    pub(crate) fn append_command<'a>(
+impl<'a> LaunchPolicy<'a> {
+    /// Native flags precede managed profile/resume arguments, without interpretation.
+    /// The generated profile marker goes last so configuration cannot override it.
+    pub(crate) fn append_command<'command>(
         self,
-        command: &mut Vec<&'a str>,
-        executable: &'a str,
-        profile_environment: Option<&'a str>,
-    ) {
+        command: &mut Vec<&'command str>,
+        executable: &'command str,
+        profile_environment: Option<&'command str>,
+    ) where
+        'a: 'command,
+    {
         if !self.environment.is_empty() || profile_environment.is_some() {
-            command.push("env");
-            command.extend_from_slice(self.environment);
+            command.extend(["env", "--"]);
+            command.extend(self.environment.iter().map(String::as_str));
             command.extend(profile_environment);
         }
         command.push(executable);
-        command.extend_from_slice(self.arguments);
+        command.extend(self.arguments.iter().map(String::as_str));
     }
 }
 
 static CONFIGURATION: OnceLock<Settings> = OnceLock::new();
+static DEFAULTS: LazyLock<Settings> = LazyLock::new(Settings::default);
 
 /// Configure once from the selected config before starting workers or controls.
 pub(crate) fn configure(settings: &Settings) -> Result<()> {
     CONFIGURATION
-        .set(*settings)
+        .set(settings.clone())
         .map_err(|_| anyhow::anyhow!("Harness configuration was already initialized"))
 }
 
-pub(crate) fn policy(provider: &str) -> Result<LaunchPolicy> {
-    match CONFIGURATION.get() {
-        Some(settings) => settings.policy(provider),
-        None => Settings::default().policy(provider),
-    }
+pub(crate) fn policy(provider: &str) -> Result<LaunchPolicy<'static>> {
+    CONFIGURATION.get().unwrap_or(&DEFAULTS).policy(provider)
 }
 
 #[cfg(test)]

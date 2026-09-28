@@ -506,7 +506,7 @@ impl Tmux {
             let environment = format!("{}={token}", crate::session_profiles::MARKER);
             let profile_arguments = profile.arguments()?;
             let mut command = Vec::with_capacity(
-                3 + policy.environment.len()
+                4 + policy.environment.len()
                     + policy.arguments.len()
                     + profile_arguments.len()
                     + arguments.len(),
@@ -535,7 +535,7 @@ impl Tmux {
         let policy = crate::harnesses::policy(provider)?;
         let executable = provider_executable(provider, Path::new(cwd))?;
         let mut command = Vec::with_capacity(
-            2 + policy.environment.len() + policy.arguments.len() + arguments.len(),
+            3 + policy.environment.len() + policy.arguments.len() + arguments.len(),
         );
         policy.append_command(
             &mut command,
@@ -565,7 +565,7 @@ impl Tmux {
         let token = crate::session_profiles::prepare(&self.socket, profile)?;
         let environment = format!("{}={token}", crate::session_profiles::MARKER);
         let mut command = Vec::with_capacity(
-            3 + policy.environment.len() + policy.arguments.len() + arguments.len(),
+            4 + policy.environment.len() + policy.arguments.len() + arguments.len(),
         );
         policy.append_command(
             &mut command,

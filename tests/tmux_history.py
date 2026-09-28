@@ -23,6 +23,7 @@ SERVER = f"codex-tui-muxscope-history-{os.getpid()}"
 ENV = {**os.environ, "TERM": "xterm-256color"}
 ENV.pop("TMUX", None)
 ENV.pop("OPENCODE_PERMISSION", None)
+ENV.pop("MUXSCOPE_NATIVE_FIXTURE", None)
 # This scenario verifies gray archive rendering even under a colorless CI runner.
 ENV.pop("NO_COLOR", None)
 wire = bytearray()
@@ -87,6 +88,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         f"with open({str(launch_log)!r}, 'a') as log:\n"
         "    log.write(json.dumps(dict(provider=os.path.basename(sys.argv[0]), "
         "argv=sys.argv[1:], cwd=os.getcwd(), pid=os.getpid(), "
+        "fixture_env=os.environ.get('MUXSCOPE_NATIVE_FIXTURE'), "
         "pane=os.environ['TMUX_PANE'], opencode_permission=os.environ.get('OPENCODE_PERMISSION'))) + '\\n')\n"
         "while True:\n"
         "    signal.pause()\n"
@@ -514,18 +516,30 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         # Re-exiting a restored process must retain metadata absent from its hook.
         prior_omp = launches()[1]
         tmux("kill-pane", "-t", prior_omp["pane"])
-        open_history('focus = "history"\n')
+        native_args = ["--fixture-option", "two words", "$HOME; #{pane_id} | & *",
+                       "$(printf must-not-expand)", '"quoted"', ""]
+        native_env = {"MUXSCOPE_NATIVE_FIXTURE": "restore value; $HOME #{pane_id}"}
+        inherited_env = "inherited restore value"
+        tmux("set-environment", "-g", "MUXSCOPE_NATIVE_FIXTURE", inherited_env)
+        open_history('focus = "history"\n[harnesses.omp]\nargs = '
+                     + json.dumps(native_args) + '\nenv = {MUXSCOPE_NATIVE_FIXTURE = '
+                     + json.dumps(native_env["MUXSCOPE_NATIVE_FIXTURE"]) + '}\n')
         search_history("RestoreCase1Task")
         wait_for(lambda: "(exited)" in screen(), "restored process did not return to exited history")
         key("Enter")
         relaunched = wait_for(lambda: launches()[5] if len(launches()) > 5 else None,
                               "sparse hook lost the saved omp resume metadata")
         assert relaunched["provider"] == "omp"
-        assert_native_launch(relaunched, "omp", ["--resume", str(transcript)])
+        assert_native_launch(relaunched, "omp", ["--resume", str(transcript)],
+                             native_args=native_args, native_env=native_env)
+        assert relaunched["fixture_env"] == native_env["MUXSCOPE_NATIVE_FIXTURE"], relaunched
+        assert tmux("show-environment", "-g", "MUXSCOPE_NATIVE_FIXTURE") == (
+            "MUXSCOPE_NATIVE_FIXTURE=" + inherited_env), "restore changed tmux environment"
+        tmux("set-environment", "-gu", "MUXSCOPE_NATIVE_FIXTURE")
         assert relaunched["cwd"] == str(workdir), relaunched
         wait_for(lambda: current().endswith(relaunched["pane"]), "second restore did not navigate")
         assert transcript.read_text() == "owned omp sentinel\n"
-        print("PASS saved session filename and cwd survive sparse hooks and another exit/restore")
+        print("PASS saved session filename/cwd, literal custom args and process-local env survive sparse-hook restore")
 
         # Restart the actual owned server, not just the chooser. Its session IDs
         # are reused by unrelated sessions; only the socket namespace survives.

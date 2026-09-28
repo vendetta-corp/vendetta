@@ -113,7 +113,7 @@ def main():
         # Keep this scheduling fixture's explicit native write policy; the
         # default YOLO permission behavior is exercised by the permission smoke.
         config = directory / 'muxscope.toml'
-        config.write_text('[harnesses.omp]\nyolo = false\n')
+        config.write_text('[harnesses.omp]\nargs = []\n')
         # Native dispatch invokes `omp`; pin every owned launch to the same local
         # model, extension and session directory while preserving resume arguments.
         fixed = [str(real_omp), '--session-dir', str(directory / 'sessions'),

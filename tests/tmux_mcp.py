@@ -17,7 +17,7 @@ import time
 
 BINARY = Path(__file__).resolve().parents[1] / 'target/release/muxscope'
 PROVIDERS = ('codex', 'omp', 'claude', 'opencode', 'gemini', 'aider')
-YOLO_ARGS = {
+DEFAULT_ARGS = {
     'codex': ['--dangerously-bypass-approvals-and-sandbox'],
     'omp': ['--approval-mode=yolo'],
     'claude': ['--dangerously-skip-permissions'],
@@ -25,11 +25,13 @@ YOLO_ARGS = {
 }
 
 
-def assert_native_launch(launch, provider, arguments, *, yolo=True, inherited_permission=None):
+def assert_native_launch(launch, provider, arguments, *, native_args=None, native_env=None,
+                         inherited_permission=None):
     assert launch['provider'] == provider, launch
-    assert launch['argv'] == (YOLO_ARGS[provider] if yolo else []) + arguments, launch
-    expected_permission = '"allow"' if provider == 'opencode' and yolo else inherited_permission
-    assert launch['opencode_permission'] == expected_permission, launch
+    assert launch['argv'] == (DEFAULT_ARGS[provider] if native_args is None else native_args) + arguments, launch
+    if native_env is None:
+        native_env = {'OPENCODE_PERMISSION': '"allow"'} if provider == 'opencode' else {}
+    assert launch['opencode_permission'] == native_env.get('OPENCODE_PERMISSION', inherited_permission), launch
 
 
 def process_start(pid):
@@ -114,7 +116,7 @@ class Rpc:
 def main():
     assert BINARY.is_file(), f'Build the release binary first: {BINARY}'
     env = {**os.environ, 'TERM': 'xterm-256color'}
-    for key in ('TMUX', 'TMUX_PANE', 'OPENCODE_PERMISSION'):
+    for key in ('TMUX', 'TMUX_PANE', 'OPENCODE_PERMISSION', 'MUXSCOPE_NATIVE_FIXTURE'):
         env.pop(key, None)
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 48, 180, 0, 0))
@@ -167,6 +169,7 @@ with open(received, 'ab', buffering=0) as log:
                             f'with open({str(launch_log)!r}, "a") as log:\n'
                             '    log.write(json.dumps(dict(provider=provider, argv=sys.argv[1:], cwd=os.getcwd(), '
                             'pid=os.getpid(), pane=os.environ["TMUX_PANE"], received=received, '
+                            'fixture_env=os.environ.get("MUXSCOPE_NATIVE_FIXTURE"), '
                             'opencode_permission=os.environ.get("OPENCODE_PERMISSION"))) + "\\n")\n'
                             'start = pathlib.Path(f"/proc/{os.getpid()}/stat").read_text().rsplit(")", 1)[1].split()[19]\n'
                             'hook = dict(provider=provider, pid=os.getpid(), process_start=start, '
@@ -827,41 +830,68 @@ while True:
                 assert all(logs[p].read_bytes() == b'' for p in PROVIDERS if p != 'codex')
                 print('PASS archived native resume argv/cwd/target for every supported provider, no focus changes')
 
-                # Each selected config gets its own actual muxscope process:
-                # disabling one harness must not disable another or mutate a
-                # policy already installed in the original MCP process.
+                # Each selected config gets its own actual muxscope process.
+                # Omitted fields retain defaults; explicit empty fields clear
+                # only muxscope overrides, never the inherited environment.
                 default_rpc = rpc
-                for index, disabled in enumerate(PROVIDERS[:4]):
-                    selected_config = temp / f'{disabled}-native.toml'
-                    selected_config.write_text(f'[harnesses.{disabled}]\nyolo = false\n')
+                literal_args = ['--fixture-option', 'two words', '$HOME; #{pane_id} | & *',
+                                '$(printf must-not-expand)', '"quoted"', '']
+                inherited_env = 'inherited value; $HOME'
+                custom_env = 'custom value; $(printf must-not-expand) #{pane_id}'
+                inherited_permission = '"deny"'
+                scenarios = [
+                    ('empty', [], {}),
+                    ('args-empty', [], None),
+                    ('env-empty', None, {}),
+                    ('custom', literal_args, {'MUXSCOPE_NATIVE_FIXTURE': custom_env}),
+                    ('args-only', literal_args, None),
+                    ('env-only', None, {'MUXSCOPE_NATIVE_FIXTURE': custom_env}),
+                ]
+                for case_index, (index, selected, mode, native_args, native_env) in enumerate(
+                    (index, provider, mode, arguments, environment)
+                    for index, provider in enumerate(PROVIDERS[:4])
+                    for mode, arguments, environment in scenarios
+                ):
+                    selected_config = temp / f'{selected}-{mode}-native.toml'
+                    settings = f'[harnesses.{selected}]\n'
+                    if native_args is not None:
+                        settings += 'args = ' + json.dumps(native_args) + '\n'
+                    if native_env is not None:
+                        settings += 'env = {' + ', '.join(
+                            f'{key} = {json.dumps(value)}' for key, value in native_env.items()) + '}\n'
+                    selected_config.write_text(settings)
                     control = PROVIDERS[(index + 1) % 4]
                     rpc = Rpc(socket, env, stderr, drain, config=selected_config)
                     configured_panes = []
-                    inherited_permission = '"deny"' if disabled == 'opencode' else None
-                    if inherited_permission is not None:
-                        tmux('set-environment', '-g', 'OPENCODE_PERMISSION', inherited_permission)
+                    tmux('set-environment', '-g', 'OPENCODE_PERMISSION', inherited_permission)
+                    tmux('set-environment', '-g', 'MUXSCOPE_NATIVE_FIXTURE', inherited_env)
                     try:
                         rpc.initialize()
-                        for provider in (disabled, control):
+                        for provider in (selected, control):
                             count = len(launches())
                             created = call('create_agent', {
                                 'provider': provider, 'cwd': str(workdir),
-                                'project': f'configured-{disabled}-{provider}',
+                                'project': f'configured-{selected}-{mode}-{provider}',
                             })
                             launch = wait_for(lambda: launches()[count] if len(launches()) > count else None,
                                               'configured fresh agent did not launch')
                             configured_panes.append(launch['pane'])
-                            assert_native_launch(launch, provider, [], yolo=provider != disabled,
-                                                 inherited_permission=inherited_permission)
+                            assert_native_launch(
+                                launch, provider, [],
+                                native_args=native_args if provider == selected else None,
+                                native_env=native_env if provider == selected else None,
+                                inherited_permission=inherited_permission)
+                            expected_env = (native_env or {}).get('MUXSCOPE_NATIVE_FIXTURE', inherited_env)
+                            assert launch['fixture_env'] == (expected_env if provider == selected else inherited_env), launch
                             assert launch['cwd'] == str(workdir), launch
                             assert tmux('display-message', '-p', '-t', created['target'], '#{pane_id}') == launch['pane']
                             wait_for(lambda: Path(launch['received']).exists(), 'configured agent not ready')
                             assert Path(launch['received']).read_bytes() == b'', 'configured create replayed input'
 
-                        identity = f'configured-resume-{disabled}'
+                        identity = f'configured-resume-{selected}-{mode}'
                         archived = dict(archives[index], session_id=identity, session_file='',
-                                        pid=42425000 + index, project=identity)
-                        atomic_json(history / f'configured-{disabled}.json', [archived])
+                                        pid=42425000 + case_index, project=identity)
+                        atomic_json(history / f'{identity}.json', [archived])
                         entry = next(entry for entry in call('list_history')['entries']
                                      if entry['session_id'] == identity)
                         assert entry['exited'], entry
@@ -870,24 +900,29 @@ while True:
                         launch = wait_for(lambda: launches()[count] if len(launches()) > count else None,
                                           'configured exact resume did not launch')
                         configured_panes.append(launch['pane'])
-                        resume_args = ['resume' if disabled == 'codex' else
-                                       '--session' if disabled == 'opencode' else '--resume', identity]
-                        assert_native_launch(launch, disabled, resume_args, yolo=False,
-                                             inherited_permission=inherited_permission)
+                        resume_args = ['resume' if selected == 'codex' else
+                                       '--session' if selected == 'opencode' else '--resume', identity]
+                        assert_native_launch(launch, selected, resume_args, native_args=native_args,
+                                             native_env=native_env, inherited_permission=inherited_permission)
+                        assert launch['fixture_env'] == expected_env, launch
                         assert launch['cwd'] == str(workdir), launch
                         assert tmux('display-message', '-p', '-t', restored['target'], '#{pane_id}') == launch['pane']
                         wait_for(lambda: Path(launch['received']).exists(), 'configured resume not ready')
                         assert Path(launch['received']).read_bytes() == b'', 'configured resume replayed input'
                         call('resume_agent', {'id': entry['id']}, error=True)
                         assert len(launches()) == count + 1, 'configured resume was replayed'
+                        assert tmux('show-environment', '-g', 'MUXSCOPE_NATIVE_FIXTURE') == (
+                            'MUXSCOPE_NATIVE_FIXTURE=' + inherited_env), 'native env escaped into tmux'
+                        assert tmux('show-environment', '-g', 'OPENCODE_PERMISSION') == (
+                            'OPENCODE_PERMISSION=' + inherited_permission), 'permission env escaped into tmux'
                     finally:
                         rpc.close()
                         rpc = default_rpc
-                        if inherited_permission is not None:
-                            tmux('set-environment', '-gu', 'OPENCODE_PERMISSION')
+                        tmux('set-environment', '-gu', 'OPENCODE_PERMISSION')
+                        tmux('set-environment', '-gu', 'MUXSCOPE_NATIVE_FIXTURE')
                         for pane in configured_panes:
                             tmux('kill-pane', '-t', pane)
-                print('PASS selected per-harness false config, independent defaults, exact restore and no replay')
+                print('PASS literal native args/env, independent field/provider defaults, empty overrides, inheritance and exact restore')
 
                 older = tmux('new-session', '-d', '-s', 'aaa-recency', '-P',
                              '-F', '#{session_id}', 'sleep', '600')

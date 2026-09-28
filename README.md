@@ -259,7 +259,7 @@ scheduler management remains available when that server is stopped.
 | `send_message` | Paste literal prompt text and press Enter on an idle, waiting (`input`), or running agent without sending an interrupt. Set `require_idle = true` to reject running targets. `submitted = true` means submitted, not completed. `submitted = false, rejected = true` confirms rejection before terminal submission and includes a safe `reason` code; an error after submission starts remains uncertain. |
 | `interrupt_agent` | Send Ctrl+C to a running, idle, or waiting agent without closing its window. |
 | `close_agent` | With explicit owner authorization, send SIGTERM once to the exact pinned agent PID and wait up to five seconds for confirmed exit. Optional `guard_state: true` rejects approval/unknown states and pending questions immediately before shutdown; Telegram lifecycle actions enable it. The default remains dialog-agnostic termination, never a dialog answer. Does not signal other processes or remove conversation files. Direct-exec tmux panes may end naturally; shell-hosted panes remain. No escalation or automatic retry. |
-| `create_agent` | Launch Codex, omp, Claude Code, or OpenCode using `provider`, an existing absolute `cwd`, and `project`. By default, add a detached window to the session named exactly `project`, or create that session when absent. Select another existing session with `tmux_session`, or deliberately create a new one with `new_session_name`. OMP accepts an optional `session_profile` with `name`, `description`, `skills`, `tools`, and `model`. No initial prompt. Uses the configured per-harness YOLO launch policy, enabled by default. |
+| `create_agent` | Launch Codex, omp, Claude Code, or OpenCode using `provider`, an existing absolute `cwd`, and `project`. By default, add a detached window to the session named exactly `project`, or create that session when absent. Select another existing session with `tmux_session`, or deliberately create a new one with `new_session_name`. OMP accepts an optional `session_profile` with `name`, `description`, `skills`, `tools`, and `model`. No initial prompt. Applies per-harness native `args` and `env`; defaults enable YOLO. |
 | `bind_session_profile` | Bind a launched OMP profile to its exact known conversation. Requires the discovered agent `id`, original `session_profile`, and `expected_launch_token` / `expected_server_key` from the launch receipt; rejects replacement processes and server lifetimes. |
 | `list_history` | List up to 256 tracked live/archived conversations with explicit `exited` and connection-local history handles. |
 | `resume_agent` | Restore an exited conversation using its recorded provider/session/location and Muxscope's normal safe restore rules. |
@@ -297,37 +297,43 @@ These are separate identities, not interchangeable selection arguments.
 After installing a new binary, reconnect/restart the **MCP server connection**
 to load the new tool schema; an already-running connection retains its old code.
 
-### Harness launch permissions
+### Harness launch arguments
 
 Muxscope-managed Codex, OMP, Claude Code, and OpenCode launches use **YOLO mode
 by default**. This auto-approves ordinary tool execution; Codex also runs without
 its sandbox. Use only in trusted projects with appropriately restricted access.
-The policy applies to new sessions, capability-profile launches, history/Telegram
-restores, and scheduled launches/restores.
+Native arguments and process-local environment variables apply to new sessions,
+capability-profile launches, history/Telegram restores, and scheduled launches/restores.
 
-Configure each launchable harness independently:
+Configure each launchable harness independently. These are the defaults:
 
 ```toml
 [harnesses.codex]
-yolo = true
+args = ["--dangerously-bypass-approvals-and-sandbox"]
 [harnesses.omp]
-yolo = true
+args = ["--approval-mode=yolo"]
 [harnesses.claude]
-yolo = true
+args = ["--dangerously-skip-permissions"]
 [harnesses.opencode]
-yolo = true
+args = []
+env = { OPENCODE_PERMISSION = '"allow"' }
 ```
 
-Set `yolo = false` to omit Muxscope's override for that harness. Its own
-configuration, inherited environment, and launcher flags then determine permissions;
-this does not forcibly turn off a provider's existing auto-approval setting.
+`args` accepts arbitrary native argument tokens, forwarded literally without shell
+expansion or flag translation. For example:
 
-| Harness | YOLO override |
-| --- | --- |
-| Codex | `--dangerously-bypass-approvals-and-sandbox` |
-| OMP | `--approval-mode=yolo` |
-| Claude Code | `--dangerously-skip-permissions` |
-| OpenCode | Process-local `OPENCODE_PERMISSION="allow"` JSON string |
+```toml
+[harnesses.omp]
+args = ["--approval-mode=always-ask", "--thinking", "off"]
+env = { MY_PROJECT_SETTING = "value with spaces" }
+```
+
+Omitted `args` and `env` fields independently retain their provider defaults.
+Explicit `args = []` and `env = {}` remove those injections; the harness's own
+configuration, inherited environment, and launcher flags still apply.
+Configured arguments precede managed profile/resume arguments.
+Environment overrides affect only the launched process; managed profile identity
+markers take precedence over configured environment values.
 
 OpenCode uses its [documented permission environment override](https://opencode.ai/docs/cli/#environment-variables).
 [OMP's explicit tool policies and provider safety checks](https://github.com/can1357/oh-my-pi/blob/main/docs/approval-mode.md)

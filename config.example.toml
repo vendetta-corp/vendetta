@@ -23,16 +23,17 @@ sort = "activity"
 
 # Managed launches/restores auto-approve ordinary tools by default.
 # Codex YOLO also disables its sandbox. Use only with trusted projects/access.
-# false omits Muxscope's override; native settings/environment still apply.
+# Native tokens are literal; omitted args/env use defaults, []/{} remove injections.
 # Restart notification/scheduler workers and reconnect MCP after changes.
 [harnesses.codex]
-yolo = true
+args = ["--dangerously-bypass-approvals-and-sandbox"]
 [harnesses.omp]
-yolo = true
+args = ["--approval-mode=yolo"]
 [harnesses.claude]
-yolo = true
+args = ["--dangerously-skip-permissions"]
 [harnesses.opencode]
-yolo = true
+args = []
+env = { OPENCODE_PERMISSION = '"allow"' }
 
 [notifications]
 # Opt-in worker: muxscope notify start. Independent of chooser, HUD, and tabs.

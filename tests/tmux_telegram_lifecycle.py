@@ -938,7 +938,7 @@ def main():
                 for enabled, marker in [(True, 'OWNED_YOLO_ENABLED'), (False, 'OWNED_YOLO_DISABLED')]:
                     if not enabled:
                         config_path = root / 'config/muxscope/config.toml'
-                        config_path.write_text(config_path.read_text() + '\n[harnesses.omp]\nyolo = false\n')
+                        config_path.write_text(config_path.read_text() + '\n[harnesses.omp]\nargs = []\n')
                         rpc.close()
                         rpc = tmux_mcp.Rpc(socket, env, mcp_log, lambda: None)
                         rpc.initialize()
@@ -966,7 +966,7 @@ def main():
                                            'Disabled YOLO did not preserve native write approval')
                         assert not output.exists(), 'Disabled YOLO performed an unapproved write'
                         assert call('read_agent', {'id': blocked['id'], 'check_input': True})['input_ready'] is False
-                        print('PASS OMP yolo=false preserves native approval; no dialog was answered or file written')
+                        print('PASS OMP args=[] preserves native approval; no dialog was answered or file written')
         finally:
             if client is not None:
                 subprocess.run(tmux + ['detach-client', '-s', 'chooser-home'], env=env,
