@@ -129,7 +129,7 @@ impl<'a> LaunchPolicy<'a> {
         'a: 'command,
     {
         if !self.environment.is_empty() || profile_environment.is_some() {
-            command.extend(["env", "--"]);
+            command.extend(["/usr/bin/env", "--"]);
             command.extend(self.environment.iter().map(String::as_str));
             command.extend(profile_environment);
         }

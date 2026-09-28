@@ -272,9 +272,10 @@ pub fn record_hook(signal: &HookState) -> Result<()> {
         pid: signal.pid,
         process_start: signal.process_start.clone(),
         session_id: signal.session_id.clone(),
-        session_profile_id: (signal.provider == "omp")
-            .then(|| crate::session_profiles::process_marker(signal.pid, &signal.process_start))
-            .flatten(),
+        session_profile_id: crate::session_profiles::process_marker(
+            signal.pid,
+            &signal.process_start,
+        ),
         cwd: std::env::current_dir()
             .map(|path| path.to_string_lossy().into_owned())
             .unwrap_or_default(),
@@ -847,9 +848,8 @@ pub(crate) fn live_entries(server: &str, panes: &[Pane]) -> Vec<Entry> {
             let pane = item.pane;
             let agent = item.agent;
             let process_start = crate::codex::process_start(agent.pid);
-            let session_profile_id = (agent.provider == "omp")
-                .then(|| crate::session_profiles::process_marker(agent.pid, &process_start))
-                .flatten();
+            let session_profile_id =
+                crate::session_profiles::process_marker(agent.pid, &process_start);
             Entry {
                 server: server.into(),
                 pane: pane.id.clone(),

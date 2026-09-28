@@ -259,8 +259,9 @@ scheduler management remains available when that server is stopped.
 | `send_message` | Paste literal prompt text and press Enter on an idle, waiting (`input`), or running agent without sending an interrupt. Set `require_idle = true` to reject running targets. `submitted = true` means submitted, not completed. `submitted = false, rejected = true` confirms rejection before terminal submission and includes a safe `reason` code; an error after submission starts remains uncertain. |
 | `interrupt_agent` | Send Ctrl+C to a running, idle, or waiting agent without closing its window. |
 | `close_agent` | With explicit owner authorization, send SIGTERM once to the exact pinned agent PID and wait up to five seconds for confirmed exit. Optional `guard_state: true` rejects approval/unknown states and pending questions immediately before shutdown; Telegram lifecycle actions enable it. The default remains dialog-agnostic termination, never a dialog answer. Does not signal other processes or remove conversation files. Direct-exec tmux panes may end naturally; shell-hosted panes remain. No escalation or automatic retry. |
-| `create_agent` | Launch Codex, omp, Claude Code, or OpenCode using `provider`, an existing absolute `cwd`, and `project`. By default, add a detached window to the session named exactly `project`, or create that session when absent. Select another existing session with `tmux_session`, or deliberately create a new one with `new_session_name`. OMP accepts an optional `session_profile` with `name`, `description`, `skills`, `tools`, and `model`. No initial prompt. Applies per-harness native `args` and `env`; defaults enable YOLO. |
-| `bind_session_profile` | Bind a launched OMP profile to its exact known conversation. Requires the discovered agent `id`, original `session_profile`, and `expected_launch_token` / `expected_server_key` from the launch receipt; rejects replacement processes and server lifetimes. |
+| `list_launch_options` | Discover native profiles for an existing absolute `cwd` and optional `provider` (default `omp`). Pass a `tmux_session` handle when targeting an existing session so discovery uses its environment. Returns supported harnesses and native profile names/descriptions/sources; `name = null` means native default. Read-only; no model request. |
+| `create_agent` | Launch OMP (default), Codex, Claude Code, or OpenCode using an existing absolute `cwd` and `project`. Add a detached window to the session named exactly `project`, or create that session when absent. Select another existing session with `tmux_session`, or deliberately create a new one with `new_session_name`. Optional `profile` selects a native name from `list_launch_options`; omit it for native default. No initial prompt. Applies per-harness native `args` and `env`; defaults enable YOLO. |
+| `bind_agent_launch` | Bind a launch to its exact known conversation. Requires the discovered agent `id` and `expected_launch_token` / `expected_server_key` from the launch receipt; rejects replacement processes and server lifetimes. |
 | `list_history` | List up to 256 tracked live/archived conversations with explicit `exited` and connection-local history handles. |
 | `resume_agent` | Restore an exited conversation using its recorded provider/session/location and Muxscope's normal safe restore rules. |
 | `wait_for_agent` | Wait for a state/event change, a requested state, or target unavailability. Default 10 seconds; maximum 30 seconds. |
@@ -303,7 +304,7 @@ Muxscope-managed Codex, OMP, Claude Code, and OpenCode launches use **YOLO mode
 by default**. This auto-approves ordinary tool execution; Codex also runs without
 its sandbox. Use only in trusted projects with appropriately restricted access.
 Native arguments and process-local environment variables apply to new sessions,
-capability-profile launches, history/Telegram restores, and scheduled launches/restores.
+native-agent launches, history/Telegram restores, and scheduled launches/restores.
 
 Configure each launchable harness independently. These are the defaults:
 
@@ -376,8 +377,9 @@ correlation, not write authorization; commands still require fresh opaque handle
 `read_agent_messages` accepts handles from `list_agents` or `list_history`, and an
 already-listed conversation remains readable after its process exits. Cursors are
 bound to that exact conversation and file, survive MCP reconnection, and never
-accept arbitrary file paths. Text comes only from completed OMP assistant replies
-and Codex `final_answer` records—not user messages, thinking, tool text, or redraws.
+accept arbitrary file paths. Text comes only from completed OMP assistant replies,
+successful native `standalone-agent-result` records, and Codex `final_answer`
+records—not user messages, thinking, arbitrary custom messages, tool text, or redraws.
 OMP tool-result image blocks are returned as image-only messages, without a
 final-answer reference.
 Results are marked `untrusted`, with at most 64 messages and 256 KiB of text per
@@ -473,13 +475,14 @@ live agents by recent activity, then exited history. Each project appears once,
 at its highest-ranked agent. This includes activity from Telegram; sessions without
 tracked history follow by tmux terminal activity. The list stays fixed while the
 picker is open; reopening picks up current activity.
-Choose a capability profile, then press **Start**. Typed input accepts a unique running
-session name or an existing absolute directory; it does not create directories.
+Choose a harness (**OMP** by default), then a native agent/profile and **Start**.
+Typed input accepts a unique running session name or an existing absolute directory;
+it does not create directories.
 An existing session gets a separate agent window; a new project gets a detached
 tmux session.
 The configured Master project is excluded from the picker.
 
-After the new OMP conversation is identified and bound to the original chat/topic,
+After the new conversation is identified and bound to the original chat/topic,
 Muxscope asks whether to use your first message as its initial prompt. **Yes**
 submits it once through the normal text/photo/file/voice guards; **No** sends nothing.
 Replies stay in that chat/topic. Nothing is submitted before confirmation.
@@ -493,27 +496,45 @@ After five minutes without a valid selection, the chooser automatically cancels,
 discards its held message, and removes its buttons. Valid selections restart this
 idle timer. Cancel also removes the buttons and posts a confirmation in the chat.
 
-Configure optional launch profiles:
+**default** launches the chosen harness with its native settings; it is not a custom
+agent definition. OMP, Codex, Claude Code, and OpenCode are selectable. Native
+custom-agent discovery currently targets OMP; the other harnesses offer their native default.
 
-```toml
-[[messaging.sessions.profiles]]
-name = "reader"
-description = "Read and search without editing tools"
-skills = []
-tools = ["read", "grep", "glob", "web_search"]
-# model = "provider/model" # Optional configured OMP model.
+Define an OMP agent once in `~/.omp/agent/agents/reader.md`, or in
+`.omp/agents/reader.md` for one project:
+
+```markdown
+---
+name: reader
+description: Read and search without editing tools.
+tools: [read, grep, glob, web_search]
+spawns: false
+---
+Investigate the assigned question and report findings with file references.
+Do not modify files.
 ```
 
-When no profiles are configured, **default** inherits OMP settings. For named profiles, omitted
-`skills`, `tools`, or `model` inherit their OMP settings; empty skill/tool lists
-disable those capabilities. Lists select OMP's per-run capabilities, not an OS
-sandbox. Profiles do not switch OMP accounts or credential/session directories.
-Local trust and approval dialogs still require local action.
+OMP owns discovery and precedence, including project overrides, enabled extension
+agents, and bundled agents. Disabled definitions are not offered. Reopen the menu
+to pick up changes; no Muxscope profile configuration or worker restart is needed.
+The Master and other MCP clients use the same catalog. OMP's own `task` and eval
+subagents use those same native definitions.
 
-Profile settings are fixed for that conversation and retained on history,
-Telegram, and scheduled restores, even if the configured profile later changes.
-No hot-swapping or handoff is performed. Restart the notification worker after
-editing configuration. The wizard currently launches OMP only.
+Named OMP launches require an OMP build with native `omp agents list --json --cwd DIR`
+and `omp --agent NAME` support; stock OMP 18.3.1 does not include these commands.
+Check discovery directly with:
+
+```sh
+omp agents list --json --cwd "$PWD"
+omp --agent reader
+```
+
+Native agent instructions, model selection, tools, spawn restrictions, and other
+agent settings are applied by OMP itself. The selected definition is retained by
+the conversation on resume; editing its file affects new launches, not existing
+conversations. Tool restrictions are not an OS sandbox. OMP's `--profile` flag is
+separate: it selects an isolated account/settings/session directory, not an agent.
+Trust and approval dialogs still require local action.
 
 Launches and topic creation are not retried after an uncertain result. A worker
 restart expires unfinished menus. **Cancel** can dismiss an expired selection;

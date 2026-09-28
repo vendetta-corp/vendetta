@@ -192,7 +192,7 @@ def main():
         def assert_native_arguments(agent, arguments):
             launches = [json.loads(line) for line in launch_log.read_text().splitlines()]
             launch = next(item for item in launches if item['pid'] == agent['pid'])
-            assert launch['argv'] == arguments, launch
+            assert launch['argv'] == ['--cwd', str(directory / 'project')] + arguments, launch
             assert launch['cwd'] == str(directory / 'project'), launch
 
         def transcript(session_id):

@@ -1181,6 +1181,38 @@ fn parse_omp(
     blob_root: Option<&Path>,
     text_end: usize,
 ) -> Result<Option<Message>> {
+    // Native standalone agents terminate through yield, not an assistant stop.
+    // Only the runtime's validated, terminal presentation record is public;
+    // arbitrary custom messages, tool arguments and tool text remain private.
+    if value["type"] == "custom_message"
+        && value["customType"] == "standalone-agent-result"
+        && value["display"] == true
+        && value["details"]["version"] == 1
+        && value["details"]["status"] == "success"
+        && value["details"]["exitCode"] == 0
+        && value["details"]["toolCallId"]
+            .as_str()
+            .is_some_and(|id| !id.is_empty())
+    {
+        let Some(text) = value["content"]
+            .as_str()
+            .filter(|text| !text.trim().is_empty())
+        else {
+            return Ok(None);
+        };
+        let id = value["id"]
+            .as_str()
+            .filter(|id| !id.is_empty() && id.len() <= MAX_MESSAGE_ID_BYTES)
+            .map(str::to_owned)
+            .unwrap_or_else(|| fallback_id("omp", line_start, line_hash));
+        return Ok(Some(Message {
+            id,
+            text: text.to_owned(),
+            images: Vec::new(),
+            image_refs: Vec::new(),
+            final_reference: None,
+        }));
+    }
     if value["type"] != "message" {
         return Ok(None);
     }
@@ -4193,6 +4225,73 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn standalone_yield_final_is_exact_success_only_and_cursor_deduplicated() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+        write!(file, "{}", omp_header("standalone", dir.path())).unwrap();
+        let base = read("omp", "standalone", "conversation", Some(file.path()), None).unwrap();
+        let final_record = json!({
+            "type": "custom_message", "id": "yield-final",
+            "customType": "standalone-agent-result", "display": true,
+            "content": "{\"answer\":\"native final\"}",
+            "details": {"version":1,"toolCallId":"provider-call","status":"success","exitCode":0}
+        });
+        for (field, value) in [
+            ("customType", json!("arbitrary-tool")),
+            ("display", json!(false)),
+            ("type", json!("custom")),
+        ] {
+            let mut rejected = final_record.clone();
+            rejected[field] = value;
+            rejected["content"] = json!("PRIVATE_CUSTOM");
+            writeln!(file, "{rejected}").unwrap();
+        }
+        for (field, value) in [
+            ("status", json!("error")),
+            ("exitCode", json!(1)),
+            ("version", json!(2)),
+            ("toolCallId", json!("")),
+        ] {
+            let mut rejected = final_record.clone();
+            rejected["details"][field] = value;
+            rejected["content"] = json!("PRIVATE_FAILED");
+            writeln!(file, "{rejected}").unwrap();
+        }
+        writeln!(
+            file,
+            "{}",
+            json!({"type":"message","message":{
+                "role":"toolResult","toolName":"yield","isError":false,
+                "details":{"status":"success","data":{"secret":"PRIVATE_TOOL"}},
+                "content":[{"type":"text","text":"PRIVATE_TOOL"}]
+            }})
+        )
+        .unwrap();
+        writeln!(file, "{final_record}").unwrap();
+        let result = read(
+            "omp",
+            "standalone",
+            "conversation",
+            Some(file.path()),
+            Some(&base.cursor),
+        )
+        .unwrap();
+        assert_eq!(result.messages.len(), 1);
+        assert_eq!(result.messages[0].id, "yield-final");
+        assert_eq!(result.messages[0].text, "{\"answer\":\"native final\"}");
+        assert!(result.messages[0].final_reference.is_some());
+        let next = read(
+            "omp",
+            "standalone",
+            "conversation",
+            Some(file.path()),
+            Some(&result.cursor),
+        )
+        .unwrap();
+        assert!(next.messages.is_empty());
     }
 
     #[test]

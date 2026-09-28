@@ -134,6 +134,111 @@ impl Tmux {
         Ok(String::from_utf8_lossy(&output.stdout).into_owned())
     }
 
+    /// Read launch environment from tmux, not from an MCP process that may
+    /// itself be running inside a different native profile. Never persist or
+    /// include these values in diagnostics.
+    pub(crate) fn launch_environment(
+        &self,
+        session: Option<&str>,
+    ) -> Result<std::collections::BTreeMap<String, String>> {
+        if !self.server_running()? {
+            ensure!(session.is_none(), "Selected tmux session is unavailable");
+            return std::env::vars_os()
+                .map(|(key, value)| {
+                    Ok((
+                        key.into_string()
+                            .map_err(|_| anyhow::anyhow!("Non-UTF8 launch environment"))?,
+                        value
+                            .into_string()
+                            .map_err(|_| anyhow::anyhow!("Non-UTF8 launch environment"))?,
+                    ))
+                })
+                .collect();
+        }
+        if let Some(session) = session {
+            ensure!(exact_id(session, '$'), "Invalid exact tmux session ID");
+        }
+        let identity = self.call(&["display-message", "-p", "#{socket_path},#{pid}"])?;
+        let mut environment = std::collections::BTreeMap::new();
+        self.environment_scope(None, &mut environment)?;
+        if let Some(session) = session {
+            self.environment_scope(Some(session), &mut environment)?;
+        }
+        ensure!(
+            identity == self.call(&["display-message", "-p", "#{socket_path},#{pid}"])?,
+            "Tmux server changed while reading launch environment"
+        );
+        Ok(environment)
+    }
+
+    fn environment_scope(
+        &self,
+        session: Option<&str>,
+        environment: &mut std::collections::BTreeMap<String, String>,
+    ) -> Result<()> {
+        let scope = match session {
+            Some(session) => vec!["show-environment", "-t", session],
+            None => vec!["show-environment", "-g"],
+        };
+        let output = self.command().args(&scope).output()?;
+        ensure!(
+            output.status.success(),
+            "Cannot read selected tmux launch environment"
+        );
+        ensure!(
+            output.stdout.len() <= 1024 * 1024,
+            "Tmux launch environment exceeds size limit"
+        );
+        let raw = String::from_utf8(output.stdout).context("Non-UTF8 tmux launch environment")?;
+        // Enumerate names, then read each value separately: show-environment
+        // values may contain literal newlines and '='. Never shell-parse them.
+        let names: std::collections::BTreeSet<_> = raw
+            .lines()
+            .filter_map(|line| {
+                let name = line
+                    .split_once('=')
+                    .map(|(name, _)| name)
+                    .or_else(|| line.strip_prefix('-'))?;
+                (!name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
+                    .then_some(name)
+            })
+            .collect();
+        ensure!(
+            names.len() <= 4096,
+            "Too many tmux launch environment entries"
+        );
+        for name in names {
+            let output = self.command().args(&scope).arg(name).output()?;
+            // A newline in another variable's value may look like a name.
+            // Only successful individual lookups establish actual variables.
+            if !output.status.success() {
+                continue;
+            }
+            ensure!(
+                output.stdout.len() <= 1024 * 1024,
+                "Tmux launch environment value exceeds size limit"
+            );
+            let value =
+                String::from_utf8(output.stdout).context("Non-UTF8 tmux launch environment")?;
+            let value = value.strip_suffix('\n').unwrap_or(&value);
+            if value == format!("-{name}") {
+                environment.remove(name);
+            } else {
+                let value = value
+                    .strip_prefix(name)
+                    .and_then(|value| value.strip_prefix('='))
+                    .context("Invalid tmux launch environment response")?;
+                environment.insert(name.into(), value.into());
+            }
+        }
+        // Missing or removed sessions must never fall back to global state.
+        ensure!(
+            self.command().args(&scope).output()?.status.success(),
+            "Selected tmux launch environment disappeared"
+        );
+        Ok(())
+    }
+
     pub fn panes(&self) -> Result<Vec<Pane>> {
         // A literal separator, not a shell-escaped or tmux-escaped tab.
         let format = [
@@ -264,7 +369,6 @@ impl Tmux {
         let profile_environment = profile
             .as_ref()
             .map(|(token, _)| format!("{}={token}", crate::session_profiles::MARKER));
-        let executable = provider_executable(&entry.provider, Path::new(&entry.cwd))?;
         let socket_and_pid = self
             .server_running()?
             .then(|| self.call(&["display-message", "-p", "#{socket_path},#{pid}"]))
@@ -293,6 +397,8 @@ impl Tmux {
             String::new()
         };
         let original = restore_session(&entry, &server, &sessions);
+        let environment = self.launch_environment(original)?;
+        let executable = provider_executable(&entry.provider, Path::new(&entry.cwd), &environment)?;
         let project = original
             .and_then(|session| {
                 sessions.lines().find_map(|line| {
@@ -386,6 +492,9 @@ impl Tmux {
         }
         args.push("--");
         policy.append_command(&mut args, &executable, profile_environment.as_deref());
+        if entry.provider == "omp" {
+            args.extend(["--cwd", entry.cwd.as_str()]);
+        }
         args.extend(profile_arguments.iter().map(String::as_str));
         args.extend(resume);
         if let Some(guard) = &master {
@@ -501,12 +610,17 @@ impl Tmux {
                 None,
             )?
         {
-            let executable = provider_executable(provider, Path::new(cwd))?;
+            let selected_session = match &destination {
+                LaunchDestination::Existing { session_id, .. } => Some(*session_id),
+                LaunchDestination::New { .. } => None,
+            };
+            let launch_environment = self.launch_environment(selected_session)?;
+            let executable = provider_executable(provider, Path::new(cwd), &launch_environment)?;
             let policy = crate::harnesses::policy(provider)?;
             let environment = format!("{}={token}", crate::session_profiles::MARKER);
             let profile_arguments = profile.arguments()?;
             let mut command = Vec::with_capacity(
-                4 + policy.environment.len()
+                6 + policy.environment.len()
                     + policy.arguments.len()
                     + profile_arguments.len()
                     + arguments.len(),
@@ -516,6 +630,9 @@ impl Tmux {
                 executable.to_str().context("Non-UTF8 provider path")?,
                 Some(&environment),
             );
+            if provider == "omp" {
+                command.extend(["--cwd", cwd]);
+            }
             command.extend(profile_arguments.iter().map(String::as_str));
             command.extend_from_slice(arguments);
             return Ok(self.launch_command(cwd, destination, &command)?.target);
@@ -532,18 +649,13 @@ impl Tmux {
         destination: LaunchDestination<'_>,
         arguments: &[&str],
     ) -> Result<String> {
-        let policy = crate::harnesses::policy(provider)?;
-        let executable = provider_executable(provider, Path::new(cwd))?;
-        let mut command = Vec::with_capacity(
-            3 + policy.environment.len() + policy.arguments.len() + arguments.len(),
-        );
-        policy.append_command(
-            &mut command,
-            executable.to_str().context("Non-UTF8 provider path")?,
-            None,
-        );
-        command.extend_from_slice(arguments);
-        Ok(self.launch_command(cwd, destination, &command)?.target)
+        let profile = crate::session_profiles::Profile {
+            provider: provider.into(),
+            name: None,
+        };
+        Ok(self
+            .launch_profile_arguments(provider, cwd, destination, &profile, arguments)?
+            .target)
     }
 
     pub(crate) fn launch_profile(
@@ -553,26 +665,50 @@ impl Tmux {
         destination: LaunchDestination<'_>,
         profile: &crate::session_profiles::Profile,
     ) -> Result<LaunchReceipt> {
+        self.launch_profile_arguments(provider, cwd, destination, profile, &[])
+    }
+
+    fn launch_profile_arguments(
+        &self,
+        provider: &str,
+        cwd: &str,
+        destination: LaunchDestination<'_>,
+        profile: &crate::session_profiles::Profile,
+        extra_arguments: &[&str],
+    ) -> Result<LaunchReceipt> {
         ensure!(
-            provider == "omp",
-            "Session capability profiles currently require OMP"
+            provider == profile.provider,
+            "Native profile provider does not match launch provider"
         );
+        let session = match &destination {
+            LaunchDestination::Existing { session_id, .. } => Some(*session_id),
+            LaunchDestination::New { .. } => None,
+        };
         let arguments = profile.arguments()?;
         let policy = crate::harnesses::policy(provider)?;
-        let executable = provider_executable(provider, Path::new(cwd))?;
+        let launch_environment = self.launch_environment(session)?;
+        let executable = provider_executable(provider, Path::new(cwd), &launch_environment)?;
+        profile.available(Path::new(cwd), &executable, policy, &launch_environment)?;
         // Persist before any launch side effect. A lost receipt must never erase
-        // the launch contract; the inherited marker is recorded by OMP hooks.
+        // the launch contract; hooks and process discovery retain the marker.
         let token = crate::session_profiles::prepare(&self.socket, profile)?;
         let environment = format!("{}={token}", crate::session_profiles::MARKER);
         let mut command = Vec::with_capacity(
-            4 + policy.environment.len() + policy.arguments.len() + arguments.len(),
+            6 + policy.environment.len()
+                + policy.arguments.len()
+                + arguments.len()
+                + extra_arguments.len(),
         );
         policy.append_command(
             &mut command,
             executable.to_str().context("Non-UTF8 provider path")?,
             Some(&environment),
         );
+        if provider == "omp" {
+            command.extend(["--cwd", cwd]);
+        }
         command.extend(arguments.iter().map(String::as_str));
+        command.extend_from_slice(extra_arguments);
         let mut receipt = self.launch_command(cwd, destination, &command)?;
         receipt.launch_token = Some(token);
         Ok(receipt)
@@ -1161,8 +1297,18 @@ fn resume_arguments(entry: &crate::history::Entry) -> Result<Vec<&str>> {
     Ok(args)
 }
 
-fn provider_executable(provider: &str, cwd: &Path) -> Result<PathBuf> {
-    if let Some(path) = std::env::var_os("PATH") {
+pub(crate) fn provider_executable(
+    provider: &str,
+    cwd: &Path,
+    environment: &std::collections::BTreeMap<String, String>,
+) -> Result<PathBuf> {
+    let policy = crate::harnesses::policy(provider)?;
+    let configured_path = policy
+        .environment
+        .iter()
+        .find_map(|assignment| assignment.strip_prefix("PATH="));
+    let path = configured_path.or_else(|| environment.get("PATH").map(String::as_str));
+    if let Some(path) = path {
         for directory in std::env::split_paths(&path) {
             let candidate = cwd.join(directory).join(provider);
             if candidate.metadata().is_ok_and(|metadata| {

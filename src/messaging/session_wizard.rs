@@ -15,6 +15,7 @@ pub(super) struct Receipt {
 #[serde(deny_unknown_fields)]
 pub(super) struct Launch {
     destination: Destination,
+    // Keep intent metadata opaque: unknown selections retain their no-replay claim.
     profile: Option<Value>,
     before: Vec<String>,
     placement: Option<[String; 3]>,
@@ -40,6 +41,7 @@ struct Project {
 enum Step {
     Projects(usize),
     Text,
+    Harnesses,
     Profiles(usize),
     Confirm,
 }
@@ -51,11 +53,20 @@ pub(super) struct Wizard {
     text_receipt: Option<String>,
     pub(super) expires: Instant,
     projects: Vec<Project>,
-    profiles: Vec<crate::session_profiles::Profile>,
+    profiles: Vec<NativeProfile>,
+    provider: String,
     project: Option<Project>,
     profile: Option<usize>,
     step: Step,
     auto_bind: bool,
+}
+
+#[derive(Deserialize)]
+struct NativeProfile {
+    name: Option<String>,
+    label: String,
+    description: String,
+    source: String,
 }
 
 pub(super) struct Initial {
@@ -106,8 +117,45 @@ fn label(path: &Path) -> String {
 }
 
 impl Router {
-    pub(crate) fn configure_sessions(&mut self, settings: crate::session_profiles::Settings) {
-        self.sessions = settings;
+    fn load_native_profiles(
+        &mut self,
+        project: &Project,
+        provider: &str,
+    ) -> Result<Vec<NativeProfile>> {
+        let mut args = json!({"cwd":project.cwd,"provider":provider});
+        if let Some(handle) = &project.handle {
+            args["tmux_session"] = json!(handle);
+        }
+        let options = self.call("list_launch_options", args)?;
+        ensure!(
+            options["provider"] == provider,
+            "Launch options provider mismatch"
+        );
+        let profiles: Vec<NativeProfile> = serde_json::from_value(options["profiles"].clone())?;
+        ensure!(
+            !profiles.is_empty()
+                && profiles.len() <= LIMIT
+                && profiles[0].name.is_none()
+                && profiles
+                    .iter()
+                    .skip(1)
+                    .all(|profile| profile.name.is_some()),
+            "Invalid native profile list"
+        );
+        for profile in &profiles {
+            crate::session_profiles::Profile {
+                provider: provider.to_owned(),
+                name: profile.name.clone(),
+            }
+            .validate()?;
+            ensure!(
+                bounded(&profile.label, 256)
+                    && profile.description.len() <= 4096
+                    && profile.source.len() <= 4096,
+                "Invalid native profile metadata"
+            );
+        }
+        Ok(profiles)
     }
 
     fn open_session_wizard(&mut self, destination: &Destination) -> Result<()> {
@@ -117,7 +165,7 @@ impl Router {
             .iter()
             .any(|launch| launch.destination == *destination && launch.completed.is_none())
         {
-            return self.notice(destination, "A session launch is still unconfirmed. It will not be retried. Inspect the OMP terminal; discovery will finish only from its exact launch receipt.");
+            return self.notice(destination, "A session launch is still unconfirmed. It will not be retried. Inspect the harness terminal; discovery will finish only from its exact launch receipt.");
         }
         let sessions = self.call("list_tmux_sessions", json!({}))?;
         let entries = sessions["sessions"]
@@ -160,7 +208,8 @@ impl Router {
             text_receipt: None,
             expires: Instant::now() + MENU_IDLE_TIMEOUT,
             projects,
-            profiles: self.sessions.profiles.clone(),
+            profiles: Vec::new(),
+            provider: "omp".into(),
             project: None,
             profile: None,
             step: Step::Projects(0),
@@ -186,29 +235,31 @@ impl Router {
                 if page > 0 { rows.push(button("Previous".into(), format!("projects-{}", page - 1))); }
                 if (page + 1) * PAGE < wizard.projects.len() { rows.push(button("Next".into(), format!("projects-{}", page + 1))); }
                 rows.push(button("Type project/path".into(), "type".into()));
-                "New OMP session — choose a project. Existing agents and topics are unchanged.".to_owned()
+                "New session — choose a project. Existing agents and topics are unchanged.".to_owned()
             }
-            Step::Text => "New OMP session — reply to the project prompt with an existing project name or absolute directory path.".to_owned(),
-            Step::Profiles(page) => {
-                let mut text = "Choose launch-time capabilities. These stay fixed for this session.\n".to_owned();
-                if wizard.profiles.is_empty() {
-                    rows.push(button("default".into(), "profile-0".into()));
-                    text.push_str("default — existing OMP environment");
-                } else {
-                    for (index, profile) in wizard.profiles.iter().enumerate().skip(page * PAGE).take(PAGE) {
-                        rows.push(button(profile.name.chars().take(64).collect(), format!("profile-{index}")));
-                        text.push_str(&format!("\n{} — {}", profile.name, profile.description.chars().take(240).collect::<String>()));
-                    }
-                    if page > 0 { rows.push(button("Previous".into(), format!("profiles-{}", page - 1))); }
-                    if (page + 1) * PAGE < wizard.profiles.len() { rows.push(button("Next".into(), format!("profiles-{}", page + 1))); }
+            Step::Text => "New session — reply to the project prompt with an existing project name or absolute directory path.".to_owned(),
+            Step::Harnesses => {
+                for (index, provider) in crate::session_profiles::PROVIDERS.iter().enumerate() {
+                    let label = if *provider == "omp" { "OMP (default)" } else { provider };
+                    rows.push(button(label.to_string(), format!("harness-{index}")));
                 }
+                "Choose a harness. OMP is the default. Provider safety questions stay in the local terminal.".to_owned()
+            }
+            Step::Profiles(page) => {
+                let mut text = format!("Choose a native {} profile.\n", wizard.provider);
+                for (index, profile) in wizard.profiles.iter().enumerate().skip(page * PAGE).take(PAGE) {
+                    rows.push(button(profile.label.chars().take(64).collect(), format!("profile-{index}")));
+                    text.push_str(&format!("\n{} — {}", profile.label, profile.description.chars().take(240).collect::<String>()));
+                }
+                if page > 0 { rows.push(button("Previous".into(), format!("profiles-{}", page - 1))); }
+                if (page + 1) * PAGE < wizard.profiles.len() { rows.push(button("Next".into(), format!("profiles-{}", page + 1))); }
                 text
             }
             Step::Confirm => {
                 let project = wizard.project.as_ref().context("Missing project")?;
-                let profile = wizard.profile.and_then(|i| wizard.profiles.get(i));
+                let profile = wizard.profile.and_then(|i| wizard.profiles.get(i)).context("Missing native profile")?;
                 rows.push(button("Start".into(), "start".into()));
-                format!("Start a separate OMP session?\nProject: {}\nDirectory: {}\nProfile: {}\n{}\nNo prompt will be sent. Setup or trust questions require manual approval in the terminal.", project.name, project.cwd.display(), profile.map_or("default", |p| p.name.as_str()), profile.map_or("Existing OMP environment", |p| p.description.as_str()))
+                format!("Start a separate {} session?\nProject: {}\nDirectory: {}\nProfile: {}\n{}\nNo prompt will be sent. Setup or trust questions require manual approval in the terminal.", wizard.provider, project.name, project.cwd.display(), profile.label, profile.description.chars().take(240).collect::<String>())
             }
         };
         if !matches!(wizard.step, Step::Projects(_)) {
@@ -484,6 +535,7 @@ impl Router {
                     "back" => {
                         wizard.step = match wizard.step {
                             Step::Confirm => Step::Profiles(0),
+                            Step::Profiles(_) => Step::Harnesses,
                             _ => Step::Projects(0),
                         };
                         changed = true;
@@ -506,7 +558,10 @@ impl Router {
                                         Ok(cwd) => {
                                             project.cwd = cwd;
                                             wizard.project = Some(project);
-                                            wizard.step = Step::Profiles(0);
+                                            wizard.provider = "omp".into();
+                                            wizard.profiles.clear();
+                                            wizard.profile = None;
+                                            wizard.step = Step::Harnesses;
                                             changed = true;
                                         }
                                         Err(_) => self.callback_notice(
@@ -521,6 +576,21 @@ impl Router {
                                     wizard.step = Step::Projects(index);
                                     changed = true;
                                 }
+                                ("harness", Step::Harnesses)
+                                    if index < crate::session_profiles::PROVIDERS.len() =>
+                                {
+                                    let provider = crate::session_profiles::PROVIDERS[index];
+                                    match self.load_native_profiles(wizard.project.as_ref().context("Missing project")?, provider) {
+                                        Ok(profiles) => {
+                                            wizard.provider = provider.to_owned();
+                                            wizard.profiles = profiles;
+                                            wizard.profile = None;
+                                            wizard.step = Step::Profiles(0);
+                                            changed = true;
+                                        }
+                                        Err(_) => self.callback_notice(update, "Native profiles are unavailable. Choose again or cancel."),
+                                    }
+                                }
                                 ("profiles", Step::Profiles(_))
                                     if index <= wizard.profiles.len().saturating_sub(1) / PAGE =>
                                 {
@@ -528,9 +598,7 @@ impl Router {
                                     changed = true;
                                 }
                                 ("profile", Step::Profiles(page))
-                                    if index / PAGE == page
-                                        && (index < wizard.profiles.len()
-                                            || (index == 0 && wizard.profiles.is_empty())) =>
+                                    if index / PAGE == page && index < wizard.profiles.len() =>
                                 {
                                     wizard.profile = Some(index);
                                     wizard.step = Step::Confirm;
@@ -545,7 +613,7 @@ impl Router {
             self.callback_notice(
                 update,
                 if launch {
-                    "Starting separate OMP session."
+                    "Starting separate harness session."
                 } else if cancel {
                     "Cancelled."
                 } else if changed {
@@ -590,7 +658,10 @@ impl Router {
             };
             if let Some(project) = project {
                 wizard.project = Some(project);
-                wizard.step = Step::Profiles(0);
+                wizard.provider = "omp".into();
+                wizard.profiles.clear();
+                wizard.profile = None;
+                wizard.step = Step::Harnesses;
                 changed = true;
             } else {
                 self.notice(&update.destination, "Choose one unambiguous existing project name or an existing absolute directory. Nothing was sent to an agent.")?;
@@ -649,11 +720,16 @@ impl Router {
             .into_iter()
             .map(|a| a.process_key)
             .collect();
-        let profile = Some(wizard.profile.and_then(|i| wizard.profiles.get(i))
-            .map(|p| json!({"name":p.name,"description":p.description,"skills":p.skills,"tools":p.tools,"model":p.model}))
-            .unwrap_or_else(|| json!({"name":"default","description":"Existing OMP environment","skills":null,"tools":null,"model":null})));
-        let mut args =
-            json!({"provider":"omp", "project":project.name, "cwd":cwd, "session_profile":profile});
+        let profile = wizard
+            .profile
+            .and_then(|i| wizard.profiles.get(i))
+            .context("Missing native profile")?
+            .name
+            .clone();
+        let mut args = json!({"provider":wizard.provider, "project":project.name, "cwd":cwd});
+        if let Some(name) = &profile {
+            args["profile"] = json!(name);
+        }
         if let Some(handle) = project.handle {
             args["tmux_session"] = json!(handle);
         } else {
@@ -661,7 +737,7 @@ impl Router {
         }
         self.state.session_launches.push(Launch {
             destination: wizard.destination.clone(),
-            profile,
+            profile: Some(json!({"provider": wizard.provider, "name": profile})),
             before,
             placement: None,
             launch_token: None,
@@ -688,7 +764,7 @@ impl Router {
             .context("Missing launch server identity")?
             .to_owned();
         ensure!(
-            result["provider"] == "omp"
+            result["provider"] == wizard.provider
                 && result["target"]
                     == format!("{}:{}.{}", placement[0], placement[1], placement[2]),
             "Launch placement mismatch"
@@ -698,9 +774,9 @@ impl Router {
         self.state.session_launches.last_mut().unwrap().server_key = Some(server_key);
         self.save()?;
         self.notice(&wizard.destination, if self.state.session_launches.last().unwrap().auto_bind {
-            "OMP launch requested. This topic will bind only after exact session identification. Your first message has not been sent; Yes/No will appear after binding. Setup or trust questions require manual approval in the terminal."
+            "Harness launch requested. This topic will bind only after exact session identification. Your first message has not been sent; Yes/No will appear after binding. Setup or trust questions require manual approval in the terminal."
         } else {
-            "OMP launch requested. A separate topic will appear only after exact session identification. No prompt was sent; inspect the terminal for any setup or trust questions."
+            "Harness launch requested. A separate topic will appear only after exact session identification. No prompt was sent; inspect the terminal for any setup or trust questions."
         })
     }
 
@@ -731,17 +807,15 @@ impl Router {
             if !unique(agents, agent) {
                 continue;
             }
-            if let Some(profile) = launch.profile.clone() {
-                let bound = self.call(
-                    "bind_session_profile",
-                    json!({"id":agent.id,"session_profile":profile,
-                        "expected_launch_token":token,"expected_server_key":server}),
-                );
-                // A process can disappear or be replaced between discovery and binding.
-                // Keep its durable no-replay claim, without blocking unrelated topics.
-                if !bound.is_ok_and(|bound| bound["bound"] == true && bound["id"] == agent.id) {
-                    continue;
-                }
+            let bound = self.call(
+                "bind_agent_launch",
+                json!({"id":agent.id,
+                    "expected_launch_token":token,"expected_server_key":server}),
+            );
+            // A process can disappear or be replaced between discovery and binding.
+            // Keep its durable no-replay claim, without blocking unrelated topics.
+            if !bound.is_ok_and(|bound| bound["bound"] == true && bound["id"] == agent.id) {
+                continue;
             }
             self.state.session_launches[index].completed = Some(agent.conversation_key.clone());
             self.save()?;
@@ -901,7 +975,10 @@ impl Launch {
         else {
             return false;
         };
-        agent.provider == "omp"
+        self.profile
+            .as_ref()
+            .and_then(crate::session_profiles::Profile::metadata_provider)
+            == Some(agent.provider.as_str())
             && agent.tmux_session_id == placement[0]
             && agent.window == placement[1]
             && agent.pane == placement[2]
@@ -960,7 +1037,10 @@ impl State {
                 "Invalid session launch identity"
             );
             if let Some(profile) = &launch.profile {
-                let _: crate::session_profiles::Profile = serde_json::from_value(profile.clone())?;
+                ensure!(
+                    profile.is_object() && profile.to_string().len() <= 65536,
+                    "Invalid launch intent metadata"
+                );
             }
         }
         Ok(())
