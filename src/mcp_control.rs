@@ -185,6 +185,8 @@ struct TmuxSession {
     attached_clients: u32,
     #[serde(skip)]
     server: String,
+    #[serde(skip)]
+    activity: u64,
 }
 
 pub struct Control {
@@ -652,7 +654,7 @@ impl Control {
         let rows = self.tmux.call(&[
             "list-sessions",
             "-F",
-            "#{session_id}\x1f#{session_name}\x1f#{session_path}\x1f#{session_attached}",
+            "#{session_id}\x1f#{session_name}\x1f#{session_path}\x1f#{session_attached}\x1f#{session_activity}",
         ])?;
         let current = self
             .tmux
@@ -665,7 +667,7 @@ impl Control {
         for row in rows.lines() {
             let fields: Vec<_> = row.split('\x1f').collect();
             ensure!(
-                fields.len() == 4
+                fields.len() == 5
                     && fields[0].strip_prefix('$').is_some_and(|id| {
                         !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit())
                     }),
@@ -694,8 +696,15 @@ impl Control {
                 cwd: fields[2].to_owned(),
                 attached_clients: fields[3].parse()?,
                 server: server.clone(),
+                activity: fields[4].parse()?,
             });
         }
+        sessions.sort_unstable_by(|a, b| {
+            b.activity
+                .cmp(&a.activity)
+                .then_with(|| a.tmux_session_name.cmp(&b.tmux_session_name))
+                .then_with(|| a.tmux_session_id.cmp(&b.tmux_session_id))
+        });
         Ok(sessions)
     }
 

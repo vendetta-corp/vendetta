@@ -233,8 +233,11 @@ while True:
 ''')
 
         def tmux(*args):
-            return subprocess.check_output([*prefix, *args], env=env, text=True,
-                                           timeout=5).rstrip('\n')
+            result = subprocess.check_output([*prefix, *args], env=env, text=True,
+                                             timeout=5).rstrip('\n')
+            if client is not None and args[0] != 'detach-client':
+                assert client.poll() is None, f'Owned client exited during {args[0]}'
+            return result
 
         def drain():
             while select.select([master], [], [], 0)[0]:
@@ -802,6 +805,31 @@ while True:
                 assert focus() == original_focus
                 assert all(logs[p].read_bytes() == b'' for p in PROVIDERS if p != 'codex')
                 print('PASS archived native resume argv/cwd/target for every supported provider, no focus changes')
+
+                older = tmux('new-session', '-d', '-s', 'aaa-recency', '-P',
+                             '-F', '#{session_id}', 'sleep', '600')
+                old_activity = int(tmux('display-message', '-p', '-t', older, '#{session_activity}'))
+                wait_for(lambda: int(time.time()) > old_activity, 'Clock did not advance')
+                newer = tmux('new-session', '-d', '-s', 'zzz-recency', '-P',
+                             '-F', '#{session_id}', 'sleep', '600')
+                recent_activity = int(tmux('display-message', '-p', '-t', newer, '#{session_activity}'))
+                sessions = call('list_tmux_sessions')['sessions']
+                ids = [s['tmux_session_id'] for s in sessions]
+                older_handle = next(s['id'] for s in sessions if s['tmux_session_id'] == older)
+                assert ids.index(newer) < ids.index(older), 'Session list used names instead of recency'
+                wait_for(lambda: int(time.time()) > recent_activity, 'Clock did not advance')
+                tmux('switch-client', '-c', os.ttyname(slave), '-t', older)
+                wait_for(lambda: int(tmux('display-message', '-p', '-t', older,
+                                         '#{session_activity}')) > recent_activity,
+                         'Attaching the owned client did not update activity')
+                sessions = call('list_tmux_sessions')['sessions']
+                ids = [s['tmux_session_id'] for s in sessions]
+                assert ids.index(older) < ids.index(newer), 'Reused session did not move ahead'
+                assert next(s['id'] for s in sessions if s['tmux_session_id'] == older) == older_handle
+                tmux('switch-client', '-c', os.ttyname(slave), '-t', original_focus.split(':')[0])
+                assert focus() == original_focus
+                # Keep these sessions until final server cleanup, after client detachment.
+                print('PASS sessions sort by recent activity, reuse moves them ahead, exact handles stay stable')
 
                 session_id = tmux('new-session', '-d', '-s', 'selected-shell', '-c', str(workdir).replace('#', '##'),
                                   '-P', '-F', '#{session_id}', 'sleep', '600')
