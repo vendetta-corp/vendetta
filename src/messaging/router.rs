@@ -3460,6 +3460,12 @@ impl Router {
                 }
             } else {
                 let target = self.target(&key, root && initial.is_none());
+                if target.is_err() && update.media_group_id.is_some() {
+                    return self.rejected_input(
+                        update,
+                        "The album's bound agent changed or is unavailable. Nothing was submitted.",
+                    );
+                }
                 self.input_preflight(update, target)?
             };
         if update.album_target.as_ref().is_some_and(|(key, process)| {
@@ -3843,14 +3849,15 @@ impl Router {
             );
         }
         let mut images = Vec::new();
+        let mut image_bytes = 0usize;
         let photo_count = std::iter::once(update)
             .chain(&update.album)
             .map(|member| {
                 usize::from(member.photo.is_some()) + usize::from(member.reply_photo.is_some())
             })
             .sum::<usize>();
-        if update.media_group_id.is_some() && photo_count > 2 {
-            return self.rejected_input(update, "The entire album exceeds the native two-image limit. Nothing was submitted; no file fallback was used.");
+        if photo_count > 10 {
+            return self.rejected_input(update, "The input and references exceed ten photos. Nothing was submitted; no file fallback was used.");
         }
         if update.media_group_id.is_some()
             && photo_count > 0
@@ -3869,12 +3876,32 @@ impl Router {
                 .flatten()
             })
         {
-            let image = self.transport.download(photo).map_err(|_| {
-                anyhow::anyhow!("Photo download or image validation failed; nothing was submitted")
-            });
-            let image = self.input_preflight(update, image)?;
+            if photo
+                .size
+                .is_some_and(|size| size > crate::media::MAX_IMAGE_BYTES as u64)
+            {
+                return self.rejected_input(update, "A photo exceeds the 8 MiB per-image limit. Nothing was submitted; no file fallback was used.");
+            }
+            let image = match self.transport.download(photo) {
+                Ok(image) => image,
+                Err(_) => {
+                    return self.rejected_input(update, "A photo could not be downloaded or validated as a supported image within the 8 MiB per-image limit. Nothing was submitted; no file fallback was used.");
+                }
+            };
+            image_bytes = image_bytes.saturating_add(image.bytes().len());
+            if image_bytes > 16 * 1024 * 1024 {
+                return self.rejected_input(update, "Photos and references exceed the combined 16 MiB image limit. Nothing was submitted; no file fallback was used.");
+            }
             let fresh = self.target(&key, root && initial.is_none());
-            let fresh = self.input_preflight(update, fresh)?;
+            let fresh = match fresh {
+                Ok(fresh) => fresh,
+                Err(_) => {
+                    return self.rejected_input(
+                        update,
+                        "The photo input's bound agent is unavailable. Nothing was submitted.",
+                    );
+                }
+            };
             if fresh.id != current.id
                 || fresh.process_key != current.process_key
                 || fresh.conversation_key != current.conversation_key
@@ -3884,8 +3911,7 @@ impl Router {
                 )
                 || fresh.question_pending
             {
-                self.input_outcome(update, InputOutcome::Rejected)?;
-                bail!("Agent changed while downloading the photo; nothing was submitted");
+                return self.rejected_input(update, "The agent changed or input became blocked while downloading photos. Nothing was submitted.");
             }
             if matches!(current.provider.as_str(), "omp" | "opencode") {
                 let inspection = self.question_state(&fresh);
@@ -11317,6 +11343,322 @@ mod tests {
     }
 
     #[test]
+    fn album_collection_reports_specific_document_time_and_binding_causes() {
+        for (boundary, cause) in [
+            ("member", "member is invalid or unsupported"),
+            ("documents", "references exceed ten documents"),
+            ("document-size", "document exceeds the 20 MiB"),
+            ("document-total", "combined 40 MiB"),
+            ("deadline", "ten-second deadline"),
+            ("binding", "bound when album collection began has changed"),
+        ] {
+            let (_directory, harness, mut router) = platform_fixture("running", true);
+            router.tick().unwrap();
+            let destination = router.state.topics[0].destination.clone().unwrap();
+            for sequence in 1..=6 {
+                let mut member = album_member(sequence, destination.clone());
+                if boundary == "member" && sequence == 1 {
+                    member.album_invalid = true;
+                }
+                if boundary == "documents" {
+                    member.reply_document = Some(super::super::ReplyDocument {
+                        document: remote_document("reference"),
+                        caption: None,
+                    });
+                }
+                if boundary == "document-size" {
+                    member.document.as_mut().unwrap().size =
+                        Some(super::super::MAX_DOCUMENT_BYTES as u64 + 1);
+                }
+                if boundary == "document-total" {
+                    member.document.as_mut().unwrap().size = Some(8 * 1024 * 1024);
+                }
+                router.collect_album(&member).unwrap();
+            }
+            if boundary == "deadline" {
+                router.albums[0].first = Instant::now() - Duration::from_secs(11);
+            } else {
+                quiet_album(&mut router);
+            }
+            if boundary == "binding" {
+                router.state.topics[0].process_key = "replacement-process".into();
+            }
+            router.finish_albums().unwrap();
+            let h = harness.lock();
+            assert!(
+                h.sent.iter().any(|message| message["text"]
+                    .as_str()
+                    .is_some_and(|text| text.contains(cause))),
+                "{boundary}"
+            );
+            assert!(
+                !h.calls
+                    .iter()
+                    .any(|(name, _)| matches!(name.as_str(), "send_image" | "send_message"))
+            );
+            assert_eq!(h.document_downloads, 0, "{boundary}");
+        }
+    }
+
+    #[test]
+    fn album_collection_capacity_rejection_stays_closed_to_late_members() {
+        let (_directory, harness, mut router) = platform_fixture("running", true);
+        router.tick().unwrap();
+        let destination = router.state.topics[0].destination.clone().unwrap();
+        for sequence in 1..=129 {
+            let mut member = album_member(sequence, destination.clone());
+            member.media_group_id = Some(format!("group-{sequence}"));
+            router.collect_album(&member).unwrap();
+        }
+        assert_eq!(router.albums.len(), 128);
+        assert!(!router.state.albums[128].collecting);
+        let mut late = album_member(130, destination);
+        late.media_group_id = Some("group-129".into());
+        router.collect_album(&late).unwrap();
+        let h = harness.lock();
+        for cause in [
+            "collection capacity reached",
+            "late member was not submitted",
+        ] {
+            assert!(h.sent.iter().any(|message| {
+                message["text"]
+                    .as_str()
+                    .is_some_and(|text| text.contains(cause))
+            }));
+        }
+        assert!(
+            !h.calls
+                .iter()
+                .any(|(name, _)| matches!(name.as_str(), "send_image" | "send_message"))
+        );
+        assert_eq!(h.document_downloads, 0);
+    }
+
+    fn photo_album_member(sequence: i64, destination: Destination) -> Incoming {
+        let mut member = album_member(sequence, destination);
+        member.document = None;
+        member.photo = Some(super::super::RemotePhoto {
+            id: format!("image-{sequence}"),
+            unique_id: format!("unique-{sequence}"),
+            size: None,
+        });
+        member
+    }
+
+    #[test]
+    fn native_photo_albums_preserve_order_and_count_references_in_the_ten_image_limit() {
+        for (count, reference, accepted) in [
+            (5, false, true),
+            (10, false, true),
+            (9, true, true),
+            (10, true, false),
+            (11, false, false),
+        ] {
+            let (directory, harness, mut router) = platform_fixture("running", true);
+            router.tick().unwrap();
+            let destination = router.state.topics[0].destination.clone().unwrap();
+            harness.lock().native_images.insert("live-a".into());
+            let mut expected = Vec::new();
+            if reference {
+                let mut bytes = image_bytes();
+                bytes.push(0);
+                harness
+                    .lock()
+                    .photos
+                    .insert("reference".into(), bytes.clone());
+                expected.push(bytes);
+            }
+            for sequence in 1..=count {
+                let mut bytes = image_bytes();
+                bytes.push(sequence as u8);
+                harness
+                    .lock()
+                    .photos
+                    .insert(format!("image-{sequence}"), bytes.clone());
+                expected.push(bytes);
+            }
+            // Arrival order must not become native attachment or caption order.
+            for sequence in (1..=count).rev() {
+                let mut member = photo_album_member(sequence, destination.clone());
+                if reference && sequence == 1 {
+                    member.reply_photo = Some(super::super::ReplyPhoto {
+                        photo: super::super::RemotePhoto {
+                            id: "reference".into(),
+                            unique_id: "reference-id".into(),
+                            size: None,
+                        },
+                        caption: Some("reference caption".into()),
+                    });
+                }
+                router.collect_album(&member).unwrap();
+            }
+            assert!(mutations(&harness).is_empty());
+            quiet_album(&mut router);
+            router.finish_albums().unwrap();
+            let h = harness.lock();
+            let sent: Vec<_> = h
+                .calls
+                .iter()
+                .filter(|(name, _)| matches!(name.as_str(), "send_image" | "send_message"))
+                .collect();
+            assert_eq!(sent.len(), usize::from(accepted), "{count}/{reference}");
+            assert_eq!(h.acknowledgments.len(), count as usize);
+            assert!(h.acknowledgments.iter().all(|(_, _, outcome)| *outcome
+                == if accepted {
+                    InputOutcome::Accepted
+                } else {
+                    InputOutcome::Rejected
+                }));
+            if accepted {
+                assert_eq!(sent[0].0, "send_image");
+                let actual: Vec<_> = sent[0].1["images"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|image| STANDARD.decode(image["data"].as_str().unwrap()).unwrap())
+                    .collect();
+                assert_eq!(actual, expected);
+                let prompt = sent[0].1["text"].as_str().unwrap();
+                for sequence in 1..count {
+                    assert!(
+                        prompt.find(&format!("\"caption-{sequence}\"")).unwrap()
+                            < prompt
+                                .find(&format!("\"caption-{}\"", sequence + 1))
+                                .unwrap()
+                    );
+                }
+            } else {
+                assert_eq!(h.photo_downloads, 0);
+                let cause = if reference {
+                    "references exceed ten photos"
+                } else {
+                    "exceeds ten members"
+                };
+                assert!(h.sent.iter().any(|message| {
+                    message["text"]
+                        .as_str()
+                        .is_some_and(|text| text.contains(cause))
+                }));
+            }
+            let state = fs::read_to_string(directory.path().join("state.json")).unwrap();
+            assert!(!state.contains("caption-") && !state.contains("reference caption"));
+        }
+    }
+
+    #[test]
+    fn photo_album_byte_limits_reject_before_any_native_dispatch() {
+        for boundary in [
+            "exact-total",
+            "total",
+            "reported-image",
+            "actual-image",
+            "download",
+        ] {
+            let (_directory, harness, mut router) = platform_fixture("running", true);
+            router.tick().unwrap();
+            let destination = router.state.topics[0].destination.clone().unwrap();
+            harness.lock().native_images.insert("live-a".into());
+            let count = if boundary == "total" { 3 } else { 2 };
+            for sequence in 1..=count {
+                let mut member = photo_album_member(sequence, destination.clone());
+                let mut bytes = image_bytes();
+                if matches!(boundary, "exact-total" | "total") && sequence <= 2 {
+                    bytes.resize(crate::media::MAX_IMAGE_BYTES, 0);
+                } else if boundary == "actual-image" && sequence == 2 {
+                    bytes.resize(crate::media::MAX_IMAGE_BYTES + 1, 0);
+                }
+                if boundary == "reported-image" && sequence == 2 {
+                    member.photo.as_mut().unwrap().size =
+                        Some(crate::media::MAX_IMAGE_BYTES as u64 + 1);
+                }
+                if boundary != "download" || sequence != 2 {
+                    harness
+                        .lock()
+                        .photos
+                        .insert(format!("image-{sequence}"), bytes);
+                }
+                router.collect_album(&member).unwrap();
+            }
+            quiet_album(&mut router);
+            router.finish_albums().unwrap();
+            let h = harness.lock();
+            let sent: Vec<_> = h
+                .calls
+                .iter()
+                .filter(|(name, _)| matches!(name.as_str(), "send_image" | "send_message"))
+                .collect();
+            if boundary == "exact-total" {
+                assert_eq!(sent.len(), 1);
+                assert_eq!(sent[0].0, "send_image");
+                assert_eq!(sent[0].1["images"].as_array().unwrap().len(), 2);
+            } else {
+                assert!(sent.is_empty(), "{boundary}");
+                assert_eq!(h.acknowledgments.len(), count as usize);
+                assert!(
+                    h.acknowledgments
+                        .iter()
+                        .all(|(_, _, outcome)| *outcome == InputOutcome::Rejected)
+                );
+                let cause = match boundary {
+                    "total" => "combined 16 MiB",
+                    "reported-image" => "exceeds the 8 MiB",
+                    _ => "could not be downloaded or validated",
+                };
+                assert!(
+                    h.sent.iter().any(|message| message["text"]
+                        .as_str()
+                        .is_some_and(|text| text.contains(cause))),
+                    "{boundary}"
+                );
+                assert!(
+                    !h.sent.iter().any(|message| message["text"]
+                        .as_str()
+                        .is_some_and(|text| text.contains("uncertain outcome"))),
+                    "{boundary}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn album_rejection_keeps_the_first_known_cause() {
+        for invalid_first in [false, true] {
+            let (_directory, harness, mut router) = platform_fixture("running", true);
+            router.tick().unwrap();
+            let destination = router.state.topics[0].destination.clone().unwrap();
+            for sequence in 1..=12 {
+                let mut member = photo_album_member(sequence, destination.clone());
+                member.album_invalid = sequence == if invalid_first { 2 } else { 12 };
+                router.collect_album(&member).unwrap();
+            }
+            router.albums[0].first = Instant::now() - Duration::from_secs(11);
+            router.finish_albums().unwrap();
+            let cause = if invalid_first {
+                "member is invalid or unsupported"
+            } else {
+                "exceeds ten members"
+            };
+            let h = harness.lock();
+            assert!(h.sent.iter().any(|message| {
+                message["text"]
+                    .as_str()
+                    .is_some_and(|text| text.contains(cause))
+            }));
+            assert!(
+                !h.calls
+                    .iter()
+                    .any(|(name, _)| matches!(name.as_str(), "send_image" | "send_message"))
+            );
+            assert_eq!(h.photo_downloads, 0);
+            assert!(
+                h.acknowledgments
+                    .iter()
+                    .all(|(_, _, outcome)| *outcome == InputOutcome::Rejected)
+            );
+        }
+    }
+
+    #[test]
     fn albums_wait_for_quiet_and_submit_every_member_once_across_polls() {
         for split in [false, true] {
             let (directory, harness, mut router) = platform_fixture("running", true);
@@ -11404,7 +11746,11 @@ mod tests {
             let (_directory, harness, mut router) = platform_fixture("running", true);
             router.tick().unwrap();
             let destination = router.state.topics[0].destination.clone().unwrap();
-            let count = if boundary == "count" { 11 } else { 3 };
+            let count = if matches!(boundary, "count" | "image-count") {
+                11
+            } else {
+                3
+            };
             for sequence in 1..=count {
                 let mut member = album_member(sequence, destination.clone());
                 if boundary != "download" || sequence != 2 {

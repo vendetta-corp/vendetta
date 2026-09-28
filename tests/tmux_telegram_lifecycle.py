@@ -4,12 +4,14 @@
 After cargo test --locked and cargo build --release --locked:
     python3 tests/tmux_telegram_lifecycle.py
 No credentials, real Telegram calls, or user tmux servers are used.
+Image-content checks require ImageMagick's magick when OMP re-encodes images.
 The native todo scenario executes view/init/done/block plus a rejected mutation
 using synthetic tool-call responses; each continuation waits for the observed
 Telegram edit. It also checks /todo is read-only and task text stays off Muxscope
 state files. Pass --binary and --test-binary to use already-built artifacts.
 """
 import argparse
+import base64
 import concurrent.futures
 import fcntl
 import html
@@ -29,9 +31,11 @@ import tempfile
 import termios
 import threading
 import time
+import zlib
 
 import tmux_mcp
 from tmux_message_resume import wait_for
+from tmux_omp_submit import assert_model_image_batch
 
 ROOT = Path(__file__).resolve().parents[1]
 TEST = 'messaging::router::lifecycle_smoke::telegram_owned_lifecycle_smoke'
@@ -57,6 +61,18 @@ EMPTY_DOCUMENT_NAME = '../OWNED_ZERO_BYTE.txt'
 DOCUMENT_BYTES = b'OWNED_PRIVATE_FILE_CONTENT\x00\xff\r\nPK\x03\x04not an archive\n'
 HEIC_CAPTIONS = [f'OWNED_HEIC_CAPTION_{index} literal #{{pane_id}}; "quoted"\nline two'
                  for index in range(3)]
+
+
+def tiny_png(index):
+    """Distinct valid one-pixel RGB originals, with no imaging dependency."""
+    def chunk(kind, body):
+        return (struct.pack('>I', len(body)) + kind + body
+                + struct.pack('>I', zlib.crc32(kind + body)))
+
+    return (b'\x89PNG\r\n\x1a\n'
+            + chunk(b'IHDR', struct.pack('>IIBBBBB', 1, 1, 8, 2, 0, 0, 0))
+            + chunk(b'IDAT', zlib.compress(bytes([0, index, 255 - index, index * 7])))
+            + chunk(b'IEND', b''))
 
 
 def test_binary(explicit):
@@ -109,11 +125,19 @@ def main():
             'file_size': len(document_bodies[file_id]),
             'file_name': f'OWNED_ORIGINAL_{index}.HEIC', 'mime_type': 'image/heic',
         }
+    photo_ids = [f'owned-photo-{index}' for index in range(11)]
+    for index, file_id in enumerate(photo_ids + ['owned-photo-invalid']):
+        document_bodies[file_id] = tiny_png(index) if file_id in photo_ids else b'not a PNG'
+        document_files[file_id] = {
+            'file_id': file_id, 'file_unique_id': f'{file_id}-unique',
+            'file_size': len(document_bodies[file_id]), 'width': 1, 'height': 1,
+        }
+    photo_expectations = {}
     document_downloads = []
     failed_file_ids = set()
     update_batches = []
 
-    def native_album_prompts():
+    def native_album_prompts(marker='OWNED_ORIGINAL_', include_content=False):
         prompts = []
         for path in (root / 'sessions').rglob('*.jsonl'):
             for line in path.read_text().splitlines(keepends=True):
@@ -124,9 +148,30 @@ def main():
                     content = message['content']
                     text = content if isinstance(content, str) else '\n'.join(
                         block.get('text', '') for block in content)
-                    if 'OWNED_ORIGINAL_' in text:
-                        prompts.append(text)
+                    if marker in text:
+                        prompts.append(content if include_content else text)
         return prompts
+
+    def check_photo_prompt(content, expected_ids, captions, native=False):
+        assert isinstance(content, list), 'Photo album fell back to text/file input'
+        text = '\n'.join(block.get('text', '') for block in content)
+        positions = []
+        for caption in captions:
+            quoted = json.dumps(caption)
+            assert text.count(quoted) == 1, 'Photo caption lost, changed, or duplicated'
+            positions.append(text.index(quoted))
+        assert positions == sorted(positions), 'Photo captions reordered'
+        expected = [base64.b64encode(document_bodies[file_id]).decode() for file_id in expected_ids]
+        if native:
+            images = [f'data:{block["mimeType"]};base64,{block["data"]}'
+                      for block in content if block.get('type') == 'image']
+        else:
+            images = [block['image_url']['url'] for block in content
+                      if block.get('type') == 'image_url']
+        expected_urls = ['data:image/png;base64,' + data for data in expected]
+        assert_model_image_batch(images, expected_urls)
+        assert 'Private local path' not in text, 'Photo album used document fallback'
+        return text
 
     class Model(http.server.BaseHTTPRequestHandler):
         def log_message(self, *_args):
@@ -150,6 +195,15 @@ def main():
                                 'First album request missing or duplicating a member')
                 except AssertionError as error:
                     errors.append(f'Atomic native album request: {error}')
+            for marker, (expected_ids, captions) in list(photo_expectations.items()):
+                photo_users = [message for message in request['messages']
+                               if message['role'] == 'user' and marker in json.dumps(message)]
+                if photo_users:
+                    try:
+                        assert len(photo_users) == 1, 'Photos split across native owner prompts'
+                        check_photo_prompt(photo_users[0]['content'], expected_ids, captions)
+                    except AssertionError as error:
+                        errors.append(f'Atomic native photo request: {error}')
             self.send_response(200)
             self.send_header('Content-Type', 'text/event-stream')
             self.end_headers()
@@ -321,6 +375,18 @@ def main():
                                                     == heic_ids[-1] for u in updates)]
                                 assert delivered and time.monotonic() - delivered[0] >= 2, (
                                     'Album acknowledged before final member quiet boundary')
+                        photo_group = (incoming.get('media_group_id') or '').upper()
+                        if (photo_group in photo_expectations
+                                and payload['reaction'] == [{'type': 'emoji', 'emoji': '👍'}]):
+                            expected_ids, _ = photo_expectations[photo_group]
+                            assert all(file_id in document_downloads for file_id in expected_ids), (
+                                'Photo album acknowledged before all images downloaded')
+                            sequences = [u['update_id'] for u in updates
+                                         if (u.get('message', {}).get('media_group_id') or '').upper() == photo_group]
+                            delivered = [stamp for stamp, batch in update_batches
+                                         if sequences[-1] in batch]
+                            assert delivered and time.monotonic() - delivered[0] >= 2, (
+                                'Photo album acknowledged before final quiet boundary')
                         assert incoming['from'] == {'id': 42, 'is_bot': False}, incoming
                         result = True
                     elif method in ('editForumTopic', 'answerCallbackQuery'):
@@ -351,10 +417,12 @@ def main():
             thread.start()
         (root / 'agent/config.yml').write_text(
             'startup:\n  setupWizard: false\n  quiet: true\nmemory:\n  backend: off\n')
-        (root / 'agent/models.yml').write_text(json.dumps({'providers': {'muxscope-smoke': {
+        # Use OpenAI's native image budget rather than OMP's five-image unknown-provider cap.
+        # The explicit loopback endpoint and synthetic key keep model traffic isolated.
+        (root / 'agent/models.yml').write_text(json.dumps({'providers': {'openai': {
             'baseUrl': f'http://127.0.0.1:{servers[0].server_port}/v1', 'apiKey': 'owned-synthetic-key',
             'api': 'openai-completions', 'models': [{
-                'id': 'fixture', 'name': 'Owned local fixture', 'reasoning': False, 'input': ['text'],
+                'id': 'fixture', 'name': 'Owned local fixture', 'reasoning': False, 'input': ['text', 'image'],
                 'cost': {'input': 0, 'output': 0, 'cacheRead': 0, 'cacheWrite': 0},
                 'contextWindow': 128000, 'maxTokens': 8192,
             }],
@@ -364,7 +432,7 @@ def main():
                        '--thinking', 'off', '--approval-mode', 'always-ask',
                        '--system-prompt', 'Owned loopback fixture.',
                        '-e', str(ROOT / 'integrations/omp.ts'),
-                       '--provider', 'muxscope-smoke', '--model', 'fixture']
+                       '--provider', 'openai', '--model', 'fixture']
         for name, command in [('omp', omp_command), ('tmux', [real_tmux, '-f', '/dev/null'])]:
             wrapper = root / 'bin' / name
             wrapper.write_text('#!/bin/sh\nexec ' + shlex.join(command) + ' "$@"\n')
@@ -381,7 +449,7 @@ def main():
         (root / 'config/muxscope/config.toml').write_text(
             '[messaging]\nmaster_project = "owned-master"\nsocket = ' + json.dumps(socket) + '\n'
             '[[messaging.sessions.profiles]]\nname = "reader"\ndescription = "Owned read-only tools"\n'
-            'skills = []\ntools = ["read"]\nmodel = "muxscope-smoke/fixture"\n')
+            'skills = []\ntools = ["read"]\nmodel = "openai/fixture"\n')
         tmux = [str(root / 'bin/tmux'), '-S', socket]
         rpc = smoke = None
         client = None
@@ -445,10 +513,10 @@ def main():
 
                 def inject(text=None, confirmation=None, choice=None, owner=42, thread=None,
                            document=None, reply_document=None, reply_owner=42, reply_thread=None,
-                           media_group=None):
+                           media_group=None, photo=None, reply_photo=None):
                     with lock:
                         sequence = len(updates) + 1
-                        if text is not None or document is not None:
+                        if text is not None or document is not None or photo is not None:
                             update = {'message': {'message_id': 1000 + sequence, 'date': 1,
                                       'chat': {'id': 42, 'type': 'private'},
                                       'message_thread_id': thread_id if thread is None else thread,
@@ -456,6 +524,11 @@ def main():
                                       **({'document': document_files[document],
                                           **({'caption': text} if text is not None else {})}
                                          if document is not None else {'text': text})}}
+                            if photo is not None:
+                                update['message'].pop('text', None)
+                                update['message']['photo'] = [document_files[photo]]
+                                if text is not None:
+                                    update['message']['caption'] = text
                             if media_group is not None:
                                 update['message']['media_group_id'] = media_group
                             if reply_document is not None:
@@ -466,6 +539,15 @@ def main():
                                     'from': {'id': reply_owner, 'is_bot': reply_owner == 123},
                                     'document': document_files[reply_document],
                                     'caption': REPLY_DOCUMENT_CAPTION,
+                                }
+                            if reply_photo is not None:
+                                update['message']['reply_to_message'] = {
+                                    'message_id': 901, 'date': 1,
+                                    'chat': {'id': 42, 'type': 'private'},
+                                    'message_thread_id': thread_id,
+                                    'from': {'id': 42, 'is_bot': False},
+                                    'photo': [document_files[reply_photo]],
+                                    'caption': 'OWNED_REFERENCED_PHOTO',
                                 }
                         else:
                             button = next(b for row in confirmation['reply_markup']['inline_keyboard']
@@ -978,11 +1060,115 @@ def main():
                 assert not errors, errors
                 print('PASS late tombstoned album, failed member and unrelated owner/topic '
                       'never create a partial or replayed native prompt')
+
+                def photo_album_turn(marker, members, reply_photo=None):
+                    captions = [f'{marker}_{index} literal #{{pane_id}}; "quoted"\nline two'
+                                for index in range(len(members))]
+                    expected_ids = ([reply_photo] if reply_photo else []) + members
+                    photo_expectations[marker] = (expected_ids, captions)
+                    request_start = len(model_requests)
+                    api_start = len(api_requests)
+                    download_start = len(document_downloads)
+                    sequences = []
+                    for index, file_id in enumerate(members):
+                        sequences.append(inject(
+                            captions[index], photo=file_id, media_group=marker.lower(),
+                            reply_photo=reply_photo if index == 0 else None))
+                        time.sleep(0.1)
+                        assert len(model_requests) == request_start, 'Partial photo album reached model'
+                        assert document_downloads[download_start:] == [], (
+                            'Partial photo album downloaded before quiet completion')
+                        assert not any(method in ('getFile', 'setMessageReaction')
+                                       for method, _ in api_requests[api_start:]), (
+                            'Photo album fetched or acknowledged during collection')
+                    deliveries = [next(stamp for stamp, batch in update_batches if sequence in batch)
+                                  for sequence in sequences]
+                    assert all(0 < later - earlier < 2
+                               for earlier, later in zip(deliveries, deliveries[1:])), deliveries
+                    assert all(sum(sequence in batch for sequence in sequences) <= 1
+                               for _, batch in update_batches), 'Photos not split across getUpdates'
+                    wait_for(lambda: len(model_requests) > request_start,
+                             'Collected photos did not reach actual native model')
+                    first = model_requests[request_start]
+                    photo_users = [message for message in first['messages']
+                                   if message['role'] == 'user' and marker in json.dumps(message)]
+                    assert len(photo_users) == 1, 'First photo request must have ONE owner prompt'
+                    photo_context = check_photo_prompt(photo_users[0]['content'], expected_ids, captions)
+                    if reply_photo:
+                        assert 'OWNED_REFERENCED_PHOTO' in photo_context, 'Reference caption lost'
+                    wait_for(lambda: any(method == 'sendMessage'
+                                         and f'OWNED_LIFECYCLE_REPLY_{request_start + 1}' in payload['text']
+                                         for method, payload in api_requests[api_start:]),
+                             'Native photo model final was not delivered')
+                    wait_for(lambda: ready(resumed['pane']), 'Native photo turn did not finish')
+                    assert document_downloads[download_start:] == expected_ids
+                    assert [(payload['message_id'], payload['reaction'])
+                            for method, payload in api_requests[api_start:]
+                            if method == 'setMessageReaction'] == [
+                                (1000 + sequence, [{'type': 'emoji', 'emoji': '👍'}])
+                                for sequence in sequences]
+                    for request in model_requests[request_start:]:
+                        assert [text for text in user_texts(request) if marker in text] == [photo_context]
+                    native = native_album_prompts(marker, include_content=True)
+                    assert len(native) == 1, 'Native session accepted multiple photo owner prompts'
+                    assert check_photo_prompt(native[0], expected_ids, captions, native=True) == photo_context
+                    assert not errors, errors
+
+                photo_album_turn('OWNED_FIVE_PHOTOS', photo_ids[:5])
+                photo_album_turn('OWNED_TEN_WITH_REFERENCE', photo_ids[:9], reply_photo=photo_ids[9])
+                print('PASS split Telegram photo albums: first native model request contains ONE '
+                      'owner prompt with five ordered image contents and literal captions; '
+                      'nine photos plus replied photo reach the ten-image total boundary')
+
+                def reject_photo_album(marker, members, reply_photo=None, group=None):
+                    request_start = len(model_requests)
+                    api_start = len(api_requests)
+                    sequences = []
+                    for index, file_id in enumerate(members):
+                        sequences.append(inject(
+                            f'{marker}_{index}', photo=file_id, media_group=group or marker.lower(),
+                            reply_photo=reply_photo if index == 0 else None))
+                    wait_for(lambda: any(method == 'setMessageReaction'
+                                         and payload['message_id'] in [1000 + n for n in sequences]
+                                         and payload['reaction'] == [{'type': 'emoji', 'emoji': '👎'}]
+                                         for method, payload in api_requests[api_start:]),
+                             'Rejected photo album did not report rejection')
+                    # Include a complete quiet window after rejection: a later sibling
+                    # must not escape the failed collection as a fresh native prompt.
+                    time.sleep(2.5)
+                    status()
+                    assert len(model_requests) == request_start, 'Rejected photos submitted partial model input'
+                    assert native_album_prompts(marker) == [], 'Rejected photos reached native owner history'
+                    assert not any(method == 'setMessageReaction'
+                                   and payload['reaction'] == [{'type': 'emoji', 'emoji': '👍'}]
+                                   for method, payload in api_requests[api_start:]), (
+                        'Rejected photo album acknowledged partial success')
+                    return api_start
+
+                reject_photo_album('OWNED_LATE_PHOTO', [photo_ids[5]], group='owned_five_photos')
+                invalid_start = reject_photo_album(
+                    'OWNED_INVALID_PHOTOS', [photo_ids[0], 'owned-photo-invalid', photo_ids[2]])
+                assert any(method == 'getFile' and payload['file_id'] == 'owned-photo-invalid'
+                           for method, payload in api_requests[invalid_start:]), (
+                    'Invalid PNG member was not exercised')
+                reject_photo_album('OWNED_ELEVEN_PHOTOS', photo_ids)
+                reject_photo_album('OWNED_ELEVEN_WITH_REFERENCE', photo_ids[:10], reply_photo=photo_ids[10])
+                for marker, (expected_ids, captions) in photo_expectations.items():
+                    native = native_album_prompts(marker, include_content=True)
+                    assert len(native) == 1, 'Rejected photo album changed accepted owner prompts'
+                    check_photo_prompt(native[0], expected_ids, captions, native=True)
+                assert not errors, errors
+                print('PASS late photo, invalid PNG, eleven-member album and ten photos plus '
+                      'replied photo reject atomically: no native partial prompt or positive acknowledgement')
                 private_markers = (DOCUMENT_NAME, EMPTY_DOCUMENT_NAME, DOCUMENT_CAPTION,
                                    REPLY_DOCUMENT_CAPTION, EMPTY_DOCUMENT_CAPTION,
                                    'OWNED_PRIVATE_FILE_CONTENT', *HEIC_CAPTIONS, *heic_ids,
                                    *(document_files[file_id]['file_name'] for file_id in heic_ids),
-                                   'OWNED_FAILED_ALBUM', 'OWNED_LATE_ALBUM_MEMBER')
+                                   'OWNED_FAILED_ALBUM', 'OWNED_LATE_ALBUM_MEMBER',
+                                   *photo_ids, 'OWNED_REFERENCED_PHOTO',
+                                   *photo_expectations,
+                                   'OWNED_LATE_PHOTO', 'OWNED_INVALID_PHOTOS',
+                                   'OWNED_ELEVEN_PHOTOS', 'OWNED_ELEVEN_WITH_REFERENCE')
                 for path in (root / 'state/muxscope').rglob('*'):
                     if path.is_file() and path.suffix in ('.json', '.next'):
                         checkpoint = path.read_bytes()

@@ -448,7 +448,7 @@ pub fn install_omp() -> Result<()> {
     let path = dir.join("muxscope.ts");
     install_extension_file(&path, include_str!("../integrations/omp.ts"))?;
     println!(
-        "Installed {}. Restart omp or use /reload to load the extension.",
+        "Installed {}. Restart omp and resume your conversation to load the extension.",
         path.display()
     );
     Ok(())

@@ -505,17 +505,43 @@ test("opencode rejects invalid and legacy image batches before native API dispat
   await withPlugin(async ({ emit, rpc, native }) => {
     await emit("session.created", { info: { id: "root" } });
     const image = { mime_type: "image/png", data: "iVBORw0KGgo=" };
+    const bytes = Buffer.alloc(8 * 1024 * 1024);
+    Buffer.from(image.data, "base64").copy(bytes);
+    const maximum = { ...image, data: bytes.toString("base64") };
     const invalid = [
       { image }, { images: [image], image }, { images: [] },
-      { images: [image, image, image] },
+      { images: Array(11).fill(image) },
+      { images: [...Array(9).fill(image), { ...image, data: "not base64" }] },
       { images: [image, { ...image, mime_type: "image/jpeg" }] },
       { images: [image, { ...image, data: "not base64" }] },
+      { images: [maximum, maximum, image] },
     ];
     for (const payload of invalid) {
       expect(await rpc({ op: "image", ...payload }))
         .toMatchObject({ ok: false, error: "invalid_request", rejected: true });
     }
     expect(native.calls).toEqual([]);
+  });
+});
+
+test("opencode submits ten distinct ordered images and literal text in one native prompt", async () => {
+  await withPlugin(async ({ emit, rpc, native }) => {
+    await emit("session.created", { info: { id: "root" } });
+    const images = Array.from({ length: 10 }, (_, index) => ({
+      mime_type: "image/png",
+      data: Buffer.concat([Buffer.from("iVBORw0KGgo=", "base64"), Buffer.from([index])]).toString("base64"),
+    }));
+    const text = "/literal caption\nTen photos in their original order.";
+    expect(await rpc({ op: "image", images, text })).toMatchObject({ ok: true, submitted: true });
+    expect(native.calls.filter(call => call.method === "POST")).toEqual([{
+      method: "POST", path: "/session/root/prompt_async",
+      body: { parts: [
+        { type: "text", text },
+        ...images.map(image => ({
+          type: "file", mime: image.mime_type, url: `data:${image.mime_type};base64,${image.data}`,
+        })),
+      ] },
+    }]);
   });
 });
 

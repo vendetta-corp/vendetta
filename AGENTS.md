@@ -82,9 +82,10 @@ credentials, or network is required. Optional messaging is explicitly configured
   on failure. Reply context is not a question answer or a Telegram command.
   Image replies may reference owner- or configured-bot-authored images in the same
   chat/topic. Preserve the referenced image, quoted caption, and current input.
-  Submit native images as one ordered batch (reference first, current image second),
-  limited to two images, 8 MiB each and 16 MiB total. Validate all before dispatch;
-  never send partial batches or use file-path fallback for native providers.
+  Submit native images as one ordered batch (references before their attached
+  images, album members in Telegram message order), limited to ten images including
+  references, 8 MiB each and 16 MiB total. Validate all before dispatch; never send
+  partial batches or use file-path fallback for native providers.
   After confirmed voice prompt submission, echo the exact transcription as plain
   text to its original messaging destination for chat history. Never echo failed
   or uncertain submissions as sent, persist the text locally, or replay an
@@ -246,6 +247,8 @@ real OMP with an isolated model configuration and synthetic loopback model traff
 Lifecycle changes also run `python3 tests/tmux_telegram_lifecycle.py`, which uses
 owned OMP processes and synthetic loopback model/Bot API endpoints to exercise
 Telegram confirmation, stop/resume, and chooser-to-worker topic deletion.
+The native image smoke checks require ImageMagick's `magick` to verify image
+contents and ordering after the provider's own resizing or re-encoding.
 Keyboard protocol or terminal setup changes also run `python3 tests/kitty_input.py
 --to unix:/path/to/kitty.sock`, adding `--socket` for the live tmux server. This
 uses Kitty's configured mappings and key encoder in an owned background tab,

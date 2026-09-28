@@ -960,13 +960,15 @@ Muxscope does not execute or unpack uploads.
 Captions are optional. Telegram albums are collected and delivered as **one
 prompt**, with all original files and captions in order. Collection waits for
 two seconds without a new member, since Telegram provides no album-end event.
-Albums accept up to ten members, with at most 40 MiB of document data; native
-images retain their two-image/16 MiB limit. Later instructions wait behind the
-album rather than reaching the agent first.
+Albums accept up to ten members, with at most 40 MiB of document data. Native
+image submissions accept up to **ten images including references**, **8 MiB per
+image and 16 MiB total**. Later instructions wait behind the album rather than
+reaching the agent first.
 
 A malformed member, failed download, changed target, or ten-second collection
 deadline rejects the whole pending album instead of submitting its surviving
-members. Late members of a closed album are rejected visibly. Interrupted
+members. Rejections identify the failed limit or collection condition. Late
+members of a closed album are rejected visibly. Interrupted
 collections and queued instructions are discarded on worker restart, never
 partially reconstructed or replayed. Durable group receipts contain only bounded
 routing identifiers, not attachment metadata or text.
@@ -986,9 +988,12 @@ documents. Your reply can be text, a voice note, another image, or a file.
 When another image is attached, the referenced image comes first and the new
 image second. OMP/OpenCode receive both in **one native submission**; other
 providers receive labelled private file references in one prompt. A submission
-contains at most two images, **16 MiB total**, with the existing per-image limits.
-If either image cannot be downloaded or the target changes, neither is submitted.
-Reload OMP (`/reload`) or restart OpenCode after updating the native integrations.
+contains at most ten images including references, **16 MiB total**, with the
+existing per-image limits. If any image cannot be downloaded or the target
+changes, none is submitted. Native harnesses may apply their own model-specific
+image limits and resizing after receiving the batch.
+Restart OMP and resume the conversation, or restart OpenCode, after updating the
+native integrations. OMP's `/reload` does not reload extension code.
 
 OMP inline images, including screenshots and previews returned by tools, are sent
 automatically to the bound messaging topic. Only explicit image blocks are
@@ -1313,7 +1318,7 @@ muxscope install-claude
 muxscope install-opencode
 ```
 
-Review/trust the observers under `/hooks` in Codex and Claude Code, use `/reload` in running omp sessions, and restart OpenCode after installing its plugin. Hook commands use the installed binary immediately. The chooser can display currently tracked agent state before observer reloads, while complete activity between chooser openings requires the observers. No background Muxscope daemon is needed.
+Review/trust the observers under `/hooks` in Codex and Claude Code, restart and resume existing omp sessions, and restart OpenCode after installing its plugin. Hook commands use the installed binary immediately. The chooser can display currently tracked agent state before observer restarts, while complete activity between chooser openings requires the observers. No background Muxscope daemon is needed.
 
 ## Desktop and mobile notifications
 
@@ -1665,7 +1670,7 @@ Journals live in `~/.local/state/muxscope/history` (or `$XDG_STATE_HOME/muxscope
 
 Chooser scans reclaim journals and unused lock files older than seven days after their owning process exits. Live-process journals, recent data, and held locks are preserved; unknown files are left alone. Observer writes never wait for expiry work.
 
-After installing an updated binary, Codex and Claude Code hooks use it on their next event. Run `muxscope install-omp` and `/reload` in existing omp sessions, or `muxscope install-opencode` and restart OpenCode, to update their observers.
+After installing an updated binary, Codex and Claude Code hooks use it on their next event. Run `muxscope install-omp`, then restart omp and resume existing conversations, or run `muxscope install-opencode` and restart OpenCode, to update their observers.
 
 ## Custom shortcuts
 

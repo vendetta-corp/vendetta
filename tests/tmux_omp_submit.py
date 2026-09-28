@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Check MCP prompt submission in real OMP with owned tmux and loopback model traffic."""
+"""Check MCP prompt submission in real OMP with owned tmux and loopback model traffic.
+
+Requires ImageMagick's magick for provider-normalized image-content checks.
+"""
 import argparse
 import base64
 import http.server
@@ -29,6 +32,33 @@ def wait_for(predicate, description, timeout=30):
             return value
         time.sleep(.05)
     raise AssertionError(description)
+
+
+def assert_model_image_batch(actual, expected):
+    """Check ordered solid-color fixture images across provider image optimization."""
+    assert len(actual) == len(expected), 'Native image batch lost, split, or duplicated images'
+    if actual == expected:
+        return
+    decoder = shutil.which('magick')
+    assert decoder, 'Install ImageMagick to verify provider-normalized fixture images'
+
+    def pixel(url):
+        header, data = url.split(',', 1)
+        assert header in ('data:image/png;base64', 'data:image/jpeg;base64',
+                          'data:image/webp;base64'), header
+        result = subprocess.run(
+            [decoder, '-', '-alpha', 'off', '-scale', '1x1!', '-depth', '8', 'rgb:-'],
+            input=base64.b64decode(data, validate=True), capture_output=True,
+            check=True, timeout=10).stdout
+        assert len(result) == 3, 'Fixture image did not decode to one RGB sample'
+        return result
+
+    for index, (received, original) in enumerate(zip(actual, expected)):
+        # OMP may upscale tiny images and re-encode as lossy WebP before the API.
+        # Distinct fixture colors identify every image independently of that encoding.
+        received_rgb, original_rgb = pixel(received), pixel(original)
+        assert all(abs(a - b) <= 3 for a, b in zip(received_rgb, original_rgb)), (
+            'Native image changed or reordered', index, list(received_rgb), list(original_rgb))
 
 
 def main():
@@ -76,7 +106,9 @@ def main():
         thread.start()
         (directory / 'agent/config.yml').write_text(
             'startup:\n  setupWizard: false\n  quiet: true\nmemory:\n  backend: off\n')
-        (directory / 'agent/models.yml').write_text(json.dumps({'providers': {'muxscope-smoke': {
+        # Use OpenAI's native image budget; OMP caps unknown provider IDs at five.
+        # All traffic still targets the owned loopback API with a synthetic key.
+        (directory / 'agent/models.yml').write_text(json.dumps({'providers': {'openai': {
             'baseUrl': f'http://127.0.0.1:{server.server_port}/v1', 'apiKey': 'owned-synthetic-key',
             'api': 'openai-completions', 'models': [{
                 'id': 'fixture', 'name': 'Owned local fixture', 'reasoning': False, 'input': ['text', 'image'],
@@ -100,7 +132,7 @@ def main():
                    '--no-rules', '--no-lsp', '--no-title', '--tools', 'read', '--thinking', 'off',
                    '--approval-mode', 'write', '--system-prompt', 'Owned loopback fixture.',
                    '-e', str(ROOT / 'integrations/omp.ts'),
-                   '--provider', 'muxscope-smoke', '--model', 'fixture']
+                   '--provider', 'openai', '--model', 'fixture']
         rpc = None
         try:
             subprocess.run(tmux + ['new-session', '-d', '-s', target, '-x', '140', '-y', '40'] + command,
@@ -190,8 +222,8 @@ def main():
                         b'IDAT', zlib.compress(pixels)) + chunk(b'IEND', b'')
                     return {'mime_type': 'image/png', 'data': base64.b64encode(png).decode()}
 
-                photos = [photo((255, 0, 0)), photo((0, 0, 255))]
-                caption = 'Original red photo caption.\nCompare with the new blue photo.'
+                photos = [photo((index * 25, 255 - index * 25, index * 17)) for index in range(10)]
+                caption = 'Original ten-photo caption.\nCompare every photo in the supplied order.'
                 with socket_module.socket(socket_module.AF_UNIX) as connection:
                     connection.settimeout(10)
                     connection.connect(str(bridge))
@@ -209,16 +241,17 @@ def main():
                 content = next(message['content'] for message in reversed(requests[6]['messages'])
                                if message['role'] == 'user')
                 assert isinstance(content, list), 'Image was converted to plain text'
-                assert any(block.get('type') == 'text' and block['text'].endswith(caption)
-                           for block in content), 'Native image caption was lost'
+                assert any(block.get('type') == 'text'
+                           and (block['text'] == caption or block['text'].endswith('\n' + caption))
+                           and block['text'].count(caption) == 1
+                           for block in content), 'Native image caption was changed or duplicated'
                 images = [block['image_url']['url'] for block in content if block.get('type') == 'image_url']
-                assert len(images) == 2 and all(image.startswith('data:image/') for image in images), \
-                    'Native image batch was lost, split, or duplicated'
-                assert images[0] != images[1], 'Native batch lost the distinct second image'
+                expected_images = [f'data:{photo["mime_type"]};base64,{photo["data"]}' for photo in photos]
+                assert_model_image_batch(images, expected_images)
                 wait_for(lambda: 'OWNED_SUBMISSION_CONFIRMED_7' in screen(),
                          'OMP did not render the running image response')
                 assert len(requests) == 7, 'Native image batch was replayed'
-                print('PASS real running OMP photo batch: two distinct images and caption reach model once')
+                print('PASS real running OMP photo batch: ten ordered image contents and caption reach model once')
                 agent = wait_for(idle, 'OMP did not become ready for native queue verification')
                 held.clear()
                 release.clear()

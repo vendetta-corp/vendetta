@@ -80,7 +80,7 @@ function validRequest(value: unknown): value is Request {
         && (answer.note === undefined || text(answer.note, 16 * 1024)));
   }
   if (value.op !== "image" || !keys(value, ["v", "identity", "op", "images", "text"])
-    || !Array.isArray(value.images) || value.images.length < 1 || value.images.length > 2
+    || !Array.isArray(value.images) || value.images.length < 1 || value.images.length > 10
     || (value.text !== undefined && !text(value.text, 64 * 1024))) return false;
   let bytes = 0;
   for (const image of value.images) {

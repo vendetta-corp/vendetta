@@ -23,7 +23,58 @@ pub(super) struct Collection {
     pub(super) last: Instant,
     members: Vec<Incoming>,
     target: Option<(String, String)>,
-    invalid: bool,
+    rejection: Option<Rejection>,
+}
+
+#[derive(Clone, Copy)]
+enum Rejection {
+    Member,
+    Members,
+    Photos,
+    Documents,
+    DocumentSize,
+    DocumentBytes,
+    Expired,
+    BindingUnavailable,
+    BindingChanged,
+    Capacity,
+}
+
+impl Rejection {
+    fn message(self) -> &'static str {
+        match self {
+            Self::Member => {
+                "An album member is invalid or unsupported. The entire album was rejected; nothing was submitted."
+            }
+            Self::Members => {
+                "The album exceeds ten members. The entire album was rejected; nothing was submitted."
+            }
+            Self::Photos => {
+                "The album and references exceed ten photos. The entire album was rejected; nothing was submitted; no file fallback was used."
+            }
+            Self::Documents => {
+                "The album and references exceed ten documents. The entire album was rejected; nothing was submitted."
+            }
+            Self::DocumentSize => {
+                "An album document exceeds the 20 MiB limit. The entire album was rejected; nothing was submitted."
+            }
+            Self::DocumentBytes => {
+                "Album documents and references exceed the combined 40 MiB limit. The entire album was rejected; nothing was submitted."
+            }
+            Self::Expired => {
+                "Album collection exceeded its ten-second deadline. The entire album was rejected; nothing was submitted."
+            }
+            Self::BindingUnavailable => {
+                "The album's bound agent could not be inspected. The entire album was rejected; nothing was submitted."
+            }
+            Self::BindingChanged => {
+                "The agent bound when album collection began has changed or is unavailable. The entire album was rejected; nothing was submitted."
+            }
+            Self::Capacity => {
+                "Album collection capacity reached. The entire album was rejected; nothing was submitted."
+            }
+        }
+    }
 }
 
 pub(super) struct Deferred {
@@ -150,7 +201,15 @@ impl Router {
             {
                 self.state.albums[receipt].message_ids.push(id.clone());
             }
-            album.invalid |= update.album_invalid || album.members.len() >= 10;
+            if album.rejection.is_none() {
+                album.rejection = if update.album_invalid {
+                    Some(Rejection::Member)
+                } else if album.members.len() >= 10 {
+                    Some(Rejection::Members)
+                } else {
+                    None
+                };
+            }
             if album.members.len() < 10 {
                 album.members.push(update.clone());
             } else {
@@ -165,13 +224,21 @@ impl Router {
             return Ok(true);
         }
         let target = self.album_binding(&update.destination);
-        let invalid = update.album_invalid || target.is_err() || self.albums.len() >= MAX_PENDING;
+        let rejection = if update.album_invalid {
+            Some(Rejection::Member)
+        } else if target.is_err() {
+            Some(Rejection::BindingUnavailable)
+        } else if self.albums.len() >= MAX_PENDING {
+            Some(Rejection::Capacity)
+        } else {
+            None
+        };
         let target = target.ok().flatten();
         let receipt = self.state.albums.len();
         self.state.albums.push(Receipt {
             destination: update.destination.clone(),
             group: group.clone(),
-            collecting: !invalid,
+            collecting: rejection.is_none(),
             sequence: update.sequence,
             received_ms: chrono::Utc::now().timestamp_millis(),
             message_ids: update.message_id.iter().cloned().collect(),
@@ -179,8 +246,8 @@ impl Router {
         });
         // Persist the tombstone before retaining any private contents in memory.
         self.save()?;
-        if invalid {
-            self.rejected_input(update, "The entire album was rejected because its member, destination, or collection capacity was invalid. Nothing was submitted.")?;
+        if let Some(reason) = rejection {
+            self.rejected_input(update, reason.message())?;
             return Ok(true);
         }
         let now = Instant::now();
@@ -190,7 +257,7 @@ impl Router {
             last: now,
             members: vec![update.clone()],
             target,
-            invalid: update.album_invalid,
+            rejection: None,
         });
         Ok(true)
     }
@@ -224,7 +291,7 @@ impl Router {
                 let receipt = &self.state.albums[album.receipt];
                 (album.last.elapsed() >= QUIET
                     || album.first.elapsed() >= DEADLINE
-                    || album.invalid)
+                    || album.rejection.is_some())
                     && !self.albums.iter().any(|earlier| {
                         earlier.receipt < album.receipt
                             && self.state.albums[earlier.receipt].destination == receipt.destination
@@ -264,18 +331,35 @@ impl Router {
                 {
                     documents += 1;
                     let size = document.size.unwrap_or(0);
-                    album.invalid |= size > super::super::MAX_DOCUMENT_BYTES as u64;
+                    if size > super::super::MAX_DOCUMENT_BYTES as u64 {
+                        album.rejection.get_or_insert(Rejection::DocumentSize);
+                    }
                     document_bytes = document_bytes.saturating_add(size);
                 }
             }
-            album.invalid |= images > 2 || documents > 10 || document_bytes > 40 * 1024 * 1024;
-            let binding = self.album_binding(&update.destination);
-            if album.invalid
-                || album.last.saturating_duration_since(album.first) + QUIET > DEADLINE
-                || binding.as_ref().is_err()
-                || binding.ok().flatten() != album.target
-            {
-                self.rejected_input(&update, "The entire album was rejected: a member was invalid, collection exceeded its bounds, or the bound agent changed. Nothing was submitted.")?;
+            if images > 10 {
+                album.rejection.get_or_insert(Rejection::Photos);
+            }
+            if documents > 10 {
+                album.rejection.get_or_insert(Rejection::Documents);
+            }
+            if document_bytes > 40 * 1024 * 1024 {
+                album.rejection.get_or_insert(Rejection::DocumentBytes);
+            }
+            if album.last.saturating_duration_since(album.first) + QUIET > DEADLINE {
+                album.rejection.get_or_insert(Rejection::Expired);
+            }
+            match self.album_binding(&update.destination) {
+                Err(_) => {
+                    album.rejection.get_or_insert(Rejection::BindingUnavailable);
+                }
+                Ok(binding) if binding != album.target => {
+                    album.rejection.get_or_insert(Rejection::BindingChanged);
+                }
+                Ok(_) => {}
+            }
+            if let Some(reason) = album.rejection {
+                self.rejected_input(&update, reason.message())?;
                 continue;
             }
             self.dispatch_collected_input(&update)?;

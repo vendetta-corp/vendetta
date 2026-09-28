@@ -392,13 +392,15 @@ test("omp rejects invalid or legacy batches atomically and accepts the full aggr
   try {
     const invalid = [
       { image }, { images: [image], image }, {}, { images: null }, { images: [] },
-      { images: [image, image, image] }, { images: [image, null] },
+      { images: Array(11).fill(image) }, { images: [image, null] },
       { images: [image, { ...image, mime_type: "image/jpeg" }] },
       { images: [image, { ...image, data: "" }] },
       { images: [image, { ...image, data: "iVBORw0KGgo" }] },
       { images: [image, { ...image, data: "iVBORw0KGgp=" }] },
       { images: [image, { ...image, data: "iVBORw0KGgo=", extra: true }] },
       { images: [image, oversized] }, { images: [maximum, oversized] },
+      { images: [maximum, maximum, image] },
+      { images: [...Array(9).fill(image), { ...image, data: "not base64" }] },
       { images: [image], text: "é".repeat(32 * 1024 + 1) },
     ];
     for (const payload of invalid) {
@@ -412,6 +414,22 @@ test("omp rejects invalid or legacy batches atomically and accepts the full aggr
       { type: "text", text: "x".repeat(64 * 1024) },
       { type: "image", data: maximum.data, mimeType: maximum.mime_type },
       { type: "image", data: maximum.data, mimeType: maximum.mime_type },
+    ]]);
+  } finally { await f.close(); }
+});
+
+test("omp submits ten distinct ordered images and literal text in one native prompt", async () => {
+  const f = await interactiveFixture();
+  const images = Array.from({ length: 10 }, (_, index) => ({
+    mime_type: "image/png",
+    data: Buffer.concat([Buffer.from("iVBORw0KGgo=", "base64"), Buffer.from([index])]).toString("base64"),
+  }));
+  const text = "/literal caption\nTen photos in their original order.";
+  try {
+    expect(await f.request({ op: "image", images, text })).toMatchObject({ ok: true, submitted: true });
+    expect(f.messages).toEqual([[
+      { type: "text", text },
+      ...images.map(image => ({ type: "image", data: image.data, mimeType: image.mime_type })),
     ]]);
   } finally { await f.close(); }
 });

@@ -537,13 +537,13 @@ impl Client {
     fn send_image(&self, images: &[Image], text: &str) -> Result<()> {
         let preflight = || -> Result<()> {
             ensure!(
-                (1..=2).contains(&images.len())
+                (1..=10).contains(&images.len())
                     && images
                         .iter()
                         .map(|image| image.bytes().len())
                         .sum::<usize>()
                         <= 16 * 1024 * 1024,
-                "Native image input requires 1–2 images totaling at most 16 MiB"
+                "Native image input requires 1–10 images totaling at most 16 MiB"
             );
             ensure!(
                 text.len() <= MAX_QUESTION_BYTES,
@@ -1417,18 +1417,19 @@ mod tests {
 
     #[test]
     fn delivers_image_batches_and_caption_with_one_native_acknowledgement() {
-        for count in [1, 2] {
+        for count in [1, 2, 10] {
             let fixture = Fixture::new();
             let server = fixture.serve(vec![
                 fixture.response(None, None),
                 fixture.response(None, Some(true)),
             ]);
-            let mut images = vec![image()];
-            if count == 2 {
-                let mut bytes = image().bytes().to_vec();
-                bytes.push(0);
-                images.push(Image::from_bytes(bytes).unwrap());
-            }
+            let images: Vec<_> = (0..count)
+                .map(|index| {
+                    let mut bytes = image().bytes().to_vec();
+                    bytes.push(index);
+                    Image::from_bytes(bytes).unwrap()
+                })
+                .collect();
             fixture
                 .client
                 .send_image(&images, "Caption with \"quotes\"\nand Unicode é")
@@ -1456,7 +1457,17 @@ mod tests {
     #[test]
     fn rejects_invalid_image_batches_and_captions_before_dispatch() {
         let fixture = Fixture::new();
-        for images in [vec![], vec![image(), image(), image()]] {
+        let mut maximum = image().bytes().to_vec();
+        maximum.resize(8 * 1024 * 1024, 0);
+        for images in [
+            vec![],
+            (0..11).map(|_| image()).collect(),
+            vec![
+                Image::from_bytes(maximum.clone()).unwrap(),
+                Image::from_bytes(maximum).unwrap(),
+                image(),
+            ],
+        ] {
             assert!(rejected(
                 &fixture.client.send_image(&images, "").unwrap_err()
             ));
