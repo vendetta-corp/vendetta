@@ -1,5 +1,5 @@
 use crate::{codex::Agent, media::Image};
-use anyhow::{Result, anyhow, bail, ensure};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -71,6 +71,61 @@ pub(crate) struct Answer {
 pub(crate) struct Inspection {
     pub question: Option<Question>,
     pub images_supported: bool,
+}
+
+// Native plans remain memory-only, including their serializable transport form.
+#[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct TodoSnapshot {
+    pub phases: Vec<TodoPhase>,
+}
+
+#[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct TodoPhase {
+    pub name: String,
+    pub items: Vec<TodoItem>,
+}
+
+#[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct TodoItem {
+    pub text: String,
+    pub status: TodoStatus,
+}
+
+#[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum TodoStatus {
+    Pending,
+    InProgress,
+    Done,
+    Blocked,
+    Abandoned,
+}
+
+impl TodoSnapshot {
+    fn validate(&self) -> Result<()> {
+        ensure!(
+            self.phases.len() <= 256
+                && self
+                    .phases
+                    .iter()
+                    .map(|phase| phase.items.len())
+                    .sum::<usize>()
+                    <= 256,
+            "Native todo count exceeds limit"
+        );
+        serde_json::to_writer(
+            SizeLimit {
+                written: 0,
+                maximum: 64 * 1024,
+            },
+            self,
+        )
+        .map_err(|_| anyhow!("Native todo payload exceeds limit"))?;
+        Ok(())
+    }
 }
 
 fn is_false(value: &bool) -> bool {
@@ -234,6 +289,16 @@ struct Response {
     submitted: Option<bool>,
     #[serde(default)]
     rejected: Option<bool>,
+    #[serde(default)]
+    supported: Option<bool>,
+    #[serde(default, deserialize_with = "deserialize_todos")]
+    todos: Option<Option<TodoSnapshot>>,
+}
+
+fn deserialize_todos<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Option<Option<TodoSnapshot>>, D::Error> {
+    Option::<TodoSnapshot>::deserialize(deserializer).map(Some)
 }
 
 #[derive(Serialize)]
@@ -248,6 +313,7 @@ struct Request<'a> {
 #[serde(tag = "op", rename_all = "snake_case")]
 enum Operation<'a> {
     Inspect,
+    Todos,
     Answer {
         question_id: &'a str,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -313,6 +379,32 @@ pub(crate) fn inspect(agent: &Agent, start: &str) -> Result<Option<Inspection>> 
         return Ok(None);
     }
     Client::new(agent, start, directory()?)?.inspect()
+}
+
+pub(crate) fn read_todos(agent: &Agent, start: &str) -> Result<(bool, Option<TodoSnapshot>)> {
+    if agent.provider != "omp" {
+        return Ok((false, None));
+    }
+    let client = Client::new(agent, start, directory()?)?;
+    let Some(response) = client.exchange(Operation::Todos)? else {
+        return Ok((false, None));
+    };
+    ensure!(
+        response.submitted.is_none() && response.question.is_none(),
+        "Unexpected native todo acknowledgement"
+    );
+    let supported = response
+        .supported
+        .context("Missing native todo support status")?;
+    let todos = response.todos.context("Missing native todo snapshot")?;
+    ensure!(
+        supported || todos.is_none(),
+        "Unsupported native todo payload"
+    );
+    if let Some(todos) = &todos {
+        todos.validate()?;
+    }
+    Ok((supported, todos))
 }
 
 pub(crate) fn answer(
@@ -1397,5 +1489,65 @@ mod tests {
         ]);
         assert!(fixture.client.send_image(&[image(), image()], "").is_err());
         server.join().unwrap();
+    }
+}
+
+#[cfg(test)]
+mod todo_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn native_todos_enforce_complete_count_and_payload_boundaries() {
+        let mut snapshot = TodoSnapshot {
+            phases: vec![TodoPhase {
+                name: String::new(),
+                items: vec![
+                    TodoItem {
+                        text: String::new(),
+                        status: TodoStatus::Pending
+                    };
+                    256
+                ],
+            }],
+        };
+        assert!(snapshot.validate().is_ok());
+        snapshot.phases[0].items.push(TodoItem {
+            text: "overflow".into(),
+            status: TodoStatus::Blocked,
+        });
+        assert!(snapshot.validate().is_err());
+        snapshot.phases[0].items.truncate(1);
+        let overhead = serde_json::to_vec(&snapshot).unwrap().len();
+        snapshot.phases[0].items[0].text = "x".repeat(64 * 1024 - overhead);
+        assert!(snapshot.validate().is_ok());
+        snapshot.phases[0].items[0].text.push('x');
+        assert!(snapshot.validate().is_err());
+        assert!(
+            serde_json::from_value::<TodoSnapshot>(json!({
+                "phases":[{"name":"phase","items":[{"text":"task","status":"completed"}]}]
+            }))
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn native_todos_distinguish_missing_snapshot_from_explicit_clear() {
+        let mut receipt = json!({
+            "v":1,"identity":{"provider":"omp","pid":1,"process_start":"1","session_id":"session"},
+            "ok":true,"images_supported":false,"supported":true
+        });
+        let missing: Response = serde_json::from_value(receipt.clone()).unwrap();
+        assert!(missing.todos.is_none());
+        receipt["todos"] = serde_json::Value::Null;
+        let cleared: Response = serde_json::from_value(receipt.clone()).unwrap();
+        assert!(matches!(cleared.todos, Some(None)));
+        receipt["todos"] =
+            json!({"phases":[{"name":"phase","items":[{"text":"task","status":"abandoned"}]}]});
+        let populated: Response = serde_json::from_value(receipt).unwrap();
+        assert!(matches!(
+            populated.todos.unwrap().unwrap().phases[0].items[0].status,
+            TodoStatus::Abandoned
+        ));
     }
 }

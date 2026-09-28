@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { boundedQuestion, createInteractiveBridge, preflightRejection, rejection, type Identity, type InteractiveBridge, type Question, type Request } from "./.muxscope/interactive";
+import { boundedQuestion, boundedTodos, createInteractiveBridge, preflightRejection, rejection, type Identity, type InteractiveBridge, type Question, type Request, type TodoInspection, type TodoSnapshot } from "./.muxscope/interactive";
 import type { AskToolDetails, AskToolInput, ExtensionAPI, ExtensionContext, QuestionResult, ToolDefinition } from "@oh-my-pi/pi-coding-agent";
 
 type AskResult = { content: Array<{ type: "text"; text: string }>; details: AskToolDetails };
@@ -189,10 +189,53 @@ export default function muxscope(pi: ExtensionAPI) {
     } catch { /* Older SDKs and unavailable native tools remain entirely local. */ }
   }
 
+  function readTodos(): TodoInspection {
+    if (!context || !root(context)) throw rejection("stale_identity");
+    const manager = context.sessionManager;
+    if (typeof manager.getBranch !== "function") return { supported: false, todos: null };
+    // OMP tools/todo.ts canonicalTodoPhases: only committed snapshots on the
+    // active branch, including native UI edits. Never reconstruct tool inputs.
+    const entries = manager.getBranch();
+    for (let index = entries.length - 1; index >= 0; index--) {
+      const entry = entries[index];
+      let source: unknown;
+      if (entry.type === "custom" && entry.customType === "user_todo_edit") {
+        const data: unknown = entry.data;
+        source = data && typeof data === "object" && "phases" in data ? data.phases : undefined;
+      } else if (entry.type === "message" && entry.message.role === "toolResult") {
+        const message = entry.message;
+        if (message.toolName !== "todo" || message.isError) continue;
+        const details: unknown = message.details;
+        if (details && typeof details === "object" && "op" in details && details.op === "view") continue;
+        source = details && typeof details === "object" && "phases" in details ? details.phases : undefined;
+      } else continue;
+      // A newer malformed canonical record must not resurrect an older plan.
+      if (!Array.isArray(source) || source.length > 256) throw rejection("unavailable");
+      const phases: TodoSnapshot["phases"] = [];
+      let count = 0;
+      for (const phase of source) {
+        if (!phase || typeof phase.name !== "string" || !Array.isArray(phase.tasks)
+          || (count += phase.tasks.length) > 256) throw rejection("unavailable");
+        const items: TodoSnapshot["phases"][number]["items"] = [];
+        for (const task of phase.tasks) {
+          if (!task || typeof task.content !== "string"
+            || !["pending", "in_progress", "completed", "blocked", "abandoned"].includes(task.status)) throw rejection("unavailable");
+          items.push({ text: task.content, status: task.status === "completed" ? "done" : task.status });
+        }
+        phases.push({ name: phase.name, items });
+      }
+      const todos = { phases };
+      if (!boundedTodos(todos)) throw rejection("unavailable");
+      return { supported: true, todos: phases.length ? todos : null };
+    }
+    return { supported: true, todos: null };
+  }
+
   function startBridge() {
     if (bridge || !identity()) return;
     bridge = createInteractiveBridge({
       identity,
+      todos: readTodos,
       inspect: () => ({ question: approvals.size ? null : pending?.question ?? null, images_supported: typeof pi.sendUserMessage === "function" }),
       answer: async request => {
         const current = pending;

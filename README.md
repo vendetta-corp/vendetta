@@ -738,6 +738,9 @@ uncertain launch. After a confirmed startup, a later exit allows another new
 General-chat prompt to start the Master again.
 
 - `/agents` lists live agents with their providers; `/help` explains the commands. Neither requires Master.
+- `/todo` reads the bound agent's full current todo list without sending input.
+  OMP requires the updated Muxscope extension; unsupported harnesses report that
+  native todo state is unavailable.
 - `/status` checks remote-input readiness, not just activity. It reports ambiguity,
   foreground ownership, approval/question, or inspection blockers rather than
   inviting a prompt that cannot be accepted. Readiness is a snapshot; submission
@@ -870,10 +873,11 @@ paragraphs and updates in one continuous quote block without a heading.
 Commentary stays outside the quote; code and message-size boundaries split it
 where Telegram requires. Final-answer quote formatting is unchanged.
 No “Agent is running.” placeholder or tool activity notices are sent; turns
-without selected progress content produce only their final answer and images.
-Updates are throttled to about once every two seconds. Telegram progress uses the
-same rich formatting as final replies, retaining the newest **4,000 rendered UTF-16
-units** with formatting preserved at the cutoff. Discord progress stays literal,
+without selected progress content or native todo updates produce only their final
+answer and images. Updates are throttled to about once every two seconds.
+Telegram progress uses the same rich formatting as final replies, bounded to
+**4,000 rendered UTF-16 units**. Space for the todo footer is reserved before
+retaining the newest commentary/reasoning. Discord progress stays literal,
 bounded to **2,000 UTF-16 units** including formatting escapes.
 The completed answer is sent separately with the usual formatting and images.
 Sending another prompt while OMP is running starts a fresh progress bubble when
@@ -883,13 +887,28 @@ OMP's in-turn transcript rewrites preserve progress and final-reply cursors only
 when the last consumed, identified record is found unchanged and unambiguous within
 the bounded recovery scan. Unknown replacements still baseline without replay.
 
+OMP's native todo list stays **at the bottom of the progress message**, after all
+commentary/reasoning, on creation and every edit. Status icons are `✓` done,
+`▶` working, `○` pending, `⚠` blocked, and `⊘` abandoned. Long plans show a compact
+active-phase summary; `/todo` retrieves the full current plan. Finishing a turn
+does not mark unfinished tasks complete.
+
+Only committed native todo state is shown; failed mutations leave the displayed
+plan unchanged. Task text stays in memory, never in Muxscope's checkpoints.
+Native snapshots are bounded to 256 tasks and 64 KiB; unsupported or invalid
+snapshots are not guessed from terminal text or proposed tool calls.
+Install the observer with `muxscope install-omp`, then restart OMP and resume the
+conversation to load todo support. OMP's `/reload` does not reload extension code.
+Both progress content switches set to `false` disable automatic todo progress
+too; read-only `/todo` remains available.
+
 Progress starts with newly observed turns; restarting the worker does not replay
 old progress. Selected progress text stays in memory, while the checkpoint retains
 only the running message ID and process/turn identity. An uncertain send or edit stops
 progress updates for that conversation without blocking final replies or replaying
 the uncertain request. Other providers retain their labelled terminal snapshots;
 automatic running notices are suppressed for all providers. Explicit `/status`
-requests still report the current state. This feature does not require an extension reload.
+requests still report the current state. Transcript-only progress does not require an extension reload.
 
 #### Questions and photos
 

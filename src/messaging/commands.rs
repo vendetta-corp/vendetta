@@ -33,6 +33,12 @@ const COMMANDS: &[Command] = &[
         description: "inspect the selected agent's state",
     },
     Command {
+        name: "todo",
+        aliases: &[],
+        argument: None,
+        description: "read the full authoritative plan in this exact agent topic",
+    },
+    Command {
         name: "read",
         aliases: &[],
         argument: None,

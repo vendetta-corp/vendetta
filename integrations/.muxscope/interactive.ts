@@ -14,15 +14,18 @@ export type Question = {
 };
 export type Answer = { id: string; selected_options: string[]; custom_input?: string; note?: string };
 export type Request = {
-  v: 1; identity: Identity; op: "inspect" | "answer" | "image";
+  v: 1; identity: Identity; op: "inspect" | "todos" | "answer" | "image";
   question_id?: string; answers?: Answer[]; cancel?: boolean;
   images?: Array<{ mime_type: string; data: string }>; text?: string;
 };
 export type Inspection = { question: Question | null; images_supported: boolean };
+export type TodoSnapshot = { phases: Array<{ name: string; items: Array<{ text: string; status: "pending" | "in_progress" | "done" | "blocked" | "abandoned" }> }> };
+export type TodoInspection = { supported: boolean; todos: TodoSnapshot | null };
 export type InteractiveBridge = { close(): void };
 type Options = {
   identity: () => Identity | null;
   inspect: () => Promise<Inspection> | Inspection;
+  todos?: () => Promise<TodoInspection> | TodoInspection;
   answer: (request: Request) => Promise<void>;
   image?: (request: Request) => Promise<void>;
 };
@@ -63,7 +66,7 @@ function sameIdentity(a: Identity | null, b: Identity): boolean {
 
 function validRequest(value: unknown): value is Request {
   if (!record(value) || value.v !== 1 || !validIdentity(value.identity)) return false;
-  if (value.op === "inspect") return keys(value, ["v", "identity", "op"]);
+  if (value.op === "inspect" || value.op === "todos") return keys(value, ["v", "identity", "op"]);
   if (value.op === "answer") {
     if (!keys(value, ["v", "identity", "op", "question_id", "answers", "cancel"])
       || typeof value.question_id !== "string" || !/^[a-f0-9]{32}$/.test(value.question_id)
@@ -116,6 +119,19 @@ export function boundedQuestion(question: Question): boolean {
     }
   }
   return Buffer.byteLength(JSON.stringify(question)) <= 64 * 1024;
+}
+
+/** Validate the entire native snapshot; never export a truncated plan. */
+export function boundedTodos(value: unknown): value is TodoSnapshot {
+  if (!record(value) || !keys(value, ["phases"]) || !Array.isArray(value.phases) || value.phases.length > 256) return false;
+  let count = 0;
+  for (const phase of value.phases) {
+    if (!record(phase) || !keys(phase, ["name", "items"]) || !text(phase.name, 64 * 1024) || !Array.isArray(phase.items)) return false;
+    count += phase.items.length;
+    if (count > 256 || !phase.items.every(item => record(item) && keys(item, ["text", "status"])
+      && text(item.text, 64 * 1024) && ["pending", "in_progress", "done", "blocked", "abandoned"].includes(item.status as string))) return false;
+  }
+  return Buffer.byteLength(JSON.stringify(value)) <= 64 * 1024;
 }
 
 type Listener = { registrations: Map<object, Options>; close(): void };
@@ -193,7 +209,15 @@ export function createInteractiveBridge(options: Options): InteractiveBridge {
         adapterKey = key;
       }
       if (!adapter || !adapterKey) throw rejection("stale_identity");
-      if (value.op !== "inspect") {
+      if (value.op === "todos") {
+        const result = adapter.todos ? await adapter.todos() : { supported: false, todos: null };
+        if (closed || registrations.get(adapterKey) !== adapter
+          || !sameIdentity(adapter.identity(), identity)) throw rejection("stale_identity");
+        if (typeof result.supported !== "boolean" || (!result.supported && result.todos !== null)
+          || (result.todos !== null && !boundedTodos(result.todos))) throw rejection("unavailable");
+        if (!socket.destroyed) socket.end(JSON.stringify({ v: 1, identity, ok: true,
+          images_supported: !!adapter.image, supported: result.supported, todos: result.todos }) + "\n");
+      } else if (value.op !== "inspect") {
         const handler = value.op === "answer" ? adapter.answer : adapter.image;
         if (!handler) throw rejection("unsupported");
         // No await between this check and adapter entry. Async adapters must repeat

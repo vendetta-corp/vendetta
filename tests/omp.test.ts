@@ -109,7 +109,7 @@ test.each([true, false])("omp tracks root lifecycle without child interference (
 
 type NativeResult = { content: Array<{ type: "text"; text: string }>; details: Record<string, unknown> };
 type NativeCall = { params: unknown; signal?: AbortSignal; resolve: (result: NativeResult) => void; reject: (error: Error) => void };
-type Reply = { ok: boolean; error?: string; rejected?: boolean; question: Question | null; submitted?: boolean; images_supported: boolean };
+type Reply = { ok: boolean; error?: string; rejected?: boolean; question: Question | null; submitted?: boolean; images_supported: boolean; supported?: boolean; todos?: { phases: Array<{ name: string; items: Array<{ text: string; status: string }> }> } | null };
 
 function rpc(path: string, request: Request): Promise<Reply> {
   return new Promise((resolve, reject) => {
@@ -137,12 +137,13 @@ async function interactiveFixture() {
   let sessionId = "root";
   let idle = true;
   let aborted = 0;
+  let branch: unknown[] = [];
   const ctx = {
     hasUI: true, cwd: dir, isIdle: () => idle, hasPendingMessages: () => false,
     model: { id: "fixture-model", provider: "fixture" } as { id: string; provider: string } | undefined,
     modelRegistry: { getApiKey: async (_model: unknown, _session: string): Promise<string | undefined> => "fixture-key" },
     abort: () => { aborted++; },
-    sessionManager: { getSessionId: () => sessionId, getSessionFile: () => join(dir, "root.jsonl") },
+    sessionManager: { getSessionId: () => sessionId, getSessionFile: () => join(dir, "root.jsonl"), getBranch: () => branch },
     invokeTool: (params: unknown, options?: { signal?: AbortSignal }) => new Promise<NativeResult>((resolve, reject) => {
       const call = { params, signal: options?.signal, resolve, reject };
       calls.push(call);
@@ -180,6 +181,7 @@ async function interactiveFixture() {
   return {
     dir, path, stateFile, address, request, ask, emit, calls, messages, deliveries, ctx, api,
     aborts: () => aborted,
+    setBranch: (entries: unknown[]) => { branch = entries; },
     setIdle: (value: boolean) => { idle = value; },
     switchSession: async (id: string) => {
       sessionId = id;
@@ -510,4 +512,85 @@ test("private bridge refuses unsafe directories and preserves existing socket-pa
     if (previous === undefined) delete process.env.XDG_STATE_HOME; else process.env.XDG_STATE_HOME = previous;
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+const nativeTodo = (phases: unknown, extra: Record<string, unknown> = {}) => ({
+  type: "message", message: { role: "toolResult", toolName: "todo", details: { op: "init", phases }, ...extra },
+});
+
+test("omp reads committed branch todos, never attempted or failed operations, and preserves every native status", async () => {
+  const f = await interactiveFixture();
+  try {
+    expect(await f.request({ op: "todos" })).toMatchObject({ ok: true, supported: true, todos: null });
+    const phases = [{ name: "PRIVATE PHASE", tasks: ["pending", "in_progress", "completed", "blocked", "abandoned"]
+      .map(status => ({ content: `PRIVATE ${status}`, status })) }];
+    f.setBranch([nativeTodo(phases)]);
+    const expected = { phases: [{ name: "PRIVATE PHASE", items: phases[0].tasks.map(task => ({
+      text: task.content, status: task.status === "completed" ? "done" : task.status,
+    })) }] };
+    expect((await f.request({ op: "todos" })).todos).toEqual(expected);
+    f.setBranch([nativeTodo(phases),
+      { type: "message", message: { role: "assistant", content: [{ type: "toolCall", name: "todo", arguments: { op: "init", items: ["NEVER COMMITTED"] } }] } },
+      nativeTodo([{ name: "FAILED", tasks: [] }], { isError: true }),
+      nativeTodo([], { details: { op: "view", phases: [] } }),
+    ]);
+    expect((await f.request({ op: "todos" })).todos).toEqual(expected);
+    await f.emit("tool_execution_end", { toolName: "todo", toolCallId: "failed" });
+    expect((await f.request({ op: "todos" })).todos).toEqual(expected);
+    expect(readFileSync(f.stateFile, "utf8")).not.toContain("PRIVATE");
+    f.setBranch([nativeTodo(phases), { type: "custom", customType: "user_todo_edit", data: { phases: [] } }]);
+    expect((await f.request({ op: "todos" })).todos).toBeNull();
+    // Rewind/restore reads the newly active native branch, not an extension cache.
+    f.setBranch([nativeTodo(phases)]);
+    await f.emit("session_tree");
+    expect((await f.request({ op: "todos" })).todos).toEqual(expected);
+    const previous = { ...f.address };
+    f.setBranch([]);
+    await f.switchSession("replacement");
+    expect(await f.request({ op: "todos" }, previous)).toMatchObject({ ok: false, error: "stale_identity" });
+    expect((await f.request({ op: "todos" })).todos).toBeNull();
+  } finally { await f.close(); }
+});
+
+test("omp rejects malformed and oversized latest native plans without falling back or truncating", async () => {
+  const f = await interactiveFixture();
+  try {
+    const old = nativeTodo([{ name: "Old", tasks: [{ content: "old", status: "pending" }] }]);
+    for (const phases of [
+      null,
+      [{ name: "bad", tasks: [{ content: "bad", status: "invented" }] }],
+      [{ name: "bad", tasks: [{ content: 1, status: "pending" }] }],
+      [{ name: "large", tasks: Array.from({ length: 257 }, () => ({ content: "task", status: "pending" })) }],
+      [{ name: "large", tasks: [{ content: "x".repeat(64 * 1024), status: "pending" }] }],
+      Array.from({ length: 257 }, () => ({ name: "phase", tasks: [] })),
+    ]) {
+      f.setBranch([old, nativeTodo(phases)]);
+      expect(await f.request({ op: "todos" })).toMatchObject({ ok: false, error: "unavailable", rejected: true });
+    }
+    const items = Array.from({ length: 256 }, () => ({ content: "task", status: "pending" }));
+    f.setBranch([nativeTodo([{ name: "boundary", tasks: items }])]);
+    expect((await f.request({ op: "todos" })).todos?.phases[0].items).toEqual(items.map(task => ({ text: task.content, status: task.status })));
+    const overhead = Buffer.byteLength(JSON.stringify({ phases: [{ name: "", items: [{ text: "", status: "pending" }] }] }));
+    f.setBranch([nativeTodo([{ name: "", tasks: [{ content: "x".repeat(64 * 1024 - overhead), status: "pending" }] }])]);
+    expect((await f.request({ op: "todos" })).ok).toBe(true);
+    f.setBranch([nativeTodo([{ name: "", tasks: [{ content: "x".repeat(64 * 1024 - overhead + 1), status: "pending" }] }])]);
+    expect((await f.request({ op: "todos" })).ok).toBe(false);
+  } finally { await f.close(); }
+});
+
+test("omp unavailable native branch API is unsupported and branch identity is revalidated after retrieval", async () => {
+  const f = await interactiveFixture();
+  try {
+    const manager = f.ctx.sessionManager;
+    const getBranch = manager.getBranch;
+    Object.defineProperty(manager, "getBranch", { value: undefined, writable: true, configurable: true });
+    expect(await f.request({ op: "todos" })).toMatchObject({ ok: true, supported: false, todos: null });
+    manager.getBranch = () => {
+      manager.getSessionId = () => "different-root";
+      return [];
+    };
+    expect(await f.request({ op: "todos" })).toMatchObject({ ok: false, error: "stale_identity" });
+    manager.getSessionId = () => f.address.session_id;
+    manager.getBranch = getBranch;
+  } finally { await f.close(); }
 });

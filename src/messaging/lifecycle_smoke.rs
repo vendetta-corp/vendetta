@@ -74,7 +74,7 @@ fn telegram_owned_lifecycle_smoke() {
             .iter()
             .all(|agent| agent.provider == "omp" && ids.contains(&agent.session_id))
     );
-    let deadline = Instant::now() + Duration::from_secs(150);
+    let deadline = Instant::now() + Duration::from_secs(240);
     let mut rejected_offsets = Vec::new();
     while !owned.join("finish").exists() {
         assert!(
@@ -146,8 +146,31 @@ fn tick_status(router: &mut Router, owned: &Path, rejected_offsets: &mut Vec<i64
             })
         })
         .collect();
+    // Probe only the explicitly selected fixture process. Never put task text in
+    // the disk status/checkpoint: Python needs only status order and a fingerprint.
+    let todo_probe = owned.join("todo-probe-id");
+    let todos = if todo_probe.exists() {
+        use std::hash::{Hash, Hasher};
+        let id = fs::read_to_string(todo_probe).unwrap();
+        let reply = router.call("read_agent_todos", json!({"id": id})).unwrap();
+        assert_eq!(reply["id"], id);
+        assert_eq!(reply["supported"], true);
+        let mut fingerprint = std::collections::hash_map::DefaultHasher::new();
+        reply["todos"].to_string().hash(&mut fingerprint);
+        let statuses: Vec<_> = reply["todos"]["phases"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .flat_map(|phase| phase["items"].as_array().unwrap())
+            .map(|item| item["status"].clone())
+            .collect();
+        json!({"present": !reply["todos"].is_null(), "statuses": statuses,
+            "fingerprint": format!("{:016x}", fingerprint.finish())})
+    } else {
+        Value::Null
+    };
     let status = json!({"router_pid": std::process::id(), "agents": agents["agents"], "history": history["entries"],
-        "topics": topics, "offset": router.state.offset, "rejected_offsets": rejected_offsets});
+        "topics": topics, "offset": router.state.offset, "rejected_offsets": rejected_offsets, "todos": todos});
     fs::write(
         owned.join("status.next"),
         serde_json::to_vec(&status).unwrap(),

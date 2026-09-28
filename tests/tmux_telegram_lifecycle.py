@@ -4,15 +4,21 @@
 After cargo test --locked and cargo build --release --locked:
     python3 tests/tmux_telegram_lifecycle.py
 No credentials, real Telegram calls, or user tmux servers are used.
+The native todo scenario executes view/init/done/block plus a rejected mutation
+using synthetic tool-call responses; each continuation waits for the observed
+Telegram edit. It also checks /todo is read-only and task text stays off Muxscope
+state files. Pass --binary and --test-binary to use already-built artifacts.
 """
 import argparse
 import concurrent.futures
 import fcntl
+import html
 import http.server
 import json
 import os
 from pathlib import Path
 import pty
+import re
 import select
 import shlex
 import signal
@@ -32,6 +38,11 @@ TEST = 'messaging::router::lifecycle_smoke::telegram_owned_lifecycle_smoke'
 MASTER_TEST = 'messaging::router::lifecycle_smoke::telegram_owned_master_reset_smoke'
 WIZARD_TEST = 'messaging::router::lifecycle_smoke::telegram_owned_session_wizard_smoke'
 PROMPT = 'Resume this exact stopped conversation. Literal #{pane_id}; once.'
+TODO_PROMPT = 'OWNED_NATIVE_TODO_SEQUENCE'
+TODO_TASKS = ['OWNED_TODO_DONE', 'OWNED_TODO_ACTIVE', 'OWNED_TODO_BLOCKED', 'OWNED_TODO_PENDING']
+TODO_COMMENTS = ['OWNED_TODO_COMMENT_BEFORE', 'OWNED_TODO_COMMENT_LATER',
+                 'OWNED_TODO_COMMENT_BLOCK', 'OWNED_TODO_COMMENT_REJECT']
+TODO_FINAL = 'OWNED_TODO_FINAL'
 
 
 def test_binary(explicit):
@@ -65,6 +76,8 @@ def main():
     failed_reaction_ids = set()
     lock = threading.Lock()
     terminating_pid = None
+    todo_gates = [threading.Event() for _ in range(6)]
+    todo_requests = []
 
     class Model(http.server.BaseHTTPRequestHandler):
         def log_message(self, *_args):
@@ -81,6 +94,10 @@ def main():
             permission_probe = next((value for value in ('OWNED_YOLO_ENABLED', 'OWNED_YOLO_DISABLED')
                                      if request['messages'][-1]['role'] == 'user'
                                      and value in json.dumps(request['messages'][-1])), None)
+            last_user = next((m for m in reversed(request['messages']) if m['role'] == 'user'), {})
+            if TODO_PROMPT in json.dumps(last_user):
+                self.todo_response(request)
+                return
             if permission_probe:
                 arguments = {'path': str(root / 'project' / f'{permission_probe}.txt'),
                              'content': permission_probe, 'i': 'Writing owned permission fixture'}
@@ -98,6 +115,47 @@ def main():
                 self.wfile.flush()
             self.wfile.write(b'data: [DONE]\n\n')
             self.wfile.flush()
+
+        def todo_response(self, request):
+            # These are genuine provider tool calls, not precomputed tool results.
+            stage = len(todo_requests)
+            todo_requests.append(request)
+
+            def emit(delta, finish=None):
+                chunk = {'id': f'owned-todo-{stage}', 'object': 'chat.completion.chunk', 'created': 1,
+                         'model': 'fixture', 'choices': [{'index': 0, 'delta': delta,
+                                                         'finish_reason': finish}]}
+                self.wfile.write(('data: ' + json.dumps(chunk) + '\n\n').encode())
+                self.wfile.flush()
+
+            try:
+                assert stage < len(todo_gates), 'Native todo sequence unexpectedly replayed'
+                if stage == 0:
+                    assert any(t['function']['name'] == 'todo' for t in request.get('tools', []))
+                    emit({'role': 'assistant', 'content': TODO_COMMENTS[0]})
+                if stage:
+                    assert todo_gates[stage].wait(40), f'Todo stage {stage} observation timed out'
+                if stage == 5:
+                    emit({'role': 'assistant', 'content': TODO_FINAL})
+                    emit({}, 'stop')
+                else:
+                    if 2 <= stage <= 4:
+                        emit({'role': 'assistant', 'content': TODO_COMMENTS[stage - 1]})
+                    operations = [
+                        {'op': 'view'},
+                        {'op': 'init', 'list': [{'phase': 'Owned phase', 'items': TODO_TASKS}]},
+                        {'op': 'done', 'task': TODO_TASKS[0]},
+                        {'op': 'block', 'task': TODO_TASKS[2], 'reason': 'Owned dependency'},
+                        {'op': 'done', 'task': 'OWNED_TODO_MISSING_TASK'},
+                    ]
+                    emit({'tool_calls': [{'index': 0, 'id': f'owned-todo-tool-{stage}',
+                                         'type': 'function', 'function': {
+                                             'name': 'todo', 'arguments': json.dumps(operations[stage])}}]})
+                    emit({}, 'tool_calls')
+                self.wfile.write(b'data: [DONE]\n\n')
+                self.wfile.flush()
+            except Exception as error:
+                errors.append(f'Native todo model fixture: {error}')
 
     class Telegram(http.server.BaseHTTPRequestHandler):
         def log_message(self, *_args):
@@ -193,7 +251,7 @@ def main():
             }],
         }}}))
         omp_command = [args.omp, '--session-dir', str(root / 'sessions'), '--no-extensions',
-                       '--no-skills', '--no-rules', '--no-lsp', '--no-title', '--tools', 'read,write',
+                       '--no-skills', '--no-rules', '--no-lsp', '--no-title', '--tools', 'read,write,todo',
                        '--thinking', 'off', '--approval-mode', 'always-ask',
                        '--system-prompt', 'Owned loopback fixture.',
                        '-e', str(ROOT / 'integrations/omp.ts'),
@@ -366,6 +424,149 @@ def main():
                 assert any(a['pid'] == resumed['pid'] for a in status()['agents'])
                 assert not any(m == 'deleteForumTopic' for m, _ in api_requests)
                 print('PASS exact topic resume once; unauthorized, cross-topic and stale replacement callbacks safe')
+
+                # Hold synthetic continuations until each real native mutation
+                # traverses Control, Router and Telegram.
+                probe = root / 'todo-probe-id'
+                probe.write_text(resumed['id'])
+                wait_for(lambda: (t := status().get('todos')) is not None
+                         and not t['present'] and t['statuses'] == [],
+                         'New native conversation unexpectedly has a plan')
+                todo_api_start = len(api_requests)
+                inject(TODO_PROMPT)
+
+                def plain(payload):
+                    return html.unescape(re.sub(r'<[^>]*>', '', payload['text']))
+
+                receipt = None
+
+                def progress_edits():
+                    with lock:
+                        return [p.copy() for m, p in api_requests[todo_api_start:]
+                                if m == 'editMessageText'
+                                and (p.get('message_id') == receipt
+                                     or any(marker in p.get('text', '') for marker in TODO_COMMENTS + TODO_TASKS))]
+
+                def initial_progress():
+                    with lock:
+                        return next((message.copy() for message in messages.values()
+                                     if TODO_COMMENTS[0] in message.get('text', '')), None)
+
+                first = wait_for(initial_progress, 'Initial commentary message was not delivered')
+                receipt = first['message_id']
+                assert not any(task in plain(first) for task in TODO_TASKS)
+                assert str(first['chat']['id']) == '42'
+                assert messages[receipt]['message_thread_id'] == thread_id
+                todo_gates[1].set()
+
+                def rendered(statuses, comment):
+                    icons = {'done': '✓', 'in_progress': '▶', 'pending': '○', 'blocked': '⚠'}
+                    expected = [f'{icons[state]} {task}' for state, task in zip(statuses, TODO_TASKS)]
+                    for payload in reversed(progress_edits()):
+                        text = plain(payload)
+                        if comment not in text or not all(line in text for line in expected):
+                            continue
+                        assert payload['message_id'] == receipt, 'Progress switched Telegram receipt'
+                        assert len(payload['text'].encode('utf-16-le')) // 2 <= 4000
+                        heading = text.rfind('Todo')
+                        assert heading > text.index(comment), text
+                        assert text.rstrip().endswith(expected[-1]), text
+                        assert all(text.index(line) > heading for line in expected), text
+                        return payload
+                    return None
+
+                expected_states = [
+                    ['in_progress', 'pending', 'pending', 'pending'],
+                    ['done', 'in_progress', 'pending', 'pending'],
+                    ['done', 'in_progress', 'blocked', 'pending'],
+                ]
+                for stage, expected in enumerate(expected_states, 1):
+                    wait_for(lambda: len(todo_requests) == stage + 2,
+                             f'Native todo operation {stage} did not execute')
+                    wait_for(lambda: status().get('todos', {}).get('statuses') == expected,
+                             f'Native todo state mismatch after operation {stage}')
+                    wait_for(lambda: rendered(expected, TODO_COMMENTS[stage - 1]),
+                             f'Live Todo missing or not below commentary after operation {stage}')
+                    if stage == 3:
+                        before_rejection = status()['todos']
+                    todo_gates[stage + 1].set()
+                wait_for(lambda: len(todo_requests) == 6, 'Rejected native mutation did not return')
+                wait_for(lambda: rendered(expected_states[-1], TODO_COMMENTS[3]),
+                         'Later commentary displaced or rewrote the authoritative Todo')
+                assert status()['todos'] == before_rejection, 'Rejected mutation changed native plan'
+
+                def native_todo_results():
+                    found = {}
+                    for path in (root / 'sessions').rglob('*.jsonl'):
+                        for line in path.read_text().splitlines(keepends=True):
+                            if not line.endswith('\n'):
+                                continue
+                            message = json.loads(line).get('message', {})
+                            call_id = message.get('toolCallId', '')
+                            if message.get('role') == 'toolResult' and call_id.startswith('owned-todo-tool-'):
+                                assert call_id not in found, 'Native todo tool executed more than once'
+                                found[call_id] = message
+                    return found
+
+                results = wait_for(lambda: r if len(r := native_todo_results()) == 5 else None,
+                                   'Native todo tool results missing from provider transcript')
+                assert all(not results[f'owned-todo-tool-{i}'].get('isError') for i in range(4))
+                assert results['owned-todo-tool-4'].get('isError') is True
+                native_phases = results['owned-todo-tool-3']['details']['phases']
+                assert results['owned-todo-tool-4']['details']['phases'] == native_phases
+                assert [task['status'] for phase in native_phases for task in phase['tasks']] == [
+                    'completed', 'in_progress', 'blocked', 'pending']
+                todo_gates[5].set()
+
+                def final_message():
+                    with lock:
+                        return next((m.copy() for m in messages.values()
+                                     if TODO_FINAL in m.get('text', '')), None)
+
+                final = wait_for(final_message, 'Separate native final was not sent')
+                assert final['message_id'] != receipt
+                assert final['message_thread_id'] == thread_id
+                assert not any(task in final['text'] for task in TODO_TASKS)
+                wait_for(lambda: ready(resumed['pane']), 'Native todo turn did not finish')
+
+                # /todo reads the native plan without a model turn or transcript mutation.
+                before_read = {p: p.read_bytes() for p in (root / 'sessions').rglob('*.jsonl')}
+                request_count = len(model_requests)
+                read_start = len(api_requests)
+                inject('/todo')
+                todo_reply = wait_for(lambda: next((p for m, p in api_requests[read_start:]
+                                                   if m == 'sendMessage'
+                                                   and all(task in p.get('text', '') for task in TODO_TASKS)), None),
+                                      '/todo did not retrieve the current native plan')
+                assert todo_reply['message_thread_id'] == thread_id
+                for icon, task in zip(('✓', '▶', '⚠', '○'), TODO_TASKS):
+                    assert f'{icon} {task}' in plain(todo_reply)
+                assert len(model_requests) == request_count, '/todo submitted a model request'
+                assert {p: p.read_bytes() for p in (root / 'sessions').rglob('*.jsonl')} == before_read
+                assert status()['todos'] == before_rejection
+                edits = progress_edits()
+                assert all(p['message_id'] == receipt and str(p['chat_id']) == '42' for p in edits)
+                has_todo = False
+                for payload in edits:
+                    text = plain(payload)
+                    assert len(payload['text'].encode('utf-16-le')) // 2 <= 4000
+                    has_todo = has_todo or any(task in text for task in TODO_TASKS)
+                    if has_todo:
+                        assert all(task in text for task in TODO_TASKS), 'An edit removed live Todo'
+                        assert text.rstrip().endswith(f'○ {TODO_TASKS[-1]}'), text
+                        assert all(text.index(comment) < text.rfind('Todo')
+                                   for comment in TODO_COMMENTS if comment in text), text
+                for method, payload in api_requests[todo_api_start:]:
+                    if method in ('sendMessage', 'editMessageText'):
+                        assert not any(secret in payload.get('text', '') for secret in (
+                            'owned-todo-tool-', 'OWNED_TODO_MISSING_TASK', 'Owned dependency'))
+                for path in (root / 'state/muxscope').rglob('*'):
+                    if path.is_file():
+                        assert not any(task.encode() in path.read_bytes() for task in TODO_TASKS), path
+                probe.unlink()
+                print('PASS native todo success/rejection, bottom-anchored Unicode progress on exact receipt, '
+                      'separate final and read-only /todo; no task text in Muxscope state')
+
                 inject('/delete')
                 accepted = wait_for(confirmation, 'Final confirmation missing')
                 terminating_pid = resumed['pid']
@@ -968,6 +1169,8 @@ def main():
                         assert call('read_agent', {'id': blocked['id'], 'check_input': True})['input_ready'] is False
                         print('PASS OMP args=[] preserves native approval; no dialog was answered or file written')
         finally:
+            for gate in todo_gates:
+                gate.set()
             if client is not None:
                 subprocess.run(tmux + ['detach-client', '-s', 'chooser-home'], env=env,
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)

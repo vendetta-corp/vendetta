@@ -186,6 +186,9 @@ struct LiveText {
     sent: Option<String>,
     next_edit: Option<Instant>,
     fresh_start: bool,
+    todos: Option<TodoPlan>,
+    todos_baselined: bool,
+    todo_dirty: bool,
 }
 
 #[derive(Deserialize)]
@@ -196,6 +199,148 @@ struct Commentary {
     text: String,
     turn_id: Option<String>,
     reset: bool,
+}
+
+#[derive(Clone, Deserialize, PartialEq, Eq)]
+struct TodoPlan {
+    phases: Vec<TodoPhase>,
+}
+
+#[derive(Clone, Deserialize, PartialEq, Eq)]
+struct TodoPhase {
+    name: String,
+    items: Vec<TodoItem>,
+}
+
+#[derive(Clone, Deserialize, PartialEq, Eq)]
+struct TodoItem {
+    text: String,
+    status: TodoStatus,
+}
+
+#[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum TodoStatus {
+    Pending,
+    InProgress,
+    Done,
+    Blocked,
+    Abandoned,
+}
+
+impl TodoStatus {
+    fn icon(self) -> &'static str {
+        match self {
+            Self::Pending => "○",
+            Self::InProgress => "▶",
+            Self::Done => "✓",
+            Self::Blocked => "⚠",
+            Self::Abandoned => "⊘",
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct Todos {
+    id: String,
+    supported: bool,
+    todos: Option<TodoPlan>,
+}
+
+impl TodoPlan {
+    fn full(&self) -> String {
+        let mut text = String::from("Todo");
+        for phase in &self.phases {
+            text.push('\n');
+            text.push_str(&phase.name);
+            for item in &phase.items {
+                text.push_str(&format!("\n{} {}", item.status.icon(), item.text));
+            }
+        }
+        text
+    }
+
+    fn compact(&self) -> String {
+        let units = 4 + self
+            .phases
+            .iter()
+            .map(|phase| {
+                1 + phase.name.encode_utf16().count()
+                    + phase
+                        .items
+                        .iter()
+                        .map(|item| 3 + item.text.encode_utf16().count())
+                        .sum::<usize>()
+            })
+            .sum::<usize>();
+        if units <= 1800 {
+            return self.full();
+        }
+        let count = self.phases.iter().flat_map(|p| &p.items).count();
+        let done = self
+            .phases
+            .iter()
+            .flat_map(|p| &p.items)
+            .filter(|i| i.status == TodoStatus::Done)
+            .count();
+        let current = [
+            TodoStatus::InProgress,
+            TodoStatus::Blocked,
+            TodoStatus::Pending,
+        ]
+        .iter()
+        .find_map(|status| {
+            self.phases.iter().find_map(|phase| {
+                phase
+                    .items
+                    .iter()
+                    .find(|item| item.status == *status)
+                    .map(|item| (phase, item))
+            })
+        });
+        let mut text = format!("Todo — {done}/{count} done");
+        if let Some((phase, item)) = current {
+            text.push_str(&format!(
+                "\n{}\n{} {}",
+                utf16_prefix(&phase.name, 300),
+                item.status.icon(),
+                utf16_prefix(&item.text, 1000)
+            ));
+        }
+        text.push_str("\n/todo — full current plan");
+        text
+    }
+}
+
+fn utf16_prefix(text: &str, limit: usize) -> &str {
+    let mut units = 0;
+    for (offset, ch) in text.char_indices() {
+        units += ch.len_utf16();
+        if units > limit {
+            return &text[..offset];
+        }
+    }
+    text
+}
+
+fn progress_composite(commentary: &str, todos: Option<&TodoPlan>) -> String {
+    let todo = todos.map(TodoPlan::compact).unwrap_or_default();
+    let separator = if !commentary.is_empty() && !todo.is_empty() {
+        "\n\n"
+    } else {
+        ""
+    };
+    let budget = 4000 - todo.encode_utf16().count() - separator.len();
+    let mut units = 0;
+    let mut start = commentary.len();
+    for (offset, ch) in commentary.char_indices().rev() {
+        if units + ch.len_utf16() > budget {
+            break;
+        }
+        units += ch.len_utf16();
+        start = offset;
+    }
+    format!("{}{separator}{todo}", &commentary[start..])
 }
 
 #[derive(Deserialize, Serialize)]
@@ -1742,6 +1887,9 @@ impl Router {
     }
 
     fn update_running(&mut self, index: usize, agent: &Agent, live: &mut LiveText) -> Result<()> {
+        if !self.progress_content.commentary && !self.progress_content.reasoning {
+            return Ok(());
+        }
         if live.cursor.is_none()
             && agent.state == AgentState::Running
             && matches!(
@@ -1750,6 +1898,20 @@ impl Router {
             )
         {
             live.fresh_start = true;
+        }
+        if let Ok(snapshot) = self.read_todos(agent) {
+            let todos = if snapshot.supported {
+                snapshot.todos
+            } else {
+                None
+            };
+            if live.todos_baselined {
+                live.todo_dirty |= live.todos != todos;
+            } else {
+                live.todo_dirty = live.fresh_start && todos.is_some();
+                live.todos_baselined = true;
+            }
+            live.todos = todos;
         }
         let mut args = json!({"id": agent.id, "content": self.progress_content});
         if let Some(cursor) = &live.cursor {
@@ -1800,9 +1962,14 @@ impl Router {
                 && ((running.turn_id.is_some() && running.turn_id == live.turn_id)
                     || (running.turn_id.is_none() && awaiting_turn && !observed_start))
         });
-        // The transcript cursor already baselines old commentary. Wait for actual
-        // text, including when it arrives several scans after the turn starts.
-        let start = !same_turn && !live.text.is_empty();
+        // Initial native plans are baselined; only new commentary or an authoritative
+        // plan change may publish. Task text never enters the durable receipt.
+        let changed = !live.text.is_empty() || live.todo_dirty;
+        let mut composite = progress_composite(&live.text, live.todos.as_ref());
+        if composite.is_empty() && live.todo_dirty && same_turn {
+            composite.push_str("No current plan.");
+        }
+        let start = !same_turn && changed && !composite.is_empty();
         if start {
             let destination = topic
                 .destination
@@ -1814,10 +1981,12 @@ impl Router {
             );
             let fresh = self.target(&agent.conversation_key, false)?;
             ensure!(
-                fresh.id == agent.id && fresh.process_key == agent.process_key,
+                fresh.id == agent.id
+                    && fresh.process_key == agent.process_key
+                    && fresh.session_id == agent.session_id,
                 "Progress target changed"
             );
-            let rendered = self.transport.render_progress(&live.text)?;
+            let rendered = self.transport.render_progress(&composite)?;
             let checksum = fingerprint(std::slice::from_ref(&rendered), &[])?;
             self.state.topics[index].running = Some(RunningMessage {
                 process_key: agent.process_key.clone(),
@@ -1837,6 +2006,7 @@ impl Router {
             running.uncertain = false;
             self.save()?;
             live.sent = Some(checksum);
+            live.todo_dirty = false;
             live.next_edit = Some(Instant::now() + Duration::from_secs(2));
             return Ok(());
         }
@@ -1844,7 +2014,8 @@ impl Router {
             return Ok(());
         };
         if running.process_key != agent.process_key
-            || live.text.is_empty()
+            || !changed
+            || composite.is_empty()
             || running
                 .turn_id
                 .as_ref()
@@ -1862,14 +2033,17 @@ impl Router {
             .message_id
             .clone()
             .context("Missing running-message receipt")?;
-        let rendered = self.transport.render_progress(&live.text)?;
+        let rendered = self.transport.render_progress(&composite)?;
         let checksum = fingerprint(std::slice::from_ref(&rendered), &[])?;
         if live.sent.as_deref() == Some(&checksum) {
+            live.todo_dirty = false;
             return Ok(());
         }
         let fresh = self.target(&agent.conversation_key, false)?;
         ensure!(
-            fresh.id == agent.id && fresh.process_key == agent.process_key,
+            fresh.id == agent.id
+                && fresh.process_key == agent.process_key
+                && fresh.session_id == agent.session_id,
             "Progress target changed"
         );
         let running = self.state.topics[index].running.as_mut().unwrap();
@@ -1883,8 +2057,34 @@ impl Router {
         self.state.topics[index].running.as_mut().unwrap().uncertain = false;
         self.save()?;
         live.sent = Some(checksum);
+        live.todo_dirty = false;
         live.next_edit = Some(Instant::now() + Duration::from_secs(2));
         Ok(())
+    }
+
+    fn read_todos(&mut self, agent: &Agent) -> Result<Todos> {
+        let value = self.call("read_agent_todos", json!({"id":agent.id}))?;
+        ensure!(
+            serde_json::to_vec(&value)?.len() <= 64 * 1024,
+            "Native todo payload too large"
+        );
+        let snapshot: Todos =
+            serde_json::from_value(value).context("Invalid native todo inspection")?;
+        ensure!(snapshot.id == agent.id, "Native todo target changed");
+        if let Some(plan) = &snapshot.todos {
+            ensure!(
+                plan.phases.iter().map(|p| p.items.len()).sum::<usize>() <= 256,
+                "Native todo task limit exceeded"
+            );
+        }
+        let fresh = self.target(&agent.conversation_key, false)?;
+        ensure!(
+            fresh.id == agent.id
+                && fresh.process_key == agent.process_key
+                && fresh.session_id == agent.session_id,
+            "Native todo target changed"
+        );
+        Ok(snapshot)
     }
 
     fn question_state(&mut self, agent: &Agent) -> Result<QuestionState> {
@@ -2939,6 +3139,7 @@ impl Router {
             "agents" => "/agents",
             "status" => "/status",
             "read" => "/read",
+            "todo" => "/todo",
             "stop" => "/stop",
             "delete" => "/delete",
             "photo" => "/photo",
@@ -2962,6 +3163,35 @@ impl Router {
         }
         if command == Some("/help") {
             return self.notice(&update.destination, &commands::help());
+        }
+        if command == Some("/todo") {
+            ensure!(update.authorized, "Unauthorized todo inspection");
+            let topic = self.state.topics.iter().find(|topic| {
+                topic.destination.as_ref() == Some(&update.destination)
+                    && !topic.deleted
+                    && !topic.superseded
+                    && !topic.closing
+                    && topic.pending.is_none()
+            });
+            let Some(topic) = topic else {
+                return self.notice(
+                    &update.destination,
+                    "Use /todo inside an exact bound live agent topic.",
+                );
+            };
+            let key = topic.conversation_key.clone();
+            let process = topic.process_key.clone();
+            let agent = self.target(&key, false)?;
+            ensure!(agent.process_key == process, "Todo topic target changed");
+            let snapshot = self.read_todos(&agent)?;
+            let text = if !snapshot.supported {
+                "This harness does not support authoritative todos.".to_owned()
+            } else if let Some(plan) = snapshot.todos {
+                plan.full()
+            } else {
+                "No current plan.".to_owned()
+            };
+            return self.notice(&update.destination, &text);
         }
         if command == Some("/agents") {
             let agents = self.discover()?;
@@ -5160,6 +5390,8 @@ mod tests {
         stop_after_send: Option<Arc<AtomicBool>>,
         batches: HashMap<Option<String>, Value>,
         commentary: std::collections::VecDeque<Value>,
+        todos: Option<Value>,
+        after_todos: Option<Vec<Value>>,
         progress_path: Option<PathBuf>,
         tracked: Vec<(Destination, String)>,
         edits: Vec<(Destination, String, Value)>,
@@ -7332,6 +7564,16 @@ mod tests {
                         })
                     });
                     result["id"] = args["id"].clone();
+                    Ok(result)
+                }
+                "read_agent_todos" => {
+                    let result = json!({
+                        "id":args["id"], "supported":harness.todos.is_some(),
+                        "todos":harness.todos.clone().unwrap_or(Value::Null),
+                    });
+                    if let Some(agents) = harness.after_todos.take() {
+                        harness.agents = agents;
+                    }
                     Ok(result)
                 }
                 "read_agent_question" => Ok(json!({
@@ -11308,6 +11550,210 @@ mod tests {
         router.tick().unwrap();
         assert_eq!(harness.lock().sent_images[0].1, image_bytes());
         assert!(mutations(&harness).is_empty());
+    }
+
+    fn todo_plan(text: &str, status: &str) -> Value {
+        json!({"phases":[{"name":"Implementation","items":[{"text":text,"status":status}]}]})
+    }
+
+    #[test]
+    fn todo_composite_reserves_unicode_suffix_and_compacts_long_plans() {
+        let plan: TodoPlan = serde_json::from_value(todo_plan("Ship 😀", "in_progress")).unwrap();
+        let composite = progress_composite(&"😀".repeat(4000), Some(&plan));
+        assert!(composite.encode_utf16().count() <= 4000);
+        assert!(composite.ends_with("\n\nTodo\nImplementation\n▶ Ship 😀"));
+        let long: TodoPlan = serde_json::from_value(json!({"phases":[{
+            "name":"Active 😀".repeat(100), "items":[
+                {"text":"done", "status":"done"},
+                {"text":"abandoned", "status":"abandoned"},
+                {"text":"😀".repeat(4000), "status":"blocked"}
+            ]
+        }]}))
+        .unwrap();
+        let compact = progress_composite(&"x".repeat(8000), Some(&long));
+        assert!(compact.encode_utf16().count() <= 4000);
+        assert!(compact.contains("Todo — 1/3 done"));
+        assert!(compact.contains("⚠ "));
+        assert!(compact.ends_with("/todo — full current plan"));
+        assert!(long.full().contains("⊘ abandoned"));
+    }
+
+    #[test]
+    fn todo_only_changes_and_commentary_always_edit_the_bottom_plan() {
+        let (directory, harness, mut router) = fixture("running");
+        harness.lock().todos = Some(todo_plan("Private task", "pending"));
+        commentary(&harness, "turn-1", "");
+        router.tick().unwrap();
+        assert!(harness.lock().tracked.is_empty(), "startup must baseline");
+        harness.lock().todos = Some(todo_plan("Private task", "in_progress"));
+        router.tick().unwrap();
+        let receipt = harness.lock().tracked[0].clone();
+        assert_eq!(
+            harness.lock().sent.last().unwrap()["text"],
+            "Todo\nImplementation\n▶ Private task"
+        );
+        commentary(&harness, "turn-1", "Later commentary");
+        allow_progress_edit(&mut router);
+        router.tick().unwrap();
+        {
+            let h = harness.lock();
+            let edit = h.edits.last().unwrap();
+            assert_eq!((&edit.0, &edit.1), (&receipt.0, &receipt.1));
+            assert_eq!(
+                edit.2["text"],
+                "Later commentary\n\nTodo\nImplementation\n▶ Private task"
+            );
+        }
+        harness.lock().todos = Some(todo_plan("Private task", "blocked"));
+        harness.lock().agents[0]["state"] = json!("input");
+        router.tick().unwrap();
+        assert!(
+            harness.lock().edits.last().unwrap().2["text"]
+                .as_str()
+                .unwrap()
+                .ends_with("⚠ Private task"),
+            "final state must not complete tasks"
+        );
+        harness.lock().todos = Some(Value::Null);
+        router.tick().unwrap();
+        assert_eq!(
+            harness.lock().edits.last().unwrap().2["text"],
+            "Later commentary"
+        );
+        let state = fs::read_to_string(directory.path().join("state.json")).unwrap();
+        assert!(!state.contains("Private task"));
+    }
+
+    #[test]
+    fn todo_uncertain_edit_is_not_replayed_but_final_remains_independent() {
+        let (_directory, harness, mut router) = fixture("running");
+        commentary(&harness, "turn-1", "");
+        router.tick().unwrap();
+        harness.lock().todos = Some(todo_plan("Check", "pending"));
+        router.tick().unwrap();
+        harness.lock().todos = Some(todo_plan("Check", "done"));
+        harness.lock().fail_edit = true;
+        allow_progress_edit(&mut router);
+        assert!(router.tick().is_err());
+        let attempts = harness.lock().edits.len();
+        harness.lock().fail_edit = false;
+        assert!(router.tick().is_err());
+        assert_eq!(harness.lock().edits.len(), attempts);
+        harness.lock().agents[0]["state"] = json!("input");
+        harness.lock().batches.insert(
+            Some("baseline".into()),
+            batch("finished", &[("final", "Independent final")], false),
+        );
+        assert!(router.tick().is_err());
+        assert!(
+            harness
+                .lock()
+                .sent
+                .iter()
+                .any(|p| p["text"] == "Independent final")
+        );
+    }
+
+    #[test]
+    fn todo_restart_and_uncertain_send_never_replay_native_plan() {
+        for fail in [false, true] {
+            let (directory, harness, mut router) = fixture("running");
+            commentary(&harness, "turn-1", "");
+            router.tick().unwrap();
+            harness.lock().todos = Some(todo_plan("Secret", "pending"));
+            if fail {
+                let mut h = harness.lock();
+                h.fail_send_at = Some(h.send_attempts + 1);
+            }
+            assert_eq!(router.tick().is_err(), fail);
+            let attempts = harness.lock().send_attempts;
+            drop(router);
+            harness.lock().fail_send_at = None;
+            let mut router = open(
+                directory.path().join("state.json"),
+                harness.clone(),
+                "",
+                Arc::new(AtomicBool::new(false)),
+            );
+            commentary(&harness, "turn-1", "");
+            assert_eq!(router.tick().is_err(), fail);
+            assert_eq!(harness.lock().send_attempts, attempts);
+            assert!(harness.lock().edits.is_empty());
+        }
+    }
+
+    #[test]
+    fn todo_command_reads_full_plan_when_progress_disabled_without_provider_input() {
+        let (_directory, harness, mut router) = fixture("idle");
+        router.configure_progress(crate::mcp_messages::ProgressContent {
+            commentary: false,
+            reasoning: false,
+        });
+        let plan = todo_plan(&"Long task 😀".repeat(300), "abandoned");
+        harness.lock().todos = Some(plan.clone());
+        router.tick().unwrap();
+        update(&mut router, &harness, 1, "/todo", false);
+        router.tick().unwrap();
+        assert!(mutations(&harness).is_empty());
+        assert!(harness.lock().tracked.is_empty());
+        let expected = serde_json::from_value::<TodoPlan>(plan).unwrap().full();
+        assert!(
+            harness
+                .lock()
+                .sent
+                .iter()
+                .any(|message| message["text"] == expected)
+        );
+        update(&mut router, &harness, 2, "/todo extra", false);
+        router.tick().unwrap();
+        assert!(mutations(&harness).is_empty());
+    }
+
+    #[test]
+    fn todo_invalid_payload_leaves_last_valid_plan_unchanged() {
+        let (_directory, harness, mut router) = fixture("running");
+        commentary(&harness, "turn-1", "");
+        router.tick().unwrap();
+        harness.lock().todos = Some(todo_plan("Valid", "blocked"));
+        router.tick().unwrap();
+        for invalid in [
+            todo_plan("Invalid", "invented"),
+            todo_plan(&"x".repeat(65536), "pending"),
+            json!({"phases":[{"name":"Too many","items":vec![
+                json!({"text":"task","status":"pending"});257]}]}),
+        ] {
+            harness.lock().todos = Some(invalid);
+            allow_progress_edit(&mut router);
+            router.tick().unwrap();
+            assert!(harness.lock().edits.is_empty());
+        }
+        assert_eq!(
+            router.live_text["conversation-a"]
+                .todos
+                .as_ref()
+                .unwrap()
+                .full(),
+            "Todo\nImplementation\n⚠ Valid"
+        );
+    }
+
+    #[test]
+    fn todo_read_revalidates_process_and_session_before_exposing_plan() {
+        for field in ["id", "process_key", "session_id"] {
+            let (_directory, harness, mut router) = fixture("idle");
+            router.tick().unwrap();
+            let original: Agent = serde_json::from_value(agent("idle")).unwrap();
+            let mut replacement = agent("idle");
+            replacement[field] = json!("replacement");
+            harness.lock().todos = Some(todo_plan("Wrong identity", "pending"));
+            harness.lock().after_todos = Some(vec![replacement]);
+            assert!(router.read_todos(&original).is_err(), "{field}");
+            assert!(!harness.lock().sent.iter().any(|message| {
+                message["text"]
+                    .as_str()
+                    .is_some_and(|text| text.contains("Wrong identity"))
+            }));
+        }
     }
 
     fn commentary(harness: &Arc<Mutex<Harness>>, turn: &str, text: &str) {

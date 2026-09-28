@@ -1112,6 +1112,18 @@ impl Control {
                     "reset": result.reset,
                 }))
             }
+            "read_agent_todos" => {
+                let args: Id = serde_json::from_value(arguments)?;
+                let (_, agent) = self.resolve(&args.id)?;
+                let start = &self
+                    .agents
+                    .get(&args.id)
+                    .context("Agent identity unavailable")?
+                    .start;
+                let (supported, todos) = crate::interactive::read_todos(&agent, start)?;
+                self.resolve(&args.id)?;
+                Ok(json!({"id":args.id,"supported":supported,"todos":todos}))
+            }
             "read_agent_question" => {
                 let args: Id = serde_json::from_value(arguments)?;
                 let (_, agent) = self.resolve(&args.id)?;
