@@ -183,6 +183,7 @@ struct TmuxSession {
     tmux_session_name: String,
     cwd: String,
     attached_clients: u32,
+    managed_storage: bool,
     #[serde(skip)]
     server: String,
     #[serde(skip)]
@@ -262,8 +263,6 @@ struct Create {
     provider: String,
     cwd: String,
     project: String,
-    tmux_session: Option<String>,
-    new_session_name: Option<String>,
     session_profile: Option<crate::session_profiles::Profile>,
 }
 
@@ -398,9 +397,10 @@ impl Control {
         let launch_token = crate::session_profiles::process_marker(agent.pid, &identity.start);
         json!({"id":id,"provider":agent.provider,"title":agent.title,"state":agent.state,
             "pid":agent.pid,"session_id":agent.session_id,"conversation_key":conversation_key,
-            "process_key":process_key,"project":pane.session_name,"cwd":pane.cwd,"pane":pane.id,
+            "process_key":process_key,"project":pane.project(),"cwd":pane.cwd,"pane":pane.id,
             "window":pane.window,"updated_ms":agent.updated_ms,"detail":agent.detail,
             "tmux_session_id":pane.session,
+            "tmux_session_name":pane.session_name,"managed":pane.managed_project.is_some(),
             "launch_token":launch_token,"server_key":identity.server,
             "source":agent.source,"question_pending":agent.question_pending})
     }
@@ -650,7 +650,7 @@ impl Control {
         let rows = self.tmux.call(&[
             "list-sessions",
             "-F",
-            "#{session_id}\x1f#{session_name}\x1f#{session_path}\x1f#{session_attached}\x1f#{session_activity}",
+            "#{session_id}\x1f#{session_name}\x1f#{session_path}\x1f#{session_attached}\x1f#{session_activity}\x1f#{@muxscope_storage}",
         ])?;
         let current = self
             .tmux
@@ -672,7 +672,7 @@ impl Control {
         for row in rows.lines() {
             let fields: Vec<_> = row.split('\x1f').collect();
             ensure!(
-                fields.len() == 5
+                fields.len() == 6
                     && fields[0].strip_prefix('$').is_some_and(|id| {
                         !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit())
                     }),
@@ -702,6 +702,7 @@ impl Control {
                 attached_clients: fields[3].parse()?,
                 server: server.clone(),
                 activity: fields[4].parse()?,
+                managed_storage: crate::managed::valid_owner(fields[5]),
             });
         }
         sessions.sort_unstable_by(|a, b| {
@@ -772,20 +773,22 @@ impl Control {
         }
         // Private scheduling discovery retains profile-specific transcript locations.
         // Generic session-root discovery cannot safely find isolated Master profiles.
-        for agent in listed["agents"].as_array_mut().context("Invalid agent discovery result")? {
+        for agent in listed["agents"]
+            .as_array_mut()
+            .context("Invalid agent discovery result")?
+        {
             let id = agent["id"].as_str().context("Agent lacks handle")?;
             let (_, _, _, hint) = self.message_target(id)?;
             agent["session_file"] = json!(hint);
         }
         Ok(listed)
     }
-    /// Project labels are tmux session names. Never infer Master identity from
-    /// cwd, titles, or a launch receipt alone.
+    /// Use explicit logical project attribution, never cwd or title inference.
     fn master_candidate(&mut self, project: &str) -> Result<Option<(String, Pane)>> {
         let (server, panes) = self.snapshot()?;
         let mut candidates = panes
             .iter()
-            .filter(|pane| !pane.dead && pane.session_name == project)
+            .filter(|pane| !pane.dead && pane.project() == project)
             .flat_map(|pane| pane.agents.iter().map(move |agent| (pane, agent)));
         let Some((pane, agent)) = candidates.next() else {
             return Ok(None);
@@ -826,33 +829,56 @@ impl Control {
 
     pub fn call(&mut self, name: &str, arguments: Value) -> Result<Value> {
         match name {
-            "hub_snapshot" | "hub_mutate" | "hub_resolve" | "hub_context"
-            | "hub_record_change" | "hub_validate_reminder" => {
+            "hub_snapshot"
+            | "hub_mutate"
+            | "hub_resolve"
+            | "hub_context"
+            | "hub_record_change"
+            | "hub_validate_reminder" => {
                 let config = crate::personal_hub::load_config()?;
-                ensure!(crate::personal_hub::configured(&config), "Personal hub is disabled");
+                ensure!(
+                    crate::personal_hub::configured(&config),
+                    "Personal hub is disabled"
+                );
                 if !matches!(name, "hub_context" | "hub_record_change") {
                     crate::personal_hub::ensure_socket(&config, &self.tmux.socket)?;
                     let listed = self.schedule_agents()?;
                     let master = crate::personal_hub::unique_master(
-                        listed["agents"].as_array().context("Invalid agent discovery")?,
+                        listed["agents"]
+                            .as_array()
+                            .context("Invalid agent discovery")?,
                         &config.messaging.master_project,
-                    )?.context("No exact configured master is running")?;
+                    )?
+                    .context("No exact configured master is running")?;
                     let master_pid = master["pid"].as_u64().context("Master has no PID")? as u32;
                     let processes = codex::processes();
                     let mut pid = std::process::id();
                     let mut authorized = false;
                     for _ in 0..128 {
-                        if pid == master_pid { authorized = true; break; }
-                        let Some((parent, _)) = processes.get(&pid) else { break; };
-                        if *parent == pid { break; }
+                        if pid == master_pid {
+                            authorized = true;
+                            break;
+                        }
+                        let Some((parent, _)) = processes.get(&pid) else {
+                            break;
+                        };
+                        if *parent == pid {
+                            break;
+                        }
                         pid = *parent;
                     }
-                    ensure!(authorized, "Personal task tools require the configured master process ancestry; same-user stdio is not a security boundary");
+                    ensure!(
+                        authorized,
+                        "Personal task tools require the configured master process ancestry; same-user stdio is not a security boundary"
+                    );
                 }
                 let operation = match name {
-                    "hub_snapshot" => "snapshot", "hub_mutate" => "mutate",
-                    "hub_resolve" => "resolve", "hub_context" => "context",
-                    "hub_record_change" => "record-change", _ => "validate-reminder",
+                    "hub_snapshot" => "snapshot",
+                    "hub_mutate" => "mutate",
+                    "hub_resolve" => "resolve",
+                    "hub_context" => "context",
+                    "hub_record_change" => "record-change",
+                    _ => "validate-reminder",
                 };
                 crate::personal_hub::call(&config, operation, &arguments)
             }
@@ -930,11 +956,19 @@ impl Control {
             | "enable_schedule" | "disable_schedule" | "run_schedule" | "schedule_history"
             | "scheduler_status" | "start_scheduler" | "stop_scheduler" => {
                 use crate::scheduling::{self, Command};
-                let hub_owned: std::collections::HashSet<String> = scheduling::snapshot(&self.tmux.socket)?
-                    .records.into_iter().filter(|record| record.schedule.hub.is_some())
-                    .map(|record| record.schedule.id).collect();
-                ensure!(!arguments["id"].as_str().is_some_and(|id| hub_owned.contains(id)),
-                    "Managed personal hub schedules require task tools; owner uncertainty reconciliation is local CLI only");
+                let hub_owned: std::collections::HashSet<String> =
+                    scheduling::snapshot(&self.tmux.socket)?
+                        .records
+                        .into_iter()
+                        .filter(|record| record.schedule.hub.is_some())
+                        .map(|record| record.schedule.id)
+                        .collect();
+                ensure!(
+                    !arguments["id"]
+                        .as_str()
+                        .is_some_and(|id| hub_owned.contains(id)),
+                    "Managed personal hub schedules require task tools; owner uncertainty reconciliation is local CLI only"
+                );
                 ensure!(
                     arguments
                         .as_object()
@@ -1017,8 +1051,11 @@ impl Control {
                     }
                     "schedule_history" => {
                         if let Some(records) = value.as_array_mut() {
-                            records.retain(|record| !record["id"].as_str()
-                                .is_some_and(|id| hub_owned.contains(id)));
+                            records.retain(|record| {
+                                !record["id"]
+                                    .as_str()
+                                    .is_some_and(|id| hub_owned.contains(id))
+                            });
                         }
                     }
                     _ => (),
@@ -1296,41 +1333,13 @@ impl Control {
                     !args.project.is_empty() && !args.project.chars().any(char::is_control),
                     "Invalid project label"
                 );
-                ensure!(
-                    args.tmux_session.is_none() || args.new_session_name.is_none(),
-                    "Choose tmux_session or new_session_name, not both"
-                );
                 let cwd = Path::new(&args.cwd);
                 ensure!(
                     cwd.is_absolute() && cwd.is_dir() && !args.cwd.chars().any(char::is_control),
                     "cwd must be an existing absolute directory"
                 );
-                let selected = if let Some(id) = &args.tmux_session {
-                    Some(
-                        self.tmux_sessions
-                            .get(id)
-                            .context("Unknown tmux session handle; call list_tmux_sessions first")?
-                            .clone(),
-                    )
-                } else if args.new_session_name.is_none() {
-                    self.discover_sessions()?
-                        .into_iter()
-                        .find(|session| session.tmux_session_name == args.project)
-                        .map(|session| SessionIdentity {
-                            server: session.server,
-                            session_id: session.tmux_session_id,
-                        })
-                } else {
-                    None
-                };
-                let destination = match &selected {
-                    Some(session) => LaunchDestination::Existing {
-                        server: &session.server,
-                        session_id: &session.session_id,
-                    },
-                    None => LaunchDestination::New {
-                        name: args.new_session_name.as_deref().unwrap_or(&args.project),
-                    },
+                let destination = LaunchDestination::New {
+                    name: &args.project,
                 };
                 let (target, launch_token, server_key) =
                     if let Some(profile) = &args.session_profile {
@@ -1364,7 +1373,7 @@ impl Control {
                     "provider":args.provider,
                     "launch_token":launch_token,
                     "server_key":server_key,
-                    "placement":if selected.is_some() {"existing_session"} else {"new_session"},
+                    "placement":"managed",
                     "next":"Call list_agents after startup; human trust/setup prompts may require intervention",
                 }))
             }

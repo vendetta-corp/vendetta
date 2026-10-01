@@ -18,7 +18,7 @@ const FIELDS: [&str; 9] = [
     "Exact session ID",
     "Session file (optional)",
     "Working directory",
-    "Tmux session name",
+    "Project (tmux_session)",
     "Prompt",
 ];
 const MENU: [&str; 12] = [

@@ -562,7 +562,7 @@ impl Monitor {
                 crate::titles::choose(
                     &panes[index].title,
                     titles.get(&session_id),
-                    &panes[index].session_name,
+                    panes[index].project(),
                     &panes[index].cwd,
                 )
             } else if provider == "omp" {

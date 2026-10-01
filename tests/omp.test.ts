@@ -107,6 +107,72 @@ test.each([true, false])("omp tracks root lifecycle without child interference (
   }
 });
 
+test("omp journals only validated managed provenance and preserves physical identity", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "muxscope-omp-provenance-"));
+  const old = { PATH: process.env.PATH, XDG_STATE_HOME: process.env.XDG_STATE_HOME,
+    TMUX: process.env.TMUX, TMUX_PANE: process.env.TMUX_PANE };
+  const response = join(dir, "location");
+  writeFileSync(join(dir, "tmux"), `#!/bin/sh
+[ "$#" = 7 ] && [ "$1" = -S ] && [ "$2" = /tmp/test-socket ] &&
+[ "$3" = display-message ] && [ "$4" = -p ] && [ "$5" = -t ] &&
+[ "$6" = '$0:.%99' ] || exit 1
+exec /bin/cat '${response}'
+`, { mode: 0o700 });
+  process.env.PATH = dir;
+  process.env.XDG_STATE_HOME = dir;
+  process.env.TMUX = `/tmp/test-socket,${process.pid},0`;
+  process.env.TMUX_PANE = "%99";
+  const handlers = new Map<string, Function>();
+  const ctx = { hasUI: false, cwd: "/not-the-logical-project", isIdle: () => true,
+    sessionManager: { getSessionId: () => "conversation", getSessionFile: () => "" } };
+  const emit = (name: string) => handlers.get(name)!({ messages: [] }, ctx);
+  const owner = "v1-12345678-1234-1234-1234-123456789abc";
+  const stat = readFileSync(`/proc/${process.pid}/stat`, "utf8");
+  const start = stat.slice(stat.lastIndexOf(")") + 1).trim().split(/\s+/)[19];
+  const saved = { owner, project: "logical-project", pid: process.pid, start };
+  const cases = [
+    { physical: "renamed-storage", owner, metadata: JSON.stringify(saved), expected: "logical-project" },
+    { physical: "muxscope-managed", owner: "", metadata: "", expected: "muxscope-managed" },
+    { owner, metadata: JSON.stringify({ ...saved, pid: process.pid + 1 }), expected: "physical" },
+    { owner, metadata: JSON.stringify({ ...saved, start: "0" }), expected: "physical" },
+    { owner, metadata: JSON.stringify({ ...saved, owner: `${owner.slice(0, -1)}d` }), expected: "physical" },
+    { owner: "not-an-owner", metadata: JSON.stringify({ ...saved, owner: "not-an-owner" }), expected: "physical" },
+    { owner, metadata: "{broken", expected: "physical" },
+    { owner, metadata: JSON.stringify({ ...saved, extra: true }), expected: "physical" },
+    { owner, metadata: JSON.stringify({ ...saved, project: "bad\nproject" }), expected: "physical" },
+    { owner, metadata: JSON.stringify(saved), pane: "%100", expected: "" },
+    { owner, metadata: JSON.stringify(saved), session: "$1", expected: "" },
+  ];
+  try {
+    extension({ on: (event: string, handler: Function) => handlers.set(event, handler) } as unknown as ExtensionAPI);
+    for (const item of cases) {
+      await emit("agent_end");
+      writeFileSync(response, [item.session ?? "$0", item.pane ?? "%99", item.physical ?? "physical",
+        "2: agent", String(process.pid), item.owner, item.metadata].join("\x1f") + "\n");
+      await emit("session_start");
+      await emit("agent_start");
+      const historyDir = join(dir, "muxscope", "history");
+      const entries = JSON.parse(readFileSync(join(historyDir, readdirSync(historyDir).find(name => name.endsWith(".json"))!), "utf8"));
+      expect(entries.at(-1)).toMatchObject({ project: item.expected, tmux_session: "$0", pane: "%99",
+        session_id: "conversation", activity: "working" });
+    }
+    // A failed read never breaks provider lifecycle or suppresses its history.
+    rmSync(response);
+    await emit("agent_end");
+    const signal = JSON.parse(readFileSync(join(dir, "muxscope", `omp-${process.pid}.json`), "utf8"));
+    expect(signal.activity).toBe("completed");
+    const historyDir = join(dir, "muxscope", "history");
+    const entries = JSON.parse(readFileSync(join(historyDir, readdirSync(historyDir).find(name => name.endsWith(".json"))!), "utf8"));
+    expect(entries.at(-1)).toMatchObject({ project: "", tmux_session: "$0", pane: "%99", activity: "completed" });
+  } finally {
+    await emit("session_shutdown");
+    for (const [key, value] of Object.entries(old)) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 type NativeResult = { content: Array<{ type: "text"; text: string }>; details: Record<string, unknown> };
 type NativeCall = { params: unknown; signal?: AbortSignal; resolve: (result: NativeResult) => void; reject: (error: Error) => void };
 type Reply = { ok: boolean; error?: string; rejected?: boolean; question: Question | null; submitted?: boolean; images_supported: boolean; supported?: boolean; todos?: { phases: Array<{ name: string; items: Array<{ text: string; status: string }> }> } | null };

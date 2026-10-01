@@ -1,6 +1,9 @@
 # Native cron and one-time schedules use `muxscope schedule --help`.
 # Cron uses UTC; one-time dates use RFC3339 with an explicit UTC offset.
 # Both are durable per tmux socket and require `schedule start` or `schedule run`.
+# All managed launches/resumes use owned detached storage on this same socket.
+# Project sessions and manually started agents remain in place.
+# Press n for the new-agent form; Shift+Enter inspects its pinned terminal.
 
 # Initial filter: all, agents, codex, omp, claude, opencode, gemini, aider.
 view = "agents"
@@ -96,7 +99,7 @@ include_title = false # Opt in to sending conversation titles, which may be priv
 # reasoning = true # Forward provider-recorded reasoning; may contain sensitive context.
 # Both default on. Disable both to hide edited progress; final replies/images stay unchanged.
 # A first message in an unbound Telegram chat/topic opens the session chooser.
-# Choose a running tmux session (or type a path), choose a profile, then Start.
+# Choose a tracked project/session (or type a path), choose a profile, then Start.
 # Projects follow TUI agent-history order, including Telegram activity.
 # Untracked sessions follow by tmux activity; reopening refreshes the order.
 # The chooser cancels automatically after five idle minutes; valid selections reset its timer.
@@ -280,5 +283,6 @@ close_tagged = ["X"]
 rename = ["R"]
 native = ["b"]
 schedule = ["s"] # schedule form for selection; Enter on a schedule row opens its manager
+new_agent = ["n"] # shared managed launch form: provider, project, cwd, optional OMP profile
 quit = ["q"]
 abort = ["Ctrl+c"]

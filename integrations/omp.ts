@@ -20,6 +20,23 @@ type Signal = {
 const ownerKey = Symbol.for("muxscope.omp.observer");
 const host = globalThis as typeof globalThis & { [ownerKey]?: object };
 
+// Mirror managed.rs provenance validation. Names and cwd never prove ownership.
+function managedProject(owner: string, metadata: string, rootPid: string): string | undefined {
+  try {
+    if (!/^v1-[\da-fA-F-]{36}$/.test(owner) || !/^[1-9]\d*$/.test(rootPid)) return;
+    const saved = JSON.parse(metadata);
+    if (!saved || typeof saved !== "object" || Array.isArray(saved)
+      || Object.keys(saved).sort().join(",") !== "owner,pid,project,start"
+      || saved.owner !== owner || saved.pid !== Number(rootPid)
+      || typeof saved.start !== "string" || !saved.start
+      || typeof saved.project !== "string" || !saved.project
+      || /[\u0000-\u001f\u007f-\u009f]/.test(saved.project)) return;
+    const stat = readFileSync(`/proc/${rootPid}/stat`, "utf8");
+    const start = stat.slice(stat.lastIndexOf(")") + 1).trim().split(/\s+/)[19];
+    if (start && start === saved.start) return saved.project;
+  } catch { /* Stale, malformed, or inaccessible provenance falls back to tmux. */ }
+}
+
 function remoteResult(question: Question, request: Request): AskResult {
   if (!request.answers || request.answers.length !== question.questions.length) throw rejection("invalid_answer");
   const results: QuestionResult[] = question.questions.map((item, index) => {
@@ -299,10 +316,13 @@ export default function muxscope(pi: ExtensionAPI) {
     try {
       const socket = socketAndPid.slice(0, socketAndPid.lastIndexOf(","));
       const location = execFileSync("tmux", ["-S", socket, "display-message", "-p",
-        "-t", `${tmuxSession}:.${pane}`, "#{session_id}\x1f#{pane_id}\x1f#{session_name}\x1f#{window_index}: #{window_name}"],
+        "-t", `${tmuxSession}:.${pane}`, "#{session_id}\x1f#{pane_id}\x1f#{session_name}\x1f#{window_index}: #{window_name}\x1f#{pane_pid}\x1f#{@muxscope_storage}\x1f#{@muxscope_launch}"],
         { encoding: "utf8", timeout: 250, stdio: ["ignore", "pipe", "ignore"] }).replace(/\n$/, "").split("\x1f");
       if (location[0] === tmuxSession && location[1] === pane) {
-        project = location[2] ?? ""; tab = location[3] ?? "";
+        project = location.length === 7
+          ? managedProject(location[5], location[6], location[4]) ?? location[2]
+          : location[2] ?? "";
+        tab = location[3] ?? "";
       }
     } catch { /* A closed pane must not prevent journaling its final event. */ }
     const file = join(historyDir, `hook-omp-${process.pid}-${signal.process_start}.json`);

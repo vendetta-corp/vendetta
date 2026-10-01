@@ -11,7 +11,9 @@ mod icons;
 mod input;
 mod interactive;
 mod keys;
+mod launch_ui;
 mod lifecycle;
+mod managed;
 mod master_start;
 mod mcp;
 mod mcp_control;
@@ -64,6 +66,8 @@ enum Action {
     Snapshot,
     /// Serve local agent-control tools over MCP stdio.
     Mcp,
+    /// Start the configured Master through the shared guarded managed launcher.
+    MasterStart,
     /// Manage native UTC cron and one-time schedules and their Muxscope worker.
     Schedule {
         #[command(subcommand)]
@@ -146,6 +150,28 @@ fn main() -> Result<()> {
             Ok(())
         }
         Some(Action::Mcp) => mcp::run(tmux),
+        Some(Action::MasterStart) => {
+            anyhow::ensure!(
+                master_start::project(&tmux.socket)?
+                    == Some(config.messaging.master_project.as_str()),
+                "Master startup requires the configured messaging socket"
+            );
+            let start = config
+                .messaging
+                .master_start
+                .as_ref()
+                .context("Configure messaging.master_start before starting the Master")?;
+            let receipt = mcp_control::Control::new(tmux).call(
+                "start_master",
+                serde_json::json!({
+                    "project":config.messaging.master_project,
+                    "cwd":start.cwd,
+                    "command":start.command,
+                }),
+            )?;
+            println!("{}", receipt);
+            Ok(())
+        }
         Some(Action::Hud { command }) => hud::command(tmux, cli.config, command),
         Some(Action::Tabs { command }) => tabs::command(tmux, cli.config, command),
         _ => {

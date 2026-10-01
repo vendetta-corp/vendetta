@@ -36,6 +36,7 @@ actions! {
     Jump: "Enter explicit jump mode" => ["f"],
     Help: "Show shortcuts / return" => ["?"],
     Schedule: "Manage cron schedules" => ["s"],
+    NewAgent: "Launch a new agent in hidden storage" => ["n"],
     Preview: "Toggle right preview" => ["v"],
     PreviewEnter: "Toggle preview terminal focus" => ["Shift+Enter"],
     PreviewExit: "Return from terminal to navigation" => ["Alt+q"],
@@ -334,7 +335,8 @@ mod tests {
     use super::*;
     #[test]
     fn remapping_reserves_hints_and_rejects_collisions() {
-        let keys: Keys = toml::from_str("down = ['n']\njump_digits = '1234567890'").unwrap();
+        let keys: Keys =
+            toml::from_str("down = ['n']\nnew_agent = []\njump_digits = '1234567890'").unwrap();
         assert_eq!(
             keys.action(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::empty())),
             Some(Action::Down)

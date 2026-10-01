@@ -322,6 +322,20 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         def pane_ids():
             return set(tmux("list-panes", "-a", "-F", "#{pane_id}").splitlines())
 
+        def assert_managed(launch, project):
+            pane = launch["pane"]
+            location = tmux("display-message", "-p", "-t", pane,
+                            "#{socket_path}\t#{session_id}\t#{session_name}\t#{pane_pid}").split("\t")
+            assert location[0] == socket and location[2] == "muxscope-managed", location
+            owner = tmux("show-options", "-qv", "-t", location[1], "@muxscope_storage")
+            metadata = json.loads(tmux("show-options", "-pqv", "-t", pane, "@muxscope_launch"))
+            assert owner.startswith("v1-") and metadata["owner"] == owner, metadata
+            assert metadata["project"] == project, metadata
+            assert metadata["pid"] == int(location[3]), metadata
+            start = Path(f'/proc/{metadata["pid"]}/stat').read_text().rsplit(")", 1)[1].split()[19]
+            assert metadata["start"] == start, metadata
+            return location[1]
+
         def confirm_deletion():
             wait_for(lambda: "Delete selection" in screen(), "missing explicit deletion confirmation")
             text("yes")
@@ -467,10 +481,15 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
                         "pane": original_pane, "tmux_session": original, "project": name,
                         "title": title, "session_id": identity, "session_file": session_file}
             (history_dir / f"restore-{index}.json").write_text(json.dumps([archived]))
+            preserved_session = original
             if close_original:
                 tmux("kill-session", "-t", original)
                 # Same name, different session: restore must not attach to the impostor.
                 impostor = tmux("new-session", "-d", "-P", "-F", "#{session_id}", "-s", name, "sleep 300")
+                preserved_session = impostor
+            preserved_panes = tmux("list-panes", "-s", "-t", preserved_session,
+                                   "-F", "#{pane_id} #{pane_pid}").splitlines()
+            preserved_windows = tmux("list-windows", "-t", preserved_session, "-F", "#{window_id}").splitlines()
             extra = 'focus = "history"\n'
             if remapped:
                 extra += '[keys]\nconfirm = ["F5"]\nclose = ["F6"]\n'
@@ -490,11 +509,12 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
             assert launch["pane"] not in panes_before, "restore reused an existing shell pane"
             wait_for(lambda: current().endswith(launch["pane"]), "restore did not navigate to the launched pane")
             destination = tmux("display-message", "-p", "-t", launch["pane"], "#{session_id}")
-            if close_original:
-                assert destination not in (original, impostor), "restore used an unrelated/recreated-name session"
-            else:
-                assert destination == original, "restore did not create a window in its surviving original session"
-                assert original_pane in pane_ids(), "restore replaced the original window"
+            assert assert_managed(launch, name) == destination
+            assert destination != preserved_session, "restore launched in an ordinary project session"
+            assert tmux("list-panes", "-s", "-t", preserved_session,
+                        "-F", "#{pane_id} #{pane_pid}").splitlines() == preserved_panes
+            assert tmux("list-windows", "-t", preserved_session,
+                        "-F", "#{window_id}").splitlines() == preserved_windows
             os.kill(launch["pid"], 0)
             tmux("select-pane", "-t", launch["pane"], "-T", title)
 
@@ -511,7 +531,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
                      "restored conversation did not replace its archived process")
             key("q")
         assert transcript.read_text() == "owned omp sentinel\n"
-        print("PASS all native resume argv/cwd, remapped restore, surviving-session window, recreated-session isolation, and conversation dedupe")
+        print("PASS all native resume argv/cwd, remapped restore, managed storage, original-window preservation, and conversation dedupe")
 
         # Re-exiting a restored process must retain metadata absent from its hook.
         prior_omp = launches()[1]
@@ -538,6 +558,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         tmux("set-environment", "-gu", "MUXSCOPE_NATIVE_FIXTURE")
         assert relaunched["cwd"] == str(workdir), relaunched
         wait_for(lambda: current().endswith(relaunched["pane"]), "second restore did not navigate")
+        assert_managed(relaunched, "restore-origin-1")
         assert transcript.read_text() == "owned omp sentinel\n"
         print("PASS saved session filename/cwd, literal custom args and process-local env survive sparse-hook restore")
 
@@ -580,7 +601,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         assert_native_launch(restarted, "codex", ["resume", "restart-exact-conversation"])
         assert restarted["cwd"] == str(workdir), restarted
         wait_for(lambda: current().endswith(restarted["pane"]), "tree restore did not navigate")
-        assert tmux("display-message", "-p", "-t", restarted["pane"], "#{session_name}") == "restart-project"
+        assert_managed(restarted, "restart-project")
         assert tmux("display-message", "-p", "-t", unrelated_pane, "#{pane_pid}") == unrelated_pid, \
             "restore replaced the process in an unrelated reused session ID"
         assert tmux("display-message", "-p", "-t", unrelated_pane, "#{session_name}") == "unrelated"
@@ -659,6 +680,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         assert_native_launch(recovered, "omp", ["--resume", str(recovery_file)])
         assert recovered["cwd"] == str(workdir), recovered
         wait_for(lambda: current().endswith(recovered["pane"]), "recovered archive failed navigation")
+        assert_managed(recovered, "recovery-project")
         print("PASS legacy cwd-less archive restores using exact provider header metadata")
 
         # Both immediate-hint dispatch paths use the same archive opener as
@@ -684,10 +706,11 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
             assert_native_launch(launched, "codex", ["resume", hinted["session_id"]])
             assert launched["pane"] not in panes_before, "hint restored over a surviving pane"
             wait_for(lambda: current().endswith(launched["pane"]), "hint failed to open its restored conversation")
+            assert_managed(launched, hinted["project"])
         print("PASS direct and explicit immediate hints restore archives in history and tree")
 
-        # A leftover shell must not send tab 1's conversation to the active tab
-        # or create another window. Busy shells/processes remain untouched.
+        # Restores always get new managed panes. Historical shell/dead/split
+        # locations and busy processes remain untouched in their project session.
         current_server = tmux("display-message", "-p", "#{socket_path},#{pid}")
         server_pid = current_server.rsplit(",", 1)[1]
         current_server += "," + Path(f"/proc/{server_pid}/stat").read_text().rsplit(")", 1)[1].split()[19]
@@ -736,26 +759,21 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
             wait_for(lambda: current().endswith(restored["pane"]), "placement restore did not navigate")
             assert_native_launch(restored, "codex", ["resume", archived["session_id"]])
             assert restored["cwd"] == str(workdir), restored
-            destination = tmux("display-message", "-p", "-t", restored["pane"], "#{session_id}:#{window_index}")
+            destination = tmux("display-message", "-p", "-t", restored["pane"], "#{session_id}")
+            assert assert_managed(restored, project) == destination
+            assert destination != origin, f"{mode}: restore launched in the original project"
+            assert restored["pane"] not in {pane.split()[0] for pane in protected}, \
+                f"{mode}: reused a historical pane"
             windows_after = tmux("list-windows", "-t", origin, "-F", "#{window_id}").splitlines()
-            if mode in ("background", "busy"):
-                assert restored["pane"] != original_pane, f"{mode} process was replaced"
-                assert len(windows_after) == len(windows_before) + 1
-            else:
-                assert destination == origin + ":1", f"{mode}: restored tab 1 in {destination}"
-                if mode == "missing":
-                    assert len(windows_after) == len(windows_before) + 1
-                else:
-                    assert restored["pane"] == original_pane, f"{mode}: did not reuse the recorded pane"
-                    assert windows_after == windows_before, f"{mode}: restore added a tab"
+            assert windows_after == windows_before, f"{mode}: restore changed project windows"
             after = tmux("list-panes", "-s", "-t", origin, "-F", "#{pane_id} #{pane_pid}").splitlines()
-            for pane in protected:
-                if pane.split()[0] != restored["pane"]:
-                    assert pane in after, f"{mode}: changed an unrelated pane process"
+            assert after == protected, f"{mode}: restore moved or replaced an original pane"
+            if mode == "dead":
+                assert tmux("display-message", "-p", "-t", original_pane, "#{pane_dead}") == "1"
             assert tmux("display-message", "-p", "-t", last_pane, "#{pane_pid}") == last_pid
             if mode == "background":
                 os.kill(background_pid, 0)
-        print("PASS exact tab 1 placement with active tab 3, shell/dead/split reuse, missing tabs, restart and busy-job preservation")
+        print("PASS managed restore leaves original shell/dead/split/missing tabs and busy/background processes unchanged")
 
         # Project headers open ordinary sessions even when every conversation
         # is archived. They must not depend on provider resume metadata.

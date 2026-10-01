@@ -1,0 +1,308 @@
+use crate::{
+    keys::{Action, Keys},
+    session_profiles::Profile,
+    tmux::Tmux,
+};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::{
+    prelude::*,
+    widgets::{Block, Borders, Paragraph, Wrap},
+};
+use std::sync::mpsc;
+
+// Gemini and Aider remain discoverable, but have no shared launch policy.
+const PROVIDERS: [&str; 4] = ["codex", "omp", "claude", "opencode"];
+
+pub struct Dialog {
+    provider: usize,
+    project: String,
+    cwd: String,
+    profiles: Vec<Profile>,
+    profile: usize,
+    field: usize,
+    confirming: bool,
+    dispatched: bool,
+    receiver: Option<mpsc::Receiver<Result<String, String>>>,
+    error: String,
+}
+
+impl Dialog {
+    pub fn new(project: String, cwd: String, profiles: Vec<Profile>) -> Self {
+        Self {
+            provider: 0,
+            project,
+            cwd,
+            profiles,
+            profile: 0,
+            field: 0,
+            confirming: false,
+            dispatched: false,
+            receiver: None,
+            error: String::new(),
+        }
+    }
+
+    pub fn seed_provider(&mut self, provider: &str) {
+        self.provider = PROVIDERS
+            .iter()
+            .position(|candidate| *candidate == provider)
+            .unwrap_or(0);
+    }
+
+    fn arguments(&self) -> anyhow::Result<serde_json::Value> {
+        anyhow::ensure!(!self.project.trim().is_empty(), "Enter a project name");
+        anyhow::ensure!(
+            std::path::Path::new(&self.cwd).is_absolute(),
+            "Cwd must be absolute"
+        );
+        let mut value = serde_json::json!({"provider": PROVIDERS[self.provider], "project": self.project, "cwd": self.cwd});
+        if PROVIDERS[self.provider] == "omp" && self.profile > 0 {
+            value["session_profile"] = serde_json::to_value(&self.profiles[self.profile - 1])?;
+        }
+        Ok(value)
+    }
+
+    pub fn poll(&mut self) -> Option<Result<String, String>> {
+        let result = match self.receiver.as_ref()?.try_recv() {
+            Ok(result) => result,
+            Err(mpsc::TryRecvError::Empty) => return None,
+            Err(mpsc::TryRecvError::Disconnected) => Err("Launch worker disconnected".into()),
+        };
+        self.receiver = None;
+        if let Err(error) = &result {
+            self.error = format!("{error}\nLaunch may have started. Inspect before trying again.");
+        }
+        Some(result)
+    }
+
+    pub fn paste(&mut self, text: &str) {
+        if self.dispatched || self.confirming {
+            return;
+        }
+        match self.field {
+            1 => self.project.push_str(text),
+            2 => self.cwd.push_str(text),
+            _ => {}
+        }
+    }
+
+    // Returns true only when the dialog can be dismissed. Dispatch is one-shot:
+    // errors may be uncertain and must never turn Enter into a duplicate launch.
+    pub fn key(&mut self, key: KeyEvent, keys: &Keys, tmux: &Tmux) -> bool {
+        let action = keys.action(key);
+        if self.receiver.is_some() {
+            return false;
+        }
+        if matches!(action, Some(Action::Cancel | Action::Abort)) {
+            return true;
+        }
+        if self.dispatched {
+            return false;
+        }
+        if self.confirming {
+            if action == Some(Action::Confirm) {
+                match self.arguments() {
+                    Ok(arguments) => {
+                        let (sender, receiver) = mpsc::channel();
+                        let tmux = tmux.clone();
+                        self.dispatched = true;
+                        self.receiver = Some(receiver);
+                        std::thread::spawn(move || {
+                            let result = crate::mcp_control::Control::new(tmux)
+                                .call("create_agent", arguments)
+                                .and_then(|value| {
+                                    value["target"].as_str().map(str::to_owned).ok_or_else(|| {
+                                        anyhow::anyhow!("Launch receipt has no exact target")
+                                    })
+                                })
+                                .map_err(|error| error.to_string());
+                            let _ = sender.send(result);
+                        });
+                    }
+                    Err(error) => {
+                        self.error = error.to_string();
+                        self.confirming = false;
+                    }
+                }
+            }
+            return false;
+        }
+        let editing = matches!(self.field, 1 | 2);
+        if editing
+            && let KeyCode::Char(c) = key.code
+            && !key
+                .modifiers
+                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+        {
+            self.paste(&c.to_string());
+            return false;
+        }
+        match action {
+            Some(Action::NextProject) => self.field = (self.field + 1) % 4,
+            Some(Action::PreviousProject) => self.field = (self.field + 3) % 4,
+            Some(Action::Backspace) if editing => {
+                if self.field == 1 {
+                    self.project.pop();
+                } else {
+                    self.cwd.pop();
+                }
+            }
+            Some(Action::Expand | Action::Down | Action::Collapse | Action::Up) => {
+                let backwards = matches!(action, Some(Action::Collapse | Action::Up));
+                if self.field == 0 {
+                    let count = PROVIDERS.len();
+                    self.provider = (self.provider + if backwards { count - 1 } else { 1 }) % count;
+                }
+                if self.field == 3 {
+                    let count = self.profiles.len() + 1;
+                    self.profile = (self.profile + if backwards { count - 1 } else { 1 }) % count;
+                }
+            }
+            Some(Action::Confirm) => match self.arguments() {
+                Ok(_) => {
+                    self.confirming = true;
+                    self.error.clear();
+                }
+                Err(error) => self.error = error.to_string(),
+            },
+            _ => {}
+        }
+        false
+    }
+
+    pub fn draw(&self, frame: &mut Frame, keys: &Keys) {
+        let block = Block::default().borders(Borders::ALL).title("New agent");
+        let inner = block.inner(frame.area());
+        frame.render_widget(block, frame.area());
+        let profile = if PROVIDERS[self.provider] != "omp" {
+            "OMP only"
+        } else if self.profile == 0 {
+            "Existing environment"
+        } else {
+            &self.profiles[self.profile - 1].name
+        };
+        let fields = [
+            ("Provider", PROVIDERS[self.provider]),
+            ("Project", self.project.as_str()),
+            ("Cwd", self.cwd.as_str()),
+            ("Profile", profile),
+        ];
+        let field_height = if self.error.is_empty() { 4 } else { 1 };
+        let areas = Layout::vertical([
+            Constraint::Length(field_height),
+            Constraint::Min(1),
+            Constraint::Length(1),
+        ])
+        .split(inner);
+        let lines: Vec<Line> = fields
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| self.error.is_empty() || *i == self.field)
+            .map(|(i, (label, value))| {
+                let prefix = format!("{} {label}: ", if i == self.field { ">" } else { " " });
+                let available = (inner.width as usize).saturating_sub(prefix.len());
+                let suffix: String = value
+                    .chars()
+                    .rev()
+                    .take(available)
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .rev()
+                    .collect();
+                Line::styled(
+                    format!("{prefix}{suffix}"),
+                    if i == self.field {
+                        Style::default().fg(Color::Cyan)
+                    } else {
+                        Style::default()
+                    },
+                )
+            })
+            .collect();
+        frame.render_widget(Paragraph::new(lines), areas[0]);
+        let status = if self.receiver.is_some() {
+            "Launching; waiting for receipt".to_owned()
+        } else if !self.error.is_empty() {
+            self.error.clone()
+        } else if self.confirming {
+            format!("Launch now? {} confirms", keys.label(Action::Confirm))
+        } else {
+            format!(
+                "{} fields; {}/{} choices",
+                keys.label(Action::NextProject),
+                keys.label(Action::Collapse),
+                keys.label(Action::Expand)
+            )
+        };
+        frame.render_widget(Paragraph::new(status).wrap(Wrap { trim: false }), areas[1]);
+        let controls = if self.receiver.is_some() {
+            "Waiting; do not retry".into()
+        } else if self.dispatched {
+            format!("{} close; inspect before retry", keys.label(Action::Cancel))
+        } else {
+            format!(
+                "{} review · {} cancel",
+                keys.label(Action::Confirm),
+                keys.label(Action::Cancel)
+            )
+        };
+        frame.render_widget(Paragraph::new(controls), areas[2]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn invalid_input_cannot_reach_launch_confirmation() {
+        let keys = Keys::default();
+        let tmux = Tmux {
+            socket: "/unused".into(),
+        };
+        let mut dialog = Dialog::new("project".into(), "relative".into(), vec![]);
+        dialog.key(
+            KeyEvent::new(KeyCode::Enter, KeyModifiers::empty()),
+            &keys,
+            &tmux,
+        );
+        assert!(!dialog.confirming && !dialog.dispatched && dialog.receiver.is_none());
+        assert_eq!(dialog.error, "Cwd must be absolute");
+        dialog.cwd = "/tmp".into();
+        dialog.project = "  ".into();
+        dialog.key(
+            KeyEvent::new(KeyCode::Enter, KeyModifiers::empty()),
+            &keys,
+            &tmux,
+        );
+        assert!(!dialog.confirming && !dialog.dispatched && dialog.receiver.is_none());
+        assert_eq!(dialog.error, "Enter a project name");
+    }
+
+    #[test]
+    fn cancelled_review_and_uncertain_result_do_not_dispatch() {
+        let keys = Keys::default();
+        let tmux = Tmux {
+            socket: "/unused".into(),
+        };
+        let mut dialog = Dialog::new("project".into(), "/tmp".into(), vec![]);
+        assert!(!dialog.key(
+            KeyEvent::new(KeyCode::Enter, KeyModifiers::empty()),
+            &keys,
+            &tmux
+        ));
+        assert!(dialog.confirming && !dialog.dispatched);
+        assert!(dialog.key(
+            KeyEvent::new(KeyCode::Esc, KeyModifiers::empty()),
+            &keys,
+            &tmux
+        ));
+        dialog.dispatched = true;
+        dialog.confirming = false;
+        assert!(!dialog.key(
+            KeyEvent::new(KeyCode::Enter, KeyModifiers::empty()),
+            &keys,
+            &tmux
+        ));
+        assert!(dialog.receiver.is_none());
+    }
+}

@@ -31,6 +31,23 @@ function identifier(value: unknown): value is string {
   return typeof value === "string" && value.length > 0;
 }
 
+// Mirror managed.rs provenance validation. Names and cwd never prove ownership.
+function managedProject(owner: string, metadata: string, rootPid: string): string | undefined {
+  try {
+    if (!/^v1-[\da-fA-F-]{36}$/.test(owner) || !/^[1-9]\d*$/.test(rootPid)) return;
+    const saved = JSON.parse(metadata);
+    if (!saved || typeof saved !== "object" || Array.isArray(saved)
+      || Object.keys(saved).sort().join(",") !== "owner,pid,project,start"
+      || saved.owner !== owner || saved.pid !== Number(rootPid)
+      || typeof saved.start !== "string" || !saved.start
+      || typeof saved.project !== "string" || !saved.project
+      || /[\u0000-\u001f\u007f-\u009f]/.test(saved.project)) return;
+    const stat = readFileSync(`/proc/${rootPid}/stat`, "utf8");
+    const start = stat.slice(stat.lastIndexOf(")") + 1).trim().split(/\s+/)[19];
+    if (start && start === saved.start) return saved.project;
+  } catch { /* Stale, malformed, or inaccessible provenance falls back to tmux. */ }
+}
+
 const muxscope: Plugin = async ({ client, directory }) => {
   // Server plugins run inside the local TUI's Bun Worker (same PID), or inside
   // `opencode serve`. Never use ppid: it would identify a shell, not the agent.
@@ -299,11 +316,14 @@ const muxscope: Plugin = async ({ client, directory }) => {
     try {
       const socket = tmuxIdentity.server.split(",").slice(0, -3).join(",");
       const location = execFileSync("tmux", ["-S", socket, "display-message", "-p",
-        "-t", `${tmuxIdentity.tmux_session}:${tmuxIdentity.pane}`,
-        "#{session_id}\t#{session_name}\t#{window_index}: #{window_name}\t#{pane_title}"],
-        { encoding: "utf8", timeout: 250, stdio: ["ignore", "pipe", "ignore"] }).trimEnd().split("\t");
-      if (location[0] === tmuxIdentity.tmux_session) {
-        project = location[1] ?? ""; tab = location[2] ?? ""; title = location.slice(3).join("\t");
+        "-t", `${tmuxIdentity.tmux_session}:.${tmuxIdentity.pane}`,
+        "#{session_id}\x1f#{pane_id}\x1f#{session_name}\x1f#{window_index}: #{window_name}\x1f#{pane_title}\x1f#{pane_pid}\x1f#{@muxscope_storage}\x1f#{@muxscope_launch}"],
+        { encoding: "utf8", timeout: 250, stdio: ["ignore", "pipe", "ignore"] }).replace(/\n$/, "").split("\x1f");
+      if (location[0] === tmuxIdentity.tmux_session && location[1] === tmuxIdentity.pane) {
+        project = location.length === 8
+          ? managedProject(location[6], location[7], location[5]) ?? location[2]
+          : location[2] ?? "";
+        tab = location[3] ?? ""; title = location[4] ?? "";
       }
     } catch { /* Final events remain durable after their pane closes. */ }
     const historyDir = join(dir, "history");

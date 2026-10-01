@@ -307,6 +307,9 @@ pub fn record_hook(signal: &HookState) -> Result<()> {
             {
                 entry.project = project.into();
                 entry.tab = tab.into();
+                if let Ok(Some(project)) = tmux.managed_project(&entry.pane) {
+                    entry.project = project;
+                }
             }
         }
         // A delayed hook may belong to a previous process or conversation in
@@ -875,7 +878,7 @@ pub(crate) fn live_entries(server: &str, panes: &[Pane]) -> Vec<Entry> {
                 } else {
                     agent.title.clone()
                 },
-                project: pane.session_name.clone(),
+                project: pane.project().to_owned(),
                 tab: format!("{}: {}", pane.window_index, pane.window_name),
             }
         })
@@ -987,6 +990,7 @@ mod tests {
         let pane = Pane {
             session: old.tmux_session.clone(),
             session_name: old.project.clone(),
+            managed_project: None,
             attached: true,
             activity: 0,
             window: "@1".into(),
@@ -1341,7 +1345,8 @@ mod tests {
         append(dir.path(), "hook", &archived).unwrap();
         let pane = Pane {
             session: "$7".into(),
-            session_name: "restored project".into(),
+            session_name: "muxscope-managed".into(),
+            managed_project: Some("restored project".into()),
             attached: true,
             activity: 0,
             window: "@8".into(),
@@ -1379,6 +1384,7 @@ mod tests {
         assert!(!entries[0].exited);
         assert_eq!(entries[0].server, current.server);
         assert_eq!(entries[0].pane, "%9");
+        assert_eq!(entries[0].tmux_session, "$7");
         assert_eq!(entries[0].project, "restored project");
         assert_eq!(entries[0].session_file, archived.session_file);
     }

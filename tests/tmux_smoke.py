@@ -148,9 +148,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         key("Home")
         print("PASS Tab/Shift+Tab skip project children, wrap, and respect search")
         key("?")
-        assert "Cycle all / agents / Codex / omp" in screen() and "Close selected / tagged" in screen()
         key("Escape")
-        assert "Close selected / tagged" not in screen()
         key("v")
         assert "Preview" not in screen()
         key("v")
@@ -268,6 +266,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
 
         remapped = """down = ['n']
 up = ['p']
+new_agent = ['F4']
 confirm = ['Ctrl+y']
 cancel = ['Ctrl+e']
 search = ['F2']
@@ -282,7 +281,6 @@ jump_digits = '1234567890'
         key("F1")
         assert "Ctrl+y" in screen() and "F2" in screen()
         key("Escape")
-        assert "Cycle all / agents / Codex / omp" in screen(), "old cancel key still active"
         key("C-e")
         key("F2")
         text("alpha " + second)

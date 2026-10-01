@@ -168,7 +168,11 @@ def main():
             arguments += ['--session-id', session_id] if session_id else ['--new']
             if session_file:
                 arguments += ['--session-file', str(session_file)]
-            return schedule(*arguments)
+            result = schedule(*arguments)
+            persisted = next(row['schedule'] for row in schedule('list')
+                             if row['schedule']['id'] == identifier)
+            assert persisted['tmux_session'] == target, persisted
+            return result
 
         def dispatch(identifier):
             result = schedule('run-now', '--id', identifier)
@@ -189,11 +193,48 @@ def main():
             return set(subprocess.check_output(tmux + ['list-panes', '-a', '-F', '#{pane_id}'],
                                                env=env, text=True).splitlines())
 
+        def pane_location(pane):
+            return subprocess.check_output(tmux + [
+                'display-message', '-p', '-t', pane,
+                '#{socket_path}\t#{session_id}\t#{session_name}\t#{session_attached}'],
+                env=env, text=True).strip().split('\t')
+
+        def assert_managed(agent, project):
+            actual_socket, session, name, attached = pane_location(agent['pane'])
+            assert actual_socket == socket, agent
+            assert name == 'muxscope-managed' and attached == '0', (name, attached)
+            assert agent['project'] == project, agent
+            owner = subprocess.check_output(tmux + [
+                'show-options', '-qv', '-t', session, '@muxscope_storage'],
+                env=env, text=True).strip()
+            metadata = json.loads(subprocess.check_output(tmux + [
+                'show-options', '-pqv', '-t', agent['pane'], '@muxscope_launch'],
+                env=env, text=True))
+            assert owner.startswith('v1-') and metadata['owner'] == owner, metadata
+            assert metadata['project'] == project, metadata
+            pid = subprocess.check_output(tmux + [
+                'display-message', '-p', '-t', agent['pane'], '#{pane_pid}'],
+                env=env, text=True).strip()
+            assert metadata['pid'] == int(pid), metadata
+            start = Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[19]
+            assert metadata['start'] == start, metadata
+            return session
+
         def assert_native_arguments(agent, arguments):
             launches = [json.loads(line) for line in launch_log.read_text().splitlines()]
             launch = next(item for item in launches if item['pid'] == agent['pid'])
             assert launch['argv'] == arguments, launch
             assert launch['cwd'] == str(directory / 'project'), launch
+
+        def assert_receipt(identifier, agent):
+            records = schedule('history', '--id', identifier)
+            receipt = next(record['receipt'] for record in records
+                           if record['receipt']['session_id'] == agent['session_id'])
+            target = subprocess.check_output(tmux + [
+                'display-message', '-p', '-t', agent['pane'],
+                '#{session_id}:#{window_id}.#{pane_id}'], env=env, text=True).strip()
+            assert receipt['target'] == target, receipt
+            assert receipt['tmux_session'] == agent['project'], receipt
 
         def transcript(session_id):
             for path in (directory / 'sessions').rglob('*.jsonl'):
@@ -222,6 +263,8 @@ def main():
                                                   and item['state'] in ('idle', 'input')), None),
                                     'Owned OMP did not become ready')
                 session_id = original['session_id']
+                original_location = pane_location(original['pane'])
+                assert original_location[2] == 'owned-live', original_location
                 literal = 'Owned cron literal #{pane_id}; $(false) "quotes" \\ λ\nSecond exact line.'
                 before = pane_set()
                 add('live', literal, session_id, target='must-not-be-created')
@@ -230,6 +273,8 @@ def main():
                 current = wait_for(lambda: ready(session_id), 'Live OMP did not finish')
                 assert (current['pid'], current['pane']) == (original['pid'], original['pane'])
                 assert pane_set() == before, 'Live identity was moved or duplicated'
+                assert pane_location(current['pane']) == original_location, 'Manual agent was moved'
+                assert_receipt('live', current)
                 remove('live')
                 print('PASS existing live durable identity wins placement; literal model input once')
 
@@ -244,6 +289,8 @@ def main():
                 received(queued, 1, running=True)
                 current = wait_for(lambda: ready(session_id), 'Queued scheduled input did not finish')
                 assert current['pane'] == original['pane'] and pane_set() == before
+                assert pane_location(current['pane']) == original_location, 'Running manual agent was moved'
+                assert_receipt('running', current)
                 remove('running')
                 print('PASS real running OMP consumes scheduled input once via native queue')
 
@@ -252,17 +299,32 @@ def main():
                 wait_for(lambda: not Path(f'/proc/{current["pid"]}').exists(), 'Owned OMP did not exit')
                 subprocess.run(tmux + ['new-session', '-d', '-s', 'owned-placement'], env=env, check=True)
                 placement = pane_set()
+                placement_windows = subprocess.check_output(
+                    tmux + ['list-windows', '-t', '=owned-placement', '-F', '#{window_id}'],
+                    env=env, text=True).splitlines()
+                placement_processes = subprocess.check_output(
+                    tmux + ['list-panes', '-s', '-t', '=owned-placement', '-F', '#{pane_id} #{pane_pid}'],
+                    env=env, text=True).splitlines()
                 resume_prompt = 'Owned stopped exact identity resume.'
                 add('resume', resume_prompt, session_id, session_file)
                 dispatch('resume')
                 received(resume_prompt, 1)
                 resumed = wait_for(lambda: ready(session_id), 'Exact stopped session did not resume')
                 assert resumed['project'] == 'owned-placement', resumed
+                storage = assert_managed(resumed, 'owned-placement')
+                assert_receipt('resume', resumed)
                 assert resumed['pid'] != current['pid'], 'Resume reused dead process identity'
                 assert_native_arguments(resumed, ['--resume', str(session_file)])
                 assert placement < pane_set(), 'Resume did not preserve existing tmux placement'
+                assert resumed['pane'] not in placement, 'Resume reused an existing project pane'
+                assert subprocess.check_output(
+                    tmux + ['list-windows', '-t', '=owned-placement', '-F', '#{window_id}'],
+                    env=env, text=True).splitlines() == placement_windows
+                assert subprocess.check_output(
+                    tmux + ['list-panes', '-s', '-t', '=owned-placement', '-F', '#{pane_id} #{pane_pid}'],
+                    env=env, text=True).splitlines() == placement_processes
                 remove('resume')
-                print('PASS stopped exact session resumes into existing tmux session')
+                print('PASS stopped exact session resumes in detached storage without changing project windows')
 
                 missing = str(uuid.uuid4())
                 add('missing', 'Must never reach a model.', missing,
@@ -293,13 +355,18 @@ def main():
                                                    and item['state'] in ('idle', 'input')), None),
                                      'New mode did not produce a fresh ready session')
                     assert_native_arguments(fresh, [])
+                    assert assert_managed(fresh, 'owned-fresh') == storage
+                    assert_receipt('fresh', fresh)
+                    assert subprocess.run(tmux + ['has-session', '-t', '=owned-fresh'],
+                                          env=env, capture_output=True).returncode != 0, \
+                        'New managed launch created a logical-project tmux session'
                     fresh_ids.append(fresh['session_id'])
                 assert len(set(fresh_ids)) == 2 and session_id not in fresh_ids
                 remove('fresh')
-                print('PASS new mode creates distinct durable sessions each occurrence and reuses tmux')
+                print('PASS new mode creates distinct durable sessions each occurrence in shared managed storage')
 
-                # Remove only the owned target server session; its exact durable
-                # conversation must recreate the missing placement on next dispatch.
+                # Removing the ordinary project session must not affect managed
+                # storage or recreate a project window on the next exact resume.
                 assert call('close_agent', {'id': resumed['id']})['terminated']
                 wait_for(lambda: not Path(f'/proc/{resumed["pid"]}').exists(), 'Resumed OMP did not exit')
                 subprocess.run(tmux + ['kill-session', '-t', '=owned-placement'], env=env, check=True)
@@ -307,11 +374,16 @@ def main():
                 add('recreate', recreate_prompt, session_id, session_file)
                 dispatch('recreate')
                 received(recreate_prompt, 1)
-                recreated = wait_for(lambda: ready(session_id), 'Missing tmux placement was not recreated')
+                recreated = wait_for(lambda: ready(session_id), 'Exact conversation did not resume')
                 assert recreated['project'] == 'owned-placement'
                 assert_native_arguments(recreated, ['--resume', str(session_file)])
+                assert assert_managed(recreated, 'owned-placement') == storage
+                assert_receipt('recreate', recreated)
+                assert subprocess.run(tmux + ['has-session', '-t', '=owned-placement'],
+                                      env=env, capture_output=True).returncode != 0, \
+                    'Resume recreated an ordinary project session'
                 remove('recreate')
-                print('PASS exact resume recreates missing owned tmux session')
+                print('PASS exact resume retains logical project without recreating its ordinary session')
 
                 # tmux retains its socket inode after normal server shutdown.
                 # Socket existence must not be mistaken for a running server.
@@ -334,6 +406,8 @@ def main():
                 recreated = wait_for(lambda: ready(session_id), 'Stopped tmux server was not recreated')
                 assert recreated['project'] == 'owned-placement'
                 assert_native_arguments(recreated, ['--resume', str(session_file)])
+                assert_managed(recreated, 'owned-placement')
+                assert_receipt('server-recreate', recreated)
                 remove('server-recreate')
                 print('PASS exact resume recreates stopped tmux server with stale socket inode')
 
@@ -367,6 +441,8 @@ def main():
                 clock_agent = wait_for(lambda: ready(session_id), 'Cron restored OMP did not finish')
                 assert clock_agent['pid'] != recreated['pid'], 'Cron reused a dead process'
                 assert_native_arguments(clock_agent, ['--resume', str(session_file)])
+                assert_managed(clock_agent, 'owned-placement')
+                assert_receipt('clock', clock_agent)
                 # Worker, multiple independent ticks and restart all share the same
                 # durable claim: no replay of this already-observed occurrence.
                 with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
@@ -407,6 +483,7 @@ def main():
                 once_record = next(row for row in schedule('list') if row['schedule']['id'] == 'once')
                 assert once_record['schedule']['enabled'] is False
                 assert datetime.fromisoformat(once_record['last_claimed_at']) == one_at
+                assert once_record['schedule']['tmux_session'] == 'owned-placement'
                 assert once_record['last_outcome']['status'] == 'succeeded'
                 once_history = schedule('history', '--id', 'once')
                 assert datetime.fromisoformat(once_history[0]['scheduled_at']) == one_at
@@ -461,6 +538,17 @@ def main():
                             assert record['session_id'] == session_id, record
                             assert record['receipt']['session_id'] == session_id, record
                             assert record['receipt']['provider'] == 'omp', record
+                        if identifier != 'missing':
+                            receipt = record['receipt']
+                            if identifier in ('live', 'running'):
+                                assert receipt['placement'] == 'existing_live_agent', receipt
+                            else:
+                                assert receipt['tmux_session'] == (
+                                    'owned-fresh' if identifier == 'fresh' else 'owned-placement'), receipt
+                                assert receipt['target'].startswith('$'), receipt
+                                assert receipt['target'].split(':', 1)[0] != receipt['tmux_session'], receipt
+                                assert receipt['placement'] == (
+                                    'existing_live_agent' if identifier in ('once', 'overdue') else 'managed'), receipt
                 assert histories['missing'][0]['error'], histories['missing']
                 assert histories['missing'][0]['session_id'] == missing
                 assert {record['receipt']['session_id'] for record in histories['fresh']} == set(fresh_ids)

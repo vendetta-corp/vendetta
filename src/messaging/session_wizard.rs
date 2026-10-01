@@ -33,7 +33,6 @@ pub(super) struct Launch {
 struct Project {
     name: String,
     cwd: PathBuf,
-    handle: Option<String>,
 }
 
 #[derive(Clone, Copy)]
@@ -125,23 +124,45 @@ impl Router {
             .context("Invalid tmux session list")?;
         ensure!(entries.len() <= LIMIT, "Too many tmux sessions");
         let mut projects = Vec::new();
+        let history = self.call("list_history", json!({}))?;
+        for entry in history["entries"]
+            .as_array()
+            .context("Invalid project history")?
+        {
+            let Some(name) = entry["project"].as_str() else {
+                continue;
+            };
+            let Some(cwd) = entry["cwd"].as_str() else {
+                continue;
+            };
+            if name != self.master_project
+                && !projects
+                    .iter()
+                    .any(|project: &Project| project.name == name)
+                && bounded(name, 256)
+                && directory(Path::new(cwd)).is_ok()
+            {
+                projects.push(Project {
+                    name: name.into(),
+                    cwd: cwd.into(),
+                });
+            }
+        }
         for entry in entries {
             let name = entry["tmux_session_name"]
                 .as_str()
                 .context("Missing session name")?;
-            if name == self.master_project {
+            if name == self.master_project
+                || entry["managed_storage"] == true
+                || projects.iter().any(|project| project.name == name)
+            {
                 continue;
             }
-            let handle = entry["id"].as_str().context("Missing session handle")?;
             let cwd = entry["cwd"].as_str().context("Missing session directory")?;
-            ensure!(
-                bounded(name, 256) && bounded(handle, 256),
-                "Invalid session identity"
-            );
+            ensure!(bounded(name, 256), "Invalid session identity");
             projects.push(Project {
                 name: name.to_owned(),
                 cwd: PathBuf::from(cwd),
-                handle: Some(handle.to_owned()),
             });
         }
         ensure!(projects.len() <= LIMIT, "Too many projects");
@@ -577,7 +598,6 @@ impl Router {
                 directory(Path::new(text)).ok().map(|cwd| Project {
                     name: label(&cwd),
                     cwd,
-                    handle: None,
                 })
             } else if matches.len() == 1 {
                 let mut project = matches[0].clone();
@@ -652,13 +672,8 @@ impl Router {
         let profile = Some(wizard.profile.and_then(|i| wizard.profiles.get(i))
             .map(|p| json!({"name":p.name,"description":p.description,"skills":p.skills,"tools":p.tools,"model":p.model}))
             .unwrap_or_else(|| json!({"name":"default","description":"Existing OMP environment","skills":null,"tools":null,"model":null})));
-        let mut args =
+        let args =
             json!({"provider":"omp", "project":project.name, "cwd":cwd, "session_profile":profile});
-        if let Some(handle) = project.handle {
-            args["tmux_session"] = json!(handle);
-        } else {
-            args["new_session_name"] = json!(project.name);
-        }
         self.state.session_launches.push(Launch {
             destination: wizard.destination.clone(),
             profile,

@@ -153,7 +153,7 @@ fn rows(items: &[RankedAgent<'_>]) -> Vec<Row> {
             label: clipped(
                 &format!(
                     "{}:{} {}",
-                    item.pane.session_name,
+                    item.pane.project(),
                     item.pane.window_index,
                     if item.agent.title.is_empty() {
                         &item.pane.window_name
@@ -347,6 +347,7 @@ mod tests {
         Pane {
             session: "$1".into(),
             session_name: "project".into(),
+            managed_project: None,
             attached: true,
             activity: 1,
             window: format!("@{pid}"),

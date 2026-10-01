@@ -517,6 +517,19 @@ def main():
                     assert not result.get('isError'), result
                     return json.loads(result['content'][0]['text'])
 
+                def manual_windows(session):
+                    return subprocess.check_output(tmux + [
+                        'list-windows', '-t', session,
+                        '-F', '#{window_id}:#{window_index}:#{window_name}:#{window_active}'],
+                        env=env, text=True)
+
+                def assert_managed(agent, project):
+                    assert agent['project'] == project, agent
+                    assert subprocess.check_output(tmux + [
+                        'display-message', '-p', '-t', agent['pane'],
+                        '#{session_name}:#{session_attached}:#{socket_path}'],
+                        env=env, text=True).strip() == f'muxscope-managed:0:{socket}'
+
                 def ready(pane):
                     return next((a for a in call('list_agents')['agents']
                                  if a['pane'] == pane and a['state'] in ('idle', 'input')), None)
@@ -530,6 +543,7 @@ def main():
                     wait_for(lambda: len(model_requests) == index, 'Seed did not reach local model')
                     wait_for(lambda: ready(pane), 'Seed did not finish')
                 seeds = [next(a for a in call('list_agents')['agents'] if a['pane'] == pane) for pane in panes]
+                assert all(a['project'] == 'lifecycle' for a in seeds), seeds
                 ids = [a['session_id'] for a in seeds]
                 assert all(ids) and ids[0] != ids[1]
                 transcripts = {p: p.read_bytes() for p in (root / 'sessions').rglob('*.jsonl')}
@@ -669,12 +683,16 @@ def main():
                 assert all(p.exists() and p.read_bytes().startswith(data) for p, data in transcripts.items())
                 assert not any(m == 'deleteForumTopic' for m, _ in api_requests)
                 print('PASS /stop confirmed process exit with exited history, topic and transcripts retained')
+                preserved_windows = manual_windows('lifecycle')
                 accepted_sequence = inject(PROMPT)
                 resumed = wait_for(lambda: next((a for a in status()['agents'] if a['session_id'] == ids[0]
                                                 and a['state'] in ('idle', 'input')), None), 'Exact resume failed')
                 wait_for(lambda: any(m == 'sendMessage' and 'OWNED_LIFECYCLE_REPLY_3' in p['text']
                                      for m, p in api_requests), 'Resumed final not delivered')
                 assert resumed['pid'] != target['pid']
+                assert resumed['pane'] != target['pane'], 'Restore reused the original manual pane'
+                assert_managed(resumed, 'lifecycle')
+                assert manual_windows('lifecycle') == preserved_windows, 'Restore changed manual project windows'
                 assert len(model_requests) == 3, 'Prompt was replayed'
                 user = next(m for m in reversed(model_requests[2]['messages']) if m['role'] == 'user')['content']
                 assert (user == PROMPT if isinstance(user, str) else
@@ -1337,11 +1355,12 @@ def main():
 
                 # A configured Master is a singleton even during concurrent startup.
                 master_shell = subprocess.check_output(tmux + [
-                    'new-session', '-d', '-P', '-F', '#{pane_id}', '-s', 'owned-master',
+                    'new-session', '-d', '-P', '-F', '#{pane_id}', '-s', 'owned-master', '-n', 'manual-master-shell',
                     '-c', str(root / 'project'), '/bin/sh', '-i'], env=env, text=True).strip()
                 wait_for(lambda: subprocess.check_output(tmux + [
                     'display-message', '-p', '-t', master_shell, '#{pane_current_command}'],
                     env=env, text=True).strip() == 'sh', 'Owned Master shell did not become idle')
+                master_windows = manual_windows('owned-master')
                 create = {'provider': 'omp', 'project': 'owned-master', 'cwd': str(root / 'project')}
                 with (root / 'second-mcp.log').open('wb') as second_log:
                     other_rpc = tmux_mcp.Rpc(socket, env, second_log, lambda: None)
@@ -1359,6 +1378,11 @@ def main():
                         assert sum(not result.get('isError') for result in results) == 1, results
                         rejected = next(result for result in results if result.get('isError'))
                         assert 'master' in rejected['content'][0]['text'].lower(), rejected
+                        receipt = next(result['structuredContent'] for result in results
+                                       if not result.get('isError'))
+                        assert receipt['placement'] == 'managed', receipt
+                        assert_managed(receipt, 'owned-master')
+                        assert manual_windows('owned-master') == master_windows
                     finally:
                         other_rpc.close()
 
@@ -1377,6 +1401,8 @@ def main():
 
                 def seed_master(prompt):
                     agent = wait_for(live_master, 'Singleton Master did not become ready')
+                    assert_managed(agent, 'owned-master')
+                    assert manual_windows('owned-master') == master_windows
                     wait_for(lambda: call('read_agent', {
                         'id': agent['id'], 'lines': 1, 'check_input': True}).get('input_ready'),
                         'Master native input bridge did not become ready')
@@ -1578,10 +1604,11 @@ def main():
 
                 # Picker entries must come from real tmux sessions, not configured projects.
                 subprocess.run(tmux + ['new-session', '-d', '-s', 'wizard-project',
-                                       '-c', str(root / 'project'), '/bin/sh'], env=env, check=True)
+                                       '-n', 'wizard-shell', '-c', str(root / 'project'), '/bin/sh'], env=env, check=True)
                 project_session_id = subprocess.check_output(
                     tmux + ['display-message', '-p', '-t', '=wizard-project:',
                             '#{session_id}'], env=env, text=True).strip()
+                project_windows = manual_windows(project_session_id)
                 smoke = start_wizard_router()
                 wait_for(bound_master, 'Wizard startup lost original Master')
                 master_topic = thread_id
@@ -1593,6 +1620,9 @@ def main():
                 assert not any(button['text'] == 'owned-master'
                                for row in project_menu['reply_markup']['inline_keyboard']
                                for button in row), 'Master project was offered for a new worker session'
+                assert not any(button['text'] == 'muxscope-managed'
+                               for row in project_menu['reply_markup']['inline_keyboard']
+                               for button in row), 'Physical managed storage leaked into project choices'
                 click('wizard-project')
                 click('reader')
                 launch_menu = wait_for(lambda: menu('Start'), 'Launch confirmation missing')
@@ -1613,7 +1643,9 @@ def main():
                 assert len(model_requests) == baseline, 'Wizard injected a hidden model prompt'
                 assert live_master()['process_key'] == original_process
                 assert Path(created['cwd']).resolve() == root / 'project'
-                assert created['tmux_session_id'] == project_session_id
+                assert_managed(created, 'wizard-project')
+                assert created['tmux_session_id'] != project_session_id
+                assert manual_windows(project_session_id) == project_windows
                 inject(confirmation=launch_menu, choice='Start')
                 assert len(call('list_agents')['agents']) == before + 1, 'Launch button replay duplicated agent'
                 topic = next(t for t in status()['topics'] if t['conversation_key'] == created['conversation_key'])
@@ -1633,6 +1665,9 @@ def main():
                 restored = wait_for(lambda: wizard_agent('wizard-project'), 'Profiled conversation did not restore')
                 assert restored['session_id'] == created['session_id']
                 assert restored['pid'] != created['pid']
+                assert restored['pane'] != created['pane'], 'Profile restore reused original managed pane'
+                assert_managed(restored, 'wizard-project')
+                assert manual_windows(project_session_id) == project_windows
                 wait_for(lambda: len(model_requests) == baseline + 2, 'Profiled resume missed model')
                 tools = {tool['function']['name'] for tool in model_requests[-1].get('tools', [])}
                 assert 'read' in tools and 'write' not in tools, tools
@@ -1655,7 +1690,9 @@ def main():
                                    'Second project conversation did not bind')
                 assert sibling['tmux_session_id'] == restored['tmux_session_id']
                 assert sibling['pane'] != restored['pane']
-                print('PASS repeated project selection reuses its exact tmux session with a separate conversation')
+                assert_managed(sibling, 'wizard-project')
+                assert manual_windows(project_session_id) == project_windows
+                print('PASS repeated logical project selection creates separate conversations in managed storage')
                 inject('/session')
                 click('Type project/path')
                 inject(str(root / 'free-project'))
@@ -1663,12 +1700,15 @@ def main():
                 click('Start')
                 free_agent = wait_for(lambda: wizard_agent('free-project'), 'Free-typed project did not launch')
                 assert Path(free_agent['cwd']).resolve() == root / 'free-project'
+                assert_managed(free_agent, 'free-project')
+                assert 'free-project' not in subprocess.check_output(tmux + [
+                    'list-sessions', '-F', '#{session_name}'], env=env, text=True).splitlines()
                 assert live_master()['process_key'] == original_process
                 terminal_activity = {
                     name: subprocess.check_output(tmux + [
                         'display-message', '-p', '-t', f'={name}:', '#{session_activity}'],
                         env=env, text=True).strip()
-                    for name in ('wizard-project', 'free-project')
+                    for name in ('wizard-project',)
                 }
                 for agent, expected_order in (
                     (free_agent, ['free-project', 'wizard-project']),
@@ -1791,7 +1831,9 @@ def main():
                     assert receipt_binding['conversation_key'] == agent['conversation_key']
                     assert receipt_binding['process_key'] == agent['process_key']
                     assert agent['process_key'] not in before_agents
-                    assert agent['tmux_session_id'] == project_session_id
+                    assert_managed(agent, 'wizard-project')
+                    assert agent['tmux_session_id'] != project_session_id
+                    assert manual_windows(project_session_id) == project_windows
                     assert Path(agent['cwd']).resolve() == root / 'project'
                     assert any(b['text'] == 'No'
                                for row in question['reply_markup']['inline_keyboard'] for b in row)
@@ -1894,6 +1936,8 @@ def main():
                         'provider': 'omp', 'project': 'yolo-enabled' if enabled else 'yolo-disabled',
                         'cwd': str(root / 'project'),
                     })
+                    assert placement['placement'] == 'managed', placement
+                    assert_managed(placement, 'yolo-enabled' if enabled else 'yolo-disabled')
                     def permission_agent():
                         return next((a for a in call('list_agents')['agents']
                                      if a['pane'] == placement['pane'] and a['session_id']), None)

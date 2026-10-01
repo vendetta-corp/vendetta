@@ -147,6 +147,54 @@ async function withPlugin(run: (fixture: Fixture) => Promise<void>, tmux = true)
   }
 }
 
+test("opencode journals only validated managed provenance and preserves physical identity", async () => {
+  await withPlugin(async ({ dir, emit, state, history }) => {
+    const previousPath = process.env.PATH;
+    const response = join(dir, "location");
+    writeFileSync(join(dir, "tmux"), `#!/bin/sh
+[ "$#" = 7 ] && [ "$1" = -S ] && [ "$2" = /tmp/test-socket ] &&
+[ "$3" = display-message ] && [ "$4" = -p ] && [ "$5" = -t ] &&
+[ "$6" = '$0:.%98' ] || exit 1
+exec /bin/cat '${response}'
+`, { mode: 0o700 });
+    process.env.PATH = dir;
+    const owner = "v1-12345678-1234-1234-1234-123456789abc";
+    const stat = readFileSync(`/proc/${process.pid}/stat`, "utf8");
+    const start = stat.slice(stat.lastIndexOf(")") + 1).trim().split(/\s+/)[19];
+    const saved = { owner, project: "logical-project", pid: process.pid, start };
+    const cases = [
+      { physical: "renamed-storage", owner, metadata: JSON.stringify(saved), expected: "logical-project" },
+      { physical: "muxscope-managed", owner: "", metadata: "", expected: "muxscope-managed" },
+      { owner, metadata: JSON.stringify({ ...saved, pid: process.pid + 1 }), expected: "physical" },
+      { owner, metadata: JSON.stringify({ ...saved, start: "0" }), expected: "physical" },
+      { owner, metadata: JSON.stringify({ ...saved, owner: `${owner.slice(0, -1)}d` }), expected: "physical" },
+      { owner: "not-an-owner", metadata: JSON.stringify({ ...saved, owner: "not-an-owner" }), expected: "physical" },
+      { owner, metadata: "{broken", expected: "physical" },
+      { owner, metadata: JSON.stringify({ ...saved, extra: true }), expected: "physical" },
+      { owner, metadata: JSON.stringify({ ...saved, project: "bad\nproject" }), expected: "physical" },
+      { owner, metadata: JSON.stringify(saved), pane: "%100", expected: "" },
+      { owner, metadata: JSON.stringify(saved), session: "$1", expected: "" },
+    ];
+    try {
+      for (const item of cases) {
+        writeFileSync(response, [item.session ?? "$0", item.pane ?? "%98", item.physical ?? "physical",
+          "2: agent", "Agent title", String(process.pid), item.owner, item.metadata].join("\x1f") + "\n");
+        await emit("session.created", { info: { id: "root" } });
+        await emit("session.status", { sessionID: "root", status: { type: "busy" } });
+        expect(history().at(-1)).toMatchObject({ project: item.expected, tmux_session: "$0", pane: "%98",
+          session_id: "root", activity: "working" });
+        await emit("session.idle", { sessionID: "root" });
+      }
+      rmSync(response);
+      await emit("session.status", { sessionID: "root", status: { type: "busy" } });
+      expect(state().activity).toBe("working");
+      expect(history().at(-1)).toMatchObject({ project: "", tmux_session: "$0", pane: "%98", activity: "working" });
+    } finally {
+      if (previousPath === undefined) delete process.env.PATH; else process.env.PATH = previousPath;
+    }
+  });
+});
+
 test("opencode observes turn state and preserves concurrent permission/question precedence", async () => {
   await withPlugin(async ({ emit, state, history }) => {
     await emit("session.created", { info: { id: "root" } });

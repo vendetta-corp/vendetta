@@ -14,6 +14,7 @@ use crate::codex::Agent;
 pub struct Pane {
     pub session: String,
     pub session_name: String,
+    pub managed_project: Option<String>,
     pub attached: bool,
     pub activity: u64,
     pub window: String,
@@ -43,20 +44,11 @@ pub fn is_shell(command: &str) -> bool {
 }
 
 impl Pane {
-    fn can_respawn(&self) -> bool {
-        if self.dead {
-            return true;
-        }
-        // tmux's foreground command can lag after an agent exits. Inspect the
-        // actual root process and reject background/stopped jobs as well.
-        let processes = crate::codex::processes();
-        if !processes
-            .get(&self.pid)
-            .is_some_and(|(_, command)| is_shell(command))
-        {
-            return false;
-        }
-        !processes.values().any(|(parent, _)| *parent == self.pid)
+    /// Logical project for managed agents; physical session for manual panes.
+    pub fn project(&self) -> &str {
+        self.managed_project
+            .as_deref()
+            .unwrap_or(&self.session_name)
     }
 }
 
@@ -153,6 +145,8 @@ impl Tmux {
             "pane_current_path",
             "pane_dead",
             "pane_title",
+            "@muxscope_storage",
+            "@muxscope_launch",
         ]
         .map(|s| format!("#{{{s}}}"))
         .join("\x1f");
@@ -217,6 +211,11 @@ impl Tmux {
             .filter_map(|line| line.split_once('\x1f'))
             .find(|(id, name)| exact_id(id, '$') && *name == entry.project)
         {
+            let owner = self.call(&["show-options", "-qv", "-t", id, "@muxscope_storage"])?;
+            ensure!(
+                !crate::managed::valid_owner(owner.trim()),
+                "Project name collides with managed storage; choose an ordinary project name"
+            );
             return Ok(id.to_owned());
         }
         let mut entry = entry.clone();
@@ -283,189 +282,27 @@ impl Tmux {
                     == crate::history::server_namespace(&entry.server),
             "This history belongs to a different tmux socket"
         );
-        ensure!(
-            socket_and_pid.is_some() || !entry.project.is_empty(),
-            "Restoring without a tmux server requires the recorded project name"
+        let mut command = Vec::new();
+        policy.append_command(
+            &mut command,
+            executable.to_str().context("Non-UTF8 provider path")?,
+            profile_environment.as_deref(),
         );
-        let sessions = if socket_and_pid.is_some() {
-            self.call(&["list-sessions", "-F", "#{session_id}\x1f#{session_name}"])?
-        } else {
-            String::new()
-        };
-        let original = restore_session(&entry, &server, &sessions);
-        let project = original
-            .and_then(|session| {
-                sessions.lines().find_map(|line| {
-                    let (id, name) = line.split_once('\x1f')?;
-                    (id == session).then_some(name)
-                })
-            })
-            .unwrap_or(&entry.project);
-        let master = self.master_guard(project)?;
-        if master.is_some() {
-            self.ensure_master_absent(project)?;
-        }
-        let window = entry
-            .tab
-            .split_once(": ")
-            .and_then(|(index, name)| Some((index.parse::<u32>().ok()?, name)));
-        let mut destination = original
-            .map(|session| format!("{session}:"))
-            .unwrap_or_default();
-        let panes = if original.is_some() && window.is_some() {
-            self.panes()?
-        } else {
-            Vec::new()
-        };
-        let mut reuse = None;
-        if let (Some(session), Some((index, _))) = (original, window) {
-            let mut candidates = panes
-                .iter()
-                .filter(|pane| pane.session == session && pane.window_index == index);
-            if candidates.clone().next().is_none() {
-                destination.push_str(&index.to_string());
-            } else {
-                // Pane IDs only identify the original split during this server
-                // lifetime. Otherwise a single-pane window is unambiguous.
-                let recorded = (entry.server == server)
-                    .then(|| candidates.clone().find(|pane| pane.id == entry.pane))
-                    .flatten();
-                reuse = recorded
-                    .or_else(|| {
-                        let first = candidates.next()?;
-                        candidates.next().is_none().then_some(first)
-                    })
-                    .filter(|pane| pane.can_respawn());
-                if let Some(pane) = reuse {
-                    destination = format!("{}:{}.{}", pane.session, pane.window, pane.id);
-                }
-            }
-        }
-        // tmux expands formats in -c; escape literal # characters in the path.
-        let cwd = entry.cwd.replace('#', "##");
-        let executable = executable.to_string_lossy();
-        let mut args = if reuse.is_some() {
-            vec!["respawn-pane", "-k"]
-        } else {
-            vec![
-                if original.is_some() {
-                    "new-window"
-                } else {
-                    "new-session"
+        command.extend(profile_arguments.iter().map(String::as_str));
+        command.extend(resume);
+        Ok(self
+            .launch_command(
+                &entry.cwd,
+                LaunchDestination::New {
+                    name: &entry.project,
                 },
-                "-d",
-                "-P",
-                "-F",
-                if socket_and_pid.is_some() {
-                    "#{session_id}:#{window_id}.#{pane_id}"
-                } else {
-                    "#{session_id}:#{window_id}.#{pane_id}\x1f#{pid}"
-                },
-            ]
-        };
-        args.extend(["-c", &cwd]);
-        if original.is_some() {
-            args.extend(["-t", &destination]);
-        } else if !entry.project.is_empty()
-            && !sessions.lines().any(|line| {
-                line.split_once('\x1f')
-                    .is_some_and(|(_, name)| name == entry.project)
-            })
-        {
-            ensure!(
-                !entry.project.chars().any(char::is_control) && !entry.project.contains([':', '.']),
-                "The original project name is not a valid tmux session name"
-            );
-            args.extend(["-s", &entry.project]);
-        }
-        if reuse.is_none()
-            && let Some((_, name)) =
-                window.filter(|(_, name)| !name.is_empty() && !name.chars().any(char::is_control))
-        {
-            args.extend(["-n", name]);
-        }
-        args.push("--");
-        policy.append_command(&mut args, &executable, profile_environment.as_deref());
-        args.extend(profile_arguments.iter().map(String::as_str));
-        args.extend(resume);
-        if let Some(guard) = &master {
-            self.ensure_master_absent(project)?;
-            guard.claim(project)?;
-        }
-        let (target, condition) = if let Some(socket_and_pid) = &socket_and_pid {
-            // if-shell parses tmux commands, not a shell; preserve every argv.
-            let mut command = args
-                .iter()
-                .map(|arg| format!("'{}'", arg.replace('\'', "'\\''")))
-                .collect::<Vec<_>>()
-                .join(" ");
-            let pid = socket_and_pid
-                .trim()
-                .rsplit_once(',')
-                .context("Missing tmux server PID")?
-                .1;
-            ensure!(pid.parse::<u32>().is_ok(), "Invalid tmux server PID");
-            let mut condition = format!("#{{==:#{{pid}},{pid}}}");
-            let mut guard = vec!["if-shell", "-F"];
-            if let Some(pane) = reuse {
-                // Resolve and check the exact pane in the same command queue.
-                condition = format!(
-                    "#{{&&:{condition},#{{&&:#{{==:#{{pane_pid}},{}}},#{{&&:#{{==:#{{pane_dead}},{}}},#{{&&:#{{==:#{{pane_current_command}},{}}},#{{==:#{{window_index}},{}}}}}}}}}}}",
-                    pane.pid,
-                    u8::from(pane.dead),
-                    pane.command,
-                    pane.window_index
-                );
-                guard.extend(["-t", &destination]);
-                command.push_str(&format!(
-                    " ; display-message -p -t {destination} '#{{session_id}}:#{{window_id}}.#{{pane_id}}'"
-                ));
-            }
-            guard.extend([condition.as_str(), command.as_str()]);
-            (self.call(&guard)?.trim().to_owned(), condition)
-        } else {
-            // Only this requested restore starts a server. Capture its PID with
-            // the created target so optional placement cannot affect a replacement.
-            let created = self.call(&args)?;
-            let (target, pid) = created
-                .trim()
-                .split_once('\x1f')
-                .context("Missing restored tmux server identity")?;
-            ensure!(
-                pid.parse::<u32>().is_ok_and(|pid| pid > 0),
-                "Invalid restored tmux server PID"
-            );
-            (target.to_owned(), format!("#{{==:#{{pid}},{pid}}}"))
-        };
-        ensure!(
-            target.split_once(':').is_some_and(|(session, rest)| {
-                exact_id(session, '$')
-                    && rest
-                        .split_once('.')
-                        .is_some_and(|(window, pane)| exact_id(window, '@') && exact_id(pane, '%'))
-            }),
-            "The tmux server changed or returned an invalid restored target"
-        );
-        if original.is_none()
-            && let Some((index, _)) = window
-        {
-            let (session, rest) = target.split_once(':').unwrap();
-            let window = rest.split_once('.').unwrap().0;
-            let source = format!("{session}:{window}");
-            let destination = format!("{session}:{index}");
-            // Optional placement only: a concurrent new window must never be
-            // replaced. Without -k tmux safely rejects an occupied destination.
-            let command = format!("move-window -s {source} -t {destination}");
-            let _ = self.call(&["if-shell", "-F", &condition, &command]);
-        }
-        if let Some(guard) = &master {
-            guard.record(&self.master_receipt(&target)?)?;
-        }
-        Ok(target)
+                &command,
+            )?
+            .target)
     }
 
-    /// Start in a fresh window, never replacing or relocating existing panes.
-    /// Multiple argv entries force direct exec rather than shell interpretation.
+    /// Start in detached managed storage without touching existing panes.
+    /// The configured session field is a logical project, not physical placement.
     pub(crate) fn schedule_launch(
         &self,
         provider: &str,
@@ -474,25 +311,7 @@ impl Tmux {
         arguments: &[&str],
         session_id: Option<&str>,
     ) -> Result<String> {
-        let (server, sessions) = if self.server_running()? {
-            let raw = self.call(&["display-message", "-p", "#{socket_path},#{pid}"])?;
-            (
-                crate::history::server_identity(raw.trim()),
-                self.call(&["list-sessions", "-F", "#{session_id}\x1f#{session_name}"])?,
-            )
-        } else {
-            (String::new(), String::new())
-        };
-        let destination = sessions
-            .lines()
-            .find_map(|line| {
-                let (id, name) = line.split_once('\x1f')?;
-                (name == session).then_some(LaunchDestination::Existing {
-                    server: &server,
-                    session_id: id,
-                })
-            })
-            .unwrap_or(LaunchDestination::New { name: session });
+        let destination = LaunchDestination::New { name: session };
         if let Some(id) = session_id
             && let Some((token, profile)) = crate::session_profiles::lookup(
                 self.socket.to_str().context("Non-UTF8 tmux socket")?,
@@ -523,8 +342,8 @@ impl Tmux {
         self.launch_agent(provider, cwd, destination, arguments)
     }
 
-    /// Launch by exact selected server/session, or explicitly create a new name.
-    /// A stale existing selection never falls back to creating a session.
+    /// Resolve an exact selected session to its logical project, or use a project
+    /// name directly. A stale exact selection never falls back to another project.
     pub(crate) fn launch_agent(
         &self,
         provider: &str,
@@ -610,11 +429,8 @@ impl Tmux {
         match destination {
             LaunchDestination::New { name } => {
                 ensure!(
-                    !name.is_empty()
-                        && !name.starts_with('-')
-                        && !name.contains([':', '.'])
-                        && !name.chars().any(char::is_control),
-                    "Invalid new tmux session name"
+                    !name.is_empty() && !name.chars().any(char::is_control),
+                    "Invalid logical project name"
                 );
                 Ok((*name).to_owned())
             }
@@ -625,15 +441,17 @@ impl Tmux {
                     crate::history::server_identity(current.trim()) == *server,
                     "Selected tmux server changed; refresh session discovery"
                 );
-                let sessions =
-                    self.call(&["list-sessions", "-F", "#{session_id}\x1f#{session_name}"])?;
-                sessions
-                    .lines()
-                    .find_map(|line| {
-                        let (id, name) = line.split_once('\x1f')?;
-                        (id == *session_id).then(|| name.to_owned())
-                    })
-                    .context("Selected tmux session disappeared; refresh session discovery")
+                let panes = self.panes()?;
+                let mut selected = panes.iter().filter(|pane| pane.session == *session_id);
+                let first = selected
+                    .next()
+                    .context("Selected tmux session disappeared; refresh session discovery")?;
+                let project = first.project();
+                ensure!(
+                    selected.all(|pane| pane.project() == project),
+                    "Selected storage contains multiple logical projects; select a project name"
+                );
+                Ok(project.to_owned())
             }
         }
     }
@@ -711,7 +529,7 @@ impl Tmux {
         };
         let mut agents = panes
             .iter()
-            .filter(|pane| !pane.dead && pane.session_name == project)
+            .filter(|pane| !pane.dead && pane.project() == project)
             .flat_map(|pane| pane.agents.iter().map(move |agent| (pane, agent)));
         let Some((pane, agent)) = agents.next() else {
             return;
@@ -748,90 +566,27 @@ impl Tmux {
         destination: LaunchDestination<'_>,
         command: &[&str],
     ) -> Result<LaunchReceipt> {
-        let cwd = cwd.replace('#', "##");
-        let (existing, selection, server_pid, expected_server) = match destination {
-            LaunchDestination::Existing { server, session_id } => {
-                ensure!(exact_id(session_id, '$'), "Invalid exact tmux session ID");
-                let current = self.call(&["display-message", "-p", "#{socket_path},#{pid}"])?;
-                ensure!(
-                    crate::history::server_identity(current.trim()) == server,
-                    "Selected tmux server changed; refresh session discovery"
-                );
-                let (_, pid, _, _) = crate::history::server_parts(server)
-                    .context("Invalid selected tmux server identity")?;
-                (true, format!("{session_id}:"), Some(pid), Some(server))
-            }
-            LaunchDestination::New { name } => {
-                ensure!(
-                    !name.is_empty()
-                        && !name.starts_with('-')
-                        && !name.contains([':', '.'])
-                        && !name.chars().any(char::is_control),
-                    "Invalid new tmux session name"
-                );
-                (false, name.to_owned(), None, None)
-            }
-        };
-        let mut args = vec![
-            if existing {
-                "new-window"
-            } else {
-                "new-session"
-            },
-            "-d",
-            "-P",
-            "-F",
-            "#{session_id}:#{window_id}.#{pane_id}\x1f#{socket_path},#{pid}",
-            "-c",
-            &cwd,
-        ];
-        args.extend([if existing { "-t" } else { "-s" }, selection.as_str()]);
-        args.extend(["--", "/usr/bin/env", "--"]);
-        args.extend_from_slice(command);
-        let launched = if let Some(pid) = server_pid {
-            let session_id = selection.trim_end_matches(':');
-            let condition =
-                format!("#{{&&:#{{==:#{{pid}},{pid}}},#{{==:#{{session_id}},{session_id}}}}}");
-            // tmux command parsing, not a shell; preserve every argv byte.
-            let command = args
-                .iter()
-                .map(|arg| format!("'{}'", arg.replace('\'', "'\\''")))
-                .collect::<Vec<_>>()
-                .join(" ");
-            self.call(&["if-shell", "-F", "-t", &selection, &condition, &command])
-        } else {
-            self.call(&args)
-        };
-        let launched =
-            launched.context("Agent launch may have started; do not replay this occurrence")?;
-        let (target, raw_server) = launched
-            .trim()
-            .split_once('\x1f')
-            .context("Agent launch returned no server identity; do not replay")?;
-        ensure!(
-            target.split_once(':').is_some_and(|(session, rest)| {
-                exact_id(session, '$')
-                    && rest
-                        .split_once('.')
-                        .is_some_and(|(window, pane)| exact_id(window, '@') && exact_id(pane, '%'))
-            }),
-            "Agent launch returned no exact target; selection changed or startup is uncertain, do not replay"
-        );
-        let server_key = crate::history::server_identity(raw_server);
-        ensure!(
-            crate::history::server_parts(&server_key)
-                .is_some_and(|(_, _, start, boot)| !start.is_empty() && boot.is_some()),
-            "Agent launch server identity is unavailable; do not replay"
-        );
-        ensure!(
-            expected_server.is_none_or(|server| server == server_key),
-            "Agent launch returned a different server; do not replay"
-        );
-        Ok(LaunchReceipt {
-            target: target.to_owned(),
-            server_key,
-            launch_token: None,
-        })
+        let project = self.launch_project(&destination)?;
+        crate::managed::launch(self, cwd, &project, &destination, command)
+    }
+
+    /// Validate provenance on the exact pane, including its current root lifetime.
+    pub fn managed_project(&self, pane: &str) -> Result<Option<String>> {
+        ensure!(exact_id(pane, '%'), "Invalid exact tmux pane ID");
+        let raw = self.call(&[
+            "display-message",
+            "-p",
+            "-t",
+            pane,
+            "#{pane_pid}\x1f#{@muxscope_storage}\x1f#{@muxscope_launch}",
+        ])?;
+        let fields: Vec<_> = raw.trim_end_matches('\n').split('\x1f').collect();
+        ensure!(fields.len() == 3, "Invalid managed pane metadata");
+        Ok(crate::managed::project(
+            fields[1],
+            fields[2],
+            fields[0].parse()?,
+        ))
     }
 
     pub fn popup(
@@ -899,7 +654,7 @@ pub(crate) fn ensure_master_panes_absent<'a>(
     panes: impl Iterator<Item = &'a Pane>,
     processes: &std::collections::HashMap<u32, (u32, String)>,
 ) -> Result<()> {
-    for pane in panes.filter(|pane| pane.session_name == project && !pane.dead) {
+    for pane in panes.filter(|pane| pane.project() == project && !pane.dead) {
         ensure!(
             pane.agents.is_empty(),
             "Master project {project} already has a live agent in {}; use the current Master rather than launching or restoring another conversation",
@@ -921,25 +676,6 @@ fn exact_id(value: &str, prefix: char) -> bool {
     value
         .strip_prefix(prefix)
         .is_some_and(|id| !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit()))
-}
-
-fn restore_session<'a>(
-    entry: &crate::history::Entry,
-    server: &str,
-    sessions: &'a str,
-) -> Option<&'a str> {
-    sessions
-        .lines()
-        .filter_map(|line| line.split_once('\x1f'))
-        .find_map(|(id, name)| {
-            (exact_id(id, '$')
-                && if entry.server == server {
-                    id == entry.tmux_session
-                } else {
-                    !entry.project.is_empty() && name == entry.project
-                })
-            .then_some(id)
-        })
 }
 
 fn recover_metadata(entry: &mut crate::history::Entry) -> Result<()> {
@@ -1177,12 +913,17 @@ fn provider_executable(provider: &str, cwd: &Path) -> Result<PathBuf> {
 
 fn parse_pane(line: &str) -> Result<Pane> {
     let p: Vec<_> = line.split('\x1f').collect();
-    if p.len() != 16 {
+    if p.len() != 16 && p.len() != 18 {
         bail!("Invalid tmux pane record");
     }
     Ok(Pane {
         session: p[0].into(),
         session_name: p[1].into(),
+        managed_project: if p.len() == 18 {
+            crate::managed::project(p[16], p[17], p[11].parse()?)
+        } else {
+            None
+        },
         attached: p[2] != "0",
         activity: p[3].parse()?,
         window: p[4].into(),
@@ -1228,6 +969,33 @@ mod tests {
             .join("\x1f"),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn managed_project_changes_grouping_not_exact_routing_or_master_guard() {
+        let mut pane = master_pane();
+        pane.session_name = "muxscope-managed".into();
+        pane.managed_project = Some("configured-master".into());
+        assert_eq!(pane.project(), "configured-master");
+        assert_eq!(
+            format!("{}:{}.{}", pane.session, pane.window, pane.id),
+            "$1:@1.%1"
+        );
+        let processes = [(100, (1, "omp".into()))].into();
+        assert!(
+            ensure_master_panes_absent("configured-master", [&pane].into_iter(), &processes)
+                .is_err()
+        );
+        assert!(
+            ensure_master_panes_absent("different-project", [&pane].into_iter(), &processes)
+                .is_ok()
+        );
+        pane.managed_project = None;
+        assert_eq!(pane.project(), "muxscope-managed");
+        assert!(
+            ensure_master_panes_absent("configured-master", [&pane].into_iter(), &processes)
+                .is_ok()
+        );
     }
 
     #[test]
@@ -1426,27 +1194,6 @@ mod tests {
         assert_eq!(
             resume_arguments(&entry).unwrap(),
             ["--resume", "thread-123"]
-        );
-    }
-
-    #[test]
-    fn restored_project_uses_names_only_across_lifetimes() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut entry = exited_entry(dir.path());
-        entry.server = "/tmp/socket,123,99,old-boot".into();
-        entry.project = "project [literal]".into();
-        let sessions = "$1\x1funrelated\n$7\x1fproject [literal]\n$9\x1fproject\n";
-        assert_eq!(restore_session(&entry, &entry.server, sessions), Some("$1"));
-        assert_eq!(
-            restore_session(&entry, "/tmp/socket,456,12,new-boot", sessions),
-            Some("$7")
-        );
-        let recreated = "$7\x1fproject [literal]\n";
-        assert_eq!(restore_session(&entry, &entry.server, recreated), None);
-        entry.project = "missing".into();
-        assert_eq!(
-            restore_session(&entry, "/tmp/socket,456,12,new-boot", sessions),
-            None
         );
     }
 

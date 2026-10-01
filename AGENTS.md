@@ -141,11 +141,10 @@ credentials, or network is required. Optional messaging is explicitly configured
   in place and append new agents; reopening picks up the current ranking. The HUD
   remains live-only and continues reordering. Mark archives as exited and never
   preview or navigate their surviving shell. Enter restores the exact recorded
-  conversation at its recorded tab index in the original session, or a new session
-  when it has closed. Reuse its dead or idle-shell pane only when it has no child
-  processes; preserve other panes, layouts, and foreground/background jobs. Across
-  server lifetimes, only a single-pane window is unambiguous. Recreate missing
-  indices; use a separate window when the recorded pane is busy or ambiguous.
+  conversation into a fresh managed terminal on the same socket, retaining its
+  logical project and immutable launch profile. Preserve original project tabs,
+  dead/idle shells, layouts, and foreground/background jobs; never reuse a pane
+  or old live tmux ID for managed restoration.
   Require usable provider/session/cwd metadata; never guess a session.
   Project headers open normally even when every conversation is archived: keep
   the existing session and active tab, or create an ordinary shell in the recorded
@@ -170,6 +169,17 @@ credentials, or network is required. Optional messaging is explicitly configured
   `confirm_jumps` and use the configured confirm key, not a separate restore action.
   Recover missing Codex/omp cwd only from exact session headers;
   never guess unrecorded project/window locations.
+- All Muxscope-managed launches use explicitly owned detached storage on the same
+  tmux socket, never ordinary project tabs. Keep physical Pane session/window/pane
+  IDs separate from validated managed project provenance tied to PID/start time.
+  MCP, TUI new-agent, schedules, Telegram, and Master startup share this launcher.
+  Manual and existing live agents stay where they were started. Never adopt or
+  migrate them by name/cwd/title. The `n` form uses the shared create contract;
+  provider approvals remain human-only. Preview interaction and exact session
+  switching inspect terminals without linking them into project sessions.
+  Project headers must not open, rename, or close shared storage as a project.
+  Confirmed close scopes revalidate every logical member and preserve unrelated
+  linked-window memberships and other projects.
 - Tab and Shift+Tab select the next and previous project headers, wrapping among
   filtered sessions and skipping their tabs and panes. Enter opens the selection.
 - Provider badges and status icons accompany titles. Session rows show one

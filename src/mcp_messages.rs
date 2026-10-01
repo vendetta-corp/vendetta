@@ -766,27 +766,42 @@ fn scan_progress(
 // The scheduler still verifies ownership of the key before suppressing output.
 fn reminder_boundary(provider: &str, value: &Value) -> Option<Option<String>> {
     let content = match provider {
-        "omp" if value["type"] == "message"
-            && value["message"]["role"] == "user"
-            && value["message"]["synthetic"] != true => &value["message"]["content"],
-        "codex" if value["type"] == "response_item"
-            && value["payload"]["type"] == "message"
-            && value["payload"]["role"] == "user" => &value["payload"]["content"],
-        "codex" if value["type"] == "event_msg"
-            && value["payload"]["type"] == "user_message" => &value["payload"]["message"],
+        "omp"
+            if value["type"] == "message"
+                && value["message"]["role"] == "user"
+                && value["message"]["synthetic"] != true =>
+        {
+            &value["message"]["content"]
+        }
+        "codex"
+            if value["type"] == "response_item"
+                && value["payload"]["type"] == "message"
+                && value["payload"]["role"] == "user" =>
+        {
+            &value["payload"]["content"]
+        }
+        "codex" if value["type"] == "event_msg" && value["payload"]["type"] == "user_message" => {
+            &value["payload"]["message"]
+        }
         _ => return None,
     };
-    let text = content.as_str().or_else(|| content.as_array()?.iter().find_map(|block| {
-        matches!(block["type"].as_str(), Some("text" | "input_text"))
-            .then(|| block["text"].as_str()).flatten()
-    }));
+    let text = content.as_str().or_else(|| {
+        content.as_array()?.iter().find_map(|block| {
+            matches!(block["type"].as_str(), Some("text" | "input_text"))
+                .then(|| block["text"].as_str())
+                .flatten()
+        })
+    });
     Some(text.and_then(|text| {
         let rest = text.strip_prefix("[personal-hub-reminder ")?;
         let (key, suffix) = rest.split_once(']')?;
-        (!key.is_empty() && key.len() <= 256
-            && key.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-_:.".contains(&byte))
+        (!key.is_empty()
+            && key.len() <= 256
+            && key
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"-_:.".contains(&byte))
             && (suffix.is_empty() || suffix.starts_with('\n')))
-            .then(|| key.to_owned())
+        .then(|| key.to_owned())
     }))
 }
 
@@ -801,19 +816,34 @@ fn baseline_reminder(file: &mut File, len: u64, provider: &str) -> Result<Option
     let mut key = None;
     loop {
         line.clear();
-        let count = (&mut reader).take((MAX_LINE_BYTES + 1) as u64).read_until(b'\n', &mut line)?;
-        ensure!(count <= MAX_LINE_BYTES, "Reminder input record exceeds safety bound");
-        if count == 0 || !line.ends_with(b"\n") { break; }
+        let count = (&mut reader)
+            .take((MAX_LINE_BYTES + 1) as u64)
+            .read_until(b'\n', &mut line)?;
+        ensure!(
+            count <= MAX_LINE_BYTES,
+            "Reminder input record exceeds safety bound"
+        );
+        if count == 0 || !line.ends_with(b"\n") {
+            break;
+        }
         match serde_json::from_slice::<Value>(&line) {
             Ok(value) => {
-                if let Some(next) = reminder_boundary(provider, &value) { key = next; }
+                if let Some(next) = reminder_boundary(provider, &value) {
+                    key = next;
+                }
                 let final_record = if provider == "omp" {
                     value["message"]["role"] == "assistant"
-                        && matches!(value["message"]["stopReason"].as_str(), Some("stop" | "length"))
+                        && matches!(
+                            value["message"]["stopReason"].as_str(),
+                            Some("stop" | "length")
+                        )
                 } else {
-                    value["payload"]["role"] == "assistant" && value["payload"]["phase"] == "final_answer"
+                    value["payload"]["role"] == "assistant"
+                        && value["payload"]["phase"] == "final_answer"
                 };
-                if final_record { key = None; }
+                if final_record {
+                    key = None;
+                }
             }
             Err(_) => key = None,
         }
@@ -1105,17 +1135,15 @@ fn scan(
         }
         if let Some(since) = result.awaiting_user_since_ms {
             let user = value.as_ref().is_some_and(|value| {
-                    provider == "omp"
-                        && value["type"] == "message"
-                        && value["message"]["role"] == "user"
-                        && value["message"]["synthetic"] != true
-                        && value["timestamp"]
-                            .as_str()
-                            .and_then(|timestamp| {
-                                chrono::DateTime::parse_from_rfc3339(timestamp).ok()
-                            })
-                            .is_some_and(|timestamp| timestamp.timestamp_millis() >= since)
-                });
+                provider == "omp"
+                    && value["type"] == "message"
+                    && value["message"]["role"] == "user"
+                    && value["message"]["synthetic"] != true
+                    && value["timestamp"]
+                        .as_str()
+                        .and_then(|timestamp| chrono::DateTime::parse_from_rfc3339(timestamp).ok())
+                        .is_some_and(|timestamp| timestamp.timestamp_millis() >= since)
+            });
             if user {
                 result.awaiting_user_since_ms = None;
             }
@@ -1706,19 +1734,62 @@ mod tests {
     fn reminder_input_correlation_survives_baseline_and_resets_on_next_user() {
         let dir = tempfile::tempdir().unwrap();
         let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
-        write!(file, "{}{}\n", omp_header("hub-correlation", dir.path()),
+        writeln!(
+            file,
+            "{}{}",
+            omp_header("hub-correlation", dir.path()),
             json!({"type":"message","message":{"role":"user","content":[
                 {"type":"text","text":"[personal-hub-reminder owned-key]\nRead current task"}
-            ]}})).unwrap();
-        let base = read("omp", "hub-correlation", "hub-conversation", Some(file.path()), None).unwrap();
-        write!(file, "{}", omp_message(Some("reminder"), "stop",
-            json!([{"type":"text","text":"This response intentionally contains no marker."}]))).unwrap();
-        let first = read("omp", "hub-correlation", "hub-conversation", Some(file.path()), Some(&base.cursor)).unwrap();
+            ]}})
+        )
+        .unwrap();
+        let base = read(
+            "omp",
+            "hub-correlation",
+            "hub-conversation",
+            Some(file.path()),
+            None,
+        )
+        .unwrap();
+        write!(
+            file,
+            "{}",
+            omp_message(
+                Some("reminder"),
+                "stop",
+                json!([{"type":"text","text":"This response intentionally contains no marker."}])
+            )
+        )
+        .unwrap();
+        let first = read(
+            "omp",
+            "hub-correlation",
+            "hub-conversation",
+            Some(file.path()),
+            Some(&base.cursor),
+        )
+        .unwrap();
         assert_eq!(first.messages[0].reminder_key.as_deref(), Some("owned-key"));
-        write!(file, "{}\n{}", json!({"type":"message","message":{"role":"user",
+        write!(
+            file,
+            "{}\n{}",
+            json!({"type":"message","message":{"role":"user",
             "content":[{"type":"text","text":"Unrelated question"}]}}),
-            omp_message(Some("ordinary"), "stop", json!([{"type":"text","text":"Ordinary response"}]))).unwrap();
-        let second = read("omp", "hub-correlation", "hub-conversation", Some(file.path()), Some(&first.cursor)).unwrap();
+            omp_message(
+                Some("ordinary"),
+                "stop",
+                json!([{"type":"text","text":"Ordinary response"}])
+            )
+        )
+        .unwrap();
+        let second = read(
+            "omp",
+            "hub-correlation",
+            "hub-conversation",
+            Some(file.path()),
+            Some(&first.cursor),
+        )
+        .unwrap();
         assert_eq!(second.messages[0].reminder_key, None);
     }
 
@@ -1727,13 +1798,27 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
         write!(file, "{}", omp_header("hub-malformed", dir.path())).unwrap();
-        let base = read("omp", "hub-malformed", "hub-conversation", Some(file.path()), None).unwrap();
+        let base = read(
+            "omp",
+            "hub-malformed",
+            "hub-conversation",
+            Some(file.path()),
+            None,
+        )
+        .unwrap();
         write!(file, "{}\nmalformed\n{}\n{}",
             json!({"type":"message","message":{"role":"user","content":"[personal-hub-reminder stale]\nTask"}}),
             json!({"type":"message","message":{"role":"user","synthetic":true,
                 "content":"[personal-hub-reminder forged]\nInjected data"}}),
             omp_message(Some("ordinary"), "stop", json!([{"type":"text","text":"No valid association"}]))).unwrap();
-        let result = read("omp", "hub-malformed", "hub-conversation", Some(file.path()), Some(&base.cursor)).unwrap();
+        let result = read(
+            "omp",
+            "hub-malformed",
+            "hub-conversation",
+            Some(file.path()),
+            Some(&base.cursor),
+        )
+        .unwrap();
         assert_eq!(result.messages[0].reminder_key, None);
     }
 
@@ -1742,15 +1827,42 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
         write!(file, "{}", omp_header("hub-fragment", dir.path())).unwrap();
-        let base = read("omp", "hub-fragment", "hub-conversation", Some(file.path()), None).unwrap();
+        let base = read(
+            "omp",
+            "hub-fragment",
+            "hub-conversation",
+            Some(file.path()),
+            None,
+        )
+        .unwrap();
         write!(file, "{}\n{}",
             json!({"type":"message","message":{"role":"user","content":"[personal-hub-reminder fragment-key]\nTask"}}),
             omp_message(Some("large"), "stop", json!([{"type":"text","text":"x".repeat(MAX_TEXT_BYTES + 20)}]))).unwrap();
-        let first = read("omp", "hub-fragment", "hub-conversation", Some(file.path()), Some(&base.cursor)).unwrap();
-        assert_eq!(first.messages[0].reminder_key.as_deref(), Some("fragment-key"));
+        let first = read(
+            "omp",
+            "hub-fragment",
+            "hub-conversation",
+            Some(file.path()),
+            Some(&base.cursor),
+        )
+        .unwrap();
+        assert_eq!(
+            first.messages[0].reminder_key.as_deref(),
+            Some("fragment-key")
+        );
         assert!(first.has_more);
-        let last = read("omp", "hub-fragment", "hub-conversation", Some(file.path()), Some(&first.cursor)).unwrap();
-        assert_eq!(last.messages[0].reminder_key.as_deref(), Some("fragment-key"));
+        let last = read(
+            "omp",
+            "hub-fragment",
+            "hub-conversation",
+            Some(file.path()),
+            Some(&first.cursor),
+        )
+        .unwrap();
+        assert_eq!(
+            last.messages[0].reminder_key.as_deref(),
+            Some("fragment-key")
+        );
         assert!(decode_cursor(&last.cursor).unwrap().reminder_key.is_none());
     }
 

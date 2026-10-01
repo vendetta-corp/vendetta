@@ -302,6 +302,28 @@ while True:
             assert result['structuredContent'] == value, result
             return value
 
+        def assert_managed(result, project):
+            assert result['placement'] == 'managed', result
+            assert result['project'] == project, result
+            assert result['target'] == f'{result["tmux_session_id"]}:{result["window"]}.{result["pane"]}'
+            assert tmux('display-message', '-p', '-t', result['target'],
+                        '#{session_name}:#{session_attached}:#{socket_path}') == f'muxscope-managed:0:{socket}'
+
+        def manual_windows(session='fixtures'):
+            return tmux('list-windows', '-t', session,
+                        '-F', '#{window_id}:#{window_index}:#{window_name}:#{window_active}')
+
+        def assert_managed_restore(result, launch, project):
+            assert tmux('display-message', '-p', '-t', result['target'],
+                        '#{session_name}:#{session_attached}:#{socket_path}') == f'muxscope-managed:0:{socket}'
+            discovered = wait_for(
+                lambda: next((a for a in call('list_agents')['agents']
+                              if a['pid'] == launch['pid']), None),
+                'restored agent was not discovered')
+            assert discovered['project'] == project, discovered
+            assert result['target'] == (
+                f'{discovered["tmux_session_id"]}:{discovered["window"]}.{discovered["pane"]}')
+
         def set_state(provider, value):
             entry = records[provider]
             entry['state'] = value
@@ -354,6 +376,7 @@ while True:
                 assert len({process for _, process in key_fields}) == len(agents), agents
                 for provider, agent in by_provider.items():
                     assert agent['pane'] == panes[provider] and agent['pid'] == records[provider]['pid'], agent
+                    assert agent['project'] == 'fixtures', agent
                     assert agent['state'] == 'idle' and agent['session_id'] == f'fixture-{provider}', agent
                     assert agent['id'] != panes[provider], 'MCP exposed a raw pane as a control handle'
                     snapshot = call('read_agent', {'id': agent['id']})
@@ -544,6 +567,7 @@ while True:
                 assert replacement.read_bytes() == b'', 'stale handle reached replacement process'
                 print('PASS stale process handles cannot read, send, interrupt, close, or wait on a replacement')
 
+                preserved_windows = manual_windows()
                 for provider in PROVIDERS[:4]:
                     count = len(launches())
                     project = f'created-{provider}'
@@ -553,20 +577,24 @@ while True:
                     assert_native_launch(launch, provider, [])
                     assert launch['cwd'] == str(workdir), launch
                     assert tmux('display-message', '-p', '-t', result['target'], '#{pane_id}') == launch['pane'], result
-                    assert tmux('display-message', '-p', '-t', result['target'], '#{session_name}') == project, result
-                    wait_for(lambda: any(a['pid'] == launch['pid'] for a in call('list_agents')['agents']),
-                             'new agent was not discoverable')
+                    assert_managed(result, project)
+                    discovered = wait_for(
+                        lambda: next((a for a in call('list_agents')['agents']
+                                      if a['pid'] == launch['pid']), None),
+                        'new agent was not discoverable')
+                    assert discovered['project'] == project, discovered
+                    assert manual_windows() == preserved_windows, 'managed create changed manual windows'
                     wait_for(lambda: Path(launch['received']).exists(), 'created raw fixture was not ready')
                     assert Path(launch['received']).read_bytes() == b'', 'creation sent an unsolicited prompt'
                     call('create_agent', {'provider': provider, 'cwd': str(workdir), 'project': project,
                                           'new_session_name': project}, error=True)
-                    assert len(launches()) == count + 1, 'duplicate project launched another process'
+                    assert len(launches()) == count + 1, 'removed placement field launched another process'
                 for invalid in ({'provider': 'gemini', 'cwd': str(workdir), 'project': 'invalid'},
                                 {'provider': 'codex', 'cwd': 'relative', 'project': 'invalid'},
-                                {'provider': 'codex', 'cwd': str(workdir), 'project': 'invalid:name'}):
+                                {'provider': 'codex', 'cwd': str(workdir), 'project': 'invalid\nname'}):
                     call('create_agent', invalid, error=True)
                 assert len(launches()) == 4, 'invalid creation launched a process'
-                print('PASS detached creation, exact argv/cwd/target, discovery, collision and invalid-argument rejection')
+                print('PASS managed creation, exact argv/cwd/target, logical project, unchanged manual windows and invalid arguments')
                 server = tmux('display-message', '-p', '#{socket_path},#{pid}')
                 server += ',' + process_start(server.rsplit(',', 1)[1])
                 server += ',' + Path('/proc/sys/kernel/random/boot_id').read_text().strip()
@@ -805,6 +833,7 @@ while True:
                                          title=f'Archived {provider}', project=f'resumed-{provider}', tab='0: archive'))
                 atomic_json(history / 'fixtures.json', archives)
                 entries = call('list_history')['entries']
+                preserved_windows = manual_windows()
                 for provider, _, argv in cases:
                     archived = next(entry for entry in entries if entry['session_id'] == f'archive-{provider}')
                     assert archived['exited'], archived
@@ -815,6 +844,9 @@ while True:
                     assert_native_launch(launch, provider, argv)
                     assert launch['cwd'] == str(workdir), launch
                     assert tmux('display-message', '-p', '-t', result['target'], '#{pane_id}') == launch['pane'], result
+                    assert_managed_restore(result, launch, f'resumed-{provider}')
+                    assert launch['pane'] != archived['pane'], 'restore reused original pane'
+                    assert manual_windows() == preserved_windows, 'managed resume changed manual windows'
                     wait_for(lambda: Path(launch['received']).exists(), 'resumed fixture was not ready')
                     assert Path(launch['received']).read_bytes() == b'', 'resume sent unsolicited input'
                     call('resume_agent', {'id': archived['id']}, error=True)
@@ -885,6 +917,7 @@ while True:
                             assert launch['fixture_env'] == (expected_env if provider == selected else inherited_env), launch
                             assert launch['cwd'] == str(workdir), launch
                             assert tmux('display-message', '-p', '-t', created['target'], '#{pane_id}') == launch['pane']
+                            assert_managed(created, f'configured-{selected}-{mode}-{provider}')
                             wait_for(lambda: Path(launch['received']).exists(), 'configured agent not ready')
                             assert Path(launch['received']).read_bytes() == b'', 'configured create replayed input'
 
@@ -907,6 +940,7 @@ while True:
                         assert launch['fixture_env'] == expected_env, launch
                         assert launch['cwd'] == str(workdir), launch
                         assert tmux('display-message', '-p', '-t', restored['target'], '#{pane_id}') == launch['pane']
+                        assert_managed_restore(restored, launch, identity)
                         wait_for(lambda: Path(launch['received']).exists(), 'configured resume not ready')
                         assert Path(launch['received']).read_bytes() == b'', 'configured resume replayed input'
                         call('resume_agent', {'id': entry['id']}, error=True)
@@ -953,18 +987,15 @@ while True:
                 # session clock. They must still reorder the new-session picker.
                 recency_agents = {}
                 for session in (older, newer):
-                    selected_session = next(s for s in sessions if s['tmux_session_id'] == session)
                     count = len(launches())
-                    created = call('create_agent', {
-                        'provider': 'codex', 'cwd': str(workdir),
-                        'tmux_session': selected_session['id'],
-                        'project': selected_session['tmux_session_name'],
-                    })
+                    pane = tmux('new-window', '-d', '-P', '-F', '#{pane_id}',
+                                '-t', session + ':', '-c', str(workdir).replace('#', '##'),
+                                str(fake_bin / 'codex'))
                     launch = wait_for(lambda: launches()[count] if len(launches()) > count else None,
                                       'Recency agent did not launch')
                     wait_for(lambda: any(a['pid'] == launch['pid'] for a in call('list_agents')['agents']),
                              'Recency agent was not discovered')
-                    recency_agents[session] = (created['pane'], launch['pid'])
+                    recency_agents[session] = (pane, launch['pid'])
                 terminal_activity = {
                     session: tmux('display-message', '-p', '-t', session, '#{session_activity}')
                     for session in (older, newer)
@@ -1001,13 +1032,12 @@ while True:
                 assert_agent_order([older, newer])
                 print('PASS picker follows shared live/archived agent recency without changing tmux activity; handles stay stable')
 
-                session_id = tmux('new-session', '-d', '-s', 'selected-shell', '-c', str(workdir).replace('#', '##'),
-                                  '-P', '-F', '#{session_id}', 'sleep', '600')
+                session_id = tmux('new-session', '-d', '-s', 'selected-shell', '-n', 'manual-shell',
+                                  '-c', str(workdir).replace('#', '##'), '-P', '-F', '#{session_id}', '/bin/sh')
                 selected = next(s for s in call('list_tmux_sessions')['sessions']
                                 if s['tmux_session_id'] == session_id)
                 assert selected['tmux_session_name'] == 'selected-shell', selected
                 assert selected['cwd'] == str(workdir) and selected['attached_clients'] == 0, selected
-                before_sessions = tmux('list-sessions', '-F', '#{session_id}')
                 preserved = tmux('list-panes', '-s', '-t', session_id,
                                  '-F', '#{pane_id}:#{pane_pid}:#{window_id}:#{window_active}')
                 tmux('rename-session', '-t', session_id, 'selected-renamed')
@@ -1015,10 +1045,10 @@ while True:
                                  if s['tmux_session_id'] == session_id)
                 assert refreshed['id'] == selected['id'], 'rename invalidated exact identity'
 
-                def placement(arguments, expected_session):
+                def placement(project):
                     count = len(launches())
                     result = call('create_agent', {
-                        'provider': 'codex', 'cwd': str(workdir), **arguments,
+                        'provider': 'codex', 'cwd': str(workdir), 'project': project,
                     })
                     launch = wait_for(lambda: launches()[count] if len(launches()) > count else None,
                                       'placed agent did not start')
@@ -1029,63 +1059,61 @@ while True:
                     )
                     assert discovered['tmux_session_id'] == result['tmux_session_id'], (result, discovered)
                     assert discovered['window'] == result['window'] and discovered['pane'] == result['pane']
-                    assert result['target'] == f'{result["tmux_session_id"]}:{result["window"]}.{result["pane"]}'
-                    if expected_session is not None:
-                        assert result['tmux_session_id'] == expected_session, result
+                    assert_managed(result, project)
+                    assert discovered['project'] == project, discovered
+                    assert result['tmux_session_id'] != session_id, result
                     assert_native_launch(launch, 'codex', [])
                     assert launch['cwd'] == str(workdir), launch
                     wait_for(lambda: Path(launch['received']).exists(), 'placed raw fixture was not ready')
                     assert Path(launch['received']).read_bytes() == b'', 'placement submitted input'
                     return result
 
-                placed = placement({'project': 'independent.project.label',
-                                    'tmux_session': selected['id']}, session_id)
-                assert placed['placement'] == 'existing_session', placed
-                automatic = placement({'project': 'selected-renamed'}, session_id)
-                assert automatic['window'] != placed['window'], 'default reuse clobbered a window'
-                assert tmux('list-sessions', '-F', '#{session_id}') == before_sessions
-                assert preserved in tmux('list-panes', '-s', '-t', session_id,
-                                         '-F', '#{pane_id}:#{pane_pid}:#{window_id}:#{window_active}').splitlines()
-                explicit = placement({'project': 'selected-renamed', 'new_session_name': 'deliberate-new'}, None)
-                assert explicit['placement'] == 'new_session' and explicit['tmux_session_id'] != session_id
-                assert tmux('display-message', '-p', '-t', explicit['target'], '#{session_name}') == 'deliberate-new'
+                preserved_windows = manual_windows(session_id)
+                placed = placement('independent.project.label')
+                automatic = placement('selected-renamed')
+                assert automatic['window'] != placed['window'], 'managed create clobbered a window'
+                assert automatic['tmux_session_id'] == placed['tmux_session_id']
+                assert manual_windows(session_id) == preserved_windows
+                assert tmux('list-panes', '-s', '-t', session_id,
+                            '-F', '#{pane_id}:#{pane_pid}:#{window_id}:#{window_active}') == preserved
+                original_pane = tmux('display-message', '-p', '-t', session_id + ':', '#{pane_id}')
+                wait_for(lambda: tmux('display-message', '-p', '-t', original_pane,
+                                      '#{pane_current_command}') == 'sh', 'Original shell was not ready')
+                archived = dict(archives[0], session_id='original-shell-restore',
+                                pane=original_pane, tmux_session=session_id,
+                                project='selected-renamed', pid=42429999)
+                atomic_json(history / 'original-shell.json', [archived])
+                entry = next(entry for entry in call('list_history')['entries']
+                             if entry['session_id'] == archived['session_id'])
+                assert entry['exited'], entry
+                count = len(launches())
+                restored = call('resume_agent', {'id': entry['id']})
+                launch = wait_for(lambda: launches()[count] if len(launches()) > count else None,
+                                  'Original-shell restore did not launch')
+                assert_managed_restore(restored, launch, 'selected-renamed')
+                assert_native_launch(launch, 'codex', ['resume', archived['session_id']])
+                assert launch['pane'] != original_pane, 'Restore reused an available original shell'
+                wait_for(lambda: Path(launch['received']).exists(), 'Restored raw fixture was not ready')
+                assert Path(launch['received']).read_bytes() == b'', 'Restore submitted unsolicited input'
+                assert manual_windows(session_id) == preserved_windows, (preserved_windows, manual_windows(session_id))
+                assert tmux('list-panes', '-s', '-t', session_id,
+                            '-F', '#{pane_id}:#{pane_pid}:#{window_id}:#{window_active}') == preserved
+                assert tmux('display-message', '-p', '-t', original_pane, '#{pane_current_command}') == 'sh'
                 count = len(launches())
                 unchanged = tmux('list-panes', '-a', '-F', '#{session_id}:#{window_id}.#{pane_id}:#{pane_pid}')
                 for invalid in (
                     {'tmux_session': session_id},
-                    {'tmux_session': 'unknown-session'},
+                    {'tmux_session': selected['id']},
+                    {'tmux_session': None},
                     {'tmux_session': selected['id'], 'new_session_name': 'conflicting-new'},
                     {'new_session_name': 'deliberate-new'},
+                    {'new_session_name': None},
                 ):
                     call('create_agent', {'provider': 'codex', 'cwd': str(workdir),
                                           'project': 'must-not-create', **invalid}, error=True)
-                other_rpc = Rpc(socket, env, stderr, drain, config=config)
-                try:
-                    other_rpc.initialize()
-                    rejected = other_rpc.request('tools/call', {
-                        'name': 'create_agent', 'arguments': {
-                            'provider': 'codex', 'cwd': str(workdir), 'project': 'foreign-handle',
-                            'tmux_session': selected['id'],
-                        },
-                    })
-                    assert rejected.get('isError'), rejected
-                finally:
-                    other_rpc.close()
                 assert tmux('list-panes', '-a', '-F', '#{session_id}:#{window_id}.#{pane_id}:#{pane_pid}') == unchanged
-                vanished_id = tmux('new-session', '-d', '-s', 'vanishing-selected',
-                                   '-P', '-F', '#{session_id}', 'sleep', '600')
-                vanished = next(s for s in call('list_tmux_sessions')['sessions']
-                                if s['tmux_session_id'] == vanished_id)
-                tmux('kill-session', '-t', vanished_id)
-                replacement_id = tmux('new-session', '-d', '-s', 'vanishing-selected',
-                                      '-P', '-F', '#{session_id}', 'sleep', '600')
-                assert replacement_id != vanished_id
-                unchanged = tmux('list-panes', '-a', '-F', '#{session_id}:#{window_id}.#{pane_id}:#{pane_pid}')
-                call('create_agent', {'provider': 'codex', 'cwd': str(workdir),
-                                      'project': 'vanishing-selected', 'tmux_session': vanished['id']}, error=True)
-                assert tmux('list-panes', '-a', '-F', '#{session_id}:#{window_id}.#{pane_id}:#{pane_pid}') == unchanged
-                assert len(launches()) == count, 'rejected placement launched a process'
-                print('PASS session discovery, renamed exact selection, default reuse, explicit new session, no clobber or fallback')
+                assert len(launches()) == count, 'removed placement fields launched a process'
+                print('PASS logical projects always use detached managed storage; manual session unchanged; removed fields reject atomically')
 
                 def close_case(mode):
                     ready = temp / f'close-{mode}.ready'
@@ -1247,7 +1275,7 @@ while True:
                 assert tmux('list-windows', '-a', '-F', '#{session_name}:#{window_index}') == 'replacement-server:0'
                 rpc.close()
                 rpc = None
-                print('PASS stale session handle rejects reused tmux IDs after server restart')
+                print('PASS removed physical placement field rejects after server restart without creating windows')
         except Exception:
             if (temp / 'mcp.stderr').exists():
                 print((temp / 'mcp.stderr').read_text(), file=sys.stderr)

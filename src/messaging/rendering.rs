@@ -474,14 +474,23 @@ mod tests {
         let mut footer = super::super::super::StyledText::default();
         footer.push_bold("Personal tasks — snapshot generation-a");
         for index in 0..600 {
-            footer.push(&format!("\n{index}: **literal** [not a link](https://example.com) {}",
-                "🚀".repeat(1000)));
+            footer.push(&format!(
+                "\n{index}: **literal** [not a link](https://example.com) {}",
+                "🚀".repeat(1000)
+            ));
         }
         let pages = render_progress_footer("**Commentary**", &footer);
         assert!(pages.len() > 256);
         assert_eq!(joined(&pages), format!("Commentary\n\n{}", footer.text));
         for page in &pages {
-            assert!(page.payload["text"].as_str().unwrap().encode_utf16().count() <= MAX_UNITS);
+            assert!(
+                page.payload["text"]
+                    .as_str()
+                    .unwrap()
+                    .encode_utf16()
+                    .count()
+                    <= MAX_UNITS
+            );
             assert!(entity_text(page, "text_link").is_empty());
             for bold in entity_text(page, "bold") {
                 assert!(!bold.contains("literal"));
