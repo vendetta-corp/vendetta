@@ -476,6 +476,7 @@ impl Runtime {
                                 .map(crate::transcription::create).transpose()?;
                             let mut router = router::Router::new(path, control, transport,
                                 master_project.clone(), shutdown.clone(), transcriber)?;
+                            router.configure_personal_hub(crate::personal_hub::load_config()?, socket.clone());
                             router.configure_speech(speech.as_ref()
                                 .map(crate::speech::create).transpose()?);
                             router.configure_progress(progress);

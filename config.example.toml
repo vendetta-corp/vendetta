@@ -172,6 +172,26 @@ include_title = false # Opt in to sending conversation titles, which may be priv
 # Whole final <=32 KiB UTF-8; audio <=5 minutes. No truncation or automatic retry.
 # One async request at a time; uncertain uploads never replay or block normal input.
 
+# Optional local Obsidian task/project vault. Uses the existing schedule worker;
+# no extra daemon. Both this switch and vault Hub.yaml reminders_enabled must
+# be deliberately enabled before reminders dispatch. No external task actions.
+[personal_hub]
+enabled = false
+executable = "personal-hub" # Or absolute /path/to/personal-hub/bin/personal-hub
+vault = "" # Required absolute vault directory when enabled
+poll_seconds = 3 # 1–3600, scan/debounce and reconcile in `muxscope schedule run`
+# Requires messaging.socket and an exact, unique messaging.master_project.
+# Existing master conversation is bound durably; ambiguity never starts a new one.
+# Resuming requires messaging.master_start.command (master profile is preserved).
+# Hub-owned schedules cannot be edited with generic schedule management commands.
+# After owner reconciliation, local `schedule enable ID --acknowledge-uncertain`
+# can clear a dispatch block; consumed one-time intents still never replay.
+# Manual captures/pending edits are durably claimed once for master interpretation.
+# Submission is not Telegram delivery or completion. Uncertain intents never replay.
+# Personal MCP tools require configured master process ancestry. Same-user stdio
+# is not an OS security boundary; context/change tools expose project knowledge only.
+# Adapter uses literal argv, a 15-second deadline and 8 MiB request/response bounds.
+
 [tabs]
 # Optional tmux tab labels: muxscope tabs start (see integrations/tmux-tabs.conf).
 refresh_ms = 1000

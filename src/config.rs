@@ -23,6 +23,7 @@ pub struct Config {
     pub tabs: Tabs,
     pub notifications: crate::notifications::Settings,
     pub messaging: crate::messaging::Settings,
+    pub personal_hub: crate::personal_hub::Settings,
     pub(crate) harnesses: crate::harnesses::Settings,
 }
 
@@ -276,6 +277,7 @@ impl Default for Config {
             tabs: Tabs::default(),
             notifications: crate::notifications::Settings::default(),
             messaging: crate::messaging::Settings::default(),
+            personal_hub: crate::personal_hub::Settings::default(),
             harnesses: crate::harnesses::Settings::default(),
         }
     }
@@ -373,6 +375,7 @@ impl Config {
         );
         crate::notifications::validate(&config.notifications)?;
         crate::messaging::validate(&config.messaging)?;
+        crate::personal_hub::validate(&config)?;
         Ok(config)
     }
 }

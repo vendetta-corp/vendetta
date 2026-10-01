@@ -98,7 +98,71 @@ fn field<'a>(value: &'a Value, key: &str) -> Result<&'a str> {
         .with_context(|| format!("Agent discovery lacks {key}"))
 }
 
+
+pub(crate) fn hub_target(tmux: &Tmux, config: &crate::config::Config) -> Result<Option<Schedule>> {
+    crate::personal_hub::ensure_socket(config, &tmux.socket)?;
+    if !tmux.server_running()? { return Ok(None); }
+    let listed = agents(&mut Control::new(tmux.clone()))?;
+    let Some(master) = crate::personal_hub::unique_master(&listed, &config.messaging.master_project)? else {
+        return Ok(None);
+    };
+    let provider = field(master, "provider")?;
+    let session_id = field(master, "session_id")?;
+    let session_file = if matches!(provider, "omp" | "codex") {
+        Some(tmux::resolve_session_file(provider, session_id,
+            master["session_file"].as_str().map(Path::new))?
+            .context("Exact master transcript is not yet available; refusing an unresumable binding")?
+            .to_str().context("Non-UTF8 master transcript")?.to_owned())
+    } else { None };
+    Ok(Some(Schedule { id: String::new(), cron: None, at: None, enabled: true,
+        provider: provider.into(), session_id: Some(session_id.into()),
+        session_file, cwd: field(master, "cwd")?.into(),
+        tmux_session: config.messaging.master_project.clone(), prompt: String::new(), hub: None }))
+}
+
+fn hub_guard(tmux: &Tmux, schedule: &Schedule) -> Result<bool> {
+    if schedule.hub.is_none() { return Ok(true); }
+    let config = crate::personal_hub::load_config()?;
+    crate::personal_hub::ensure_socket(&config, &tmux.socket)?;
+    crate::scheduling::hub_eligible(&config, schedule)
+}
+
+fn launch_hub_master(tmux: &Tmux, schedule: &Schedule, saved: &Path) -> Result<String> {
+    let config = crate::personal_hub::load_config()?;
+    let settings = config.messaging.master_start.as_ref()
+        .context("Managed hub resume requires configured messaging.master_start.command to preserve the master profile")?;
+    ensure!(schedule.provider == "omp", "Managed master resume currently requires the configured OMP launcher");
+    ensure!(settings.cwd == Path::new(&schedule.cwd), "Configured master cwd changed; refusing stale resume");
+    let (server, sessions) = if tmux.server_running()? {
+        let raw = tmux.call(&["display-message", "-p", "#{socket_path},#{pid}"])?;
+        (crate::history::server_identity(raw.trim()),
+         tmux.call(&["list-sessions", "-F", "#{session_id}\x1f#{session_name}"])?)
+    } else { (String::new(), String::new()) };
+    let destination = sessions.lines().find_map(|line| {
+        let (id, name) = line.split_once('\x1f')?;
+        (name == schedule.tmux_session).then_some(tmux::LaunchDestination::Existing {
+            server: &server, session_id: id })
+    }).unwrap_or(tmux::LaunchDestination::New { name: &schedule.tmux_session });
+    let cwd_env = format!("MUXSCOPE_MASTER_CWD={}", schedule.cwd);
+    let mut command = Vec::with_capacity(settings.command.len() + 3);
+    command.push(cwd_env.as_str());
+    command.extend(settings.command.iter().map(String::as_str));
+    command.extend(["--resume", saved.to_str().context("Non-UTF8 master session path")?]);
+    Ok(tmux.launch_command(&schedule.cwd, destination, &command)?.target)
+}
 fn submit(control: &mut Control, schedule: &Schedule, agent: &Value, mode: &str) -> Result<Value> {
+    if schedule.hub.is_some() {
+        let config = crate::personal_hub::load_config()?;
+        let current = agents(control)?;
+        let master = crate::personal_hub::unique_master(&current, &config.messaging.master_project)?
+            .context("Configured master disappeared before hub submission")?;
+        ensure!(master["process_key"] == agent["process_key"] && master["pane"] == agent["pane"]
+            && master["session_id"].as_str() == schedule.session_id.as_deref(),
+            "Configured master changed before hub submission");
+        if !crate::scheduling::hub_eligible(&config, schedule)? {
+            return Ok(json!({"submitted":false,"suppressed":true,"completed":false}));
+        }
+    }
     let id = field(agent, "id")?;
     let mut result = receipt(schedule, agent, mode)?;
     let submitted = control
@@ -132,6 +196,9 @@ fn validate_prompt(prompt: &str) -> Result<()> {
 }
 
 pub(crate) fn dispatch(tmux: &Tmux, schedule: &Schedule) -> Result<Value> {
+    if !hub_guard(tmux, schedule)? {
+        return Ok(json!({"submitted":false,"suppressed":true,"completed":false}));
+    }
     validate_prompt(&schedule.prompt)?;
     ensure!(
         matches!(
@@ -158,6 +225,15 @@ pub(crate) fn dispatch(tmux: &Tmux, schedule: &Schedule) -> Result<Value> {
     } else {
         Vec::new()
     };
+    if schedule.hub.is_some() {
+        let config = crate::personal_hub::load_config()?;
+        if let Some(master) = crate::personal_hub::unique_master(&before, &config.messaging.master_project)? {
+            ensure!(master["provider"].as_str() == Some(schedule.provider.as_str())
+                && master["session_id"].as_str() == schedule.session_id.as_deref(),
+                "Configured master identity changed; refusing stale hub target");
+        }
+        ensure!(schedule.session_id.is_some(), "Managed hub dispatch cannot create a fresh conversation");
+    }
     if let Some(id) = &schedule.session_id
         && let Some(agent) = exact_match(&before, &schedule.provider, id)?
     {
@@ -233,15 +309,14 @@ pub(crate) fn dispatch(tmux: &Tmux, schedule: &Schedule) -> Result<Value> {
         "requested_tmux_session": schedule.tmux_session,
         "action": if schedule.session_id.is_some() { "resumed" } else { "new" },
     });
-    let target = tmux
-        .schedule_launch(
-            &schedule.provider,
-            &schedule.cwd,
-            &schedule.tmux_session,
-            &arguments,
-            schedule.session_id.as_deref(),
+    let target = if schedule.hub.is_some() {
+        launch_hub_master(tmux, schedule, saved.as_deref().context("No exact master session file")?)
+    } else {
+        tmux.schedule_launch(
+            &schedule.provider, &schedule.cwd, &schedule.tmux_session,
+            &arguments, schedule.session_id.as_deref(),
         )
-        .map_err(|error| uncertain(error, startup_receipt.clone()))?;
+    }.map_err(|error| uncertain(error, startup_receipt.clone()))?;
     startup_receipt["target"] = json!(target);
     await_startup(
         &mut control,

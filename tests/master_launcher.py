@@ -88,6 +88,32 @@ class MasterSelection(unittest.TestCase):
         (self.sessions / 'incomplete.jsonl').write_text('{"type":"title","title":"Master"}\n')
         self.assertEqual(self.selected(), [])
 
+    def test_explicit_resume_ignores_newer_bound_conversation(self):
+        exact = self.session('requested', 100)
+        self.session('newer', 200)
+        self.checkpoint([self.topic('newer')])
+        self.assertEqual(
+            launcher.session_arguments(self.agent, self.workspace, self.state, self.socket, exact),
+            ['--resume', str(exact)])
+
+    def test_explicit_deleted_session_does_not_fall_back(self):
+        deleted = self.session('deleted', 100)
+        self.session('surviving', 200)
+        self.checkpoint([self.topic('deleted', deleted=True)])
+        with self.assertRaises(ValueError):
+            launcher.session_arguments(self.agent, self.workspace, self.state, self.socket, deleted)
+
+    def test_explicit_wrong_workspace_does_not_fall_back(self):
+        other = self.session('wrong-workspace', 100, self.base / 'other')
+        self.session('local', 200)
+        with self.assertRaises(ValueError):
+            launcher.session_arguments(self.agent, self.workspace, self.state, self.socket, other)
+
+    def test_explicit_missing_session_does_not_start_fresh(self):
+        with self.assertRaises(ValueError):
+            launcher.session_arguments(
+                self.agent, self.workspace, self.state, self.socket, self.sessions / 'missing.jsonl')
+
 
 if __name__ == '__main__':
     unittest.main()

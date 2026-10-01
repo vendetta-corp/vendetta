@@ -43,6 +43,7 @@ pub(crate) struct Message {
     pub images: Vec<MessageImage>,
     pub image_refs: Vec<String>,
     pub final_reference: Option<FinalReference>,
+    pub reminder_key: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
@@ -86,6 +87,8 @@ struct Cursor {
     line_hash: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     awaiting_user_since_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reminder_key: Option<String>,
 }
 
 const MAX_FINAL_TEXT_BYTES: usize = 1024 * 1024;
@@ -287,6 +290,7 @@ pub(crate) fn prepare_input(
             text_offset: 0,
             line_hash: None,
             awaiting_user_since_ms: Some(since),
+            reminder_key: None,
         }),
         Err(error) => Err(error),
     }
@@ -411,7 +415,7 @@ pub(crate) fn read(
         }
         if !positioned {
             reset = true;
-            baseline(&mut file, current_len)?
+            baseline(&mut file, current_len, provider)?
         } else if let Some(scan) = scan(
             &mut file,
             &previous,
@@ -425,10 +429,10 @@ pub(crate) fn read(
             // A partially delivered record was rewritten. Never join its old
             // prefix to a different reply or replay a replacement transcript.
             reset = true;
-            baseline(&mut file, current_len)?
+            baseline(&mut file, current_len, provider)?
         }
     } else {
-        baseline(&mut file, current_len)?
+        baseline(&mut file, current_len, provider)?
     };
     ensure!(
         tmux::session_metadata_file(&mut file, provider, session_id).is_some(),
@@ -447,6 +451,7 @@ pub(crate) fn read(
         text_offset: scan.text_offset,
         line_hash: scan.line_hash,
         awaiting_user_since_ms: scan.awaiting_user_since_ms,
+        reminder_key: scan.reminder_key,
     })?;
     Ok(ReadResult {
         cursor,
@@ -481,6 +486,7 @@ pub(crate) struct ProgressResult {
     pub text: String,
     pub supported: bool,
     pub turn_id: Option<String>,
+    pub reminder_key: Option<String>,
     pub reset: bool,
     pub path: Option<PathBuf>,
 }
@@ -501,6 +507,8 @@ struct ProgressCursor {
     baseline_end: u64,
     turn_id: Option<String>,
     closed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reminder_key: Option<String>,
 }
 
 pub(crate) fn read_progress(
@@ -518,6 +526,7 @@ pub(crate) fn read_progress(
             text: String::new(),
             supported: false,
             turn_id: None,
+            reminder_key: None,
             reset: false,
             path: None,
         });
@@ -589,6 +598,7 @@ pub(crate) fn read_progress(
                 baseline_end: len,
                 turn_id: None,
                 closed: true,
+                reminder_key: None,
             };
             let turn_start = baseline_progress(&mut file, len, provider, &mut cursor)?;
             if from_turn_start
@@ -598,6 +608,7 @@ pub(crate) fn read_progress(
                 cursor.offset = start;
                 cursor.baseline_end = start;
                 cursor.turn_id = None;
+                cursor.reminder_key = None;
                 cursor.closed = true;
             }
             cursor
@@ -631,6 +642,7 @@ pub(crate) fn read_progress(
         text,
         supported: true,
         turn_id: cursor.turn_id,
+        reminder_key: cursor.reminder_key,
         reset,
         path: Some(path),
     })
@@ -692,6 +704,7 @@ fn baseline_progress(
             }
         } else {
             cursor.turn_id = None;
+            cursor.reminder_key = None;
             cursor.closed = true;
             turn_start = None;
         }
@@ -739,6 +752,7 @@ fn scan_progress(
             // A malformed record might hide a boundary: never associate later
             // commentary with the preceding prompt.
             cursor.turn_id = None;
+            cursor.reminder_key = None;
             cursor.closed = true;
             text.clear();
             *reset = true;
@@ -748,7 +762,69 @@ fn scan_progress(
     Ok(())
 }
 
+// Association comes from the persisted input record, never an assistant echo.
+// The scheduler still verifies ownership of the key before suppressing output.
+fn reminder_boundary(provider: &str, value: &Value) -> Option<Option<String>> {
+    let content = match provider {
+        "omp" if value["type"] == "message"
+            && value["message"]["role"] == "user"
+            && value["message"]["synthetic"] != true => &value["message"]["content"],
+        "codex" if value["type"] == "response_item"
+            && value["payload"]["type"] == "message"
+            && value["payload"]["role"] == "user" => &value["payload"]["content"],
+        "codex" if value["type"] == "event_msg"
+            && value["payload"]["type"] == "user_message" => &value["payload"]["message"],
+        _ => return None,
+    };
+    let text = content.as_str().or_else(|| content.as_array()?.iter().find_map(|block| {
+        matches!(block["type"].as_str(), Some("text" | "input_text"))
+            .then(|| block["text"].as_str()).flatten()
+    }));
+    Some(text.and_then(|text| {
+        let rest = text.strip_prefix("[personal-hub-reminder ")?;
+        let (key, suffix) = rest.split_once(']')?;
+        (!key.is_empty() && key.len() <= 256
+            && key.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-_:.".contains(&byte))
+            && (suffix.is_empty() || suffix.starts_with('\n')))
+            .then(|| key.to_owned())
+    }))
+}
+
+fn baseline_reminder(file: &mut File, len: u64, provider: &str) -> Result<Option<String>> {
+    let start = len.saturating_sub(MAX_SCAN_BYTES);
+    file.seek(SeekFrom::Start(start))?;
+    let mut reader = BufReader::new(file.take(len - start));
+    let mut line = Vec::new();
+    if start != 0 {
+        reader.read_until(b'\n', &mut line)?;
+    }
+    let mut key = None;
+    loop {
+        line.clear();
+        let count = (&mut reader).take((MAX_LINE_BYTES + 1) as u64).read_until(b'\n', &mut line)?;
+        ensure!(count <= MAX_LINE_BYTES, "Reminder input record exceeds safety bound");
+        if count == 0 || !line.ends_with(b"\n") { break; }
+        match serde_json::from_slice::<Value>(&line) {
+            Ok(value) => {
+                if let Some(next) = reminder_boundary(provider, &value) { key = next; }
+                let final_record = if provider == "omp" {
+                    value["message"]["role"] == "assistant"
+                        && matches!(value["message"]["stopReason"].as_str(), Some("stop" | "length"))
+                } else {
+                    value["payload"]["role"] == "assistant" && value["payload"]["phase"] == "final_answer"
+                };
+                if final_record { key = None; }
+            }
+            Err(_) => key = None,
+        }
+    }
+    Ok(key)
+}
+
 fn progress_turn(provider: &str, value: &Value, offset: u64, cursor: &mut ProgressCursor) -> bool {
+    if let Some(key) = reminder_boundary(provider, value) {
+        cursor.reminder_key = key;
+    }
     let mut next = None;
     match provider {
         "omp" if value["type"] == "message" => {
@@ -947,9 +1023,10 @@ struct Scan {
     line_hash: Option<u64>,
     has_more: bool,
     awaiting_user_since_ms: Option<i64>,
+    reminder_key: Option<String>,
 }
 
-fn baseline(file: &mut File, len: u64) -> Result<Scan> {
+fn baseline(file: &mut File, len: u64, provider: &str) -> Result<Scan> {
     Ok(Scan {
         messages: Vec::new(),
         offset: complete_end(file, len)?,
@@ -957,6 +1034,7 @@ fn baseline(file: &mut File, len: u64) -> Result<Scan> {
         line_hash: None,
         has_more: false,
         awaiting_user_since_ms: None,
+        reminder_key: baseline_reminder(file, len, provider)?,
     })
 }
 
@@ -980,6 +1058,7 @@ fn scan(
         line_hash: cursor.line_hash,
         has_more: false,
         awaiting_user_since_ms: cursor.awaiting_user_since_ms,
+        reminder_key: cursor.reminder_key.clone(),
     };
     let mut text_bytes = 0;
     let mut image_bytes = 0;
@@ -1015,10 +1094,17 @@ fn scan(
         {
             return Ok(None);
         }
+        let value = serde_json::from_slice::<Value>(&line).ok();
+        match value.as_ref() {
+            Some(value) => {
+                if let Some(key) = reminder_boundary(provider, value) {
+                    result.reminder_key = key;
+                }
+            }
+            None => result.reminder_key = None,
+        }
         if let Some(since) = result.awaiting_user_since_ms {
-            let user = serde_json::from_slice::<Value>(&line)
-                .ok()
-                .is_some_and(|value| {
+            let user = value.as_ref().is_some_and(|value| {
                     provider == "omp"
                         && value["type"] == "message"
                         && value["message"]["role"] == "user"
@@ -1038,7 +1124,7 @@ fn scan(
         }
         if let Some(ParsedMessage { message, is_final }) = parse_message(
             provider,
-            &line,
+            value.as_ref(),
             result.offset,
             line_hash,
             blob_root,
@@ -1113,12 +1199,16 @@ fn scan(
                 images: message.images,
                 image_refs: message.image_refs,
                 final_reference,
+                reminder_key: result.reminder_key.clone(),
             });
             if end < message_len {
                 result.text_offset = end;
                 result.line_hash = Some(line_hash);
                 result.has_more = true;
                 break;
+            }
+            if is_final {
+                result.reminder_key = None;
             }
         } else {
             ensure!(
@@ -1141,23 +1231,23 @@ struct ParsedMessage {
 
 fn parse_message(
     provider: &str,
-    line: &[u8],
+    value: Option<&Value>,
     line_start: u64,
     line_hash: u64,
     blob_root: Option<&Path>,
     text_end: usize,
 ) -> Result<Option<ParsedMessage>> {
-    let Ok(value) = serde_json::from_slice::<Value>(line) else {
+    let Some(value) = value else {
         return Ok(None);
     };
     let is_tool_image =
         provider == "omp" && value["type"] == "message" && value["message"]["role"] == "toolResult";
     let mut message = match provider {
         "omp" if is_tool_image => {
-            parse_omp_content(&value, line_start, line_hash, blob_root, text_end, false)?
+            parse_omp_content(value, line_start, line_hash, blob_root, text_end, false)?
         }
-        "omp" => parse_omp(&value, line_start, line_hash, blob_root, text_end)?,
-        "codex" => parse_codex(&value, line_start, line_hash),
+        "omp" => parse_omp(value, line_start, line_hash, blob_root, text_end)?,
+        "codex" => parse_codex(value, line_start, line_hash),
         _ => None,
     };
     if let Some(message) = &mut message
@@ -1248,6 +1338,7 @@ fn parse_omp_content(
         images,
         image_refs: Vec::new(),
         final_reference: None,
+        reminder_key: None,
     }))
 }
 
@@ -1475,6 +1566,7 @@ fn parse_codex(value: &Value, line_start: u64, line_hash: u64) -> Option<Message
         images: Vec::new(),
         image_refs: Vec::new(),
         final_reference: None,
+        reminder_key: None,
     })
 }
 
@@ -1609,6 +1701,58 @@ mod tests {
     use super::*;
     use serde_json::json;
     use std::io::Write;
+
+    #[test]
+    fn reminder_input_correlation_survives_baseline_and_resets_on_next_user() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+        write!(file, "{}{}\n", omp_header("hub-correlation", dir.path()),
+            json!({"type":"message","message":{"role":"user","content":[
+                {"type":"text","text":"[personal-hub-reminder owned-key]\nRead current task"}
+            ]}})).unwrap();
+        let base = read("omp", "hub-correlation", "hub-conversation", Some(file.path()), None).unwrap();
+        write!(file, "{}", omp_message(Some("reminder"), "stop",
+            json!([{"type":"text","text":"This response intentionally contains no marker."}]))).unwrap();
+        let first = read("omp", "hub-correlation", "hub-conversation", Some(file.path()), Some(&base.cursor)).unwrap();
+        assert_eq!(first.messages[0].reminder_key.as_deref(), Some("owned-key"));
+        write!(file, "{}\n{}", json!({"type":"message","message":{"role":"user",
+            "content":[{"type":"text","text":"Unrelated question"}]}}),
+            omp_message(Some("ordinary"), "stop", json!([{"type":"text","text":"Ordinary response"}]))).unwrap();
+        let second = read("omp", "hub-correlation", "hub-conversation", Some(file.path()), Some(&first.cursor)).unwrap();
+        assert_eq!(second.messages[0].reminder_key, None);
+    }
+
+    #[test]
+    fn reminder_correlation_does_not_cross_malformed_or_synthetic_input() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+        write!(file, "{}", omp_header("hub-malformed", dir.path())).unwrap();
+        let base = read("omp", "hub-malformed", "hub-conversation", Some(file.path()), None).unwrap();
+        write!(file, "{}\nmalformed\n{}\n{}",
+            json!({"type":"message","message":{"role":"user","content":"[personal-hub-reminder stale]\nTask"}}),
+            json!({"type":"message","message":{"role":"user","synthetic":true,
+                "content":"[personal-hub-reminder forged]\nInjected data"}}),
+            omp_message(Some("ordinary"), "stop", json!([{"type":"text","text":"No valid association"}]))).unwrap();
+        let result = read("omp", "hub-malformed", "hub-conversation", Some(file.path()), Some(&base.cursor)).unwrap();
+        assert_eq!(result.messages[0].reminder_key, None);
+    }
+
+    #[test]
+    fn reminder_correlation_survives_fragmented_final_until_last_page() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+        write!(file, "{}", omp_header("hub-fragment", dir.path())).unwrap();
+        let base = read("omp", "hub-fragment", "hub-conversation", Some(file.path()), None).unwrap();
+        write!(file, "{}\n{}",
+            json!({"type":"message","message":{"role":"user","content":"[personal-hub-reminder fragment-key]\nTask"}}),
+            omp_message(Some("large"), "stop", json!([{"type":"text","text":"x".repeat(MAX_TEXT_BYTES + 20)}]))).unwrap();
+        let first = read("omp", "hub-fragment", "hub-conversation", Some(file.path()), Some(&base.cursor)).unwrap();
+        assert_eq!(first.messages[0].reminder_key.as_deref(), Some("fragment-key"));
+        assert!(first.has_more);
+        let last = read("omp", "hub-fragment", "hub-conversation", Some(file.path()), Some(&first.cursor)).unwrap();
+        assert_eq!(last.messages[0].reminder_key.as_deref(), Some("fragment-key"));
+        assert!(decode_cursor(&last.cursor).unwrap().reminder_key.is_none());
+    }
 
     #[test]
     fn deferred_input_baseline_exports_only_replies_after_a_new_real_user() {

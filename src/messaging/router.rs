@@ -29,7 +29,6 @@ const UPDATES_PER_TICK: usize = 16;
 const PAGES_PER_TICK: usize = 4;
 const CHUNKS_PER_DRAIN: usize = 16;
 const MAX_QUESTION_MENUS: usize = 128;
-const MAX_RUNNING_PAGES: usize = 256;
 const RENAME_RECHECK: Duration = Duration::from_secs(30);
 // Linux flags, matching the notification worker's no-follow state handling.
 const NOFOLLOW: i32 = 0x20000;
@@ -89,6 +88,8 @@ struct Message {
     image_refs: Vec<String>,
     #[serde(default)]
     final_reference: Option<crate::mcp_messages::FinalReference>,
+    #[serde(default)]
+    reminder_key: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -194,6 +195,7 @@ struct LiveText {
     todos: Option<TodoPlan>,
     todos_baselined: bool,
     todo_dirty: bool,
+    reminder_key: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -204,6 +206,8 @@ struct Commentary {
     text: String,
     turn_id: Option<String>,
     reset: bool,
+    #[serde(default)]
+    reminder_key: Option<String>,
 }
 
 #[derive(Clone, Deserialize, PartialEq, Eq)]
@@ -807,7 +811,7 @@ impl State {
                             .message_id
                             .as_deref()
                             .is_none_or(|id| bounded(id, 256))
-                        && running.additional_message_ids.len() < MAX_RUNNING_PAGES
+                        && running.additional_message_ids.len() <= 65536
                         && (running.additional_message_ids.is_empty()
                             || running.message_id.is_some())
                         && running
@@ -1075,6 +1079,11 @@ pub(crate) struct Router {
     initial_sessions: Vec<session_wizard::Initial>,
     albums: Vec<album::Collection>,
     deferred_inputs: Vec<album::Deferred>,
+    personal_hub: Option<crate::config::Config>,
+    personal_socket: Option<PathBuf>,
+    personal_master: Option<(String, String)>,
+    // Immutable per-final projection across drain budgets; never persisted as task text.
+    personal_finals: HashMap<(String, String), super::StyledText>,
 }
 
 impl Router {
@@ -1153,6 +1162,10 @@ impl Router {
             initial_sessions: Vec::new(),
             albums: Vec::new(),
             deferred_inputs: Vec::new(),
+            personal_hub: None,
+            personal_socket: None,
+            personal_master: None,
+            personal_finals: HashMap::new(),
         })
     }
 
@@ -1165,6 +1178,55 @@ impl Router {
 
     pub(crate) fn configure_progress(&mut self, content: crate::mcp_messages::ProgressContent) {
         self.progress_content = content;
+    }
+
+    pub(crate) fn configure_personal_hub(&mut self, config: crate::config::Config, socket: PathBuf) {
+        self.personal_hub = crate::personal_hub::configured(&config).then_some(config);
+        self.personal_socket = Some(socket);
+    }
+
+    fn personal_destination(&self, destination: &Destination) -> bool {
+        if self.transport.platform() != "telegram" || self.personal_hub.is_none()
+            || self.master_project.is_empty()
+        {
+            return false;
+        }
+        let Some((conversation, process)) = &self.personal_master else { return false };
+        let mut masters = self.state.topics.iter().filter(|topic|
+            &topic.conversation_key == conversation && &topic.process_key == process
+                && !topic.deleted && !topic.superseded);
+        let Some(master) = masters.next() else { return false };
+        masters.next().is_none() && master.destination.as_ref() == Some(destination)
+    }
+
+    fn personal_footer(&self) -> super::StyledText {
+        let snapshot = crate::personal_hub::snapshot(self.personal_hub.as_ref().expect("configured hub"));
+        personal_projection(snapshot)
+    }
+
+    fn reminder_eligible(&self, key: &str, agent: &Agent) -> Result<bool> {
+        let config = self.personal_hub.as_ref().context("Personal hub is not configured")?;
+        let socket = self.personal_socket.as_deref().context("Personal hub socket is unavailable")?;
+        let status = crate::personal_hub::reminder_status(config, socket, &agent.provider, &agent.session_id, key)?
+            .context("Reminder output has no matching owned intent")?;
+        if matches!(status.as_str(), "delivered" | "suppressed" | "uncertain") {
+            return Ok(false);
+        }
+        ensure!(status == "submitted", "Reminder intent is not submitted");
+        let value = crate::personal_hub::call(config, "validate-reminder", &json!({"key":key}))?;
+        value["eligible"].as_bool().context("Invalid reminder eligibility response")
+    }
+
+    fn reminder_receipt(&self, key: &str, status: &str, agent: &Agent) -> Result<()> {
+        let config = self.personal_hub.as_ref().context("Personal hub is not configured")?;
+        let socket = self.personal_socket.as_deref().context("Personal hub socket is unavailable")?;
+        let current = crate::personal_hub::reminder_status(config, socket, &agent.provider, &agent.session_id, key)?
+            .context("Reminder receipt has no matching owned intent")?;
+        if matches!(current.as_str(), "delivered" | "suppressed" | "uncertain") {
+            return Ok(());
+        }
+        ensure!(current == "submitted", "Reminder intent is not submitted");
+        crate::personal_hub::mark_reminders(socket, &[key.to_owned()], status)
     }
 
     pub(crate) fn configure_speech(
@@ -1379,6 +1441,9 @@ impl Router {
     }
 
     fn discover(&mut self) -> Result<Vec<Agent>> {
+        // Persisted older topics may not have project metadata. Resolve the
+        // unique configured master from current discovery, never its topic name.
+        self.personal_master = None;
         let result = self.call("list_agents", json!({}))?;
         let values = result["agents"]
             .as_array()
@@ -1405,6 +1470,8 @@ impl Router {
             );
             agents.push(agent);
         }
+        self.personal_master = self.master(&agents)
+            .map(|master| (master.conversation_key.clone(), master.process_key.clone()));
         Ok(agents)
     }
 
@@ -1795,11 +1862,14 @@ impl Router {
     }
 
     fn notice_parts(&mut self, destination: &Destination, parts: &[super::Rendered]) -> Result<()> {
+        let footer = self.personal_destination(destination).then(|| self.personal_footer());
+        let extra = footer.as_ref().map(|footer| self.transport.render_styled(footer)).transpose()?
+            .unwrap_or_default();
         ensure!(
             !self.notice_pending(destination) && self.state.notices.len() <= MAX_TOPICS,
             "An earlier notice for this destination has an uncertain outcome; it will not be replayed"
         );
-        for (chunk, part) in parts.iter().enumerate() {
+        for (chunk, part) in parts.iter().chain(&extra).enumerate() {
             let menu_topic = if part.payload.get("reply_markup").is_some() {
                 let index = self
                     .state
@@ -1872,7 +1942,9 @@ impl Router {
         {
             live.fresh_start = true;
         }
-        if let Ok(snapshot) = self.read_todos(agent) {
+        let personal = self.state.topics[index].destination.as_ref()
+            .is_some_and(|destination| self.personal_destination(destination));
+        if !personal && let Ok(snapshot) = self.read_todos(agent) {
             let todos = if snapshot.supported {
                 snapshot.todos
             } else {
@@ -1906,9 +1978,11 @@ impl Router {
                 live.text.clear();
                 live.sent = None;
                 live.next_edit = None;
+                live.reminder_key = None;
             }
             live.cursor = Some(batch.cursor);
             live.fresh_start = false;
+            live.reminder_key = if personal { batch.reminder_key } else { None };
             live.turn_id = batch.turn_id;
             if !batch.text.is_empty() && live.turn_id.is_some() {
                 live.text.push_str(if live.text.is_empty() {
@@ -1938,7 +2012,12 @@ impl Router {
         // Initial native plans are baselined; only new commentary or an authoritative
         // plan change may publish. Task text never enters the durable receipt.
         let changed = !live.text.is_empty() || live.todo_dirty;
-        let footer = live.todos.as_ref().map(TodoPlan::footer);
+        if personal && (!changed || (same_turn && agent.state == AgentState::Running
+            && live.next_edit.is_some_and(|at| Instant::now() < at)))
+        {
+            return Ok(());
+        }
+        let footer = if personal { Some(self.personal_footer()) } else { live.todos.as_ref().map(TodoPlan::footer) };
         let commentary = if live.text.is_empty() && footer.is_none() && live.todo_dirty && same_turn
         {
             "No current plan."
@@ -1977,12 +2056,22 @@ impl Router {
             !self.notice_pending(&destination),
             "Progress destination has an uncertain notice"
         );
+        if let Some(key) = &live.reminder_key
+            && !self.reminder_eligible(key, agent)?
+        {
+            return Ok(());
+        }
+        let commentary = if personal {
+            strip_reminder_marker(commentary, live.reminder_key.as_deref())
+        } else {
+            commentary
+        };
         let rendered = match &footer {
             Some(footer) => self.transport.render_progress_footer(commentary, footer)?,
             None => vec![self.transport.render_progress(commentary)?],
         };
         ensure!(
-            !rendered.is_empty() && rendered.len() <= MAX_RUNNING_PAGES,
+            !rendered.is_empty(),
             "Invalid running-message page count"
         );
         let checksum = fingerprint(&rendered, &[])?;
@@ -2022,6 +2111,11 @@ impl Router {
             });
         }
         for page in 0..rendered.len().max(existing_pages) {
+            if let Some(key) = &live.reminder_key
+                && !self.reminder_eligible(key, agent)?
+            {
+                return Ok(());
+            }
             let rendered = rendered.get(page).or(resolved.as_ref()).unwrap();
             let running = self.state.topics[index].running.as_mut().unwrap();
             running.turn_id = live.turn_id.clone();
@@ -2194,6 +2288,11 @@ impl Router {
     }
 
     fn request_reply(&mut self, destination: &Destination, text: &str) -> Result<String> {
+        // Send the complete projection first, retaining the native force-reply prompt
+        // as the final message so replies still bind to the exact question.
+        if self.personal_destination(destination) {
+            self.notice_parts(destination, &[])?;
+        }
         ensure!(
             !self.notice_pending(destination),
             "A question prompt delivery is uncertain"
@@ -3191,6 +3290,9 @@ impl Router {
         }
         if command == Some("/todo") {
             ensure!(update.authorized, "Unauthorized todo inspection");
+            if self.personal_destination(&update.destination) {
+                return self.notice_parts(&update.destination, &[]);
+            }
             let topic = self.state.topics.iter().find(|topic| {
                 topic.destination.as_ref() == Some(&update.destination)
                     && !topic.deleted
@@ -4547,6 +4649,9 @@ impl Router {
         // Only an acknowledged send is actionable. Memory-only confirmations
         // expire on restart; an uncertain menu can never authorize a mutation.
         self.delete_confirmations.remove(&key);
+        if self.personal_destination(&destination) {
+            self.notice_parts(&destination, &[])?;
+        }
         let message_id = self.transport.send_tracked(&destination, &parts[0])?;
         self.delete_confirmations.insert(
             key.clone(),
@@ -4609,6 +4714,9 @@ impl Router {
             &confirmation.message_id,
             &message,
         )?;
+        if self.personal_destination(&confirmation.destination) {
+            self.notice_parts(&confirmation.destination, &[])?;
+        }
         if !yes {
             return Ok(());
         }
@@ -5306,7 +5414,40 @@ impl Router {
                 .clone()
                 .context("Agent topic is unbound")?;
             for message in &batch.messages {
-                let mut parts = self.transport.render(&message.text, Format::Markdown)?;
+                let personal = self.personal_destination(&destination);
+                // Completed logical groups must not be rebuilt with a newer snapshot.
+                if personal && self.state.topics[index].progress.iter().any(|progress|
+                    progress.message_id == message.id && progress.chunks == progress.total_chunks)
+                {
+                    continue;
+                }
+                let reminder = if personal { message.reminder_key.as_deref() } else { None };
+                if let Some(key) = reminder
+                    && !self.reminder_eligible(key, agent)?
+                {
+                    self.reminder_receipt(key, "suppressed", agent)?;
+                    if let Some(progress) = self.state.topics[index].progress.iter_mut()
+                        .find(|progress| progress.message_id == message.id)
+                    {
+                        progress.chunks = progress.total_chunks;
+                    } else {
+                        self.state.topics[index].progress.push(Progress {
+                            message_id: message.id.clone(), chunks: 0, total_chunks: 0,
+                            fingerprint: "suppressed-personal-reminder".into(),
+                        });
+                    }
+                    self.save()?;
+                    continue;
+                }
+                let mut parts = self.transport.render(strip_reminder_marker(&message.text, reminder), Format::Markdown)?;
+                if self.personal_destination(&destination) {
+                    let key = (agent.conversation_key.clone(), message.id.clone());
+                    if !self.personal_finals.contains_key(&key) {
+                        let footer = self.personal_footer();
+                        self.personal_finals.insert(key.clone(), footer);
+                    }
+                    parts.extend(self.transport.render_styled(&self.personal_finals[&key])?);
+                }
                 let images = match reply_images(message, &agent.cwd, batch.local_root.as_deref()) {
                     Ok(images) => images,
                     Err(_) => {
@@ -5348,6 +5489,14 @@ impl Router {
                         self.save()?;
                         return Ok(false);
                     }
+                    if let Some(key) = reminder
+                        && !self.reminder_eligible(key, agent)?
+                    {
+                        self.reminder_receipt(key, "suppressed", agent)?;
+                        self.state.topics[index].progress[progress_index].chunks = total_chunks;
+                        self.save()?;
+                        break;
+                    }
                     self.state.topics[index].pending = Some(Pending::Reply {
                         message_id: message.id.clone(),
                         chunk,
@@ -5370,6 +5519,11 @@ impl Router {
                         self.transport
                             .send_image(&destination, &images[chunk - parts.len()], None)
                     };
+                    if delivery.is_err() && let Some(key) = reminder {
+                        // The durable Pending::Reply remains authoritative even
+                        // if recording the independent hub receipt also fails.
+                        let _ = self.reminder_receipt(key, "uncertain", agent);
+                    }
                     delivery.map_err(|_| {
                         anyhow::anyhow!(
                             "Agent reply delivery outcome is uncertain; it will not be replayed"
@@ -5399,6 +5553,11 @@ impl Router {
                     }
                     self.save()?;
                     sent += 1;
+                    if chunk + 1 == total_chunks && message.final_reference.is_some()
+                        && let Some(key) = reminder
+                    {
+                        self.reminder_receipt(key, "delivered", agent)?;
+                    }
                 }
             }
             let previous = self.state.topics[index].cursor.as_deref();
@@ -5409,6 +5568,7 @@ impl Router {
             if cursor_changed || support_changed || !self.state.topics[index].progress.is_empty() {
                 self.state.topics[index].cursor = Some(batch.cursor);
                 self.state.topics[index].progress.clear();
+                self.personal_finals.retain(|(conversation, _), _| conversation != &agent.conversation_key);
                 self.save()?;
             }
             if !batch.has_more {
@@ -5453,6 +5613,144 @@ impl Router {
         self.live_text.remove(&key);
         Ok(true)
     }
+}
+
+// Optional presentation cleanup only: authorization comes from the real inbound
+// transcript association, never from assistant text or a quoted task.
+fn reminder_marker(text: &str) -> Option<(&str, &str)> {
+    let text = text.strip_prefix("[personal-hub-reminder ")?;
+    let (key, rest) = text.split_once("]")?;
+    (!key.is_empty() && key.len() <= 256 && !key.chars().any(char::is_whitespace))
+        .then_some((key, rest.trim_start_matches('\n')))
+}
+
+fn strip_reminder_marker<'a>(text: &'a str, associated_key: Option<&str>) -> &'a str {
+    reminder_marker(text).filter(|(key, _)| Some(*key) == associated_key)
+        .map_or(text, |(_, body)| body)
+}
+
+/// Validate the whole canonical snapshot before displaying any task.
+fn personal_projection(snapshot: Result<Value>) -> super::StyledText {
+    #[derive(Deserialize)]
+    struct Snapshot {
+        generation: String,
+        complete: bool,
+        errors: Vec<String>,
+        timezone: String,
+        as_of: String,
+        tasks: Vec<Task>,
+    }
+    #[derive(Deserialize)]
+    struct Temporal {
+        instant: Option<String>,
+        date: Option<String>,
+        zone: String,
+        local: Option<String>,
+        // The hub resolves date-only boundaries using its IANA timezone rules.
+        sort_instant: Option<String>,
+    }
+    impl Temporal {
+        fn instant(&self) -> Result<i64> {
+            ensure!(!self.zone.is_empty(), "Missing temporal timezone");
+            match (&self.instant, &self.date) {
+                (Some(instant), None) => {
+                    let timestamp = parse_instant(instant)?;
+                    let local = self.local.as_deref().context("Missing local task time")?;
+                    ensure!(parse_instant(local)? == timestamp, "Inconsistent local task time");
+                    Ok(timestamp)
+                }
+                (None, Some(date)) => {
+                    chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d")?;
+                    parse_instant(self.sort_instant.as_deref().context("Missing date-only sort boundary")?)
+                }
+                _ => bail!("Invalid task temporal value"),
+            }
+        }
+
+        fn display(&self) -> String {
+            format!("{} ({})", self.date.as_deref().or(self.local.as_deref())
+                .expect("validated temporal value"), self.zone)
+        }
+    }
+    #[derive(Deserialize)]
+    struct Task {
+        id: String,
+        title: String,
+        status: String,
+        priority: Value,
+        project_ids: Vec<String>,
+        deadline: Option<Temporal>,
+        scheduled: Option<Temporal>,
+        snoozed_until: Option<String>,
+        next_reminder: Option<String>,
+        created_at: Option<String>,
+        #[serde(skip)]
+        sort_key: (bool, i64, i64, i64),
+    }
+    fn parse_instant(value: &str) -> Result<i64> {
+        Ok(chrono::DateTime::parse_from_rfc3339(value)?.timestamp_millis())
+    }
+    fn priority_rank(priority: &Value) -> Result<i64> {
+        if let Some(number) = priority.as_i64() {
+            return Ok(number);
+        }
+        let text = priority.as_str().context("Invalid task priority")?;
+        Ok(match text {
+            "critical" | "urgent" => 0,
+            "high" => 1,
+            "normal" | "medium" => 2,
+            "low" => 3,
+            _ => 4,
+        })
+    }
+    let parsed = snapshot.and_then(|value| {
+        let mut snapshot: Snapshot = serde_json::from_value(value)?;
+        ensure!(snapshot.complete && snapshot.errors.is_empty() && !snapshot.generation.is_empty()
+            && !snapshot.timezone.is_empty(), "Personal task source is incomplete");
+        let now = parse_instant(&snapshot.as_of)?;
+        let mut ids = HashSet::new();
+        for task in &mut snapshot.tasks {
+            ensure!(!task.id.is_empty() && !task.title.trim().is_empty()
+                && !task.status.is_empty() && ids.insert(task.id.clone()), "Personal task source is invalid");
+            let deadline = task.deadline.as_ref().map(Temporal::instant).transpose()?;
+            let scheduled = task.scheduled.as_ref().map(Temporal::instant).transpose()?;
+            for instant in [&task.snoozed_until, &task.next_reminder].into_iter().flatten() {
+                parse_instant(instant)?;
+            }
+            let created = task.created_at.as_deref().map(parse_instant).transpose()?.unwrap_or(i64::MAX);
+            task.sort_key = (
+                !deadline.is_some_and(|deadline| deadline < now),
+                deadline.into_iter().chain(scheduled).min().unwrap_or(i64::MAX),
+                priority_rank(&task.priority)?,
+                created,
+            );
+        }
+        snapshot.tasks.retain(|task| !matches!(task.status.as_str(), "done" | "canceled" | "cancelled"));
+        snapshot.tasks.sort_by(|left, right| left.sort_key.cmp(&right.sort_key).then_with(|| left.id.cmp(&right.id)));
+        Ok(snapshot)
+    });
+    let mut text = super::StyledText::default();
+    text.push_bold("Personal tasks");
+    match parsed {
+        Ok(snapshot) => {
+            text.push(&format!(" — snapshot {}\nTimezone: {}\n",
+                snapshot.generation, snapshot.timezone));
+            if snapshot.tasks.is_empty() {
+                text.push("No active personal tasks.");
+            }
+            for task in snapshot.tasks {
+                let deadline = task.deadline.as_ref().map(Temporal::display).unwrap_or_else(|| "none".into());
+                let scheduled = task.scheduled.as_ref().map(Temporal::display).unwrap_or_else(|| "none".into());
+                let priority = task.priority.as_str().map(str::to_owned).unwrap_or_else(|| task.priority.to_string());
+                let projects = if task.project_ids.is_empty() { "none".into() } else { task.project_ids.join(", ") };
+                text.push(&format!("\n○ {} [{}] — {}{}\nDeadline: {deadline}\nScheduled: {scheduled}\nSnoozed until: {}\nNext reminder: {}\nPriority: {priority} · Projects: {projects}\n",
+                    task.title, task.id, task.status, if task.sort_key.0 { "" } else { " · overdue" },
+                    task.snoozed_until.as_deref().unwrap_or("none"), task.next_reminder.as_deref().unwrap_or("none")));
+            }
+        }
+        Err(_) => text.push("\nCurrent personal tasks unavailable: the canonical source could not be read completely. No cached or empty task list is being presented as current."),
+    }
+    text
 }
 
 fn unique(agents: &[Agent], agent: &Agent) -> bool {
@@ -5634,6 +5932,252 @@ mod tests {
     use parking_lot::Mutex;
     use std::os::unix::fs::PermissionsExt;
     use tempfile::TempDir;
+
+    fn hub_snapshot(generation: &str, count: usize) -> Value {
+        json!({"generation":generation,"complete":true,"errors":[],"timezone":"Europe/Athens",
+            "as_of":"2026-10-01T12:00:00Z","tasks":
+            (0..count).map(|index| json!({"id":format!("task-{index:04}"),
+                "title":format!("Private task {index}: **literal** {}", "x".repeat(160)),
+                "status":"pending","priority":"normal","project_ids":[]})).collect::<Vec<_>>()})
+    }
+
+    fn enable_hub(directory: &TempDir, router: &mut Router) {
+        let executable = directory.path().join("hub-adapter");
+        fs::write(&executable, "#!/bin/sh\ncat >/dev/null\ncat \"$2/snapshot.json\"\n").unwrap();
+        fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
+        let mut config = crate::config::Config::default();
+        config.personal_hub.enabled = true;
+        config.personal_hub.executable = executable;
+        config.personal_hub.vault = directory.path().to_owned();
+        config.messaging.master_project = "project".into();
+        config.messaging.socket = Some(directory.path().join("socket"));
+        router.master_project = "project".into();
+        router.configure_personal_hub(config, directory.path().join("socket"));
+        router.discover().unwrap();
+    }
+
+    #[test]
+    fn personal_projection_is_complete_sorted_and_never_an_empty_error() {
+        let mut snapshot = hub_snapshot("g1", 600);
+        snapshot["tasks"].as_array_mut().unwrap().reverse();
+        snapshot["tasks"].as_array_mut().unwrap().push(
+            json!({"id":"finished","title":"Completed secret","status":"done","priority":"normal","project_ids":[]}));
+        let projection = personal_projection(Ok(snapshot));
+        assert_eq!(projection.text.matches("Private task ").count(), 600);
+        assert!(projection.text.find("task-0000").unwrap() < projection.text.find("task-0599").unwrap());
+        assert!(!projection.text.contains("Completed secret"));
+        for mut invalid in [
+            json!({"generation":"g","complete":false,"errors":[],"tasks":[]}),
+            json!({"generation":"g","complete":true,"errors":["unreadable"],"tasks":[]}),
+            json!({"generation":"g","complete":true,"errors":[]}),
+            json!({"generation":"g","complete":true,"errors":[],"tasks":[{"id":"a"}]}),
+        ] {
+            invalid["timezone"] = json!("Europe/Athens");
+            invalid["as_of"] = json!("2026-10-01T12:00:00Z");
+            let projection = personal_projection(Ok(invalid));
+            assert!(projection.text.contains("unavailable"));
+            assert!(!projection.text.contains("No active personal tasks"));
+        }
+        assert!(personal_projection(Err(anyhow::anyhow!("private path"))).text.contains("unavailable"));
+        assert!(!personal_projection(Err(anyhow::anyhow!("private path"))).text.contains("private path"));
+        assert!(personal_projection(Ok(hub_snapshot("empty", 0))).text.contains("No active personal tasks"));
+    }
+
+    #[test]
+    fn personal_projection_preserves_temporal_context_and_sorts_actionable_tasks() {
+        let mut snapshot = hub_snapshot("temporal", 6);
+        let tasks = snapshot["tasks"].as_array_mut().unwrap();
+        tasks[0]["priority"] = json!("low");
+        tasks[0]["created_at"] = json!("2020-01-01T00:00:00Z");
+        tasks[1]["deadline"] = json!({"instant":"2026-10-01T11:59:00Z",
+            "local":"2026-10-01T14:59:00+03:00","zone":"Europe/Athens"});
+        tasks[1]["priority"] = json!("low");
+        tasks[2]["deadline"] = json!({"date":"2026-10-01","zone":"America/Los_Angeles",
+            "sort_instant":"2026-10-02T06:59:00Z"});
+        tasks[2]["project_ids"] = json!(["home", "health"]);
+        tasks[2]["snoozed_until"] = json!("2026-10-01T13:00:00Z");
+        tasks[2]["next_reminder"] = json!("2026-10-01T14:00:00Z");
+        tasks[3]["scheduled"] = json!({"instant":"2026-10-01T12:30:00Z",
+            "local":"2026-10-01T15:30:00+03:00","zone":"Europe/Athens"});
+        tasks[4]["priority"] = json!("high");
+        tasks[4]["created_at"] = json!("2021-01-01T00:00:00Z");
+        tasks[5]["priority"] = json!("high");
+        tasks[5]["created_at"] = json!("2020-01-01T00:00:00Z");
+        let text = personal_projection(Ok(snapshot.clone())).text;
+        let ordered_ids: Vec<_> = ["task-0001", "task-0003", "task-0002", "task-0005", "task-0004", "task-0000"]
+            .into_iter().map(|id| text.find(id).unwrap()).collect();
+        assert!(ordered_ids.windows(2).all(|positions| positions[0] < positions[1]));
+        for value in ["Europe/Athens", "America/Los_Angeles", "2026-10-01T14:59:00+03:00",
+            "2026-10-01T15:30:00+03:00", "2026-10-01", "2026-10-01T13:00:00Z",
+            "2026-10-01T14:00:00Z", "home", "health"]
+        {
+            assert!(text.contains(value), "missing {value}");
+        }
+        assert_eq!(text.matches("overdue").count(), 1);
+        assert_eq!(text.matches("Deadline: none").count(), 4);
+        assert!(text.contains("Priority: high"));
+        snapshot["as_of"] = json!("2026-10-02T06:58:59Z");
+        assert_eq!(personal_projection(Ok(snapshot.clone())).text.matches("overdue").count(), 1);
+        snapshot["as_of"] = json!("2026-10-02T07:00:00Z");
+        assert_eq!(personal_projection(Ok(snapshot.clone())).text.matches("overdue").count(), 2);
+        snapshot["tasks"][2]["deadline"]["sort_instant"] = Value::Null;
+        let invalid = personal_projection(Ok(snapshot)).text;
+        assert!(invalid.contains("unavailable"));
+        assert!(!invalid.contains("Private task"));
+    }
+
+    #[test]
+    fn personal_final_pagination_keeps_one_generation_across_drain_ticks() {
+        let (directory, harness, mut router) = platform_fixture("idle", true);
+        router.tick().unwrap();
+        enable_hub(&directory, &mut router);
+        fs::write(directory.path().join("snapshot.json"), hub_snapshot("original", 600).to_string()).unwrap();
+        harness.lock().paginate_plain = true;
+        harness.lock().sent.clear();
+        harness.lock().batches.insert(Some("baseline".into()),
+            batch("finished", &[("final", "Answer")], false));
+        let agent: Agent = serde_json::from_value(agent("idle")).unwrap();
+        assert!(!router.drain(0, &agent).unwrap());
+        fs::write(directory.path().join("snapshot.json"), hub_snapshot("replacement", 1).to_string()).unwrap();
+        while !router.drain(0, &agent).unwrap() {}
+        let text: String = harness.lock().sent.iter().map(|part| part["text"].as_str().unwrap()).collect();
+        assert_eq!(text.matches("Private task ").count(), 600);
+        assert!(text.contains("snapshot original"));
+        assert!(!text.contains("replacement"));
+        let state = fs::read_to_string(directory.path().join("state.json")).unwrap();
+        assert!(!state.contains("Private task"));
+    }
+
+    #[test]
+    fn personal_notices_and_question_prompts_are_scoped_and_fail_honestly() {
+        for telegram in [false, true] {
+            let (directory, harness, mut router) = platform_fixture("idle", telegram);
+            router.tick().unwrap();
+            enable_hub(&directory, &mut router);
+            fs::write(directory.path().join("snapshot.json"), hub_snapshot("notice", 2).to_string()).unwrap();
+            // Legacy checkpoints lack project; display names are not identity.
+            router.state.topics[0].project.clear();
+            router.state.topics[0].name = "Renamed by owner".into();
+            let destination = router.state.topics[0].destination.clone().unwrap();
+            harness.lock().sent.clear();
+            router.notice(&destination, "Notice").unwrap();
+            let text: String = harness.lock().sent.iter().map(|part| part["text"].as_str().unwrap()).collect();
+            assert_eq!(text.contains("Private task"), telegram);
+            harness.lock().sent.clear();
+            router.request_reply(&destination, "Question").unwrap();
+            let text: String = harness.lock().sent.iter().map(|part| part["text"].as_str().unwrap()).collect();
+            assert_eq!(text.contains("Private task"), telegram);
+            assert_eq!(harness.lock().sent.last().unwrap()["text"], "Question");
+            harness.lock().sent.clear();
+            router.notice(&super::tests::destination(Some("unrelated")), "Other").unwrap();
+            assert!(!harness.lock().sent.iter().any(|part| part["text"].as_str().unwrap().contains("Private task")));
+            fs::write(directory.path().join("snapshot.json"), "invalid JSON").unwrap();
+            harness.lock().sent.clear();
+            router.notice(&destination, "Source error").unwrap();
+            let text: String = harness.lock().sent.iter().map(|part| part["text"].as_str().unwrap()).collect();
+            assert_eq!(text.contains("unavailable"), telegram);
+            assert!(!text.contains("Private task"));
+        }
+    }
+
+    #[test]
+    fn personal_projection_requires_the_current_unique_master_not_a_topic_name() {
+        let (directory, harness, mut router) = platform_fixture("idle", true);
+        router.tick().unwrap();
+        enable_hub(&directory, &mut router);
+        fs::write(directory.path().join("snapshot.json"), hub_snapshot("scope", 1).to_string()).unwrap();
+        let destination = router.state.topics[0].destination.clone().unwrap();
+        router.state.topics[0].project.clear();
+        assert!(router.personal_destination(&destination));
+        harness.lock().agents[0]["project"] = json!("worker");
+        router.state.topics[0].name = "Master".into();
+        router.discover().unwrap();
+        harness.lock().sent.clear();
+        router.notice(&destination, "Worker notice").unwrap();
+        assert!(!harness.lock().sent.iter().any(|part| part["text"].as_str().unwrap().contains("Private task")));
+        harness.lock().agents[0]["project"] = json!("project");
+        let mut duplicate = agent("idle");
+        duplicate["id"] = json!("second");
+        duplicate["conversation_key"] = json!("other-conversation");
+        duplicate["process_key"] = json!("other-process");
+        duplicate["session_id"] = json!("other-session");
+        harness.lock().agents.push(duplicate);
+        router.discover().unwrap();
+        assert!(!router.personal_destination(&destination));
+    }
+
+    #[test]
+    fn personal_reminder_markers_require_an_explicit_leading_correlation() {
+        assert_eq!(reminder_marker("[personal-hub-reminder abc-123]\nReminder"), Some(("abc-123", "Reminder")));
+        assert_eq!(reminder_marker("Quoted [personal-hub-reminder abc-123]"), None);
+        assert_eq!(reminder_marker("[personal-hub-reminder ]\nReminder"), None);
+        assert_eq!(reminder_marker("[personal-hub-reminder abc 123]\nReminder"), None);
+        let echo = "[personal-hub-reminder abc-123]\nReminder";
+        assert_eq!(strip_reminder_marker(echo, None), echo);
+        assert_eq!(strip_reminder_marker(echo, Some("other")), echo);
+        assert_eq!(strip_reminder_marker(echo, Some("abc-123")), "Reminder");
+    }
+
+    #[test]
+    fn personal_assistant_marker_without_input_association_does_not_suppress_output() {
+        let (directory, harness, mut router) = platform_fixture("idle", true);
+        router.tick().unwrap();
+        enable_hub(&directory, &mut router);
+        fs::write(directory.path().join("snapshot.json"), hub_snapshot("echo", 1).to_string()).unwrap();
+        let echo = "[personal-hub-reminder not-owned]\nOrdinary response quoting a marker.";
+        harness.lock().batches.insert(Some("baseline".into()), batch("finished", &[("final", echo)], false));
+        let agent: Agent = serde_json::from_value(agent("idle")).unwrap();
+        assert!(router.drain(0, &agent).unwrap());
+        assert!(harness.lock().sent.iter().any(|part| part["text"] == echo));
+    }
+
+    #[test]
+    fn personal_progress_is_not_capped_and_errors_replace_the_old_projection() {
+        let (directory, harness, mut router) = platform_fixture("idle", true);
+        router.tick().unwrap();
+        enable_hub(&directory, &mut router);
+        let mut snapshot = hub_snapshot("progress", 600);
+        for task in snapshot["tasks"].as_array_mut().unwrap() {
+            task["title"] = json!(format!("{} {}", task["title"].as_str().unwrap(), "z".repeat(2000)));
+        }
+        fs::write(directory.path().join("snapshot.json"), snapshot.to_string()).unwrap();
+        harness.lock().paginate_plain = true;
+        harness.lock().sent.clear();
+        commentary(&harness, "personal-turn", "Commentary");
+        let agent: Agent = serde_json::from_value(agent("running")).unwrap();
+        router.sync_running(0, &agent).unwrap();
+        let running = router.state.topics[0].running.as_ref().unwrap();
+        assert!(running.additional_message_ids.len() > 256);
+        let text: String = harness.lock().sent.iter().map(|part| part["text"].as_str().unwrap()).collect();
+        assert_eq!(text.matches("Private task ").count(), 600);
+        fs::write(directory.path().join("snapshot.json"), "broken").unwrap();
+        allow_progress_edit(&mut router);
+        router.sync_running(0, &agent).unwrap();
+        let edits = &harness.lock().edits;
+        assert!(edits[0].2["text"].as_str().unwrap().contains("unavailable"));
+        assert!(edits.iter().all(|edit| !edit.2["text"].as_str().unwrap().contains("Private task")));
+    }
+
+    #[test]
+    fn personal_final_uncertainty_preserves_receipts_and_never_replays() {
+        let (directory, harness, mut router) = platform_fixture("idle", true);
+        router.tick().unwrap();
+        enable_hub(&directory, &mut router);
+        fs::write(directory.path().join("snapshot.json"), hub_snapshot("failure", 600).to_string()).unwrap();
+        {
+            let mut harness = harness.lock();
+            harness.paginate_plain = true;
+            harness.fail_send_at = Some(harness.send_attempts + 2);
+            harness.batches.insert(Some("baseline".into()), batch("finished", &[("final", "Answer")], false));
+        }
+        let agent: Agent = serde_json::from_value(agent("idle")).unwrap();
+        assert!(router.drain(0, &agent).is_err());
+        assert!(matches!(router.state.topics[0].pending, Some(Pending::Reply { chunk: 1, .. })));
+        let attempts = harness.lock().send_attempts;
+        harness.lock().fail_send_at = None;
+        assert!(router.drain(0, &agent).is_err());
+        assert_eq!(harness.lock().send_attempts, attempts);
+    }
 
     #[derive(Default)]
     struct Harness {
@@ -13288,9 +13832,6 @@ mod tests {
             vec!["duplicate".to_owned(), "duplicate".to_owned()],
             vec![String::new()],
             vec!["x".repeat(257)],
-            (0..MAX_RUNNING_PAGES)
-                .map(|i| format!("page-{i}"))
-                .collect(),
         ] {
             router.state.topics[0]
                 .running
@@ -13305,7 +13846,7 @@ mod tests {
             );
         }
         let running = router.state.topics[0].running.as_mut().unwrap();
-        running.additional_message_ids = (1..MAX_RUNNING_PAGES)
+        running.additional_message_ids = (1..300)
             .map(|i| format!("page-{i}"))
             .collect();
         assert!(

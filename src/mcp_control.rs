@@ -720,7 +720,7 @@ impl Control {
     /// process discovery before deciding that it is safe to start another agent.
     pub(crate) fn schedule_agents(&mut self) -> Result<Value> {
         let panes = self.tmux.panes()?;
-        let listed = self.call("list_agents", json!({}))?;
+        let mut listed = self.call("list_agents", json!({}))?;
         let processes = codex::processes();
         ensure!(
             processes.contains_key(&std::process::id()),
@@ -769,6 +769,13 @@ impl Control {
                     );
                 }
             }
+        }
+        // Private scheduling discovery retains profile-specific transcript locations.
+        // Generic session-root discovery cannot safely find isolated Master profiles.
+        for agent in listed["agents"].as_array_mut().context("Invalid agent discovery result")? {
+            let id = agent["id"].as_str().context("Agent lacks handle")?;
+            let (_, _, _, hint) = self.message_target(id)?;
+            agent["session_file"] = json!(hint);
         }
         Ok(listed)
     }
@@ -819,6 +826,36 @@ impl Control {
 
     pub fn call(&mut self, name: &str, arguments: Value) -> Result<Value> {
         match name {
+            "hub_snapshot" | "hub_mutate" | "hub_resolve" | "hub_context"
+            | "hub_record_change" | "hub_validate_reminder" => {
+                let config = crate::personal_hub::load_config()?;
+                ensure!(crate::personal_hub::configured(&config), "Personal hub is disabled");
+                if !matches!(name, "hub_context" | "hub_record_change") {
+                    crate::personal_hub::ensure_socket(&config, &self.tmux.socket)?;
+                    let listed = self.schedule_agents()?;
+                    let master = crate::personal_hub::unique_master(
+                        listed["agents"].as_array().context("Invalid agent discovery")?,
+                        &config.messaging.master_project,
+                    )?.context("No exact configured master is running")?;
+                    let master_pid = master["pid"].as_u64().context("Master has no PID")? as u32;
+                    let processes = codex::processes();
+                    let mut pid = std::process::id();
+                    let mut authorized = false;
+                    for _ in 0..128 {
+                        if pid == master_pid { authorized = true; break; }
+                        let Some((parent, _)) = processes.get(&pid) else { break; };
+                        if *parent == pid { break; }
+                        pid = *parent;
+                    }
+                    ensure!(authorized, "Personal task tools require the configured master process ancestry; same-user stdio is not a security boundary");
+                }
+                let operation = match name {
+                    "hub_snapshot" => "snapshot", "hub_mutate" => "mutate",
+                    "hub_resolve" => "resolve", "hub_context" => "context",
+                    "hub_record_change" => "record-change", _ => "validate-reminder",
+                };
+                crate::personal_hub::call(&config, operation, &arguments)
+            }
             // Private router calls: deliberately absent from the public MCP
             // tool allowlist, particularly the arbitrary configured argv.
             "start_master" => {
@@ -893,6 +930,11 @@ impl Control {
             | "enable_schedule" | "disable_schedule" | "run_schedule" | "schedule_history"
             | "scheduler_status" | "start_scheduler" | "stop_scheduler" => {
                 use crate::scheduling::{self, Command};
+                let hub_owned: std::collections::HashSet<String> = scheduling::snapshot(&self.tmux.socket)?
+                    .records.into_iter().filter(|record| record.schedule.hub.is_some())
+                    .map(|record| record.schedule.id).collect();
+                ensure!(!arguments["id"].as_str().is_some_and(|id| hub_owned.contains(id)),
+                    "Managed personal hub schedules require task tools; owner uncertainty reconciliation is local CLI only");
                 ensure!(
                     arguments
                         .as_object()
@@ -960,7 +1002,27 @@ impl Control {
                         }
                     }
                 };
-                let value = scheduling::request(&self.tmux.socket, command)?;
+                let mut value = scheduling::request(&self.tmux.socket, command)?;
+                // Personal task prompts never escape through generic worker schedule tools.
+                match name {
+                    "list_schedules" => {
+                        if let Some(records) = value.as_array_mut() {
+                            records.retain(|record| record["schedule"]["hub"].is_null());
+                        }
+                    }
+                    "scheduler_status" => {
+                        if let Some(records) = value["schedules"].as_array_mut() {
+                            records.retain(|record| record["schedule"]["hub"].is_null());
+                        }
+                    }
+                    "schedule_history" => {
+                        if let Some(records) = value.as_array_mut() {
+                            records.retain(|record| !record["id"].as_str()
+                                .is_some_and(|id| hub_owned.contains(id)));
+                        }
+                    }
+                    _ => (),
+                }
                 // MCP structuredContent is an object, unlike CLI array output.
                 Ok(match name {
                     "list_schedules" => json!({"schedules": value}),
@@ -1060,7 +1122,7 @@ impl Control {
                     .messages
                     .iter()
                     .map(|message| {
-                        let mut value = json!({"id":message.id,"text":message.text});
+                        let mut value = json!({"id":message.id,"text":message.text,"reminder_key":message.reminder_key});
                         if !message.images.is_empty() {
                             value["images"] = json!(message.images);
                         }
@@ -1117,6 +1179,7 @@ impl Control {
                     "cursor": result.cursor,
                     "text": result.text,
                     "turn_id": result.turn_id,
+                    "reminder_key": result.reminder_key,
                     "reset": result.reset,
                 }))
             }

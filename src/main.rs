@@ -19,6 +19,7 @@ mod mcp_messages;
 mod media;
 mod messaging;
 mod notifications;
+mod personal_hub;
 mod preview;
 mod schedule_dispatch;
 mod scheduling;

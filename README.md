@@ -223,6 +223,62 @@ and explicitly start it when ready. Long-running actions execute outside the
 render loop; the UI reports progress and retains errors without discarding the
 form.
 
+## Personal Hub and mobile Obsidian tasks
+
+The optional [Personal Hub](https://git.example.com/gngeorgiev/personal-hub)
+adapter keeps personal tasks and project knowledge in an Obsidian Markdown vault.
+It is separate from OMP's conversation-local implementation todos.
+
+```toml
+[personal_hub]
+enabled = true
+executable = "/absolute/path/to/personal-hub/bin/personal-hub"
+vault = "/absolute/path/to/personal-hub/vault"
+poll_seconds = 3
+```
+
+Configure `messaging.socket`, `messaging.master_project`, and the dedicated
+`messaging.master_start` launcher first. Install the hub's Python package/runtime.
+Set its `Hub.yaml` timezone explicitly and enable `reminders_enabled` when ready.
+The existing scheduler worker scans the vault, including incoming Obsidian Sync
+edits; there is no second cron daemon. Start it with the same socket using
+`schedule start`. Restart the notification worker after configuration changes.
+Reconnect master MCP after upgrading its tool schema.
+
+Add Markdown checkboxes in `Inbox.md` or other capture notes. Clear phrases such
+as “call X tomorrow at noon” normalize into linked canonical task notes. The hub
+preserves the original source text; checking a box completes its task. Source
+edits, renames and deletion are reconciled. Use Obsidian block IDs for identical
+or frequently reordered captures. Ambiguous phrases and conflicting edits are
+submitted once per source revision to the exact master for clarification.
+Offline captures without an authoring timestamp use explicitly recorded
+first-observed time; do not assume file mtime proves when the owner wrote them.
+No task text authorizes placing a call, sending a message or doing the task.
+
+Public MCP operations are `hub_snapshot`, `hub_mutate`, `hub_resolve`,
+`hub_context`, `hub_record_change`, and `hub_validate_reminder`. Personal-task
+operations require the configured master caller; project context/change
+operations do not expose private tasks. The local same-user filesystem is not
+a security sandbox.
+
+Managed reminders retain exact provider/conversation/session-file identity and
+use the configured master launcher on resume, preserving its profile. Changed,
+completed, canceled or snoozed tasks are checked again before submission and
+before output delivery. Reminder correlation comes from the actual transcript
+input record, not an assistant-generated marker. Ordinary scheduler claims,
+uncertainty blocks and explicit recovery acknowledgment remain authoritative.
+Generic MCP scheduling mutations cannot take over hub-owned jobs. Local CLI
+recovery requires inspecting history before `enable --acknowledge-uncertain`;
+acknowledgment never replays a consumed occurrence.
+
+Every logical master Telegram message includes the complete active personal
+task list, with deadlines, scheduled times, timezone and snooze/reminder state.
+Long lists use continuation pages; no top-N reduction or native todo cap applies.
+Progress updates edit their page group. Worker topics and Discord do not receive
+the private list. Source errors are explicit, not shown as an empty current list.
+Uncertain page delivery is not retried blindly. Submission, Telegram acceptance,
+human acknowledgment and task completion are distinct states.
+
 ## Master-agent MCP control
 
 Run `muxscope --socket /absolute/path/to/tmux/socket mcp` as a local **stdio**

@@ -659,6 +659,7 @@ mod tests {
                 cwd: "/tmp".into(),
                 tmux_session: "project".into(),
                 prompt: "Original prompt".into(),
+                hub: None,
             },
             created_minute: 0,
             last_claimed_minute: None,
