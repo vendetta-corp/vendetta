@@ -4887,6 +4887,27 @@ impl Router {
                 topic.pending = None;
                 self.save()?;
             }
+            if let Some(Pending::Resume {
+                sequence,
+                previous_process,
+            }) = &self.state.topics[index].pending
+                && self.state.topics[index].session_known
+                && !agent.session_id.is_empty()
+                && !self.state.topics[index].superseded
+                && (!self.state.topics[index].closing || self.state.topics[index].closed)
+                && self.state.offset.is_some_and(|offset| *sequence < offset)
+                && !agent.question_pending
+                && matches!(
+                    agent.state,
+                    AgentState::Idle | AgentState::Input | AgentState::Running
+                )
+                && crate::mcp_control::replaced_process_exited(previous_process, &agent.process_key)
+            {
+                // Observing the exact live replacement settles only the launch.
+                // The consumed owner prompt is never resubmitted.
+                self.state.topics[index].pending = None;
+                self.save()?;
+            }
             return Ok(());
         }
         // Transcript-backed providers need a conversation identity before a topic
@@ -14044,6 +14065,94 @@ mod tests {
                 json!({"id":"confirmed","text":"independent future prompt"})
             )]
         );
+    }
+
+    #[test]
+    fn observed_exact_resume_recovers_after_restart_without_replaying_input() {
+        let pid = std::process::id();
+        let start = crate::codex::process_start(pid);
+        let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap();
+        let server = format!("/tmp/resume-recovery.sock,1,1,{}", boot.trim());
+        let current = crate::mcp_control::process_key(&server, "omp", pid, &start);
+        for guard in [
+            "none",
+            "live",
+            "socket",
+            "unknown",
+            "approval",
+            "question",
+            "ambiguous",
+        ] {
+            let previous = if guard == "live" {
+                current.clone()
+            } else {
+                crate::mcp_control::process_key(
+                    &if guard == "socket" {
+                        format!("/tmp/other.sock,1,1,{}", boot.trim())
+                    } else {
+                        server.clone()
+                    },
+                    "omp",
+                    pid,
+                    "1",
+                )
+            };
+            let (directory, harness, mut router) = fixture("idle");
+            harness.lock().agents[0]["process_key"] = json!(previous);
+            router.tick().unwrap();
+            let destination = router.state.topics[0].destination.clone().unwrap();
+            router.state.offset = Some(2);
+            router.state.topics[0].closed = true;
+            router.state.topics[0].closing = true;
+            router.state.topics[0].pending = Some(Pending::Resume {
+                sequence: 1,
+                previous_process: previous,
+            });
+            router.save().unwrap();
+            drop(router);
+            {
+                let mut h = harness.lock();
+                h.agents[0]["process_key"] = json!(current);
+                if matches!(guard, "unknown" | "approval") {
+                    h.agents[0]["state"] = json!(guard);
+                }
+                h.agents[0]["question_pending"] = json!(guard == "question");
+                if guard == "ambiguous" {
+                    let mut duplicate = h.agents[0].clone();
+                    duplicate["id"] = json!("duplicate");
+                    h.agents.push(duplicate);
+                }
+            }
+            let mut router = open(
+                directory.path().join("state.json"),
+                harness.clone(),
+                "",
+                Arc::new(AtomicBool::new(false)),
+            );
+            let _ = router.tick();
+            assert!(mutations(&harness).is_empty(), "{guard}");
+            assert!(resume_calls(&harness).is_empty(), "{guard}");
+            if guard != "none" {
+                assert!(
+                    matches!(router.state.topics[0].pending, Some(Pending::Resume { .. })),
+                    "{guard}"
+                );
+                continue;
+            }
+            assert!(router.state.topics[0].pending.is_none());
+            assert!(!router.state.topics[0].closed);
+            assert!(!router.state.topics[0].closing);
+            assert_eq!(router.state.topics[0].process_key, current);
+            assert_eq!(
+                router.state.topics[0].destination.as_ref(),
+                Some(&destination)
+            );
+            update(&mut router, &harness, 1, "consumed original", false);
+            update(&mut router, &harness, 2, "new independent prompt", false);
+            router.tick().unwrap();
+            assert_eq!(mutations(&harness).len(), 1);
+            assert_eq!(mutations(&harness)[0].1["text"], "new independent prompt");
+        }
     }
 
     #[test]

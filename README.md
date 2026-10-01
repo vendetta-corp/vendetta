@@ -676,6 +676,11 @@ startup, reconciliation, status, reads, and refresh do not bulk-resume agents.
 There is no root/master fallback or guessed conversation. Deleted, ambiguous,
 unrestorable, approval-blocked, and uncertain targets remain blocked; an uncertain
 restore or submission is never automatically replayed.
+Once the exact conversation is observed running in a verified replacement process,
+Muxscope automatically settles an interrupted restore after confirming the previous
+process exited. The existing topic accepts new messages; the original prompt is
+never replayed. Unknown, approval-blocked, question-pending, and ambiguous
+replacements stay blocked.
 
 On Telegram, each conversation gets a topic named `▶ project / conversation title`. The leading
 symbol comes from observed agent state: `▶` running, `✓` ready/finished, `?` pending
