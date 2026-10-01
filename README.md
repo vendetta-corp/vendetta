@@ -1183,10 +1183,12 @@ Avoid requesting snapshots of unrelated private terminal content.
 #### Optional dedicated OMP Master
 
 `integrations/omp-master` is a Linux/systemd-user launcher for an isolated
-`muxscope-master` OMP profile. It resumes that profile's latest conversation in
-`~/.local/share/muxscope/master`, explicitly selects **YOLO mode**, and retains a
-nonblocking singleton lock. Telegram credentials and transport are not loaded into
-this OMP. No Telegram companion checkout or extension is required.
+`muxscope-master` OMP profile. It resumes an exact saved conversation in
+`~/.local/share/muxscope/master`, preferring conversations already bound to messaging
+on its configured tmux socket. Deleted and superseded conversations are excluded;
+when none remain, it starts a fresh conversation. It explicitly selects **YOLO mode**
+and retains a nonblocking singleton lock. Telegram credentials and transport are not
+loaded into this OMP. No Telegram companion checkout or extension is required.
 
 - Install `integrations/omp-master` as `~/.local/bin/omp-master` (mode `0755`).
 - Put the Muxscope MCP definition from the section above in

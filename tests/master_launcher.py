@@ -1,0 +1,93 @@
+#!/usr/bin/env python3
+"""Master reboot selection uses exact saved identities, never deleted sessions."""
+import importlib.machinery
+import importlib.util
+import json
+import os
+from pathlib import Path
+import tempfile
+import unittest
+
+loader = importlib.machinery.SourceFileLoader(
+    'master_launcher', str(Path(__file__).resolve().parents[1] / 'integrations/omp-master'))
+spec = importlib.util.spec_from_loader(loader.name, loader)
+launcher = importlib.util.module_from_spec(spec)
+loader.exec_module(launcher)
+
+
+class MasterSelection(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix='muxscope-master-selection-')
+        self.addCleanup(self.tmp.cleanup)
+        self.base = Path(self.tmp.name)
+        self.agent = self.base / 'agent'
+        self.sessions = self.agent / 'sessions' / 'workspace'
+        self.sessions.mkdir(parents=True)
+        self.state = self.base / 'notifications'
+        self.state.mkdir()
+        self.workspace = self.base / 'workspace'
+        self.workspace.mkdir()
+        self.socket = '/tmp/owned-master/default'
+
+    def session(self, identity, modified, cwd=None):
+        path = self.sessions / f'{identity}.jsonl'
+        path.write_text(json.dumps({'type': 'title', 'title': 'Master'}) + '\n' +
+                        json.dumps({'type': 'session', 'id': identity,
+                                    'cwd': str(cwd or self.workspace)}) + '\n')
+        os.utime(path, (modified, modified))
+        return path
+
+    def topic(self, identity, deleted=False, socket=None):
+        parts = [socket or self.socket, 'omp', identity]
+        return {'provider': 'omp', 'conversation_key': 'muxscope:conversation:v1/' +
+                '/'.join(f'{len(part.encode())}:{part}' for part in parts),
+                'deleted': deleted, 'superseded': False}
+
+    def checkpoint(self, topics):
+        (self.state / 'messaging-telegram-owned.json').write_text(
+            json.dumps({'version': 1, 'topics': topics}))
+
+    def selected(self):
+        return launcher.session_arguments(self.agent, self.workspace, self.state, self.socket)
+
+    def test_reboot_skips_newer_deleted_master(self):
+        saved = self.session('surviving', 100)
+        self.session('deleted', 200)
+        self.checkpoint([self.topic('surviving'), self.topic('deleted', deleted=True)])
+        self.assertEqual(self.selected(), ['--resume', str(saved)])
+
+    def test_existing_binding_beats_newer_unbound_session(self):
+        saved = self.session('bound', 100)
+        self.session('unbound', 200)
+        self.checkpoint([self.topic('bound')])
+        self.assertEqual(self.selected(), ['--resume', str(saved)])
+
+    def test_all_deleted_starts_fresh_without_continue(self):
+        self.session('deleted', 200)
+        self.checkpoint([self.topic('deleted', deleted=True)])
+        self.assertEqual(self.selected(), [])
+
+    def test_socket_and_workspace_are_exact(self):
+        saved = self.session('local', 100)
+        self.session('other-workspace', 300, self.base / 'other')
+        self.checkpoint([self.topic('local', deleted=True, socket='/tmp/other/default')])
+        self.assertEqual(self.selected(), ['--resume', str(saved)])
+
+    def test_unconfigured_messaging_resumes_latest_local_session(self):
+        self.session('older', 100)
+        saved = self.session('newer', 200)
+        self.assertEqual(self.selected(), ['--resume', str(saved)])
+
+    def test_corrupt_checkpoint_does_not_resurrect_deleted_history(self):
+        self.session('unknown', 100)
+        (self.state / 'messaging-telegram-owned.json').write_text('{')
+        with self.assertRaises(ValueError):
+            self.selected()
+
+    def test_title_without_session_header_is_not_resumable(self):
+        (self.sessions / 'incomplete.jsonl').write_text('{"type":"title","title":"Master"}\n')
+        self.assertEqual(self.selected(), [])
+
+
+if __name__ == '__main__':
+    unittest.main()
