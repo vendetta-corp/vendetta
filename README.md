@@ -289,9 +289,10 @@ No task text authorizes placing a call, sending a message or doing the task.
 
 Public MCP operations are `hub_snapshot`, `hub_mutate`, `hub_resolve`,
 `hub_context`, `hub_record_change`, and `hub_validate_reminder`. Personal-task
-operations require the configured master caller; project context/change
-operations do not expose private tasks. The local same-user filesystem is not
-a security sandbox.
+operations require the unique configured Master, a known conversation identity,
+and its caller-process ancestry. Worker callers and ambiguous Master identities
+are rejected. Project context/change operations do not expose private tasks.
+The local same-user filesystem is not a security sandbox.
 
 Managed reminders retain exact provider/conversation/session-file identity and
 use the configured master launcher on resume, preserving its profile and the
@@ -1325,6 +1326,8 @@ owner authorization, bounded HTTP failures/retries, rich text, identity races,
 topic lifecycle, checkpoint integrity, partial delivery, and restart deduplication.
 `python3 tests/aider_launcher.py` covers the version gate, completion boundaries,
 nested approvals, unchanged provider results/exceptions, and observer failures.
+`python3 tests/tmux_hub.py` verifies Hub access from a Master-owned MCP process
+and rejects worker callers and duplicate Masters on an isolated tmux server.
 
 #### Start the master with tmux
 

@@ -784,7 +784,7 @@ impl Control {
         Ok(listed)
     }
     /// Use explicit logical project attribution, never cwd or title inference.
-    fn master_candidate(&mut self, project: &str) -> Result<Option<(String, Pane)>> {
+    fn master_handle(&mut self, project: &str) -> Result<Option<String>> {
         let (server, panes) = self.snapshot()?;
         let mut candidates = panes
             .iter()
@@ -812,7 +812,13 @@ impl Control {
             !identity.start.is_empty() && !identity.pane_start.is_empty(),
             "Master process identity unavailable"
         );
-        let id = self.handle(identity);
+        Ok(Some(self.handle(identity)))
+    }
+
+    fn master_candidate(&mut self, project: &str) -> Result<Option<(String, Pane)>> {
+        let Some(id) = self.master_handle(project)? else {
+            return Ok(None);
+        };
         let (pane, _) = self.controllable(&id)?;
         Ok(Some((id, pane)))
     }
@@ -842,15 +848,18 @@ impl Control {
                 );
                 if !matches!(name, "hub_context" | "hub_record_change") {
                     crate::personal_hub::ensure_socket(&config, &self.tmux.socket)?;
-                    let listed = self.schedule_agents()?;
-                    let master = crate::personal_hub::unique_master(
-                        listed["agents"]
-                            .as_array()
-                            .context("Invalid agent discovery")?,
-                        &config.messaging.master_project,
-                    )?
-                    .context("No exact configured master is running")?;
-                    let master_pid = master["pid"].as_u64().context("Master has no PID")? as u32;
+                    // Authorize the exact Master, not every transient descendant
+                    // of every pane. Terminal-control guards reject our own
+                    // Master ancestor and therefore do not apply to Hub access.
+                    let id = self
+                        .master_handle(&config.messaging.master_project)?
+                        .context("No exact configured master is running")?;
+                    let (_, master) = self.resolve(&id)?;
+                    ensure!(
+                        !master.session_id.is_empty(),
+                        "Master lacks durable conversation identity"
+                    );
+                    let master_pid = master.pid;
                     let processes = codex::processes();
                     let mut pid = std::process::id();
                     let mut authorized = false;
