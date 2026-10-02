@@ -1,18 +1,43 @@
 #!/usr/bin/env python3
 """Master reboot selection uses exact saved identities, never deleted sessions."""
 import importlib.machinery
+import fcntl
 import importlib.util
 import json
 import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 loader = importlib.machinery.SourceFileLoader(
     'master_launcher', str(Path(__file__).resolve().parents[1] / 'integrations/omp-master'))
 spec = importlib.util.spec_from_loader(loader.name, loader)
 launcher = importlib.util.module_from_spec(spec)
 loader.exec_module(launcher)
+
+hook_loader = importlib.machinery.SourceFileLoader(
+    'master_autostart', str(Path(__file__).resolve().parents[1] / 'integrations/omp-master-start'))
+hook_spec = importlib.util.spec_from_loader(hook_loader.name, hook_loader)
+autostart = importlib.util.module_from_spec(hook_spec)
+hook_loader.exec_module(autostart)
+
+
+class AutostartCoalescing(unittest.TestCase):
+    def test_overlapping_hook_does_not_launch_or_report_tmux_error(self):
+        with tempfile.TemporaryDirectory(prefix='muxscope-autostart-') as temporary:
+            home = Path(temporary)
+            profile = home / '.omp/profiles/muxscope-master/agent'
+            profile.mkdir(parents=True)
+            socket = str(home / 'owned.sock')
+            (profile / 'mcp.json').write_text(json.dumps({
+                'mcpServers': {'muxscope': {'args': ['--socket', socket, 'mcp']}}}))
+            with (profile / 'master-start.lock').open('a') as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                with patch.object(Path, 'home', return_value=home), \
+                     patch.object(autostart.sys, 'argv', ['omp-master-start', socket]), \
+                     patch.object(autostart.subprocess, 'run', side_effect=AssertionError('Overlapping hook replayed startup')):
+                    self.assertEqual(autostart.main(), 0)
 
 
 class MasterSelection(unittest.TestCase):

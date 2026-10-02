@@ -1328,7 +1328,8 @@ nested approvals, unchanged provider results/exceptions, and observer failures.
 
 #### Start the master with tmux
 
-After configuring the optional Master profile, install its startup integration:
+Configure the optional Master profile and `[messaging.master_start]` on its
+messaging socket, then install the startup integration:
 
 ```sh
 install -m 755 integrations/omp-master-start ~/.local/bin/omp-master-start
@@ -1341,12 +1342,14 @@ Add this to your tmux configuration:
 source-file -q ~/.local/share/muxscope/tmux-master.conf
 ```
 
-The integration starts a detached `muxscope-master` session when a session is
-created, a client attaches, or the configuration is loaded. It calls
-`omp-master` to resume the saved OMP conversation without typing into a pane.
+The integration starts Master in managed storage under the logical
+`muxscope-master` project when a session is created, a client attaches, or the
+configuration is loaded. It uses `muxscope master-start` and the configured
+Master launcher to resume the saved conversation without typing into a pane.
 The notification worker owns Telegram independently.
 It does not select the master, detach clients, or replace an existing session.
-Concurrent hooks are serialized, and the launcher retains its own singleton lock.
+Overlapping hook calls coalesce without a tmux modal error. Accepted calls use
+the shared startup guard, and the Master launcher retains its own singleton lock.
 
 Only the socket explicitly configured as `--socket /absolute/path` in the master
 profile's Muxscope MCP arguments is eligible. Other servers, including isolated
@@ -1354,7 +1357,7 @@ test servers, are ignored. Hook indices `[101]` leave the HUD's `[100]` hooks in
 
 This is tmux startup, not pre-login boot startup or a crash-restart service.
 After exiting Master, a new session, client attachment, or config reload can start
-it again. Reattach explicitly with `tmux attach-session -t muxscope-master`.
+it again. Open Master from Muxscope to inspect its exact terminal.
 
 ## tmux setup
 

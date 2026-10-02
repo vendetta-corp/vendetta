@@ -58,4 +58,4 @@ An isolated tmux probe confirmed `new-window -d` remains in `list-windows -t pro
 - [x] Prove manual discovery unchanged, managed projects distinct, restart discovery/history coherent, exact terminal reads/input/focus functional, and approval rejection intact.
 - [x] Run `cargo fmt --check`, `cargo test --locked`, `cargo clippy --all-targets --locked -- -D warnings`, `cargo build --release --locked`, relevant isolated tmux smoke suites and actual TUI interaction.
 - [x] Document storage visibility limits, project-only launch contract, new-agent keys, inspection/return, and unchanged existing agents.
-- [ ] Commit focused feature; follow install script only without restarting user services/sessions. Report actual installation and verification coverage.
+- [x] Commit the feature and perform owner-authorized installation and resident-worker restarts, preserving existing agent processes, Master prompt and unrelated configuration.

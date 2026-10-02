@@ -103,7 +103,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-live-") as temp:
                                   preexec_fn=controlling_terminal)
         client_name = wait_for(lambda: next((line for line in tmux("list-clients", "-F", "#{client_name}").splitlines()
                                              if line == tty), None), "temporary client did not attach")
-        command = [str(BINARY), "--socket", SOCKET, "--client", client_name]
+        command = [str(BINARY), "--socket", SOCKET, "--client", client_name, "--focus", "tree"]
         chooser = tmux("new-window", "-P", "-F", "#{pane_id}", "-t", SESSION + ":", "-n", "chooser", *command)
         tmux("switch-client", "-c", client_name, "-t", chooser)
         wait_for(lambda: "MUXSCOPE" in screen() and "AGENTS" in screen(), "installed default view did not render")
@@ -130,10 +130,10 @@ with tempfile.TemporaryDirectory(prefix="muxscope-live-") as temp:
 
             key("Home")
             first_project = wait_for(selected_project, "first live project was not selected")
-            key("Tab")
-            wait_for(lambda: selected_project() not in (None, first_project), "Tab did not select the next live project")
+            raw(b"\t")
+            wait_for(lambda: selected_project() not in (None, first_project), f"Tab did not select the next live project (from {first_project!r})")
             assert current() == chooser, "Tab opened a project instead of selecting it"
-            key("BTab")
+            raw(b"\x1b[Z")
             wait_for(lambda: selected_project() == first_project, "Shift+Tab did not return to the previous project")
             assert current() == chooser, "Shift+Tab opened a project instead of selecting it"
             print("PASS Tab/Shift+Tab select project headers on the live server")
@@ -205,7 +205,7 @@ for count in range(900):
                  "OSC title did not reach tmux")
         key("Escape")  # Clear the agent filter to find our non-agent terminal fixture.
         key("/")
-        tmux("send-keys", "-t", chooser, "-l", "--", fixture)
+        tmux("send-keys", "-t", chooser, "-l", "--", f"{SESSION} {fixture}")
         key("Enter")
         wait_for(lambda: any(fixture in line and any(icon in line for icon in ("└", "\uea85"))
                              for line in screen().splitlines()), "fixture pane row missing")
@@ -339,7 +339,7 @@ for count in range(900):
         raw(b"\x1b")
         # tmux can redraw only "LL" over "AGENTS", so raw bytes need not contain
         # "ALL". Navigating to the non-agent fixture below verifies filter clearing.
-        raw(b"/" + fixture.encode())
+        raw(b"/" + f"{SESSION} {fixture}".encode())
         raw(b"\r")
         wait_for(lambda: b"ANSI COLOR FIXTURE" in wire, "popup fixture preview missing")
         raw(b"\x1b[F")
@@ -363,7 +363,7 @@ for count in range(900):
         wait_for(lambda: b"MUXSCOPE" in wire and b"Activity history" in wire, "installed Alt+d popup failed")
         raw(b"g")  # History starts focused; switch to the tree for our non-agent fixture.
         raw(b"\x1b")
-        raw(b"/" + fixture.encode())
+        raw(b"/" + f"{SESSION} {fixture}".encode())
         raw(b"\r")
         wait_for(lambda: b"ANSI COLOR FIXTURE" in wire, "Alt+d did not start with history focus")
         raw(b"\x1b[F")
