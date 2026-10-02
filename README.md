@@ -1462,6 +1462,11 @@ credentials. `--config /path/to/config.toml` goes before `notify`. One worker ow
 delivery for the current user's state directory across tmux servers; optionally
 pass `--socket /path/to/socket` when starting it to restrict events to one server.
 Stopping it does not stop the chooser, HUD, tmux, or any agent.
+For an always-on systemd user service, use `Restart=always` with `RestartSec=5`
+so a clean worker exit also recovers. Use `systemctl --user stop` or `restart`
+with your service name for intentional lifecycle changes; `muxscope notify stop`
+alone will be restarted by systemd.
+
 Detached worker diagnostics are in
 `$XDG_STATE_HOME/muxscope/notifications/worker.log` (normally
 `~/.local/state/muxscope/notifications/worker.log`). State and logs are private to
