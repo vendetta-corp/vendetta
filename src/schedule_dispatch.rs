@@ -109,6 +109,10 @@ pub(crate) fn hub_target(tmux: &Tmux, config: &crate::config::Config) -> Result<
     else {
         return Ok(None);
     };
+    hub_schedule(master, &config.messaging.master_project).map(Some)
+}
+
+fn hub_schedule(master: &Value, project: &str) -> Result<Schedule> {
     let provider = field(master, "provider")?;
     let session_id = field(master, "session_id")?;
     let session_file = if matches!(provider, "omp" | "codex") {
@@ -128,7 +132,15 @@ pub(crate) fn hub_target(tmux: &Tmux, config: &crate::config::Config) -> Result<
     } else {
         None
     };
-    Ok(Some(Schedule {
+    let cwd = if let Some(path) = &session_file {
+        let mut file = std::fs::File::open(path).context("Open exact master transcript")?;
+        tmux::session_metadata_file(&mut file, provider, session_id)
+            .context("Master transcript header changed before binding")?
+            .1
+    } else {
+        field(master, "cwd")?.to_owned()
+    };
+    Ok(Schedule {
         id: String::new(),
         cron: None,
         at: None,
@@ -136,11 +148,11 @@ pub(crate) fn hub_target(tmux: &Tmux, config: &crate::config::Config) -> Result<
         provider: provider.into(),
         session_id: Some(session_id.into()),
         session_file,
-        cwd: field(master, "cwd")?.into(),
-        tmux_session: config.messaging.master_project.clone(),
+        cwd,
+        tmux_session: project.into(),
         prompt: String::new(),
         hub: None,
-    }))
+    })
 }
 
 fn hub_guard(tmux: &Tmux, schedule: &Schedule) -> Result<bool> {
@@ -501,6 +513,69 @@ mod tests {
 
     fn agent(provider: &str, session: &str, process: &str, pane: &str) -> Value {
         json!({"provider":provider,"session_id":session,"process_key":process,"pane":pane})
+    }
+
+    #[test]
+    fn hub_resume_binding_uses_exact_header_cwd_not_live_pane_cwd() {
+        let directory = tempfile::tempdir().unwrap();
+        let launch_cwd = directory.path().join("original");
+        let pane_cwd = directory.path().join("later-pane-cwd");
+        std::fs::create_dir(&launch_cwd).unwrap();
+        std::fs::create_dir(&pane_cwd).unwrap();
+        for (provider, header) in [
+            (
+                "omp",
+                json!({"type":"session","id":"owned-master","cwd":launch_cwd}),
+            ),
+            (
+                "codex",
+                json!({"type":"session_meta","payload":{"id":"owned-master","cwd":launch_cwd}}),
+            ),
+        ] {
+            let saved = directory.path().join(format!("{provider}.jsonl"));
+            std::fs::write(&saved, format!("{header}\n")).unwrap();
+            let master = json!({
+                "provider":provider,"session_id":"owned-master","session_file":saved,
+                "cwd":pane_cwd,"pane":"%7","process_key":"owned-process",
+            });
+            let schedule = hub_schedule(&master, "logical-master").unwrap();
+            assert_eq!(Path::new(&schedule.cwd), launch_cwd);
+            assert_eq!(schedule.session_file.as_deref(), saved.to_str());
+            assert_eq!(schedule.tmux_session, "logical-master");
+            assert_eq!(
+                exact_match(&[master], provider, "owned-master")
+                    .unwrap()
+                    .unwrap()["pane"],
+                "%7"
+            );
+        }
+    }
+
+    #[test]
+    fn hub_binding_rejects_mismatched_saved_conversation() {
+        let directory = tempfile::tempdir().unwrap();
+        let saved = directory.path().join("wrong.jsonl");
+        std::fs::write(
+            &saved,
+            format!(
+                "{}\n",
+                json!({
+                    "type":"session","id":"other-master","cwd":directory.path(),
+                })
+            ),
+        )
+        .unwrap();
+        let master = json!({
+            "provider":"omp","session_id":"expected-master","session_file":saved,
+            "cwd":directory.path(),
+        });
+        assert!(
+            hub_schedule(&master, "logical-master")
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("header does not match")
+        );
     }
 
     #[test]

@@ -294,8 +294,10 @@ operations do not expose private tasks. The local same-user filesystem is not
 a security sandbox.
 
 Managed reminders retain exact provider/conversation/session-file identity and
-use the configured master launcher on resume, preserving its profile. Changed,
-completed, canceled or snoozed tasks are checked again before submission and
+use the configured master launcher on resume, preserving its profile and the
+working directory from the exact saved session header, not a later pane cwd.
+An already-running exact conversation stays in its current terminal.
+Changed, completed, canceled or snoozed tasks are checked again before submission and
 before output delivery. Reminder correlation comes from the actual transcript
 input record, not an assistant-generated marker. Ordinary scheduler claims,
 uncertainty blocks and explicit recovery acknowledgment remain authoritative.
