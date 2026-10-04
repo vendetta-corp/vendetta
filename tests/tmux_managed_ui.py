@@ -4,13 +4,17 @@
 Run after integration: python3 tests/tmux_managed_ui.py --binary PATH.
 """
 import argparse
+import fcntl
 import json
 import os
 from pathlib import Path
+import pty
+import struct
 import subprocess
 import sys
 import tempfile
 import time
+import termios
 
 
 def main():
@@ -79,6 +83,7 @@ def main():
         def records():
             return [json.loads(line) for line in launches.read_text().splitlines()] if launches.exists() else []
 
+        master = slave = client = None
         try:
             tmux('-f', '/dev/null', 'new-session', '-d', '-s', 'alpha', '-c', str(root), '-x', '120', '-y', '32', '/bin/sh')
             tmux('set-option', '-g', 'remain-on-exit', 'on')
@@ -149,8 +154,42 @@ def main():
             key('Enter', 'Home', 'Enter')
             wait(lambda: 'collides with managed storage' in screen(), 'project header opened shared storage')
             assert tmux('display-message', '-p', '-t', second['pane'], '#{session_attached}') == '0'
+            # Attach only our PTY client; Enter must inspect the existing storage
+            # terminal, not link its window into the ordinary project.
+            master, slave = pty.openpty()
+            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 32, 120, 0, 0))
+
+            def controlling_terminal():
+                os.setsid()
+                fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+
+            client = subprocess.Popen(['tmux', '-S', socket, 'attach-session', '-t', '=alpha'],
+                                      env=env, stdin=slave, stdout=slave, stderr=slave,
+                                      preexec_fn=controlling_terminal)
+            client_name = os.ttyname(slave)
+            wait(lambda: client_name in tmux('list-clients', '-F', '#{client_name}'),
+                 'owned inspection client did not attach')
+            key('End', 'Enter')
+            wait(lambda: tmux('display-message', '-p', '-c', client_name,
+                             '#{session_id}:#{window_id}.#{pane_id}') ==
+                 tmux('display-message', '-p', '-t', second['pane'],
+                      '#{session_id}:#{window_id}.#{pane_id}'),
+                 'Enter did not open exact managed terminal')
+            assert 'MANAGED UI FIXTURE READY' in tmux('capture-pane', '-p', '-t', second['pane'])
+            assert tmux('list-windows', '-t', '=alpha', '-F', '#{window_id}') == project_tabs
+            tmux('switch-client', '-c', client_name, '-l')
+            assert tmux('display-message', '-p', '-c', client_name, '#{session_name}') == 'alpha'
+            assert tmux('list-windows', '-t', '=alpha', '-F', '#{window_id}') == project_tabs
+            print('PASS Enter opens exact managed storage terminal; switch-client -l returns with project tabs unchanged')
             print('PASS managed UI cancel/confirmation, immutable profile, literal cwd, exact preview input/return, logical grouping, stable selection across project-session changes, unchanged tabs, compact controls and storage-header collision guard')
         finally:
+            if client is not None:
+                subprocess.run(['tmux', '-S', socket, 'detach-client', '-t', os.ttyname(slave)],
+                               env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+                client.wait(timeout=5)
+            if master is not None:
+                os.close(master)
+                os.close(slave)
             subprocess.run(['tmux', '-S', socket, 'kill-server'], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
 
 
