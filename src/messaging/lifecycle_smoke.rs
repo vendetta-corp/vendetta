@@ -260,3 +260,22 @@ fn telegram_owned_session_wizard_smoke() {
     assert!(rejected_offsets.is_empty());
     println!("PASS native Telegram session wizard preserves exact conversations");
 }
+
+#[test]
+#[ignore = "requires tests/tmux_idle_timeout.py owned OMP and loopback Telegram"]
+fn telegram_owned_idle_timeout_smoke() {
+    let (owned, mut router) = owned_router("owned-master");
+    let deadline = Instant::now() + Duration::from_secs(180);
+    let mut rejected_offsets = Vec::new();
+    while !owned.join("idle-finish").exists() {
+        assert!(Instant::now() < deadline, "Idle timeout driver timed out");
+        router.configure_idle_timeout(super::super::IdleTimeoutSettings {
+            enabled: owned.join("idle-enabled").exists(),
+            timeout_secs: 4,
+        });
+        tick_status(&mut router, &owned, &mut rejected_offsets);
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(rejected_offsets.is_empty());
+    println!("PASS owned idle-timeout router loop and guarded Telegram delivery");
+}

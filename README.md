@@ -34,6 +34,51 @@ Reconnect MCP connections and restart notification/scheduler workers when you
 choose to activate an installed upgrade; already-running processes retain their
 loaded code. Updating the binary alone does not relocate agents or restart workers.
 
+### Idle process timeout
+
+The existing Telegram notification worker reclaims eligible managed agents after
+**six hours of inactivity**, enabled by default:
+
+```toml
+[messaging.idle_timeout]
+enabled = true
+timeout_secs = 21600
+```
+
+Set `enabled = false` to disable automatic shutdown. This is not a process-age
+limit: first observation starts a full grace period, actual conversation activity
+and returning from work reset it, and status heartbeats do not extend it.
+
+Automatic shutdown is limited to Telegram-bound OMP/Codex conversations with
+validated managed ownership, a saved transcript, and an immutable launch
+contract. Older launches without that contract, manually started agents, other
+providers, unbound conversations, the configured Master, the controller and its
+ancestors, attached terminals, running work, unknown states, and pending
+questions/approvals are excluded. This does **not** reclaim every discovered
+process. The Master remains available for coordination and reminders.
+`/agents` reports eligibility and exclusion reasons. Preview keystrokes/pastes
+also reset inactivity without storing their text. Restarting the worker grants a
+new full grace period.
+
+After the exact process has exited, its Telegram topic receives a timeout notice.
+The conversation, transcript, original launch configuration and topic remain.
+Send a normal message in that topic to restore the same conversation into detached
+managed storage and submit that message through the normal input guards. Project
+tabs are not reused or modified. Provider approvals still need local action.
+Uncertain shutdowns, launches, submissions and notifications are not blindly
+retried; a notification failure is not evidence that Telegram received a notice.
+If a resumed provider needs approval or is not ready, up to 16 incoming prompts
+are held in memory and delivered in order after readiness. No approval is answered
+automatically. The topic explains the hold; do not resend while it is queued.
+Prompt text is never persisted in Muxscope checkpoints. If the worker restarts,
+it reports how many unsent prompts were lost and asks you to resend them in order.
+An uncertain submission stays blocked rather than being sent again.
+
+Activate new code deliberately: install the built binary, reconnect MCP clients,
+and restart the notification worker when appropriate. Already-running workers
+retain their loaded executable. Newly launched agents receive the launch contract;
+older agents are not adopted for automatic reclamation.
+
 ![Muxscope chooser with project navigation, live agent statuses, activity history, and a terminal preview](docs/images/chooser.png)
 
 ![Terminal with the floating agent HUD in the top-right and agent-labeled tmux tabs along the bottom](docs/images/hud-tabs.png)
@@ -417,6 +462,11 @@ configuration, inherited environment, and launcher flags still apply.
 Configured arguments precede managed profile/resume arguments.
 Environment overrides affect only the launched process; managed profile identity
 markers take precedence over configured environment values.
+New managed launches save their explicit argument/environment overrides, executable,
+working directory and capability profile privately. Restoring that conversation
+reuses its saved launch settings rather than later harness configuration changes.
+Inherited environment is not copied into the journal. An unavailable saved
+executable or mismatched profile blocks restoration rather than silently substituting one.
 
 OpenCode uses its [documented permission environment override](https://opencode.ai/docs/cli/#environment-variables).
 [OMP's explicit tool policies and provider safety checks](https://github.com/can1357/oh-my-pi/blob/main/docs/approval-mode.md)
@@ -1886,12 +1936,16 @@ python3 tests/tmux_schedule_mcp.py --binary target/release/muxscope
 python3 tests/tmux_schedule_ui.py --binary target/release/muxscope
 python3 tests/tmux_message_resume.py
 python3 tests/tmux_telegram_lifecycle.py
+python3 tests/tmux_idle_timeout.py
 ```
 
 The Telegram lifecycle smoke uses owned OMP processes, an isolated tmux server,
 and synthetic loopback model/Bot API endpoints. It checks confirmation controls,
 exact termination, retained transcripts/history, on-demand resume, stale callbacks,
 and chooser-to-worker topic deletion without contacting Telegram or user agents.
+The idle-timeout smoke uses the same isolation with a four-second timeout:
+disabled mode, ongoing-work protection, real exit before notification, restart,
+same-conversation hidden restore, ordered prompts and duplicate suppression.
 
 The terminal tests use isolated servers. HUD checks cover sorting, geometry, app switching, resizing, focus, zoom, config reload, and unchanged status options. History checks cover live/exited entries, stale identities, search, hints, previews, compact layouts, durable deletion, exact resume arguments and project attribution across server restarts. Managed placement checks prove unchanged original shells, dead/split panes, missing tabs, foreground/background jobs, and shared storage. The managed TUI smoke exercises creation, immutable profiles, pinned preview input, project grouping, and compact confirmation. Provider fixtures use synthetic local traffic. For testing against a running server, install the current binary and Alt+S binding first:
 

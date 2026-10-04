@@ -1,0 +1,530 @@
+fn idle_fixture() -> (TempDir, Arc<Mutex<Harness>>, Router) {
+    let (directory, harness, mut router) = platform_fixture("idle", true);
+    harness.lock().idle_eligible = true;
+    harness.lock().agents[0]["cwd"] = json!("/owned");
+    router.configure_idle_timeout(super::super::IdleTimeoutSettings {
+        enabled: true,
+        timeout_secs: 10,
+    });
+    router.tick().unwrap();
+    (directory, harness, router)
+}
+
+fn age_idle(router: &mut Router) {
+    router
+        .idle_observations
+        .get_mut("conversation-a")
+        .unwrap()
+        .since = Instant::now() - Duration::from_secs(11);
+}
+
+fn idle_close_calls(harness: &Arc<Mutex<Harness>>) -> Vec<Value> {
+    harness
+        .lock()
+        .calls
+        .iter()
+        .filter(|(name, _)| name == "close_idle_agent")
+        .map(|(_, args)| args.clone())
+        .collect()
+}
+
+fn idle_notice_count(harness: &Arc<Mutex<Harness>>) -> usize {
+    harness
+        .lock()
+        .sent
+        .iter()
+        .filter(|part| {
+            part["text"]
+                .as_str()
+                .is_some_and(|text| text.contains("timed out due to inactivity"))
+        })
+        .count()
+}
+
+#[test]
+fn idle_timeout_settings_validate_partial_defaults_and_reject_invalid_values() {
+    let settings: super::super::Settings =
+        serde_json::from_value(json!({"idle_timeout":{"enabled":false}})).unwrap();
+    assert!(!settings.idle_timeout.enabled);
+    assert_eq!(settings.idle_timeout.timeout_secs, 21600);
+    for value in [
+        json!({"timeout_secs":0}),
+        json!({"timeout_secs":-1}),
+        json!({"timeout_secs":1.5}),
+        json!({"timeout_secs":u64::MAX}),
+        json!({"unknown":true}),
+    ] {
+        let decoded =
+            serde_json::from_value::<super::super::Settings>(json!({"idle_timeout":value}));
+        assert!(decoded.is_err() || super::super::validate(&decoded.unwrap()).is_err());
+    }
+    let settings: super::super::Settings = serde_json::from_value(json!({})).unwrap();
+    assert!(settings.idle_timeout.enabled);
+    assert_eq!(settings.idle_timeout.timeout_secs, 21600);
+}
+
+#[test]
+fn idle_timeout_disabled_and_reenabled_start_a_full_observation_grace() {
+    let (_directory, harness, mut router) = idle_fixture();
+    age_idle(&mut router);
+    router.configure_idle_timeout(super::super::IdleTimeoutSettings {
+        enabled: false,
+        timeout_secs: 10,
+    });
+    router.check_idle_timeouts().unwrap();
+    assert!(idle_close_calls(&harness).is_empty());
+    assert!(router.idle_observations.is_empty());
+    router.configure_idle_timeout(super::super::IdleTimeoutSettings {
+        enabled: true,
+        timeout_secs: 10,
+    });
+    router.check_idle_timeouts().unwrap();
+    assert!(idle_close_calls(&harness).is_empty());
+    age_idle(&mut router);
+    // Reapplying unchanged configuration must not turn polling into a heartbeat.
+    router.configure_idle_timeout(super::super::IdleTimeoutSettings {
+        enabled: true,
+        timeout_secs: 10,
+    });
+    router.check_idle_timeouts().unwrap();
+    assert_eq!(idle_close_calls(&harness).len(), 1);
+}
+
+#[test]
+fn idle_timeout_true_activity_resets_but_status_heartbeat_does_not() {
+    let (directory, harness, mut router) = idle_fixture();
+    age_idle(&mut router);
+    harness.lock().idle_activity = Some("new owner turn".into());
+    router.check_idle_timeouts().unwrap();
+    assert!(idle_close_calls(&harness).is_empty());
+    age_idle(&mut router);
+    harness.lock().agents[0]["updated_ms"] = json!(i64::MAX);
+    harness.lock().idle_state_path = Some(directory.path().join("state.json"));
+    router.check_idle_timeouts().unwrap();
+    assert_eq!(
+        idle_close_calls(&harness),
+        [json!({"id":"live-a","activity_key":"new owner turn"})]
+    );
+    assert_eq!(idle_notice_count(&harness), 1);
+}
+
+#[test]
+fn idle_timeout_excludes_protected_unbound_unsafe_and_uncertain_conversations() {
+    for guard in [
+        "master",
+        "discord",
+        "unbound",
+        "provisional",
+        "unsafe",
+        "question",
+        "pending",
+    ] {
+        let (_directory, harness, mut router) = idle_fixture();
+        age_idle(&mut router);
+        match guard {
+            "master" => router.master_project = "project".into(),
+            "discord" => harness.lock().telegram = false,
+            "unbound" => router.state.topics[0].destination = None,
+            "provisional" => router.state.topics[0].session_known = false,
+            "unsafe" => harness.lock().idle_eligible = false,
+            "question" => harness.lock().agents[0]["question_pending"] = json!(true),
+            "pending" => router.state.topics[0].pending = Some(Pending::Input { sequence: 0 }),
+            _ => unreachable!(),
+        }
+        router.check_idle_timeouts().unwrap();
+        assert!(idle_close_calls(&harness).is_empty(), "{guard}");
+        assert!(router.idle_observations.is_empty(), "{guard}");
+    }
+}
+
+#[test]
+fn idle_timeout_unsafe_observation_discards_previously_elapsed_grace() {
+    let (_directory, harness, mut router) = idle_fixture();
+    age_idle(&mut router);
+    harness.lock().idle_eligible = false;
+    router.check_idle_timeouts().unwrap();
+    harness.lock().idle_eligible = true;
+    router.check_idle_timeouts().unwrap();
+    assert!(idle_close_calls(&harness).is_empty());
+}
+
+#[test]
+fn idle_timeout_restart_restarts_grace_without_retrospective_process_age() {
+    let (directory, harness, mut router) = idle_fixture();
+    age_idle(&mut router);
+    drop(router);
+    let mut router = open(
+        directory.path().join("state.json"),
+        harness.clone(),
+        "",
+        Arc::new(AtomicBool::new(false)),
+    );
+    router.check_idle_timeouts().unwrap();
+    assert!(idle_close_calls(&harness).is_empty());
+    assert_eq!(
+        router.idle_observations["conversation-a"].activity_key,
+        "baseline"
+    );
+}
+
+#[test]
+fn idle_timeout_owner_input_wins_over_same_tick_expiry_and_duplicate_update() {
+    let (_directory, harness, mut router) = idle_fixture();
+    age_idle(&mut router);
+    update(
+        &mut router,
+        &harness,
+        1,
+        "owner reached deadline first",
+        false,
+    );
+    update(
+        &mut router,
+        &harness,
+        1,
+        "owner reached deadline first",
+        false,
+    );
+    router.tick().unwrap();
+    assert!(idle_close_calls(&harness).is_empty());
+    assert_eq!(
+        mutations(&harness),
+        [(
+            "send_message".into(),
+            json!({"id":"live-a","text":"owner reached deadline first"})
+        )]
+    );
+}
+
+#[test]
+fn idle_timeout_rejection_and_persistence_failure_never_authorize_a_stop_notice() {
+    let (directory, harness, mut router) = idle_fixture();
+    age_idle(&mut router);
+    harness.lock().reject_close = true;
+    router.check_idle_timeouts().unwrap();
+    assert!(router.state.idle_stops.is_empty());
+    assert_eq!(idle_notice_count(&harness), 0);
+    harness.lock().reject_close = false;
+    router.check_idle_timeouts().unwrap();
+    age_idle(&mut router);
+    fs::write(directory.path().join("state.json"), b"external repair").unwrap();
+    assert!(router.check_idle_timeouts().is_err());
+    assert_eq!(idle_close_calls(&harness).len(), 1);
+    assert_eq!(idle_notice_count(&harness), 0);
+}
+
+#[test]
+fn idle_timeout_uncertain_signal_survives_restart_without_resignaling_or_premature_notice() {
+    let (directory, harness, mut router) = idle_fixture();
+    age_idle(&mut router);
+    harness.lock().fail_close = true;
+    assert!(router.check_idle_timeouts().is_err());
+    assert_eq!(idle_notice_count(&harness), 0);
+    drop(router);
+    let mut router = open(
+        directory.path().join("state.json"),
+        harness.clone(),
+        "",
+        Arc::new(AtomicBool::new(false)),
+    );
+    harness.lock().fail_close = false;
+    router.check_idle_timeouts().unwrap();
+    assert_eq!(idle_close_calls(&harness).len(), 1);
+    assert_eq!(idle_notice_count(&harness), 0);
+    // Missing discovery alone is not exit proof; only exact saved lifetime is.
+    let mut entry = harness.lock().agents[0].clone();
+    harness.lock().agents.clear();
+    entry["exited"] = json!(false);
+    harness.lock().history = vec![entry.clone()];
+    router.check_idle_timeouts().unwrap();
+    assert_eq!(idle_notice_count(&harness), 0);
+    entry["exited"] = json!(true);
+    harness.lock().history = vec![entry];
+    router.check_idle_timeouts().unwrap();
+    router.check_idle_timeouts().unwrap();
+    assert_eq!(idle_close_calls(&harness).len(), 1);
+    assert_eq!(idle_notice_count(&harness), 1);
+}
+
+#[test]
+fn idle_timeout_uncertain_notice_is_not_repeated_after_restart() {
+    let (directory, harness, mut router) = idle_fixture();
+    age_idle(&mut router);
+    let next_send = harness.lock().send_attempts + 1;
+    harness.lock().fail_send_at = Some(next_send);
+    assert!(router.check_idle_timeouts().is_err());
+    let attempts = harness.lock().send_attempts;
+    drop(router);
+    let mut router = open(
+        directory.path().join("state.json"),
+        harness.clone(),
+        "",
+        Arc::new(AtomicBool::new(false)),
+    );
+    harness.lock().fail_send_at = None;
+    router.check_idle_timeouts().unwrap();
+    assert_eq!(harness.lock().send_attempts, attempts);
+    assert_eq!(idle_close_calls(&harness).len(), 1);
+}
+
+#[test]
+fn idle_timeout_stop_restart_normal_prompts_resume_same_conversation_once_in_order() {
+    let (directory, harness, mut router) = idle_fixture();
+    let destination = router.state.topics[0].destination.clone();
+    let mut resumed = harness.lock().agents[0].clone();
+    resumed["id"] = json!("resumed");
+    resumed["process_key"] = json!("process-resumed");
+    age_idle(&mut router);
+    router.check_idle_timeouts().unwrap();
+    drop(router);
+    let mut router = open(
+        directory.path().join("state.json"),
+        harness.clone(),
+        "",
+        Arc::new(AtomicBool::new(false)),
+    );
+    harness.lock().resumed_agents = Some(vec![resumed]);
+    update(&mut router, &harness, 1, "original after timeout", false);
+    update(&mut router, &harness, 1, "original after timeout", false);
+    update(&mut router, &harness, 2, "ordered next prompt", false);
+    router.tick().unwrap();
+    router.tick().unwrap();
+    assert_eq!(resume_calls(&harness).len(), 1);
+    assert_eq!(
+        mutations(&harness),
+        [
+            (
+                "send_message".into(),
+                json!({"id":"resumed","text":"original after timeout"})
+            ),
+            (
+                "send_message".into(),
+                json!({"id":"resumed","text":"ordered next prompt"})
+            ),
+        ]
+    );
+    assert_eq!(router.state.topics[0].conversation_key, "conversation-a");
+    assert_eq!(router.state.topics[0].destination, destination);
+    assert_eq!(idle_notice_count(&harness), 1);
+}
+
+#[test]
+fn idle_timeout_blocked_resume_holds_original_and_concurrent_prompt_in_order() {
+    let (directory, harness, mut router) = idle_fixture();
+    prepare_dead_resume(&harness);
+    harness.lock().resumed_agents.as_mut().unwrap()[0]["state"] = json!("approval");
+    update(&mut router, &harness, 1, "private original held", false);
+    update(&mut router, &harness, 2, "private second held", false);
+    update(&mut router, &harness, 2, "private second held", false);
+    let _ = router.tick();
+    assert!(mutations(&harness).is_empty());
+    assert_eq!(resume_calls(&harness).len(), 1);
+    let stored = fs::read_to_string(directory.path().join("state.json")).unwrap();
+    assert!(!stored.contains("private original held") && !stored.contains("private second held"));
+    harness.lock().agents[0]["state"] = json!("idle");
+    let _ = router.tick();
+    let _ = router.tick();
+    let _ = router.tick();
+    assert_eq!(resume_calls(&harness).len(), 1);
+    assert_eq!(
+        mutations(&harness),
+        [
+            (
+                "send_message".into(),
+                json!({"id":"resumed","text":"private original held"})
+            ),
+            (
+                "send_message".into(),
+                json!({"id":"resumed","text":"private second held"})
+            ),
+        ]
+    );
+    assert!(router.state.held_inputs.is_empty());
+}
+
+#[test]
+fn idle_timeout_held_prompts_lost_on_restart_are_explained_not_replayed() {
+    let (directory, harness, mut router) = idle_fixture();
+    prepare_dead_resume(&harness);
+    harness.lock().resumed_agents.as_mut().unwrap()[0]["state"] = json!("approval");
+    update(&mut router, &harness, 1, "held original", false);
+    update(&mut router, &harness, 2, "held second", false);
+    let _ = router.tick();
+    drop(router);
+    let mut router = open(
+        directory.path().join("state.json"),
+        harness.clone(),
+        "",
+        Arc::new(AtomicBool::new(false)),
+    );
+    harness.lock().agents[0]["state"] = json!("idle");
+    let _ = router.tick();
+    let _ = router.tick();
+    assert!(mutations(&harness).is_empty());
+    assert_eq!(resume_calls(&harness).len(), 1);
+    assert!(harness.lock().sent.iter().any(|part| {
+        part["text"]
+            .as_str()
+            .is_some_and(|text| text.contains("2 unsent prompt(s)"))
+    }));
+    update(
+        &mut router,
+        &harness,
+        3,
+        "owner retries after restart",
+        false,
+    );
+    let _ = router.tick();
+    assert_eq!(
+        mutations(&harness),
+        [(
+            "send_message".into(),
+            json!({"id":"resumed","text":"owner retries after restart"})
+        )]
+    );
+    assert!(router.state.held_inputs.is_empty());
+}
+
+#[test]
+fn idle_timeout_uncertain_held_submission_blocks_later_queued_input() {
+    let (_directory, harness, mut router) = idle_fixture();
+    prepare_dead_resume(&harness);
+    harness.lock().resumed_agents.as_mut().unwrap()[0]["state"] = json!("approval");
+    update(&mut router, &harness, 1, "uncertain first", false);
+    update(&mut router, &harness, 2, "must stay held", false);
+    let _ = router.tick();
+    harness.lock().agents[0]["state"] = json!("idle");
+    harness.lock().fail_input = true;
+    let _ = router.tick();
+    harness.lock().fail_input = false;
+    let _ = router.tick();
+    let _ = router.tick();
+    assert_eq!(
+        mutations(&harness),
+        [(
+            "send_message".into(),
+            json!({"id":"resumed","text":"uncertain first"})
+        )]
+    );
+    assert!(matches!(
+        router.state.topics[0].pending,
+        Some(Pending::Input { sequence: 1 })
+    ));
+}
+
+#[test]
+fn idle_timeout_held_queue_rejects_only_overflow_and_never_duplicates() {
+    let (_directory, harness, mut router) = idle_fixture();
+    prepare_dead_resume(&harness);
+    harness.lock().resumed_agents.as_mut().unwrap()[0]["state"] = json!("approval");
+    for sequence in 1..=17 {
+        update(
+            &mut router,
+            &harness,
+            sequence,
+            &format!("queued-{sequence}"),
+            false,
+        );
+    }
+    let _ = router.tick();
+    let _ = router.tick();
+    let metadata = serde_json::to_value(&router.state).unwrap();
+    assert_eq!(
+        metadata["held_inputs"][0]["sequences"],
+        json!((1..=16).collect::<Vec<_>>())
+    );
+    assert!(
+        harness
+            .lock()
+            .acknowledgments
+            .iter()
+            .any(|(_, id, outcome)| id == "owner-message-17" && *outcome == InputOutcome::Rejected)
+    );
+    harness.lock().agents[0]["state"] = json!("idle");
+    for _ in 0..18 {
+        let _ = router.tick();
+    }
+    let sent = mutations(&harness);
+    assert_eq!(sent.len(), 16);
+    for (index, (name, args)) in sent.iter().enumerate() {
+        assert_eq!(name, "send_message");
+        assert_eq!(args["text"], format!("queued-{}", index + 1));
+    }
+    assert_eq!(resume_calls(&harness).len(), 1);
+}
+
+#[test]
+fn idle_timeout_held_prompt_never_retargets_a_replaced_process() {
+    let (_directory, harness, mut router) = idle_fixture();
+    prepare_dead_resume(&harness);
+    harness.lock().resumed_agents.as_mut().unwrap()[0]["state"] = json!("approval");
+    update(
+        &mut router,
+        &harness,
+        1,
+        "bound to first resumed lifetime",
+        false,
+    );
+    let _ = router.tick();
+    harness.lock().agents[0]["state"] = json!("idle");
+    harness.lock().agents[0]["process_key"] = json!("unrelated-lifetime");
+    let _ = router.tick();
+    assert!(mutations(&harness).is_empty());
+    assert_eq!(resume_calls(&harness).len(), 1);
+    assert!(router.held_prompts.is_empty());
+    assert!(harness.lock().sent.iter().any(|part| {
+        part["text"]
+            .as_str()
+            .is_some_and(|text| text.contains("held prompts were not submitted"))
+    }));
+}
+
+#[test]
+fn idle_timeout_discovery_absence_cannot_publish_an_unconfirmed_stop() {
+    let (_directory, harness, mut router) = idle_fixture();
+    age_idle(&mut router);
+    harness.lock().fail_close = true;
+    assert!(router.check_idle_timeouts().is_err());
+    harness.lock().agents.clear();
+    harness.lock().sent.clear();
+    let _ = router.tick();
+    assert_eq!(idle_close_calls(&harness).len(), 1);
+    assert_eq!(idle_notice_count(&harness), 0);
+    assert!(!harness.lock().sent.iter().any(|part| {
+        part["text"]
+            .as_str()
+            .is_some_and(|text| text.contains("Agent is no longer live"))
+    }));
+    assert!(!router.state.topics[0].closed);
+}
+
+#[test]
+fn idle_timeout_input_backlog_postpones_expiry_until_queued_owner_prompt_is_claimed() {
+    let (_directory, harness, mut router) = idle_fixture();
+    age_idle(&mut router);
+    let destination = router.state.topics[0].destination.clone().unwrap();
+    for sequence in 1..=16 {
+        harness
+            .lock()
+            .updates
+            .push((sequence, "unauthorized".into(), destination.clone(), false));
+    }
+    update(
+        &mut router,
+        &harness,
+        17,
+        "owner behind bounded poll",
+        false,
+    );
+    router.tick().unwrap();
+    assert!(idle_close_calls(&harness).is_empty());
+    router.tick().unwrap();
+    assert!(idle_close_calls(&harness).is_empty());
+    assert_eq!(
+        mutations(&harness),
+        [(
+            "send_message".into(),
+            json!({"id":"live-a","text":"owner behind bounded poll"})
+        )]
+    );
+}

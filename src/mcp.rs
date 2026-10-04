@@ -550,7 +550,7 @@ fn tools() -> Vec<Value> {
         ),
         tool(
             "resume_agent",
-            "Resume an exited agent using a history handle and literal args/env from [harnesses.<provider>]. Omitted fields retain YOLO defaults; args=[] and env={} independently clear injection, not inherited environment. Native args precede managed profile/resume arguments without shell interpolation or deduplication; generated profile markers take precedence. Never answers approval dialogs or changes running agents. The configured Master project cannot restore an older conversation while another Master is live or starting; never silently retarget it. Returns the exact tmux target; call list_agents after startup to discover its live handle. Do not blindly retry.",
+            "Resume an exited agent using a history handle in detached managed storage. Reuse its saved original executable, explicit args/env, working directory and capability profile when available; otherwise use [harnesses.<provider>]. Native args are literal and generated profile markers take precedence. Never answers approval dialogs or changes running agents. A durable per-conversation launch claim prevents concurrent TUI, Telegram and scheduler resumes; uncertain launch claims are not retried. The configured Master project cannot restore an older conversation while another Master is live or starting; never silently retarget it. Returns the exact tmux target; call list_agents after startup to discover its live handle. Do not blindly retry.",
             json!({"id": history_id}),
             &["id"],
             false,

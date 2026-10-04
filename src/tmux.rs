@@ -1,9 +1,9 @@
 use anyhow::{Context, Result, bail, ensure};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File},
     io::{BufRead, BufReader, Read, Seek, SeekFrom},
-    os::unix::fs::PermissionsExt,
+    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     process::Command,
 };
@@ -74,7 +74,322 @@ pub(crate) struct LaunchReceipt {
     pub launch_token: Option<String>,
 }
 
+#[derive(Deserialize, Serialize)]
+struct SavedLaunch {
+    provider: String,
+    cwd: String,
+    command: Vec<String>,
+    #[serde(default)]
+    session: Option<String>,
+}
+
+impl SavedLaunch {
+    fn validate(&self, entry: &crate::history::Entry) -> Result<()> {
+        ensure!(
+            self.provider == entry.provider
+                && self.cwd == entry.cwd
+                && self
+                    .session
+                    .as_deref()
+                    .is_none_or(|id| id == entry.session_id),
+            "original launch provider/cwd/conversation changed"
+        );
+        validate_launch(
+            &self.cwd,
+            &self.command.iter().map(String::as_str).collect::<Vec<_>>(),
+        )?;
+        let executable = if self.command.first().is_some_and(|value| value == "env") {
+            ensure!(
+                self.command.get(1).is_some_and(|value| value == "--"),
+                "Invalid saved env argv"
+            );
+            self.command
+                .iter()
+                .skip(2)
+                .find(|value| !value.contains('='))
+        } else {
+            self.command.first()
+        }
+        .context("Missing original executable")?;
+        ensure!(
+            Path::new(executable).is_absolute()
+                && fs::metadata(executable)
+                    .is_ok_and(|meta| meta.is_file() && meta.mode() & 0o111 != 0),
+            "Original executable is unavailable"
+        );
+        Ok(())
+    }
+
+    fn validate_profile(
+        &self,
+        profile: Option<(String, crate::session_profiles::Profile)>,
+    ) -> Result<()> {
+        let marker = format!("{}=", crate::session_profiles::MARKER);
+        let recorded = self
+            .command
+            .iter()
+            .find_map(|arg| arg.strip_prefix(&marker));
+        match profile {
+            Some((token, profile)) => {
+                ensure!(
+                    recorded == Some(token.as_str())
+                        && self.command.ends_with(&profile.arguments()?),
+                    "Original session capability profile changed"
+                );
+            }
+            None => ensure!(
+                recorded.is_none(),
+                "Original session capability profile is unavailable"
+            ),
+        }
+        Ok(())
+    }
+}
+
+fn resume_store() -> Result<PathBuf> {
+    let dir = crate::hooks::directory().join("conversation-launches");
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&dir)?;
+    let meta = fs::symlink_metadata(&dir)?;
+    ensure!(
+        meta.is_dir()
+            && meta.uid() == fs::metadata("/proc/self")?.uid()
+            && meta.mode() & 0o077 == 0,
+        "Launch journal must be private and owned"
+    );
+    Ok(dir)
+}
+
+fn launch_key(parts: &[&str]) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hash = Sha256::new();
+    for part in parts {
+        hash.update(part.len().to_le_bytes());
+        hash.update(part.as_bytes());
+    }
+    format!("{:x}", hash.finalize())
+}
+
+fn save_launch_value(path: &Path, value: &impl Serialize) -> Result<()> {
+    let temporary = path.with_extension(format!("{}.tmp", std::process::id()));
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .custom_flags(0x20000 | 0x800)
+        .open(&temporary)?;
+    serde_json::to_writer(&mut file, value)?;
+    file.sync_all()?;
+    fs::rename(temporary, path)?;
+    File::open(path.parent().context("Missing launch directory")?)?.sync_all()?;
+    Ok(())
+}
+
+fn read_private_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<Option<T>> {
+    let file = match fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(0x20000 | 0x800)
+        .open(path)
+    {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    let meta = file.metadata()?;
+    ensure!(
+        meta.is_file()
+            && meta.uid() == fs::metadata("/proc/self")?.uid()
+            && meta.mode() & 0o077 == 0
+            && meta.len() <= 1024 * 1024,
+        "Invalid private launch snapshot"
+    );
+    Ok(Some(serde_json::from_reader(file)?))
+}
+
+fn process_launch_path(server: &str, pid: u32, start: &str) -> Result<PathBuf> {
+    Ok(resume_store()?.join(format!(
+        "process-{}.json",
+        launch_key(&[server, &pid.to_string(), start])
+    )))
+}
+
+fn conversation_launch_path(server: &str, provider: &str, session: &str) -> Result<PathBuf> {
+    Ok(resume_store()?.join(format!(
+        "conversation-{}.json",
+        launch_key(&[crate::history::server_namespace(server), provider, session])
+    )))
+}
+
+/// Shared by TUI restore and scheduler resume. Unknown launch outcomes remain
+/// fenced across restarts; only an exact recorded pane root exit permits retry.
+struct ResumeGuard {
+    _lock: File,
+    path: PathBuf,
+}
+
+#[derive(Deserialize, Serialize)]
+struct ResumeIntent {
+    receipt: Option<crate::master_start::Receipt>,
+}
+
+fn resume_receipt_exited(receipt: &crate::master_start::Receipt) -> bool {
+    let Some((_, _, _, Some(boot))) = crate::history::server_parts(&receipt.server) else {
+        return false;
+    };
+    if boot.len() != 36
+        || !boot.bytes().enumerate().all(|(index, byte)| {
+            if matches!(index, 8 | 13 | 18 | 23) {
+                byte == b'-'
+            } else {
+                byte.is_ascii_hexdigit()
+            }
+        })
+    {
+        return false;
+    }
+    let Ok(current) = fs::read_to_string("/proc/sys/kernel/random/boot_id") else {
+        return false;
+    };
+    boot != current.trim() || crate::history::process_exited(receipt.pane_pid, &receipt.pane_start)
+}
+
+impl ResumeGuard {
+    fn acquire(tmux: &Tmux, provider: &str, session: &str) -> Result<Self> {
+        ensure!(safe_session_id(session), "Missing safe resume conversation");
+        let socket = fs::canonicalize(&tmux.socket).or_else(|_| {
+            tmux.socket
+                .parent()
+                .context("Missing socket parent")
+                .and_then(|parent| {
+                    Ok(fs::canonicalize(parent)?
+                        .join(tmux.socket.file_name().context("Missing socket name")?))
+                })
+        })?;
+        let key = launch_key(&[
+            socket.to_str().context("Non-UTF8 socket")?,
+            provider,
+            session,
+        ]);
+        let guard = Self::at(&resume_store()?, &key)?;
+        if tmux.server_running()? {
+            let mut panes = tmux.panes()?;
+            crate::codex::Monitor::default().refresh(&mut panes);
+            ensure!(
+                !panes
+                    .iter()
+                    .flat_map(|pane| &pane.agents)
+                    .any(|agent| agent.provider == provider && agent.session_id == session),
+                "Conversation is already running"
+            );
+        }
+        Ok(guard)
+    }
+
+    fn at(dir: &Path, key: &str) -> Result<Self> {
+        let lock = fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(0o600)
+            .custom_flags(0x20000 | 0x800)
+            .open(dir.join(format!("{key}.lock")))?;
+        let meta = lock.metadata()?;
+        ensure!(
+            meta.is_file()
+                && meta.uid() == fs::metadata("/proc/self")?.uid()
+                && meta.mode() & 0o077 == 0,
+            "Invalid private resume lock"
+        );
+        lock.try_lock()
+            .context("Conversation resume is already in progress")?;
+        let guard = Self {
+            _lock: lock,
+            path: dir.join(format!("{key}.json")),
+        };
+        if let Some(intent) = read_private_json::<ResumeIntent>(&guard.path)? {
+            ensure!(
+                intent.receipt.as_ref().is_some_and(resume_receipt_exited),
+                "Conversation launch is live or uncertain; refusing duplicate resume"
+            );
+        }
+        Ok(guard)
+    }
+
+    fn claim(&self) -> Result<()> {
+        save_launch_value(&self.path, &ResumeIntent { receipt: None })
+    }
+
+    fn record(&self, tmux: &Tmux, target: &str) -> Result<()> {
+        let receipt = tmux.master_receipt(target)?;
+        save_launch_value(
+            &self.path,
+            &ResumeIntent {
+                receipt: Some(receipt),
+            },
+        )
+    }
+}
+
 impl Tmux {
+    fn remember_launch(
+        &self,
+        provider: &str,
+        cwd: &str,
+        destination: LaunchDestination<'_>,
+        command: &[&str],
+        base_len: usize,
+    ) -> Result<LaunchReceipt> {
+        let receipt = self.launch_command(cwd, destination, command)?;
+        let root = self.master_receipt(&receipt.target)?;
+        let saved = SavedLaunch {
+            provider: provider.into(),
+            cwd: cwd.into(),
+            command: command[..base_len]
+                .iter()
+                .map(|value| (*value).into())
+                .collect(),
+            session: None,
+        };
+        save_launch_value(
+            &process_launch_path(&root.server, root.pane_pid, &root.pane_start)?,
+            &saved,
+        )?;
+        Ok(receipt)
+    }
+
+    pub(crate) fn validate_idle_restore(
+        &self,
+        entry: &crate::history::Entry,
+        pane_pid: u32,
+        pane_start: &str,
+        persist: bool,
+    ) -> Result<()> {
+        ensure!(
+            safe_session_id(&entry.session_id),
+            "missing durable session identity"
+        );
+        let original = process_launch_path(&entry.server, pane_pid, pane_start)?;
+        let mut saved = read_private_json::<SavedLaunch>(&original)?
+            .context("missing durable launch arguments/environment")?;
+        saved.validate(entry)?;
+        saved.validate_profile(crate::session_profiles::restore(entry)?)?;
+        if persist {
+            saved.session = Some(entry.session_id.clone());
+            // Bind only at shutdown, before the signal, not on status polling.
+            save_launch_value(
+                &process_launch_path(&entry.server, entry.pid, &entry.process_start)?,
+                &saved,
+            )?;
+            save_launch_value(
+                &conversation_launch_path(&entry.server, &entry.provider, &entry.session_id)?,
+                &saved,
+            )?;
+        }
+        Ok(())
+    }
     pub fn new(socket: Option<PathBuf>) -> Result<Self> {
         let socket = match socket {
             Some(p) => p,
@@ -252,18 +567,6 @@ impl Tmux {
     pub fn restore(&self, entry: &crate::history::Entry) -> Result<String> {
         let mut entry = entry.clone();
         recover_metadata(&mut entry)?;
-        let resume = resume_arguments(&entry)?;
-        let policy = crate::harnesses::policy(&entry.provider)?;
-        let profile = crate::session_profiles::restore(&entry)?;
-        let profile_arguments = profile
-            .as_ref()
-            .map(|(_, profile)| profile.arguments())
-            .transpose()?
-            .unwrap_or_default();
-        let profile_environment = profile
-            .as_ref()
-            .map(|(token, _)| format!("{}={token}", crate::session_profiles::MARKER));
-        let executable = provider_executable(&entry.provider, Path::new(&entry.cwd))?;
         let socket_and_pid = self
             .server_running()?
             .then(|| self.call(&["display-message", "-p", "#{socket_path},#{pid}"]))
@@ -282,6 +585,44 @@ impl Tmux {
                     == crate::history::server_namespace(&entry.server),
             "This history belongs to a different tmux socket"
         );
+        let guard = ResumeGuard::acquire(self, &entry.provider, &entry.session_id)?;
+        if let Some(saved) = read_private_json::<SavedLaunch>(&process_launch_path(
+            &entry.server,
+            entry.pid,
+            &entry.process_start,
+        )?)? {
+            saved.validate_profile(crate::session_profiles::restore(&entry)?)?;
+            saved.validate(&entry)?;
+            let resume = resume_arguments(&entry)?;
+            let mut command: Vec<_> = saved.command.iter().map(String::as_str).collect();
+            let base_len = command.len();
+            command.extend(resume);
+            validate_launch(&saved.cwd, &command)?;
+            guard.claim()?;
+            let receipt = self.remember_launch(
+                &entry.provider,
+                &saved.cwd,
+                LaunchDestination::New {
+                    name: &entry.project,
+                },
+                &command,
+                base_len,
+            )?;
+            guard.record(self, &receipt.target)?;
+            return Ok(receipt.target);
+        }
+        let resume = resume_arguments(&entry)?;
+        let policy = crate::harnesses::policy(&entry.provider)?;
+        let profile = crate::session_profiles::restore(&entry)?;
+        let profile_arguments = profile
+            .as_ref()
+            .map(|(_, profile)| profile.arguments())
+            .transpose()?
+            .unwrap_or_default();
+        let profile_environment = profile
+            .as_ref()
+            .map(|(token, _)| format!("{}={token}", crate::session_profiles::MARKER));
+        let executable = provider_executable(&entry.provider, Path::new(&entry.cwd))?;
         let mut command = Vec::new();
         policy.append_command(
             &mut command,
@@ -289,16 +630,20 @@ impl Tmux {
             profile_environment.as_deref(),
         );
         command.extend(profile_arguments.iter().map(String::as_str));
+        let base_len = command.len();
         command.extend(resume);
-        Ok(self
-            .launch_command(
-                &entry.cwd,
-                LaunchDestination::New {
-                    name: &entry.project,
-                },
-                &command,
-            )?
-            .target)
+        guard.claim()?;
+        let receipt = self.remember_launch(
+            &entry.provider,
+            &entry.cwd,
+            LaunchDestination::New {
+                name: &entry.project,
+            },
+            &command,
+            base_len,
+        )?;
+        guard.record(self, &receipt.target)?;
+        Ok(receipt.target)
     }
 
     /// Start in detached managed storage without touching existing panes.
@@ -311,35 +656,87 @@ impl Tmux {
         arguments: &[&str],
         session_id: Option<&str>,
     ) -> Result<String> {
+        let guard = session_id
+            .map(|id| ResumeGuard::acquire(self, provider, id))
+            .transpose()?;
         let destination = LaunchDestination::New { name: session };
-        if let Some(id) = session_id
-            && let Some((token, profile)) = crate::session_profiles::lookup(
-                self.socket.to_str().context("Non-UTF8 tmux socket")?,
-                provider,
-                id,
-                None,
-            )?
-        {
-            let executable = provider_executable(provider, Path::new(cwd))?;
-            let policy = crate::harnesses::policy(provider)?;
-            let environment = format!("{}={token}", crate::session_profiles::MARKER);
-            let profile_arguments = profile.arguments()?;
-            let mut command = Vec::with_capacity(
-                4 + policy.environment.len()
-                    + policy.arguments.len()
-                    + profile_arguments.len()
-                    + arguments.len(),
-            );
-            policy.append_command(
-                &mut command,
-                executable.to_str().context("Non-UTF8 provider path")?,
-                Some(&environment),
-            );
-            command.extend(profile_arguments.iter().map(String::as_str));
-            command.extend_from_slice(arguments);
-            return Ok(self.launch_command(cwd, destination, &command)?.target);
+        if let Some(id) = session_id {
+            let server = if self.server_running()? {
+                crate::history::server_identity(
+                    self.call(&["display-message", "-p", "#{socket_path},#{pid}"])?
+                        .trim(),
+                )
+            } else {
+                self.socket.to_str().context("Non-UTF8 socket")?.to_owned()
+            };
+            if let Some(saved) =
+                read_private_json::<SavedLaunch>(&conversation_launch_path(&server, provider, id)?)?
+            {
+                ensure!(
+                    saved.provider == provider
+                        && saved.session.as_deref() == Some(id)
+                        && saved.cwd == cwd,
+                    "Scheduled resume differs from original launch"
+                );
+                saved.validate_profile(crate::session_profiles::lookup(
+                    &server, provider, id, None,
+                )?)?;
+                let mut command: Vec<_> = saved.command.iter().map(String::as_str).collect();
+                let base_len = command.len();
+                command.extend_from_slice(arguments);
+                validate_launch(cwd, &command)?;
+                let guard = guard.as_ref().context("Missing resume guard")?;
+                guard.claim()?;
+                let receipt =
+                    self.remember_launch(provider, cwd, destination, &command, base_len)?;
+                guard.record(self, &receipt.target)?;
+                return Ok(receipt.target);
+            }
         }
-        self.launch_agent(provider, cwd, destination, arguments)
+        let profile = session_id
+            .map(|id| {
+                crate::session_profiles::lookup(
+                    self.socket.to_str().context("Non-UTF8 tmux socket")?,
+                    provider,
+                    id,
+                    None,
+                )
+            })
+            .transpose()?
+            .flatten();
+        let executable = provider_executable(provider, Path::new(cwd))?;
+        let policy = crate::harnesses::policy(provider)?;
+        let environment = profile
+            .as_ref()
+            .map(|(token, _)| format!("{}={token}", crate::session_profiles::MARKER));
+        let profile_arguments = profile
+            .as_ref()
+            .map(|(_, profile)| profile.arguments())
+            .transpose()?
+            .unwrap_or_default();
+        let mut command = Vec::with_capacity(
+            4 + policy.environment.len()
+                + policy.arguments.len()
+                + profile_arguments.len()
+                + arguments.len(),
+        );
+        policy.append_command(
+            &mut command,
+            executable.to_str().context("Non-UTF8 provider path")?,
+            environment.as_deref(),
+        );
+        command.extend(profile_arguments.iter().map(String::as_str));
+        let base_len = command.len();
+        command.extend_from_slice(arguments);
+        validate_launch(cwd, &command)?;
+        if let Some(guard) = &guard {
+            guard.claim()?;
+        }
+        let receipt = self.remember_launch(provider, cwd, destination, &command, base_len)?;
+        if let Some(guard) = &guard {
+            guard.record(self, &receipt.target)?;
+        }
+        Ok(receipt.target)
     }
 
     /// Resolve an exact selected session to its logical project, or use a project
@@ -361,8 +758,11 @@ impl Tmux {
             executable.to_str().context("Non-UTF8 provider path")?,
             None,
         );
+        let base_len = command.len();
         command.extend_from_slice(arguments);
-        Ok(self.launch_command(cwd, destination, &command)?.target)
+        Ok(self
+            .remember_launch(provider, cwd, destination, &command, base_len)?
+            .target)
     }
 
     pub(crate) fn launch_profile(
@@ -392,7 +792,8 @@ impl Tmux {
             Some(&environment),
         );
         command.extend(arguments.iter().map(String::as_str));
-        let mut receipt = self.launch_command(cwd, destination, &command)?;
+        let mut receipt =
+            self.remember_launch(provider, cwd, destination, &command, command.len())?;
         receipt.launch_token = Some(token);
         Ok(receipt)
     }
@@ -945,6 +1346,124 @@ fn parse_pane(line: &str) -> Result<Pane> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resume_fence_serializes_launches_and_retains_unknown_outcomes() {
+        let dir = tempfile::tempdir().unwrap();
+        let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap();
+        let server = format!("/tmp/test,1,1,{}", boot.trim());
+        let first = ResumeGuard::at(dir.path(), "thread").unwrap();
+        assert!(ResumeGuard::at(dir.path(), "thread").is_err());
+        first.claim().unwrap();
+        drop(first);
+        assert!(ResumeGuard::at(dir.path(), "thread").is_err());
+        let receipt = crate::master_start::Receipt {
+            target: "$1:@1.%1".into(),
+            server: server.clone(),
+            pane_pid: std::process::id(),
+            pane_start: crate::codex::process_start(std::process::id()),
+        };
+        let path = dir.path().join("thread.json");
+        save_launch_value(
+            &path,
+            &ResumeIntent {
+                receipt: Some(receipt),
+            },
+        )
+        .unwrap();
+        assert!(ResumeGuard::at(dir.path(), "thread").is_err());
+        save_launch_value(
+            &path,
+            &ResumeIntent {
+                receipt: Some(crate::master_start::Receipt {
+                    target: "$1:@1.%1".into(),
+                    server,
+                    pane_pid: u32::MAX,
+                    pane_start: "1".into(),
+                }),
+            },
+        )
+        .unwrap();
+        let recovered = ResumeGuard::at(dir.path(), "thread").unwrap();
+        recovered.claim().unwrap();
+        drop(recovered);
+        assert!(ResumeGuard::at(dir.path(), "thread").is_err());
+    }
+
+    #[test]
+    fn resume_receipt_requires_boot_identity_and_handles_reboot_pid_reuse() {
+        let mut receipt = crate::master_start::Receipt {
+            target: "$1:@1.%1".into(),
+            server: "/tmp/test,1,1".into(),
+            pane_pid: std::process::id(),
+            pane_start: crate::codex::process_start(std::process::id()),
+        };
+        assert!(!resume_receipt_exited(&receipt));
+        receipt.server = "/tmp/test,1,1,00000000-0000-0000-0000-000000000000".into();
+        assert!(resume_receipt_exited(&receipt));
+    }
+
+    #[test]
+    fn saved_profile_cannot_be_missing_or_substituted() {
+        let profile = crate::session_profiles::Profile {
+            name: "restricted".into(),
+            tools: Some(vec![]),
+            ..Default::default()
+        };
+        let saved = SavedLaunch {
+            provider: "omp".into(),
+            cwd: "/tmp".into(),
+            session: Some("thread".into()),
+            command: vec![
+                "env".into(),
+                "--".into(),
+                format!("{}=original", crate::session_profiles::MARKER),
+                "/bin/omp".into(),
+                "--no-tools".into(),
+            ],
+        };
+        saved
+            .validate_profile(Some(("original".into(), profile.clone())))
+            .unwrap();
+        assert!(saved.validate_profile(None).is_err());
+        assert!(
+            saved
+                .validate_profile(Some(("other".into(), profile.clone())))
+                .is_err()
+        );
+        let changed = crate::session_profiles::Profile {
+            tools: Some(vec!["bash".into()]),
+            ..profile
+        };
+        assert!(
+            saved
+                .validate_profile(Some(("original".into(), changed)))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn saved_launch_rejects_corruption_symlinks_and_conversation_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("launch.json");
+        let mut entry = exited_entry(dir.path());
+        let saved = SavedLaunch {
+            provider: entry.provider.clone(),
+            cwd: entry.cwd.clone(),
+            session: Some(entry.session_id.clone()),
+            command: vec![std::env::current_exe().unwrap().to_str().unwrap().into()],
+        };
+        save_launch_value(&path, &saved).unwrap();
+        let restored = read_private_json::<SavedLaunch>(&path).unwrap().unwrap();
+        restored.validate(&entry).unwrap();
+        entry.session_id = "other".into();
+        assert!(restored.validate(&entry).is_err());
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&path, &link).unwrap();
+        assert!(read_private_json::<SavedLaunch>(&link).is_err());
+        fs::write(&path, b"{").unwrap();
+        assert!(read_private_json::<SavedLaunch>(&path).is_err());
+    }
 
     fn master_pane() -> Pane {
         parse_pane(

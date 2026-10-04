@@ -215,6 +215,13 @@ struct Close {
     #[serde(default)]
     guard_state: bool,
 }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CloseIdle {
+    id: String,
+    activity_key: String,
+}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Read {
@@ -613,6 +620,163 @@ impl Control {
         process.terminate()?;
         process.wait_for_exit(Duration::from_secs(5))?;
         Ok(json!({"id":id,"terminated":true}))
+    }
+
+    fn idle_target(&mut self, id: &str) -> Result<(history::Entry, String)> {
+        let (pane, agent) = self.controllable(id)?;
+        ensure!(pane.managed_project.is_some(), "unmanaged agent");
+        ensure!(
+            crate::master_start::project(&self.tmux.socket)? != Some(pane.project()),
+            "protected master"
+        );
+        ensure!(
+            matches!(agent.provider.as_str(), "omp" | "codex"),
+            "unsupported provider"
+        );
+        ensure!(
+            matches!(agent.state, State::Idle | State::Input),
+            "agent is not safely idle"
+        );
+        ensure!(!agent.question_pending, "native question pending");
+        let identity = self
+            .agents
+            .get(id)
+            .context("missing process identity")?
+            .clone();
+        ensure!(
+            !identity.executable.as_os_str().is_empty(),
+            "missing executable identity"
+        );
+        // Linked panes can be visible through a different attached session.
+        let (_, panes) = self.snapshot()?;
+        ensure!(
+            !panes
+                .iter()
+                .any(|other| other.id == pane.id && other.attached),
+            "local terminal attached"
+        );
+        ensure!(
+            !panes
+                .iter()
+                .flat_map(|other| &other.agents)
+                .any(|other| other.pid != agent.pid
+                    && other.provider == agent.provider
+                    && other.session_id == agent.session_id),
+            "conversation has multiple live processes"
+        );
+        let inspection = crate::interactive::inspect(&agent, &identity.start)?;
+        ensure!(
+            !inspection.is_some_and(|inspection| inspection.question.is_some()),
+            "native question pending"
+        );
+        let mut entry = history::live_entries(&identity.server, &[pane])
+            .into_iter()
+            .find(|entry| entry.pid == agent.pid)
+            .context("missing exact history identity")?;
+        let hint = history::session_file(
+            &identity.server,
+            &identity.provider,
+            identity.pid,
+            &identity.start,
+            &identity.session_id,
+        );
+        let file =
+            crate::tmux::resolve_session_file(&agent.provider, &agent.session_id, hint.as_deref())?
+                .context("missing durable transcript")?;
+        entry.session_file = file.to_str().context("non-UTF8 transcript")?.into();
+        self.tmux
+            .validate_idle_restore(&entry, identity.pane_pid, &identity.pane_start, false)?;
+        let key = self.idle_activity_key(&identity, &file)?;
+        Ok((entry, key))
+    }
+
+    fn idle_activity_key(&self, identity: &Identity, path: &Path) -> Result<String> {
+        let revision = self.tmux.call(&[
+            "display-message",
+            "-p",
+            "-t",
+            &identity.pane,
+            "#{@muxscope_input_revision}",
+        ])?;
+        Ok(serialized_key(
+            "idle-input",
+            &[&idle_activity_key(identity, path)?, revision.trim()],
+        ))
+    }
+
+    fn idle_agent_status(&mut self, id: &str) -> Value {
+        match self.idle_target(id) {
+            Ok((_, key)) => {
+                json!({"id":id,"eligible":true,"reason":"safely idle","activity_key":key})
+            }
+            Err(error) => {
+                json!({"id":id,"eligible":false,"reason":error.to_string(),"activity_key":""})
+            }
+        }
+    }
+
+    fn close_idle_agent(&mut self, args: CloseIdle) -> Result<Value> {
+        let id = &args.id;
+        let rejected = || json!({"id":id,"terminated":false,"rejected":true});
+        let Ok((entry, key)) = self.idle_target(id) else {
+            return Ok(rejected());
+        };
+        if key != args.activity_key {
+            return Ok(rejected());
+        }
+        let Ok(process) = AgentProcess::pin(entry.pid) else {
+            return Ok(rejected());
+        };
+        let identity = self.agents.get(id).context("missing identity")?;
+        if self
+            .tmux
+            .validate_idle_restore(&entry, identity.pane_pid, &identity.pane_start, true)
+            .is_err()
+        {
+            return Ok(rejected());
+        }
+        // A persistence failure is a definite rejection, never a stop attempt.
+        if history::save_before_idle_stop(&entry).is_err() {
+            return Ok(rejected());
+        }
+        let Ok((current, key)) = self.idle_target(id) else {
+            return Ok(rejected());
+        };
+        if key != args.activity_key || current.agent_key() != entry.agent_key() {
+            return Ok(rejected());
+        }
+        let Ok((_, inspected)) = self.controllable(id) else {
+            return Ok(rejected());
+        };
+        let start = &self.agents.get(id).context("missing identity")?.start;
+        match crate::interactive::inspect(&inspected, start) {
+            Ok(Some(inspection)) if inspection.question.is_some() => return Ok(rejected()),
+            Err(_) => return Ok(rejected()),
+            _ => {}
+        }
+        // Refresh after native IPC and transcript/profile I/O, then check the
+        // revision one final time immediately before the exact pidfd signal.
+        let Ok((pane, agent)) = self.controllable(id) else {
+            return Ok(rejected());
+        };
+        if pane.managed_project.is_none()
+            || pane.attached
+            || !matches!(agent.state, State::Idle | State::Input)
+            || agent.question_pending
+            || self
+                .idle_activity_key(
+                    self.agents.get(id).context("missing identity")?,
+                    Path::new(&current.session_file),
+                )
+                .ok()
+                .as_deref()
+                != Some(args.activity_key.as_str())
+        {
+            return Ok(rejected());
+        }
+        process.terminate()?;
+        process.wait_for_exit(Duration::from_secs(5))?;
+        Ok(json!({"id":id,"terminated":true,"rejected":false}))
     }
 
     pub(crate) fn send_image(
@@ -1318,6 +1482,14 @@ impl Control {
                 )?;
                 Ok(json!({"id":args.id,"interrupt_sent":true}))
             }
+            "idle_agent_status" => {
+                let args: Id = serde_json::from_value(arguments)?;
+                Ok(self.idle_agent_status(&args.id))
+            }
+            "close_idle_agent" => {
+                let args: CloseIdle = serde_json::from_value(arguments)?;
+                self.close_idle_agent(args)
+            }
             "close_agent" => {
                 let args: Close = serde_json::from_value(arguments)?;
                 self.close_agent(&args.id, args.guard_state)
@@ -1528,6 +1700,36 @@ impl Control {
     }
 }
 
+fn idle_activity_key(identity: &Identity, path: &Path) -> Result<String> {
+    use std::os::unix::fs::MetadataExt;
+    let metadata = fs::metadata(path)?;
+    ensure!(metadata.is_file(), "transcript is not a regular file");
+    // Provider transcripts record actual turns/tool transitions. Status polling
+    // and hook heartbeats do not write them; never use Agent.updated_ms here.
+    Ok(serialized_key(
+        "idle-activity",
+        &[
+            &process_key(
+                &identity.server,
+                &identity.provider,
+                identity.pid,
+                &identity.start,
+            ),
+            &identity.session_id,
+            path.to_str().context("non-UTF8 transcript")?,
+            &format!(
+                "{}:{}:{}:{}:{}:{}",
+                metadata.dev(),
+                metadata.ino(),
+                metadata.len(),
+                metadata.mtime(),
+                metadata.mtime_nsec(),
+                metadata.ctime_nsec()
+            ),
+        ],
+    ))
+}
+
 struct AgentProcess(OwnedFd);
 
 impl AgentProcess {
@@ -1622,6 +1824,38 @@ fn empty(value: &Value) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn idle_activity_revision_tracks_transcript_and_exact_conversation() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("transcript.jsonl");
+        fs::write(&path, b"session\n").unwrap();
+        let mut identity = Identity {
+            server: "/tmp/socket,1,2,boot".into(),
+            pane: "%1".into(),
+            pane_pid: 1,
+            pane_start: "2".into(),
+            pid: 3,
+            start: "4".into(),
+            provider: "omp".into(),
+            session_id: "conversation".into(),
+            executable: "/bin/omp".into(),
+        };
+        let first = idle_activity_key(&identity, &path).unwrap();
+        // Reading/polling the transcript must not extend grace.
+        fs::read(&path).unwrap();
+        assert_eq!(first, idle_activity_key(&identity, &path).unwrap());
+        fs::write(&path, b"session\nuser turn\n").unwrap();
+        let activity = idle_activity_key(&identity, &path).unwrap();
+        assert_ne!(first, activity);
+        identity.start = "5".into();
+        assert_ne!(activity, idle_activity_key(&identity, &path).unwrap());
+        identity.start = "4".into();
+        identity.session_id = "another".into();
+        assert_ne!(activity, idle_activity_key(&identity, &path).unwrap());
+        assert!(idle_activity_key(&identity, dir.path()).is_err());
+        assert!(idle_activity_key(&identity, &dir.path().join("missing")).is_err());
+    }
 
     #[test]
     fn replacement_recovery_requires_exact_live_and_exited_process_evidence() {

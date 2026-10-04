@@ -37,6 +37,8 @@ const NONBLOCK: i32 = 0x800;
 mod album;
 #[path = "commands.rs"]
 mod commands;
+#[path = "idle_timeout.rs"]
+mod idle_timeout;
 #[path = "session_wizard.rs"]
 mod session_wizard;
 
@@ -435,6 +437,10 @@ struct State {
     session_draft: Option<Destination>,
     #[serde(default)]
     albums: Vec<album::Receipt>,
+    #[serde(default)]
+    idle_stops: Vec<idle_timeout::Stop>,
+    #[serde(default)]
+    held_inputs: Vec<idle_timeout::HeldReceipt>,
 }
 
 #[derive(PartialEq, Eq)]
@@ -639,6 +645,7 @@ impl State {
     fn validate(&self, transport: &dyn Transport) -> Result<()> {
         self.validate_sessions()?;
         Router::validate_albums(self)?;
+        self.validate_idle_stops()?;
         ensure!(
             self.version == 1
                 && self.platform == transport.platform()
@@ -1084,6 +1091,9 @@ pub(crate) struct Router {
     personal_master: Option<(String, String)>,
     // Immutable per-final projection across drain budgets; never persisted as task text.
     personal_finals: HashMap<(String, String), super::StyledText>,
+    idle_timeout: super::IdleTimeoutSettings,
+    idle_observations: HashMap<String, idle_timeout::Observation>,
+    held_prompts: HashMap<String, idle_timeout::HeldPrompt>,
 }
 
 impl Router {
@@ -1128,6 +1138,8 @@ impl Router {
             session_receipts: Vec::new(),
             session_draft: None,
             albums: Vec::new(),
+            idle_stops: Vec::new(),
+            held_inputs: Vec::new(),
         });
         state.validate(transport.as_ref())?;
         Ok(Self {
@@ -1166,6 +1178,9 @@ impl Router {
             personal_socket: None,
             personal_master: None,
             personal_finals: HashMap::new(),
+            idle_timeout: super::IdleTimeoutSettings::default(),
+            idle_observations: HashMap::new(),
+            held_prompts: HashMap::new(),
         })
     }
 
@@ -1727,6 +1742,10 @@ impl Router {
         let agents = self.discover()?;
         if agents.iter().any(|agent| agent.conversation_key == key) {
             let agent = self.target(&key, false)?;
+            ensure!(
+                !self.idle_stop_requested(&key, &agent.process_key),
+                "An inactivity stop was already requested for this exact process. Nothing was submitted. Wait for proven exit or inspect the terminal; the stop will not be repeated"
+            );
             self.adopt(&agent, false)?;
             if let Some(Pending::Resume {
                 sequence: previous,
@@ -1824,9 +1843,12 @@ impl Router {
                     "Resumed identity is ambiguous; inspect the terminal"
                 );
                 ensure!(
-                    !agent.question_pending && agent.state != AgentState::Approval,
-                    "Resumed agent needs local approval or a question answer; this prompt was not submitted"
+                    agent.process_key != self.state.topics[index].process_key,
+                    "Resume has not produced a new exact process"
                 );
+                if agent.question_pending || agent.state == AgentState::Approval {
+                    return Err(idle_timeout::ResumeNotReady(agent.process_key.clone()).into());
+                }
                 let checked = self.call(
                     "read_agent",
                     json!({"id":agent.id,"lines":1,"check_input":true}),
@@ -1859,13 +1881,13 @@ impl Router {
                     self.save()?;
                     return Ok(fresh);
                 }
-                ensure!(
-                    !matches!(
-                        checked["input_blocked_reason"].as_str(),
-                        Some("approval" | "question_pending")
-                    ),
-                    "Resumed agent needs local intervention; this prompt was not submitted"
-                );
+                if matches!(
+                    checked["input_blocked_reason"].as_str(),
+                    Some("approval" | "question_pending")
+                ) || Instant::now() >= deadline
+                {
+                    return Err(idle_timeout::ResumeNotReady(agent.process_key.clone()).into());
+                }
             }
             ensure!(
                 Instant::now() < deadline,
@@ -2570,6 +2592,7 @@ impl Router {
             self.state.update = None;
             self.save()?;
         }
+        self.recover_held_inputs()?;
         self.active()?;
         let destinations: Vec<_> = self
             .state
@@ -2583,6 +2606,8 @@ impl Router {
             .poll(self.state.offset, &destinations, &self.state.history)
             .map_err(|_| anyhow::anyhow!("Messaging update poll failed"))?;
         updates.sort_by_key(|update| update.sequence);
+        // A bounded batch must not let a still-queued owner prompt lose to expiry.
+        let input_backlog = updates.len() >= UPDATES_PER_TICK;
         for update in updates.into_iter().take(UPDATES_PER_TICK) {
             self.active()?;
             if update.sequence < 0
@@ -2625,6 +2650,7 @@ impl Router {
                 .as_ref()
                 .is_some_and(|callback| callback.data.starts_with("d:"));
             if owned_update && !display_only {
+                self.touch_idle_destination(&update.destination);
                 self.state.update = Some(UpdateClaim {
                     sequence: update.sequence,
                     destination: update.destination.clone(),
@@ -2658,6 +2684,13 @@ impl Router {
             self.save()?;
         }
         self.finish_albums()?;
+        self.retry_held_prompts()?;
+        if !input_backlog && !failed {
+            self.check_idle_timeouts()?;
+        } else {
+            self.idle_observations.clear();
+            self.confirm_idle_exits()?;
+        }
         // Display operations never preempt input or final delivery, and their
         // uncertainty is independent of agent mutation checkpoints.
         if self.transport.status_root().is_some() {
@@ -3402,6 +3435,19 @@ impl Router {
             if agents.is_empty() {
                 lines.push("No live agents.".into());
             }
+            lines.push(self.idle_scope_status());
+            for agent in &agents {
+                lines.push(format!(
+                    "{}: {}",
+                    agent.title,
+                    self.idle_agent_reason(agent)
+                ));
+            }
+            for topic in &self.state.topics {
+                if let Some(summary) = self.idle_topic_status(topic) {
+                    lines.push(format!("{}: {summary}", topic.title));
+                }
+            }
             return self.notice(&update.destination, &lines.join("\n"));
         }
         // Unknown commands deliberately continue through the normal guarded input path.
@@ -3544,6 +3590,17 @@ impl Router {
                 .chars()
                 .any(|ch| ch.is_control() && ch != '\n' && ch != '\t')
             && update.reply_to.is_none();
+        if self.held_prompts.contains_key(&key) && ordinary_prompt {
+            return self.hold_followup_prompt(update, &key);
+        }
+        if command == Some("/status")
+            && let Some(summary) = self.idle_topic_status(&self.state.topics[index])
+        {
+            return self.notice(
+                &update.destination,
+                &format!("{}\n{summary}", self.idle_scope_status()),
+            );
+        }
         if (self.state.topics[index].pending.is_some()
             && !(ordinary_prompt
                 && matches!(
@@ -3603,6 +3660,10 @@ impl Router {
             if ordinary_prompt && self.state.topics[index].session_known {
                 match self.prompt_target(index, update.sequence, Duration::from_secs(30)) {
                     Ok(agent) => agent,
+                    Err(error) if error.is::<idle_timeout::ResumeNotReady>() => {
+                        let process = error.downcast::<idle_timeout::ResumeNotReady>().unwrap().0;
+                        return self.hold_resume_prompt(update, &key, process);
+                    }
                     Err(error) => return self.rejected_input(
                         update,
                         &format!(
@@ -3681,7 +3742,11 @@ impl Router {
                 checked["input_blocked_reason"].is_null(),
                 "Contradictory agent input readiness"
             );
-            return self.notice(&update.destination, status(agent.state));
+            let idle = self.idle_agent_reason(&agent);
+            return self.notice(
+                &update.destination,
+                &format!("{}\n{idle}", status(agent.state)),
+            );
         }
         let snapshot = self.read_snapshot(&agent);
         let snapshot = self.input_preflight(update, snapshot)?;
@@ -4201,6 +4266,11 @@ impl Router {
     }
 
     fn input_outcome(&mut self, update: &Incoming, outcome: InputOutcome) -> Result<()> {
+        if outcome == InputOutcome::Accepted {
+            // Retire interruption metadata in the same durable commit as the new
+            // owner's accepted retry, never on rejection or uncertain submission.
+            self.retire_lost_inputs(&update.destination);
+        }
         if self.transport.platform() != "telegram" {
             return self.save();
         }
@@ -5055,6 +5125,7 @@ impl Router {
                 && !self.state.topics[index].superseded
                 && (!self.state.topics[index].closing || self.state.topics[index].closed)
                 && self.state.offset.is_some_and(|offset| *sequence < offset)
+                && !self.held_prompts.contains_key(&agent.conversation_key)
                 && !agent.question_pending
                 && matches!(
                     agent.state,
@@ -5648,6 +5719,11 @@ impl Router {
     }
 
     fn archive(&mut self, index: usize) -> Result<bool> {
+        let topic = &self.state.topics[index];
+        if self.idle_exit_unconfirmed(&topic.conversation_key, &topic.process_key) {
+            // Discovery absence is not proof that a signaled process actually exited.
+            return Ok(false);
+        }
         self.rename_topic(index, inactive_topic_name(&self.state.topics[index], "■"))?;
         if self.state.topics[index].closed {
             return Ok(true);
@@ -5674,7 +5750,9 @@ impl Router {
         if !self.state.topics[index].closing {
             self.state.topics[index].closing = true;
             self.save()?;
-            self.notice(&destination, "Agent is no longer live. Send a new prompt in this topic to resume this exact saved conversation. Startup and read-only commands never resume agents; approvals still require the local terminal.")?;
+            if !self.idle_stop_requested(&key, &self.state.topics[index].process_key) {
+                self.notice(&destination, "Agent is no longer live. Send a new prompt in this topic to resume this exact saved conversation. Startup and read-only commands never resume agents; approvals still require the local terminal.")?;
+            }
         }
         self.state.topics[index].closed = true;
         self.save()?;
@@ -6043,6 +6121,7 @@ mod tests {
     use parking_lot::Mutex;
     use std::os::unix::fs::PermissionsExt;
     use tempfile::TempDir;
+    include!("idle_timeout_tests.rs");
 
     fn hub_snapshot(generation: &str, count: usize) -> Value {
         json!({"generation":generation,"complete":true,"errors":[],"timezone":"Europe/Athens",
@@ -6433,6 +6512,9 @@ mod tests {
 
     #[derive(Default)]
     struct Harness {
+        idle_activity: Option<String>,
+        idle_eligible: bool,
+        idle_state_path: Option<PathBuf>,
         status_enabled: bool,
         started_agents: Option<Vec<Value>>,
         fail_master_start: bool,
@@ -8628,6 +8710,11 @@ mod tests {
                     ensure!(!harness.fail_discovery, "discovery unavailable");
                     Ok(json!({"agents":harness.agents}))
                 }
+                "idle_agent_status" => Ok(json!({
+                    "id":args["id"], "eligible":harness.idle_eligible,
+                    "reason":if harness.idle_eligible { "safely idle" } else { "unsupported or unsafe" },
+                    "activity_key":harness.idle_activity.as_deref().unwrap_or("baseline"),
+                })),
                 "list_history" => Ok(json!({"entries":harness.history})),
                 "resume_agent" => {
                     if let Some(path) = &harness.resume_state_path {
@@ -8793,7 +8880,17 @@ mod tests {
                     ensure!(!harness.fail_interrupt, "Lost interrupt receipt");
                     Ok(json!({"id":args["id"],"interrupt_sent":true}))
                 }
-                "close_agent" => {
+                "close_agent" | "close_idle_agent" => {
+                    if name == "close_idle_agent"
+                        && let Some(path) = &harness.idle_state_path
+                    {
+                        let state: Value = serde_json::from_slice(&fs::read(path)?)?;
+                        assert_eq!(state["idle_stops"][0]["phase"], "requested");
+                        assert_eq!(
+                            state["idle_stops"][0]["process_key"],
+                            harness.agents[0]["process_key"]
+                        );
+                    }
                     ensure!(!harness.fail_close, "termination receipt lost");
                     if harness.reject_close {
                         return Ok(json!({"id":args["id"],"terminated":false,"rejected":true}));

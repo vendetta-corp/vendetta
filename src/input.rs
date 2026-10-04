@@ -51,13 +51,29 @@ impl Target {
             "#{{&&:#{{==:#{{pane_pid}},{}}},#{{==:#{{pane_dead}},0}}}}",
             self.pid
         );
+        // Draft typing in a pinned preview does not attach the storage session.
+        // Record only an opaque revision, atomically ordered before the input in
+        // tmux's queue, so idle shutdown sees local activity without prompt bytes.
+        static REVISION: AtomicU64 = AtomicU64::new(0);
+        let revision = format!(
+            "{}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)?
+                .as_nanos(),
+            REVISION.fetch_add(1, Ordering::Relaxed)
+        );
+        let command = format!(
+            "set-option -p -t {} @muxscope_input_revision {revision} ; {command}",
+            self.pane,
+        );
         let output = tmux.call(&[
             "if-shell",
             "-F",
             "-t",
             &self.pane,
             &condition,
-            command,
+            &command,
             "display-message -p 'The preview pane closed or restarted.'",
         ])?;
         ensure!(output.trim().is_empty(), "{}", output.trim());

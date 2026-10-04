@@ -550,9 +550,8 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         relaunched = wait_for(lambda: launches()[5] if len(launches()) > 5 else None,
                               "sparse hook lost the saved omp resume metadata")
         assert relaunched["provider"] == "omp"
-        assert_native_launch(relaunched, "omp", ["--resume", str(transcript)],
-                             native_args=native_args, native_env=native_env)
-        assert relaunched["fixture_env"] == native_env["MUXSCOPE_NATIVE_FIXTURE"], relaunched
+        assert_native_launch(relaunched, "omp", ["--resume", str(transcript)])
+        assert relaunched["fixture_env"] == inherited_env, "later explicit overrides replaced the saved launch"
         assert tmux("show-environment", "-g", "MUXSCOPE_NATIVE_FIXTURE") == (
             "MUXSCOPE_NATIVE_FIXTURE=" + inherited_env), "restore changed tmux environment"
         tmux("set-environment", "-gu", "MUXSCOPE_NATIVE_FIXTURE")
@@ -560,7 +559,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         wait_for(lambda: current().endswith(relaunched["pane"]), "second restore did not navigate")
         assert_managed(relaunched, "restore-origin-1")
         assert transcript.read_text() == "owned omp sentinel\n"
-        print("PASS saved session filename/cwd, literal custom args and process-local env survive sparse-hook restore")
+        print("PASS saved session filename/cwd and immutable launch settings survive sparse hooks and later config changes")
 
         # Restart the actual owned server, not just the chooser. Its session IDs
         # are reused by unrelated sessions; only the socket namespace survives.

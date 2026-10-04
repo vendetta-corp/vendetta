@@ -692,6 +692,38 @@ pub fn refresh(server: &str, panes: &[Pane], limit: usize) -> Vec<Entry> {
     refresh_from(&dir, server, panes, limit, now)
 }
 
+/// Unlike refresh's best-effort journal, an idle shutdown requires a durable,
+/// readable exact conversation record before any signal is sent.
+pub(crate) fn save_before_idle_stop(entry: &Entry) -> Result<()> {
+    save_before_idle_stop_at(&directory(), entry)
+}
+
+fn save_before_idle_stop_at(dir: &Path, entry: &Entry) -> Result<()> {
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)?;
+    let lock = fs::File::open(dir)?;
+    lock.try_lock_shared()?;
+    ensure!(
+        !deleted(dir)?
+            .iter()
+            .any(|item| item.agent == entry.agent_key()),
+        "History was deleted; refusing idle shutdown"
+    );
+    let name = format!(
+        "idle-{}-{}-{}",
+        entry.provider, entry.pid, entry.process_start
+    );
+    let mut entry = entry.clone();
+    // A long-idle conversation may have no recent provider event. The durable
+    // stop checkpoint must remain visible independently of that event's age.
+    entry.updated_ms = chrono::Utc::now().timestamp_millis();
+    save(dir, &name, &vec![entry])?;
+    lock.sync_all()?;
+    Ok(())
+}
+
 fn refresh_from(dir: &Path, server: &str, panes: &[Pane], limit: usize, now: i64) -> Vec<Entry> {
     let mut title_indexes = std::collections::HashMap::new();
     let mut saved: Vec<Entry> = Vec::new();
@@ -888,6 +920,40 @@ pub(crate) fn live_entries(server: &str, panes: &[Pane]) -> Vec<Entry> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn idle_stop_checkpoint_survives_stale_activity_and_refuses_deleted_history() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut saved = entry();
+        saved.updated_ms = 1;
+        saved.session_file = "/tmp/exact-transcript.jsonl".into();
+        saved.session_profile_id = Some("original-profile".into());
+        save_before_idle_stop_at(dir.path(), &saved).unwrap();
+        let rows = load(
+            dir.path(),
+            &saved.server,
+            chrono::Utc::now().timestamp_millis(),
+        );
+        let checkpoint = rows
+            .iter()
+            .find(|row| row.agent_key() == saved.agent_key())
+            .unwrap();
+        assert_eq!(checkpoint.session_id, saved.session_id);
+        assert_eq!(checkpoint.session_file, saved.session_file);
+        assert_eq!(checkpoint.session_profile_id, saved.session_profile_id);
+        let mut exited = saved.clone();
+        exited.exited = true;
+        delete_from(dir.path(), &exited).unwrap();
+        assert!(save_before_idle_stop_at(dir.path(), &saved).is_err());
+        assert!(
+            load(
+                dir.path(),
+                &saved.server,
+                chrono::Utc::now().timestamp_millis()
+            )
+            .is_empty()
+        );
+    }
 
     fn transcript(dir: &Path, id: &str, title: &str) -> String {
         let path = dir.join(format!("{id}.jsonl"));

@@ -1,0 +1,597 @@
+use super::*;
+
+/// Only observations are volatile: every worker restart grants a full new grace.
+pub(super) struct Observation {
+    pub(super) activity_key: String,
+    process_key: String,
+    pub(super) since: Instant,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum StopPhase {
+    Requested,
+    Exited,
+    NoticeAttempted,
+}
+
+/// No handles or prompt text: immutable exact process provenance survives restart.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Stop {
+    conversation_key: String,
+    process_key: String,
+    provider: String,
+    destination: Destination,
+    phase: StopPhase,
+}
+
+pub(super) struct HeldPrompt {
+    updates: std::collections::VecDeque<Incoming>,
+    process_key: String,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct HeldReceipt {
+    conversation_key: String,
+    destination: Destination,
+    sequences: Vec<i64>,
+    recovery_notified: bool,
+}
+
+const MAX_HELD_PROMPTS: usize = 16;
+
+#[derive(Debug)]
+pub(super) struct ResumeNotReady(pub(super) String);
+
+impl std::fmt::Display for ResumeNotReady {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("The exact resumed process is not ready; no prompt was submitted")
+    }
+}
+impl std::error::Error for ResumeNotReady {}
+
+#[derive(Deserialize)]
+struct IdleStatus {
+    id: String,
+    eligible: bool,
+    reason: String,
+    activity_key: String,
+}
+
+impl State {
+    pub(super) fn validate_idle_stops(&self) -> Result<()> {
+        ensure!(
+            self.idle_stops.len() <= MAX_TOPICS,
+            "Too many inactivity stop records"
+        );
+        ensure!(
+            self.held_inputs.len() <= MAX_TOPICS,
+            "Too many held input receipts"
+        );
+        let mut held_keys = HashSet::new();
+        for receipt in &self.held_inputs {
+            ensure!(
+                held_keys.insert(&receipt.conversation_key)
+                    && !receipt.sequences.is_empty()
+                    && receipt.sequences.len() <= MAX_HELD_PROMPTS
+                    && receipt.sequences.windows(2).all(|pair| pair[0] < pair[1])
+                    && receipt.sequences.iter().all(|sequence| *sequence >= 0
+                        && self.offset.is_some_and(|offset| *sequence < offset))
+                    && self
+                        .topics
+                        .iter()
+                        .any(|topic| topic.conversation_key == receipt.conversation_key
+                            && topic.destination.as_ref() == Some(&receipt.destination)),
+                "Invalid held input metadata"
+            );
+        }
+        let mut conversations = HashSet::new();
+        for stop in &self.idle_stops {
+            ensure!(
+                bounded(&stop.conversation_key, 8192)
+                    && bounded(&stop.process_key, 8192)
+                    && bounded(&stop.provider, 64)
+                    && conversations.insert(&stop.conversation_key)
+                    && self.platform == "telegram"
+                    && self.topics.iter().any(|topic| {
+                        topic.conversation_key == stop.conversation_key
+                            && topic.provider == stop.provider
+                            && topic.destination.as_ref() == Some(&stop.destination)
+                    }),
+                "Invalid inactivity stop provenance"
+            );
+        }
+        Ok(())
+    }
+}
+
+impl Router {
+    pub(crate) fn configure_idle_timeout(&mut self, settings: super::super::IdleTimeoutSettings) {
+        if self.idle_timeout.enabled != settings.enabled
+            || self.idle_timeout.timeout_secs != settings.timeout_secs
+        {
+            self.idle_observations.clear();
+        }
+        self.idle_timeout = settings;
+    }
+
+    pub(super) fn touch_idle_destination(&mut self, destination: &Destination) {
+        for topic in &self.state.topics {
+            if topic.destination.as_ref() == Some(destination) {
+                self.idle_observations.remove(&topic.conversation_key);
+            }
+        }
+    }
+
+    pub(super) fn idle_stop_requested(&self, key: &str, process: &str) -> bool {
+        self.state
+            .idle_stops
+            .iter()
+            .any(|stop| stop.conversation_key == key && stop.process_key == process)
+    }
+
+    pub(super) fn idle_exit_unconfirmed(&self, key: &str, process: &str) -> bool {
+        self.state.idle_stops.iter().any(|stop| {
+            stop.conversation_key == key
+                && stop.process_key == process
+                && stop.phase == StopPhase::Requested
+        })
+    }
+
+    fn idle_exclusion(&self, agent: &Agent) -> Option<&'static str> {
+        if !self.idle_timeout.enabled {
+            return Some("disabled");
+        }
+        if self.transport.platform() != "telegram" {
+            return Some("excluded: only Telegram-bound conversations are in scope");
+        }
+        if !self.master_project.is_empty() && agent.project == self.master_project {
+            return Some("excluded: configured Master is protected");
+        }
+        let Some(topic) = self.state.topics.iter().find(|topic| {
+            topic.conversation_key == agent.conversation_key
+                && topic.process_key == agent.process_key
+                && topic.provider == agent.provider
+        }) else {
+            return Some("excluded: no exact Telegram conversation binding");
+        };
+        if !self.master_project.is_empty() && topic.project == self.master_project {
+            return Some("excluded: configured Master is protected");
+        }
+        if !topic.session_known
+            || topic.destination.is_none()
+            || topic.deleted
+            || topic.superseded
+            || topic.closed
+            || topic.closing
+        {
+            return Some("excluded: unbound, closed, or unsupported conversation");
+        }
+        if topic.pending.is_some()
+            || topic.question_pending
+            || agent.question_pending
+            || self.held_prompts.contains_key(&agent.conversation_key)
+            || topic.destination.as_ref().is_some_and(|destination| {
+                self.notice_pending(destination)
+                    || self
+                        .state
+                        .albums
+                        .iter()
+                        .any(|album| album.collecting && album.destination == *destination)
+            })
+        {
+            return Some("excluded: pending input, delivery, question, or mutation");
+        }
+        if self.state.idle_stops.iter().any(|stop| {
+            stop.conversation_key == agent.conversation_key && stop.process_key == agent.process_key
+        }) {
+            return Some(
+                "action needed: timeout already requested for this process; it will not be signaled again",
+            );
+        }
+        None
+    }
+
+    pub(super) fn idle_scope_status(&self) -> String {
+        if !self.idle_timeout.enabled {
+            return "Inactivity auto-stop: disabled.".into();
+        }
+        format!(
+            "Inactivity auto-stop: {} seconds of observed inactivity, Telegram-bound managed resumable OMP/Codex agents only. Unbound/unsupported agents and Master/controllers are excluded. Working, approval, question, unknown, or uncertain states cannot expire. Restart grants a full new grace period.",
+            self.idle_timeout.timeout_secs
+        )
+    }
+
+    pub(super) fn idle_topic_status(&self, topic: &Topic) -> Option<String> {
+        if let Some(receipt) = self
+            .state
+            .held_inputs
+            .iter()
+            .find(|receipt| receipt.conversation_key == topic.conversation_key)
+        {
+            return Some(format!(
+                "{} unsent prompt(s): {}.",
+                receipt.sequences.len(),
+                if self.held_prompts.contains_key(&topic.conversation_key) {
+                    "held in memory, waiting for exact process readiness; later prompts remain ordered"
+                } else {
+                    "lost on worker interruption, not submitted; inspect the terminal and resend in order"
+                }
+            ));
+        }
+        self.state.idle_stops.iter().find(|stop| stop.conversation_key == topic.conversation_key
+            && stop.process_key == topic.process_key).map(|stop| match stop.phase {
+                StopPhase::Requested => "Inactivity timeout requested; exact exit is unconfirmed. Action needed: inspect the terminal. No repeat signal or stopped notice is authorized.".into(),
+                StopPhase::Exited => "Inactivity timeout: exact process exit confirmed; notice is pending. A normal prompt resumes this saved conversation.".into(),
+                StopPhase::NoticeAttempted => "Inactivity timeout: exact process exit confirmed; notice delivery was attempted and will not be repeated if uncertain. A normal prompt resumes this saved conversation.".into(),
+            })
+    }
+
+    pub(super) fn retire_lost_inputs(&mut self, destination: &Destination) {
+        self.state.held_inputs.retain(|receipt| {
+            receipt.destination != *destination
+                || !receipt.recovery_notified
+                || self.held_prompts.contains_key(&receipt.conversation_key)
+        });
+    }
+
+    pub(super) fn idle_agent_reason(&mut self, agent: &Agent) -> String {
+        if let Some(reason) = self.idle_exclusion(agent) {
+            return format!("inactivity auto-stop {reason}");
+        }
+        match self.idle_status(agent) {
+            Ok(status) => format!(
+                "inactivity auto-stop {}: {}",
+                if status.eligible {
+                    "eligible"
+                } else {
+                    "excluded"
+                },
+                status.reason
+            ),
+            Err(_) => "inactivity auto-stop excluded: eligibility inspection unavailable".into(),
+        }
+    }
+
+    fn idle_status(&mut self, agent: &Agent) -> Result<IdleStatus> {
+        let status: IdleStatus =
+            serde_json::from_value(self.call("idle_agent_status", json!({"id":agent.id}))?)?;
+        ensure!(
+            status.id == agent.id
+                && bounded(&status.reason, 8192)
+                && (!status.eligible || bounded(&status.activity_key, 8192)),
+            "Invalid inactivity eligibility inspection"
+        );
+        Ok(status)
+    }
+
+    pub(super) fn check_idle_timeouts(&mut self) -> Result<()> {
+        self.idle_timeout.validate()?;
+        // Recovery observes only; even disabling the feature must not erase prior intent.
+        self.confirm_idle_exits()?;
+        if !self.idle_timeout.enabled || self.transport.platform() != "telegram" {
+            self.idle_observations.clear();
+            return Ok(());
+        }
+        let agents = match self.discover() {
+            Ok(agents) => agents,
+            Err(error) => {
+                self.idle_observations.clear();
+                return Err(error);
+            }
+        };
+        self.idle_observations
+            .retain(|key, _| agents.iter().any(|agent| &agent.conversation_key == key));
+        for agent in &agents {
+            if !unique(&agents, agent) || self.idle_exclusion(agent).is_some() {
+                self.idle_observations.remove(&agent.conversation_key);
+                continue;
+            }
+            let status = match self.idle_status(agent) {
+                Ok(status) if status.eligible => status,
+                _ => {
+                    self.idle_observations.remove(&agent.conversation_key);
+                    continue;
+                }
+            };
+            let now = Instant::now();
+            let observation = self
+                .idle_observations
+                .entry(agent.conversation_key.clone())
+                .or_insert_with(|| Observation {
+                    activity_key: status.activity_key.clone(),
+                    process_key: agent.process_key.clone(),
+                    since: now,
+                });
+            if observation.activity_key != status.activity_key
+                || observation.process_key != agent.process_key
+            {
+                observation.activity_key.clone_from(&status.activity_key);
+                observation.process_key.clone_from(&agent.process_key);
+                observation.since = now;
+            }
+            if now.duration_since(observation.since)
+                < Duration::from_secs(self.idle_timeout.timeout_secs)
+            {
+                continue;
+            }
+            let destination = self
+                .state
+                .topics
+                .iter()
+                .find(|topic| topic.conversation_key == agent.conversation_key)
+                .and_then(|topic| topic.destination.clone())
+                .context("Inactivity binding disappeared")?;
+            self.state
+                .idle_stops
+                .retain(|stop| stop.conversation_key != agent.conversation_key);
+            self.state.idle_stops.push(Stop {
+                conversation_key: agent.conversation_key.clone(),
+                process_key: agent.process_key.clone(),
+                provider: agent.provider.clone(),
+                destination,
+                phase: StopPhase::Requested,
+            });
+            self.save()?;
+            self.idle_observations.remove(&agent.conversation_key);
+            // A lost or malformed receipt leaves Requested durable. Never re-signal it.
+            let receipt = self.call(
+                "close_idle_agent",
+                json!({"id":agent.id,"activity_key":status.activity_key}),
+            )?;
+            ensure!(receipt["id"] == agent.id, "Invalid inactivity stop receipt");
+            if receipt["terminated"] == false && receipt["rejected"] == true {
+                self.state
+                    .idle_stops
+                    .retain(|stop| stop.conversation_key != agent.conversation_key);
+                self.save()?;
+            } else if receipt["terminated"] == true && receipt["rejected"] != true {
+                let stop = self
+                    .state
+                    .idle_stops
+                    .last_mut()
+                    .context("Inactivity intent disappeared")?;
+                stop.phase = StopPhase::Exited;
+                self.save()?;
+            } else {
+                bail!(
+                    "Inactivity stop outcome unresolved; exact process will not be signaled again"
+                );
+            }
+        }
+        self.confirm_idle_exits()
+    }
+
+    pub(super) fn confirm_idle_exits(&mut self) -> Result<()> {
+        if self
+            .state
+            .idle_stops
+            .iter()
+            .any(|stop| stop.phase == StopPhase::Requested)
+        {
+            let history = self.call("list_history", json!({}))?;
+            let entries = history["entries"]
+                .as_array()
+                .context("Inactivity exit history unavailable")?;
+            let mut changed = false;
+            for stop in &mut self.state.idle_stops {
+                if stop.phase != StopPhase::Requested {
+                    continue;
+                }
+                let mut matching = entries.iter().filter(|entry| {
+                    entry["conversation_key"] == stop.conversation_key
+                        && entry["process_key"] == stop.process_key
+                        && entry["provider"] == stop.provider
+                });
+                if let Some(entry) = matching.next()
+                    && entry["exited"] == true
+                    && matching.next().is_none()
+                {
+                    stop.phase = StopPhase::Exited;
+                    changed = true;
+                }
+            }
+            if changed {
+                self.save()?;
+            }
+        }
+        for index in 0..self.state.idle_stops.len() {
+            if self.state.idle_stops[index].phase != StopPhase::Exited {
+                continue;
+            }
+            let stop = &self.state.idle_stops[index];
+            let destination = stop.destination.clone();
+            if self.notice_pending(&destination) {
+                continue;
+            }
+            let Some(topic) = self
+                .state
+                .topics
+                .iter()
+                .find(|topic| topic.conversation_key == stop.conversation_key)
+            else {
+                continue;
+            };
+            if topic.deleted || topic.superseded {
+                continue;
+            }
+            // Claim before dispatch. A crash/lost receipt can never repeat the notice.
+            self.state.idle_stops[index].phase = StopPhase::NoticeAttempted;
+            self.save()?;
+            self.notice(&destination, "This agent timed out due to inactivity. Its exact process exit is confirmed. The conversation, history, launch profile, and Telegram topic are preserved. Send a normal reply here to resume the same conversation; your reply will be submitted once when ready. If local approval or a question blocks readiness, action is needed in the provider terminal.")?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn hold_resume_prompt(
+        &mut self,
+        update: &Incoming,
+        key: &str,
+        process_key: String,
+    ) -> Result<()> {
+        self.state
+            .held_inputs
+            .retain(|receipt| receipt.conversation_key != key);
+        self.state.held_inputs.push(HeldReceipt {
+            conversation_key: key.into(),
+            destination: update.destination.clone(),
+            sequences: vec![update.sequence],
+            recovery_notified: false,
+        });
+        self.save()?;
+        self.held_prompts.insert(
+            key.into(),
+            HeldPrompt {
+                updates: [update.clone()].into(),
+                process_key,
+            },
+        );
+        self.notice(&update.destination, "The exact conversation was resumed, but its terminal is not ready. Your original prompt has not been submitted and is held only in this worker's memory. Resolve local approval or questions in the provider terminal; held prompts will then be submitted once in order. Do not resend while held. If the messaging worker restarts, unsent prompt text cannot be recovered and must be sent again after checking readiness.")
+    }
+
+    pub(super) fn hold_followup_prompt(&mut self, update: &Incoming, key: &str) -> Result<()> {
+        let held = self
+            .held_prompts
+            .get(key)
+            .context("Held prompt queue disappeared")?;
+        if held.updates.len() >= MAX_HELD_PROMPTS {
+            return self.rejected_input(update, "The in-memory readiness queue is full (16 prompts). This new prompt was not submitted or queued; wait for the earlier prompts before retrying it.");
+        }
+        ensure!(
+            held.updates
+                .back()
+                .is_none_or(|last| last.sequence < update.sequence),
+            "Held prompt sequence must increase"
+        );
+        let receipt = self
+            .state
+            .held_inputs
+            .iter_mut()
+            .find(|receipt| receipt.conversation_key == key)
+            .context("Held input receipt disappeared")?;
+        receipt.sequences.push(update.sequence);
+        self.save()?;
+        self.held_prompts
+            .get_mut(key)
+            .unwrap()
+            .updates
+            .push_back(update.clone());
+        Ok(())
+    }
+
+    pub(super) fn recover_held_inputs(&mut self) -> Result<()> {
+        for index in 0..self.state.held_inputs.len() {
+            let receipt = &self.state.held_inputs[index];
+            if receipt.recovery_notified
+                || self.held_prompts.contains_key(&receipt.conversation_key)
+                || self.notice_pending(&receipt.destination)
+            {
+                continue;
+            }
+            let destination = receipt.destination.clone();
+            let count = receipt.sequences.len();
+            self.state.held_inputs[index].recovery_notified = true;
+            self.save()?;
+            self.notice(&destination, &format!("Action needed: {count} unsent prompt(s) were held only in memory while the resumed conversation waited for readiness. They were not submitted and cannot be recovered after worker interruption. Inspect the provider terminal, then resend those unsent prompts in order. No launch or prompt will be replayed automatically."))?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn retry_held_prompts(&mut self) -> Result<()> {
+        if self.held_prompts.is_empty() {
+            return Ok(());
+        }
+        let agents = self.discover()?;
+        let keys: Vec<_> = self.held_prompts.keys().cloned().collect();
+        for key in keys {
+            let held = &self.held_prompts[&key];
+            let update = held.updates.front().context("Empty held prompt queue")?;
+            let index = self
+                .state
+                .topics
+                .iter()
+                .position(|topic| topic.conversation_key == key);
+            let valid_topic = index.is_some_and(|index| {
+                let topic = &self.state.topics[index];
+                !topic.deleted
+                    && !topic.superseded
+                    && topic.destination.as_ref() == Some(&update.destination)
+            });
+            let agent = agents.iter().find(|agent| agent.conversation_key == key);
+            if !valid_topic
+                || agent.is_none_or(|agent| {
+                    agent.process_key != held.process_key || !unique(&agents, agent)
+                })
+            {
+                let held = self.held_prompts.remove(&key).unwrap();
+                self.state
+                    .held_inputs
+                    .retain(|receipt| receipt.conversation_key != key);
+                self.save()?;
+                self.notice(&held.updates[0].destination, "The resumed process or conversation binding changed before readiness. The held prompts were not submitted and have been discarded. Inspect the terminal, then resend them in order to the intended conversation.")?;
+                continue;
+            }
+            let index = index.unwrap();
+            match self.state.topics[index].pending {
+                None => {}
+                Some(Pending::Resume { sequence, .. }) if sequence == update.sequence => {}
+                _ => continue, // An uncertain submission blocks all following input.
+            }
+            let agent = agent.unwrap();
+            if agent.question_pending
+                || !matches!(
+                    agent.state,
+                    AgentState::Idle | AgentState::Input | AgentState::Running
+                )
+            {
+                continue;
+            }
+            let checked = self.call(
+                "read_agent",
+                json!({"id":agent.id,"lines":1,"check_input":true}),
+            )?;
+            if checked["id"] != agent.id
+                || checked["untrusted"] != true
+                || checked["input_ready"] != true
+                || !checked["input_blocked_reason"].is_null()
+            {
+                continue;
+            }
+            let mut held = self.held_prompts.remove(&key).unwrap();
+            let update = held.updates.pop_front().unwrap();
+            if let Some(receipt) = self
+                .state
+                .held_inputs
+                .iter_mut()
+                .find(|receipt| receipt.conversation_key == key)
+            {
+                receipt.sequences.remove(0);
+            }
+            self.state
+                .held_inputs
+                .retain(|receipt| !receipt.sequences.is_empty());
+            self.state.update = Some(UpdateClaim {
+                sequence: update.sequence,
+                destination: update.destination.clone(),
+            });
+            self.state.topics[index].pending = None;
+            self.bind_process(index, agent);
+            self.state.topics[index].closed = false;
+            self.state.topics[index].closing = false;
+            self.save()?;
+            // Reuse every normal input guard and final pre-send readiness check.
+            let result = self.handle_input(&update, Some(agent));
+            if !held.updates.is_empty() {
+                self.held_prompts.insert(key, held);
+            }
+            self.state.update = None;
+            self.save()?;
+            if result.is_err() {
+                self.notice(&update.destination, "The held prompt could not be completed and will not be replayed. Inspect the terminal before retrying: any attempted submission may be uncertain; later held prompts remain blocked by an unresolved submission.")?;
+            }
+        }
+        Ok(())
+    }
+}

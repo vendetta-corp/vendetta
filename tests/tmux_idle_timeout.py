@@ -1,0 +1,253 @@
+#!/usr/bin/env python3
+"""Real owned OMP, router/control and loopback Telegram inactivity lifecycle.
+
+No credentials, schedules, user panes or live notification worker are used.
+Run after cargo test --locked and cargo build --release --locked.
+"""
+import argparse
+import http.server
+import json
+import os
+from pathlib import Path
+import shlex
+import shutil
+import subprocess
+import tempfile
+import threading
+import time
+
+import tmux_mcp
+from tmux_message_resume import wait_for
+from tmux_telegram_lifecycle import test_binary
+
+ROOT = Path(__file__).resolve().parents[1]
+TEST = 'messaging::router::lifecycle_smoke::telegram_owned_idle_timeout_smoke'
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--binary', type=Path, default=tmux_mcp.BINARY)
+    parser.add_argument('--test-binary', type=Path)
+    args = parser.parse_args()
+    tmux_mcp.BINARY = args.binary.resolve()
+    unit = test_binary(args.test_binary)
+    omp, real_tmux = shutil.which('omp'), shutil.which('tmux')
+    assert omp and real_tmux
+    requests, updates, calls, errors = [], [], [], []
+    messages = {}
+    lock = threading.Lock()
+    release = threading.Event()
+
+    class Model(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *_args):
+            pass
+
+        def do_POST(self):
+            request = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+            assert self.path == '/v1/chat/completions'
+            requests.append(request)
+            last = next(m for m in reversed(request['messages']) if m['role'] == 'user')
+            if 'OWNED_HOLD_RUNNING' in json.dumps(last):
+                if not release.wait(30):
+                    errors.append('Held model response was not released')
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/event-stream')
+            self.end_headers()
+            for delta, finish in [({'role': 'assistant', 'content': f'OWNED_REPLY_{len(requests)}'}, None), ({}, 'stop')]:
+                chunk = {'id': 'owned', 'object': 'chat.completion.chunk', 'created': 1,
+                         'model': 'fixture', 'choices': [{'index': 0, 'delta': delta, 'finish_reason': finish}]}
+                self.wfile.write(('data: ' + json.dumps(chunk) + '\n\n').encode())
+            self.wfile.write(b'data: [DONE]\n\n')
+            self.wfile.flush()
+
+    class Telegram(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *_args):
+            pass
+
+        def do_POST(self):
+            payload = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+            method = self.path.rsplit('/', 1)[-1]
+            try:
+                with lock:
+                    calls.append((method, payload))
+                    if method == 'getMe':
+                        result = {'id': 123, 'is_bot': True, 'has_topics_enabled': True, 'username': 'OwnedIdleBot'}
+                    elif method == 'getUpdates':
+                        result = [u for u in updates if u['update_id'] >= payload.get('offset', 0)]
+                    elif method == 'createForumTopic':
+                        result = {'message_thread_id': 100 + sum(m == method for m, _ in calls), 'name': payload['name']}
+                    elif method == 'sendMessage':
+                        if 'timed out' in payload.get('text', '').lower():
+                            assert not Path(f'/proc/{old_pid}').exists(), 'Timeout notice preceded actual exit'
+                        result = {'message_id': len(messages) + 1, 'date': 1,
+                                  'chat': {'id': 42, 'type': 'private'}, **payload}
+                        messages[result['message_id']] = result
+                    elif method in ('editMessageText', 'editMessageReplyMarkup'):
+                        result = {**messages[payload['message_id']], **payload}
+                        messages[payload['message_id']] = result
+                    elif method in ('editForumTopic', 'setMessageReaction', 'answerCallbackQuery'):
+                        result = True
+                    else:
+                        raise AssertionError(f'Unexpected Bot API mutation: {method}')
+                response = {'ok': True, 'result': result}
+            except Exception as error:
+                errors.append(str(error))
+                response = {'ok': False, 'error_code': 400, 'description': str(error)}
+            body = json.dumps(response).encode()
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    with tempfile.TemporaryDirectory(prefix='muxscope-telegram-lifecycle-', dir='/tmp') as temporary:
+        root = Path(temporary)
+        for name in ('agent', 'project', 'state', 'data', 'cache', 'config', 'sessions', 'bin'):
+            (root / name).mkdir()
+        servers = [http.server.ThreadingHTTPServer(('127.0.0.1', 0), handler) for handler in (Model, Telegram)]
+        threads = [threading.Thread(target=s.serve_forever, daemon=True) for s in servers]
+        for thread in threads:
+            thread.start()
+        (root / 'agent/config.yml').write_text('startup:\n  setupWizard: false\n  quiet: true\nmemory:\n  backend: off\n')
+        (root / 'agent/models.yml').write_text(json.dumps({'providers': {'openai': {
+            'baseUrl': f'http://127.0.0.1:{servers[0].server_port}/v1', 'apiKey': 'owned-synthetic-key',
+            'api': 'openai-completions', 'models': [{'id': 'fixture', 'name': 'Owned fixture',
+                'reasoning': False, 'input': ['text'], 'cost': {'input': 0, 'output': 0, 'cacheRead': 0, 'cacheWrite': 0},
+                'contextWindow': 128000, 'maxTokens': 8192}]}}}))
+        command = [omp, '--session-dir', str(root / 'sessions'), '--no-extensions', '--no-skills',
+                   '--no-rules', '--no-lsp', '--no-title', '--tools', 'read', '--thinking', 'off',
+                   '--system-prompt', 'Owned loopback fixture.', '-e', str(ROOT / 'integrations/omp.ts'),
+                   '--provider', 'openai', '--model', 'fixture']
+        for name, argv in [('omp', command), ('tmux', [real_tmux, '-f', '/dev/null'])]:
+            wrapper = root / 'bin' / name
+            wrapper.write_text('#!/bin/sh\nexec ' + shlex.join(argv) + ' "$@"\n')
+            wrapper.chmod(0o700)
+        env = dict(os.environ)
+        for key in ('TMUX', 'TMUX_PANE', 'OMP_PROFILE', 'PI_PROFILE', 'MUXSCOPE_SESSION_PROFILE'):
+            env.pop(key, None)
+        env.update(PI_CODING_AGENT_DIR=str(root / 'agent'), XDG_STATE_HOME=str(root / 'state'),
+                   XDG_DATA_HOME=str(root / 'data'), XDG_CACHE_HOME=str(root / 'cache'),
+                   XDG_CONFIG_HOME=str(root / 'config'), TERM='xterm-256color',
+                   PATH=str(root / 'bin') + os.pathsep + env['PATH'])
+        socket = str(root / 'tmux.sock')
+        tmux = [str(root / 'bin/tmux'), '-S', socket]
+        (root / 'config/muxscope').mkdir()
+        (root / 'config/muxscope/config.toml').write_text('[messaging]\nmaster_project = "owned-master"\nsocket = ' + json.dumps(socket) + '\n')
+        rpc = smoke = None
+        try:
+            subprocess.run(tmux + ['new-session', '-d', '-s', 'owned-project', '-x', '140', '-y', '40',
+                                   '-c', str(root / 'project'), '/bin/sh'], env=env, check=True)
+            subprocess.run(tmux + ['set-window-option', '-t', '=owned-project', 'automatic-rename', 'off'],
+                           env=env, check=True)
+            def windows():
+                return subprocess.check_output(tmux + ['list-windows', '-t', '=owned-project', '-F',
+                    '#{window_id}:#{window_index}:#{window_name}:#{window_active}'], env=env, text=True)
+            original_windows = windows()
+            with (root / 'mcp.log').open('wb') as mcp_log, (root / 'smoke.log').open('w+') as smoke_log:
+                rpc = tmux_mcp.Rpc(socket, env, mcp_log, lambda: None)
+                rpc.initialize()
+                def call(name, arguments=None):
+                    result = rpc.request('tools/call', {'name': name, 'arguments': arguments or {}})
+                    assert not result.get('isError'), result
+                    return json.loads(result['content'][0]['text'])
+                launch = call('create_agent', {'provider': 'omp', 'cwd': str(root / 'project'), 'project': 'owned-project'})
+                pane = launch['pane']
+                def ready():
+                    return next((a for a in call('list_agents')['agents'] if a['pane'] == pane
+                                 and a['state'] in ('idle', 'input')), None)
+                seed = wait_for(ready, 'Managed seed did not become ready')
+                wait_for(lambda: call('read_agent', {'id': seed['id'], 'lines': 1, 'check_input': True}).get('input_ready'), 'Native input unavailable')
+                assert call('send_message', {'id': seed['id'], 'text': 'OWNED_IDLE_SEED'})['submitted']
+                wait_for(lambda: len(requests) == 1 and ready(), 'Seed turn not completed')
+                seed = ready()
+                assert seed['managed'] and seed['session_id']
+                saved_id, old_pid = seed['session_id'], seed['pid']
+                transcripts = {p: p.read_bytes() for p in (root / 'sessions').rglob('*.jsonl')}
+                smoke_env = {**env, 'MUXSCOPE_LIFECYCLE_SOCKET': socket,
+                             'MUXSCOPE_LIFECYCLE_API': f'http://127.0.0.1:{servers[1].server_port}',
+                             'MUXSCOPE_LIFECYCLE_TRANSCRIPTION_TOKEN': 'owned-unused-token'}
+                def start():
+                    return subprocess.Popen([str(unit), '--exact', TEST, '--ignored', '--nocapture'],
+                        env=smoke_env, cwd=ROOT, stdout=smoke_log, stderr=subprocess.STDOUT)
+                smoke = start()
+                def status():
+                    assert not errors, errors
+                    if smoke.poll() is not None:
+                        smoke_log.seek(0)
+                        raise AssertionError(smoke_log.read())
+                    path = root / 'status.json'
+                    data = json.loads(path.read_text()) if path.exists() else {}
+                    return data if data.get('router_pid') == smoke.pid else {}
+                state = wait_for(lambda: s if len((s := status()).get('topics', [])) == 1 else None, 'Topic was not bound')
+                topic = state['topics'][0]
+                thread_id = int(topic['destination']['thread'])
+                time.sleep(5)
+                assert Path(f'/proc/{old_pid}').exists(), 'Disabled timeout killed agent'
+                assert status()['agents'][0]['pid'] == old_pid
+                print('PASS disabled timeout preserves actual managed process beyond configured interval')
+                (root / 'idle-enabled').touch()
+                def inject(sequence, text):
+                    return {'update_id': sequence, 'message': {'message_id': 1000 + sequence, 'date': 1,
+                        'chat': {'id': 42, 'type': 'private'}, 'message_thread_id': thread_id,
+                        'from': {'id': 42, 'is_bot': False}, 'text': text}}
+                with lock:
+                    updates.append(inject(1, 'OWNED_HOLD_RUNNING'))
+                wait_for(lambda: len(requests) == 2, 'Running prompt not submitted')
+                time.sleep(5)
+                assert Path(f'/proc/{old_pid}').exists(), 'Running process was reclaimed'
+                assert any(a['state'] == 'running' for a in status()['agents'])
+                release.set()
+                wait_for(lambda: any(a['state'] in ('idle', 'input') for a in status()['agents']), 'Held turn did not complete')
+                completed_at = time.monotonic()
+                wait_for(lambda: not Path(f'/proc/{old_pid}').exists(), 'Idle process did not exit', timeout=30)
+                assert time.monotonic() - completed_at >= 2.5, 'Working-to-idle did not reset full grace'
+                wait_for(lambda: any(m == 'sendMessage' and 'timed out' in p.get('text', '').lower() for m, p in calls), 'Timeout notice missing')
+                wait_for(lambda: any(h['session_id'] == saved_id and h['exited']
+                                     for h in status()['history']),
+                         'Confirmed exit did not reach durable history')
+                assert all(p.exists() and p.read_bytes().startswith(data) for p, data in transcripts.items())
+                assert windows() == original_windows
+                print('PASS running protection, fresh idle grace, real process exit, retained transcript/history and timeout notice')
+                (root / 'idle-enabled').unlink()
+                (root / 'idle-finish').touch()
+                assert smoke.wait(timeout=15) == 0
+                (root / 'idle-finish').unlink()
+                smoke = start()
+                wait_for(lambda: status().get('topics'), 'Restart did not recover topic')
+                with lock:
+                    first = inject(2, 'OWNED_RESUME_FIRST')
+                    updates.extend([first, first.copy(), inject(3, 'OWNED_RESUME_SECOND')])
+                wait_for(lambda: len(requests) == 4, 'Ordered resumed prompts not delivered')
+                resumed = wait_for(lambda: next((a for a in status().get('agents', []) if a['session_id'] == saved_id
+                    and a['state'] in ('idle', 'input')), None), 'Same conversation did not resume')
+                assert resumed['pid'] != old_pid and resumed['managed']
+                assert resumed['project'] == 'owned-project' and resumed['pane'] != pane
+                assert status()['topics'][0]['destination'] == topic['destination']
+                assert windows() == original_windows
+                assert sum(m == 'createForumTopic' for m, _ in calls) == 1
+                for request, marker in zip(requests[2:], ['OWNED_RESUME_FIRST', 'OWNED_RESUME_SECOND']):
+                    last = next(m for m in reversed(request['messages']) if m['role'] == 'user')
+                    assert marker in json.dumps(last), last
+                time.sleep(1)
+                assert len(requests) == 4, 'Duplicate transport update replayed prompt'
+                assert not any(m in ('deleteForumTopic', 'closeForumTopic', 'reopenForumTopic') for m, _ in calls)
+                (root / 'idle-finish').touch()
+                assert smoke.wait(timeout=15) == 0
+                print('PASS restart provenance, single exact hidden resume, ordered concurrent prompts, duplicate suppression, stable topic/project tabs')
+        finally:
+            release.set()
+            if smoke and smoke.poll() is None:
+                smoke.terminate()
+                smoke.wait(timeout=15)
+            if rpc:
+                rpc.close()
+            subprocess.run(tmux + ['kill-server'], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+            for server in servers:
+                server.shutdown()
+                server.server_close()
+            for thread in threads:
+                thread.join(timeout=5)
+
+
+if __name__ == '__main__':
+    main()

@@ -67,6 +67,33 @@ pub struct Settings {
     pub(crate) transcription: Option<crate::transcription::Settings>,
     pub(crate) speech: Option<crate::speech::Settings>,
     pub(crate) progress: crate::mcp_messages::ProgressContent,
+    pub idle_timeout: IdleTimeoutSettings,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct IdleTimeoutSettings {
+    pub enabled: bool,
+    pub timeout_secs: u64,
+}
+
+impl Default for IdleTimeoutSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            timeout_secs: 6 * 60 * 60,
+        }
+    }
+}
+
+impl IdleTimeoutSettings {
+    fn validate(&self) -> Result<()> {
+        ensure!(
+            self.timeout_secs > 0 && self.timeout_secs <= (i64::MAX as u64) / 1000,
+            "messaging.idle_timeout.timeout_secs must be positive and fit a millisecond timestamp"
+        );
+        Ok(())
+    }
 }
 
 #[derive(Clone, Deserialize)]
@@ -94,6 +121,7 @@ impl Settings {
 
 pub fn validate(settings: &Settings) -> Result<()> {
     settings.sessions.validate()?;
+    settings.idle_timeout.validate()?;
     if let Some(start) = &settings.master_start {
         start.validate()?;
         ensure!(
@@ -458,6 +486,7 @@ impl Runtime {
             let master_project = settings.master_project.clone();
             let master_start = settings.master_start.clone();
             let sessions = settings.sessions.clone();
+            let idle_timeout = settings.idle_timeout;
             let name = backend.name();
             let thread = thread::Builder::new()
                 .name(format!("messaging-{name}"))
@@ -482,6 +511,7 @@ impl Runtime {
                             router.configure_progress(progress);
                             router.configure_master_start(master_start.clone());
                             router.configure_sessions(sessions.clone());
+                            router.configure_idle_timeout(idle_timeout);
                             Ok(router)
                         })();
                         match connected {

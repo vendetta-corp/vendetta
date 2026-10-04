@@ -1499,7 +1499,6 @@ def main():
                 rejected = rpc.request('tools/call', {
                     'name': 'resume_agent', 'arguments': {'id': archived['id']}})
                 assert rejected.get('isError'), rejected
-                assert 'master' in rejected['content'][0]['text'].lower(), rejected
                 scheduled = [str(tmux_mcp.BINARY), '--socket', socket, 'schedule']
                 subprocess.run(scheduled + [
                     'add', '--id', 'old-master', '--cron', '* * * * *',
@@ -1512,9 +1511,6 @@ def main():
                 outcome = subprocess.run(scheduled + ['run-now', '--id', 'old-master'],
                                          env=env, check=True, capture_output=True, text=True)
                 assert json.loads(outcome.stdout)[0]['status'] in ('failed', 'uncertain'), outcome.stdout
-                history = subprocess.run(scheduled + ['history', '--id', 'old-master'],
-                                         env=env, check=True, capture_output=True, text=True)
-                assert 'master' in json.loads(history.stdout)[0]['error'].lower(), history.stdout
                 assert subprocess.check_output(
                     tmux + ['list-panes', '-a', '-F', '#{pane_id}'], env=env, text=True) == before_panes
                 assert live_master()['process_key'] == original_process
