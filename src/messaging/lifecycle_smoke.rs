@@ -132,7 +132,7 @@ fn tick_status(router: &mut Router, owned: &Path, rejected_offsets: &mut Vec<i64
             .any(|topic| matches!(topic.pending, Some(Pending::ConversationReset { .. })))
     {
         let expected: i64 = fs::read_to_string(owned.join("expected-rejection"))
-            .expect("Unexpected router failure")
+            .unwrap_or_else(|_| panic!("Unexpected router failure: {error:#}"))
             .parse()
             .unwrap();
         assert_eq!(router.state.offset, Some(expected), "{error:#}");

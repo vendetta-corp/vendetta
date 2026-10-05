@@ -38,7 +38,8 @@ def agent(root, role, socket, binary):
         'detail': 'Isolated Hub authorization fixture', 'updated_ms': int(time.time() * 1000),
     })
     tmux_mcp.BINARY = binary
-    rpc = Rpc(socket, os.environ.copy(), subprocess.DEVNULL, lambda: None, root / 'config.toml')
+    physical_socket = os.environ['TMUX'].rsplit(',', 2)[0]
+    rpc = Rpc(physical_socket, os.environ.copy(), subprocess.DEVNULL, lambda: None, root / 'config.toml')
     def stop(signum, frame):
         raise SystemExit(0)
     signal.signal(signal.SIGTERM, stop)
@@ -84,12 +85,30 @@ def main():
             '[personal_hub]\nenabled = true\n'
             f'executable = {json.dumps(str(backend))}\nvault = {json.dumps(str(vault))}\n'
         )
+        (root / 'bin').mkdir()
+        launcher = root / 'bin/omp'
+        launcher.write_text('#!/bin/sh\nexec ' + shlex.join([
+            sys.executable, str(script), '--agent', str(root), 'master', socket, str(binary)]) + '\n')
+        launcher.chmod(0o700)
         env = {**os.environ, 'XDG_STATE_HOME': str(root / 'state'), 'TERM': 'xterm-256color'}
+        env['PATH'] = str(root / 'bin') + os.pathsep + env['PATH']
         for key in ('TMUX', 'TMUX_PANE'):
             env.pop(key, None)
         prefix = ['tmux', '-S', socket, '-f', '/dev/null']
         def tmux(*args):
             return subprocess.check_output([*prefix, *args], env=env, text=True, stderr=subprocess.PIPE).strip()
+        def public_processes():
+            panes = tmux('list-panes', '-a', '-F',
+                         '#{pane_id} #{pane_pid} #{pane_current_command}')
+            details = [panes]
+            for pane in panes.splitlines():
+                pid = pane.split()[1]
+                for selector in ('-p', '--ppid'):
+                    result = subprocess.run(
+                        ['ps', selector, pid, '-o', 'pid,ppid,comm,args'],
+                        capture_output=True, text=True, check=False)
+                    details.append(result.stdout.strip())
+            return '\n'.join(details)
         def launch(role, project, window=False):
             command = shlex.join([sys.executable, str(script), '--agent', str(root), role, socket, str(binary)])
             if window:
@@ -98,6 +117,7 @@ def main():
                 tmux('new-session', '-d', '-s', project, '-c', str(root), command)
             wait_for(lambda: (root / role / 'ready').exists(), f'{role} ready')
         sequence = 0
+        control = None
         def call(role):
             nonlocal sequence
             sequence += 1
@@ -107,11 +127,25 @@ def main():
             wait_for(response.exists, f'{role} Hub response')
             return json.loads(response.read_text())
         try:
-            launch('master', 'hub-master')
+            # Multiple argv bypasses default-shell -c: fish otherwise remains
+            # the pane root with sh as its child, correctly failing the guard.
+            tmux('new-session', '-d', '-s', 'hub-master', '-c', str(root), '/bin/sh', '-i')
+            tmux_mcp.BINARY = binary
+            control = Rpc(socket, env, subprocess.DEVNULL, lambda: None, root / 'config.toml')
+            control.initialize()
+            receipt = control.request('tools/call', {'name': 'create_agent', 'arguments': {
+                'provider': 'omp', 'cwd': str(root), 'project': 'hub-master'}})
+            assert not receipt.get('isError'), receipt
+            placement = receipt['structuredContent']
+            assert tmux_mcp.physical_tmux(placement)[-1] != socket
+            wait_for(lambda: (root / 'master/ready').exists(), 'private Master ready')
+            agents = control.request('tools/call', {'name': 'list_agents', 'arguments': {}})['structuredContent']['agents']
+            assert len(agents) == 1 and agents[0]['server_key'] == placement['server_key'], agents
+            assert agents[0]['project'] == 'hub-master', agents
             # The MCP is a real descendant of Master. Its completed ps child is
             # present in the process snapshot but cannot be read from /proc.
             result = call('master')
-            assert not result.get('isError'), result
+            assert not result.get('isError'), (result, public_processes())
             payload = json.loads(result['content'][0]['text'])
             assert payload['tasks'] == [{'id': 'private-fixture-task'}], payload
             launch('worker', 'hub-worker')
@@ -125,7 +159,9 @@ def main():
             assert (root / 'backend-calls').read_text().splitlines() == ['snapshot']
             print('PASS: Master-child Hub access; worker denied; duplicate Master denied; denied calls never reached backend')
         finally:
-            subprocess.run([*prefix, 'kill-server'], env=env, capture_output=True, timeout=10)
+            if control:
+                control.close()
+            tmux_mcp.cleanup_servers(socket, env)
 
 
 if __name__ == '__main__':

@@ -638,12 +638,10 @@ impl Scanner {
         {
             return None;
         }
-        if let Some(socket) = &self.socket {
-            // Strip lifetime components from the right; socket paths can contain commas.
-            let server_socket = entry.server.rsplitn(4, ',').nth(3)?;
-            if Path::new(server_socket) != socket {
-                return None;
-            }
+        if let Some(socket) = &self.socket
+            && Path::new(entry.namespace()) != socket
+        {
+            return None;
         }
         if !matches!(
             entry.provider.as_str(),
@@ -1199,6 +1197,7 @@ mod tests {
     fn entry(activity: Option<Activity>, updated_ms: i64) -> Entry {
         Entry {
             server: "/tmp/test,socket,12,34,boot".into(),
+            scope: None,
             pane: "%1".into(),
             tmux_session: "$1".into(),
             provider: "codex".into(),
@@ -1239,6 +1238,21 @@ mod tests {
         assert!(scanner.accept(&linked, 1100).is_some());
         linked.server = "/tmp/other,12,34,boot".into();
         assert!(scanner.accept(&linked, 1100).is_none());
+    }
+
+    #[test]
+    fn private_journal_admission_uses_public_scope_and_retains_physical_identity() {
+        let mut scanner = Scanner::new(1000, Some("/tmp/public".into()));
+        let mut private = entry(Some(Activity::Completed), 1001);
+        private.server = "/tmp/backing,12,34,boot".into();
+        assert!(scanner.accept(&private, 1100).is_none());
+        private.scope = Some("/tmp/other".into());
+        assert!(scanner.accept(&private, 1100).is_none());
+        private.scope = Some("/tmp/public".into());
+        assert!(scanner.accept(&private, 1100).is_some());
+        assert!(scanner.accept(&private, 1100).is_none());
+        private.server = "/tmp/replacement-backing,13,35,boot".into();
+        assert!(scanner.accept(&private, 1100).is_some());
     }
 
     #[test]

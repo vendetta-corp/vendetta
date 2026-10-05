@@ -372,7 +372,7 @@ pub(crate) fn bind(
 
 pub(crate) fn restore(entry: &crate::history::Entry) -> Result<Option<(String, Profile)>> {
     lookup(
-        &entry.server,
+        entry.namespace(),
         &entry.provider,
         &entry.session_id,
         entry.session_profile_id.as_deref(),

@@ -135,6 +135,7 @@ impl Drop for Guard {
 pub(crate) struct Confirmation {
     pub(crate) project: String,
     pub(crate) target: String,
+    pub(crate) server_key: String,
     pub(crate) id: String,
 }
 

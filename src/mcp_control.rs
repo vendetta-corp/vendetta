@@ -3,7 +3,7 @@ use crate::{
     history,
     input::Target,
     mcp_messages,
-    tmux::{LaunchDestination, Pane, Tmux},
+    tmux::{LaunchDestination, Pane, TerminalRef, Tmux},
 };
 use anyhow::{Context, Result, bail, ensure};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -75,6 +75,7 @@ impl std::error::Error for InputBlockReason {}
 #[derive(Clone, PartialEq, Eq)]
 struct Identity {
     server: String,
+    namespace: String,
     pane: String,
     pane_pid: u32,
     pane_start: String,
@@ -120,7 +121,7 @@ pub(crate) fn process_identity(key: &str) -> Option<(&str, &str, u32, &str)> {
 }
 
 /// A new handle or disappearing discovery result is not proof of process exit.
-/// Both keys must name the same provider/socket, and the replacement must be live.
+/// Both keys must name the same provider/public scope, and the replacement must be live.
 pub(crate) fn replaced_process_exited(previous: &str, current: &str) -> bool {
     let Some((old_server, old_provider, old_pid, old_start)) = process_identity(previous) else {
         return false;
@@ -144,9 +145,17 @@ pub(crate) fn replaced_process_exited(previous: &str, current: &str) -> bool {
                 }
             })
     };
+    let same_scope = || -> Result<bool> {
+        let old_scope = crate::managed::scope_for_socket(Path::new(old_socket))?;
+        let scope = crate::managed::scope_for_socket(Path::new(socket))?;
+        // A changed physical socket needs a validated private/public association.
+        Ok((old_scope.is_some() || scope.is_some())
+            && old_scope.as_deref().unwrap_or(Path::new(old_socket))
+                == scope.as_deref().unwrap_or(Path::new(socket)))
+    };
     previous != current
         && old_provider == provider
-        && old_socket == socket
+        && (old_socket == socket || same_scope().unwrap_or(false))
         && valid_boot(old_boot)
         && valid_boot(boot)
         && codex::process_start(pid) == start
@@ -155,6 +164,7 @@ pub(crate) fn replaced_process_exited(previous: &str, current: &str) -> bool {
 
 pub(crate) fn conversation_key(
     server: &str,
+    namespace: &str,
     provider: &str,
     pid: u32,
     start: &str,
@@ -163,10 +173,7 @@ pub(crate) fn conversation_key(
     if session_id.is_empty() {
         process_key(server, provider, pid, start)
     } else {
-        serialized_key(
-            "conversation",
-            &[history::server_namespace(server), provider, session_id],
-        )
+        serialized_key("conversation", &[namespace, provider, session_id])
     }
 }
 
@@ -183,7 +190,6 @@ struct TmuxSession {
     tmux_session_name: String,
     cwd: String,
     attached_clients: u32,
-    managed_storage: bool,
     #[serde(skip)]
     server: String,
     #[serde(skip)]
@@ -343,25 +349,17 @@ impl Control {
     }
 
     fn snapshot(&mut self) -> Result<(String, Vec<Pane>)> {
-        if !self.tmux.server_running()? {
-            let socket = self.tmux.socket.to_str().context("Invalid tmux socket")?;
-            ensure!(!socket.is_empty(), "Missing tmux socket namespace");
-            return Ok((socket.to_owned(), Vec::new()));
-        }
-        let server = self
-            .tmux
-            .call(&["display-message", "-p", "#{socket_path},#{pid}"])?;
-        let server = history::server_identity(server.trim());
-        ensure!(!server.is_empty(), "Cannot establish tmux server identity");
+        let server = self.tmux.server_key()?;
         let mut panes = self.tmux.panes()?;
         self.monitor.refresh(&mut panes);
         self.tmux.observe_master_start(&server, &panes);
         Ok((server, panes))
     }
 
-    fn identity(server: &str, pane: &Pane, agent: &Agent) -> Identity {
+    fn identity(pane: &Pane, agent: &Agent) -> Identity {
         Identity {
-            server: server.into(),
+            server: pane.server.clone(),
+            namespace: pane.namespace().to_owned(),
             pane: pane.id.clone(),
             pane_pid: pane.pid,
             pane_start: codex::process_start(pane.pid),
@@ -396,6 +394,7 @@ impl Control {
         );
         let conversation_key = conversation_key(
             &identity.server,
+            &identity.namespace,
             &identity.provider,
             identity.pid,
             &identity.start,
@@ -416,6 +415,7 @@ impl Control {
         if let Some(identity) = self.agents.get(id) {
             let conversation = conversation_key(
                 &identity.server,
+                &identity.namespace,
                 &identity.provider,
                 identity.pid,
                 &identity.start,
@@ -439,6 +439,7 @@ impl Control {
         if let Some(entry) = self.archives.get(id) {
             let conversation = conversation_key(
                 &entry.server,
+                entry.namespace(),
                 &entry.provider,
                 entry.pid,
                 &entry.process_start,
@@ -463,7 +464,7 @@ impl Control {
             .get(id)
             .context("Unknown agent handle; call list_agents first")?
             .clone();
-        let (server, panes) = self.snapshot()?;
+        let (_, panes) = self.snapshot()?;
         for pane in panes {
             if pane.dead {
                 continue;
@@ -471,7 +472,7 @@ impl Control {
             if let Some(agent) = pane
                 .agents
                 .iter()
-                .find(|agent| Self::identity(&server, &pane, agent) == expected)
+                .find(|agent| Self::identity(&pane, agent) == expected)
                 .cloned()
             {
                 ensure!(
@@ -652,7 +653,7 @@ impl Control {
         ensure!(
             !panes
                 .iter()
-                .any(|other| other.id == pane.id && other.attached),
+                .any(|other| other.server == pane.server && other.id == pane.id && other.attached),
             "local terminal attached"
         );
         ensure!(
@@ -691,13 +692,15 @@ impl Control {
     }
 
     fn idle_activity_key(&self, identity: &Identity, path: &Path) -> Result<String> {
-        let revision = self.tmux.call(&[
-            "display-message",
-            "-p",
-            "-t",
-            &identity.pane,
-            "#{@muxscope_input_revision}",
-        ])?;
+        let revision = TerminalRef::new(identity.server.clone(), identity.pane.clone())
+            .tmux()?
+            .call(&[
+                "display-message",
+                "-p",
+                "-t",
+                &identity.pane,
+                "#{@muxscope_input_revision}",
+            ])?;
         Ok(serialized_key(
             "idle-input",
             &[&idle_activity_key(identity, path)?, revision.trim()],
@@ -842,6 +845,9 @@ impl Control {
                     }),
                 "Invalid tmux session discovery record"
             );
+            if crate::managed::valid_owner(fields[5]) {
+                continue;
+            }
             let identity = SessionIdentity {
                 server: server.clone(),
                 session_id: fields[0].to_owned(),
@@ -866,7 +872,6 @@ impl Control {
                 attached_clients: fields[3].parse()?,
                 server: server.clone(),
                 activity: fields[4].parse()?,
-                managed_storage: crate::managed::valid_owner(fields[5]),
             });
         }
         sessions.sort_unstable_by(|a, b| {
@@ -928,6 +933,7 @@ impl Control {
                             agent["pid"].as_u64() == Some(u64::from(pid))
                                 && agent["provider"].as_str() == Some(provider)
                                 && agent["pane"].as_str() == Some(pane.id.as_str())
+                                && agent["server_key"].as_str() == Some(pane.server.as_str())
                         }),
                         "Agent process {pid} in pane {} lacks a stable scheduling identity",
                         pane.id
@@ -949,7 +955,7 @@ impl Control {
     }
     /// Use explicit logical project attribution, never cwd or title inference.
     fn master_handle(&mut self, project: &str) -> Result<Option<String>> {
-        let (server, panes) = self.snapshot()?;
+        let (_, panes) = self.snapshot()?;
         let mut candidates = panes
             .iter()
             .filter(|pane| !pane.dead && pane.project() == project)
@@ -968,10 +974,12 @@ impl Control {
         );
         crate::tmux::ensure_master_panes_absent(
             project,
-            panes.iter().filter(|other| other.id != pane.id),
+            panes
+                .iter()
+                .filter(|other| other.server != pane.server || other.id != pane.id),
             &processes,
         )?;
-        let identity = Self::identity(&server, pane, agent);
+        let identity = Self::identity(pane, agent);
         ensure!(
             !identity.start.is_empty() && !identity.pane_start.is_empty(),
             "Master process identity unavailable"
@@ -987,14 +995,14 @@ impl Control {
         Ok(Some((id, pane)))
     }
 
-    fn master_receipt(&mut self, target: &str) -> Result<crate::master_start::Receipt> {
-        self.tmux.master_receipt(target)
+    fn master_receipt(&mut self, location: &TerminalRef) -> Result<crate::master_start::Receipt> {
+        self.tmux.master_receipt(location)
     }
 
     fn master_result(project: &str, pane: &Pane, created: bool) -> Value {
         json!({"target":format!("{}:{}.{}", pane.session, pane.window, pane.id),
             "tmux_session_id":pane.session, "window":pane.window, "pane":pane.id,
-            "project":project, "created":created})
+            "server_key":pane.server, "project":project, "created":created})
     }
 
     pub fn call(&mut self, name: &str, arguments: Value) -> Result<Value> {
@@ -1098,7 +1106,7 @@ impl Control {
                 let (window, pane) = rest.split_once('.').context("Invalid launch target")?;
                 Ok(
                     json!({"target":target, "tmux_session_id":session, "window":window,
-                    "pane":pane, "project":project, "created":true}),
+                    "pane":pane, "server_key":receipt.server_key, "project":project, "created":true}),
                 )
             }
             "confirm_master_start" => {
@@ -1109,7 +1117,8 @@ impl Control {
                     .context("Master disappeared before startup confirmation")?;
                 ensure!(
                     id == args.id
-                        && format!("{}:{}.{}", pane.session, pane.window, pane.id) == args.target,
+                        && pane.server == args.server_key
+                        && pane.location().target == args.target,
                     "Master identity changed before startup confirmation"
                 );
                 let (_, agent) = self.resolve(&id)?;
@@ -1122,7 +1131,7 @@ impl Control {
                     .master_candidate(&args.project)?
                     .context("Master disappeared before startup confirmation")?;
                 ensure!(current == id, "Master changed before startup confirmation");
-                guard.confirm(&self.master_receipt(&args.target)?)?;
+                guard.confirm(&self.master_receipt(&pane.location())?)?;
                 Ok(json!({"confirmed":true}))
             }
             "list_schedules" | "create_schedule" | "update_schedule" | "delete_schedule"
@@ -1247,7 +1256,7 @@ impl Control {
             }
             "list_agents" => {
                 empty(&arguments)?;
-                let (server, panes) = self.snapshot()?;
+                let (_, panes) = self.snapshot()?;
                 let mut agents = Vec::new();
                 let mut seen = std::collections::HashSet::new();
                 for pane in &panes {
@@ -1255,10 +1264,10 @@ impl Control {
                         continue;
                     }
                     for agent in &pane.agents {
-                        if !seen.insert((pane.id.clone(), agent.pid)) {
+                        if !seen.insert((pane.server.clone(), pane.id.clone(), agent.pid)) {
                             continue;
                         }
-                        let identity = Self::identity(&server, pane, agent);
+                        let identity = Self::identity(pane, agent);
                         if identity.start.is_empty() || identity.pane_start.is_empty() {
                             continue;
                         }
@@ -1276,7 +1285,7 @@ impl Control {
                     "lines must be between 1 and 2000"
                 );
                 let (pane, _) = self.resolve(&args.id)?;
-                let text = self.tmux.call(&[
+                let text = pane.tmux()?.call(&[
                     "capture-pane",
                     "-p",
                     "-J",
@@ -1522,27 +1531,14 @@ impl Control {
                 let destination = LaunchDestination::New {
                     name: &args.project,
                 };
-                let (target, launch_token, server_key) =
-                    if let Some(profile) = &args.session_profile {
-                        let receipt = self.tmux.launch_profile(
-                            &args.provider,
-                            &args.cwd,
-                            destination,
-                            profile,
-                        )?;
-                        (
-                            receipt.target,
-                            receipt.launch_token,
-                            Some(receipt.server_key),
-                        )
-                    } else {
-                        (
-                            self.tmux
-                                .launch_agent(&args.provider, &args.cwd, destination, &[])?,
-                            None,
-                            None,
-                        )
-                    };
+                let receipt = if let Some(profile) = &args.session_profile {
+                    self.tmux
+                        .launch_profile(&args.provider, &args.cwd, destination, profile)?
+                } else {
+                    self.tmux
+                        .launch_agent(&args.provider, &args.cwd, destination, &[])?
+                };
+                let target = receipt.target;
                 let (session, rest) = target.split_once(':').context("Invalid launch target")?;
                 let (window, pane) = rest.split_once('.').context("Invalid launch target")?;
                 Ok(json!({
@@ -1552,8 +1548,8 @@ impl Control {
                     "pane":pane,
                     "project":args.project,
                     "provider":args.provider,
-                    "launch_token":launch_token,
-                    "server_key":server_key,
+                    "launch_token":receipt.launch_token,
+                    "server_key":receipt.server_key,
                     "placement":"managed",
                     "next":"Call list_agents after startup; human trust/setup prompts may require intervention",
                 }))
@@ -1583,7 +1579,7 @@ impl Control {
                     "Agent process changed during profile binding"
                 );
                 crate::session_profiles::bind(
-                    &identity.server,
+                    &identity.namespace,
                     &agent.provider,
                     &agent.session_id,
                     &token,
@@ -1610,6 +1606,7 @@ impl Control {
                     value["resumed"] = json!(self.resumed.contains(&id));
                     value["conversation_key"] = json!(conversation_key(
                         &entry.server,
+                        entry.namespace(),
                         &entry.provider,
                         entry.pid,
                         &entry.process_start,
@@ -1657,8 +1654,11 @@ impl Control {
                 );
                 // Claim before dispatch, including errors whose launch outcome is unknown.
                 self.resumed.insert(args.id);
-                let target = self.tmux.restore(&current)?;
-                Ok(json!({"target":target,"next":"Call list_agents after startup"}))
+                let receipt = self.tmux.restore(&current)?;
+                Ok(
+                    json!({"target":receipt.target,"server_key":receipt.server_key,
+                    "launch_token":receipt.launch_token,"next":"Call list_agents after startup"}),
+                )
             }
             "wait_for_agent" => {
                 let args: Wait = serde_json::from_value(arguments)?;
@@ -1832,6 +1832,7 @@ mod tests {
         fs::write(&path, b"session\n").unwrap();
         let mut identity = Identity {
             server: "/tmp/socket,1,2,boot".into(),
+            namespace: "/tmp/socket".into(),
             pane: "%1".into(),
             pane_pid: 1,
             pane_start: "2".into(),
@@ -1893,20 +1894,55 @@ mod tests {
 
     #[test]
     fn conversation_keys_follow_socket_and_session_not_process_lifetime() {
-        let before = conversation_key("/tmp/socket,1,10,boot-a", "omp", 20, "30", "thread");
-        let resumed = conversation_key("/tmp/socket,2,40,boot-b", "omp", 50, "60", "thread");
+        let before = conversation_key(
+            "/tmp/socket,1,10,boot-a",
+            "/tmp/socket",
+            "omp",
+            20,
+            "30",
+            "thread",
+        );
+        let resumed = conversation_key(
+            "/tmp/private,2,40,boot-b",
+            "/tmp/socket",
+            "omp",
+            50,
+            "60",
+            "thread",
+        );
         assert_eq!(before, resumed);
         assert_ne!(
             before,
-            conversation_key("/tmp/other,2,40,boot-b", "omp", 50, "60", "thread")
+            conversation_key(
+                "/tmp/private,2,40,boot-b",
+                "/tmp/other",
+                "omp",
+                50,
+                "60",
+                "thread"
+            )
         );
         assert_ne!(
             before,
-            conversation_key("/tmp/socket,2,40,boot-b", "codex", 50, "60", "thread")
+            conversation_key(
+                "/tmp/private,2,40,boot-b",
+                "/tmp/socket",
+                "codex",
+                50,
+                "60",
+                "thread"
+            )
         );
         assert_ne!(
             before,
-            conversation_key("/tmp/socket,2,40,boot-b", "omp", 50, "60", "other")
+            conversation_key(
+                "/tmp/private,2,40,boot-b",
+                "/tmp/socket",
+                "omp",
+                50,
+                "60",
+                "other"
+            )
         );
     }
 
@@ -1914,12 +1950,18 @@ mod tests {
     fn process_keys_distinguish_restarts_and_supply_the_missing_session_fallback() {
         let server = "/tmp/socket,1,10,boot-a";
         let process = process_key(server, "omp", 20, "30");
-        assert_eq!(process, conversation_key(server, "omp", 20, "30", ""));
+        assert_eq!(
+            process,
+            conversation_key(server, "/tmp/public", "omp", 20, "30", "")
+        );
         assert_ne!(process, process_key(server, "omp", 20, "31"));
         assert_ne!(
             process,
             process_key("/tmp/socket,1,10,boot-b", "omp", 20, "30")
         );
-        assert_ne!(process, conversation_key(server, "omp", 20, "30", "thread"));
+        assert_ne!(
+            process,
+            conversation_key(server, "/tmp/public", "omp", 20, "30", "thread")
+        );
     }
 }

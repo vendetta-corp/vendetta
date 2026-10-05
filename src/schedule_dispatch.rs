@@ -5,7 +5,7 @@
 use crate::{
     mcp_control::Control,
     scheduling::Schedule,
-    tmux::{self, Tmux},
+    tmux::{self, LaunchReceipt, TerminalRef, Tmux},
 };
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
@@ -53,6 +53,7 @@ fn receipt(schedule: &Schedule, agent: &Value, action: &str) -> Result<Value> {
     Ok(json!({
         "completed": false, "action": action,
         "provider": field(agent, "provider")?, "session_id": field(agent, "session_id")?,
+        "server_key": field(agent, "server_key")?,
         "conversation_key": agent["conversation_key"], "pane": field(agent, "pane")?,
         "window": field(agent, "window")?, "tmux_session": field(agent, "project")?,
         "target": format!("{}:{}.{}", field(agent, "tmux_session_id")?,
@@ -100,9 +101,6 @@ fn field<'a>(value: &'a Value, key: &str) -> Result<&'a str> {
 
 pub(crate) fn hub_target(tmux: &Tmux, config: &crate::config::Config) -> Result<Option<Schedule>> {
     crate::personal_hub::ensure_socket(config, &tmux.socket)?;
-    if !tmux.server_running()? {
-        return Ok(None);
-    }
     let listed = agents(&mut Control::new(tmux.clone()))?;
     let Some(master) =
         crate::personal_hub::unique_master(&listed, &config.messaging.master_project)?
@@ -164,7 +162,7 @@ fn hub_guard(tmux: &Tmux, schedule: &Schedule) -> Result<bool> {
     crate::scheduling::hub_eligible(&config, schedule)
 }
 
-fn launch_hub_master(tmux: &Tmux, schedule: &Schedule, saved: &Path) -> Result<String> {
+fn launch_hub_master(tmux: &Tmux, schedule: &Schedule, saved: &Path) -> Result<LaunchReceipt> {
     let config = crate::personal_hub::load_config()?;
     let settings = config.messaging.master_start.as_ref()
         .context("Managed hub resume requires configured messaging.master_start.command to preserve the master profile")?;
@@ -205,9 +203,7 @@ fn launch_hub_master(tmux: &Tmux, schedule: &Schedule, saved: &Path) -> Result<S
         "--resume",
         saved.to_str().context("Non-UTF8 master session path")?,
     ]);
-    Ok(tmux
-        .launch_command(&schedule.cwd, destination, &command)?
-        .target)
+    tmux.launch_command(&schedule.cwd, destination, &command)
 }
 fn submit(control: &mut Control, schedule: &Schedule, agent: &Value, mode: &str) -> Result<Value> {
     if schedule.hub.is_some() {
@@ -283,11 +279,7 @@ pub(crate) fn dispatch(tmux: &Tmux, schedule: &Schedule) -> Result<Value> {
         );
     }
     let mut control = Control::new(tmux.clone());
-    let before = if tmux.server_running()? {
-        agents(&mut control)?
-    } else {
-        Vec::new()
-    };
+    let before = agents(&mut control)?;
     if schedule.hub.is_some() {
         let config = crate::personal_hub::load_config()?;
         if let Some(master) =
@@ -379,7 +371,7 @@ pub(crate) fn dispatch(tmux: &Tmux, schedule: &Schedule) -> Result<Value> {
         "requested_tmux_session": schedule.tmux_session,
         "action": if schedule.session_id.is_some() { "resumed" } else { "new" },
     });
-    let target = if schedule.hub.is_some() {
+    let launch = if schedule.hub.is_some() {
         launch_hub_master(
             tmux,
             schedule,
@@ -395,12 +387,14 @@ pub(crate) fn dispatch(tmux: &Tmux, schedule: &Schedule) -> Result<Value> {
         )
     }
     .map_err(|error| uncertain(error, startup_receipt.clone()))?;
-    startup_receipt["target"] = json!(target);
+    startup_receipt["target"] = json!(launch.target);
+    startup_receipt["server_key"] = json!(launch.server_key);
+    startup_receipt["launch_token"] = json!(launch.launch_token);
     await_startup(
         &mut control,
         schedule,
         &before,
-        &target,
+        &launch.location(),
         &mut startup_receipt,
     )
     .map_err(|error| uncertain(error, startup_receipt))
@@ -410,10 +404,11 @@ fn await_startup(
     control: &mut Control,
     schedule: &Schedule,
     before: &[Value],
-    target: &str,
+    location: &TerminalRef,
     startup_receipt: &mut Value,
 ) -> Result<Value> {
-    let pane = target
+    let pane = location
+        .target
         .rsplit_once('.')
         .context("Missing launched pane identity")?
         .1;
@@ -421,9 +416,10 @@ fn await_startup(
     let mut last_reason = String::from("no exact durable conversation discovered");
     loop {
         let current = agents(control)?;
-        let mut launched = current
-            .iter()
-            .filter(|agent| agent["pane"].as_str() == Some(pane));
+        let mut launched = current.iter().filter(|agent| {
+            agent["pane"].as_str() == Some(pane)
+                && agent["server_key"].as_str() == Some(location.server.as_str())
+        });
         if let Some(agent) = launched.next() {
             ensure!(
                 launched.next().is_none(),
@@ -440,7 +436,7 @@ fn await_startup(
                 field(agent, "pane")?
             );
             ensure!(
-                actual_target == target,
+                actual_target == location.target,
                 "Launched tmux placement changed; no prompt sent"
             );
             if let Some(id) = agent["session_id"].as_str().filter(|id| !id.is_empty()) {

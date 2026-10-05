@@ -12,6 +12,7 @@ use std::{
 
 pub struct Target {
     pane: String,
+    location: crate::tmux::TerminalRef,
     pid: u32,
     start: String,
 }
@@ -31,16 +32,21 @@ impl Target {
         );
         Ok(Self {
             pane: pane.id.clone(),
+            location: pane.location(),
             pid: pane.pid,
             start,
         })
     }
 
     pub fn matches(&self, pane: &Pane) -> bool {
-        pane.id == self.pane && pane.pid == self.pid && !pane.dead
+        pane.server == self.location.server
+            && pane.id == self.pane
+            && pane.pid == self.pid
+            && !pane.dead
     }
 
-    fn guarded(&self, tmux: &Tmux, command: &str) -> Result<()> {
+    fn guarded(&self, _tmux: &Tmux, command: &str) -> Result<()> {
+        let tmux = self.location.tmux()?;
         ensure!(
             process_start(self.pid) == self.start,
             "The preview pane closed or restarted."
@@ -95,7 +101,8 @@ impl Target {
         self.paste_input(tmux, text, true)
     }
 
-    fn paste_input(&self, tmux: &Tmux, text: &str, submit: bool) -> Result<()> {
+    fn paste_input(&self, _tmux: &Tmux, text: &str, submit: bool) -> Result<()> {
+        let tmux = self.location.tmux()?;
         let bracketed = if submit {
             let flag = tmux.call(&[
                 "display-message",
@@ -161,7 +168,7 @@ impl Target {
             written?;
             ensure!(output.status.success(), "Could not prepare terminal paste");
             self.guarded(
-                tmux,
+                &tmux,
                 &format!(
                     "paste-buffer -d {paste_flags} -r -b {name} -t {}",
                     self.pane

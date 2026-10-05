@@ -1,7 +1,7 @@
 use crate::{
     keys::{Action, Keys},
     session_profiles::Profile,
-    tmux::Tmux,
+    tmux::{LaunchReceipt, Tmux},
 };
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::{
@@ -22,7 +22,7 @@ pub struct Dialog {
     field: usize,
     confirming: bool,
     dispatched: bool,
-    receiver: Option<mpsc::Receiver<Result<String, String>>>,
+    receiver: Option<mpsc::Receiver<Result<LaunchReceipt, String>>>,
     error: String,
 }
 
@@ -62,7 +62,7 @@ impl Dialog {
         Ok(value)
     }
 
-    pub fn poll(&mut self) -> Option<Result<String, String>> {
+    pub fn poll(&mut self) -> Option<Result<LaunchReceipt, String>> {
         let result = match self.receiver.as_ref()?.try_recv() {
             Ok(result) => result,
             Err(mpsc::TryRecvError::Empty) => return None,
@@ -111,8 +111,26 @@ impl Dialog {
                             let result = crate::mcp_control::Control::new(tmux)
                                 .call("create_agent", arguments)
                                 .and_then(|value| {
-                                    value["target"].as_str().map(str::to_owned).ok_or_else(|| {
-                                        anyhow::anyhow!("Launch receipt has no exact target")
+                                    Ok(LaunchReceipt {
+                                        target: value["target"]
+                                            .as_str()
+                                            .ok_or_else(|| {
+                                                anyhow::anyhow!(
+                                                    "Launch receipt has no exact target"
+                                                )
+                                            })?
+                                            .to_owned(),
+                                        server_key: value["server_key"]
+                                            .as_str()
+                                            .ok_or_else(|| {
+                                                anyhow::anyhow!(
+                                                    "Launch receipt has no physical server"
+                                                )
+                                            })?
+                                            .to_owned(),
+                                        launch_token: value["launch_token"]
+                                            .as_str()
+                                            .map(str::to_owned),
                                     })
                                 })
                                 .map_err(|error| error.to_string());

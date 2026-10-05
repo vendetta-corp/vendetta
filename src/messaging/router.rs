@@ -1566,6 +1566,10 @@ impl Router {
         let session = field("tmux_session_id")?;
         let window = field("window")?;
         let pane = field("pane")?;
+        let server = receipt["server_key"]
+            .as_str()
+            .filter(|value| bounded(value, 4096))
+            .context("Missing Master physical server identity")?;
         ensure!(
             receipt["project"] == self.master_project
                 && receipt["target"] == format!("{session}:{window}.{pane}")
@@ -1587,7 +1591,8 @@ impl Router {
                 ensure!(
                     agent.tmux_session_id == session
                         && agent.window == window
-                        && agent.pane == pane,
+                        && agent.pane == pane
+                        && agent.server_key.as_deref() == Some(server),
                     "Master appeared on a different pane; nothing was submitted"
                 );
                 ensure!(
@@ -1647,6 +1652,7 @@ impl Router {
                             && fresh.tmux_session_id == session
                             && fresh.window == window
                             && fresh.pane == pane
+                            && fresh.server_key.as_deref() == Some(server)
                             && !fresh.question_pending
                             && matches!(
                                 fresh.state,
@@ -1673,10 +1679,14 @@ impl Router {
     }
     fn confirm_root_master(&mut self, agent: &Agent) -> Result<()> {
         let target = format!("{}:{}.{}", agent.tmux_session_id, agent.window, agent.pane);
+        let server = agent
+            .server_key
+            .as_deref()
+            .context("Missing Master physical server identity")?;
         let receipt = self.call(
             "confirm_master_start",
             json!({
-                "project": self.master_project, "target": target, "id": agent.id,
+                "project": self.master_project, "target": target, "server_key": server, "id": agent.id,
             }),
         )?;
         ensure!(
@@ -1832,7 +1842,15 @@ impl Router {
         self.save()?;
         // Control repeats history/liveness checks immediately before Tmux::restore.
         // Even an error leaves the claim durable; never retry an uncertain launch.
-        self.call("resume_agent", json!({"id":id}))?;
+        let receipt = self.call("resume_agent", json!({"id":id}))?;
+        let target = receipt["target"]
+            .as_str()
+            .filter(|value| bounded(value, 512))
+            .context("Missing resumed terminal target")?;
+        let server = receipt["server_key"]
+            .as_str()
+            .filter(|value| bounded(value, 4096))
+            .context("Missing resumed physical server identity")?;
         let deadline = Instant::now() + timeout;
         loop {
             self.active()?;
@@ -1841,6 +1859,12 @@ impl Router {
                 ensure!(
                     unique(&agents, agent) && agent.provider == provider,
                     "Resumed identity is ambiguous; inspect the terminal"
+                );
+                ensure!(
+                    agent.server_key.as_deref() == Some(server)
+                        && format!("{}:{}.{}", agent.tmux_session_id, agent.window, agent.pane)
+                            == target,
+                    "Resumed terminal differs from its exact launch receipt"
                 );
                 ensure!(
                     agent.process_key != self.state.topics[index].process_key,
@@ -1867,6 +1891,9 @@ impl Router {
                     ensure!(
                         fresh.id == agent.id
                             && fresh.process_key == agent.process_key
+                            && fresh.server_key.as_deref() == Some(server)
+                            && format!("{}:{}.{}", fresh.tmux_session_id, fresh.window, fresh.pane)
+                                == target
                             && !fresh.question_pending
                             && matches!(
                                 fresh.state,
@@ -5034,7 +5061,10 @@ impl Router {
             matches!(&topic.pending, Some(Pending::ConversationReset { project, session, window, pane, .. })
                 if (project == &self.master_project && agent.project == *project)
                     || agent.process_key == topic.process_key
-                    || (agent.tmux_session_id == *session && agent.window == *window && agent.pane == *pane))
+                    || (agent.tmux_session_id == *session && agent.window == *window && agent.pane == *pane
+                        && crate::mcp_control::process_identity(&topic.process_key)
+                            .zip(crate::mcp_control::process_identity(&agent.process_key))
+                            .is_some_and(|(old, current)| old.0 == current.0)))
         }) {
             // A reset with a lost, replaced or ambiguous identity cannot mint a
             // second topic or resurrect the old conversation.
@@ -7092,7 +7122,8 @@ mod tests {
 
     fn agent(state: &str) -> Value {
         json!({"id":"live-a","provider":"omp","conversation_key":"conversation-a","process_key":"process-a",
-            "session_id":"session-a","project":"project","title":"Worker","state":state})
+            "session_id":"session-a","project":"project","title":"Worker","state":state,
+            "server_key":"server-exact","tmux_session_id":"$1","window":"@1","pane":"%1"})
     }
 
     fn voice_fixture(state: &str, text: &str) -> (TempDir, Arc<Mutex<Harness>>, Router) {
@@ -8702,7 +8733,7 @@ mod tests {
                     ensure!(!harness.fail_master_start, "Uncertain startup");
                     Ok(
                         json!({"target":"$1:@1.%1","tmux_session_id":"$1","window":"@1",
-                        "pane":"%1","project":"project","created":true}),
+                        "pane":"%1","server_key":"server-exact","project":"project","created":true}),
                     )
                 }
                 "confirm_master_start" => Ok(json!({"confirmed":true})),
@@ -8729,7 +8760,7 @@ mod tests {
                         harness.agents = agents;
                     }
                     ensure!(!harness.fail_resume, "Lost restore receipt");
-                    Ok(json!({"target":"$1:@1.%1"}))
+                    Ok(json!({"target":"$1:@1.%1","server_key":"server-exact"}))
                 }
                 "read_agent" => {
                     if let Some(agents) = harness.after_read.take() {
@@ -14875,6 +14906,29 @@ mod tests {
     }
 
     #[test]
+    fn resumed_prompt_rejects_same_numeric_target_on_another_physical_server() {
+        let (_directory, harness, mut router) = fixture("idle");
+        router.tick().unwrap();
+        prepare_dead_resume(&harness);
+        harness.lock().resumed_agents.as_mut().unwrap()[0]["server_key"] =
+            json!("different-server");
+        update(
+            &mut router,
+            &harness,
+            1,
+            "must not reach a lookalike terminal",
+            false,
+        );
+        let _ = router.tick();
+        assert_eq!(resume_calls(&harness).len(), 1);
+        assert!(mutations(&harness).is_empty());
+        assert!(matches!(
+            router.state.topics[0].pending,
+            Some(Pending::Resume { .. })
+        ));
+    }
+
+    #[test]
     fn dead_control_root_and_question_buttons_never_restore() {
         let (_directory, harness, mut router) = fixture("input");
         pending_question(&harness);
@@ -15746,7 +15800,11 @@ mod tests {
                         .iter()
                         .any(|live| live.process_key == old.process_key)
                 }));
-                assert!(prior.iter().all(|old| old.pane != master.pane));
+                assert!(
+                    prior
+                        .iter()
+                        .all(|old| old.server_key != master.server_key || old.pane != master.pane)
+                );
                 assert!(!fs::read_to_string(&state_path).unwrap().contains(prompt));
             }
             println!("MASTER_START_SMOKE_NEW_AND_REUSED");
@@ -15873,6 +15931,8 @@ mod tests {
             "ambiguous_before",
             "ambiguous_after",
             "wrong_pane",
+            "wrong_server",
+            "server_race",
             "identity_race",
         ] {
             let (_directory, harness, mut router) = master_fixture();
@@ -15883,6 +15943,15 @@ mod tests {
                     "ambiguous_before" => h.agents = vec![ready[0].clone(), ready[0].clone()],
                     "ambiguous_after" => h.started_agents.as_mut().unwrap().push(ready[0].clone()),
                     "wrong_pane" => h.started_agents.as_mut().unwrap()[0]["pane"] = json!("%9"),
+                    "wrong_server" => {
+                        h.started_agents.as_mut().unwrap()[0]["server_key"] =
+                            json!("different-server")
+                    }
+                    "server_race" => {
+                        let mut changed = ready;
+                        changed[0]["server_key"] = json!("different-server");
+                        h.after_read = Some(changed);
+                    }
                     _ => {
                         let mut changed = ready;
                         changed[0]["process_key"] = json!("replacement");

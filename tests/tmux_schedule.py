@@ -193,32 +193,33 @@ def main():
             return set(subprocess.check_output(tmux + ['list-panes', '-a', '-F', '#{pane_id}'],
                                                env=env, text=True).splitlines())
 
-        def pane_location(pane):
-            return subprocess.check_output(tmux + [
+        def pane_location(pane, transport=None):
+            return subprocess.check_output((transport or tmux) + [
                 'display-message', '-p', '-t', pane,
                 '#{socket_path}\t#{session_id}\t#{session_name}\t#{session_attached}'],
                 env=env, text=True).strip().split('\t')
 
         def assert_managed(agent, project):
-            actual_socket, session, name, attached = pane_location(agent['pane'])
-            assert actual_socket == socket, agent
-            assert name == 'muxscope-managed' and attached == '0', (name, attached)
+            transport = tmux_mcp.physical_tmux(agent)
+            actual_socket, session, name, attached = pane_location(agent['pane'], transport)
+            assert actual_socket == transport[-1] and actual_socket != socket, agent
+            assert attached == '0', (name, attached)
             assert agent['project'] == project, agent
-            owner = subprocess.check_output(tmux + [
+            owner = subprocess.check_output(transport + [
                 'show-options', '-qv', '-t', session, '@muxscope_storage'],
                 env=env, text=True).strip()
-            metadata = json.loads(subprocess.check_output(tmux + [
+            metadata = json.loads(subprocess.check_output(transport + [
                 'show-options', '-pqv', '-t', agent['pane'], '@muxscope_launch'],
                 env=env, text=True))
             assert owner.startswith('v1-') and metadata['owner'] == owner, metadata
             assert metadata['project'] == project, metadata
-            pid = subprocess.check_output(tmux + [
+            pid = subprocess.check_output(transport + [
                 'display-message', '-p', '-t', agent['pane'], '#{pane_pid}'],
                 env=env, text=True).strip()
             assert metadata['pid'] == int(pid), metadata
             start = Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[19]
             assert metadata['start'] == start, metadata
-            return session
+            return actual_socket
 
         def assert_native_arguments(agent, arguments):
             launches = [json.loads(line) for line in launch_log.read_text().splitlines()]
@@ -230,10 +231,11 @@ def main():
             records = schedule('history', '--id', identifier)
             receipt = next(record['receipt'] for record in records
                            if record['receipt']['session_id'] == agent['session_id'])
-            target = subprocess.check_output(tmux + [
+            target = subprocess.check_output(tmux_mcp.physical_tmux(agent) + [
                 'display-message', '-p', '-t', agent['pane'],
                 '#{session_id}:#{window_id}.#{pane_id}'], env=env, text=True).strip()
             assert receipt['target'] == target, receipt
+            assert receipt['server_key'] == agent['server_key'], receipt
             assert receipt['tmux_session'] == agent['project'], receipt
 
         def transcript(session_id):
@@ -315,8 +317,8 @@ def main():
                 assert_receipt('resume', resumed)
                 assert resumed['pid'] != current['pid'], 'Resume reused dead process identity'
                 assert_native_arguments(resumed, ['--resume', str(session_file)])
-                assert placement < pane_set(), 'Resume did not preserve existing tmux placement'
-                assert resumed['pane'] not in placement, 'Resume reused an existing project pane'
+                assert placement == pane_set(), 'Resume changed public tmux placement'
+                assert resumed['server_key'] != current['server_key'], 'Resume reused the public server'
                 assert subprocess.check_output(
                     tmux + ['list-windows', '-t', '=owned-placement', '-F', '#{window_id}'],
                     env=env, text=True).splitlines() == placement_windows
@@ -476,7 +478,7 @@ def main():
                 assert once_request['_owned_received_at'] >= one_at.timestamp(), 'One-off fired early'
                 current = wait_for(lambda: ready(session_id), 'One-time reply did not finish')
                 wait_for(lambda: f'OWNED_CRON_CONFIRMED_{once_request["_owned_number"]}' in
-                         subprocess.check_output(tmux + ['capture-pane', '-p', '-t', current['pane']],
+                         subprocess.check_output(tmux_mcp.physical_tmux(current) + ['capture-pane', '-p', '-t', current['pane']],
                                                  env=env, text=True),
                          'One-time nudge reply was not rendered')
                 schedule('stop')
@@ -577,7 +579,7 @@ def main():
                         rpc.process.terminate()
                         rpc.process.wait(timeout=10)
                 finally:
-                    subprocess.run(tmux + ['kill-server'], env=env, capture_output=True)
+                    tmux_mcp.cleanup_servers(socket, env)
                     server.shutdown()
                     server.server_close()
                     thread.join(timeout=5)

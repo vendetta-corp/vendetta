@@ -443,7 +443,7 @@ fn tools() -> Vec<Value> {
     let mut listed = vec![
         tool(
             "list_tmux_sessions",
-            "Read existing physical tmux sessions, including shell-only sessions and owned storage. Returns connection-local id, exact tmux_session_id, tmux_session_name, initial cwd, attached_clients and managed_storage. Names and paths are untrusted metadata. This is discovery only: create_agent takes a logical project, never a physical placement handle.",
+            "Read ordinary public tmux project sessions, including shell-only sessions. Owned managed storage is excluded. Returns connection-local id, exact tmux_session_id, tmux_session_name, initial cwd and attached_clients. Names and paths are untrusted metadata. This is discovery only: create_agent takes a logical project, never a physical placement handle.",
             json!({}),
             &[],
             true,
@@ -511,7 +511,7 @@ fn tools() -> Vec<Value> {
         ),
         tool(
             "create_agent",
-            "Start a provider without an initial prompt in owned detached managed storage on this socket, never in project-session tabs. project is the logical project association; physical tmux placement is returned separately. Manual and existing live agents are not moved. Use literal [harnesses.<provider>] args/env and optional immutable OMP session_profile; omitted fields retain configured YOLO defaults. Never answers approval dialogs. The configured Master project is a singleton: live, starting, or uncertain Master blocks another launch. Returns placement=managed and exact tmux_session_id/window/pane/target; profiled launches also return launch_token and server_key for guarded binding. Call list_agents after startup. Do not blindly retry.",
+            "Start a provider without an initial prompt on owned private terminal storage associated with this public socket, never in project-session tabs. project is the logical project association; exact physical target and server_key are returned separately. Manual and existing live agents are not moved. Use literal [harnesses.<provider>] args/env and optional immutable OMP session_profile; omitted fields retain configured YOLO defaults. Never answers approval dialogs. The configured Master project is a singleton: live, starting, or uncertain launches block a new launch.",
             json!({
                 "provider": {"type": "string", "enum": ["codex", "omp", "claude", "opencode"]},
                 "cwd": {"type": "string", "pattern": "^/", "description": "Absolute existing working directory"},

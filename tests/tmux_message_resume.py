@@ -144,28 +144,29 @@ def main():
         tmux = [str(root / 'bin/tmux'), '-S', socket]
         project = 'muxscope-message-resume'
 
-        def pane_location(pane):
-            return subprocess.check_output(tmux + [
+        def pane_location(pane, transport=None):
+            return subprocess.check_output((transport or tmux) + [
                 'display-message', '-p', '-t', pane,
                 '#{socket_path}\t#{session_id}\t#{session_name}\t#{session_attached}\t#{pane_pid}'],
                 env=env, text=True).strip().split('\t')
 
         def assert_managed(agent, logical_project):
-            actual_socket, session, name, attached, pid = pane_location(agent['pane'])
-            assert actual_socket == socket, agent
-            assert name == 'muxscope-managed' and attached == '0', (name, attached)
+            transport = tmux_mcp.physical_tmux(agent)
+            actual_socket, session, name, attached, pid = pane_location(agent['pane'], transport)
+            assert actual_socket == transport[-1] and actual_socket != socket, agent
+            assert attached == '0', (name, attached)
             assert agent['project'] == logical_project, agent
-            owner = subprocess.check_output(tmux + [
+            owner = subprocess.check_output(transport + [
                 'show-options', '-qv', '-t', session, '@muxscope_storage'],
                 env=env, text=True).strip()
-            metadata = json.loads(subprocess.check_output(tmux + [
+            metadata = json.loads(subprocess.check_output(transport + [
                 'show-options', '-pqv', '-t', agent['pane'], '@muxscope_launch'],
                 env=env, text=True))
             assert owner.startswith('v1-') and metadata['owner'] == owner, metadata
             assert metadata['project'] == logical_project and metadata['pid'] == int(pid), metadata
             start = Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[19]
             assert metadata['start'] == start, metadata
-            return session
+            return actual_socket
         rpc = None
         try:
             subprocess.run(tmux + ['new-session', '-d', '-s', project, '-x', '140', '-y', '40',
@@ -269,6 +270,7 @@ def main():
                 assert len(live) == 1 and live[0]['session_id'] == identities[0], live
                 storage = assert_managed(live[0], project)
                 assert assert_managed(masters[0], 'muxscope-owned-master') == storage
+                assert masters[0]['tmux_session_id'] != live[0]['tmux_session_id']
                 for index, expected in ((11, 'Owned General Master startup prompt.'),
                                         (13, 'Owned General Master reused prompt.')):
                     content = next(m for m in reversed(requests[index]['messages'])
@@ -277,14 +279,14 @@ def main():
                         block['text'] for block in content if block.get('type') == 'text']
                     assert texts.count(expected) == 1 and sum(text.count(expected) for text in texts) == 1, \
                         'General prompt was changed or duplicated'
-                master_cwd = subprocess.check_output(tmux + [
+                master_cwd = subprocess.check_output(tmux_mcp.physical_tmux(masters[0]) + [
                     'display-message', '-p', '-t', masters[0]['pane'], '#{pane_current_path}'],
                     env=env, text=True).strip()
                 assert master_cwd == str(root / 'master-project'), 'Master started in wrong directory'
                 master_env = Path(f'/proc/{masters[0]["pid"]}/environ').read_bytes().split(b'\0')
                 assert b'MUXSCOPE_MASTER_CWD=' + str(root / 'master-project').encode() in master_env
                 wait_for(lambda: 'OWNED_RESUME_CONFIRMED_14' in subprocess.check_output(
-                    tmux + ['capture-pane', '-p', '-t', masters[0]['pane']], env=env, text=True),
+                    tmux_mcp.physical_tmux(masters[0]) + ['capture-pane', '-p', '-t', masters[0]['pane']], env=env, text=True),
                     'Master did not render its General-chat reply')
                 history = call('list_history')['entries']
                 resumed = [entry for entry in history if entry['session_id'] == identities[0]]
@@ -294,7 +296,7 @@ def main():
                 assert resumed[0]['project'] == untouched[0]['project'] == project, history
                 target = live[0]['pane']
                 wait_for(lambda: 'OWNED_RESUME_CONFIRMED_11' in subprocess.check_output(
-                    tmux + ['capture-pane', '-p', '-t', target], env=env, text=True),
+                    tmux_mcp.physical_tmux(live[0]) + ['capture-pane', '-p', '-t', target], env=env, text=True),
                     'Resumed OMP did not render the real model response')
                 assert subprocess.run(tmux + ['has-session', '-t', '=' + project],
                                       env=env, capture_output=True).returncode != 0, \
@@ -313,8 +315,7 @@ def main():
         finally:
             if rpc is not None:
                 rpc.close()
-            subprocess.run(tmux + ['kill-server'], env=env, stdout=subprocess.DEVNULL,
-                           stderr=subprocess.DEVNULL, check=False)
+            tmux_mcp.cleanup_servers(socket, env)
             server.shutdown()
             server.server_close()
             thread.join(timeout=5)

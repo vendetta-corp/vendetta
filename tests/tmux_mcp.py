@@ -24,6 +24,28 @@ DEFAULT_ARGS = {
     'opencode': [],
 }
 
+OBSERVED_SERVERS = {}
+
+
+def physical_tmux(receipt):
+    """Use the physical server explicitly; never interpret a target on the public socket."""
+    socket, pid, start, _boot = receipt['server_key'].rsplit(',', 3)
+    assert process_start(pid) == start, 'Receipt names a replaced tmux server'
+    return ['tmux', '-S', socket]
+
+
+def cleanup_servers(socket, env):
+    for server in OBSERVED_SERVERS.pop(socket, set()):
+        physical, pid, start, _boot = server.rsplit(',', 3)
+        try:
+            if physical != socket and process_start(pid) == start:
+                subprocess.run(['tmux', '-S', physical, 'kill-server'], env=env,
+                               capture_output=True, timeout=10)
+        except FileNotFoundError:
+            pass
+    subprocess.run(['tmux', '-S', socket, 'kill-server'], env=env,
+                   capture_output=True, timeout=10)
+
 
 def assert_native_launch(launch, provider, arguments, *, native_args=None, native_env=None,
                          inherited_permission=None):
@@ -47,6 +69,7 @@ def atomic_json(path, value):
 class Rpc:
     def __init__(self, socket, env, stderr, drain, config=None):
         command = [str(BINARY), '--socket', socket]
+        self.socket = socket
         if config is not None:
             command += ['--config', str(config)]
         self.process = subprocess.Popen(command + ['mcp'],
@@ -88,6 +111,10 @@ class Rpc:
     def request(self, method, params=None):
         response = self.receive(self.send(method, params))
         assert 'error' not in response, response
+        value = response['result'].get('structuredContent', {})
+        for receipt in [value, *value.get('agents', [])]:
+            if receipt.get('server_key'):
+                OBSERVED_SERVERS.setdefault(self.socket, set()).add(receipt['server_key'])
         return response['result']
 
     def initialize(self):
@@ -306,21 +333,28 @@ while True:
             assert result['placement'] == 'managed', result
             assert result['project'] == project, result
             assert result['target'] == f'{result["tmux_session_id"]}:{result["window"]}.{result["pane"]}'
-            assert tmux('display-message', '-p', '-t', result['target'],
-                        '#{session_name}:#{session_attached}:#{socket_path}') == f'muxscope-managed:0:{socket}'
+            assert_private(result)
+
+        def assert_private(result):
+            transport = physical_tmux(result)
+            assert transport[-1] != socket, 'Managed terminal leaked onto the public server'
+            actual_socket, attached = subprocess.check_output(transport + [
+                'display-message', '-p', '-t', result['target'],
+                '#{socket_path}\t#{session_attached}'], env=env, text=True).strip().split('\t')
+            assert actual_socket == transport[-1] and attached == '0', result
 
         def manual_windows(session='fixtures'):
             return tmux('list-windows', '-t', session,
                         '-F', '#{window_id}:#{window_index}:#{window_name}:#{window_active}')
 
         def assert_managed_restore(result, launch, project):
-            assert tmux('display-message', '-p', '-t', result['target'],
-                        '#{session_name}:#{session_attached}:#{socket_path}') == f'muxscope-managed:0:{socket}'
+            assert_private(result)
             discovered = wait_for(
                 lambda: next((a for a in call('list_agents')['agents']
                               if a['pid'] == launch['pid']), None),
                 'restored agent was not discovered')
             assert discovered['project'] == project, discovered
+            assert discovered['server_key'] == result['server_key'], discovered
             assert result['target'] == (
                 f'{discovered["tmux_session_id"]}:{discovered["window"]}.{discovered["pane"]}')
 
@@ -576,16 +610,35 @@ while True:
                                       f'{provider} create did not execute fixture')
                     assert_native_launch(launch, provider, [])
                     assert launch['cwd'] == str(workdir), launch
-                    assert tmux('display-message', '-p', '-t', result['target'], '#{pane_id}') == launch['pane'], result
+                    assert subprocess.check_output(physical_tmux(result) + [
+                        'display-message', '-p', '-t', result['target'], '#{pane_id}'],
+                        env=env, text=True).strip() == launch['pane'], result
                     assert_managed(result, project)
                     discovered = wait_for(
                         lambda: next((a for a in call('list_agents')['agents']
                                       if a['pid'] == launch['pid']), None),
                         'new agent was not discoverable')
                     assert discovered['project'] == project, discovered
+                    assert discovered['server_key'] == result['server_key'], discovered
+                    repeated = call('list_agents')['agents']
+                    assert next(a for a in repeated if a['pid'] == launch['pid'])['id'] == discovered['id']
+                    assert len({(a['server_key'], a['pane'], a['pid']) for a in repeated}) == len(repeated)
+                    if provider == 'codex':
+                        assert any(a['pane'] == discovered['pane'] and
+                                   a['server_key'] != discovered['server_key'] for a in repeated), \
+                            'Fixture did not exercise duplicate numeric pane IDs'
+                    assert call('read_agent', {'id': discovered['id']})['id'] == discovered['id']
                     assert manual_windows() == preserved_windows, 'managed create changed manual windows'
                     wait_for(lambda: Path(launch['received']).exists(), 'created raw fixture was not ready')
                     assert Path(launch['received']).read_bytes() == b'', 'creation sent an unsolicited prompt'
+                    public_input = {name: path.read_bytes() for name, path in logs.items()}
+                    text = f'physical private input for {provider}'
+                    assert call('send_message', {'id': discovered['id'], 'text': text})['submitted']
+                    expected_private = b'\x1b[200~' + text.encode() + b'\x1b[201~\r'
+                    wait_for(lambda: Path(launch['received']).read_bytes() == expected_private,
+                             'Private input did not reach the exact physical terminal')
+                    assert all(path.read_bytes() == public_input[name] for name, path in logs.items()), \
+                        'Private input reached a same-numbered public terminal'
                     call('create_agent', {'provider': provider, 'cwd': str(workdir), 'project': project,
                                           'new_session_name': project}, error=True)
                     assert len(launches()) == count + 1, 'removed placement field launched another process'
@@ -843,9 +896,10 @@ while True:
                                       f'{provider} resume did not execute fixture')
                     assert_native_launch(launch, provider, argv)
                     assert launch['cwd'] == str(workdir), launch
-                    assert tmux('display-message', '-p', '-t', result['target'], '#{pane_id}') == launch['pane'], result
+                    assert subprocess.check_output(physical_tmux(result) + ['display-message', '-p',
+                        '-t', result['target'], '#{pane_id}'], env=env, text=True).strip() == launch['pane'], result
                     assert_managed_restore(result, launch, f'resumed-{provider}')
-                    assert launch['pane'] != archived['pane'], 'restore reused original pane'
+                    assert (result['server_key'], launch['pane']) != (archived['server'], archived['pane']), 'restore reused original pane'
                     assert manual_windows() == preserved_windows, 'managed resume changed manual windows'
                     wait_for(lambda: Path(launch['received']).exists(), 'resumed fixture was not ready')
                     assert Path(launch['received']).read_bytes() == b'', 'resume sent unsolicited input'
@@ -907,7 +961,7 @@ while True:
                             })
                             launch = wait_for(lambda: launches()[count] if len(launches()) > count else None,
                                               'configured fresh agent did not launch')
-                            configured_panes.append(launch['pane'])
+                            configured_panes.append(created)
                             assert_native_launch(
                                 launch, provider, [],
                                 native_args=native_args if provider == selected else None,
@@ -916,7 +970,8 @@ while True:
                             expected_env = (native_env or {}).get('MUXSCOPE_NATIVE_FIXTURE', inherited_env)
                             assert launch['fixture_env'] == (expected_env if provider == selected else inherited_env), launch
                             assert launch['cwd'] == str(workdir), launch
-                            assert tmux('display-message', '-p', '-t', created['target'], '#{pane_id}') == launch['pane']
+                            assert subprocess.check_output(physical_tmux(created) + ['display-message', '-p',
+                                '-t', created['target'], '#{pane_id}'], env=env, text=True).strip() == launch['pane']
                             assert_managed(created, f'configured-{selected}-{mode}-{provider}')
                             wait_for(lambda: Path(launch['received']).exists(), 'configured agent not ready')
                             assert Path(launch['received']).read_bytes() == b'', 'configured create replayed input'
@@ -932,14 +987,15 @@ while True:
                         restored = call('resume_agent', {'id': entry['id']})
                         launch = wait_for(lambda: launches()[count] if len(launches()) > count else None,
                                           'configured exact resume did not launch')
-                        configured_panes.append(launch['pane'])
+                        configured_panes.append(restored)
                         resume_args = ['resume' if selected == 'codex' else
                                        '--session' if selected == 'opencode' else '--resume', identity]
                         assert_native_launch(launch, selected, resume_args, native_args=native_args,
                                              native_env=native_env, inherited_permission=inherited_permission)
                         assert launch['fixture_env'] == expected_env, launch
                         assert launch['cwd'] == str(workdir), launch
-                        assert tmux('display-message', '-p', '-t', restored['target'], '#{pane_id}') == launch['pane']
+                        assert subprocess.check_output(physical_tmux(restored) + ['display-message', '-p',
+                            '-t', restored['target'], '#{pane_id}'], env=env, text=True).strip() == launch['pane']
                         assert_managed_restore(restored, launch, identity)
                         wait_for(lambda: Path(launch['received']).exists(), 'configured resume not ready')
                         assert Path(launch['received']).read_bytes() == b'', 'configured resume replayed input'
@@ -954,8 +1010,9 @@ while True:
                         rpc = default_rpc
                         tmux('set-environment', '-gu', 'OPENCODE_PERMISSION')
                         tmux('set-environment', '-gu', 'MUXSCOPE_NATIVE_FIXTURE')
-                        for pane in configured_panes:
-                            tmux('kill-pane', '-t', pane)
+                        for receipt in configured_panes:
+                            subprocess.run(physical_tmux(receipt) + ['kill-pane', '-t', receipt['target']],
+                                           env=env, check=True)
                 print('PASS literal native args/env, independent field/provider defaults, empty overrides, inheritance and exact restore')
 
                 older = tmux('new-session', '-d', '-s', 'aaa-recency', '-P',
@@ -1061,7 +1118,7 @@ while True:
                     assert discovered['window'] == result['window'] and discovered['pane'] == result['pane']
                     assert_managed(result, project)
                     assert discovered['project'] == project, discovered
-                    assert result['tmux_session_id'] != session_id, result
+                    assert result['server_key'] != server, result
                     assert_native_launch(launch, 'codex', [])
                     assert launch['cwd'] == str(workdir), launch
                     wait_for(lambda: Path(launch['received']).exists(), 'placed raw fixture was not ready')
@@ -1072,7 +1129,7 @@ while True:
                 placed = placement('independent.project.label')
                 automatic = placement('selected-renamed')
                 assert automatic['window'] != placed['window'], 'managed create clobbered a window'
-                assert automatic['tmux_session_id'] == placed['tmux_session_id']
+                assert automatic['tmux_session_id'] != placed['tmux_session_id']
                 assert manual_windows(session_id) == preserved_windows
                 assert tmux('list-panes', '-s', '-t', session_id,
                             '-F', '#{pane_id}:#{pane_pid}:#{window_id}:#{window_active}') == preserved
@@ -1092,7 +1149,7 @@ while True:
                                   'Original-shell restore did not launch')
                 assert_managed_restore(restored, launch, 'selected-renamed')
                 assert_native_launch(launch, 'codex', ['resume', archived['session_id']])
-                assert launch['pane'] != original_pane, 'Restore reused an available original shell'
+                assert (restored['server_key'], launch['pane']) != (server, original_pane), 'Restore reused an available original shell'
                 wait_for(lambda: Path(launch['received']).exists(), 'Restored raw fixture was not ready')
                 assert Path(launch['received']).read_bytes() == b'', 'Restore submitted unsolicited input'
                 assert manual_windows(session_id) == preserved_windows, (preserved_windows, manual_windows(session_id))
@@ -1252,6 +1309,10 @@ while True:
                     'name': 'list_tmux_sessions', 'arguments': {},
                 })['structuredContent']['sessions']
                 old_session = next(s for s in old_sessions if s['tmux_session_id'] == '$0')
+                managed_before = {
+                    a['pid']: a for a in rpc.request('tools/call', {
+                        'name': 'list_agents', 'arguments': {}})['structuredContent']['agents']
+                    if a['managed']}
                 tmux('detach-client', '-t', os.ttyname(slave))
                 client.wait(timeout=5)
                 client = None
@@ -1262,9 +1323,18 @@ while True:
                              'owned tmux server did not finish shutting down')
                 finally:
                     os.close(server_fd)
+                absent_public = rpc.request('tools/call', {
+                    'name': 'list_agents', 'arguments': {}})['structuredContent']['agents']
+                assert {a['pid'] for a in absent_public} == set(managed_before)
+                assert all(a['id'] == managed_before[a['pid']]['id'] for a in absent_public), \
+                    'Public server exit invalidated private handles'
                 replacement_id = tmux('-f', '/dev/null', 'new-session', '-d', '-s', 'replacement-server',
                                       '-P', '-F', '#{session_id}', 'sleep', '600')
                 assert replacement_id == old_session['tmux_session_id'], 'fixture did not reuse old tmux ID'
+                restarted_public = rpc.request('tools/call', {
+                    'name': 'list_agents', 'arguments': {}})['structuredContent']['agents']
+                assert all(a['id'] == managed_before[a['pid']]['id'] for a in restarted_public), \
+                    'Public numeric ID reuse rebound a private handle'
                 rejected = rpc.request('tools/call', {
                     'name': 'create_agent', 'arguments': {
                         'provider': 'codex', 'cwd': str(workdir), 'project': 'must-not-create',
@@ -1294,7 +1364,7 @@ while True:
                     client.wait(timeout=5)
             # This socket lives in our unique temporary directory. No external
             # server is ever accepted, inspected, detached, or killed.
-            subprocess.run([*prefix, 'kill-server'], env=env, capture_output=True, timeout=5)
+            cleanup_servers(socket, env)
             os.close(master)
             os.close(slave)
 

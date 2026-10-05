@@ -12,6 +12,8 @@ use crate::codex::Agent;
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Pane {
+    pub server: String,
+    pub scope: Option<String>,
     pub session: String,
     pub session_name: String,
     pub managed_project: Option<String>,
@@ -44,11 +46,57 @@ pub fn is_shell(command: &str) -> bool {
 }
 
 impl Pane {
+    pub fn namespace(&self) -> &str {
+        self.scope
+            .as_deref()
+            .unwrap_or_else(|| crate::history::server_namespace(&self.server))
+    }
+
+    pub fn location(&self) -> TerminalRef {
+        TerminalRef::new(
+            self.server.clone(),
+            format!("{}:{}.{}", self.session, self.window, self.id),
+        )
+    }
+
+    pub fn tmux(&self) -> Result<Tmux> {
+        self.location().tmux()
+    }
+
     /// Logical project for managed agents; physical session for manual panes.
     pub fn project(&self) -> &str {
         self.managed_project
             .as_deref()
             .unwrap_or(&self.session_name)
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct TerminalRef {
+    pub server: String,
+    pub target: String,
+}
+
+impl TerminalRef {
+    pub fn new(server: String, target: String) -> Self {
+        Self { server, target }
+    }
+
+    pub fn tmux(&self) -> Result<Tmux> {
+        let (socket, _, start, boot) = crate::history::server_parts(&self.server)
+            .context("Missing exact physical server identity")?;
+        ensure!(
+            !start.is_empty() && boot.is_some(),
+            "Incomplete physical server lifetime"
+        );
+        let tmux = Tmux {
+            socket: PathBuf::from(socket),
+        };
+        ensure!(
+            tmux.server_running()? && tmux.server_key()? == self.server,
+            "Physical terminal server changed"
+        );
+        Ok(tmux)
     }
 }
 
@@ -72,6 +120,12 @@ pub(crate) struct LaunchReceipt {
     pub target: String,
     pub server_key: String,
     pub launch_token: Option<String>,
+}
+
+impl LaunchReceipt {
+    pub fn location(&self) -> TerminalRef {
+        TerminalRef::new(self.server_key.clone(), self.target.clone())
+    }
 }
 
 #[derive(Deserialize, Serialize)]
@@ -274,17 +328,15 @@ impl ResumeGuard {
             session,
         ]);
         let guard = Self::at(&resume_store()?, &key)?;
-        if tmux.server_running()? {
-            let mut panes = tmux.panes()?;
-            crate::codex::Monitor::default().refresh(&mut panes);
-            ensure!(
-                !panes
-                    .iter()
-                    .flat_map(|pane| &pane.agents)
-                    .any(|agent| agent.provider == provider && agent.session_id == session),
-                "Conversation is already running"
-            );
-        }
+        let mut panes = tmux.panes()?;
+        crate::codex::Monitor::default().refresh(&mut panes);
+        ensure!(
+            !panes
+                .iter()
+                .flat_map(|pane| &pane.agents)
+                .any(|agent| agent.provider == provider && agent.session_id == session),
+            "Conversation is already running"
+        );
         Ok(guard)
     }
 
@@ -322,8 +374,8 @@ impl ResumeGuard {
         save_launch_value(&self.path, &ResumeIntent { receipt: None })
     }
 
-    fn record(&self, tmux: &Tmux, target: &str) -> Result<()> {
-        let receipt = tmux.master_receipt(target)?;
+    fn record(&self, tmux: &Tmux, receipt: &LaunchReceipt) -> Result<()> {
+        let receipt = tmux.master_receipt(&receipt.location())?;
         save_launch_value(
             &self.path,
             &ResumeIntent {
@@ -343,7 +395,7 @@ impl Tmux {
         base_len: usize,
     ) -> Result<LaunchReceipt> {
         let receipt = self.launch_command(cwd, destination, command)?;
-        let root = self.master_receipt(&receipt.target)?;
+        let root = self.master_receipt(&receipt.location())?;
         let saved = SavedLaunch {
             provider: provider.into(),
             cwd: cwd.into(),
@@ -384,7 +436,7 @@ impl Tmux {
                 &saved,
             )?;
             save_launch_value(
-                &conversation_launch_path(&entry.server, &entry.provider, &entry.session_id)?,
+                &conversation_launch_path(entry.namespace(), &entry.provider, &entry.session_id)?,
                 &saved,
             )?;
         }
@@ -407,7 +459,26 @@ impl Tmux {
                 PathBuf::from(String::from_utf8_lossy(&output.stdout).trim())
             }
         };
+        let socket = crate::managed::scope_for_socket(&socket)?
+            .unwrap_or(crate::managed::canonical_socket(&socket)?);
         Ok(Self { socket })
+    }
+
+    pub fn server_key(&self) -> Result<String> {
+        if self.server_running()? {
+            let raw = self.call(&["display-message", "-p", "#{socket_path},#{pid}"])?;
+            let key = crate::history::server_identity(raw.trim());
+            ensure!(
+                crate::history::server_parts(&key).is_some(),
+                "Missing server lifetime"
+            );
+            Ok(key)
+        } else {
+            Ok(crate::managed::canonical_socket(&self.socket)?
+                .to_str()
+                .context("Non-UTF8 socket")?
+                .to_owned())
+        }
     }
 
     /// tmux leaves its socket inode behind after a clean server shutdown.
@@ -442,6 +513,24 @@ impl Tmux {
     }
 
     pub fn panes(&self) -> Result<Vec<Pane>> {
+        if crate::managed::scope_for_socket(&self.socket)?.is_some() {
+            return self.raw_panes();
+        }
+        let mut panes = if self.server_running()? {
+            self.raw_panes()?
+        } else {
+            Vec::new()
+        };
+        if let Some(backing) = crate::managed::backing(self, false)? {
+            panes.extend(backing.raw_panes()?);
+        }
+        Ok(panes)
+    }
+
+    pub fn raw_panes(&self) -> Result<Vec<Pane>> {
+        let server = self.server_key()?;
+        let scope = crate::managed::scope_for_socket(&self.socket)?
+            .map(|socket| socket.to_string_lossy().into_owned());
         // A literal separator, not a shell-escaped or tmux-escaped tab.
         let format = [
             "session_id",
@@ -462,11 +551,42 @@ impl Tmux {
             "pane_title",
             "@muxscope_storage",
             "@muxscope_launch",
+            "@muxscope_projection",
         ]
         .map(|s| format!("#{{{s}}}"))
         .join("\x1f");
-        let raw = self.call(&["list-panes", "-a", "-F", &format])?;
-        raw.lines().map(parse_pane).collect()
+        // Private servers intentionally survive their last session. tmux
+        // rejects list-panes without any target, so guard enumeration in the
+        // same command queue rather than treating an arbitrary error as empty.
+        let raw = self.call(&[
+            "if-shell",
+            "-F",
+            "#{session_id}",
+            &crate::managed::queue(&["list-panes", "-a", "-F", &format]),
+        ])?;
+        let mut panes = Vec::new();
+        for line in raw.lines() {
+            let fields: Vec<_> = line.split('\x1f').collect();
+            ensure!(fields.len() == 19, "Invalid physical pane record");
+            let mut pane = parse_pane_fields(&fields[..18])?;
+            if crate::projections::is_artifact(fields[18], &server, &pane) {
+                continue;
+            }
+            if (scope.is_some() || !fields[16].is_empty()) && pane.managed_project.is_none() {
+                continue;
+            }
+            pane.server = server.clone();
+            pane.scope = scope.clone();
+            if let Some(project) = &pane.managed_project {
+                pane.session_name = project.clone();
+            }
+            panes.push(pane);
+        }
+        ensure!(
+            self.server_key()? == server,
+            "Physical server changed during discovery"
+        );
+        Ok(panes)
     }
 
     pub fn preview(&self, pane: &str) -> Result<crate::preview::Preview> {
@@ -507,6 +627,34 @@ impl Tmux {
         Ok(())
     }
 
+    pub fn open(&self, client: Option<&str>, location: &TerminalRef) -> Result<()> {
+        let physical = location.tmux()?;
+        let pane = physical
+            .raw_panes()?
+            .into_iter()
+            .find(|pane| pane.location() == *location);
+        if let Some(pane) = pane
+            && pane.managed_project.is_some()
+        {
+            return crate::projections::open(self, client, &pane);
+        }
+        ensure!(
+            self.server_key()? == location.server,
+            "Foreign public terminal"
+        );
+        if client.is_some() {
+            self.jump(client, &location.target)
+        } else {
+            let status = self
+                .command()
+                .env_remove("TMUX")
+                .args(["attach-session", "-t", &location.target])
+                .status()?;
+            ensure!(status.success(), "Terminal attachment failed");
+            Ok(())
+        }
+    }
+
     pub fn open_project(&self, entry: &crate::history::Entry) -> Result<String> {
         ensure!(
             !entry.project.is_empty()
@@ -517,7 +665,7 @@ impl Tmux {
         let socket_and_pid = self.call(&["display-message", "-p", "#{socket_path},#{pid}"])?;
         let server = crate::history::server_identity(socket_and_pid.trim());
         ensure!(
-            !server.is_empty() && crate::history::same_server(&server, &entry.server),
+            !server.is_empty() && crate::history::server_namespace(&server) == entry.namespace(),
             "This history belongs to a different tmux socket"
         );
         let sessions = self.call(&["list-sessions", "-F", "#{session_id}\x1f#{session_name}"])?;
@@ -564,7 +712,7 @@ impl Tmux {
         Ok(target.to_owned())
     }
 
-    pub fn restore(&self, entry: &crate::history::Entry) -> Result<String> {
+    pub fn restore(&self, entry: &crate::history::Entry) -> Result<LaunchReceipt> {
         let mut entry = entry.clone();
         recover_metadata(&mut entry)?;
         let socket_and_pid = self
@@ -580,9 +728,7 @@ impl Tmux {
                 .to_owned(),
         };
         ensure!(
-            !server.is_empty()
-                && crate::history::server_namespace(&server)
-                    == crate::history::server_namespace(&entry.server),
+            !server.is_empty() && crate::history::server_namespace(&server) == entry.namespace(),
             "This history belongs to a different tmux socket"
         );
         let guard = ResumeGuard::acquire(self, &entry.provider, &entry.session_id)?;
@@ -608,8 +754,8 @@ impl Tmux {
                 &command,
                 base_len,
             )?;
-            guard.record(self, &receipt.target)?;
-            return Ok(receipt.target);
+            guard.record(self, &receipt)?;
+            return Ok(receipt);
         }
         let resume = resume_arguments(&entry)?;
         let policy = crate::harnesses::policy(&entry.provider)?;
@@ -642,8 +788,8 @@ impl Tmux {
             &command,
             base_len,
         )?;
-        guard.record(self, &receipt.target)?;
-        Ok(receipt.target)
+        guard.record(self, &receipt)?;
+        Ok(receipt)
     }
 
     /// Start in detached managed storage without touching existing panes.
@@ -655,7 +801,7 @@ impl Tmux {
         session: &str,
         arguments: &[&str],
         session_id: Option<&str>,
-    ) -> Result<String> {
+    ) -> Result<LaunchReceipt> {
         let guard = session_id
             .map(|id| ResumeGuard::acquire(self, provider, id))
             .transpose()?;
@@ -689,8 +835,8 @@ impl Tmux {
                 guard.claim()?;
                 let receipt =
                     self.remember_launch(provider, cwd, destination, &command, base_len)?;
-                guard.record(self, &receipt.target)?;
-                return Ok(receipt.target);
+                guard.record(self, &receipt)?;
+                return Ok(receipt);
             }
         }
         let profile = session_id
@@ -734,9 +880,9 @@ impl Tmux {
         }
         let receipt = self.remember_launch(provider, cwd, destination, &command, base_len)?;
         if let Some(guard) = &guard {
-            guard.record(self, &receipt.target)?;
+            guard.record(self, &receipt)?;
         }
-        Ok(receipt.target)
+        Ok(receipt)
     }
 
     /// Resolve an exact selected session to its logical project, or use a project
@@ -747,7 +893,7 @@ impl Tmux {
         cwd: &str,
         destination: LaunchDestination<'_>,
         arguments: &[&str],
-    ) -> Result<String> {
+    ) -> Result<LaunchReceipt> {
         let policy = crate::harnesses::policy(provider)?;
         let executable = provider_executable(provider, Path::new(cwd))?;
         let mut command = Vec::with_capacity(
@@ -760,9 +906,7 @@ impl Tmux {
         );
         let base_len = command.len();
         command.extend_from_slice(arguments);
-        Ok(self
-            .remember_launch(provider, cwd, destination, &command, base_len)?
-            .target)
+        self.remember_launch(provider, cwd, destination, &command, base_len)
     }
 
     pub(crate) fn launch_profile(
@@ -843,7 +987,9 @@ impl Tmux {
                     "Selected tmux server changed; refresh session discovery"
                 );
                 let panes = self.panes()?;
-                let mut selected = panes.iter().filter(|pane| pane.session == *session_id);
+                let mut selected = panes
+                    .iter()
+                    .filter(|pane| pane.server == *server && pane.session == *session_id);
                 let first = selected
                     .next()
                     .context("Selected tmux session disappeared; refresh session discovery")?;
@@ -875,7 +1021,7 @@ impl Tmux {
         self.ensure_master_absent(project)?;
         guard.claim(project)?;
         let receipt = self.launch_command_unchecked(cwd, destination, command)?;
-        let master = self.master_receipt(&receipt.target)?;
+        let master = self.master_receipt(&receipt.location())?;
         ensure!(
             master.server == receipt.server_key,
             "Master server changed after launch; do not replay"
@@ -885,9 +1031,6 @@ impl Tmux {
     }
 
     pub(crate) fn ensure_master_absent(&self, project: &str) -> Result<()> {
-        if !self.server_running()? {
-            return Ok(());
-        }
         let mut panes = self.panes()?;
         crate::codex::Monitor::default().refresh(&mut panes);
         let processes = crate::codex::processes();
@@ -898,15 +1041,16 @@ impl Tmux {
         ensure_master_panes_absent(project, panes.iter(), &processes)
     }
 
-    pub(crate) fn master_receipt(&self, target: &str) -> Result<crate::master_start::Receipt> {
-        let raw = self.call(&["display-message", "-p", "#{socket_path},#{pid}"])?;
-        let server = crate::history::server_identity(raw.trim());
-        let panes = self.panes()?;
+    pub(crate) fn master_receipt(
+        &self,
+        location: &TerminalRef,
+    ) -> Result<crate::master_start::Receipt> {
+        let physical = location.tmux()?;
+        let server = location.server.clone();
+        let panes = physical.raw_panes()?;
         let pane = panes
             .iter()
-            .find(|pane| {
-                !pane.dead && format!("{}:{}.{}", pane.session, pane.window, pane.id) == target
-            })
+            .find(|pane| !pane.dead && pane.location() == *location)
             .context("Master launch target disappeared; startup is uncertain")?;
         let pane_start = crate::codex::process_start(pane.pid);
         ensure!(
@@ -914,7 +1058,7 @@ impl Tmux {
             "Master pane process identity unavailable"
         );
         Ok(crate::master_start::Receipt {
-            target: target.into(),
+            target: location.target.clone(),
             server,
             pane_pid: pane.pid,
             pane_start,
@@ -924,7 +1068,7 @@ impl Tmux {
     /// Observation may settle only the exact recorded launch after its provider
     /// has a ready conversation. Contention or errors keep the durable fence;
     /// discovery must never adopt a different process or replay a launch.
-    pub(crate) fn observe_master_start(&self, server: &str, panes: &[Pane]) {
+    pub(crate) fn observe_master_start(&self, _server: &str, panes: &[Pane]) {
         let Ok(Some(project)) = crate::master_start::project(&self.socket) else {
             return;
         };
@@ -952,9 +1096,8 @@ impl Tmux {
         if !guard.pending().unwrap_or(true) {
             return;
         }
-        let target = format!("{}:{}.{}", pane.session, pane.window, pane.id);
-        if let Ok(receipt) = self.master_receipt(&target)
-            && receipt.server == server
+        if let Ok(receipt) = self.master_receipt(&pane.location())
+            && receipt.server == pane.server
             && receipt.pane_pid == pane.pid
         {
             let _ = guard.confirm(&receipt);
@@ -1312,12 +1455,19 @@ fn provider_executable(provider: &str, cwd: &Path) -> Result<PathBuf> {
     bail!("The {provider} executable is not available in PATH")
 }
 
+#[cfg(test)]
 fn parse_pane(line: &str) -> Result<Pane> {
     let p: Vec<_> = line.split('\x1f').collect();
+    parse_pane_fields(&p)
+}
+
+fn parse_pane_fields(p: &[&str]) -> Result<Pane> {
     if p.len() != 16 && p.len() != 18 {
         bail!("Invalid tmux pane record");
     }
     Ok(Pane {
+        server: String::new(),
+        scope: None,
         session: p[0].into(),
         session_name: p[1].into(),
         managed_project: if p.len() == 18 {
@@ -1631,6 +1781,7 @@ mod tests {
     fn exited_entry(cwd: &Path) -> crate::history::Entry {
         crate::history::Entry {
             server: "fixture".into(),
+            scope: None,
             pane: "%1".into(),
             tmux_session: "$1".into(),
             provider: "codex".into(),

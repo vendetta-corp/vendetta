@@ -525,14 +525,20 @@ def main():
 
                 def assert_managed(agent, project):
                     assert agent['project'] == project, agent
-                    assert subprocess.check_output(tmux + [
+                    tmux_mcp.OBSERVED_SERVERS.setdefault(socket, set()).add(agent['server_key'])
+                    transport = tmux_mcp.physical_tmux(agent)
+                    assert transport[-1] != socket, 'Managed agent is on the public server'
+                    assert subprocess.check_output(transport + [
                         'display-message', '-p', '-t', agent['pane'],
-                        '#{session_name}:#{session_attached}:#{socket_path}'],
-                        env=env, text=True).strip() == f'muxscope-managed:0:{socket}'
+                        '#{session_attached}:#{socket_path}'],
+                        env=env, text=True).strip() == f'0:{transport[-1]}'
 
-                def ready(pane):
+                def ready(pane, server_key=None):
                     return next((a for a in call('list_agents')['agents']
-                                 if a['pane'] == pane and a['state'] in ('idle', 'input')), None)
+                                 if a['pane'] == pane
+                                 and (a['server_key'] == server_key if server_key else
+                                      a['server_key'].rsplit(',', 3)[0] == socket)
+                                 and a['state'] in ('idle', 'input')), None)
 
                 for index, pane in enumerate(panes, 1):
                     agent = wait_for(lambda: ready(pane), 'Owned seed not ready')
@@ -690,7 +696,7 @@ def main():
                 wait_for(lambda: any(m == 'sendMessage' and 'OWNED_LIFECYCLE_REPLY_3' in p['text']
                                      for m, p in api_requests), 'Resumed final not delivered')
                 assert resumed['pid'] != target['pid']
-                assert resumed['pane'] != target['pane'], 'Restore reused the original manual pane'
+                assert (resumed['server_key'], resumed['pane']) != (target['server_key'], target['pane']), 'Restore reused the original manual pane'
                 assert_managed(resumed, 'lifecycle')
                 assert manual_windows('lifecycle') == preserved_windows, 'Restore changed manual project windows'
                 assert len(model_requests) == 3, 'Prompt was replayed'
@@ -873,7 +879,7 @@ def main():
                 assert final['message_id'] != receipt
                 assert final['message_thread_id'] == thread_id
                 assert not any(task in final['text'] for task in TODO_TASKS)
-                wait_for(lambda: ready(resumed['pane']), 'Native todo turn did not finish')
+                wait_for(lambda: ready(resumed['pane'], resumed['server_key']), 'Native todo turn did not finish')
 
                 # /todo reads the native plan without a model turn or transcript mutation.
                 before_read = {p: p.read_bytes() for p in (root / 'sessions').rglob('*.jsonl')}
@@ -954,7 +960,7 @@ def main():
                                          and f'OWNED_LIFECYCLE_REPLY_{number}' in payload['text']
                                          for method, payload in api_requests[api_start:]),
                              'Document native model final was not delivered')
-                    wait_for(lambda: ready(resumed['pane']), 'Document native turn did not finish')
+                    wait_for(lambda: ready(resumed['pane'], resumed['server_key']), 'Document native turn did not finish')
                     # Native todo reminders may cause additional model requests;
                     # the owner-authored document prompt must still occur exactly once.
                     assert user_texts(model_requests[-1]).count(prompt) == 1, 'Document prompt replayed'
@@ -1061,7 +1067,7 @@ def main():
                                      and f'OWNED_LIFECYCLE_REPLY_{heic_request_start + 1}' in payload['text']
                                      for method, payload in api_requests[heic_api_start:]),
                          'Album model final was not delivered')
-                wait_for(lambda: ready(resumed['pane']), 'Grouped HEIC native input did not finish')
+                wait_for(lambda: ready(resumed['pane'], resumed['server_key']), 'Grouped HEIC native input did not finish')
                 assert document_downloads[heic_download_start:] == heic_ids
                 assert [(payload['message_id'], payload['reaction'])
                         for method, payload in api_requests[heic_api_start:]
@@ -1164,7 +1170,7 @@ def main():
                                          and f'OWNED_LIFECYCLE_REPLY_{request_start + 1}' in payload['text']
                                          for method, payload in api_requests[api_start:]),
                              'Native photo model final was not delivered')
-                    wait_for(lambda: ready(resumed['pane']), 'Native photo turn did not finish')
+                    wait_for(lambda: ready(resumed['pane'], resumed['server_key']), 'Native photo turn did not finish')
                     assert document_downloads[download_start:] == expected_ids
                     assert [(payload['message_id'], payload['reaction'])
                             for method, payload in api_requests[api_start:]
@@ -1661,7 +1667,7 @@ def main():
                 restored = wait_for(lambda: wizard_agent('wizard-project'), 'Profiled conversation did not restore')
                 assert restored['session_id'] == created['session_id']
                 assert restored['pid'] != created['pid']
-                assert restored['pane'] != created['pane'], 'Profile restore reused original managed pane'
+                assert (restored['server_key'], restored['pane']) != (created['server_key'], created['pane']), 'Profile restore reused original managed pane'
                 assert_managed(restored, 'wizard-project')
                 assert manual_windows(project_session_id) == project_windows
                 wait_for(lambda: len(model_requests) == baseline + 2, 'Profiled resume missed model')
@@ -1684,7 +1690,7 @@ def main():
                                            and t['destination'] and not t['pending']
                                            for t in status().get('topics', []))), None),
                                    'Second project conversation did not bind')
-                assert sibling['tmux_session_id'] == restored['tmux_session_id']
+                assert sibling['tmux_session_id'] != restored['tmux_session_id']
                 assert sibling['pane'] != restored['pane']
                 assert_managed(sibling, 'wizard-project')
                 assert manual_windows(project_session_id) == project_windows
@@ -1973,8 +1979,7 @@ def main():
                 print((root / 'smoke.log').read_text())
             if rpc is not None:
                 rpc.close()
-            subprocess.run(tmux + ['kill-server'], env=env, stdout=subprocess.DEVNULL,
-                           stderr=subprocess.DEVNULL, check=False)
+            tmux_mcp.cleanup_servers(socket, env)
             for server in servers:
                 server.shutdown()
                 server.server_close()

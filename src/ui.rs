@@ -5,7 +5,7 @@ use crate::{
     icons::{Icon, IconSet, PROVIDERS},
     keys::Action,
     preview::{Preview, Scroll},
-    tmux::{Pane, Tmux},
+    tmux::{Pane, TerminalRef, Tmux},
 };
 use anyhow::Result;
 use crossterm::{
@@ -49,20 +49,26 @@ struct Row {
 }
 
 impl Row {
-    fn target(&self, panes: &[Pane]) -> Option<String> {
+    fn target(&self, panes: &[Pane]) -> Option<TerminalRef> {
         let p = panes.get(self.pane?)?;
-        Some(match self.kind {
-            Kind::Session => {
-                return panes
-                    .iter()
-                    .find(|pane| pane.managed_project.is_none() && pane.session_name == self.label)
-                    .map(|pane| pane.session.clone());
-            }
-            Kind::Window => format!("{}:{}", p.session, p.window),
-            Kind::Pane => format!("{}:{}.{}", p.session, p.window, p.id),
-        })
+        Some(TerminalRef::new(
+            p.server.clone(),
+            match self.kind {
+                Kind::Session => {
+                    return panes
+                        .iter()
+                        .find(|pane| {
+                            pane.managed_project.is_none() && pane.session_name == self.label
+                        })
+                        .map(|pane| TerminalRef::new(pane.server.clone(), pane.session.clone()));
+                }
+                Kind::Window if p.managed_project.is_some() => return Some(p.location()),
+                Kind::Window => format!("{}:{}", p.session, p.window),
+                Kind::Pane => format!("{}:{}.{}", p.session, p.window, p.id),
+            },
+        ))
     }
-    fn rename_target(&self, panes: &[Pane]) -> Option<String> {
+    fn rename_target(&self, panes: &[Pane]) -> Option<TerminalRef> {
         let selected = panes.get(self.pane?)?;
         if self.kind == Kind::Session
             && panes
@@ -72,13 +78,21 @@ impl Row {
             return None;
         }
         if self.kind == Kind::Window
-            && panes
-                .iter()
-                .any(|pane| pane.window == selected.window && pane.project() != selected.project())
+            && panes.iter().any(|pane| {
+                pane.server == selected.server
+                    && pane.window == selected.window
+                    && pane.project() != selected.project()
+            })
         {
             return None;
         }
-        self.target(panes)
+        match self.kind {
+            Kind::Window => Some(TerminalRef::new(
+                selected.server.clone(),
+                format!("{}:{}", selected.session, selected.window),
+            )),
+            _ => self.target(panes),
+        }
     }
 }
 
@@ -86,7 +100,7 @@ fn project_key(project: &str, panes: &[Pane]) -> String {
     panes
         .iter()
         .find(|pane| pane.managed_project.is_none() && pane.session_name == project)
-        .map(|pane| pane.session.clone())
+        .map(|pane| format!("{:?}/{}", pane.server, pane.session))
         .unwrap_or_else(|| format!("archive-{project}"))
 }
 
@@ -107,18 +121,20 @@ fn archive_location(
 ) -> Option<(String, u32)> {
     if !entry.exited
         || entry.project.is_empty()
-        || !crate::history::same_server(&entry.server, server)
+        || !crate::history::same_server(entry.namespace(), server)
     {
         return None;
     }
     let index = entry.tab.split_once(':')?.0.parse::<u32>().ok()?;
     let project_panes = panes.iter().filter(|pane| pane.project() == entry.project);
-    if project_panes.clone().any(|pane| {
-        pane.managed_project.is_none()
-            && pane.window_index == index
-            && !pane.dead
-            && (!pane.agents.is_empty() || !crate::tmux::is_shell(&pane.command))
-    }) {
+    if entry.scope.is_none()
+        && project_panes.clone().any(|pane| {
+            pane.managed_project.is_none()
+                && pane.window_index == index
+                && !pane.dead
+                && (!pane.agents.is_empty() || !crate::tmux::is_shell(&pane.command))
+        })
+    {
         return None;
     }
     Some((project_key(&entry.project, panes), index))
@@ -167,10 +183,12 @@ enum SelectionScope {
     Project(String),
     Window {
         project: String,
+        server: String,
         session: String,
         window: String,
     },
     Pane {
+        server: String,
         session: String,
         pane: String,
     },
@@ -182,34 +200,45 @@ impl SelectionScope {
             Self::Project(project) => pane.project() == project,
             Self::Window {
                 project,
+                server,
                 session,
                 window,
-            } => pane.project() == project && pane.session == *session && pane.window == *window,
-            Self::Pane { session, pane: id } => pane.session == *session && pane.id == *id,
+            } => {
+                pane.server == *server
+                    && pane.project() == project
+                    && pane.session == *session
+                    && pane.window == *window
+            }
+            Self::Pane {
+                server,
+                session,
+                pane: id,
+            } => pane.server == *server && pane.session == *session && pane.id == *id,
         }
     }
 }
 
 #[derive(Clone)]
 struct Deletion {
-    targets: Vec<(Kind, String)>,
-    panes: Vec<(String, u32, String)>,
+    targets: Vec<(Kind, TerminalRef)>,
+    panes: Vec<(String, String, u32, String)>,
     entries: Vec<(crate::history::Entry, Vec<crate::lifecycle::TopicRef>)>,
     server: String,
     scopes: Vec<SelectionScope>,
-    scoped_members: Vec<(String, String, String, u32, String)>,
+    scoped_members: Vec<(String, String, String, String, u32, String)>,
 }
 
 impl Deletion {
     fn scope_members(
         scopes: &[SelectionScope],
         panes: &[Pane],
-    ) -> Vec<(String, String, String, u32, String)> {
+    ) -> Vec<(String, String, String, String, u32, String)> {
         let mut members: Vec<_> = panes
             .iter()
             .filter(|pane| scopes.iter().any(|scope| scope.contains(pane)))
             .map(|pane| {
                 (
+                    pane.server.clone(),
                     pane.session.clone(),
                     pane.id.clone(),
                     pane.project().to_owned(),
@@ -238,27 +267,36 @@ impl Deletion {
             anyhow::ensure!(
                 panes
                     .iter()
-                    .filter(|other| other.id == pane.id)
+                    .filter(|other| other.server == pane.server && other.id == pane.id)
                     .all(|other| Self::contains(&self.targets, other)),
                 "Selected pane belongs to an unselected linked project; select every linked membership"
             );
         }
         Ok(())
     }
-    fn contains(targets: &[(Kind, String)], pane: &Pane) -> bool {
-        targets.iter().any(|(kind, target)| match kind {
-            Kind::Session => *target == pane.session,
-            Kind::Window => *target == format!("{}:{}", pane.session, pane.window),
-            Kind::Pane => *target == format!("{}:{}.{}", pane.session, pane.window, pane.id),
+    fn contains(targets: &[(Kind, TerminalRef)], pane: &Pane) -> bool {
+        targets.iter().any(|(kind, location)| {
+            location.server == pane.server
+                && match kind {
+                    Kind::Session => location.target == pane.session,
+                    Kind::Window => location.target == format!("{}:{}", pane.session, pane.window),
+                    Kind::Pane => {
+                        location.target == format!("{}:{}.{}", pane.session, pane.window, pane.id)
+                    }
+                }
         })
     }
 
-    fn pane_keys(targets: &[(Kind, String)], panes: &[Pane]) -> Vec<(String, u32, String)> {
+    fn pane_keys(
+        targets: &[(Kind, TerminalRef)],
+        panes: &[Pane],
+    ) -> Vec<(String, String, u32, String)> {
         let mut keys: Vec<_> = panes
             .iter()
             .filter(|pane| Self::contains(targets, pane))
             .map(|pane| {
                 (
+                    pane.server.clone(),
                     pane.id.clone(),
                     pane.pid,
                     crate::codex::process_start(pane.pid),
@@ -272,7 +310,7 @@ impl Deletion {
 
     fn new(
         server: &str,
-        targets: Vec<(Kind, String)>,
+        targets: Vec<(Kind, TerminalRef)>,
         panes: &[Pane],
         entries: Vec<crate::history::Entry>,
     ) -> Result<Self> {
@@ -303,7 +341,10 @@ impl Deletion {
                 Kind::Window => "window",
                 Kind::Pane => "pane",
             };
-            text.push_str(&format!("Local {label}: {target}\n"));
+            text.push_str(&format!(
+                "Local {label}: {} ({})\n",
+                target.target, target.server
+            ));
         }
         for (entry, topics) in &self.entries {
             text.push_str(&format!(
@@ -368,7 +409,10 @@ impl Deletion {
         let mut pid = std::process::id();
         for _ in 0..128 {
             anyhow::ensure!(
-                !self.panes.iter().any(|(_, selected, _)| *selected == pid),
+                !self
+                    .panes
+                    .iter()
+                    .any(|(_, _, selected, _)| *selected == pid),
                 "Cannot close the chooser or an ancestor terminal"
             );
             let Some((parent, _)) = processes.get(&pid) else {
@@ -433,29 +477,30 @@ impl Deletion {
                 let selected: HashSet<_> = original
                     .iter()
                     .filter(|pane| Self::contains(&target_scope, pane))
-                    .map(|pane| pane.id.as_str())
+                    .map(|pane| (pane.server.as_str(), pane.id.as_str()))
                     .collect();
                 let command = match kind {
                     Kind::Session => "kill-session",
                     Kind::Window => "kill-window",
                     Kind::Pane => "kill-pane",
                 };
-                tmux.call(&[command, "-t", target])?;
+                target.tmux()?.call(&[command, "-t", &target.target])?;
                 remaining.targets.retain(|(_, pending)| {
                     pending != target
-                        && !pending
-                            .rsplit_once('.')
-                            .is_some_and(|(_, id)| selected.contains(id))
+                        && !pending.target.rsplit_once('.').is_some_and(|(_, id)| {
+                            selected.contains(&(pending.server.as_str(), id))
+                        })
                 });
-                remaining
-                    .panes
-                    .retain(|(id, _, _)| !selected.contains(id.as_str()));
-                remaining
-                    .scoped_members
-                    .retain(|(_, id, _, _, _)| !selected.contains(id.as_str()));
-                remaining
-                    .entries
-                    .retain(|(entry, _)| entry.exited || !selected.contains(entry.pane.as_str()));
+                remaining.panes.retain(|(server, id, _, _)| {
+                    !selected.contains(&(server.as_str(), id.as_str()))
+                });
+                remaining.scoped_members.retain(|(server, _, id, _, _, _)| {
+                    !selected.contains(&(server.as_str(), id.as_str()))
+                });
+                remaining.entries.retain(|(entry, _)| {
+                    entry.exited
+                        || !selected.contains(&(entry.server.as_str(), entry.pane.as_str()))
+                });
             }
             let deadline = Instant::now() + Duration::from_secs(2);
             while self
@@ -502,7 +547,7 @@ struct App {
     scheduler_running: bool,
     schedule_manager: Option<crate::scheduling_ui::Manager>,
     launch_dialog: Option<crate::launch_ui::Dialog>,
-    launched_target: Option<String>,
+    launched_target: Option<TerminalRef>,
     server: String,
     history: Vec<crate::history::Entry>,
     deleted_history: HashSet<(String, String, u32, String)>,
@@ -534,7 +579,7 @@ struct App {
     preview_error: String,
     preview_scroll: Scroll,
     preview_area: Rect,
-    preview_pane: String,
+    preview_pane: Option<TerminalRef>,
     preview_time: Instant,
     tree_area: Rect,
 }
@@ -699,7 +744,7 @@ impl App {
             preview_error: String::new(),
             preview_scroll: Scroll::default(),
             preview_area: Rect::default(),
-            preview_pane: String::new(),
+            preview_pane: None,
             preview_time: Instant::now() - Duration::from_secs(10),
             tree_area: Rect::default(),
         }
@@ -760,10 +805,9 @@ impl App {
         }
     }
 
-    fn selected_target(&self) -> Option<String> {
+    fn selected_target(&self) -> Option<TerminalRef> {
         if self.focus == Focus::History {
-            self.selected_pane()
-                .map(|p| format!("{}:{}.{}", p.session, p.window, p.id))
+            self.selected_pane().map(Pane::location)
         } else {
             self.rows
                 .get(self.selected)
@@ -771,7 +815,7 @@ impl App {
         }
     }
 
-    fn open_selected(&mut self, tmux: &Tmux) -> Option<String> {
+    fn open_selected(&mut self, tmux: &Tmux) -> Option<TerminalRef> {
         if self.focus == Focus::Tree
             && self.rows.get(self.selected).is_some_and(|row| {
                 row.key.starts_with("cron:")
@@ -791,7 +835,7 @@ impl App {
             return None;
         }
         let result = if let Some(entry) = self.selected_entry().filter(|entry| entry.exited) {
-            tmux.restore(entry)
+            tmux.restore(entry).map(|receipt| receipt.location())
         } else if self.focus == Focus::Tree
             && let Some(row) = self
                 .rows
@@ -799,7 +843,7 @@ impl App {
                 .filter(|row| row.kind == Kind::Session)
         {
             if let Some(target) = row.target(&self.panes) {
-                return match ordinary_project_session(tmux, &target) {
+                return match ordinary_project_session(tmux, &target.target) {
                     Ok(()) => Some(target),
                     Err(error) => {
                         self.error = error.to_string();
@@ -818,6 +862,7 @@ impl App {
                         project: row.label.clone(),
                         cwd: pane.cwd.clone(),
                         server: self.server.clone(),
+                        scope: None,
                         pane: String::new(),
                         tmux_session: String::new(),
                         provider: String::new(),
@@ -836,6 +881,7 @@ impl App {
                     })
                 })?;
             tmux.open_project(&entry)
+                .map(|target| TerminalRef::new(self.server.clone(), target))
         } else {
             return self.selected_target();
         };
@@ -911,7 +957,10 @@ impl App {
                         .find(|entry| {
                             entry.provider == agent.provider
                                 && entry.pid == agent.pid
-                                && crate::history::same_server(&entry.server, &self.server)
+                                && row
+                                    .members
+                                    .iter()
+                                    .any(|i| entry.matches_pane(&self.panes[*i]))
                                 && entry.session_id == agent.session_id
                                 && !entry.session_file.is_empty()
                         })
@@ -1156,7 +1205,7 @@ impl App {
     }
 
     fn is_expanded(&self, key: &str) -> bool {
-        let session = !key.contains(':');
+        let session = !key.contains('\x1f');
         if !self.query.is_empty() && (session || self.query.contains('%')) {
             return true;
         }
@@ -1173,7 +1222,12 @@ impl App {
             .panes
             .iter()
             .filter(|pane| pane.managed_project.is_none())
-            .map(|pane| (pane.session_name.as_str(), pane.session.clone()))
+            .map(|pane| {
+                (
+                    pane.session_name.as_str(),
+                    format!("{:?}/{}", pane.server, pane.session),
+                )
+            })
             .collect();
         for pane in &self.panes {
             project_keys
@@ -1204,7 +1258,7 @@ impl App {
                 }
                 if let Some(suffix) = key
                     .strip_prefix(previous)
-                    .filter(|suffix| suffix.starts_with(':'))
+                    .filter(|suffix| suffix.starts_with('\x1f'))
                 {
                     return format!("{next}{suffix}");
                 }
@@ -1255,7 +1309,9 @@ impl App {
                 && archives
                     .get(&project_keys[p.project()])
                     .is_some_and(|entries| {
-                        entries.iter().any(|(index, _)| *index == p.window_index)
+                        entries.iter().any(|(index, archive)| {
+                            *index == p.window_index && self.history[*archive].scope.is_none()
+                        })
                     })
             {
                 continue;
@@ -1430,7 +1486,10 @@ impl App {
                 std::collections::BTreeMap::new();
             for i in members {
                 windows
-                    .entry((self.panes[i].window_index, self.panes[i].window.clone()))
+                    .entry((
+                        self.panes[i].window_index,
+                        format!("{:?}/{}", self.panes[i].server, self.panes[i].window),
+                    ))
                     .or_default()
                     .push(i);
             }
@@ -1467,7 +1526,7 @@ impl App {
                     continue;
                 };
                 let p = &self.panes[representative];
-                let key = format!("{}:{}", session, p.window);
+                let key = format!("{}\x1f{:?}/{}", session, p.server, p.window);
                 let title = titles(window.iter().flat_map(|i| &self.panes[*i].agents));
                 rows.push(Row {
                     key: key.clone(),
@@ -1699,6 +1758,7 @@ impl App {
                         let pane = self.panes.get(row.pane?)?;
                         SelectionScope::Window {
                             project: pane.project().to_owned(),
+                            server: pane.server.clone(),
                             session: pane.session.clone(),
                             window: pane.window.clone(),
                         }
@@ -1706,6 +1766,7 @@ impl App {
                     Kind::Pane => {
                         let pane = self.panes.get(row.pane?)?;
                         SelectionScope::Pane {
+                            server: pane.server.clone(),
                             session: pane.session.clone(),
                             pane: pane.id.clone(),
                         }
@@ -1718,12 +1779,7 @@ impl App {
             .panes
             .iter()
             .filter(|pane| scopes.iter().any(|scope| scope.contains(pane)))
-            .map(|pane| {
-                (
-                    Kind::Pane,
-                    format!("{}:{}.{}", pane.session, pane.window, pane.id),
-                )
-            })
+            .map(|pane| (Kind::Pane, pane.location()))
             .collect::<Vec<_>>();
         let mut entries = crate::history::live_entries(&self.server, &self.panes)
             .into_iter()
@@ -1757,7 +1813,8 @@ impl App {
             let selected = chosen.iter().any(|row| match row.kind {
                 Kind::Session => row.key == session,
                 Kind::Window => row.pane.is_some_and(|pane| {
-                    self.panes[pane].managed_project.is_none()
+                    entry.scope.is_none()
+                        && self.panes[pane].managed_project.is_none()
                         && project_key(self.panes[pane].project(), &self.panes) == session
                         && self.panes[pane].window_index == index
                 }),
@@ -2449,20 +2506,11 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
     std::thread::spawn(move || {
         let mut monitor = Monitor::default();
         loop {
-            let server = crate::history::server_identity(
-                worker_tmux
-                    .call(&["display-message", "-p", "#{socket_path},#{pid}"])
-                    .unwrap_or_default()
-                    .trim(),
-            );
+            let server = worker_tmux.server_key().unwrap_or_default();
             let result = worker_tmux
                 .panes()
                 .and_then(|mut panes| {
-                    let current = crate::history::server_identity(
-                        worker_tmux
-                            .call(&["display-message", "-p", "#{socket_path},#{pid}"])?
-                            .trim(),
-                    );
+                    let current = worker_tmux.server_key()?;
                     anyhow::ensure!(
                         !server.is_empty() && server == current,
                         "The tmux server changed while refreshing; waiting for a fresh snapshot."
@@ -2519,7 +2567,8 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
     }
     let chooser = crate::visibility::Chooser::new(&tmux, client.as_deref()).ok();
     let mut terminal = ratatui::init();
-    let result = (|| -> Result<Option<String>> {
+    let mut native = false;
+    let result = (|| -> Result<Option<TerminalRef>> {
         execute!(
             std::io::stdout(),
             event::EnableMouseCapture,
@@ -2538,7 +2587,7 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
             if let Some(dialog) = &mut app.launch_dialog
                 && let Some(Ok(target)) = dialog.poll()
             {
-                app.launched_target = Some(target);
+                app.launched_target = Some(target.location());
                 app.launch_dialog = None;
                 app.query.clear();
                 app.agent_filter = View::All;
@@ -2567,15 +2616,15 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                             app.panes = panes;
                             app.update_history(history);
                             if let Some(target) = app.launched_target.clone()
-                                && let Some(pane) = app.panes.iter().find(|pane| {
-                                    format!("{}:{}.{}", pane.session, pane.window, pane.id)
-                                        == target
-                                })
+                                && let Some(pane) =
+                                    app.panes.iter().find(|pane| pane.location() == target)
                             {
                                 let project = project_key(pane.project(), &app.panes);
                                 app.expanded.insert(project.clone(), true);
-                                app.expanded
-                                    .insert(format!("{project}:{}", pane.window), true);
+                                app.expanded.insert(
+                                    format!("{project}\x1f{:?}/{}", pane.server, pane.window),
+                                    true,
+                                );
                                 app.rebuild();
                                 app.selected = app
                                     .rows
@@ -2602,17 +2651,21 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                 && app.preview_visible(size.width, size.height)
                 && app.selected_pane().is_some()
                 && !matches!(app.mode, Mode::Help);
-            if let Some(pane) = app.selected_pane().map(|p| p.id.clone())
+            if let Some(pane) = app.selected_pane().map(Pane::location)
                 && preview_visible
-                && (pane != app.preview_pane || app.preview_time.elapsed() >= preview_interval)
+                && (Some(&pane) != app.preview_pane.as_ref()
+                    || app.preview_time.elapsed() >= preview_interval)
             {
                 // Schedule from capture start so capture/render time doesn't
                 // accumulate on top of the frame interval.
                 app.preview_time = Instant::now();
-                if pane != app.preview_pane {
+                if Some(&pane) != app.preview_pane.as_ref() {
                     app.preview_scroll = Scroll::default();
                 }
-                match tmux.preview(&pane) {
+                match pane
+                    .tmux()
+                    .and_then(|physical| physical.preview(&pane.target))
+                {
                     Ok(preview) => {
                         app.preview = Some(preview);
                         app.preview_error.clear();
@@ -2622,7 +2675,7 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                         app.preview_error = error.to_string();
                     }
                 }
-                app.preview_pane = pane.clone();
+                app.preview_pane = Some(pane);
             }
             terminal.draw(|f| app.draw(f))?;
             if app.interaction.is_some() && app.preview_area.is_empty() {
@@ -2911,21 +2964,39 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                             {
                                 let args = match row.kind {
                                     Kind::Session => {
-                                        vec!["rename-session", "-t", &target, "--", input.as_str()]
+                                        vec![
+                                            "rename-session",
+                                            "-t",
+                                            &target.target,
+                                            "--",
+                                            input.as_str(),
+                                        ]
                                     }
                                     Kind::Window => {
-                                        vec!["rename-window", "-t", &target, "--", input.as_str()]
+                                        vec![
+                                            "rename-window",
+                                            "-t",
+                                            &target.target,
+                                            "--",
+                                            input.as_str(),
+                                        ]
                                     }
                                     Kind::Pane => {
-                                        vec!["select-pane", "-t", &target, "-T", input.as_str()]
+                                        vec![
+                                            "select-pane",
+                                            "-t",
+                                            &target.target,
+                                            "-T",
+                                            input.as_str(),
+                                        ]
                                     }
                                 };
-                                let result = if row.kind == Kind::Session {
-                                    ordinary_project_session(&tmux, &target)
-                                        .and_then(|()| tmux.call(&args))
-                                } else {
-                                    tmux.call(&args)
-                                };
+                                let result = target.tmux().and_then(|physical| {
+                                    if row.kind == Kind::Session {
+                                        ordinary_project_session(&physical, &target.target)?;
+                                    }
+                                    physical.call(&args)
+                                });
                                 if let Err(e) = result {
                                     app.error = e.to_string();
                                 }
@@ -3028,13 +3099,16 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                 }
                 Some(Action::PreviewEnter) => {
                     if let Some(pane) = app.selected_pane().cloned() {
-                        match tmux.preview(&pane.id).and_then(|preview| {
-                            crate::input::Target::new(&pane).map(|target| (target, preview))
-                        }) {
+                        match pane
+                            .tmux()
+                            .and_then(|physical| physical.preview(&pane.id))
+                            .and_then(|preview| {
+                                crate::input::Target::new(&pane).map(|target| (target, preview))
+                            }) {
                             Ok((target, preview)) => {
                                 app.interaction = Some(target);
                                 app.preview = Some(preview);
-                                app.preview_pane = pane.id;
+                                app.preview_pane = Some(pane.location());
                                 app.preview_scroll = Scroll::default();
                                 app.preview_error.clear();
                                 app.error.clear();
@@ -3171,7 +3245,10 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                         app.error = "Cannot rename a managed project or a shared window; select an exact pane.".into();
                     }
                 }
-                Some(Action::Native) => return Ok(Some("native".into())),
+                Some(Action::Native) => {
+                    native = true;
+                    return Ok(None);
+                }
                 Some(Action::Confirm) => {
                     if let Some(target) = app.open_selected(&tmux) {
                         return Ok(Some(target));
@@ -3209,15 +3286,9 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
     ratatui::restore();
     drop(chooser);
     if let Some(target) = result? {
-        if target == "native" {
-            tmux.call(&["choose-tree", "-NZ"])?;
-        } else if client.is_none() && std::env::var_os("TMUX").is_none() {
-            tmux.command()
-                .args(["attach-session", "-t", &target])
-                .status()?;
-        } else {
-            tmux.jump(client.as_deref(), &target)?;
-        }
+        tmux.open(client.as_deref(), &target)?;
+    } else if native {
+        tmux.call(&["choose-tree", "-NZ"])?;
     }
     Ok(())
 }
@@ -3230,6 +3301,53 @@ mod tests {
     use super::*;
 
     #[test]
+    fn private_numeric_ids_do_not_merge_or_expand_deletion_scope() {
+        let mut app = App::new(Config {
+            view: View::All,
+            expand: Expand::Panes,
+            ..Config::default()
+        });
+        let public = panes().remove(0);
+        let mut private = public.clone();
+        private.server = "private,2".into();
+        private.scope = Some("test".into());
+        private.managed_project = Some(public.project().to_owned());
+        app.panes = vec![public, private];
+        app.rebuild();
+        assert_eq!(
+            app.rows
+                .iter()
+                .filter(|row| row.kind == Kind::Window)
+                .count(),
+            2
+        );
+        assert_eq!(
+            app.rows
+                .iter()
+                .map(|row| &row.key)
+                .collect::<HashSet<_>>()
+                .len(),
+            app.rows.len()
+        );
+        app.selected = app
+            .rows
+            .iter()
+            .position(|row| row.kind == Kind::Pane && row.pane == Some(1))
+            .unwrap();
+        assert_eq!(app.selected_target(), Some(app.panes[1].location()));
+        app.kill_mode(false);
+        let Mode::Kill { deletion, .. } = &app.mode else {
+            panic!("missing exact confirmation")
+        };
+        assert!(deletion.validate_members(&app.panes).is_ok());
+        assert!(Deletion::contains(&deletion.targets, &app.panes[1]));
+        assert!(!Deletion::contains(&deletion.targets, &app.panes[0]));
+        let mut changed = app.panes.clone();
+        changed[1].server = "private,3".into();
+        assert!(deletion.validate_members(&changed).is_err());
+    }
+
+    #[test]
     fn deletion_scope_enumerates_all_descendants_without_prefix_matches() {
         let mut all = panes();
         let mut unrelated = all[0].clone();
@@ -3237,7 +3355,10 @@ mod tests {
         unrelated.window = "@10".into();
         unrelated.id = "%10".into();
         all.push(unrelated);
-        let session = vec![(Kind::Session, "$1".into())];
+        let session = vec![(
+            Kind::Session,
+            TerminalRef::new("test,1".into(), "$1".into()),
+        )];
         assert_eq!(
             all.iter()
                 .filter(|pane| Deletion::contains(&session, pane))
@@ -3245,7 +3366,10 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec!["%0", "%1", "%2"]
         );
-        let window = vec![(Kind::Window, "$1:@0".into())];
+        let window = vec![(
+            Kind::Window,
+            TerminalRef::new("test,1".into(), "$1:@0".into()),
+        )];
         assert_eq!(
             all.iter()
                 .filter(|pane| Deletion::contains(&window, pane))
@@ -3254,8 +3378,14 @@ mod tests {
             vec!["%0", "%1"]
         );
         let tagged = vec![
-            (Kind::Pane, "$1:@0.%1".into()),
-            (Kind::Pane, "$1:@1.%2".into()),
+            (
+                Kind::Pane,
+                TerminalRef::new("test,1".into(), "$1:@0.%1".into()),
+            ),
+            (
+                Kind::Pane,
+                TerminalRef::new("test,1".into(), "$1:@1.%2".into()),
+            ),
         ];
         assert_eq!(
             all.iter()
@@ -3268,6 +3398,8 @@ mod tests {
     fn panes() -> Vec<Pane> {
         (0..3)
             .map(|i| Pane {
+                server: "test,1".into(),
+                scope: None,
                 session: "$1".into(),
                 session_name: "project".into(),
                 managed_project: None,
@@ -3311,7 +3443,8 @@ mod tests {
     }
     fn activity(pane: &Pane, state: State, time: i64) -> crate::history::Entry {
         crate::history::Entry {
-            server: "test,1".into(),
+            server: pane.server.clone(),
+            scope: pane.scope.clone(),
             pane: pane.id.clone(),
             tmux_session: pane.session.clone(),
             provider: "codex".into(),
@@ -3324,7 +3457,7 @@ mod tests {
             detail: String::new(),
             updated_ms: time,
             title: "Agent task".into(),
-            project: pane.session_name.clone(),
+            project: pane.project().to_owned(),
             tab: pane.window_name.clone(),
             cwd: pane.cwd.clone(),
             session_file: String::new(),
@@ -3423,6 +3556,44 @@ mod tests {
     }
 
     #[test]
+    fn private_archives_do_not_occupy_ordinary_project_windows() {
+        let mut app = App::new(Config {
+            view: View::All,
+            expand: Expand::Panes,
+            ..Config::default()
+        });
+        app.config.history.enabled = false;
+        app.server = "/tmp/muxscope-test,200,2000".into();
+        let ordinary = panes().remove(0);
+        let mut archive = archived(&ordinary);
+        archive.scope = Some("/tmp/muxscope-test".into());
+        archive.server = "/tmp/private-terminal,300,3000".into();
+        app.history.push(archive);
+        app.panes.push(ordinary);
+        for command in ["fish", "sleep"] {
+            app.panes[0].command = command.into();
+            app.rebuild();
+            assert!(app.rows.iter().any(|row| row.archive == Some(0)));
+            assert!(app.rows.iter().any(|row| {
+                row.kind == Kind::Window && row.pane == Some(0) && row.archive.is_none()
+            }));
+            app.selected = app
+                .rows
+                .iter()
+                .position(|row| {
+                    row.kind == Kind::Window && row.pane == Some(0) && row.archive.is_none()
+                })
+                .unwrap();
+            app.kill_mode(false);
+            let Mode::Kill { deletion, .. } = &app.mode else {
+                panic!("missing ordinary-window confirmation");
+            };
+            assert!(deletion.entries.is_empty());
+            app.mode = Mode::Normal;
+        }
+    }
+
+    #[test]
     fn project_shell_appearance_preserves_selection_tags_and_expansion() {
         let mut app = App::new(Config {
             view: View::All,
@@ -3439,7 +3610,8 @@ mod tests {
         app.rebuild();
         let header = app.rows[0].key.clone();
         app.expanded.insert(header.clone(), true);
-        app.expanded.insert(format!("{header}:@99"), true);
+        app.expanded
+            .insert(format!("{header}\x1f{:?}/@99", app.panes[0].server), true);
         app.tags.insert(header);
         app.rebuild();
         app.selected = app
@@ -3458,7 +3630,7 @@ mod tests {
             .unwrap();
         assert!(app.tags.contains(&header.key));
         assert!(app.is_expanded(&header.key));
-        assert!(app.is_expanded(&format!("{}:@99", header.key)));
+        assert!(app.is_expanded(&format!("{}\x1f{:?}/@99", header.key, app.panes[0].server)));
         app.panes.pop();
         app.rebuild();
         assert_eq!(app.selected_target(), exact);
@@ -3508,7 +3680,10 @@ mod tests {
             .position(|row| row.kind == Kind::Window && row.archive.is_none())
             .unwrap();
         app.selected = live;
-        assert_eq!(app.selected_target().as_deref(), Some("$1:@1"));
+        assert_eq!(
+            app.selected_target(),
+            Some(TerminalRef::new("test,1".into(), "$1:@1".into()))
+        );
 
         // A real process owns the entire tab, even when a search hides it.
         app.panes[1].command = "sleep".into();
@@ -3556,7 +3731,10 @@ mod tests {
         app.selected = app.rows.iter().position(|row| row.key == key).unwrap();
         app.rebuild();
         assert_eq!(app.rows[app.selected].key, key);
-        assert_eq!(app.rows[app.selected].parent.as_deref(), Some("$99"));
+        assert_eq!(
+            app.rows[app.selected].parent,
+            Some(project_key(&entry.project, &app.panes))
+        );
     }
 
     #[test]
@@ -3776,7 +3954,7 @@ mod tests {
         rendered(&mut app, 40, 24);
         app.activate_hint(1);
         assert_eq!(app.selected_pane().unwrap().id, "%1");
-        assert_eq!(app.selected_target().as_deref(), Some("$1:@0.%1"));
+        assert_eq!(app.selected_target(), Some(app.panes[1].location()));
         assert_eq!(app.jump_hints().label(1), "0");
         assert_eq!(app.preview_area, Rect::default());
         rendered(&mut app, 160, 44);
@@ -3853,7 +4031,7 @@ mod tests {
         app.focus = Focus::History;
         assert!(!app.activate_hint(1));
         assert_eq!(app.selected_pane().unwrap().id, "%1");
-        assert_eq!(app.selected_target().as_deref(), Some("$1:@0.%1"));
+        assert_eq!(app.selected_target(), Some(app.panes[1].location()));
         assert_eq!(app.jump_hints().label(1), "0");
         let mut new_entries = entries;
         new_entries[0] = activity(&app.panes[0], State::Idle, 4);
@@ -3939,7 +4117,7 @@ mod tests {
         app.panes.insert(0, linked);
         app.update_history(vec![entry]);
         app.focus = Focus::History;
-        assert_eq!(app.selected_target().as_deref(), Some("$1:@0.%0"));
+        assert_eq!(app.selected_target(), Some(app.panes[1].location()));
         app.panes.retain(|p| p.session != "$1");
         assert!(app.selected_target().is_none());
     }
@@ -4100,8 +4278,8 @@ mod tests {
         assert_eq!(app.selected, 3);
         assert!(matches!(app.mode, Mode::Normal));
         assert_eq!(
-            app.rows[app.selected].target(&app.panes).as_deref(),
-            Some("$1:@0.%1")
+            app.rows[app.selected].target(&app.panes),
+            Some(app.panes[1].location())
         );
 
         // A digit outside the viewport cannot select an offscreen row.
@@ -4110,7 +4288,7 @@ mod tests {
 
         app.config.confirm_jumps = false;
         assert!(app.activate_hint(0));
-        assert_eq!(app.selected_target().as_deref(), Some("$1:@0.%0"));
+        assert_eq!(app.selected_target(), Some(app.panes[0].location()));
         assert_eq!(app.selected, 2);
     }
 
@@ -4207,7 +4385,10 @@ mod tests {
         app.panes = panes();
         app.rebuild();
         assert_eq!(app.rows.len(), 6);
-        assert_eq!(app.rows[3].target(&app.panes).as_deref(), Some("$1:@0.%1"));
+        assert_eq!(
+            app.rows[3].target(&app.panes),
+            Some(app.panes[1].location())
+        );
         app.all_branches(false);
         assert_eq!(app.rows.len(), 1);
         app.branch(true);
@@ -4224,7 +4405,10 @@ mod tests {
         app.query = "%1".into();
         app.rebuild();
         assert_eq!(app.rows.len(), 3);
-        assert_eq!(app.rows[2].target(&app.panes).as_deref(), Some("$1:@0.%1"));
+        assert_eq!(
+            app.rows[2].target(&app.panes),
+            Some(app.panes[1].location())
+        );
     }
     #[test]
     fn managed_projects_group_with_manual_panes_without_broad_targets() {
@@ -4263,12 +4447,15 @@ mod tests {
             project.members.iter().copied().collect::<HashSet<_>>(),
             HashSet::from([0, 1, 2, 3])
         );
-        assert_eq!(project.target(&app.panes).as_deref(), Some("$1"));
+        assert_eq!(
+            project.target(&app.panes),
+            Some(TerminalRef::new("test,1".into(), "$1".into()))
+        );
         assert!(project.rename_target(&app.panes).is_none());
         assert!(projects[0].target(&app.panes).is_none());
         assert!(
             app.rows.iter().any(|row| row.kind == Kind::Pane
-                && row.target(&app.panes).as_deref() == Some("$9:@20.%20"))
+                && row.target(&app.panes) == Some(app.panes[3].location()))
         );
         app.selected = app
             .rows

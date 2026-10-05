@@ -84,12 +84,17 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
     fake_provider = fake_bin / "provider"
     fake_provider.write_text(
         f"#!{sys.executable}\n"
-        "import json, os, signal, sys\n"
+        "import json, os, signal, subprocess, sys\n"
+        "from pathlib import Path\n"
+        "socket, server_pid, session = os.environ['TMUX'].rsplit(',', 2)\n"
+        "start = Path('/proc/' + server_pid + '/stat').read_text().rsplit(')', 1)[1].split()[19]\n"
+        "server_key = socket + ',' + server_pid + ',' + start + ',' + Path('/proc/sys/kernel/random/boot_id').read_text().strip()\n"
+        "target = subprocess.check_output(['tmux', '-S', socket, 'display-message', '-p', '-t', os.environ['TMUX_PANE'], '#{session_id}:#{window_id}.#{pane_id}'], text=True).strip()\n"
         f"with open({str(launch_log)!r}, 'a') as log:\n"
         "    log.write(json.dumps(dict(provider=os.path.basename(sys.argv[0]), "
         "argv=sys.argv[1:], cwd=os.getcwd(), pid=os.getpid(), "
         "fixture_env=os.environ.get('MUXSCOPE_NATIVE_FIXTURE'), "
-        "pane=os.environ['TMUX_PANE'], opencode_permission=os.environ.get('OPENCODE_PERMISSION'))) + '\\n')\n"
+        "pane=os.environ['TMUX_PANE'], server_key=server_key, target=target, opencode_permission=os.environ.get('OPENCODE_PERMISSION'))) + '\\n')\n"
         "while True:\n"
         "    signal.pause()\n"
     )
@@ -322,13 +327,25 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         def pane_ids():
             return set(tmux("list-panes", "-a", "-F", "#{pane_id}").splitlines())
 
+        def physical(launch, *args):
+            return subprocess.check_output(["tmux", "-S", launch["server_key"].rsplit(",", 3)[0], *args],
+                                           env=ENV, text=True).strip()
+
+        def opened(launch, project):
+            if not current().startswith(project + ":"):
+                return False
+            session = launch["target"].split(":", 1)[0]
+            return session in physical(launch, "list-clients", "-F", "#{session_id}").splitlines()
+
         def assert_managed(launch, project):
             pane = launch["pane"]
-            location = tmux("display-message", "-p", "-t", pane,
-                            "#{socket_path}\t#{session_id}\t#{session_name}\t#{pane_pid}").split("\t")
-            assert location[0] == socket and location[2] == "muxscope-managed", location
-            owner = tmux("show-options", "-qv", "-t", location[1], "@muxscope_storage")
-            metadata = json.loads(tmux("show-options", "-pqv", "-t", pane, "@muxscope_launch"))
+            location = physical(launch, "display-message", "-p", "-t", launch["target"],
+                                "#{socket_path}\t#{session_id}\t#{session_name}\t#{pane_pid}").split("\t")
+            assert location[0] != socket, location
+            assert launch["server_key"].rsplit(",", 3)[0] == location[0], launch
+            assert str(launch["pid"]) not in tmux("list-panes", "-a", "-F", "#{pane_pid}").splitlines()
+            owner = physical(launch, "show-options", "-qv", "-t", location[1], "@muxscope_storage")
+            metadata = json.loads(physical(launch, "show-options", "-pqv", "-t", pane, "@muxscope_launch"))
             assert owner.startswith("v1-") and metadata["owner"] == owner, metadata
             assert metadata["project"] == project, metadata
             assert metadata["pid"] == int(location[3]), metadata
@@ -506,21 +523,19 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
                               f"{provider} restore did not launch")
             assert_native_launch(launch, provider, expected_argv)
             assert launch["cwd"] == str(workdir), launch
-            assert launch["pane"] not in panes_before, "restore reused an existing shell pane"
-            wait_for(lambda: current().endswith(launch["pane"]), "restore did not navigate to the launched pane")
-            destination = tmux("display-message", "-p", "-t", launch["pane"], "#{session_id}")
-            assert assert_managed(launch, name) == destination
-            assert destination != preserved_session, "restore launched in an ordinary project session"
-            assert tmux("list-panes", "-s", "-t", preserved_session,
-                        "-F", "#{pane_id} #{pane_pid}").splitlines() == preserved_panes
-            assert tmux("list-windows", "-t", preserved_session,
-                        "-F", "#{window_id}").splitlines() == preserved_windows
+            wait_for(lambda: opened(launch, name), "restore did not open its exact private session")
+            destination = assert_managed(launch, name)
+            assert set(preserved_panes) <= set(tmux("list-panes", "-s", "-t", preserved_session,
+                        "-F", "#{pane_id} #{pane_pid}").splitlines())
+            assert set(preserved_windows) <= set(tmux("list-windows", "-t", preserved_session,
+                        "-F", "#{window_id}").splitlines())
             os.kill(launch["pid"], 0)
-            tmux("select-pane", "-t", launch["pane"], "-T", title)
+            physical(launch, "select-pane", "-t", launch["target"], "-T", title)
 
             # Hook metadata may be sparse after restore. The same conversation
             # must have one live row, rather than the old PID plus the new PID.
             live = {**archived, "pid": launch["pid"], "pane": launch["pane"],
+                    "server": launch["server_key"], "scope": socket,
                     "tmux_session": destination, "updated_ms": now + 10000 + index,
                     "process_start": Path(f'/proc/{launch["pid"]}/stat').read_text().rsplit(")", 1)[1].split()[19],
                     "cwd": "", "session_file": ""}
@@ -535,7 +550,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
 
         # Re-exiting a restored process must retain metadata absent from its hook.
         prior_omp = launches()[1]
-        tmux("kill-pane", "-t", prior_omp["pane"])
+        physical(prior_omp, "kill-pane", "-t", prior_omp["target"])
         native_args = ["--fixture-option", "two words", "$HOME; #{pane_id} | & *",
                        "$(printf must-not-expand)", '"quoted"', ""]
         native_env = {"MUXSCOPE_NATIVE_FIXTURE": "restore value; $HOME #{pane_id}"}
@@ -556,7 +571,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
             "MUXSCOPE_NATIVE_FIXTURE=" + inherited_env), "restore changed tmux environment"
         tmux("set-environment", "-gu", "MUXSCOPE_NATIVE_FIXTURE")
         assert relaunched["cwd"] == str(workdir), relaunched
-        wait_for(lambda: current().endswith(relaunched["pane"]), "second restore did not navigate")
+        wait_for(lambda: opened(relaunched, "restore-origin-1"), "second restore did not navigate")
         assert_managed(relaunched, "restore-origin-1")
         assert transcript.read_text() == "owned omp sentinel\n"
         print("PASS saved session filename/cwd and immutable launch settings survive sparse hooks and later config changes")
@@ -576,6 +591,8 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
                                        env=ENV, capture_output=True).returncode != 0,
                  "old server still accepts clients")
         tmux("-f", "/dev/null", "new-session", "-d", "-s", "unrelated", "sleep", "300")
+        for surviving in [item for item in launches() if item["pid"] != prior_omp["pid"]]:
+            os.kill(surviving["pid"], 0)
         tmux("new-session", "-d", "-s", "chooser-home", "sleep", "300")
         unrelated_pane = tmux("display-message", "-p", "-t", "unrelated:", "#{pane_id}")
         unrelated_pid = tmux("display-message", "-p", "-t", unrelated_pane, "#{pane_pid}")
@@ -599,7 +616,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
                              "tree restore after server restart did not launch")
         assert_native_launch(restarted, "codex", ["resume", "restart-exact-conversation"])
         assert restarted["cwd"] == str(workdir), restarted
-        wait_for(lambda: current().endswith(restarted["pane"]), "tree restore did not navigate")
+        wait_for(lambda: opened(restarted, "restart-project"), "tree restore did not navigate")
         assert_managed(restarted, "restart-project")
         assert tmux("display-message", "-p", "-t", unrelated_pane, "#{pane_pid}") == unrelated_pid, \
             "restore replaced the process in an unrelated reused session ID"
@@ -678,7 +695,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
                              "old cwd-less archive failed exact metadata recovery")
         assert_native_launch(recovered, "omp", ["--resume", str(recovery_file)])
         assert recovered["cwd"] == str(workdir), recovered
-        wait_for(lambda: current().endswith(recovered["pane"]), "recovered archive failed navigation")
+        wait_for(lambda: opened(recovered, "recovery-project"), "recovered archive failed navigation")
         assert_managed(recovered, "recovery-project")
         print("PASS legacy cwd-less archive restores using exact provider header metadata")
 
@@ -703,8 +720,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
             launched = wait_for(lambda: launches()[launch_count] if len(launches()) > launch_count else None,
                                 f"{focus} immediate hint did not restore the archive")
             assert_native_launch(launched, "codex", ["resume", hinted["session_id"]])
-            assert launched["pane"] not in panes_before, "hint restored over a surviving pane"
-            wait_for(lambda: current().endswith(launched["pane"]), "hint failed to open its restored conversation")
+            wait_for(lambda: opened(launched, hinted["project"]), "hint failed to open its restored conversation")
             assert_managed(launched, hinted["project"])
         print("PASS direct and explicit immediate hints restore archives in history and tree")
 
@@ -755,18 +771,14 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
             key("Enter")
             restored = wait_for(lambda: launches()[launch_count] if len(launches()) > launch_count else None,
                                 f"{mode} placement restore did not launch")
-            wait_for(lambda: current().endswith(restored["pane"]), "placement restore did not navigate")
+            wait_for(lambda: opened(restored, project), "placement restore did not navigate")
             assert_native_launch(restored, "codex", ["resume", archived["session_id"]])
             assert restored["cwd"] == str(workdir), restored
-            destination = tmux("display-message", "-p", "-t", restored["pane"], "#{session_id}")
-            assert assert_managed(restored, project) == destination
-            assert destination != origin, f"{mode}: restore launched in the original project"
-            assert restored["pane"] not in {pane.split()[0] for pane in protected}, \
-                f"{mode}: reused a historical pane"
+            assert_managed(restored, project)
             windows_after = tmux("list-windows", "-t", origin, "-F", "#{window_id}").splitlines()
-            assert windows_after == windows_before, f"{mode}: restore changed project windows"
+            assert set(windows_before) <= set(windows_after), f"{mode}: restore replaced project windows"
             after = tmux("list-panes", "-s", "-t", origin, "-F", "#{pane_id} #{pane_pid}").splitlines()
-            assert after == protected, f"{mode}: restore moved or replaced an original pane"
+            assert set(protected) <= set(after), f"{mode}: restore moved or replaced an original pane"
             if mode == "dead":
                 assert tmux("display-message", "-p", "-t", original_pane, "#{pane_dead}") == "1"
             assert tmux("display-message", "-p", "-t", last_pane, "#{pane_pid}") == last_pid
@@ -886,6 +898,12 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
             subprocess.run(["tmux", "-L", SERVER, "detach-client", "-t", client_name],
                            env=ENV, capture_output=True)
         subprocess.run(["tmux", "-L", SERVER, "kill-server"], env=ENV, capture_output=True)
+        if launch_log.exists():
+            private_sockets = {json.loads(line)["server_key"].rsplit(",", 3)[0]
+                               for line in launch_log.read_text().splitlines()}
+            for private_socket in private_sockets:
+                if private_socket != socket:
+                    subprocess.run(["tmux", "-S", private_socket, "kill-server"], env=ENV, capture_output=True)
         if client:
             client.wait(timeout=5)
         os.close(master)

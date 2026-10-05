@@ -4,35 +4,39 @@ A Rust tmux chooser with live Codex, [omp](https://omp.sh), Claude Code, OpenCod
 
 ## Managed agent terminals
 
-Muxscope-created agents live in an owned detached `muxscope-managed` session on
-the same tmux socket. They do **not** add tabs to your project sessions. Project
-labels, activity, history, transcripts, notifications, and messaging remain
-visible in Muxscope; manually started agents stay in their original tabs.
-Existing live agents are never moved as part of an upgrade.
+Muxscope-created agents run on a private backing tmux server associated with
+your ordinary tmux socket. Background agents do not add sessions or tabs to
+ordinary tmux discovery. Manage them through Muxscope, grouped under their real
+projects in the chooser, HUD, history, and messaging. Manually started agents
+remain in their original terminals.
 
 Press **`n`** to start an agent. The form seeds project, working directory, and
 provider from the selection; edit them, optionally choose an OMP capability
 profile, then review and confirm. Launchable providers are Codex, OMP, Claude
 Code, and OpenCode. Gemini and Aider remain discoverable when started manually.
 
-To inspect a terminal without leaving your project, select its agent and press
-**Shift+Enter** to enter the pinned preview; use **Shift+Enter** or **Alt+q** to
-return to navigation. **Enter** opens its exact terminal in the storage session.
-Return to the previous project with tmux's `switch-client -l` command
-(`Prefix :`, then `switch-client -l`). No window is linked into the project.
-Questions and approvals still require the provider's native human interaction.
+Select an agent and press **Enter** to open a temporary terminal tab in its
+ordinary project session. If the project is closed, Muxscope creates an ordinary
+shell session in the recorded working directory first. Leaving that project
+removes its unused inspection tabs; closing an inspection tab never stops the
+agent. Tabs are shared by clients of the same project, so cleanup waits while
+another client remains there. Opening another agent uses that agent's project.
+Manually linked, split, or repurposed tabs are preserved.
 
-The storage session remains visible in `tmux list-sessions` and the native tmux
-session chooser. Detached windows inside a project would still appear as tabs;
-detaching the separate storage session avoids that. This is organization, not
-a security boundary. Ownership and project attribution use explicit metadata
-tied to each pane's PID/start time, not its name, title, or directory.
-An unowned `muxscope-managed` name collision fails rather than adopting it.
-Uncertain launches are never replayed; inspect a stranded launch before cleanup.
+For inspection inside the chooser, press **Shift+Enter** to enter the pinned
+preview; **Shift+Enter** or **Alt+q** returns to navigation. Preview and input
+target the canonical agent terminal, not an inspection tab. Questions and
+approvals still require the provider's native human interaction.
 
-Reconnect MCP connections and restart notification/scheduler workers when you
-choose to activate an installed upgrade; already-running processes retain their
-loaded code. Updating the binary alone does not relocate agents or restart workers.
+Storage names are not projects. Ownership and routing use explicit metadata,
+physical server lifetimes, and pane PID/start times—not titles or directories.
+Uncertain launches and inspection-tab creation are never blindly replayed.
+Cleanup uses tmux hooks and requires no additional resident worker.
+
+Installing an upgrade does not move or restart existing agents. Relocating them
+requires a separately approved stop/resume of verified saved conversations.
+When activating an upgrade, reload MCP connections and enabled notification,
+scheduler, HUD, and tab workers; already-running processes retain their old code.
 
 ### Idle process timeout
 
@@ -99,7 +103,7 @@ Providers have distinct colored badges: purple OpenAI for Codex, teal pi for omp
 
 ## Install
 
-Requires Linux, tmux 3.3+, and a current stable Rust toolchain to build. The chooser needs no daemon or API key. The optional persistent panel and notification delivery use independent background workers. Nerd Fonts and fontconfig are optional; the UI has fallbacks for missing glyphs.
+Requires Linux, tmux 3.3+, GNU coreutils (`env`, `dd`, and `timeout`), and a current stable Rust toolchain to build. The chooser needs no additional resident worker or API key. The optional persistent panel and notification delivery use independent background workers. Nerd Fonts and fontconfig are optional; the UI has fallbacks for missing glyphs.
 
 ```sh
 git clone https://git.example.com/gngeorgiev/muxscope.git
@@ -382,20 +386,20 @@ For clients with an `mcpServers` configuration:
 
 Replace both paths. Build/install the current binary before configuring the client.
 Without `--socket`, the command uses the current/default tmux server. Each server
-connection controls one tmux socket; configure multiple named connections if needed.
-Agent/session discovery requires a running tmux server. With an explicit socket,
-scheduler management remains available when that server is stopped.
+connection manages one ordinary tmux socket and its private backing terminals;
+configure multiple named connections if needed. Private agents remain discoverable
+when the ordinary server is stopped. Scheduler management also remains available.
 
 | Tool | Behavior |
 | --- | --- |
 | `list_agents` | List detected agents with connection-local handles, states, projects, pane locations, and stable conversation/process keys. Linked panes are deduplicated. |
-| `list_tmux_sessions` | Read existing physical sessions, including shell-only sessions and owned storage. Returns connection-local `id`, exact `tmux_session_id`, `tmux_session_name`, initial `cwd`, `attached_clients`, and `managed_storage`. This is discovery, not launch placement. |
+| `list_tmux_sessions` | Read ordinary public project sessions, including shell-only sessions. Returns connection-local `id`, exact `tmux_session_id`, `tmux_session_name`, initial `cwd`, and `attached_clients`. Internal storage is excluded. This is discovery, not launch placement. |
 | `read_agent` | Read up to 2,000 terminal lines (default 200), bounded to 256 KiB. Set `check_input = true` to also obtain `input_ready` and a safe `input_blocked_reason` from the same preflight used by prompt submission. This is terminal output, not a complete conversation transcript. |
 | `read_agent_messages` | Read new completed assistant replies from an exact OMP/Codex conversation, including explicit OMP tool-result images. Omit `cursor` to establish a baseline without replaying history; pass the returned cursor to continue. |
 | `send_message` | Paste literal prompt text and press Enter on an idle, waiting (`input`), or running agent without sending an interrupt. Set `require_idle = true` to reject running targets. `submitted = true` means submitted, not completed. `submitted = false, rejected = true` confirms rejection before terminal submission and includes a safe `reason` code; an error after submission starts remains uncertain. |
 | `interrupt_agent` | Send Ctrl+C to a running, idle, or waiting agent without closing its window. |
 | `close_agent` | With explicit owner authorization, send SIGTERM once to the exact pinned agent PID and wait up to five seconds for confirmed exit. Optional `guard_state: true` rejects approval/unknown states and pending questions immediately before shutdown; Telegram lifecycle actions enable it. The default remains dialog-agnostic termination, never a dialog answer. Does not signal other processes or remove conversation files. Direct-exec tmux panes may end naturally; shell-hosted panes remain. No escalation or automatic retry. |
-| `create_agent` | Launch Codex, omp, Claude Code, or OpenCode in detached managed storage using `provider`, an existing absolute `cwd`, and logical `project`. OMP accepts an optional immutable `session_profile` with `name`, `description`, `skills`, `tools`, and `model`. No initial prompt. Applies per-harness native `args` and `env`; defaults enable YOLO. |
+| `create_agent` | Launch Codex, omp, Claude Code, or OpenCode in private managed storage using `provider`, an existing absolute `cwd`, and logical `project`. OMP accepts an optional immutable `session_profile` with `name`, `description`, `skills`, `tools`, and `model`. No initial prompt or project tab. Applies per-harness native `args` and `env`; defaults enable YOLO. |
 | `bind_session_profile` | Bind a launched OMP profile to its exact known conversation. Requires the discovered agent `id`, original `session_profile`, and `expected_launch_token` / `expected_server_key` from the launch receipt; rejects replacement processes and server lifetimes. |
 | `list_history` | List up to 256 tracked live/archived conversations with explicit `exited` and connection-local history handles. |
 | `resume_agent` | Restore an exited conversation with its exact recorded provider/session/profile and project into a fresh managed terminal; old project panes remain untouched. |
@@ -408,20 +412,22 @@ scheduler management remains available when that server is stopped.
 | `schedule_history` | Read retained occurrence timestamps, outcomes, exact target receipts, and errors; optionally filter by schedule ID. |
 | `scheduler_status` / `start_scheduler` / `stop_scheduler` | Inspect or control the native worker for this socket. Status includes UTC `now` and host-offset `local_now`. Stopping it does not terminate scheduled agents. |
 
-Pass `project` as the logical association when creating an agent. The
-`tmux_session` and `new_session_name` creation arguments are no longer accepted;
-remove them from callers. No launch API adds project tabs. Physical discovery
-fields must not be substituted for provider conversation IDs.
+Pass `project` as the logical association when creating an agent. Launch and
+resume APIs create private terminals; temporary project tabs appear only when
+the owner opens an agent for inspection.
 
-`create_agent` returns `target` (`$session:@window.%pane`), `tmux_session_id`,
-`window`, `pane`, `project`, `provider`, and `placement: "managed"`.
-`list_agents.managed` identifies validated managed launches;
-`tmux_session_id` and `tmux_session_name` identify physical storage.
-`list_agents.project` remains the logical project and `session_id` remains the
-**provider conversation ID**.
-Profiled OMP launches also return `launch_token` and the lifetime-specific
-`server_key`; retain both for exact profile binding after discovery.
-These are separate identities, not interchangeable selection arguments.
+`create_agent` returns `target` (`$session:@window.%pane`), the physical
+`server_key`, `tmux_session_id`, `window`, `pane`, `project`, `provider`, and
+`placement: "managed"`. A target is meaningful only on its recorded physical
+server: identical numeric pane/window/session IDs can exist on different servers.
+Use Muxscope agent handles for control rather than applying returned targets to
+the ordinary socket.
+
+`list_agents.managed` identifies validated managed launches. `project` is the
+logical project; `session_id` is the **provider conversation ID**. Managed
+session names show the logical project, not internal storage names. Profiled
+OMP launches also return `launch_token`; retain it and `server_key` for exact
+profile binding. Temporary tabs do not change these identities or topic bindings.
 After installing a new binary, reconnect/restart the **MCP server connection**
 to load the new tool schema; an already-running connection retains its old code.
 
@@ -1806,9 +1812,9 @@ Activity appears below the session tree by default. On opening, live agents use 
 
 To find agents that wanted something, press `g`, then `!`, and use jump hints or arrows to select a row before Enter. `!` filters the latest events for questions, permission requests, completed turns, and reported errors. Once an agent is tracked working again, its older request disappears from this filter. `confirm_jumps` and `relative_jumps` apply to history too. Selection stays on the same agent when its event changes, including at the top of the list.
 
-With an exited row selected in either view, press **Enter** to resume its exact recorded conversation in a fresh managed terminal. Jump hints use the same opening behavior when `confirm_jumps = false`; otherwise they select and wait for Enter. Original project panes, shells, layouts, and tab indices remain untouched. After a tmux restart, restoration uses the same socket and recorded logical project without reusing old tmux IDs. Only the originating client switches; restoration never types commands into a shell. Native resume supports Codex, omp, Claude Code, and OpenCode. It requires an exact recorded conversation, an existing working directory, and the provider executable in `PATH`; OMP profiles remain immutable. Missing Codex/OMP directories can be recovered only from exact conversation headers. Ambiguous or missing metadata fails rather than guessing. Gemini and Aider process-only entries cannot be resumed from history.
+With an exited row selected in either view, press **Enter** to resume its exact recorded conversation in a fresh private terminal and inspect it in a temporary project tab. Jump hints use the same opening behavior when `confirm_jumps = false`; otherwise they select and wait for Enter. Existing project panes, shells, and layouts are not replaced. Restoration retains the recorded logical project and public socket association without reusing old tmux IDs. Only the originating client switches; restoration never types commands into a shell. Native resume supports Codex, omp, Claude Code, and OpenCode. It requires an exact recorded conversation, an existing working directory, and the provider executable in `PATH`; OMP profiles remain immutable. Missing Codex/OMP directories can be recovered only from exact conversation headers. Ambiguous or missing metadata fails rather than guessing. Gemini and Aider process-only entries cannot be resumed from history.
 
-Exited conversations with a recorded project/window location also appear as **gray rows in the tree**, including closed projects. At a shell-only location such as `projectx/1`, the archive replaces the shell row. A new non-shell process takes precedence at that location, while the archived conversation remains restorable from history. Selecting an archive never previews or navigates to a leftover shell. Older entries without recorded location metadata remain in history rather than being placed at a guessed location.
+Exited conversations with a recorded project/window location also appear as **gray rows in the tree**, including closed projects. Private managed archives remain separate agent rows; their backing tab indices never replace or hide ordinary project windows. For manually hosted conversations, an archive replaces its recorded shell-only location, such as `projectx/1`; a new non-shell process takes precedence there, with the archive still available in history. Selecting an archive never previews or navigates to a leftover shell. Entries without recorded location metadata remain in history rather than being placed at a guessed location.
 
 Archived titles come from exact identity-verified transcript metadata, never a
 pane title reused by a newer agent. OMP title records take precedence over stale
@@ -1931,6 +1937,7 @@ python3 tests/tmux_history.py
 python3 tests/tmux_providers.py
 python3 tests/tmux_mcp.py
 python3 tests/tmux_managed_ui.py
+python3 tests/tmux_private.py
 python3 tests/tmux_schedule.py
 python3 tests/tmux_schedule_mcp.py --binary target/release/muxscope
 python3 tests/tmux_schedule_ui.py --binary target/release/muxscope
@@ -1947,7 +1954,7 @@ The idle-timeout smoke uses the same isolation with a four-second timeout:
 disabled mode, ongoing-work protection, real exit before notification, restart,
 same-conversation hidden restore, ordered prompts and duplicate suppression.
 
-The terminal tests use isolated servers. HUD checks cover sorting, geometry, app switching, resizing, focus, zoom, config reload, and unchanged status options. History checks cover live/exited entries, stale identities, search, hints, previews, compact layouts, durable deletion, exact resume arguments and project attribution across server restarts. Managed placement checks prove unchanged original shells, dead/split panes, missing tabs, foreground/background jobs, and shared storage. The managed TUI smoke exercises creation, immutable profiles, pinned preview input, project grouping, and compact confirmation. Provider fixtures use synthetic local traffic. For testing against a running server, install the current binary and Alt+S binding first:
+The terminal tests use isolated servers. HUD checks cover sorting, geometry, app switching, resizing, focus, zoom, config reload, and unchanged status options. History checks cover live/exited entries, stale identities, search, hints, previews, compact layouts, durable deletion, exact resume arguments and logical project attribution across server restarts. Private terminal checks cover ordinary-server invisibility, colliding numeric IDs, literal inherited environment, temporary project tabs, client-aware cleanup, and backing-process survival. The managed TUI smoke exercises creation, immutable profiles, pinned preview input, project grouping, and compact confirmation. Provider fixtures use synthetic local traffic. For testing against a running server, install the current binary and Alt+S binding first:
 
 ```sh
 python3 tests/tmux_live.py

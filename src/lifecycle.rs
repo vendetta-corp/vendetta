@@ -43,6 +43,7 @@ pub(crate) fn directory() -> PathBuf {
 pub(crate) fn conversation(entry: &Entry) -> String {
     crate::mcp_control::conversation_key(
         &entry.server,
+        entry.namespace(),
         &entry.provider,
         entry.pid,
         &entry.process_start,
@@ -356,6 +357,7 @@ mod tests {
     fn entry() -> Entry {
         Entry {
             server: "/tmp/owned-socket".into(),
+            scope: None,
             pane: "%1".into(),
             tmux_session: "$1".into(),
             provider: "omp".into(),
@@ -420,6 +422,27 @@ mod tests {
         replacement = entry;
         replacement.session_id = "other".into();
         assert!(topics(root.path(), &replacement).unwrap().is_empty());
+    }
+
+    #[test]
+    fn private_resume_preserves_conversation_but_not_old_deletion_authority() {
+        let root = tempfile::tempdir().unwrap();
+        let original = entry();
+        checkpoint(root.path(), &original, "10");
+        let confirmed = topics(root.path(), &original).unwrap();
+        let mut resumed = original.clone();
+        resumed.scope = Some(original.namespace().into());
+        resumed.server = "/tmp/private-socket".into();
+        resumed.pid += 1;
+        resumed.process_start = "200".into();
+        assert_eq!(conversation(&original), conversation(&resumed));
+        assert!(topics(root.path(), &resumed).unwrap().is_empty());
+
+        checkpoint(root.path(), &resumed, "10");
+        assert_eq!(topics(root.path(), &resumed).unwrap(), confirmed);
+        assert!(topics(root.path(), &original).unwrap().is_empty());
+        assert!(prepare(root.path(), &[(original, confirmed)]).is_err());
+        assert!(list(root.path()).unwrap().is_empty());
     }
 
     #[test]

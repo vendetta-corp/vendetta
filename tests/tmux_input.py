@@ -15,8 +15,9 @@ import time
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--socket')
+parser.add_argument('--binary', type=Path, default=Path(__file__).resolve().parents[1] / 'target/release/muxscope')
 args = parser.parse_args()
-binary = Path(__file__).resolve().parents[1] / 'target/release/muxscope'
+binary = args.binary.resolve()
 name = f'codex-tui-input-{os.getpid()}'
 env = {**os.environ, 'TERM': 'xterm-256color'}
 env.pop('TMUX', None)
@@ -162,12 +163,14 @@ with open(sys.argv[1], "ab", buffering=0) as log:
         expected = text + b'\x03\x1bOD\r\t\x7f'
         wait_for(lambda: received.read_bytes() == expected, 'control/navigation keys were intercepted or misencoded')
         pasted = 'multiline\ntext; $(literal) 界'.encode()
+        tmux('set-buffer', '-b', name + '-clipboard', 'preserve-user-buffer')
         raw(b'\x1b[200~' + pasted + b'\x1b[201~')
         expected += b'\x1b[200~' + pasted + b'\x1b[201~'
         wait_for(lambda: received.read_bytes() == expected, 'bracketed paste was not preserved')
         assert other.read_bytes() == b'', 'typing was redirected to another pane'
         assert original == tmux('display-message', '-p', '-t', first, '#{pane_width}x#{pane_height}:#{pane_pid}')
         assert 'muxscope-input-' not in tmux('list-buffers', '-F', '#{buffer_name}'), 'temporary paste buffer leaked'
+        assert tmux('show-buffer', '-b', name + '-clipboard') == 'preserve-user-buffer'
         raw(b'\x1bq')
         wait_for(lambda: f'Terminal · {first}' not in screen(), 'Alt+Q did not return')
         assert f'Preview · {first}' in screen(), 'return lost the selected terminal'
@@ -220,6 +223,8 @@ with open(sys.argv[1], "ab", buffering=0) as log:
                  'restarted target did not end terminal interaction')
         wait_for(replacement.exists, 'replacement fixture did not start')
         assert replacement.read_bytes() == b'', 'input reached a replacement process'
+        assert 'muxscope-input-' not in tmux('list-buffers', '-F', '#{buffer_name}')
+        assert tmux('show-buffer', '-b', name + '-clipboard') == 'preserve-user-buffer'
         raw(b'q')
         print('PASS configurable shortcuts, compact interaction/return, and respawn rejection')
     finally:
@@ -230,6 +235,7 @@ with open(sys.argv[1], "ab", buffering=0) as log:
             subprocess.run([*prefix, 'detach-client', '-t', os.ttyname(slave)], env=env, capture_output=True)
             client.wait(timeout=5)
         if owned:
+            subprocess.run([*prefix, 'delete-buffer', '-b', name + '-clipboard'], env=env, capture_output=True)
             subprocess.run([*prefix, 'kill-session', '-t', name], env=env, capture_output=True)
         if not args.socket:
             subprocess.run([*prefix, 'kill-server'], env=env, capture_output=True)

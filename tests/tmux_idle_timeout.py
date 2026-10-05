@@ -137,6 +137,8 @@ def main():
         try:
             subprocess.run(tmux + ['new-session', '-d', '-s', 'owned-project', '-x', '140', '-y', '40',
                                    '-c', str(root / 'project'), '/bin/sh'], env=env, check=True)
+            subprocess.run(tmux + ['new-window', '-d', '-t', '=owned-project', '-n',
+                                   'same-id-public-shell', '/bin/sh'], env=env, check=True)
             subprocess.run(tmux + ['set-window-option', '-t', '=owned-project', 'automatic-rename', 'off'],
                            env=env, check=True)
             def windows():
@@ -152,10 +154,16 @@ def main():
                     return json.loads(result['content'][0]['text'])
                 launch = call('create_agent', {'provider': 'omp', 'cwd': str(root / 'project'), 'project': 'owned-project'})
                 pane = launch['pane']
+                assert tmux_mcp.physical_tmux(launch)[-1] != socket
                 def ready():
                     return next((a for a in call('list_agents')['agents'] if a['pane'] == pane
+                                 and a['server_key'] == launch['server_key']
                                  and a['state'] in ('idle', 'input')), None)
                 seed = wait_for(ready, 'Managed seed did not become ready')
+                assert seed['pane'] in subprocess.check_output(
+                    tmux + ['list-panes', '-a', '-F', '#{pane_id}'], env=env, text=True).splitlines(), \
+                    'Fixture must exercise duplicate public/private numeric pane IDs'
+                assert windows() == original_windows
                 wait_for(lambda: call('read_agent', {'id': seed['id'], 'lines': 1, 'check_input': True}).get('input_ready'), 'Native input unavailable')
                 assert call('send_message', {'id': seed['id'], 'text': 'OWNED_IDLE_SEED'})['submitted']
                 wait_for(lambda: len(requests) == 1 and ready(), 'Seed turn not completed')
@@ -221,7 +229,10 @@ def main():
                 resumed = wait_for(lambda: next((a for a in status().get('agents', []) if a['session_id'] == saved_id
                     and a['state'] in ('idle', 'input')), None), 'Same conversation did not resume')
                 assert resumed['pid'] != old_pid and resumed['managed']
-                assert resumed['project'] == 'owned-project' and resumed['pane'] != pane
+                assert resumed['project'] == 'owned-project'
+                assert (resumed['server_key'], resumed['pane']) != (seed['server_key'], pane)
+                assert tmux_mcp.physical_tmux(resumed)[-1] != socket
+                tmux_mcp.OBSERVED_SERVERS.setdefault(socket, set()).add(resumed['server_key'])
                 assert status()['topics'][0]['destination'] == topic['destination']
                 assert windows() == original_windows
                 assert sum(m == 'createForumTopic' for m, _ in calls) == 1
@@ -241,7 +252,7 @@ def main():
                 smoke.wait(timeout=15)
             if rpc:
                 rpc.close()
-            subprocess.run(tmux + ['kill-server'], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+            tmux_mcp.cleanup_servers(socket, env)
             for server in servers:
                 server.shutdown()
                 server.server_close()

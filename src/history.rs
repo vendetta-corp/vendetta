@@ -67,6 +67,8 @@ impl Activity {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Entry {
     pub server: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
     pub pane: String,
     pub tmux_session: String,
     pub provider: String,
@@ -92,6 +94,12 @@ pub struct Entry {
 }
 
 impl Entry {
+    pub fn namespace(&self) -> &str {
+        self.scope
+            .as_deref()
+            .unwrap_or_else(|| server_namespace(&self.server))
+    }
+
     /// Process identity stays stable across linked sessions and conversation renames.
     pub fn agent_key(&self) -> (String, String, u32, String) {
         (
@@ -105,6 +113,7 @@ impl Entry {
     pub fn matches_pane(&self, pane: &Pane) -> bool {
         !self.exited
             && !pane.dead
+            && pane.server == self.server
             && pane.id == self.pane
             && pane.session == self.tmux_session
             && pane.agents.iter().any(|agent| {
@@ -127,7 +136,7 @@ impl Entry {
         self.same_process(other) && self.session_id == other.session_id
     }
     fn same_conversation(&self, other: &Self) -> bool {
-        same_server(&self.server, &other.server)
+        same_server(self.namespace(), other.namespace())
             && self.provider == other.provider
             && if !self.session_id.is_empty() && !other.session_id.is_empty() {
                 self.session_id == other.session_id
@@ -266,6 +275,7 @@ pub fn record_hook(signal: &HookState) -> Result<()> {
     }
     let mut entry = Entry {
         server,
+        scope: None,
         pane,
         tmux_session: format!("${session}"),
         provider: signal.provider.clone(),
@@ -292,35 +302,46 @@ pub fn record_hook(signal: &HookState) -> Result<()> {
         let tmux = crate::tmux::Tmux {
             socket: socket.into(),
         };
+        entry.scope = match crate::managed::scope_for_socket(&tmux.socket) {
+            Ok(scope) => scope.map(|path| path.to_string_lossy().into_owned()),
+            Err(_) => return Ok(()),
+        };
         let target = format!("{}:.{}", entry.tmux_session, entry.pane);
         if let Ok(location) = tmux.call(&[
             "display-message",
             "-p",
             "-t",
             &target,
-            "#{session_id}\x1f#{pane_id}\x1f#{session_name}\x1f#{window_index}: #{window_name}",
+            "#{session_id}\x1f#{pane_id}\x1f#{session_name}\x1f#{window_index}: #{window_name}\x1f#{@muxscope_storage}\x1f#{@muxscope_launch}",
         ]) {
-            let mut fields = location.trim_end_matches('\n').splitn(4, '\x1f');
+            let mut fields = location.trim_end_matches('\n').split('\x1f');
             if fields.next() == Some(entry.tmux_session.as_str())
                 && fields.next() == Some(entry.pane.as_str())
                 && let (Some(project), Some(tab)) = (fields.next(), fields.next())
             {
                 entry.project = project.into();
                 entry.tab = tab.into();
-                if let Ok(Some(project)) = tmux.managed_project(&entry.pane) {
-                    entry.project = project;
+                let owned = fields.next().is_some_and(|owner| !owner.is_empty())
+                    | fields.next().is_some_and(|metadata| !metadata.is_empty());
+                match tmux.managed_project(&entry.pane) {
+                    Ok(Some(project)) => entry.project = project,
+                    Ok(None) if entry.scope.is_none() && !owned => {}
+                    _ => return Ok(()),
                 }
             }
         }
         // A delayed hook may belong to a previous process or conversation in
         // this pane. Never attribute the pane's current OSC title to it.
     }
+    if entry.scope.is_some() && entry.project.is_empty() {
+        return Ok(());
+    }
     append(&directory(), "hook", &entry)?;
     if let Some(token) = &entry.session_profile_id
         && !entry.session_id.is_empty()
     {
         crate::session_profiles::bind(
-            &entry.server,
+            entry.namespace(),
             &entry.provider,
             &entry.session_id,
             token,
@@ -619,7 +640,9 @@ fn load(dir: &Path, server: &str, now: i64) -> Vec<Entry> {
         .filter_map(|(_, path)| fs::read(path).ok())
         .filter_map(|raw| serde_json::from_slice::<Vec<Entry>>(&raw).ok())
         .flat_map(|entries| entries.into_iter().rev())
-        .filter(|entry| same_server(&entry.server, server) && entry.updated_ms >= now - MAX_AGE_MS)
+        .filter(|entry| {
+            same_server(entry.namespace(), server) && entry.updated_ms >= now - MAX_AGE_MS
+        })
         .filter(|entry| !removed.contains(&entry.agent_key()))
         .collect();
     entries.sort_by_key(|entry| std::cmp::Reverse(entry.updated_ms));
@@ -675,15 +698,21 @@ fn session_file_from(
     }
     // Read the exact journal observation before refresh merges resumed
     // conversations or replaces an older session in the same process.
-    load(directory, server, now).into_iter().find_map(|entry| {
-        (entry.server == server
-            && entry.provider == provider
-            && entry.pid == pid
-            && entry.process_start == process_start
-            && entry.session_id == session_id
-            && !entry.session_file.is_empty())
-        .then(|| PathBuf::from(entry.session_file))
-    })
+    let scope = crate::managed::scope_for_socket(Path::new(server_namespace(server)))
+        .ok()
+        .flatten();
+    let namespace = scope.as_deref().and_then(Path::to_str).unwrap_or(server);
+    load(directory, namespace, now)
+        .into_iter()
+        .find_map(|entry| {
+            (entry.server == server
+                && entry.provider == provider
+                && entry.pid == pid
+                && entry.process_start == process_start
+                && entry.session_id == session_id
+                && !entry.session_file.is_empty())
+            .then(|| PathBuf::from(entry.session_file))
+        })
 }
 
 pub fn refresh(server: &str, panes: &[Pane], limit: usize) -> Vec<Entry> {
@@ -804,10 +833,7 @@ fn refresh_from(dir: &Path, server: &str, panes: &[Pane], limit: usize, now: i64
         }
         let _ = append(dir, "observed", &observation);
     }
-    let exited: Vec<_> = saved
-        .iter()
-        .map(|entry| entry.server != server || entry.process_exited())
-        .collect();
+    let exited: Vec<_> = saved.iter().map(Entry::process_exited).collect();
     // A monitored-out live process also suppresses its older conversation.
     for (entry, &exited) in saved.iter().zip(&exited) {
         if !exited {
@@ -875,7 +901,7 @@ fn refresh_from(dir: &Path, server: &str, panes: &[Pane], limit: usize, now: i64
     live
 }
 
-pub(crate) fn live_entries(server: &str, panes: &[Pane]) -> Vec<Entry> {
+pub(crate) fn live_entries(_server: &str, panes: &[Pane]) -> Vec<Entry> {
     ranked_agents(panes, usize::MAX)
         .into_iter()
         .map(|item| {
@@ -886,7 +912,8 @@ pub(crate) fn live_entries(server: &str, panes: &[Pane]) -> Vec<Entry> {
                 .then(|| crate::session_profiles::process_marker(agent.pid, &process_start))
                 .flatten();
             Entry {
-                server: server.into(),
+                server: pane.server.clone(),
+                scope: pane.scope.clone(),
                 pane: pane.id.clone(),
                 tmux_session: pane.session.clone(),
                 provider: agent.provider.clone(),
@@ -920,6 +947,59 @@ pub(crate) fn live_entries(server: &str, panes: &[Pane]) -> Vec<Entry> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn private_history_uses_public_membership_but_physical_lifetime() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut private = entry();
+        private.server = server_identity(&format!("/tmp/backing,{}", std::process::id()));
+        private.scope = Some("/tmp/public".into());
+        private.pid = std::process::id();
+        private.process_start = crate::codex::process_start(private.pid);
+        private.session_profile_id = Some("saved-profile".into());
+        private.session_file = "/tmp/exact-conversation.jsonl".into();
+        append(dir.path(), "hook", &private).unwrap();
+        let public_restart = "/tmp/public,1,0,old-boot";
+        assert_eq!(
+            load(dir.path(), public_restart, private.updated_ms)[0].server,
+            private.server
+        );
+        assert!(load(dir.path(), "/tmp/backing", private.updated_ms).is_empty());
+        assert!(!private.process_exited());
+        // A filtered-out but surviving private process is not an exited archive
+        // when the ordinary server disappears or restarts.
+        assert!(refresh_from(dir.path(), public_restart, &[], 10, private.updated_ms).is_empty());
+
+        let mut exited = private.clone();
+        exited.server = "/tmp/backing,1,0,old-boot".into();
+        exited.updated_ms += 1;
+        append(dir.path(), "hook", &exited).unwrap();
+        assert!(exited.process_exited());
+        // A live observation suppresses the same conversation's older lifetime.
+        assert!(refresh_from(dir.path(), public_restart, &[], 10, exited.updated_ms).is_empty());
+        let archive_dir = tempfile::tempdir().unwrap();
+        append(archive_dir.path(), "hook", &exited).unwrap();
+        let rows = refresh_from(
+            archive_dir.path(),
+            public_restart,
+            &[],
+            10,
+            exited.updated_ms,
+        );
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].exited);
+        assert_eq!(rows[0].namespace(), "/tmp/public");
+        assert_eq!(rows[0].session_profile_id.as_deref(), Some("saved-profile"));
+        assert_eq!(rows[0].session_file, "/tmp/exact-conversation.jsonl");
+        let ordinary: Entry = serde_json::from_value(serde_json::json!({
+            "server":"/tmp/public,1,0,old-boot", "pane":"%0", "tmux_session":"$0",
+            "provider":"codex", "pid":1, "process_start":"0", "session_id":"legacy",
+            "state":"idle", "detail":"", "updated_ms":0, "title":"", "project":"ordinary", "tab":""
+        }))
+        .unwrap();
+        assert_eq!(ordinary.namespace(), "/tmp/public");
+        assert!(ordinary.scope.is_none());
+    }
 
     #[test]
     fn idle_stop_checkpoint_survives_stale_activity_and_refuses_deleted_history() {
@@ -1054,6 +1134,8 @@ mod tests {
         old.title.clear();
         append(dir.path(), "hook", &old).unwrap();
         let pane = Pane {
+            server: old.server.clone(),
+            scope: None,
             session: old.tmux_session.clone(),
             session_name: old.project.clone(),
             managed_project: None,
@@ -1158,6 +1240,7 @@ mod tests {
     fn entry() -> Entry {
         Entry {
             server: server_identity(&format!("/tmp/socket,{}", std::process::id())),
+            scope: None,
             pane: "%4".into(),
             tmux_session: "$1".into(),
             provider: "codex".into(),
@@ -1409,7 +1492,10 @@ mod tests {
             .to_string_lossy()
             .into_owned();
         append(dir.path(), "hook", &archived).unwrap();
+        let backing = server_identity(&format!("/tmp/backing,{}", std::process::id()));
         let pane = Pane {
+            server: backing.clone(),
+            scope: Some(current.namespace().into()),
             session: "$7".into(),
             session_name: "muxscope-managed".into(),
             managed_project: Some("restored project".into()),
@@ -1439,6 +1525,12 @@ mod tests {
                 source: "extension".into(),
             }],
         };
+        let observed = live_entries(&current.server, std::slice::from_ref(&pane));
+        assert!(observed[0].matches_pane(&pane));
+        let mut colliding = pane.clone();
+        colliding.server = current.server.clone();
+        colliding.scope = None;
+        assert!(!observed[0].matches_pane(&colliding));
         let entries = refresh_from(
             dir.path(),
             &current.server,
@@ -1448,7 +1540,8 @@ mod tests {
         );
         assert_eq!(entries.len(), 1);
         assert!(!entries[0].exited);
-        assert_eq!(entries[0].server, current.server);
+        assert_eq!(entries[0].server, backing);
+        assert_eq!(entries[0].namespace(), current.namespace());
         assert_eq!(entries[0].pane, "%9");
         assert_eq!(entries[0].tmux_session, "$7");
         assert_eq!(entries[0].project, "restored project");
