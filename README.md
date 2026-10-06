@@ -15,6 +15,12 @@ provider from the selection; edit them, optionally choose an OMP capability
 profile, then review and confirm. Launchable providers are Codex, OMP, Claude
 Code, and OpenCode. Gemini and Aider remain discoverable when started manually.
 
+Press **`N`** (Shift+n) to create an ordinary tmux session instead. Enter its
+name and an existing absolute working directory; **Tab** switches fields.
+**Enter** reviews the values, then **Enter** creates the session and opens it
+on your client. **Esc** cancels. Duplicate names are rejected without changing
+the existing session. This does not start an agent.
+
 Select an agent and press **Enter** to open a temporary terminal tab in its
 ordinary project session. If the project is closed, Muxscope creates an ordinary
 shell session in the recorded working directory first. Leaving that project
@@ -1902,6 +1908,7 @@ rename = ["R"]
 native = ["b"]
 schedule = ["s"]
 new_agent = ["n"]
+new_session = ["N"]
 quit = ["q"]
 abort = ["Ctrl+c"]
 ```

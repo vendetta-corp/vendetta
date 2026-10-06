@@ -28,6 +28,7 @@ mod schedule_dispatch;
 mod scheduling;
 mod scheduling_ui;
 mod session_profiles;
+mod session_ui;
 mod speech;
 mod tabs;
 mod titles;

@@ -547,6 +547,7 @@ struct App {
     scheduler_running: bool,
     schedule_manager: Option<crate::scheduling_ui::Manager>,
     launch_dialog: Option<crate::launch_ui::Dialog>,
+    session_dialog: Option<crate::session_ui::Dialog>,
     launched_target: Option<TerminalRef>,
     server: String,
     history: Vec<crate::history::Entry>,
@@ -708,6 +709,7 @@ impl App {
             scheduler_running: false,
             schedule_manager: None,
             launch_dialog: None,
+            session_dialog: None,
             launched_target: None,
             server: String::new(),
             history: vec![],
@@ -1851,6 +1853,10 @@ impl App {
     fn draw(&mut self, frame: &mut Frame) {
         let area = frame.area();
         frame.render_widget(Block::default().style(Style::default().bg(BG).fg(FG)), area);
+        if let Some(dialog) = &self.session_dialog {
+            dialog.draw(frame, &self.config.keys);
+            return;
+        }
         if let Some(dialog) = &self.launch_dialog {
             dialog.draw(frame, &self.config.keys);
             return;
@@ -2393,7 +2399,8 @@ impl App {
             )
         } else if self.selected_entry().is_some_and(|entry| entry.exited) {
             format!(
-                "{} restore  {} delete history  {} schedule  {} tree/history  {} help",
+                "{} new session  {} restore  {} delete history  {} schedule  {} tree/history  {} help",
+                self.config.keys.label(Action::NewSession),
                 self.config.keys.label(Action::Confirm),
                 self.config.keys.label(Action::Close),
                 self.config.keys.label(Action::Schedule),
@@ -2402,6 +2409,7 @@ impl App {
             )
         } else {
             [
+                (Action::NewSession, "new session"),
                 (Action::NewAgent, "new agent"),
                 (Action::Schedule, "schedule"),
                 (Action::FocusHistory, "tree/history"),
@@ -2584,6 +2592,11 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
             if let Some(manager) = &mut app.schedule_manager {
                 manager.poll();
             }
+            if let Some(dialog) = &mut app.session_dialog
+                && let Some(Ok(target)) = dialog.poll()
+            {
+                return Ok(Some(target));
+            }
             if let Some(dialog) = &mut app.launch_dialog
                 && let Some(Ok(target)) = dialog.poll()
             {
@@ -2700,6 +2713,21 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                     continue;
                 }
             };
+            if let Some(dialog) = &mut app.session_dialog {
+                match event {
+                    Event::Key(key) if key.kind != KeyEventKind::Release => {
+                        if dialog.key(key, &app.config.keys, &tmux) {
+                            if app.config.keys.action(key) == Some(Action::Abort) {
+                                return Ok(None);
+                            }
+                            app.session_dialog = None;
+                        }
+                    }
+                    Event::Paste(text) => dialog.paste(&text),
+                    _ => {}
+                }
+                continue;
+            }
             if let Some(dialog) = &mut app.launch_dialog {
                 match event {
                     Event::Key(key) if key.kind != KeyEventKind::Release => {
@@ -3188,6 +3216,20 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                     app.rebuild();
                 }
                 Some(Action::ClearTags) => app.tags.clear(),
+                Some(Action::NewSession) => {
+                    let cwd = app
+                        .selected_entry()
+                        .map(|entry| entry.cwd.as_str())
+                        .or_else(|| app.selected_pane().map(|pane| pane.cwd.as_str()))
+                        .filter(|cwd| !cwd.is_empty())
+                        .map(str::to_owned);
+                    match cwd.map(Ok).unwrap_or_else(|| {
+                        std::env::current_dir().map(|path| path.to_string_lossy().into_owned())
+                    }) {
+                        Ok(cwd) => app.session_dialog = Some(crate::session_ui::Dialog::new(cwd)),
+                        Err(error) => app.error = error.to_string(),
+                    }
+                }
                 Some(Action::NewAgent) => {
                     let (project, cwd) = if let Some(entry) = app.selected_entry() {
                         (entry.project.clone(), entry.cwd.clone())

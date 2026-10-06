@@ -37,6 +37,7 @@ actions! {
     Help: "Show shortcuts / return" => ["?"],
     Schedule: "Manage cron schedules" => ["s"],
     NewAgent: "Launch a new agent in hidden storage" => ["n"],
+    NewSession: "Create and open an ordinary tmux session" => ["N"],
     Preview: "Toggle right preview" => ["v"],
     PreviewEnter: "Toggle preview terminal focus" => ["Shift+Enter"],
     PreviewExit: "Return from terminal to navigation" => ["Alt+q"],
@@ -194,6 +195,16 @@ impl<'de> Deserialize<'de> for Keys {
         {
             keys.bindings.insert(Action::Schedule, Vec::new());
         }
+        // Preserve an existing explicit use of the newly introduced shortcut.
+        if !overrides.bindings.contains_key(&Action::NewSession)
+            && overrides
+                .bindings
+                .values()
+                .flatten()
+                .any(|value| parse(value).ok() == parse("N").ok())
+        {
+            keys.bindings.insert(Action::NewSession, Vec::new());
+        }
         for (action, values) in overrides.bindings {
             let values = values
                 .into_iter()
@@ -333,6 +344,32 @@ impl Keys {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn new_session_is_distinct_configurable_and_reserved_from_hints() {
+        let defaults = Keys::default();
+        assert_eq!(
+            defaults.action(KeyEvent::new(KeyCode::Char('N'), KeyModifiers::empty())),
+            Some(Action::NewSession)
+        );
+        assert_eq!(
+            defaults.action(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::empty())),
+            Some(Action::NewAgent)
+        );
+        let keys: Keys = toml::from_str("new_session = ['e']").unwrap();
+        assert_eq!(keys.label(Action::NewSession), "e");
+        assert!(
+            keys.help(true)
+                .contains("e  Create and open an ordinary tmux session")
+        );
+        assert!((10..1000).all(|i| !keys.hint(i, 1000).starts_with('e')));
+        let legacy: Keys = toml::from_str("down = ['N']").unwrap();
+        assert_eq!(legacy.label(Action::NewSession), "");
+        assert_eq!(
+            legacy.action(KeyEvent::new(KeyCode::Char('N'), KeyModifiers::empty())),
+            Some(Action::Down)
+        );
+    }
+
     #[test]
     fn remapping_reserves_hints_and_rejects_collisions() {
         let keys: Keys =

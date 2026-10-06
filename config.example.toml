@@ -290,5 +290,6 @@ rename = ["R"]
 native = ["b"]
 schedule = ["s"] # schedule form for selection; Enter on a schedule row opens its manager
 new_agent = ["n"] # shared managed launch form: provider, project, cwd, optional OMP profile
+new_session = ["N"] # ordinary tmux session: name, existing absolute cwd, confirm and open
 quit = ["q"]
 abort = ["Ctrl+c"]

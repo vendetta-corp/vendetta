@@ -105,6 +105,34 @@ pub struct Tmux {
     pub socket: PathBuf,
 }
 
+pub fn validate_session(name: &str, cwd: &str) -> Result<()> {
+    ensure!(
+        !name.trim().is_empty()
+            && !name.chars().any(char::is_control)
+            && !name.contains([':', '.']),
+        "Enter a session name without dots, colons, or control characters"
+    );
+    ensure!(
+        Path::new(cwd).is_absolute()
+            && !cwd.chars().any(char::is_control)
+            && Path::new(cwd).is_dir(),
+        "Cwd must be an existing absolute directory"
+    );
+    Ok(())
+}
+
+fn literal_format_arg(value: &str) -> std::borrow::Cow<'_, str> {
+    if !value.contains('#') && !value.ends_with(';') {
+        return value.into();
+    }
+    let mut escaped = value.replace('#', "##");
+    // tmux's argv parser consumes a trailing semicolon before format expansion.
+    if escaped.ends_with(';') {
+        escaped.insert(escaped.len() - 1, '\\');
+    }
+    escaped.into()
+}
+
 pub(crate) enum LaunchDestination<'a> {
     Existing {
         server: &'a str,
@@ -653,6 +681,38 @@ impl Tmux {
             ensure!(status.success(), "Terminal attachment failed");
             Ok(())
         }
+    }
+
+    pub fn create_session(&self, name: &str, cwd: &str) -> Result<TerminalRef> {
+        validate_session(name, cwd)?;
+        ensure!(
+            crate::managed::scope_for_socket(&self.socket)?.is_none(),
+            "Ordinary sessions must be created on the public tmux socket"
+        );
+        // Creation rejects duplicate names atomically; never attach to or reuse
+        // an existing project as a fallback. Capture identity in the same queue.
+        let receipt = self.call(&[
+            "new-session",
+            "-d",
+            "-P",
+            "-F",
+            "#{socket_path},#{pid}\x1f#{session_id}",
+            "-s",
+            &literal_format_arg(name),
+            "-c",
+            &literal_format_arg(cwd),
+        ])?;
+        let (server, target) = receipt
+            .trim_end()
+            .split_once('\x1f')
+            .context("Missing new session receipt; inspect tmux before retrying")?;
+        ensure!(
+            exact_id(target, '$'),
+            "Invalid new session receipt; inspect tmux before retrying"
+        );
+        let location = TerminalRef::new(crate::history::server_identity(server), target.to_owned());
+        location.tmux()?;
+        Ok(location)
     }
 
     pub fn open_project(&self, entry: &crate::history::Entry) -> Result<String> {
