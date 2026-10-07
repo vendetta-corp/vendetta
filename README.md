@@ -1074,6 +1074,30 @@ the uncertain request. Other providers retain their labelled terminal snapshots;
 automatic running notices are suppressed for all providers. Explicit `/status`
 requests still report the current state. Transcript-only progress does not require an extension reload.
 
+#### Retiring uncertain operations locally
+
+`muxscope notify recovery list` prints private checkpoint revisions and operation
+handles without loading configuration, credentials, or contacting Telegram.
+Retirement is supported only for uncertain resumes and unbound topic creations.
+It accepts possible lost input or an untracked Telegram topic; it does not claim
+success or send, resume, terminate, or delete anything.
+
+Stop the notification worker first (`systemctl --user stop muxscope-notify.service`
+for a service installation), then select one exact operation from a fresh listing:
+
+```sh
+muxscope notify recovery list
+muxscope notify recovery retire --checkpoint BASENAME --revision REVISION \
+  --operation OPERATION --without-replay
+```
+
+The worker lock, checkpoint revision, and exact operation must still match.
+List again before retiring another operation. Original uncertainty receipts and
+consumed-message watermarks remain recorded across restarts. Resume retirement
+allows fresh owner input, never the old prompt; creation retirement quarantines
+that conversation so discovery cannot create a duplicate topic. Other fences
+remain blocked. Restart the notification service after recovery.
+
 #### Questions and photos
 
 | Provider | Ordinary questions | Incoming photos | Automatic outgoing images |

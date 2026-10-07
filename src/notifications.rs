@@ -67,6 +67,28 @@ pub enum Command {
     },
     /// Send an explicit desktop/ntfy test; fail if any notification backend fails.
     Test,
+    /// Inspect or retire exact messaging fences offline, without replay.
+    Recovery {
+        #[command(subcommand)]
+        command: RecoveryCommand,
+    },
+}
+
+#[derive(clap::Subcommand)]
+pub enum RecoveryCommand {
+    /// List checkpoint revisions and exact operation handles as JSON.
+    List,
+    /// Retire one supported fence, accepting lost input or an untracked topic.
+    Retire {
+        #[arg(long)]
+        checkpoint: String,
+        #[arg(long)]
+        revision: String,
+        #[arg(long)]
+        operation: String,
+        #[arg(long, required = true)]
+        without_replay: bool,
+    },
 }
 
 fn visible(character: char) -> bool {
@@ -184,6 +206,7 @@ pub fn command(socket: Option<PathBuf>, config: Option<PathBuf>, command: Comman
     match command {
         Command::Stop => stop(&paths),
         Command::Status => status(&paths),
+        Command::Recovery { command } => recovery(&paths, command),
         Command::Start => {
             let settings = Config::load(config.clone())?;
             ensure_worker_enabled(&settings)?;
@@ -212,6 +235,34 @@ pub fn command(socket: Option<PathBuf>, config: Option<PathBuf>, command: Comman
             Ok(())
         }
     }
+}
+
+fn recovery(paths: &Paths, command: RecoveryCommand) -> Result<()> {
+    use crate::messaging::router::recovery;
+
+    match command {
+        RecoveryCommand::List => {
+            println!(
+                "{}",
+                serde_json::to_string(&recovery::inspect(&paths.dir)?)?
+            );
+        }
+        RecoveryCommand::Retire {
+            checkpoint,
+            revision,
+            operation,
+            without_replay,
+        } => {
+            ensure!(without_replay, "Retirement requires --without-replay");
+            let _launch = paths.launch_lock()?;
+            let _worker = paths.lock("worker.lock")?.context(
+                "Notification worker is active; stop it before retiring a messaging operation",
+            )?;
+            let inspection = recovery::retire(&paths.dir, &checkpoint, &revision, &operation)?;
+            println!("{}", serde_json::to_string(&inspection)?);
+        }
+    }
+    Ok(())
 }
 
 fn ensure_enabled(settings: &Settings) -> Result<()> {

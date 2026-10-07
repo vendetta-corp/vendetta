@@ -145,6 +145,12 @@ fn main() -> Result<()> {
             server,
         );
     }
+    if let Some(Action::Notify {
+        command: command @ notifications::Command::Recovery { .. },
+    }) = cli.command
+    {
+        return notifications::command(cli.socket, cli.config, command);
+    }
     let config = config::Config::load(cli.config.clone())?;
     master_start::configure(&config.messaging, cli.config.clone())?;
     harnesses::configure(&config.harnesses)?;
