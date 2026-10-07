@@ -583,6 +583,12 @@ impl Router {
             self.save()?;
             // Reuse every normal input guard and final pre-send readiness check.
             let result = self.handle_input(&update, Some(agent));
+            match &result {
+                Ok(()) => delivery_event(DeliveryEvent::Handled, &update, None),
+                Err(error) => {
+                    delivery_event(DeliveryEvent::HandlerFailed, &update, Some(error));
+                }
+            }
             if !held.updates.is_empty() {
                 self.held_prompts.insert(key, held);
             }

@@ -37,6 +37,9 @@ const NONBLOCK: i32 = 0x800;
 mod album;
 #[path = "commands.rs"]
 mod commands;
+#[path = "delivery_diagnostics.rs"]
+mod delivery_diagnostics;
+use delivery_diagnostics::{Event as DeliveryEvent, emit as delivery_event};
 #[path = "idle_timeout.rs"]
 mod idle_timeout;
 #[path = "recovery.rs"]
@@ -1520,11 +1523,13 @@ impl Router {
         self.store.save(&self.state)
     }
 
+    #[track_caller]
     fn call(&mut self, name: &str, args: Value) -> Result<Value> {
         self.active()?;
-        self.control.call(name, args).map_err(|_| {
-            anyhow::anyhow!("Agent control operation failed; inspect the provider terminal")
-        })
+        match self.control.call(name, args) {
+            Ok(value) => Ok(value),
+            Err(error) => Err(delivery_diagnostics::ControlFailure::new(&error).into()),
+        }
     }
 
     fn discover(&mut self) -> Result<Vec<Agent>> {
@@ -2549,6 +2554,7 @@ impl Router {
                     sequence: update.sequence,
                 });
                 self.save()?;
+                delivery_event(DeliveryEvent::Dispatching, update, None);
                 let receipt = self.call(
                     "answer_agent_question",
                     json!({
@@ -2716,6 +2722,9 @@ impl Router {
                     destination: update.destination.clone(),
                 });
             }
+            if owned_update {
+                delivery_event(DeliveryEvent::Received, &update, None);
+            }
             // Album identity/deferred receipts and the consumed offset must
             // enter the same checkpoint; a crash must not expose partial siblings.
             if owned_update && self.collect_album(&update)? {
@@ -2727,7 +2736,8 @@ impl Router {
             if !owned_update {
                 continue;
             }
-            if self.handle(&update).is_err() {
+            if let Err(error) = self.handle(&update) {
+                delivery_event(DeliveryEvent::HandlerFailed, &update, Some(&error));
                 failed = true;
                 self.active()?;
                 // A separate notice intent never replaces an unresolved topic mutation.
@@ -2738,6 +2748,8 @@ impl Router {
                 {
                     let _ = self.notice(&update.destination, "This update could not be completed and will not be replayed. If input, interrupt, shutdown, topic deletion, or delivery was attempted, its outcome may be uncertain. Inspect the agent terminal before retrying; unresolved topics remain blocked.");
                 }
+            } else {
+                delivery_event(DeliveryEvent::Handled, &update, None);
             }
             self.active()?;
             self.state.update = None;
@@ -4242,6 +4254,7 @@ impl Router {
         });
         self.save()?;
         self.active()?;
+        delivery_event(DeliveryEvent::Dispatching, update, None);
         let receipt = if !images.is_empty() {
             self.control
                 .send_image(&current.id, &images, &prompt)
@@ -4329,6 +4342,14 @@ impl Router {
     }
 
     fn input_outcome(&mut self, update: &Incoming, outcome: InputOutcome) -> Result<()> {
+        delivery_event(
+            match outcome {
+                InputOutcome::Accepted => DeliveryEvent::Accepted,
+                InputOutcome::Rejected => DeliveryEvent::Rejected,
+            },
+            update,
+            None,
+        );
         if outcome == InputOutcome::Accepted {
             // Retire interruption metadata in the same durable commit as the new
             // owner's accepted retry, never on rejection or uncertain submission.
@@ -4364,17 +4385,21 @@ impl Router {
             && input
             && let Some(message_id) = update.message_id.as_deref()
             && self.active().is_ok()
+            && let Err(error) =
+                self.transport
+                    .acknowledge_input(&update.destination, message_id, outcome)
         {
-            let _ = self
-                .transport
-                .acknowledge_input(&update.destination, message_id, outcome);
+            delivery_event(DeliveryEvent::ReactionFailed, update, Some(&error));
         }
         for member in &update.album {
             if let Some(message_id) = member.message_id.as_deref() {
                 self.active()?;
-                let _ = self
-                    .transport
-                    .acknowledge_input(&update.destination, message_id, outcome);
+                if let Err(error) =
+                    self.transport
+                        .acknowledge_input(&update.destination, message_id, outcome)
+                {
+                    delivery_event(DeliveryEvent::ReactionFailed, member, Some(&error));
+                }
             }
         }
         Ok(())
@@ -4387,8 +4412,10 @@ impl Router {
 
     // Only use before dispatching this owner input. A failed read/download is
     // not evidence about earlier mutations; their durable checkpoints stay intact.
+    #[track_caller]
     fn input_preflight<T>(&mut self, update: &Incoming, result: Result<T>) -> Result<T> {
-        if result.is_err() {
+        if let Err(error) = &result {
+            delivery_event(DeliveryEvent::PreflightFailed, update, Some(error));
             self.input_outcome(update, InputOutcome::Rejected)?;
         }
         result

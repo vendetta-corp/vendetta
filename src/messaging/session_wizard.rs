@@ -898,8 +898,11 @@ impl Router {
         );
         // Consume memory before entering guarded dispatch. Unknown outcomes never replay.
         let result = self.handle_input(&initial.update, Some(&agent));
-        if result.is_err() {
+        if let Err(error) = &result {
+            delivery_event(DeliveryEvent::HandlerFailed, &initial.update, Some(error));
             self.notice(&update.destination, "First-message submission failed or its outcome is uncertain. It will not be replayed; inspect the agent before sending another prompt.")?;
+        } else {
+            delivery_event(DeliveryEvent::Handled, &initial.update, None);
         }
         result?;
         Ok(true)

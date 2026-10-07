@@ -388,8 +388,13 @@ impl Router {
             destination: update.destination.clone(),
         });
         self.save()?;
-        if self.handle(update).is_err() && !self.notice_pending(&update.destination) {
-            let _ = self.notice(&update.destination, "The collected input could not be completed and will not be replayed. Any attempted submission may have an uncertain outcome; inspect the agent terminal before retrying.");
+        if let Err(error) = self.handle(update) {
+            delivery_event(DeliveryEvent::HandlerFailed, update, Some(&error));
+            if !self.notice_pending(&update.destination) {
+                let _ = self.notice(&update.destination, "The collected input could not be completed and will not be replayed. Any attempted submission may have an uncertain outcome; inspect the agent terminal before retrying.");
+            }
+        } else {
+            delivery_event(DeliveryEvent::Handled, update, None);
         }
         self.active()?;
         self.state.update = None;

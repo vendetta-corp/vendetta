@@ -1368,8 +1368,16 @@ receipts described above, rather than status-driven channel renames.
 
 Stop the worker and inspect the affected platform plus the exact agent terminal
 before repairing a pending checkpoint; do not clear it merely to force a retry.
-Diagnostics are in the same
-directory's `worker.log`.
+Delivery diagnostics are `messaging_delivery` JSON lines in that directory's
+`worker.log`, or on stderr/the service journal when using `notify run`.
+They contain numeric update/message/destination identifiers, fixed event and
+error categories, and source-code locations—not prompts, answers, credentials,
+callback payloads, or raw errors. Treat identifiers as private metadata.
+`preflight_failed` identifies rejection before dispatch; `dispatching` is not
+proof of submission. `accepted`/`rejected` record the known input outcome;
+`reaction_failed` is a separate display failure. `handled` only means the update
+handler returned successfully, not that a prompt was submitted. Diagnostics are
+best-effort evidence, never permission to replay an uncertain operation.
 
 Telegram bot chats and Discord bot channels are **not end-to-end encrypted**.
 This is configuration separation, not a sandbox against other processes running as your Linux user.

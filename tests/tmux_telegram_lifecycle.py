@@ -1926,6 +1926,40 @@ def main():
                 (root / 'wizard-finish').write_text('done')
                 assert smoke.wait(timeout=15) == 0
 
+                diagnostic_lines = [
+                    line.removeprefix('messaging_delivery ')
+                    for line in (root / 'smoke.log').read_text().splitlines()
+                    if line.startswith('messaging_delivery ')
+                ]
+                diagnostics = [json.loads(line) for line in diagnostic_lines]
+                diagnostic_text = '\n'.join(diagnostic_lines)
+                for private in (PROMPT, 'OWNED_INVALID_PROMPT', 'Owned reaction failure',
+                                TODO_PROMPT, TODO_LONG_TASK, DOCUMENT_CAPTION,
+                                VOICE_TRANSCRIPT, transcription_token):
+                    assert private not in diagnostic_text, 'Private content entered delivery diagnostics'
+                for sequence, expected in (
+                    (rejected_sequence, ['received', 'rejected', 'reaction_failed', 'handled']),
+                    (accepted_sequence, ['received', 'dispatching', 'accepted', 'handled']),
+                ):
+                    records = [record for record in diagnostics if record['sequence'] == sequence]
+                    events = [record['event'] for record in records]
+                    # A slow resume can be held and handled before its deferred dispatch.
+                    assert [event for event in events if event != 'handled'] == [
+                        event for event in expected if event != 'handled'
+                    ], records
+                    assert events[-1] == 'handled', records
+                    assert all(record['message_id'] == str(1000 + sequence)
+                               and record['channel'] == '42'
+                               for record in records), records
+                after_acceptance = [
+                    record['event'] for record in diagnostics
+                    if record['message_id'] == str(failed_reaction_id)
+                ]
+                assert after_acceptance == [
+                    'received', 'dispatching', 'accepted', 'reaction_failed', 'handled'
+                ]
+                print('PASS private delivery diagnostics distinguish rejection from post-acceptance reaction failure')
+
                 # Exercise native tool approval behavior, not merely launch argv.
                 for enabled, marker in [(True, 'OWNED_YOLO_ENABLED'), (False, 'OWNED_YOLO_DISABLED')]:
                     if not enabled:
