@@ -396,6 +396,23 @@ connection manages one ordinary tmux socket and its private backing terminals;
 configure multiple named connections if needed. Private agents remain discoverable
 when the ordinary server is stopped. Scheduler management also remains available.
 
+Use the installed executable, not a Cargo build path. `install.sh` replaces the
+binary atomically and leaves its inode unchanged when the bytes are identical.
+It also runs `muxscope install-master-mcp`: an existing
+`~/.omp/profiles/muxscope-master/agent/mcp.json` pointing at this checkout's release
+build is updated to the installed executable, with a private backup. Other fields
+are preserved; unknown commands and unsafe configuration paths are refused.
+After a client command-path change, use OMP's `/mcp reload` from an idle prompt to
+load its configuration without restarting the agent.
+
+When the executable is replaced, an MCP server finishes its current request and
+flushes the response before closing the connection. Buffered or partial requests
+not yet admitted are discarded, never dispatched or replayed. Clients must
+reconnect on EOF and rediscover connection-local handles; OMP reconnects
+automatically. A temporarily missing or nonexecutable replacement leaves the
+current connection intact. Never retry an uncertain mutation merely because a
+connection closed.
+
 | Tool | Behavior |
 | --- | --- |
 | `list_agents` | List detected agents with connection-local handles, states, projects, pane locations, and stable conversation/process keys. Linked panes are deduplicated. |

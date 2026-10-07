@@ -1,6 +1,10 @@
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
-use std::io::{self, BufRead, Write};
+use std::fs::{self, File};
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::os::fd::{AsFd, AsRawFd};
+use std::os::unix::fs::MetadataExt;
+use std::path::PathBuf;
 
 use crate::{mcp_control::Control, tmux::Tmux};
 
@@ -50,24 +54,102 @@ this server without killing agents or detached schedulers. Each request is limit
 
 /// Run a newline-delimited MCP connection. No tmux agent is owned by this process.
 pub fn run(tmux: Tmux) -> Result<()> {
+    let executable = Executable::current().context("identify MCP executable")?;
     let mut control = Control::new(tmux);
-    let stdin = io::stdin();
+    // Own the only input buffer: StdinLock can hide bytes from poll().
+    let input = File::from(
+        io::stdin()
+            .as_fd()
+            .try_clone_to_owned()
+            .context("duplicate MCP stdin")?,
+    );
     let stdout = io::stdout();
-    serve(stdin.lock(), stdout.lock(), |name, arguments| {
-        control.call(name, arguments)
-    })
+    serve(
+        BufReader::new(input),
+        stdout.lock(),
+        |name, arguments| control.call(name, arguments),
+        |input| executable.before_fill(input),
+    )
 }
 
-fn serve(
-    mut input: impl BufRead,
+struct Executable {
+    path: PathBuf,
+    dev: u64,
+    ino: u64,
+}
+
+impl Executable {
+    fn current() -> io::Result<Self> {
+        let path = std::env::current_exe()?;
+        // Inspect the running inode, not a replacement racing startup at path.
+        let metadata = fs::metadata("/proc/self/exe")?;
+        Ok(Self {
+            path,
+            dev: metadata.dev(),
+            ino: metadata.ino(),
+        })
+    }
+
+    fn replaced(&self) -> bool {
+        fs::metadata(&self.path).is_ok_and(|metadata| {
+            metadata.is_file()
+                && metadata.len() > 0
+                && metadata.mode() & 0o111 != 0
+                && (metadata.dev(), metadata.ino()) != (self.dev, self.ino)
+        })
+    }
+
+    fn before_fill<R: Read + AsRawFd>(&self, input: &BufReader<R>) -> io::Result<bool> {
+        #[repr(C)]
+        struct PollFd {
+            fd: i32,
+            events: i16,
+            revents: i16,
+        }
+        unsafe extern "C" {
+            fn poll(fds: *mut PollFd, count: std::ffi::c_ulong, timeout: i32) -> i32;
+        }
+        loop {
+            if self.replaced() {
+                return Ok(true);
+            }
+            if !input.buffer().is_empty() {
+                return Ok(false);
+            }
+            let mut fd = PollFd {
+                fd: input.get_ref().as_raw_fd(),
+                events: 1,
+                revents: 0,
+            };
+            // SAFETY: one live pollfd; poll retains no pointer. POLLIN = 1.
+            let result = unsafe { poll(&mut fd, 1, 1000) };
+            if result > 0 {
+                // HUP is real EOF; ERR/NVAL are left for read to report.
+                return Ok(self.replaced());
+            }
+            if result < 0 {
+                let error = io::Error::last_os_error();
+                if error.kind() != io::ErrorKind::Interrupted {
+                    return Err(error);
+                }
+            }
+        }
+    }
+}
+
+fn serve<R: BufRead>(
+    mut input: R,
     mut output: impl Write,
     mut call: impl FnMut(&str, Value) -> Result<Value>,
+    mut before_fill: impl FnMut(&R) -> io::Result<bool>,
 ) -> Result<()> {
     let mut protocol = Protocol::default();
     let mut buffer = Vec::with_capacity(8192);
     loop {
-        let response = match read_frame(&mut input, &mut buffer).context("read MCP stdin")? {
-            Frame::Eof => return Ok(()),
+        let response = match read_frame(&mut input, &mut buffer, &mut before_fill)
+            .context("read MCP stdin")?
+        {
+            Frame::Eof | Frame::Reload => return Ok(()),
             Frame::TooLarge => Some(error(Value::Null, -32600, "Request exceeds 1 MiB")),
             Frame::Message => protocol.handle(&buffer, &mut call),
         };
@@ -82,16 +164,26 @@ fn serve(
 #[derive(Debug, PartialEq, Eq)]
 enum Frame {
     Eof,
+    Reload,
     Message,
     TooLarge,
 }
 
 // Drain oversized frames through their delimiter without retaining their contents.
 // BufRead::read_line/read_until would allocate for an unbounded client-controlled line.
-fn read_frame(input: &mut impl BufRead, buffer: &mut Vec<u8>) -> io::Result<Frame> {
+fn read_frame<R: BufRead>(
+    input: &mut R,
+    buffer: &mut Vec<u8>,
+    before_fill: &mut impl FnMut(&R) -> io::Result<bool>,
+) -> io::Result<Frame> {
     buffer.clear();
     let mut oversized = false;
     loop {
+        // A reload is never synthetic EOF: discard partial/oversized frames.
+        // This also fences frames already buffered behind a completed handler.
+        if before_fill(input)? {
+            return Ok(Frame::Reload);
+        }
         let bytes = input.fill_buf()?;
         if bytes.is_empty() {
             return Ok(if oversized {
@@ -782,6 +874,213 @@ fn schedule_tools() -> Vec<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn executable_fixture(path: &std::path::Path) -> Executable {
+        use std::os::unix::fs::PermissionsExt;
+        fs::write(path, b"test executable").unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+        let metadata = fs::metadata(path).unwrap();
+        Executable {
+            path: path.into(),
+            dev: metadata.dev(),
+            ino: metadata.ino(),
+        }
+    }
+
+    fn replace_executable(executable: &Executable) {
+        let replacement = executable.path.with_extension("new");
+        executable_fixture(&replacement);
+        fs::rename(replacement, &executable.path).unwrap();
+    }
+
+    #[test]
+    fn upgrade_ignores_missing_empty_nonexecutable_and_directory_replacements() {
+        use std::os::unix::fs::PermissionsExt;
+        let directory = tempfile::tempdir().unwrap();
+        let executable = executable_fixture(&directory.path().join("muxscope"));
+        assert!(!executable.replaced());
+        let _old = File::open(&executable.path).unwrap();
+        fs::remove_file(&executable.path).unwrap();
+        assert!(!executable.replaced());
+        fs::create_dir(&executable.path).unwrap();
+        assert!(!executable.replaced());
+        fs::remove_dir(&executable.path).unwrap();
+        fs::write(&executable.path, b"").unwrap();
+        fs::set_permissions(&executable.path, fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(!executable.replaced());
+        fs::write(&executable.path, b"not executable").unwrap();
+        fs::set_permissions(&executable.path, fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(!executable.replaced());
+        replace_executable(&executable);
+        assert!(executable.replaced());
+    }
+
+    #[test]
+    fn upgrade_idle_partial_and_oversized_frames_never_dispatch() {
+        use std::os::unix::net::UnixStream;
+        for bytes in [
+            vec![],
+            b"{\"jsonrpc\":".to_vec(),
+            vec![b' '; MAX_REQUEST_BYTES + 1],
+        ] {
+            let directory = tempfile::tempdir().unwrap();
+            let executable = executable_fixture(&directory.path().join("muxscope"));
+            let _old = File::open(&executable.path).unwrap();
+            // Replace after the last fragment, where an fd would wait for input.
+            let mut input = BufReader::with_capacity(31, io::Cursor::new(&bytes));
+            let mut output = Vec::new();
+            serve(
+                &mut input,
+                &mut output,
+                |_, _| panic!("partial frame dispatched"),
+                |input| {
+                    if input.buffer().is_empty() && input.get_ref().position() == bytes.len() as u64
+                    {
+                        replace_executable(&executable);
+                    }
+                    Ok(executable.replaced())
+                },
+            )
+            .unwrap();
+            assert!(
+                output.is_empty(),
+                "reload must not emit parse/oversize errors"
+            );
+
+            // Production poll must wake without input or stdin EOF.
+            let (reader, _writer) = UnixStream::pair().unwrap();
+            let executable = executable_fixture(&directory.path().join("poll"));
+            let replacement = Executable {
+                path: executable.path.clone(),
+                dev: executable.dev,
+                ino: executable.ino,
+            };
+            let worker = std::thread::spawn(move || {
+                executable.before_fill(&BufReader::new(reader)).unwrap()
+            });
+            replace_executable(&replacement);
+            assert!(worker.join().unwrap());
+        }
+    }
+
+    #[test]
+    fn upgrade_finishes_once_only_mutation_flushes_and_discards_buffered_request() {
+        use std::os::unix::net::UnixStream;
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+            mpsc,
+        };
+        use std::time::Duration;
+
+        struct Flushed {
+            output: io::BufWriter<UnixStream>,
+            count: Arc<AtomicUsize>,
+        }
+        impl Write for Flushed {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                self.output.write(bytes)
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                self.output.flush()?;
+                self.count.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            }
+        }
+
+        let directory = tempfile::tempdir().unwrap();
+        let executable = executable_fixture(&directory.path().join("muxscope"));
+        let replacement = Executable {
+            path: executable.path.clone(),
+            dev: executable.dev,
+            ino: executable.ino,
+        };
+        let sentinel = directory.path().join("mutations");
+        let mutations = sentinel.clone();
+        let (server, client) = UnixStream::pair().unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let flushes = Arc::new(AtomicUsize::new(0));
+        let flushed = flushes.clone();
+        let (started_tx, started_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let requests = concat!(
+                "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{},\"clientInfo\":{\"name\":\"test\",\"version\":\"1\"}}}\n",
+                "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n",
+                "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"send_message\",\"arguments\":{\"id\":\"owned\",\"text\":\"first\"}}}\n",
+                "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"send_message\",\"arguments\":{\"id\":\"owned\",\"text\":\"queued\"}}}\n",
+            );
+            let mut input = BufReader::new(requests.as_bytes());
+            input.fill_buf().unwrap(); // Queued mutation is definitely buffered.
+            serve(
+                input,
+                Flushed {
+                    output: io::BufWriter::new(server),
+                    count: flushed.clone(),
+                },
+                |name, _| {
+                    assert_eq!(name, "send_message");
+                    let mut file = fs::OpenOptions::new()
+                        .create(true)
+                        .append(true)
+                        .open(&mutations)?;
+                    file.write_all(b"mutation\n")?;
+                    file.flush()?;
+                    started_tx.send(()).unwrap();
+                    release_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                    Ok(json!({"submitted": true}))
+                },
+                |_| {
+                    let reload = executable.replaced();
+                    if reload {
+                        assert_eq!(
+                            flushed.load(Ordering::SeqCst),
+                            2,
+                            "completed response must flush before upgrade boundary"
+                        );
+                    }
+                    Ok(reload)
+                },
+            )
+            .unwrap();
+        });
+        let mut client = BufReader::new(client);
+        let mut line = String::new();
+        client.read_line(&mut line).unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&line).unwrap()["id"], 1);
+        started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        replace_executable(&replacement);
+        assert_eq!(fs::read(&sentinel).unwrap(), b"mutation\n");
+        assert_eq!(flushes.load(Ordering::SeqCst), 1);
+        assert!(
+            !worker.is_finished(),
+            "upgrade interrupted an admitted handler"
+        );
+        release_tx.send(()).unwrap();
+        line.clear();
+        client.read_line(&mut line).unwrap();
+        let response: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(response["id"], 2);
+        assert_eq!(response["result"]["structuredContent"]["submitted"], true);
+        line.clear();
+        assert_eq!(client.read_line(&mut line).unwrap(), 0);
+        worker.join().unwrap();
+        assert_eq!(fs::read(&sentinel).unwrap(), b"mutation\n");
+    }
+
+    #[test]
+    fn real_eof_still_dispatches_trailing_frame() {
+        let mut output = Vec::new();
+        serve(
+            br#"{"jsonrpc":"2.0","id":7,"method":"ping"}"#.as_slice(),
+            &mut output,
+            |_, _| unreachable!(),
+            |_| Ok(false),
+        )
+        .unwrap();
+        assert_eq!(serde_json::from_slice::<Value>(&output).unwrap()["id"], 7);
+    }
 
     fn initialize(protocol: &mut Protocol, version: &str) -> Value {
         let request = json!({"jsonrpc": "2.0", "id": "init", "method": "initialize", "params": {
@@ -903,6 +1202,7 @@ mod tests {
             io::BufReader::with_capacity(31, input.as_slice()),
             &mut output,
             |_, _| unreachable!(),
+            |_| Ok(false),
         )
         .unwrap();
         let responses: Vec<Value> = output
@@ -919,7 +1219,7 @@ mod tests {
         let mut buffer = Vec::new();
         let exact = vec![b' '; MAX_REQUEST_BYTES];
         assert_eq!(
-            read_frame(&mut exact.as_slice(), &mut buffer).unwrap(),
+            read_frame(&mut exact.as_slice(), &mut buffer, &mut |_| Ok(false)).unwrap(),
             Frame::Message
         );
         assert_eq!(buffer.len(), MAX_REQUEST_BYTES);

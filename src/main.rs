@@ -14,6 +14,7 @@ mod keys;
 mod launch_ui;
 mod lifecycle;
 mod managed;
+mod master_mcp_install;
 mod master_start;
 mod mcp;
 mod mcp_control;
@@ -104,6 +105,8 @@ enum Action {
     InstallHooks,
     /// Install the omp lifecycle extension in ~/.omp/agent/extensions/.
     InstallOmp,
+    /// Move an existing muxscope-master MCP definition to this installed executable.
+    InstallMasterMcp,
     /// Merge observer hooks into Claude Code's settings.json, preserving settings.
     InstallClaude,
     /// Merge observer hooks into ~/.gemini/settings.json, preserving settings.
@@ -123,6 +126,9 @@ fn main() -> Result<()> {
     }
     if matches!(cli.command, Some(Action::InstallOmp)) {
         return hooks::install_omp();
+    }
+    if matches!(cli.command, Some(Action::InstallMasterMcp)) {
+        return master_mcp_install::install();
     }
     if matches!(cli.command, Some(Action::InstallClaude)) {
         return hooks::install(hooks::Provider::Claude);
