@@ -1171,6 +1171,12 @@ image submissions accept up to **ten images including references**, **8 MiB per
 image and 16 MiB total**. Later instructions wait behind the album rather than
 reaching the agent first.
 
+A new album in a saved conversation's topic can restore that exact conversation
+after its process exits, including an inactivity timeout. The collected binding
+must match the saved process; an unrelated replacement is rejected. Albums waiting
+for the restored provider's approval/readiness stay in memory and submit once
+after readiness. Previously rejected or interrupted albums are never replayed.
+
 A malformed member, failed download, changed target, or ten-second collection
 deadline rejects the whole pending album instead of submitting its surviving
 members. Rejections identify the failed limit or collection condition. Late

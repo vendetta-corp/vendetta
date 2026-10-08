@@ -1776,7 +1776,13 @@ impl Router {
     }
 
     /// Only a newly claimed owner prompt may call this; polling never launches.
-    fn prompt_target(&mut self, index: usize, sequence: i64, timeout: Duration) -> Result<Agent> {
+    fn prompt_target(
+        &mut self,
+        index: usize,
+        sequence: i64,
+        timeout: Duration,
+        bound_process: Option<&str>,
+    ) -> Result<Agent> {
         let topic = &self.state.topics[index];
         ensure!(
             topic.session_known
@@ -1785,11 +1791,19 @@ impl Router {
                 && (!topic.closing || topic.closed),
             "This topic cannot be resumed; inspect its saved conversation locally"
         );
+        ensure!(
+            bound_process.is_none_or(|process| process == topic.process_key),
+            "The captured input binding changed before restoration"
+        );
         let key = topic.conversation_key.clone();
         let provider = topic.provider.clone();
         let agents = self.discover()?;
         if agents.iter().any(|agent| agent.conversation_key == key) {
             let agent = self.target(&key, false)?;
+            ensure!(
+                bound_process.is_none_or(|process| process == agent.process_key),
+                "The captured input process was replaced outside this restoration"
+            );
             ensure!(
                 !self.idle_stop_requested(&key, &agent.process_key),
                 "An inactivity stop was already requested for this exact process. Nothing was submitted. Wait for proven exit or inspect the terminal; the stop will not be repeated"
@@ -1856,6 +1870,10 @@ impl Router {
                     .as_str()
                     .is_some_and(|key| bounded(key, 8192)),
             "Saved conversation metadata is incomplete or already running; inspect it locally"
+        );
+        ensure!(
+            bound_process.is_none_or(|process| entry["process_key"] == process),
+            "The saved process differs from the captured input binding"
         );
         let id = entry["id"]
             .as_str()
@@ -3650,8 +3668,7 @@ impl Router {
             return self.queue_speech(index, &update.destination);
         }
         let ordinary_prompt = initial.is_none()
-            && update.media_group_id.is_none()
-            && update.album_target.is_none()
+            && (update.media_group_id.is_none() || update.album_target.is_some())
             && !root
             && command.is_none()
             && update.callback.is_none()
@@ -3665,6 +3682,15 @@ impl Router {
                 .chars()
                 .any(|ch| ch.is_control() && ch != '\n' && ch != '\t')
             && update.reply_to.is_none();
+        if update.album_target.as_ref().is_some_and(|(key, process)| {
+            *key != self.state.topics[index].conversation_key
+                || *process != self.state.topics[index].process_key
+        }) {
+            return self.rejected_input(
+                update,
+                "The agent bound when album collection began has changed. Nothing was submitted.",
+            );
+        }
         if self.held_prompts.contains_key(&key) && ordinary_prompt {
             return self.hold_followup_prompt(update, &key);
         }
@@ -3731,9 +3757,18 @@ impl Router {
             }
             return Ok(());
         }
+        let restore_prompt = ordinary_prompt && self.state.topics[index].session_known;
         let agent =
-            if ordinary_prompt && self.state.topics[index].session_known {
-                match self.prompt_target(index, update.sequence, Duration::from_secs(30)) {
+            if restore_prompt {
+                match self.prompt_target(
+                    index,
+                    update.sequence,
+                    Duration::from_secs(30),
+                    update
+                        .album_target
+                        .as_ref()
+                        .map(|(_, process)| process.as_str()),
+                ) {
                     Ok(agent) => agent,
                     Err(error) if error.is::<idle_timeout::ResumeNotReady>() => {
                         let process = error.downcast::<idle_timeout::ResumeNotReady>().unwrap().0;
@@ -3757,7 +3792,7 @@ impl Router {
                 self.input_preflight(update, target)?
             };
         if update.album_target.as_ref().is_some_and(|(key, process)| {
-            *key != agent.conversation_key || *process != agent.process_key
+            *key != agent.conversation_key || (!restore_prompt && *process != agent.process_key)
         }) {
             return self.rejected_input(
                 update,
@@ -13258,6 +13293,174 @@ mod tests {
     }
 
     #[test]
+    fn archived_photo_album_resumes_exactly_once_and_waits_for_approval() {
+        for approval in [false, true] {
+            let (_directory, harness, mut router) = platform_fixture("idle", true);
+            router.tick().unwrap();
+            let destination = router.state.topics[0].destination.clone().unwrap();
+            prepare_dead_resume(&harness);
+            harness.lock().native_images.insert("resumed".into());
+            if approval {
+                harness.lock().resumed_agents.as_mut().unwrap()[0]["state"] = json!("approval");
+            }
+            for sequence in (1..=3).rev() {
+                let mut bytes = image_bytes();
+                bytes.push(sequence as u8);
+                harness
+                    .lock()
+                    .photos
+                    .insert(format!("image-{sequence}"), bytes);
+                router
+                    .collect_album(&photo_album_member(sequence, destination.clone()))
+                    .unwrap();
+            }
+            quiet_album(&mut router);
+            router.finish_albums().unwrap();
+            assert_eq!(resume_calls(&harness), [json!({"id":"archive-a"})]);
+            if approval {
+                assert!(
+                    !harness
+                        .lock()
+                        .calls
+                        .iter()
+                        .any(|(name, _)| name == "send_image")
+                );
+                let mut followup = photo_album_member(4, destination.clone());
+                followup.media_group_id = Some("following-album".into());
+                harness
+                    .lock()
+                    .photos
+                    .insert("image-4".into(), image_bytes());
+                router.collect_album(&followup).unwrap();
+                quiet_album(&mut router);
+                router.finish_albums().unwrap();
+                router.retry_held_prompts().unwrap();
+                assert_eq!(harness.lock().photo_downloads, 0);
+                harness.lock().agents[0]["state"] = json!("idle");
+                router.retry_held_prompts().unwrap();
+                router.retry_held_prompts().unwrap();
+            }
+            let sent: Vec<_> = harness
+                .lock()
+                .calls
+                .iter()
+                .filter(|(name, _)| name == "send_image")
+                .map(|(_, args)| args.clone())
+                .collect();
+            let batches = if approval { 2 } else { 1 };
+            assert_eq!(sent.len(), batches);
+            if approval {
+                assert_eq!(sent[1]["id"], "resumed");
+                assert_eq!(sent[1]["images"].as_array().unwrap().len(), 1);
+                assert_eq!(
+                    STANDARD
+                        .decode(sent[1]["images"][0]["data"].as_str().unwrap())
+                        .unwrap(),
+                    image_bytes()
+                );
+            }
+            assert_eq!(sent[0]["id"], "resumed");
+            let actual: Vec<_> = sent[0]["images"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|image| STANDARD.decode(image["data"].as_str().unwrap()).unwrap())
+                .collect();
+            let expected: Vec<_> = (1..=3)
+                .map(|sequence| {
+                    let mut bytes = image_bytes();
+                    bytes.push(sequence);
+                    bytes
+                })
+                .collect();
+            assert_eq!(actual, expected);
+            assert_eq!(
+                router.state.topics[0].destination.as_ref(),
+                Some(&destination)
+            );
+            assert_eq!(harness.lock().creates, 1);
+            router.finish_albums().unwrap();
+            router.retry_held_prompts().unwrap();
+            assert_eq!(resume_calls(&harness).len(), 1);
+            assert_eq!(
+                harness
+                    .lock()
+                    .calls
+                    .iter()
+                    .filter(|(name, _)| name == "send_image")
+                    .count(),
+                batches
+            );
+        }
+    }
+
+    #[test]
+    fn archived_albums_keep_replacement_uncertainty_and_restart_guards() {
+        for boundary in [
+            "live-replacement",
+            "history-replacement",
+            "uncertain-resume",
+            "held-replacement",
+            "held-restart",
+        ] {
+            let (directory, harness, mut router) = platform_fixture("idle", true);
+            router.tick().unwrap();
+            let destination = router.state.topics[0].destination.clone().unwrap();
+            prepare_dead_resume(&harness);
+            {
+                let mut h = harness.lock();
+                h.native_images.insert("resumed".into());
+                h.photos.insert("image-1".into(), image_bytes());
+                match boundary {
+                    "live-replacement" => h.agents = h.resumed_agents.clone().unwrap(),
+                    "history-replacement" => h.history[0]["process_key"] = json!("other-process"),
+                    "uncertain-resume" => h.fail_resume = true,
+                    _ => h.resumed_agents.as_mut().unwrap()[0]["state"] = json!("approval"),
+                }
+            }
+            let member = photo_album_member(1, destination);
+            router.collect_album(&member).unwrap();
+            router.state.offset = Some(2);
+            quiet_album(&mut router);
+            router.finish_albums().unwrap();
+            if boundary == "held-replacement" {
+                harness.lock().agents[0]["process_key"] = json!("external-replacement");
+                harness.lock().agents[0]["state"] = json!("idle");
+            } else if boundary == "held-restart" {
+                drop(router);
+                router = open(
+                    directory.path().join("state.json"),
+                    harness.clone(),
+                    "",
+                    Arc::new(AtomicBool::new(false)),
+                );
+                harness.lock().agents[0]["state"] = json!("idle");
+            }
+            router.retry_held_prompts().unwrap();
+            router.collect_album(&member).unwrap();
+            router.finish_albums().unwrap();
+            assert_eq!(
+                resume_calls(&harness).len(),
+                usize::from(!boundary.ends_with("-replacement") || boundary == "held-replacement"),
+                "{boundary}"
+            );
+            let h = harness.lock();
+            assert!(
+                !h.calls
+                    .iter()
+                    .any(|(name, _)| matches!(name.as_str(), "send_image" | "send_message")),
+                "{boundary}"
+            );
+            assert!(
+                !h.acknowledgments
+                    .iter()
+                    .any(|(_, _, outcome)| *outcome == InputOutcome::Accepted),
+                "{boundary}"
+            );
+        }
+    }
+
+    #[test]
     fn native_photo_albums_preserve_order_and_count_references_in_the_ten_image_limit() {
         for (count, reference, accepted) in [
             (5, false, true),
@@ -15860,12 +16063,12 @@ mod tests {
                 harness.lock().resumed_agents = None;
             }
             router.state.offset = Some(2);
-            assert!(router.prompt_target(0, 1, Duration::ZERO).is_err());
+            assert!(router.prompt_target(0, 1, Duration::ZERO, None).is_err());
             assert!(matches!(
                 router.state.topics[0].pending,
                 Some(Pending::Resume { .. })
             ));
-            assert!(router.prompt_target(0, 1, Duration::ZERO).is_err());
+            assert!(router.prompt_target(0, 1, Duration::ZERO, None).is_err());
             assert_eq!(resume_calls(&harness).len(), 1);
             assert!(mutations(&harness).is_empty());
         }
@@ -15897,7 +16100,7 @@ mod tests {
                 "process" => router.state.topics[0].session_known = false,
                 _ => router.state.topics[0].pending = Some(Pending::Interrupt { sequence: 0 }),
             }
-            assert!(router.prompt_target(0, 1, Duration::ZERO).is_err());
+            assert!(router.prompt_target(0, 1, Duration::ZERO, None).is_err());
             assert!(resume_calls(&harness).is_empty());
             assert!(mutations(&harness).is_empty());
         }
@@ -16063,7 +16266,7 @@ mod tests {
             if !exact {
                 harness.lock().history[0]["process_key"] = json!("different-process");
             }
-            let result = router.prompt_target(0, 2, Duration::ZERO);
+            let result = router.prompt_target(0, 2, Duration::ZERO, None);
             assert_eq!(result.is_ok(), exact);
             assert_eq!(resume_calls(&harness).len(), usize::from(exact));
             assert_eq!(router.state.topics[0].retired_input.is_some(), exact);
@@ -16086,7 +16289,7 @@ mod tests {
                 harness.lock().after_read = Some(vec![replacement]);
             }
             router.state.offset = Some(2);
-            assert!(router.prompt_target(0, 1, Duration::ZERO).is_err());
+            assert!(router.prompt_target(0, 1, Duration::ZERO, None).is_err());
             assert!(matches!(
                 router.state.topics[0].pending,
                 Some(Pending::Resume { .. })

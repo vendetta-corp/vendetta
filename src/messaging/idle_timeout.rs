@@ -441,10 +441,15 @@ impl Router {
             recovery_notified: false,
         });
         self.save()?;
+        let mut retained = update.clone();
+        if let Some((_, process)) = &mut retained.album_target {
+            // prompt_target has verified the exact resume launch receipt.
+            process.clone_from(&process_key);
+        }
         self.held_prompts.insert(
             key.into(),
             HeldPrompt {
-                updates: [update.clone()].into(),
+                updates: [retained].into(),
                 process_key,
             },
         );
@@ -465,6 +470,10 @@ impl Router {
                 .is_none_or(|last| last.sequence < update.sequence),
             "Held prompt sequence must increase"
         );
+        let mut retained = update.clone();
+        if let Some((_, process)) = &mut retained.album_target {
+            process.clone_from(&held.process_key);
+        }
         let receipt = self
             .state
             .held_inputs
@@ -477,7 +486,7 @@ impl Router {
             .get_mut(key)
             .unwrap()
             .updates
-            .push_back(update.clone());
+            .push_back(retained);
         Ok(())
     }
 

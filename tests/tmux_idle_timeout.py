@@ -5,6 +5,7 @@ No credentials, schedules, user panes or live notification worker are used.
 Run after cargo test --locked and cargo build --release --locked.
 """
 import argparse
+import base64
 import http.server
 import json
 import os
@@ -18,7 +19,8 @@ import time
 
 import tmux_mcp
 from tmux_message_resume import wait_for
-from tmux_telegram_lifecycle import test_binary
+from tmux_telegram_lifecycle import test_binary, tiny_png
+from tmux_omp_submit import assert_model_image_batch
 
 ROOT = Path(__file__).resolve().parents[1]
 TEST = 'messaging::router::lifecycle_smoke::telegram_owned_idle_timeout_smoke'
@@ -37,6 +39,7 @@ def main():
     messages = {}
     lock = threading.Lock()
     release = threading.Event()
+    photos = {f'owned-photo-{index}': tiny_png(index * 10) for index in range(1, 4)}
 
     class Model(http.server.BaseHTTPRequestHandler):
         def log_message(self, *_args):
@@ -64,6 +67,20 @@ def main():
         def log_message(self, *_args):
             pass
 
+        def do_GET(self):
+            try:
+                prefix = '/file/bot123:' + 'x' * 35 + '/photos/'
+                assert self.path.startswith(prefix), self.path
+                body = photos[self.path[len(prefix):]]
+                self.send_response(200)
+                self.send_header('Content-Type', 'image/png')
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            except Exception as error:
+                errors.append(str(error))
+                self.send_error(400)
+
         def do_POST(self):
             payload = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
             method = self.path.rsplit('/', 1)[-1]
@@ -74,6 +91,10 @@ def main():
                         result = {'id': 123, 'is_bot': True, 'has_topics_enabled': True, 'username': 'OwnedIdleBot'}
                     elif method == 'getUpdates':
                         result = [u for u in updates if u['update_id'] >= payload.get('offset', 0)]
+                    elif method == 'getFile':
+                        file_id = payload['file_id']
+                        result = {'file_id': file_id, 'file_unique_id': file_id,
+                                  'file_size': len(photos[file_id]), 'file_path': f'photos/{file_id}'}
                     elif method == 'createForumTopic':
                         result = {'message_thread_id': 100 + sum(m == method for m, _ in calls), 'name': payload['name']}
                     elif method == 'sendMessage':
@@ -112,7 +133,7 @@ def main():
         (root / 'agent/models.yml').write_text(json.dumps({'providers': {'openai': {
             'baseUrl': f'http://127.0.0.1:{servers[0].server_port}/v1', 'apiKey': 'owned-synthetic-key',
             'api': 'openai-completions', 'models': [{'id': 'fixture', 'name': 'Owned fixture',
-                'reasoning': False, 'input': ['text'], 'cost': {'input': 0, 'output': 0, 'cacheRead': 0, 'cacheWrite': 0},
+                'reasoning': False, 'input': ['text', 'image'], 'cost': {'input': 0, 'output': 0, 'cacheRead': 0, 'cacheWrite': 0},
                 'contextWindow': 128000, 'maxTokens': 8192}]}}}))
         command = [omp, '--session-dir', str(root / 'sessions'), '--no-extensions', '--no-skills',
                    '--no-rules', '--no-lsp', '--no-title', '--tools', 'read', '--thinking', 'off',
@@ -223,9 +244,30 @@ def main():
                 smoke = start()
                 wait_for(lambda: status().get('topics'), 'Restart did not recover topic')
                 with lock:
-                    first = inject(2, 'OWNED_RESUME_FIRST')
-                    updates.extend([first, first.copy(), inject(3, 'OWNED_RESUME_SECOND')])
-                wait_for(lambda: len(requests) == 4, 'Ordered resumed prompts not delivered')
+                    for sequence, file_id in enumerate(photos, 2):
+                        photo = inject(sequence, 'OWNED_ALBUM_RESUME')
+                        photo['message']['caption'] = photo['message'].pop('text')
+                        photo['message']['media_group_id'] = 'owned-resume-album'
+                        photo['message']['photo'] = [{
+                            'file_id': file_id, 'file_unique_id': file_id,
+                            'width': 1, 'height': 1, 'file_size': len(photos[file_id]),
+                        }]
+                        updates.append(photo)
+                wait_for(lambda: len(requests) == 3, 'Archived photo album did not resume and submit')
+                album_user = next(m for m in reversed(requests[2]['messages']) if m['role'] == 'user')
+                assert 'OWNED_ALBUM_RESUME' in json.dumps(album_user)
+                actual_images = [block['image_url']['url'] for block in album_user['content']
+                                 if block['type'] == 'image_url']
+                expected_images = ['data:image/png;base64,' + base64.b64encode(body).decode()
+                                   for body in photos.values()]
+                assert_model_image_batch(actual_images, expected_images)
+                wait_for(lambda: any(a['session_id'] == saved_id and a['state'] in ('idle', 'input')
+                                     for a in status().get('agents', [])), 'Album turn did not complete')
+                print('PASS archived native photo album restores exact conversation with all images in order')
+                with lock:
+                    first = inject(5, 'OWNED_RESUME_FIRST')
+                    updates.extend([first, first.copy(), inject(6, 'OWNED_RESUME_SECOND')])
+                wait_for(lambda: len(requests) == 5, 'Ordered resumed prompts not delivered')
                 resumed = wait_for(lambda: next((a for a in status().get('agents', []) if a['session_id'] == saved_id
                     and a['state'] in ('idle', 'input')), None), 'Same conversation did not resume')
                 assert resumed['pid'] != old_pid and resumed['managed']
@@ -236,11 +278,11 @@ def main():
                 assert status()['topics'][0]['destination'] == topic['destination']
                 assert windows() == original_windows
                 assert sum(m == 'createForumTopic' for m, _ in calls) == 1
-                for request, marker in zip(requests[2:], ['OWNED_RESUME_FIRST', 'OWNED_RESUME_SECOND']):
+                for request, marker in zip(requests[3:], ['OWNED_RESUME_FIRST', 'OWNED_RESUME_SECOND']):
                     last = next(m for m in reversed(request['messages']) if m['role'] == 'user')
                     assert marker in json.dumps(last), last
                 time.sleep(1)
-                assert len(requests) == 4, 'Duplicate transport update replayed prompt'
+                assert len(requests) == 5, 'Duplicate transport update replayed prompt'
                 assert not any(m in ('deleteForumTopic', 'closeForumTopic', 'reopenForumTopic') for m, _ in calls)
                 (root / 'idle-finish').touch()
                 assert smoke.wait(timeout=15) == 0
