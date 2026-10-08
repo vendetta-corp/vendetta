@@ -5880,6 +5880,8 @@ fn strip_reminder_marker<'a>(text: &'a str, associated_key: Option<&str>) -> &'a
 
 /// Validate the whole canonical snapshot before displaying any task.
 fn personal_projection(snapshot: Result<Value>) -> super::StyledText {
+    use chrono::Datelike;
+
     #[derive(Deserialize)]
     struct Snapshot {
         generation: String,
@@ -5888,6 +5890,10 @@ fn personal_projection(snapshot: Result<Value>) -> super::StyledText {
         timezone: String,
         as_of: String,
         tasks: Vec<Task>,
+        #[serde(default)]
+        project_names: HashMap<String, String>,
+        #[serde(default)]
+        presentation_warnings: Vec<String>,
     }
     #[derive(Deserialize)]
     struct Temporal {
@@ -5895,43 +5901,57 @@ fn personal_projection(snapshot: Result<Value>) -> super::StyledText {
         date: Option<String>,
         zone: String,
         local: Option<String>,
-        // The hub resolves date-only boundaries using its IANA timezone rules.
         sort_instant: Option<String>,
     }
+    fn date_label(date: chrono::NaiveDate, year: i32) -> String {
+        date.format(if date.year() == year {
+            "%-d %b"
+        } else {
+            "%-d %b %Y"
+        })
+        .to_string()
+    }
+    fn instant_label(
+        instant: chrono::DateTime<chrono::FixedOffset>,
+        zone: chrono_tz::Tz,
+        year: i32,
+    ) -> String {
+        let local = instant.with_timezone(&zone);
+        local
+            .format(if local.year() == year {
+                "%-d %b, %H:%M"
+            } else {
+                "%-d %b %Y, %H:%M"
+            })
+            .to_string()
+    }
     impl Temporal {
-        fn instant(&self) -> Result<i64> {
+        fn resolve(&self, zone: chrono_tz::Tz, year: i32) -> Result<(i64, String)> {
             ensure!(!self.zone.is_empty(), "Missing temporal timezone");
             match (&self.instant, &self.date) {
                 (Some(instant), None) => {
-                    let timestamp = parse_instant(instant)?;
+                    let instant = chrono::DateTime::parse_from_rfc3339(instant)?;
+                    let timestamp = instant.timestamp_millis();
                     let local = self.local.as_deref().context("Missing local task time")?;
                     ensure!(
                         parse_instant(local)? == timestamp,
                         "Inconsistent local task time"
                     );
-                    Ok(timestamp)
+                    Ok((timestamp, instant_label(instant, zone, year)))
                 }
                 (None, Some(date)) => {
-                    chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d")?;
-                    parse_instant(
+                    let date = chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d")?;
+                    let timestamp = parse_instant(
                         self.sort_instant
                             .as_deref()
                             .context("Missing date-only sort boundary")?,
-                    )
+                    )?;
+                    // A date-only deadline is a calendar date, not an instant
+                    // to shift when displaying it in another timezone.
+                    Ok((timestamp, date_label(date, year)))
                 }
                 _ => bail!("Invalid task temporal value"),
             }
-        }
-
-        fn display(&self) -> String {
-            format!(
-                "{} ({})",
-                self.date
-                    .as_deref()
-                    .or(self.local.as_deref())
-                    .expect("validated temporal value"),
-                self.zone
-            )
         }
     }
     #[derive(Deserialize)]
@@ -5939,8 +5959,8 @@ fn personal_projection(snapshot: Result<Value>) -> super::StyledText {
         id: String,
         title: String,
         status: String,
-        priority: Value,
-        project_ids: Vec<String>,
+        priority: Option<Value>,
+        project_ids: Option<Vec<String>>,
         deadline: Option<Temporal>,
         scheduled: Option<Temporal>,
         snoozed_until: Option<String>,
@@ -5948,49 +5968,83 @@ fn personal_projection(snapshot: Result<Value>) -> super::StyledText {
         created_at: Option<String>,
         #[serde(skip)]
         sort_key: (bool, i64, i64, i64),
+        #[serde(skip)]
+        display_times: [Option<String>; 4],
     }
     fn parse_instant(value: &str) -> Result<i64> {
         Ok(chrono::DateTime::parse_from_rfc3339(value)?.timestamp_millis())
     }
-    fn priority_rank(priority: &Value) -> Result<i64> {
+    fn priority_rank(priority: Option<&Value>) -> Result<i64> {
+        let Some(priority) = priority else {
+            return Ok(2);
+        };
         if let Some(number) = priority.as_i64() {
             return Ok(number);
         }
         let text = priority.as_str().context("Invalid task priority")?;
-        Ok(match text {
+        Ok(match text.trim() {
             "critical" | "urgent" => 0,
             "high" => 1,
-            "normal" | "medium" => 2,
+            "" | "normal" | "medium" => 2,
             "low" => 3,
             _ => 4,
         })
     }
+    fn single_line(value: &str) -> String {
+        let mut line = String::with_capacity(value.len());
+        for word in value.split_whitespace() {
+            if !line.is_empty() {
+                line.push(' ');
+            }
+            line.push_str(word);
+        }
+        line
+    }
+    fn has_project_prefix(title: &str, name: &str) -> bool {
+        let title = title.to_lowercase();
+        let name = name.to_lowercase();
+        title.starts_with(&format!("[{name}]"))
+            || title.strip_prefix(&name).is_some_and(|rest| {
+                rest.is_empty() || rest.trim_start().starts_with([':', '-', '–', '—', '/'])
+            })
+    }
     let parsed = snapshot.and_then(|value| {
         let mut snapshot: Snapshot = serde_json::from_value(value)?;
         ensure!(
-            snapshot.complete
-                && snapshot.errors.is_empty()
-                && !snapshot.generation.is_empty()
-                && !snapshot.timezone.is_empty(),
+            snapshot.complete && snapshot.errors.is_empty() && !snapshot.generation.is_empty(),
             "Personal task source is incomplete"
         );
-        let now = parse_instant(&snapshot.as_of)?;
+        let zone: chrono_tz::Tz = snapshot.timezone.parse()?;
+        let as_of = chrono::DateTime::parse_from_rfc3339(&snapshot.as_of)?;
+        let now = as_of.timestamp_millis();
+        let year = as_of.with_timezone(&zone).year();
         let mut ids = HashSet::new();
         for task in &mut snapshot.tasks {
             ensure!(
                 !task.id.is_empty()
                     && !task.title.trim().is_empty()
                     && !task.status.is_empty()
-                    && ids.insert(task.id.clone()),
+                    && ids.insert(task.id.as_str()),
                 "Personal task source is invalid"
             );
-            let deadline = task.deadline.as_ref().map(Temporal::instant).transpose()?;
-            let scheduled = task.scheduled.as_ref().map(Temporal::instant).transpose()?;
-            for instant in [&task.snoozed_until, &task.next_reminder]
+            let deadline = task
+                .deadline
+                .as_ref()
+                .map(|t| t.resolve(zone, year))
+                .transpose()?;
+            let scheduled = task
+                .scheduled
+                .as_ref()
+                .map(|t| t.resolve(zone, year))
+                .transpose()?;
+            for (index, value) in [&task.snoozed_until, &task.next_reminder]
                 .into_iter()
-                .flatten()
+                .enumerate()
             {
-                parse_instant(instant)?;
+                if let Some(value) = value.as_deref().filter(|value| !value.trim().is_empty()) {
+                    let instant = chrono::DateTime::parse_from_rfc3339(value)?;
+                    task.display_times[index + 2] = Some(instant_label(instant, zone, year));
+                }
             }
             let created = task
                 .created_at
@@ -5999,15 +6053,21 @@ fn personal_projection(snapshot: Result<Value>) -> super::StyledText {
                 .transpose()?
                 .unwrap_or(i64::MAX);
             task.sort_key = (
-                !deadline.is_some_and(|deadline| deadline < now),
+                !deadline
+                    .as_ref()
+                    .is_some_and(|(deadline, _)| *deadline < now),
                 deadline
+                    .as_ref()
                     .into_iter()
-                    .chain(scheduled)
+                    .chain(scheduled.as_ref())
+                    .map(|(at, _)| *at)
                     .min()
                     .unwrap_or(i64::MAX),
-                priority_rank(&task.priority)?,
+                priority_rank(task.priority.as_ref())?,
                 created,
             );
+            task.display_times[0] = deadline.map(|(_, label)| label);
+            task.display_times[1] = scheduled.map(|(_, label)| label);
         }
         snapshot
             .tasks
@@ -6020,25 +6080,78 @@ fn personal_projection(snapshot: Result<Value>) -> super::StyledText {
         Ok(snapshot)
     });
     let mut text = super::StyledText::default();
-    text.push_bold("Personal tasks");
+    text.push_bold("To-dos");
     match parsed {
         Ok(snapshot) => {
-            text.push(&format!(" — snapshot {}\nTimezone: {}\n",
-                snapshot.generation, snapshot.timezone));
             if snapshot.tasks.is_empty() {
-                text.push("No active personal tasks.");
+                text.push("\nNo active tasks.");
             }
+            let mut missing_projects = !snapshot.presentation_warnings.is_empty();
             for task in snapshot.tasks {
-                let deadline = task.deadline.as_ref().map(Temporal::display).unwrap_or_else(|| "none".into());
-                let scheduled = task.scheduled.as_ref().map(Temporal::display).unwrap_or_else(|| "none".into());
-                let priority = task.priority.as_str().map(str::to_owned).unwrap_or_else(|| task.priority.to_string());
-                let projects = if task.project_ids.is_empty() { "none".into() } else { task.project_ids.join(", ") };
-                text.push(&format!("\n○ {} [{}] — {}{}\nDeadline: {deadline}\nScheduled: {scheduled}\nSnoozed until: {}\nNext reminder: {}\nPriority: {priority} · Projects: {projects}\n",
-                    task.title, task.id, task.status, if task.sort_key.0 { "" } else { " · overdue" },
-                    task.snoozed_until.as_deref().unwrap_or("none"), task.next_reminder.as_deref().unwrap_or("none")));
+                let title = single_line(&task.title);
+                text.push("\n- ");
+                text.push(&title);
+                let mut has_details = false;
+                let mut detail = |label: &str, value: &str| {
+                    text.push(if has_details { " · " } else { "\n  " });
+                    text.push(label);
+                    text.push(value);
+                    has_details = true;
+                };
+                for (label, value) in ["Due ", "Starts ", "Snoozed until ", "Remind "]
+                    .into_iter()
+                    .zip(&task.display_times)
+                {
+                    if let Some(value) = value {
+                        detail(label, value);
+                    }
+                }
+                if !task.sort_key.0 {
+                    detail("", "overdue");
+                }
+                if !matches!(task.status.as_str(), "open" | "pending" | "todo" | "active") {
+                    detail("", &task.status.replace('_', " "));
+                }
+                match task.priority.as_ref() {
+                    Some(Value::String(priority))
+                        if !matches!(priority.trim(), "" | "normal" | "medium") =>
+                    {
+                        detail("Priority: ", priority.trim());
+                    }
+                    Some(Value::Number(priority)) if priority.as_i64() != Some(2) => {
+                        detail("Priority: ", &priority.to_string());
+                    }
+                    _ => {}
+                }
+                let mut shown = HashSet::new();
+                for id in task
+                    .project_ids
+                    .as_deref()
+                    .unwrap_or_default()
+                    .iter()
+                    .filter(|id| !id.trim().is_empty())
+                {
+                    match snapshot
+                        .project_names
+                        .get(id)
+                        .filter(|name| !name.trim().is_empty() && *name != id)
+                    {
+                        Some(name) if shown.insert(name) => {
+                            let name = single_line(name);
+                            if !has_project_prefix(&title, &name) {
+                                detail("", &name);
+                            }
+                        }
+                        Some(_) => {}
+                        None => missing_projects = true,
+                    }
+                }
+            }
+            if missing_projects {
+                text.push("\nSome project names are unavailable.");
             }
         }
-        Err(_) => text.push("\nCurrent personal tasks unavailable: the canonical source could not be read completely. No cached or empty task list is being presented as current."),
+        Err(_) => text.push("\nTasks unavailable: the source is incomplete or unreadable."),
     }
     text
 }
@@ -6690,6 +6803,58 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires an owned loopback Bot API and synthetic snapshot fixture"]
+    fn personal_telegram_projection_send_smoke() {
+        use super::super::Transport;
+        let endpoint = std::env::var("MUXSCOPE_HUB_PREVIEW_ENDPOINT").unwrap();
+        let path = std::env::var("MUXSCOPE_HUB_PREVIEW_SNAPSHOT").unwrap();
+        let snapshot = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        let projection = personal_projection(Ok(snapshot));
+        let settings = super::super::TelegramSettings {
+            owner_id: 42,
+            token: crate::credentials::TokenSource::Env {
+                env: "UNUSED_SYNTHETIC_HUB_TOKEN".into(),
+            },
+        };
+        let mut transport = super::super::telegram::Telegram::connect_for_test(
+            &settings,
+            std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            &endpoint,
+            &format!("123:{}", "x".repeat(35)),
+        )
+        .unwrap();
+        let parts = transport.render_styled(&projection).unwrap();
+        let joined: String = parts
+            .iter()
+            .map(|part| part.payload["text"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            joined, projection.text,
+            "Chunking must preserve the complete task list"
+        );
+        let mut receipts = Vec::new();
+        let destination = Destination {
+            channel: "42".into(),
+            thread: Some("7".into()),
+            group: None,
+        };
+        for part in &parts {
+            let text = part.payload["text"].as_str().unwrap();
+            assert!(text.encode_utf16().count() <= 4000);
+            assert!(part.payload.get("parse_mode").is_none());
+            for entity in part.payload["entities"].as_array().unwrap() {
+                let end = entity["offset"].as_u64().unwrap() + entity["length"].as_u64().unwrap();
+                assert!(end <= text.encode_utf16().count() as u64);
+            }
+            receipts.push(transport.send_tracked(&destination, part).unwrap());
+        }
+        println!(
+            "HUB_PREVIEW {}",
+            json!({"text":projection.text,"receipts":receipts})
+        );
+    }
+
+    #[test]
     fn personal_projection_is_complete_sorted_and_never_an_empty_error() {
         let mut snapshot = hub_snapshot("g1", 600);
         snapshot["tasks"].as_array_mut().unwrap().reverse();
@@ -6698,7 +6863,8 @@ mod tests {
         let projection = personal_projection(Ok(snapshot));
         assert_eq!(projection.text.matches("Private task ").count(), 600);
         assert!(
-            projection.text.find("task-0000").unwrap() < projection.text.find("task-0599").unwrap()
+            projection.text.find("Private task 0:").unwrap()
+                < projection.text.find("Private task 599:").unwrap()
         );
         assert!(!projection.text.contains("Completed secret"));
         for mut invalid in [
@@ -6711,7 +6877,6 @@ mod tests {
             invalid["as_of"] = json!("2026-10-01T12:00:00Z");
             let projection = personal_projection(Ok(invalid));
             assert!(projection.text.contains("unavailable"));
-            assert!(!projection.text.contains("No active personal tasks"));
         }
         assert!(
             personal_projection(Err(anyhow::anyhow!("private path")))
@@ -6723,16 +6888,60 @@ mod tests {
                 .text
                 .contains("private path")
         );
-        assert!(
-            personal_projection(Ok(hub_snapshot("empty", 0)))
-                .text
-                .contains("No active personal tasks")
-        );
+        let empty = personal_projection(Ok(hub_snapshot("empty", 0))).text;
+        assert!(!empty.contains("unavailable"));
+        assert!(!empty.contains("\n- "));
     }
 
     #[test]
-    fn personal_projection_preserves_temporal_context_and_sorts_actionable_tasks() {
+    fn personal_projection_sparse_tasks_hide_machine_data_and_descriptions() {
+        let mut snapshot = hub_snapshot("hidden-generation", 0);
+        snapshot["tasks"] = json!([
+            {"id":"hidden-task-a","title":"  Buy\ncoffee  ","status":"open",
+             "description":"Hidden full description","raw_text":"Hidden raw capture"},
+            {"id":"hidden-task-b","title":"Book a checkup","status":"pending",
+             "priority":null,"project_ids":null,"deadline":null,"scheduled":null,
+             "snoozed_until":"","next_reminder":null},
+            {"id":"hidden-task-c","title":"Pick up parcel","status":"open",
+             "priority":"normal","project_ids":[]}
+        ]);
+        let text = personal_projection(Ok(snapshot)).text;
+        assert_eq!(
+            text.lines()
+                .filter(|line| line.starts_with("- "))
+                .collect::<Vec<_>>(),
+            ["- Buy coffee", "- Book a checkup", "- Pick up parcel"]
+        );
+        assert_eq!(
+            text.lines().count(),
+            4,
+            "Sparse tasks need no metadata rows"
+        );
+        for hidden in [
+            "hidden-",
+            "Europe/",
+            "snapshot",
+            "normal",
+            "none",
+            "null",
+            "Hidden full",
+            "Hidden raw",
+            "Due ",
+            "Starts ",
+            "Snoozed",
+            "Remind",
+            "Priority",
+            "Projects",
+        ] {
+            assert!(!text.contains(hidden), "Leaked {hidden}");
+        }
+    }
+
+    #[test]
+    fn personal_projection_preserves_dates_priorities_and_actionable_order() {
         let mut snapshot = hub_snapshot("temporal", 6);
+        snapshot["project_names"] =
+            json!({"project-home-uuid":"Home", "project-health-uuid":"Health"});
         let tasks = snapshot["tasks"].as_array_mut().unwrap();
         tasks[0]["priority"] = json!("low");
         tasks[0]["created_at"] = json!("2020-01-01T00:00:00Z");
@@ -6741,7 +6950,7 @@ mod tests {
         tasks[1]["priority"] = json!("low");
         tasks[2]["deadline"] = json!({"date":"2026-10-01","zone":"America/Los_Angeles",
             "sort_instant":"2026-10-02T06:59:00Z"});
-        tasks[2]["project_ids"] = json!(["home", "health"]);
+        tasks[2]["project_ids"] = json!(["project-home-uuid", "project-health-uuid"]);
         tasks[2]["snoozed_until"] = json!("2026-10-01T13:00:00Z");
         tasks[2]["next_reminder"] = json!("2026-10-01T14:00:00Z");
         tasks[3]["scheduled"] = json!({"instant":"2026-10-01T12:30:00Z",
@@ -6751,38 +6960,23 @@ mod tests {
         tasks[5]["priority"] = json!("high");
         tasks[5]["created_at"] = json!("2020-01-01T00:00:00Z");
         let text = personal_projection(Ok(snapshot.clone())).text;
-        let ordered_ids: Vec<_> = [
-            "task-0001",
-            "task-0003",
-            "task-0002",
-            "task-0005",
-            "task-0004",
-            "task-0000",
-        ]
-        .into_iter()
-        .map(|id| text.find(id).unwrap())
-        .collect();
-        assert!(
-            ordered_ids
-                .windows(2)
-                .all(|positions| positions[0] < positions[1])
-        );
-        for value in [
-            "Europe/Athens",
-            "America/Los_Angeles",
-            "2026-10-01T14:59:00+03:00",
-            "2026-10-01T15:30:00+03:00",
-            "2026-10-01",
-            "2026-10-01T13:00:00Z",
-            "2026-10-01T14:00:00Z",
-            "home",
-            "health",
-        ] {
-            assert!(text.contains(value), "missing {value}");
-        }
+        let positions: Vec<_> = [1, 3, 2, 5, 4, 0]
+            .into_iter()
+            .map(|id| text.find(&format!("Private task {id}:")).unwrap())
+            .collect();
+        assert!(positions.windows(2).all(|pair| pair[0] < pair[1]));
+        assert_eq!(text.matches("Due ").count(), 2);
+        assert_eq!(text.matches("Starts ").count(), 1);
+        assert!(text.contains("Due 1 Oct, 14:59"));
+        assert!(text.contains("Starts 1 Oct, 15:30"));
+        assert!(text.contains("Due 1 Oct · Snoozed until 1 Oct, 16:00 · Remind 1 Oct, 17:00"));
+        assert!(text.contains("Home · Health"));
+        assert_eq!(text.matches("Priority: high").count(), 2);
         assert_eq!(text.matches("overdue").count(), 1);
-        assert_eq!(text.matches("Deadline: none").count(), 4);
-        assert!(text.contains("Priority: high"));
+        assert!(!text.contains("task-"));
+        assert!(!text.contains("uuid"));
+        assert!(!text.contains("Europe/"));
+        assert!(!text.contains("America/"));
         snapshot["as_of"] = json!("2026-10-02T06:58:59Z");
         assert_eq!(
             personal_projection(Ok(snapshot.clone()))
@@ -6806,6 +7000,50 @@ mod tests {
     }
 
     #[test]
+    fn personal_projection_uses_date_specific_offsets_and_keeps_calendar_dates() {
+        let mut snapshot = hub_snapshot("seasonal", 1);
+        snapshot["tasks"][0]["deadline"] = json!({"date":"2027-01-02","zone":"America/Los_Angeles",
+            "sort_instant":"2027-01-03T07:59:00Z"});
+        snapshot["tasks"][0]["scheduled"] = json!({"instant":"2027-01-02T10:00:00Z",
+            "local":"2027-01-02T02:00:00-08:00","zone":"America/Los_Angeles"});
+        snapshot["tasks"][0]["snoozed_until"] = json!("2026-07-02T10:00:00Z");
+        snapshot["tasks"][0]["next_reminder"] = json!("2026-12-02T10:00:00Z");
+        let text = personal_projection(Ok(snapshot)).text;
+        assert!(text.contains("Due 2 Jan 2027"));
+        assert!(text.contains("Starts 2 Jan 2027, 12:00"));
+        assert!(text.contains("Snoozed until 2 Jul, 13:00"));
+        assert!(text.contains("Remind 2 Dec, 12:00"));
+        assert!(!text.contains("Due 3 Jan"));
+    }
+
+    #[test]
+    fn personal_projection_names_projects_once_without_exposing_unresolved_ids() {
+        let mut snapshot = hub_snapshot("names", 3);
+        snapshot["project_names"] = json!({"p-a":"Home", "p-b":"Home", "p-c":"Garden"});
+        snapshot["tasks"][0]["title"] = json!("Home: Fix the tap");
+        snapshot["tasks"][0]["project_ids"] = json!(["p-a", "p-b", "p-c"]);
+        snapshot["tasks"][1]["title"] = json!("[Home] Buy paint");
+        snapshot["tasks"][1]["project_ids"] = json!(["p-a"]);
+        snapshot["tasks"][2]["project_ids"] = json!(["missing-uuid"]);
+        let text = personal_projection(Ok(snapshot.clone())).text;
+        assert_eq!(
+            text.matches("Home").count(),
+            2,
+            "Do not duplicate project title prefixes"
+        );
+        assert_eq!(text.matches("Garden").count(), 1);
+        assert_eq!(text.matches("\n- ").count(), 3);
+        assert!(text.contains("unavailable"));
+        assert!(!text.contains("missing-uuid"));
+        assert!(!text.contains("p-a"));
+        snapshot["project_names"] = json!({});
+        snapshot["presentation_warnings"] = json!(["private/path/must-not-leak"]);
+        let text = personal_projection(Ok(snapshot)).text;
+        assert!(!text.contains("private/path"));
+        assert_eq!(text.matches("\n- ").count(), 3);
+    }
+
+    #[test]
     fn personal_final_pagination_keeps_one_generation_across_drain_ticks() {
         let (directory, harness, mut router) = platform_fixture("idle", true);
         router.tick().unwrap();
@@ -6823,9 +7061,11 @@ mod tests {
         );
         let agent: Agent = serde_json::from_value(agent("idle")).unwrap();
         assert!(!router.drain(0, &agent).unwrap());
+        let mut replacement = hub_snapshot("replacement", 1);
+        replacement["tasks"][0]["title"] = json!("Replacement task");
         fs::write(
             directory.path().join("snapshot.json"),
-            hub_snapshot("replacement", 1).to_string(),
+            replacement.to_string(),
         )
         .unwrap();
         while !router.drain(0, &agent).unwrap() {}
@@ -6836,8 +7076,10 @@ mod tests {
             .map(|part| part["text"].as_str().unwrap())
             .collect();
         assert_eq!(text.matches("Private task ").count(), 600);
-        assert!(text.contains("snapshot original"));
-        assert!(!text.contains("replacement"));
+        for index in 0..600 {
+            assert_eq!(text.matches(&format!("Private task {index}:")).count(), 1);
+        }
+        assert!(!text.contains("Replacement task"));
         let state = fs::read_to_string(directory.path().join("state.json")).unwrap();
         assert!(!state.contains("Private task"));
     }

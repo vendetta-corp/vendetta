@@ -361,8 +361,12 @@ Generic MCP scheduling mutations cannot take over hub-owned jobs. Local CLI
 recovery requires inspecting history before `enable --acknowledge-uncertain`;
 acknowledgment never replays a consumed occurrence.
 
-Every logical master Telegram message includes the complete active personal
-task list, with deadlines, scheduled times, timezone and snooze/reminder state.
+Every logical master Telegram message includes all active personal tasks under
+**To-dos**, with one title line per task. Only populated deadline, start, snooze,
+reminder, non-default priority and human project-name details appear beneath it.
+Dates use the configured timezone and the date's daylight-saving offset, without
+repeating timezone labels. IDs, snapshot hashes, descriptions and empty/default
+fields stay out of the display; canonical Hub data remains intact.
 Long lists use continuation pages; no top-N reduction or native todo cap applies.
 Progress updates edit their page group. Worker topics and Discord do not receive
 the private list. Source errors are explicit, not shown as an empty current list.
