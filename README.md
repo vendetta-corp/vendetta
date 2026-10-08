@@ -38,6 +38,8 @@ Storage names are not projects. Ownership and routing use explicit metadata,
 physical server lifetimes, and pane PID/start times—not titles or directories.
 Uncertain launches and inspection-tab creation are never blindly replayed.
 Cleanup uses tmux hooks and requires no additional resident worker.
+User hooks and session-local overrides are preserved. Switching inspects each
+session's local hooks in one tmux call to keep navigation fast with many projects.
 
 Installing an upgrade does not move or restart existing agents. Relocating them
 requires a separately approved stop/resume of verified saved conversations.

@@ -167,24 +167,30 @@ fn install_hook(server: &Tmux, hook: &str, command: &str, session: Option<&str>)
     Ok(())
 }
 
+fn install_local_hooks(server: &Tmux, session: &str, command: &str, hooks: &[&str]) -> Result<()> {
+    let existing = server.call(&["show-hooks", "-t", session])?;
+    for hook in hooks {
+        if existing.lines().any(|line| {
+            line.strip_prefix(hook)
+                .is_some_and(|suffix| suffix.starts_with('['))
+        }) {
+            install_hook(server, hook, command, Some(session))?;
+        }
+    }
+    Ok(())
+}
+
 fn install_hooks(server: &Tmux, public: &Tmux, hooks: &[&str]) -> Result<()> {
     let command = format!("run-shell -b {}", quote(&hook_command(public)?));
     let sessions = server.call(&["list-sessions", "-F", "#{session_id}"])?;
     for hook in hooks {
         install_hook(server, hook, &command, None)?;
-        // A session-local hook suppresses the entire global array. Cover every
-        // existing session, not just the projection's destination: switching
-        // away dispatches client-session-changed in the new client's session.
-        // Sessions without overrides must retain ordinary global inheritance.
-        for session in sessions.lines() {
-            if !server
-                .call(&["show-hooks", "-t", session, hook])?
-                .trim()
-                .is_empty()
-            {
-                install_hook(server, hook, &command, Some(session))?;
-            }
-        }
+    }
+    // A session-local hook suppresses the entire global array. Inspect every
+    // session once, including destinations switched back into, without turning
+    // each hook into another tmux subprocess for every unrelated project.
+    for session in sessions.lines() {
+        install_local_hooks(server, session, &command, hooks)?;
     }
     Ok(())
 }
@@ -398,15 +404,7 @@ pub(crate) fn open(public: &Tmux, client: Option<&str>, source: &Pane) -> Result
     if created_session {
         // User session-created hooks may have installed local overrides.
         let command = format!("run-shell -b {}", quote(&hook_command(public)?));
-        for hook in PUBLIC_HOOKS {
-            if !public
-                .call(&["show-hooks", "-t", &session, hook])?
-                .trim()
-                .is_empty()
-            {
-                install_hook(public, hook, &command, Some(&session))?;
-            }
-        }
+        install_local_hooks(public, &session, &command, PUBLIC_HOOKS)?;
     }
     let owner = format!("v1-{}", crate::managed::nonce()?);
     public.call(&["set-option", "-g", PENDING, &owner])?;

@@ -184,6 +184,13 @@ def main():
                 tmux('resize-window', '-t', chooser, '-x', '120', '-y', '32')
             assert str(second['pid']) not in tmux('list-panes', '-a', '-F', '#{pane_pid}').splitlines()
             assert set(tmux('list-sessions', '-F', '#{session_name}').splitlines()) == {'alpha', 'chooser'}
+            alpha_session = tmux('display-message', '-p', '-t', ordinary_pane, '#{session_id}')
+            tmux('set-hook', '-g', 'client-session-changed[7]',
+                 'set-option -g @owned-global-fired yes')
+            tmux('set-hook', '-t', alpha_session, 'client-session-changed[8]',
+                 'set-option -g @owned-local-fired yes')
+            global_hook = tmux('show-hooks', '-g', 'client-session-changed[7]')
+            local_hook = tmux('show-hooks', '-t', alpha_session, 'client-session-changed[8]')
             client_name = attach('alpha')
             other_client = attach('alpha')
             # Reopen chooser with an explicit public client so Enter is exact.
@@ -211,6 +218,10 @@ def main():
             assert user_window in tmux('list-windows', '-t', '=beta', '-F', '#{window_id}').splitlines()
             assert alive(first) and alive(second), 'projection cleanup killed a canonical agent'
             assert tmux('display-message', '-p', '-t', ordinary_pane, '#{pane_pid}') == ordinary_pid
+            assert tmux('show-hooks', '-g', 'client-session-changed[7]') == global_hook
+            assert tmux('show-hooks', '-t', alpha_session, 'client-session-changed[8]') == local_hook
+            assert tmux('show-options', '-gqv', '@owned-global-fired') == 'yes'
+            assert tmux('show-options', '-gqv', '@owned-local-fired') == 'yes'
             assert tmux('list-windows', '-t', '=alpha', '-F', '#{window_id}') == project_tabs
             print('PASS private backend invisibility, duplicate IDs, physical preview/input, real project Enter, switch cleanup, multi-client preservation, user-window and canonical PID preservation')
             print('PASS managed UI cancel/confirmation, profile, literal cwd, logical grouping, stable selection and compact controls')
