@@ -799,8 +799,9 @@ channel never authorizes agent termination.
 
 Discord supports the same native OMP/OpenCode question choices, multiple selection,
 custom answers, OMP notes, cancellation, accepted-answer receipts, and stale-answer
-guards. Large menus use select controls. For a custom answer or note, use Discord's
-**Reply** action on the bot's exact reply prompt. Resolved menus lose their controls.
+guards. Large menus use select controls. After choosing a custom answer or note, use
+Discord's **Reply** action on the new bot prompt or the question menu you selected.
+Resolved menus lose their controls.
 
 Attach JPEG/PNG/WebP images with optional text, or send a Discord **voice message**
 after enabling `[messaging.transcription]` below. Replying to your voice messages
@@ -1131,9 +1132,10 @@ remain blocked. Restart the notification service after recovery.
 | Claude Code, Gemini CLI, Aider | Answer in the provider terminal | Private file, caption, and exact local path | Use `/photo <path>` |
 
 Question buttons are bound to the exact process, session, topic, question, and
-current page. Custom answers and OMP notes use a bot reply prompt: reply to
-that exact prompt using your client's Reply action. Local answers win normally; stale buttons
-and old question replies cannot become new agent prompts. Question content and
+current page. Choose **Other / custom** or **Note**, then use your client's **Reply**
+action on either the new bot prompt or the question menu whose button you clicked.
+Both target the same pending answer; unbound text is not accepted. Local answers
+win normally; stale buttons and old question replies cannot become new agent prompts. Question content and
 answers stay in memory, not the messaging checkpoint. Provider permission dialogs
 are never exposed as answerable questions.
 After an answer is accepted or cancelled, the buttons are removed from its tracked

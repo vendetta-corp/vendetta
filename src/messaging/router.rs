@@ -2560,7 +2560,15 @@ impl Router {
                 self.questions
                     .get_mut(key)
                     .context("Question changed")?
-                    .set_reply_target(id);
+                    .set_reply_target(
+                        id,
+                        update
+                            .callback
+                            .as_ref()
+                            .context("Question text requires a selected menu")?
+                            .message_id
+                            .clone(),
+                    );
             }
             Action::Submit(_) | Action::Cancel => {
                 let (answers, cancel) = match action {
@@ -14507,6 +14515,38 @@ mod tests {
                 .unwrap()
                 .contains("sentinel")
         );
+    }
+
+    #[test]
+    fn desktop_custom_reply_accepts_selected_question_menu_once() {
+        let (_directory, harness, mut router) = fixture("input");
+        pending_question(&harness);
+        router.tick().unwrap();
+        let destination = router.state.topics[0].destination.clone().unwrap();
+        let menu = harness.lock().tracked.last().unwrap().1.clone();
+        click(
+            &harness,
+            1,
+            destination.clone(),
+            &button(&harness, "Other / custom"),
+        );
+        router.tick().unwrap();
+        let mut reply = rich_update(2, destination);
+        reply.reply_to = Some(menu);
+        reply.text = Some("desktop custom sentinel".into());
+        harness.lock().rich_updates.push(reply.clone());
+        router.tick().unwrap();
+        let answers = native_answers(&harness);
+        assert_eq!(answers.len(), 1);
+        assert_eq!(
+            answers[0]["answers"][0]["custom_input"],
+            "desktop custom sentinel"
+        );
+        reply.sequence = 3;
+        harness.lock().rich_updates.push(reply);
+        router.tick().unwrap();
+        assert_eq!(native_answers(&harness).len(), 1);
+        assert!(mutations(&harness).is_empty());
     }
 
     #[test]

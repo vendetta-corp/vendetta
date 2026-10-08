@@ -33,6 +33,7 @@ struct Reply {
     page: usize,
     kind: TextKind,
     target: Option<String>,
+    menu: Option<String>,
 }
 
 /// Memory-only Telegram presentation of a native question. Rendered text must be
@@ -354,17 +355,20 @@ impl Draft {
             page: self.page,
             kind,
             target: None,
+            menu: None,
         });
         Ok(Action::AwaitText(prompt.into()))
     }
 
-    /// The parent binds the ID of the successfully sent ForceReply prompt. No
-    /// ordinary unbound text, quoted content, or photo can supply an answer.
-    pub(crate) fn set_reply_target(&mut self, target: String) {
+    /// Bind both the delivered ForceReply prompt and the menu whose verified
+    /// callback selected this text answer. Desktop clients may reply to that menu.
+    pub(crate) fn set_reply_target(&mut self, target: String, menu: String) {
         if let Some(reply) = &mut self.reply
             && !target.is_empty()
+            && !menu.is_empty()
         {
             reply.target = Some(target);
+            reply.menu = Some(menu);
         }
     }
 
@@ -376,7 +380,7 @@ impl Draft {
         ensure!(
             reply.page == self.page
                 && reply.target.as_deref().is_some()
-                && reply.target.as_deref() == reply_to,
+                && (reply.target.as_deref() == reply_to || reply.menu.as_deref() == reply_to),
             "Reply must target the current question prompt"
         );
         ensure!(
@@ -503,7 +507,7 @@ mod tests {
             Action::AwaitText(_)
         ));
         assert!(draft.text(None, "unbound").is_err());
-        draft.set_reply_target("100".into());
+        draft.set_reply_target("100".into(), "menu-1".into());
         assert!(draft.text(Some("99"), "wrong prompt").is_err());
         assert!(draft.text(None, "nearby text").is_err());
         assert!(
@@ -514,7 +518,8 @@ mod tests {
         assert!(draft.text(Some("100"), " \n\t ").is_err());
         press(&mut draft, "custom", None);
         assert!(draft.text(Some("100"), "previous prompt").is_err());
-        draft.set_reply_target("101".into());
+        draft.set_reply_target("101".into(), "menu-2".into());
+        assert!(draft.text(Some("menu-1"), "previous menu").is_err());
         let answers = submitted(draft.text(Some("101"), "  exact\nanswer  ").unwrap());
         assert_eq!(
             answers[0].custom_input.as_deref(),
@@ -527,7 +532,7 @@ mod tests {
     fn notes_before_choice_attach_only_to_a_real_answer_and_are_omp_only() {
         let mut draft = Draft::new(question(false, 1), "omp").unwrap();
         press(&mut draft, "note", None);
-        draft.set_reply_target("note".into());
+        draft.set_reply_target("note".into(), "menu".into());
         assert!(
             draft
                 .text(Some("note"), &"x".repeat(MAX_TEXT_BYTES + 1))
@@ -552,7 +557,7 @@ mod tests {
         source.questions[0].options.clear();
         let mut draft = Draft::new(source, "omp").unwrap();
         press(&mut draft, "custom", None);
-        draft.set_reply_target("custom".into());
+        draft.set_reply_target("custom".into(), "menu".into());
         let text = "é".repeat(MAX_TEXT_BYTES / 2);
         let answers = submitted(draft.text(Some("custom"), &text).unwrap());
         assert_eq!(answers[0].custom_input.as_deref(), Some(text.as_str()));
@@ -564,13 +569,13 @@ mod tests {
         let mut draft = Draft::new(question(true, 2), "omp").unwrap();
         press(&mut draft, "pick", Some(1));
         press(&mut draft, "custom", None);
-        draft.set_reply_target("custom".into());
+        draft.set_reply_target("custom".into(), "menu".into());
         assert!(matches!(
             draft.text(Some("custom"), "my alternative").unwrap(),
             Action::Render
         ));
         press(&mut draft, "note", None);
-        draft.set_reply_target("note".into());
+        draft.set_reply_target("note".into(), "menu".into());
         draft.text(Some("note"), "my reason").unwrap();
         press(&mut draft, "done", None);
         press(&mut draft, "done", None);
@@ -610,7 +615,7 @@ mod tests {
             assert!(draft.callback(&forged).is_err());
         }
         press(&mut draft, "note", None);
-        draft.set_reply_target("note".into());
+        draft.set_reply_target("note".into(), "menu".into());
         assert!(matches!(press(&mut draft, "cancel", None), Action::Cancel));
         assert!(draft.text(Some("note"), "cancelled").is_err());
     }
@@ -619,7 +624,7 @@ mod tests {
     fn empty_multi_omits_staged_note_but_keeps_it_when_editing() {
         let mut draft = Draft::new(question(true, 2), "omp").unwrap();
         press(&mut draft, "note", None);
-        draft.set_reply_target("note".into());
+        draft.set_reply_target("note".into(), "menu".into());
         draft.text(Some("note"), "only with an answer").unwrap();
         press(&mut draft, "done", None);
         press(&mut draft, "done", None);

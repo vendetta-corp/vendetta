@@ -243,7 +243,15 @@ def main():
             if TODO_PROMPT in json.dumps(last_user):
                 self.todo_response(request)
                 return
-            if permission_probe:
+            if (request['messages'][-1]['role'] == 'user'
+                    and 'OWNED_DESKTOP_QUESTION' in json.dumps(last_user)):
+                arguments = {'questions': [{'id': 'desktop', 'question': 'Owned desktop question?',
+                                             'options': [{'label': 'First'}, {'label': 'Second'}]}]}
+                deltas = [({'role': 'assistant', 'tool_calls': [{
+                    'index': 0, 'id': 'owned-desktop-ask', 'type': 'function',
+                    'function': {'name': 'ask', 'arguments': json.dumps(arguments)}}]}, None),
+                    ({}, 'tool_calls')]
+            elif permission_probe:
                 arguments = {'path': str(root / 'project' / f'{permission_probe}.txt'),
                              'content': permission_probe, 'i': 'Writing owned permission fixture'}
                 deltas = [({'role': 'assistant', 'tool_calls': [{
@@ -470,7 +478,7 @@ def main():
             }],
         }}}))
         omp_command = [args.omp, '--session-dir', str(root / 'sessions'), '--no-extensions',
-                       '--no-skills', '--no-rules', '--no-lsp', '--no-title', '--tools', 'read,write,todo',
+                       '--no-skills', '--no-rules', '--no-lsp', '--no-title', '--tools', 'read,write,todo,ask',
                        '--thinking', 'off', '--approval-mode', 'always-ask',
                        '--system-prompt', 'Owned loopback fixture.',
                        '-e', str(ROOT / 'integrations/omp.ts'),
@@ -577,7 +585,7 @@ def main():
                 def inject(text=None, confirmation=None, choice=None, owner=42, thread=None,
                            document=None, reply_document=None, reply_owner=42, reply_thread=None,
                            media_group=None, photo=None, reply_photo=None,
-                           voice=False, reply_voice=False):
+                           voice=False, reply_voice=False, reply_message=None):
                     with lock:
                         sequence = len(updates) + 1
                         if text is not None or document is not None or photo is not None or voice:
@@ -630,6 +638,8 @@ def main():
                                     'photo': [document_files[reply_photo]],
                                     'caption': 'OWNED_REFERENCED_PHOTO',
                                 }
+                            if reply_message is not None:
+                                update['message']['reply_to_message'] = reply_message
                         else:
                             button = next(b for row in confirmation['reply_markup']['inline_keyboard']
                                           for b in row if b['text'] == choice)
@@ -1922,6 +1932,52 @@ def main():
                 assert {a['process_key'] for a in status()['agents']} == before_restart
                 assert live_master()['process_key'] == original_process
                 print('PASS restart expires pending first message and never replays accepted or declined prompts')
+
+                placement = call('create_agent', {
+                    'provider': 'omp', 'project': 'desktop-question', 'cwd': str(root / 'project'),
+                })
+                assert_managed(placement, 'desktop-question')
+                observed = wait_for(lambda: ready(placement['pane'], placement['server_key']),
+                                    'Desktop question agent not ready')
+                wait_for(lambda: call('read_agent', {'id': observed['id'], 'check_input': True}).get('input_ready'),
+                         'Desktop question bridge not ready')
+                baseline = len(model_requests)
+                assert call('send_message', {'id': observed['id'], 'text': 'OWNED_DESKTOP_QUESTION'})['submitted']
+                question_menu = wait_for(lambda: menu('Other / custom'), 'Native question menu not delivered')
+                thread_id = question_menu['message_thread_id']
+                inject(confirmation=question_menu, choice='Other / custom')
+                wait_for(lambda: any(m.get('message_thread_id') == thread_id
+                                     and m.get('reply_markup', {}).get('force_reply')
+                                     for m in messages.values()), 'Custom reply prompt not delivered')
+                answer = '  OWNED_DESKTOP_CUSTOM_ANSWER\nliteral second line  '
+                accepted = inject(answer, reply_message=question_menu)
+                wait_for(lambda: len(model_requests) == baseline + 2, 'Desktop answer did not resolve native ask')
+                def desktop_answer_result():
+                    for path in (root / 'sessions').rglob('*.jsonl'):
+                        for line in path.read_text().splitlines(keepends=True):
+                            if not line.endswith('\n'):
+                                continue
+                            message = json.loads(line).get('message', {})
+                            if message.get('role') == 'toolResult' and message.get('toolCallId') == 'owned-desktop-ask':
+                                return message['details']
+                    return None
+                native_answer = wait_for(desktop_answer_result, 'Native answer receipt not recorded')
+                assert native_answer['customInput'] == answer
+                assert native_answer['selectedOptions'] == []
+                wait_for(lambda: any(method == 'setMessageReaction'
+                                     and payload['message_id'] == 1000 + accepted
+                                     and payload['reaction'] == [{'type': 'emoji', 'emoji': '👍'}]
+                                     for method, payload in api_requests), 'Desktop answer not acknowledged')
+                wait_for(lambda: not messages[question_menu['message_id']].get(
+                    'reply_markup', {}).get('inline_keyboard'), 'Answered question buttons remained active')
+                duplicate = inject(answer, reply_message=question_menu)
+                assert any(method == 'setMessageReaction' and payload['message_id'] == 1000 + duplicate
+                           and payload['reaction'] == [{'type': 'emoji', 'emoji': '👎'}]
+                           for method, payload in api_requests), 'Stale desktop reply was not rejected'
+                assert len(model_requests) == baseline + 2, 'Stale answer became a new prompt'
+                assert 'OWNED_DESKTOP_CUSTOM_ANSWER' not in (
+                    root / 'state/muxscope/notifications/messaging-telegram-123-42.json').read_text()
+                print('PASS desktop reply to original question resolves real OMP ask once; stale reply rejected')
                 assert not errors, errors
                 (root / 'wizard-finish').write_text('done')
                 assert smoke.wait(timeout=15) == 0
