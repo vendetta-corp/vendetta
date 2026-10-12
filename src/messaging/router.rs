@@ -2783,7 +2783,9 @@ impl Router {
         }
         self.finish_albums()?;
         self.retry_held_prompts()?;
-        if !input_backlog && !failed {
+        // Delivery failures are conversation-local. Only incomplete global input
+        // or discovery prevents a sweep; each target retains its own safety guards.
+        if !input_backlog && discovery.is_ok() {
             self.check_idle_timeouts()?;
         } else {
             self.idle_observations.clear();
@@ -4734,6 +4736,7 @@ impl Router {
                 .is_err()
             {
                 failed = true;
+                self.idle_observations.remove(&agent.conversation_key);
             }
         }
         if !agents.is_empty() {
@@ -4779,6 +4782,8 @@ impl Router {
             };
             if result.is_err() {
                 failed = true;
+                self.idle_observations
+                    .remove(&self.state.topics[index].conversation_key);
             }
         }
         if count > 0 {

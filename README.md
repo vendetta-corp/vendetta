@@ -71,6 +71,9 @@ process. The Master remains available for coordination and reminders.
 `/agents` reports eligibility and exclusion reasons. Preview keystrokes/pastes
 also reset inactivity without storing their text. Restarting the worker grants a
 new full grace period.
+Pending delivery and reconciliation failures block only the affected conversation;
+they do not reset other agents' idle timers. Incomplete discovery or an incoming
+message backlog still prevents a shutdown sweep.
 
 After the exact process has exited, its Telegram topic receives a timeout notice.
 The conversation, transcript, original launch configuration and topic remain.

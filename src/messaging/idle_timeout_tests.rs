@@ -109,6 +109,41 @@ fn idle_timeout_true_activity_resets_but_status_heartbeat_does_not() {
 }
 
 #[test]
+fn idle_timeout_unrelated_pending_reply_does_not_reset_elapsed_grace() {
+    let (_directory, harness, mut router) = idle_fixture();
+    let mut stale: Topic =
+        serde_json::from_value(serde_json::to_value(&router.state.topics[0]).unwrap()).unwrap();
+    stale.conversation_key = "stale-conversation".into();
+    stale.process_key = "stale-process".into();
+    stale.destination = None;
+    stale.pending = Some(Pending::Reply {
+        message_id: "uncertain-reply".into(),
+        chunk: 0,
+    });
+    router.state.topics.push(stale);
+    age_idle(&mut router);
+    assert!(router.tick().is_err());
+    assert_eq!(idle_close_calls(&harness).len(), 1);
+    assert!(matches!(router.state.topics[1].pending, Some(Pending::Reply { .. })));
+}
+
+#[test]
+fn idle_timeout_uncertain_running_delivery_blocks_only_its_conversation() {
+    let (_directory, harness, mut router) = idle_fixture();
+    router.state.topics[0].running = Some(RunningMessage {
+        process_key: "process-a".into(),
+        turn_id: None,
+        message_id: None,
+        additional_message_ids: Vec::new(),
+        uncertain: true,
+    });
+    age_idle(&mut router);
+    router.check_idle_timeouts().unwrap();
+    assert!(idle_close_calls(&harness).is_empty());
+    assert!(!router.idle_observations.contains_key("conversation-a"));
+}
+
+#[test]
 fn idle_timeout_excludes_protected_unbound_unsafe_and_uncertain_conversations() {
     for guard in [
         "master",
