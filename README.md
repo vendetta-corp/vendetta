@@ -1384,7 +1384,9 @@ offsets, and delivery checkpoints—not credentials, prompts, replies, or live M
 foreign-scope, symlinked, or externally changed state fails closed. An uncertain
 input or lifecycle operation pauses its destination without blocking unrelated
 topics. Uncertain final replies pause delivery for up to 15 minutes, then their
-remaining chunks are skipped without claiming successful delivery.
+remaining chunks are skipped without claiming successful delivery. Completed or
+expired reply checkpoints do not block future replies after a transcript rewrite;
+incomplete deliveries retain their no-replay checkpoint.
 Telegram's cosmetic name updates have separate checkpoints:
 an unconfirmed rename freezes further name changes, not prompts, replies,
 questions, or lifecycle tracking. Discord uses the independent status-message

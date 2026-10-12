@@ -5680,15 +5680,18 @@ impl Router {
                 }
                 return Ok(true); // Never replay messages returned while establishing a baseline.
             }
+            // Completed/expired replies no longer depend on their source record.
+            // Keep them through this page to suppress replay if they reappear;
+            // incomplete deliveries still require the unchanged original batch.
             ensure!(
-                !(batch.reset && !self.state.topics[index].progress.is_empty())
-                    && self.state.topics[index]
-                        .progress
-                        .iter()
-                        .all(|progress| batch
-                            .messages
-                            .iter()
-                            .any(|message| message.id == progress.message_id)),
+                self.state.topics[index].progress.iter().all(|progress| {
+                    progress.chunks == progress.total_chunks
+                        || (!batch.reset
+                            && batch
+                                .messages
+                                .iter()
+                                .any(|message| message.id == progress.message_id))
+                }),
                 "Transcript changed during partial delivery; saved progress was preserved"
             );
             let destination = self.state.topics[index]

@@ -149,6 +149,71 @@ fn pending_delivery_timeout_boundary_persists_skip_before_next_send() {
 }
 
 #[test]
+fn pending_delivery_timeout_allows_transcript_reset_and_future_replies_after_restart() {
+    let (directory, harness, mut router) = uncertain_delivery_fixture();
+    age_pending_delivery(&mut router);
+    let mut reset = batch("rewritten", &[], false);
+    reset["reset"] = json!(true);
+    harness.lock().batches.insert(Some("baseline".into()), reset);
+    router.tick().unwrap();
+    assert_eq!(replies(&harness), ["first"]);
+    assert!(router.state.topics[0].progress.is_empty());
+    assert_eq!(router.state.topics[0].cursor.as_deref(), Some("rewritten"));
+    drop(router);
+    harness.lock().batches.insert(
+        Some("rewritten".into()),
+        batch("finished", &[("new", "AFTER REWRITE")], false),
+    );
+    let mut resumed = open(
+        directory.path().join("state.json"),
+        harness.clone(),
+        "",
+        Arc::new(AtomicBool::new(false)),
+    );
+    resumed.tick().unwrap();
+    resumed.tick().unwrap();
+    assert_eq!(replies(&harness), ["first", "AFTER REWRITE"]);
+}
+
+#[test]
+fn pending_delivery_timeout_allows_consumed_record_to_disappear_from_batch() {
+    let (_directory, harness, mut router) = uncertain_delivery_fixture();
+    age_pending_delivery(&mut router);
+    harness.lock().batches.insert(
+        Some("baseline".into()),
+        batch("finished", &[("later", "NEXT REPLY")], false),
+    );
+    router.tick().unwrap();
+    router.tick().unwrap();
+    assert_eq!(replies(&harness), ["first", "NEXT REPLY"]);
+    assert!(router.state.topics[0].progress.is_empty());
+    assert_eq!(router.state.topics[0].cursor.as_deref(), Some("finished"));
+}
+
+#[test]
+fn transcript_reset_still_preserves_incomplete_delivery_checkpoint() {
+    let (directory, harness, mut router) = uncertain_delivery_fixture();
+    // A partial checkpoint without an uncertain in-flight send is still not
+    // safe to discard when its source transcript has changed.
+    router.state.topics[0].pending = None;
+    router.save().unwrap();
+    let mut reset = batch("rewritten", &[], false);
+    reset["reset"] = json!(true);
+    harness.lock().batches.insert(Some("baseline".into()), reset);
+    drop(router);
+    let mut resumed = open(
+        directory.path().join("state.json"),
+        harness.clone(),
+        "",
+        Arc::new(AtomicBool::new(false)),
+    );
+    assert!(resumed.tick().is_err());
+    assert_eq!(replies(&harness), ["first"]);
+    assert_eq!(resumed.state.topics[0].cursor.as_deref(), Some("baseline"));
+    assert_eq!(resumed.state.topics[0].progress[0].chunks, 1);
+}
+
+#[test]
 fn pending_delivery_timeout_never_retires_agent_mutations() {
     for pending in [
         Pending::Create,
