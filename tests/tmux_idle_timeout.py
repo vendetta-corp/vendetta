@@ -98,8 +98,6 @@ def main():
                     elif method == 'createForumTopic':
                         result = {'message_thread_id': 100 + sum(m == method for m, _ in calls), 'name': payload['name']}
                     elif method == 'sendMessage':
-                        if 'timed out' in payload.get('text', '').lower():
-                            assert not Path(f'/proc/{old_pid}').exists(), 'Timeout notice preceded actual exit'
                         result = {'message_id': len(messages) + 1, 'date': 1,
                                   'chat': {'id': 42, 'type': 'private'}, **payload}
                         messages[result['message_id']] = result
@@ -235,17 +233,23 @@ def main():
                 wait_for(lambda: any(t['pending'] for t in status()['topics']), 'Uncertain reply was not checkpointed')
                 time.sleep(5)
                 assert Path(f'/proc/{old_pid}').exists(), 'Pending delivery did not protect its own agent'
+                pause_call_start = len(calls)
+                paused_name = status()['topics'][0]['name']
                 (root / 'expire-pending-delivery').touch()
                 completed_at = time.monotonic()
                 wait_for(lambda: not Path(f'/proc/{old_pid}').exists(), 'Idle process did not exit', timeout=30)
                 assert time.monotonic() - completed_at >= 2.5, 'Working-to-idle did not reset full grace'
-                wait_for(lambda: any(m == 'sendMessage' and 'timed out' in p.get('text', '').lower() for m, p in calls), 'Timeout notice missing')
+                checkpoint = root / 'state/muxscope/notifications/messaging-telegram-123-42.json'
+                wait_for(lambda: json.loads(checkpoint.read_text())['topics'][0]['closed'],
+                         'Silent timeout did not archive its local binding')
                 wait_for(lambda: any(h['session_id'] == saved_id and h['exited']
                                      for h in status()['history']),
                          'Confirmed exit did not reach durable history')
                 assert all(p.exists() and p.read_bytes().startswith(data) for p, data in transcripts.items())
                 assert windows() == original_windows
-                print('PASS running protection, fresh idle grace, real process exit, retained transcript/history and timeout notice')
+                assert status()['topics'][0]['name'] == paused_name
+                assert not [m for m, _ in calls[pause_call_start:] if m not in ('getUpdates', 'getMe')]
+                print('PASS running protection, fresh idle grace, real process exit and silent retained topic/history')
                 assert sum(m == 'sendMessage' and 'OWNED_REPLY_2' in p.get('text', '') for m, p in calls) == 1
                 print('PASS uncertain delivery protects its agent, expires durably and never resends the accepted reply')
                 (root / 'idle-enabled').unlink()
@@ -254,6 +258,8 @@ def main():
                 (root / 'idle-finish').unlink()
                 smoke = start()
                 wait_for(lambda: status().get('topics'), 'Restart did not recover topic')
+                assert status()['topics'][0]['name'] == paused_name
+                assert not [m for m, _ in calls[pause_call_start:] if m not in ('getUpdates', 'getMe')]
                 with lock:
                     for sequence, file_id in enumerate(photos, 2):
                         photo = inject(sequence, 'OWNED_ALBUM_RESUME')

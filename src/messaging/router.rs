@@ -5883,7 +5883,9 @@ impl Router {
             // Discovery absence is not proof that a signaled process actually exited.
             return Ok(false);
         }
-        self.rename_topic(index, inactive_topic_name(&self.state.topics[index], "■"))?;
+        if !self.idle_stop_requested(&topic.conversation_key, &topic.process_key) {
+            self.rename_topic(index, inactive_topic_name(&self.state.topics[index], "■"))?;
+        }
         if self.state.topics[index].closed {
             return Ok(true);
         }

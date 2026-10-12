@@ -99,7 +99,7 @@ include_title = false # Opt in to sending conversation titles, which may be priv
 # timeout_secs = 21600 # Six hours of inactivity, not process age.
 # Telegram-bound managed OMP/Codex only; requires saved immutable launch metadata.
 # Manual/older launches, Master, attached terminals, work and dialogs are protected.
-# Confirmed exit posts a notice; a normal topic message resumes the same conversation.
+# Pausing is silent; a normal topic message resumes the same conversation.
 # [messaging.progress]
 # commentary = true # Include provider commentary in edited progress messages.
 # reasoning = true # Forward provider-recorded reasoning; may contain sensitive context.

@@ -227,9 +227,8 @@ impl Router {
         }
         self.state.idle_stops.iter().find(|stop| stop.conversation_key == topic.conversation_key
             && stop.process_key == topic.process_key).map(|stop| match stop.phase {
-                StopPhase::Requested => "Inactivity timeout requested; exact exit is unconfirmed. Action needed: inspect the terminal. No repeat signal or stopped notice is authorized.".into(),
-                StopPhase::Exited => "Inactivity timeout: exact process exit confirmed; notice is pending. A normal prompt resumes this saved conversation.".into(),
-                StopPhase::NoticeAttempted => "Inactivity timeout: exact process exit confirmed; notice delivery was attempted and will not be repeated if uncertain. A normal prompt resumes this saved conversation.".into(),
+                StopPhase::Requested => "Inactivity pause requested; exact exit is unconfirmed. Action needed: inspect the terminal. No repeat signal is authorized.".into(),
+                StopPhase::Exited | StopPhase::NoticeAttempted => "Paused due to inactivity; exact process exit confirmed. A normal prompt resumes this saved conversation.".into(),
             })
     }
 
@@ -400,31 +399,6 @@ impl Router {
             if changed {
                 self.save()?;
             }
-        }
-        for index in 0..self.state.idle_stops.len() {
-            if self.state.idle_stops[index].phase != StopPhase::Exited {
-                continue;
-            }
-            let stop = &self.state.idle_stops[index];
-            let destination = stop.destination.clone();
-            if self.notice_pending(&destination) {
-                continue;
-            }
-            let Some(topic) = self
-                .state
-                .topics
-                .iter()
-                .find(|topic| topic.conversation_key == stop.conversation_key)
-            else {
-                continue;
-            };
-            if topic.deleted || topic.superseded {
-                continue;
-            }
-            // Claim before dispatch. A crash/lost receipt can never repeat the notice.
-            self.state.idle_stops[index].phase = StopPhase::NoticeAttempted;
-            self.save()?;
-            self.notice(&destination, "This agent timed out due to inactivity. Its exact process exit is confirmed. The conversation, history, launch profile, and Telegram topic are preserved. Send a normal reply here to resume the same conversation; your reply will be submitted once when ready. If local approval or a question blocks readiness, action is needed in the provider terminal.")?;
         }
         Ok(())
     }

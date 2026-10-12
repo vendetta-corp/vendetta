@@ -80,7 +80,7 @@ continue. The delivery timer and skip checkpoint survive worker restarts.
 This does not expire uncertain input submissions, launches, shutdowns, or topic
 deletions. Check the agent transcript for any reply missing from Telegram.
 
-After the exact process has exited, its Telegram topic receives a timeout notice.
+Automatic pausing is silent: no timeout message or topic rename is sent to Telegram.
 The conversation, transcript, original launch configuration and topic remain.
 Send a normal message in that topic to restore the same conversation into detached
 managed storage and submit that message through the normal input guards. Project
