@@ -417,6 +417,13 @@ export default function muxscope(pi: ExtensionAPI) {
   });
   pi.on("agent_end", (event, ctx) => {
     if (!root(ctx)) return;
+    // Retries and async wakeups end a loop without settling the root session.
+    // isIdle() can still be false during terminal event cleanup; use the
+    // lifecycle's explicit continuation decision rather than that live getter.
+    if (event.willContinue) {
+      active = true; phase = "working"; detail = "Working"; publish();
+      return;
+    }
     invalidate();
     imageReserved = false;
     active = false;

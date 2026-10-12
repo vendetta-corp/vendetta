@@ -79,16 +79,19 @@ def main():
         def do_POST(self):
             assert self.path == '/v1/chat/completions', self.path
             requests.append(json.loads(self.rfile.read(int(self.headers['Content-Length']))))
-            reply = f'OWNED_SUBMISSION_CONFIRMED_{len(requests)}'
-            if len(requests) in (4, 6, 8, 10):
+            reply = '' if len(requests) == 10 else f'OWNED_SUBMISSION_CONFIRMED_{len(requests)}'
+            if len(requests) in (4, 6, 8, 11, 12):
                 held.set()
                 assert release.wait(30), 'Running submission fixture was not released'
-                if len(requests) == 10:
+                if len(requests) == 12:
                     return
             self.send_response(200)
             self.send_header('Content-Type', 'text/event-stream')
             self.end_headers()
-            for delta, finish in [({'role': 'assistant', 'content': reply}, None), ({}, 'stop')]:
+            delta = {'role': 'assistant', 'content': reply}
+            if len(requests) == 10:
+                delta['reasoning_content'] = 'Owned reasoning-only response.'
+            for delta, finish in [(delta, None), ({}, 'stop')]:
                 chunk = {'id': 'owned', 'object': 'chat.completion.chunk', 'created': 1,
                          'model': 'fixture', 'choices': [{'index': 0, 'delta': delta,
                                                         'finish_reason': finish}]}
@@ -127,11 +130,18 @@ def main():
         socket = str(directory / 'tmux.sock')
         tmux = ['tmux', '-S', socket]
         target = 'muxscope-omp-submit'
+        lifecycle = directory / 'lifecycle.jsonl'
+        observer = directory / 'lifecycle.ts'
+        observer.write_text(
+            'import { appendFileSync } from "node:fs";\n'
+            'export default function (pi) { pi.on("agent_end", (event, ctx) => '
+            'appendFileSync(' + json.dumps(str(lifecycle)) +
+            ', JSON.stringify({willContinue: event.willContinue === true, idle: ctx.isIdle(), keys: Object.keys(event)}) + "\\n")); }\n')
         command = [args.omp, '--cwd', str(directory / 'project'),
                    '--session-dir', str(directory / 'sessions'), '--no-extensions', '--no-skills',
                    '--no-rules', '--no-lsp', '--no-title', '--tools', 'read', '--thinking', 'off',
                    '--approval-mode', 'write', '--system-prompt', 'Owned loopback fixture.',
-                   '-e', str(ROOT / 'integrations/omp.ts'),
+                   '-e', str(ROOT / 'integrations/omp.ts'), '-e', str(observer),
                    '--provider', 'openai', '--model', 'fixture']
         rpc = None
         try:
@@ -278,6 +288,22 @@ def main():
                 wait_for(lambda: 'OWNED_SUBMISSION_CONFIRMED_9' in screen(), 'Queued response was not rendered')
                 assert len(requests) == 9, 'Queued prompt was replayed'
                 print('PASS native OMP /queue: waits for completion, exact follow-up, no steering or replay')
+                agent = wait_for(idle, 'OMP did not become ready for continuation verification')
+                held.clear()
+                release.clear()
+                lifecycle_start = len(lifecycle.read_text().splitlines()) if lifecycle.exists() else 0
+                call('send_message', {'id': agent['id'], 'text': 'Start the owned automatic continuation check.'})
+                assert held.wait(15), 'Empty response did not trigger the held automatic continuation'
+                assert len(requests) == 11
+                wait_for(lambda: lifecycle.exists() and any(json.loads(line)['willContinue']
+                         for line in lifecycle.read_text().splitlines()[lifecycle_start:]),
+                         'OMP did not publish the nonterminal completion event: ' + lifecycle.read_text())
+                current = next(item for item in call('list_agents')['agents'] if item['id'] == agent['id'])
+                assert current['state'] == 'running', 'Nonterminal agent_end hid an active continuation'
+                release.set()
+                wait_for(lambda: 'OWNED_SUBMISSION_CONFIRMED_11' in screen(), 'Continuation did not complete')
+                wait_for(idle, 'True completion did not restore the ready state')
+                print('PASS real OMP automatic continuation stays running across nonterminal agent_end')
                 agent = wait_for(idle, 'OMP did not become ready for shutdown verification')
                 transcripts = {path: path.stat().st_size
                                for path in (directory / 'sessions').rglob('*.jsonl')}

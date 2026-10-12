@@ -339,6 +339,63 @@ async function interactiveFixture() {
   };
 }
 
+test.each([
+  { name: "scheduled continuation", idle: true, willContinue: true },
+  { name: "already streaming continuation", idle: false, willContinue: true },
+])("omp nonterminal agent_end keeps %s running until real completion", async ({ idle, willContinue }) => {
+  const f = await interactiveFixture();
+  const state = () => JSON.parse(readFileSync(f.stateFile, "utf8"));
+  try {
+    f.setIdle(false);
+    await f.emit("agent_start");
+    f.setIdle(idle);
+    await f.emit("agent_end", { messages: [{ role: "assistant", stopReason: "error" }], willContinue });
+    expect(state()).toMatchObject({ state: "running", activity: "working", question_pending: false });
+    f.setIdle(false);
+    await f.emit("tool_execution_start", { toolName: "read", toolCallId: "continued-tool" });
+    await f.emit("tool_execution_end", { toolName: "read", toolCallId: "continued-tool" });
+    expect(state()).toMatchObject({ state: "running", activity: "working" });
+    f.setIdle(true);
+    await f.emit("agent_end", { messages: [] });
+    expect(state()).toMatchObject({ state: "input", activity: "completed" });
+  } finally { await f.close(); }
+});
+
+test("omp nonterminal agent_end preserves active approval and native question", async () => {
+  const f = await interactiveFixture();
+  const state = () => JSON.parse(readFileSync(f.stateFile, "utf8"));
+  try {
+    f.setIdle(false);
+    await f.emit("agent_start");
+    await f.emit("tool_approval_requested", { toolCallId: "permission" });
+    await f.emit("agent_end", { messages: [], willContinue: true });
+    expect(state().state).toBe("approval");
+    await f.emit("tool_approval_resolved", { toolCallId: "permission" });
+    const result = f.ask(choice);
+    const before = await f.request({ op: "inspect" });
+    await f.emit("agent_end", { messages: [], willContinue: true });
+    const after = await f.request({ op: "inspect" });
+    expect(after.question?.id).toBe(before.question!.id);
+    expect(state()).toMatchObject({ state: "input", question_pending: true });
+    expect((await f.request({ op: "answer", question_id: after.question!.id,
+      answers: [{ id: "choice", selected_options: ["First"] }] })).submitted).toBe(true);
+    await result;
+    expect(state()).toMatchObject({ state: "running", question_pending: false });
+  } finally { await f.close(); }
+});
+
+test("omp terminal agent_end publishes ready even before native cleanup becomes idle", async () => {
+  const f = await interactiveFixture();
+  try {
+    f.setIdle(false);
+    await f.emit("agent_start");
+    await f.emit("agent_end", { messages: [], willContinue: false });
+    expect(JSON.parse(readFileSync(f.stateFile, "utf8"))).toMatchObject({
+      state: "input", activity: "completed", question_pending: false,
+    });
+  } finally { await f.close(); }
+});
+
 const choice: AskToolInput = { questions: [{ id: "choice", question: "PRIVATE QUESTION", options: [
   { label: "First", description: "PRIVATE DESCRIPTION", preview: "PRIVATE PREVIEW" }, { label: "Second" },
 ] }] };
