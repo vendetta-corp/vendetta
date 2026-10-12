@@ -130,6 +130,12 @@ fn tick_status(router: &mut Router, owned: &Path, rejected_offsets: &mut Vec<i64
             .topics
             .iter()
             .any(|topic| matches!(topic.pending, Some(Pending::ConversationReset { .. })))
+        && !(owned.join("expect-pending-delivery").exists()
+            && router
+                .state
+                .topics
+                .iter()
+                .any(|topic| matches!(topic.pending, Some(Pending::Reply { .. }))))
     {
         let expected: i64 = fs::read_to_string(owned.join("expected-rejection"))
             .unwrap_or_else(|_| panic!("Unexpected router failure: {error:#}"))
@@ -273,6 +279,12 @@ fn telegram_owned_idle_timeout_smoke() {
             enabled: owned.join("idle-enabled").exists(),
             timeout_secs: 4,
         });
+        if owned.join("expire-pending-delivery").exists() {
+            router
+                .expire_pending_deliveries(chrono::Utc::now().timestamp_millis() + 900_001)
+                .unwrap();
+            fs::remove_file(owned.join("expire-pending-delivery")).unwrap();
+        }
         tick_status(&mut router, &owned, &mut rejected_offsets);
         std::thread::sleep(Duration::from_millis(50));
     }

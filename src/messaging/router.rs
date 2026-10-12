@@ -40,6 +40,8 @@ mod commands;
 #[path = "delivery_diagnostics.rs"]
 mod delivery_diagnostics;
 use delivery_diagnostics::{Event as DeliveryEvent, emit as delivery_event};
+#[path = "delivery_timeout.rs"]
+mod delivery_timeout;
 #[path = "idle_timeout.rs"]
 mod idle_timeout;
 #[path = "recovery.rs"]
@@ -126,6 +128,8 @@ enum Pending {
     Reply {
         message_id: String,
         chunk: usize,
+        #[serde(default)]
+        started_ms: Option<i64>,
     },
     Input {
         sequence: i64,
@@ -963,8 +967,14 @@ impl State {
                         }),
                     "Invalid conversation reset checkpoint"
                 ),
-                Some(Pending::Reply { message_id, chunk }) => ensure!(
-                    bounded(message_id, 256) && *chunk <= 65536,
+                Some(Pending::Reply {
+                    message_id,
+                    chunk,
+                    started_ms,
+                }) => ensure!(
+                    bounded(message_id, 256)
+                        && *chunk <= 65536
+                        && started_ms.is_none_or(|started| started > 0),
                     "Invalid pending reply"
                 ),
                 _ => {}
@@ -2642,6 +2652,7 @@ impl Router {
     /// Polling and draining are bounded. Failed discovery never authorizes closing topics.
     pub(crate) fn tick(&mut self) -> Result<()> {
         self.active()?;
+        self.expire_pending_deliveries(chrono::Utc::now().timestamp_millis())?;
         let session_cleanup_failed = match self.expire_session_menu() {
             Ok(Some(destination)) if !self.notice_pending(&destination) => self
                 .notice(&destination, "Session selection timed out and was cancelled. Nothing was launched or submitted. Send a new message to start again.")
@@ -5686,13 +5697,11 @@ impl Router {
                 .context("Agent topic is unbound")?;
             for message in &batch.messages {
                 let personal = self.personal_destination(&destination);
-                // Completed logical groups must not be rebuilt with a newer snapshot.
-                if personal
-                    && self.state.topics[index].progress.iter().any(|progress| {
-                        progress.message_id == message.id
-                            && progress.chunks == progress.total_chunks
-                    })
-                {
+                // Consumed replies include timed-out uncertain deliveries. Never
+                // rebuild or resend them, even if rendering has since changed.
+                if self.state.topics[index].progress.iter().any(|progress| {
+                    progress.message_id == message.id && progress.chunks == progress.total_chunks
+                }) {
                     continue;
                 }
                 let reminder = if personal {
@@ -5785,6 +5794,7 @@ impl Router {
                     self.state.topics[index].pending = Some(Pending::Reply {
                         message_id: message.id.clone(),
                         chunk,
+                        started_ms: Some(chrono::Utc::now().timestamp_millis()),
                     });
                     self.save()?;
                     self.active()?;
@@ -6384,6 +6394,7 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
     use tempfile::TempDir;
     include!("idle_timeout_tests.rs");
+    include!("delivery_timeout_tests.rs");
 
     mod recovery_tests {
         use super::*;
@@ -9219,6 +9230,7 @@ mod tests {
             Pending::Reply {
                 message_id: "reply".into(),
                 chunk: 0,
+                started_ms: Some(chrono::Utc::now().timestamp_millis()),
             },
         ] {
             let (_directory, harness, mut router) = fixture("idle");
@@ -12074,6 +12086,7 @@ mod tests {
             Pending::Reply {
                 message_id: "uncertain-final".into(),
                 chunk: 0,
+                started_ms: Some(chrono::Utc::now().timestamp_millis()),
             },
             Pending::Notice,
         ] {

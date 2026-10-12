@@ -74,6 +74,11 @@ new full grace period.
 Pending delivery and reconciliation failures block only the affected conversation;
 they do not reset other agents' idle timers. Incomplete discovery or an incoming
 message backlog still prevents a shutdown sweep.
+Uncertain final-reply delivery expires after **15 minutes**. The affected reply's
+remaining text and image chunks are skipped, never retried; later replies can
+continue. The delivery timer and skip checkpoint survive worker restarts.
+This does not expire uncertain input submissions, launches, shutdowns, or topic
+deletions. Check the agent transcript for any reply missing from Telegram.
 
 After the exact process has exited, its Telegram topic receives a timeout notice.
 The conversation, transcript, original launch configuration and topic remain.
@@ -1377,8 +1382,10 @@ using `messaging-telegram-<bot>-<owner>.json` for Telegram and separately scoped
 It contains destination bindings, transcript and Discord history cursors, update
 offsets, and delivery checkpoints—not credentials, prompts, replies, or live MCP handles. Corrupt,
 foreign-scope, symlinked, or externally changed state fails closed. An uncertain
-input, delivery, or lifecycle operation pauses its destination without blocking
-unrelated topics. Telegram's cosmetic name updates have separate checkpoints:
+input or lifecycle operation pauses its destination without blocking unrelated
+topics. Uncertain final replies pause delivery for up to 15 minutes, then their
+remaining chunks are skipped without claiming successful delivery.
+Telegram's cosmetic name updates have separate checkpoints:
 an unconfirmed rename freezes further name changes, not prompts, replies,
 questions, or lifecycle tracking. Discord uses the independent status-message
 receipts described above, rather than status-driven channel renames.

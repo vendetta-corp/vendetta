@@ -115,16 +115,20 @@ fn idle_timeout_unrelated_pending_reply_does_not_reset_elapsed_grace() {
         serde_json::from_value(serde_json::to_value(&router.state.topics[0]).unwrap()).unwrap();
     stale.conversation_key = "stale-conversation".into();
     stale.process_key = "stale-process".into();
-    stale.destination = None;
+    stale.destination.as_mut().unwrap().thread = Some("999".into());
     stale.pending = Some(Pending::Reply {
         message_id: "uncertain-reply".into(),
         chunk: 0,
+        started_ms: Some(chrono::Utc::now().timestamp_millis()),
     });
     router.state.topics.push(stale);
     age_idle(&mut router);
     assert!(router.tick().is_err());
     assert_eq!(idle_close_calls(&harness).len(), 1);
-    assert!(matches!(router.state.topics[1].pending, Some(Pending::Reply { .. })));
+    assert!(matches!(
+        router.state.topics[1].pending,
+        Some(Pending::Reply { .. })
+    ));
 }
 
 #[test]

@@ -110,7 +110,11 @@ def main():
                         result = True
                     else:
                         raise AssertionError(f'Unexpected Bot API mutation: {method}')
-                response = {'ok': True, 'result': result}
+                if method == 'sendMessage' and 'OWNED_REPLY_2' in payload.get('text', ''):
+                    # Accept the message, but lose its delivery receipt.
+                    response = {'ok': False, 'error_code': 500, 'description': 'Owned uncertain receipt'}
+                else:
+                    response = {'ok': True, 'result': result}
             except Exception as error:
                 errors.append(str(error))
                 response = {'ok': False, 'error_code': 400, 'description': str(error)}
@@ -225,8 +229,13 @@ def main():
                 time.sleep(5)
                 assert Path(f'/proc/{old_pid}').exists(), 'Running process was reclaimed'
                 assert any(a['state'] == 'running' for a in status()['agents'])
+                (root / 'expect-pending-delivery').touch()
                 release.set()
                 wait_for(lambda: any(a['state'] in ('idle', 'input') for a in status()['agents']), 'Held turn did not complete')
+                wait_for(lambda: any(t['pending'] for t in status()['topics']), 'Uncertain reply was not checkpointed')
+                time.sleep(5)
+                assert Path(f'/proc/{old_pid}').exists(), 'Pending delivery did not protect its own agent'
+                (root / 'expire-pending-delivery').touch()
                 completed_at = time.monotonic()
                 wait_for(lambda: not Path(f'/proc/{old_pid}').exists(), 'Idle process did not exit', timeout=30)
                 assert time.monotonic() - completed_at >= 2.5, 'Working-to-idle did not reset full grace'
@@ -237,6 +246,8 @@ def main():
                 assert all(p.exists() and p.read_bytes().startswith(data) for p, data in transcripts.items())
                 assert windows() == original_windows
                 print('PASS running protection, fresh idle grace, real process exit, retained transcript/history and timeout notice')
+                assert sum(m == 'sendMessage' and 'OWNED_REPLY_2' in p.get('text', '') for m, p in calls) == 1
+                print('PASS uncertain delivery protects its agent, expires durably and never resends the accepted reply')
                 (root / 'idle-enabled').unlink()
                 (root / 'idle-finish').touch()
                 assert smoke.wait(timeout=15) == 0

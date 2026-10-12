@@ -170,7 +170,10 @@ impl Router {
             return Some("excluded: unbound, closed, or unsupported conversation");
         }
         if topic.pending.is_some()
-            || topic.running.as_ref().is_some_and(|running| running.uncertain)
+            || topic
+                .running
+                .as_ref()
+                .is_some_and(|running| running.uncertain)
             || topic.question_pending
             || agent.question_pending
             || self.held_prompts.contains_key(&agent.conversation_key)

@@ -1,0 +1,175 @@
+fn uncertain_delivery_fixture() -> (TempDir, Arc<Mutex<Harness>>, Router) {
+    let (directory, harness, mut router) = fixture("idle");
+    router.tick().unwrap();
+    {
+        let mut h = harness.lock();
+        h.batches.insert(
+            Some("baseline".into()),
+            batch(
+                "finished",
+                &[
+                    ("reply", "first|uncertain|remainder"),
+                    ("later", "NEXT REPLY"),
+                ],
+                false,
+            ),
+        );
+        h.fail_send_at = Some(h.send_attempts + 2);
+    }
+    assert!(router.tick().is_err());
+    assert!(matches!(
+        router.state.topics[0].pending,
+        Some(Pending::Reply { chunk: 1, .. })
+    ));
+    harness.lock().fail_send_at = None;
+    (directory, harness, router)
+}
+
+fn age_pending_delivery(router: &mut Router) {
+    let Some(Pending::Reply { started_ms, .. }) = &mut router.state.topics[0].pending else {
+        panic!("missing pending reply");
+    };
+    *started_ms = Some(chrono::Utc::now().timestamp_millis() - 900_001);
+    router.save().unwrap();
+}
+
+#[test]
+fn pending_delivery_timeout_skips_uncertain_remainder_and_delivers_next_reply() {
+    let (_directory, harness, mut router) = uncertain_delivery_fixture();
+    let attempts = harness.lock().send_attempts;
+    assert!(router.tick().is_err());
+    assert_eq!(harness.lock().send_attempts, attempts);
+    age_pending_delivery(&mut router);
+    router.tick().unwrap();
+    assert!(router.state.topics[0].pending.is_none());
+    assert_eq!(replies(&harness), ["first", "NEXT REPLY"]);
+    assert_eq!(router.state.topics[0].cursor.as_deref(), Some("finished"));
+}
+
+#[test]
+fn pending_delivery_timeout_survives_restart_without_replaying_partial_reply() {
+    let (directory, harness, mut router) = uncertain_delivery_fixture();
+    age_pending_delivery(&mut router);
+    drop(router);
+    let mut resumed = open(
+        directory.path().join("state.json"),
+        harness.clone(),
+        "",
+        Arc::new(AtomicBool::new(false)),
+    );
+    resumed.tick().unwrap();
+    assert_eq!(replies(&harness), ["first", "NEXT REPLY"]);
+    drop(resumed);
+    let mut resumed = open(
+        directory.path().join("state.json"),
+        harness.clone(),
+        "",
+        Arc::new(AtomicBool::new(false)),
+    );
+    resumed.tick().unwrap();
+    assert_eq!(replies(&harness), ["first", "NEXT REPLY"]);
+}
+
+#[test]
+fn pending_delivery_timeout_initializes_undated_receipt_once() {
+    let (directory, harness, mut router) = uncertain_delivery_fixture();
+    let Some(Pending::Reply { started_ms, .. }) = &mut router.state.topics[0].pending else {
+        unreachable!()
+    };
+    *started_ms = None;
+    router.save().unwrap();
+    let attempts = harness.lock().send_attempts;
+    assert!(router.tick().is_err());
+    let Some(Pending::Reply {
+        started_ms: Some(start),
+        ..
+    }) = router.state.topics[0].pending
+    else {
+        panic!("undated delivery must receive a durable start time");
+    };
+    drop(router);
+    let mut resumed = open(
+        directory.path().join("state.json"),
+        harness.clone(),
+        "",
+        Arc::new(AtomicBool::new(false)),
+    );
+    assert!(resumed.tick().is_err());
+    assert!(
+        matches!(resumed.state.topics[0].pending, Some(Pending::Reply { started_ms: Some(saved), .. }) if saved == start)
+    );
+    assert_eq!(harness.lock().send_attempts, attempts);
+}
+
+#[test]
+fn pending_delivery_timeout_failed_checkpoint_disables_further_sends() {
+    let (directory, harness, mut router) = uncertain_delivery_fixture();
+    age_pending_delivery(&mut router);
+    fs::write(directory.path().join("state.json"), b"external repair").unwrap();
+    let attempts = harness.lock().send_attempts;
+    assert!(router.tick().is_err());
+    assert!(router.tick().is_err());
+    assert!(router.store.broken);
+    assert_eq!(harness.lock().send_attempts, attempts);
+}
+
+#[test]
+fn pending_delivery_timeout_boundary_persists_skip_before_next_send() {
+    let (directory, harness, mut router) = uncertain_delivery_fixture();
+    let Some(Pending::Reply { started_ms, .. }) = &mut router.state.topics[0].pending else {
+        unreachable!()
+    };
+    *started_ms = Some(1000);
+    router.save().unwrap();
+    let attempts = harness.lock().send_attempts;
+    router.expire_pending_deliveries(900_999).unwrap();
+    assert!(router.state.topics[0].pending.is_some());
+    router.expire_pending_deliveries(901_000).unwrap();
+    assert!(router.state.topics[0].pending.is_none());
+    assert_eq!(harness.lock().send_attempts, attempts);
+    drop(router);
+    // Restart between retirement and sending the next reply. Changed rendering
+    // of the consumed reply must not block subsequent delivery or replay it.
+    harness.lock().batches.insert(
+        Some("baseline".into()),
+        batch(
+            "finished",
+            &[("reply", "changed text"), ("later", "NEXT REPLY")],
+            false,
+        ),
+    );
+    let mut resumed = open(
+        directory.path().join("state.json"),
+        harness.clone(),
+        "",
+        Arc::new(AtomicBool::new(false)),
+    );
+    resumed.tick().unwrap();
+    assert_eq!(replies(&harness), ["first", "NEXT REPLY"]);
+}
+
+#[test]
+fn pending_delivery_timeout_never_retires_agent_mutations() {
+    for pending in [
+        Pending::Create,
+        Pending::Input { sequence: 1 },
+        Pending::Resume {
+            sequence: 1,
+            previous_process: "process-a".into(),
+        },
+        Pending::Interrupt { sequence: 1 },
+        Pending::Terminate { sequence: 1 },
+        Pending::DeleteTopic { sequence: 1 },
+    ] {
+        let (_directory, harness, mut router) = fixture("idle");
+        router.tick().unwrap();
+        let expected = serde_json::to_value(&pending).unwrap();
+        router.state.topics[0].pending = Some(pending);
+        router.expire_pending_deliveries(i64::MAX).unwrap();
+        assert_eq!(
+            serde_json::to_value(&router.state.topics[0].pending).unwrap(),
+            expected
+        );
+        assert!(mutations(&harness).is_empty());
+    }
+}
