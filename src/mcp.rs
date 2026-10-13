@@ -72,14 +72,14 @@ pub fn run(tmux: Tmux) -> Result<()> {
     )
 }
 
-struct Executable {
+pub(crate) struct Executable {
     path: PathBuf,
     dev: u64,
     ino: u64,
 }
 
 impl Executable {
-    fn current() -> io::Result<Self> {
+    pub(crate) fn current() -> io::Result<Self> {
         let path = std::env::current_exe()?;
         // Inspect the running inode, not a replacement racing startup at path.
         let metadata = fs::metadata("/proc/self/exe")?;
@@ -90,7 +90,7 @@ impl Executable {
         })
     }
 
-    fn replaced(&self) -> bool {
+    pub(crate) fn replaced(&self) -> bool {
         fs::metadata(&self.path).is_ok_and(|metadata| {
             metadata.is_file()
                 && metadata.len() > 0

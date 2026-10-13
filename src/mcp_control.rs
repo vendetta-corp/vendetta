@@ -553,11 +553,20 @@ impl Control {
             .start;
         let inspection = crate::interactive::inspect(&agent, start)
             .map_err(|_| InputBlockReason::NativeInspection)?;
-        if inspection.is_some_and(|inspection| inspection.question.is_some()) {
+        if inspection
+            .as_ref()
+            .is_some_and(|inspection| inspection.question.is_some())
+        {
             return Err(InputBlockReason::QuestionPending);
         }
-        // A missing optional bridge is valid for text input. Pin the terminal,
-        // then repeat all identity, foreground, state and observed-question guards.
+        if agent.provider == "claude"
+            && !inspection
+                .as_ref()
+                .is_some_and(|inspection| inspection.can_submit == Some(true))
+        {
+            return Err(InputBlockReason::NativeInspection);
+        }
+        // Pin the terminal, then repeat identity, foreground and state guards.
         let target = Target::new(&pane).map_err(|_| InputBlockReason::Unavailable)?;
         let (_, agent) = self
             .writable(id, allow_running)
@@ -658,8 +667,17 @@ impl Control {
         );
         let inspection = crate::interactive::inspect(&agent, &identity.start)?;
         ensure!(
-            !inspection.is_some_and(|inspection| inspection.question.is_some()),
+            !inspection
+                .as_ref()
+                .is_some_and(|inspection| inspection.question.is_some()),
             "native question pending"
+        );
+        ensure!(
+            agent.provider != "claude"
+                || inspection
+                    .as_ref()
+                    .is_some_and(|inspection| inspection.can_submit == Some(true)),
+            "Claude native bridge is not ready"
         );
         let mut entry = history::live_entries(&identity.server, &[pane])
             .into_iter()
@@ -744,7 +762,13 @@ impl Control {
         };
         let start = &self.agents.get(id).context("missing identity")?.start;
         match crate::interactive::inspect(&inspected, start) {
-            Ok(Some(inspection)) if inspection.question.is_some() => return Ok(rejected()),
+            Ok(Some(inspection))
+                if inspection.question.is_some()
+                    || (inspected.provider == "claude" && inspection.can_submit != Some(true)) =>
+            {
+                return Ok(rejected());
+            }
+            Ok(None) if inspected.provider == "claude" => return Ok(rejected()),
             Err(_) => return Ok(rejected()),
             _ => {}
         }
@@ -1470,6 +1494,26 @@ impl Control {
                         );
                     }
                 };
+                let (_, agent) = self.resolve(&args.id)?;
+                if agent.provider == "claude" {
+                    let start = &self
+                        .agents
+                        .get(&args.id)
+                        .context("Agent identity unavailable")?
+                        .start;
+                    return match crate::interactive::send_text(
+                        &agent,
+                        start,
+                        &args.text,
+                        args.require_idle,
+                    ) {
+                        Ok(()) => Ok(json!({"id":args.id,"submitted":true,"completed":false})),
+                        Err(error) if crate::interactive::rejected(&error) => {
+                            Ok(json!({"id":args.id,"submitted":false,"rejected":true}))
+                        }
+                        Err(error) => Err(error),
+                    };
+                }
                 target.submit(&self.tmux, &args.text)?;
                 Ok(json!({"id":args.id,"submitted":true,"completed":false}))
             }

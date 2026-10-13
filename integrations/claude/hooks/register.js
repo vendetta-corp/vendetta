@@ -1,0 +1,187 @@
+import { NativeBridge, ComposerReadiness } from './bridge.js';
+
+// The native compiler follows $ only into same-file top-level functions.
+// Keep every SDK call literal here; the imported state machine receives only
+// these explicitly declared operations, never the native SDK object.
+function nativeApi($) {
+  return {
+    session: { id: () => $.session.id(), cwd: () => $.session.cwd() },
+    http: { fetch: (url, init) => $.http.fetch(url, init) },
+    process: { spawn: request => $.process.spawn(request) },
+    clock: {
+      every: (ms, callback) => $.clock.every(ms, callback),
+      after: (ms, callback) => $.clock.after(ms, callback),
+    },
+    prompt: { submit: input => $.prompt.submit(input) },
+    turn: { abort: input => $.turn.abort(input) },
+  };
+}
+
+/** @type {import('claude-code').Register} */
+export const register = on => {
+  const bridge = new NativeBridge();
+  const readiness = new ComposerReadiness();
+  let turn = null;
+  const bind = async api => {
+    try { await bridge.refresh(api); }
+    catch { bridge.state = 'unknown'; bridge.suspended = true; return; }
+    bridge.suspended = false;
+    bridge.start(api);
+  };
+
+  on('session.start', async ($, e, next) => {
+    const api = nativeApi($);
+    const result = await next(e);
+    readiness.start(e.isInteractive);
+    await bind(api);
+    // Startup/resume alone does not prove an idle native input surface.
+    return result;
+  });
+  on('session.end', async ($, e, next) => {
+    const api = nativeApi($);
+    readiness.clear();
+    bridge.suspended = true;
+    bridge.invalidate();
+    turn = null;
+    void bridge.publish(api);
+    try {
+      const result = await next(e);
+      if (e.reason === 'clear') readiness.start(readiness.interactive);
+      return result;
+    }
+    finally {
+      if (e.reason !== 'clear') {
+        bridge.enabled = false;
+        bridge.timer?.cancel();
+        bridge.pollTimer?.cancel();
+        void bridge.child?.return().catch(() => {});
+      }
+    }
+  });
+  on('prompt.submit', async ($, e, next) => {
+    const api = nativeApi($);
+    const before = { state: bridge.state, epoch: bridge.epoch, waiting: readiness.waiting };
+    readiness.activity();
+    const generation = readiness.generation;
+    bridge.activePrompts++;
+    bridge.state = 'running';
+    await bind(api);
+    bridge.state = 'running';
+    void bridge.publish(api);
+    try {
+      const result = await next(e);
+      if (result.drop !== undefined) {
+        if (before.epoch === bridge.epoch && bridge.activePrompts === 1 &&
+            readiness.rejected(generation, before.waiting)) bridge.state = before.state;
+        void bridge.publish(api);
+      } else bridge.activity++;
+      return result;
+    } catch (error) { bridge.activity++; bridge.state = 'unknown'; void bridge.publish(api); throw error; }
+    finally { bridge.activePrompts--; }
+  });
+  on('turn.start', async ($, e, next) => {
+    const api = nativeApi($);
+    readiness.activity();
+    bridge.activity++;
+    bridge.state = 'running';
+    await bind(api);
+    turn = e.turnId;
+    bridge.currentTurn = e.turnId;
+    bridge.state = 'running';
+    void bridge.publish(api);
+    try { return await next(e); }
+    catch (error) { bridge.state = 'unknown'; void bridge.publish(api); throw error; }
+  });
+  on('turn.complete', async ($, e, next) => {
+    if (e.agentId !== undefined) return next(e);
+    const api = nativeApi($);
+    readiness.activity();
+    bridge.activity++;
+    await bind(api);
+    const epoch = bridge.epoch;
+    const generation = readiness.generation;
+    try {
+      const result = await next(e);
+      if (epoch === bridge.epoch && generation === readiness.generation && (turn === null || turn === e.turnId)) {
+        bridge.state = bridge.tools.size ? 'unknown' : 'idle';
+        void bridge.publish(api);
+      }
+      await bridge.completeTurn(api, e, epoch);
+      return result;
+    } catch (error) { bridge.state = 'unknown'; void bridge.publish(api); throw error; }
+  });
+
+  // Registration order is nesting order in 2.1.296: this generic observer is
+  // outside the specialized answer below. A receipt is sent only after its
+  // next has settled the native validated result, never from the inner race.
+  on('tool.call', async ($, e, next) => {
+    if (e.agentId !== undefined) return next(e);
+    const api = nativeApi($);
+    readiness.activity();
+    bridge.activity++;
+    bridge.state = 'unknown';
+    await bind(api);
+    const epoch = bridge.epoch;
+    bridge.tools.set(e.tool_use_id, {});
+    bridge.state = 'running';
+    void bridge.publish(api);
+    let result;
+    let failed = true;
+    try { result = await next(e); failed = false; return result; }
+    finally { await bridge.finishTool(api, e, result, failed, epoch); }
+  });
+  on('tool.call', { tool: 'AskUserQuestion' }, async ($, e, next) => {
+    if (e.agentId !== undefined) return next(e);
+    const api = nativeApi($);
+    const entry = bridge.openQuestion(e);
+    if (!entry?.wire) return next(e);
+    const abort = () => { entry.race.claim('aborted'); entry.visible = false; void bridge.publish(api); };
+    next.signal.addEventListener('abort', abort, { once: true });
+    try {
+      // Returning while next is pending is the documented native cancellation
+      // mechanism for the losing local dialog, NOT a fabricated user cancel.
+      const local = next(e).then(result => {
+        entry.race.claim('local');
+        entry.visible = false;
+        return result;
+      }, error => { entry.race.claim('local'); entry.visible = false; throw error; });
+      return await Promise.race([local, entry.race.remote]);
+    } finally { next.signal.removeEventListener('abort', abort); }
+  });
+  on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
+    const api = nativeApi($);
+    const generation = readiness.generation;
+    const wasStarted = readiness.started;
+    const result = await next(e);
+    if (!wasStarted || !readiness.eligible(e.props, generation)) return result;
+    await bind(api);
+    // Never let a stale nonworking frame downgrade a running/failed turn.
+    if (readiness.eligible(e.props, generation) && turn === null &&
+        bridge.tools.size === 0 && !bridge.pending && !bridge.suspended &&
+        bridge.state === 'unknown') {
+      bridge.state = 'idle';
+      void bridge.publish(api);
+    }
+    return result;
+  });
+  on('ui.render', { component: 'AskUserQuestion' }, async ($, e, next) => {
+    const api = nativeApi($);
+    // Exact tool_use_id, not matching text or a subagent's dialog. Pass the
+    // stock UI through unchanged; only the visible native question is remote.
+    bridge.showQuestion(e);
+    void bridge.publish(api);
+    return next(e);
+  });
+  on('tool.check', async ($, e, next) => {
+    if (e.agentId !== undefined || !bridge.tools.has(e.tool_use_id)) return next(e);
+    const api = nativeApi($);
+    // Remain non-submittable for the entire root tool, including its native
+    // permission dialog; never return a decision other than next's own.
+    try {
+      const result = await next(e);
+      if (result.decision !== 'allow') { bridge.state = 'unknown'; void bridge.publish(api); }
+      return result;
+    }
+    catch (error) { bridge.state = 'unknown'; void bridge.publish(api); throw error; }
+  });
+};

@@ -24,19 +24,6 @@ const EVENTS: &[&str] = &[
     "SessionEnd",
 ];
 
-const CLAUDE_EVENTS: &[&str] = &[
-    "SessionStart",
-    "UserPromptSubmit",
-    "PreToolUse",
-    "PostToolUse",
-    "PostToolUseFailure",
-    "PermissionRequest",
-    "Notification",
-    "Stop",
-    "StopFailure",
-    "SessionEnd",
-];
-
 const GEMINI_EVENTS: &[&str] = &[
     "SessionStart",
     "BeforeAgent",
@@ -50,7 +37,6 @@ const GEMINI_EVENTS: &[&str] = &[
 #[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum Provider {
     Codex,
-    Claude,
     Gemini,
     Aider,
 }
@@ -59,7 +45,6 @@ impl Provider {
     fn id(self) -> &'static str {
         match self {
             Self::Codex => "codex",
-            Self::Claude => "claude",
             Self::Gemini => "gemini",
             Self::Aider => "aider",
         }
@@ -96,6 +81,7 @@ pub fn load() -> HashMap<u32, Vec<HookState>> {
 
 fn load_from(dir: &std::path::Path) -> HashMap<u32, Vec<HookState>> {
     let mut hooks: HashMap<u32, Vec<HookState>> = HashMap::new();
+    let mut native: HashMap<(u32, String), (HookState, bool)> = HashMap::new();
     let Ok(entries) = fs::read_dir(dir) else {
         return hooks;
     };
@@ -118,7 +104,29 @@ fn load_from(dir: &std::path::Path) -> HashMap<u32, Vec<HookState>> {
             let _ = fs::remove_file(path);
             continue;
         }
+        if let Some(fresh) = crate::claude_bridge::record_fresh(&path, &hook) {
+            let key = (hook.pid, hook.process_start.clone());
+            if native.get(&key).is_none_or(|(previous, was_fresh)| {
+                (fresh, hook.updated_ms) > (*was_fresh, previous.updated_ms)
+            }) {
+                native.insert(key, (hook, fresh));
+            }
+            continue;
+        }
+        if hook.provider == "claude" {
+            continue;
+        }
         hooks.entry(hook.pid).or_default().push(hook);
+    }
+    for ((pid, _), (mut hook, fresh)) in native {
+        let records = hooks.entry(pid).or_default();
+        if !fresh {
+            hook.state = State::Unknown;
+            hook.activity = None;
+            hook.question_pending = None;
+            hook.detail = "Native Claude integration is unavailable".into();
+        }
+        records.push(hook);
     }
     hooks
 }
@@ -135,11 +143,6 @@ fn transition(
         {
             return None;
         }
-        // Subagent tools share the root session_id but must never replace its state.
-        Provider::Claude if value.get("agent_id").is_some_and(|id| !id.is_null()) => {
-            return None;
-        }
-        Provider::Claude => return claude_transition(event, value),
         Provider::Gemini => return gemini_transition(event, value),
         Provider::Aider => return aider_transition(event, value),
         Provider::Codex => {}
@@ -177,48 +180,6 @@ fn transition(
         "SessionEnd" => Some((State::Idle, "Session ended".into(), Activity::Stopped)),
         _ => None,
     }
-}
-
-fn claude_transition(event: &str, value: &Value) -> Option<(State, String, Activity)> {
-    let (state, detail, activity) = match event {
-        "SessionStart" => (State::Idle, "Ready for a prompt", Activity::Started),
-        "UserPromptSubmit" => (State::Running, "Working", Activity::Working),
-        "PreToolUse" if value["tool_name"] == "AskUserQuestion" => {
-            (State::Input, "Question needs an answer", Activity::Input)
-        }
-        "PreToolUse" => (State::Running, "Using a tool", Activity::Working),
-        "PostToolUse" => (State::Running, "Tool complete", Activity::Working),
-        "PostToolUseFailure" if value["is_interrupt"] == true => {
-            (State::Idle, "Interrupted", Activity::Interrupted)
-        }
-        "PostToolUseFailure" => (
-            State::Running,
-            "Tool failed · continuing",
-            Activity::Working,
-        ),
-        "PermissionRequest" => (State::Approval, "Permission needed", Activity::Approval),
-        "Notification" => match value["notification_type"].as_str()? {
-            "permission_prompt" => (State::Approval, "Permission needed", Activity::Approval),
-            "idle_prompt" => (State::Input, "Ready for you", Activity::Input),
-            "elicitation_dialog" | "elicitation_url_dialog" => {
-                (State::Input, "Question needs an answer", Activity::Input)
-            }
-            _ => return None,
-        },
-        "Stop" => (
-            State::Input,
-            "Turn complete · ready for you",
-            Activity::Completed,
-        ),
-        "StopFailure" => (
-            State::Input,
-            "Agent error · needs attention",
-            Activity::Error,
-        ),
-        "SessionEnd" => (State::Idle, "Session ended", Activity::Stopped),
-        _ => return None,
-    };
-    Some((state, detail.into(), activity))
 }
 
 fn gemini_transition(event: &str, value: &Value) -> Option<(State, String, Activity)> {
@@ -360,12 +321,7 @@ pub fn record(provider: Provider) -> Result<()> {
         session_id: session_id.into(),
         state,
         activity: Some(activity),
-        question_pending: Some(
-            activity == Activity::Input
-                && !(provider == Provider::Claude
-                    && value["hook_event_name"] == "Notification"
-                    && value["notification_type"] == "idle_prompt"),
-        ),
+        question_pending: Some(activity == Activity::Input),
         detail,
         updated_ms: chrono::Utc::now().timestamp_millis(),
     };
@@ -400,11 +356,6 @@ fn merge(value: &mut Value, executable: &str, provider: Provider) -> Result<bool
     let executable = executable.replace('\'', "'\"'\"'");
     let (events, command) = match provider {
         Provider::Codex => (EVENTS, format!("'{executable}' hook")),
-        // A missing or failing observer must not affect Claude's permission flow.
-        Provider::Claude => (
-            CLAUDE_EVENTS,
-            format!("'{executable}' hook --provider claude >/dev/null 2>&1 || true"),
-        ),
         Provider::Gemini => (
             GEMINI_EVENTS,
             format!("'{executable}' hook --provider gemini >/dev/null 2>&1 || true"),
@@ -480,7 +431,7 @@ pub fn install_opencode() -> Result<()> {
     Ok(())
 }
 
-fn install_extension_file(path: &std::path::Path, source: &str) -> Result<bool> {
+pub(crate) fn install_extension_file(path: &std::path::Path, source: &str) -> Result<bool> {
     let directory = path.parent().context("Extension path has no parent")?;
     fs::create_dir_all(directory)?;
     if path.exists() {
@@ -506,7 +457,6 @@ fn install_extension_file(path: &std::path::Path, source: &str) -> Result<bool> 
 pub fn install(provider: Provider) -> Result<()> {
     let (variable, default_dir, filename) = match provider {
         Provider::Codex => (Some("CODEX_HOME"), ".codex", "hooks.json"),
-        Provider::Claude => (Some("CLAUDE_CONFIG_DIR"), ".claude", "settings.json"),
         Provider::Gemini => (None, ".gemini", "settings.json"),
         Provider::Aider => anyhow::bail!("Aider uses the opt-in muxscope-aider launcher"),
     };
@@ -567,9 +517,6 @@ pub fn install(provider: Provider) -> Result<()> {
         Provider::Codex => println!(
             "Open /hooks in Codex to review and trust the new muxscope hooks.\nAlready-running sessions are detected through their live processes and transcripts."
         ),
-        Provider::Claude => println!(
-            "Restart Claude Code or review /hooks to load the observer hooks. Managed settings or disableAllHooks may prevent user hooks from running."
-        ),
         Provider::Gemini => println!(
             "Restart Gemini CLI or review /hooks to load the observer hooks. Disabled hooks and untrusted workspaces may prevent them from running; enable/trust settings were not changed."
         ),
@@ -581,6 +528,43 @@ pub fn install(provider: Provider) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn dead_native_bridge_cannot_recover_readiness_from_observer_records() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut record = HookState {
+            provider: "claude".into(),
+            pid: std::process::id(),
+            process_start: process_start(std::process::id()),
+            session_id: "native-session".into(),
+            state: State::Idle,
+            activity: Some(Activity::Completed),
+            question_pending: Some(false),
+            detail: "claude-native-idle".into(),
+            updated_ms: chrono::Utc::now().timestamp_millis(),
+        };
+        let native = dir.path().join(format!(
+            "claude-native-{}-{}-{}-0.json",
+            record.pid,
+            record.process_start,
+            u32::MAX
+        ));
+        fs::write(&native, serde_json::to_vec(&record).unwrap()).unwrap();
+        record.updated_ms += 1000;
+        record.detail = "Ready for a prompt".into();
+        fs::write(
+            dir.path().join("observer.json"),
+            serde_json::to_vec(&record).unwrap(),
+        )
+        .unwrap();
+        let loaded = load_from(dir.path());
+        let records = &loaded[&record.pid];
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].state, State::Unknown);
+        assert_eq!(records[0].session_id, "native-session");
+        assert_eq!(records[0].activity, None);
+        assert!(native.exists());
+    }
+
     #[test]
     fn loading_reclaims_dead_records_but_preserves_live_and_unknown_files() {
         let dir = tempfile::tempdir().unwrap();
@@ -651,42 +635,11 @@ mod tests {
     }
 
     #[test]
-    fn claude_merge_preserves_settings_and_other_observers() {
-        let existing = json!({
-            "matcher": "Bash",
-            "hooks": [{"type": "command", "command": "check-permission"}]
-        });
-        let mut value = json!({
-            "permissions": {"deny": ["Read(.env)"]},
-            "disableAllHooks": true,
-            "hooks": {"PreToolUse": [existing.clone()], "UnrelatedEvent": []}
-        });
-        assert!(merge(&mut value, "/tmp/it's here/muxscope", Provider::Claude).unwrap());
-        assert_eq!(value["hooks"]["PreToolUse"][0], existing);
-        assert_eq!(value["permissions"], json!({"deny": ["Read(.env)"]}));
-        assert_eq!(value["disableAllHooks"], true);
-        assert_eq!(value["hooks"]["UnrelatedEvent"], json!([]));
-        let installed = value.clone();
-        assert!(!merge(&mut value, "/tmp/it's here/muxscope", Provider::Claude).unwrap());
-        assert_eq!(value, installed);
-    }
-
-    #[test]
-    fn claude_root_events_ignore_codex_thread_but_reject_subagents() {
-        let root = json!({"session_id": "claude-root", "tool_name": "Bash"});
-        assert_eq!(
-            transition(Provider::Claude, "PreToolUse", &root, Some("codex-parent"))
-                .unwrap()
-                .0,
-            State::Running
-        );
-        let child = json!({"session_id": "claude-root", "agent_id": "child"});
-        for event in CLAUDE_EVENTS {
-            assert!(transition(Provider::Claude, event, &child, None).is_none());
-        }
+    fn codex_events_reject_a_foreign_thread() {
+        let root = json!({"session_id": "root-thread", "tool_name": "Bash"});
         assert!(transition(Provider::Codex, "Stop", &root, Some("codex-parent")).is_none());
         assert_eq!(
-            transition(Provider::Codex, "Stop", &root, Some("claude-root"))
+            transition(Provider::Codex, "Stop", &root, Some("root-thread"))
                 .unwrap()
                 .0,
             State::Input
@@ -697,145 +650,14 @@ mod tests {
     fn provider_ancestry_stays_on_the_matching_branch() {
         let tree = std::collections::HashMap::from([
             (10, (1, "codex".into())),
-            (20, (10, "claude".into())),
+            (20, (10, "gemini".into())),
             (30, (20, "sh".into())),
             (40, (30, "muxscope".into())),
-            (50, (10, "claude".into())),
+            (50, (10, "gemini".into())),
         ]);
-        assert_eq!(hook_ancestor(40, &tree, Provider::Claude), Some(20));
+        assert_eq!(hook_ancestor(40, &tree, Provider::Gemini), Some(20));
         assert_eq!(hook_ancestor(40, &tree, Provider::Codex), Some(10));
-        assert_eq!(hook_ancestor(10, &tree, Provider::Claude), None);
-    }
-
-    #[test]
-    fn claude_lifecycle_uses_event_fields_without_persisting_content() {
-        let question = json!({
-            "tool_name": "AskUserQuestion",
-            "tool_input": {"questions": ["private question"]},
-            "message": "private message",
-            "last_assistant_message": "private answer",
-            "error": "private error"
-        });
-        assert_eq!(
-            transition(Provider::Claude, "PreToolUse", &question, None)
-                .unwrap()
-                .2,
-            Activity::Input
-        );
-        assert_eq!(
-            transition(Provider::Claude, "PermissionRequest", &question, None)
-                .unwrap()
-                .2,
-            Activity::Approval
-        );
-        assert_eq!(
-            transition(Provider::Claude, "PostToolUse", &question, None)
-                .unwrap()
-                .2,
-            Activity::Working
-        );
-        assert_eq!(
-            transition(Provider::Claude, "PostToolUseFailure", &question, None)
-                .unwrap()
-                .2,
-            Activity::Working
-        );
-        assert_eq!(
-            transition(
-                Provider::Claude,
-                "PostToolUseFailure",
-                &json!({"is_interrupt":true}),
-                None
-            )
-            .unwrap()
-            .2,
-            Activity::Interrupted
-        );
-        assert_eq!(
-            transition(Provider::Claude, "StopFailure", &question, None)
-                .unwrap()
-                .2,
-            Activity::Error
-        );
-        assert_eq!(
-            transition(Provider::Claude, "Stop", &question, None)
-                .unwrap()
-                .2,
-            Activity::Completed
-        );
-        for event in CLAUDE_EVENTS {
-            if let Some((_, detail, _)) = transition(Provider::Claude, event, &question, None) {
-                assert!(!detail.contains("private"));
-            }
-        }
-        // Arguments and message text must not masquerade as lifecycle signals.
-        assert_eq!(
-            transition(
-                Provider::Claude,
-                "PreToolUse",
-                &json!({
-                    "tool_name":"Bash", "tool_input":{"command":"AskUserQuestion"},
-                    "message":"permission_prompt"
-                }),
-                None
-            )
-            .unwrap()
-            .0,
-            State::Running
-        );
-        assert!(
-            transition(
-                Provider::Claude,
-                "Notification",
-                &json!({"message":"permission_prompt"}),
-                None
-            )
-            .is_none()
-        );
-    }
-
-    #[test]
-    fn claude_notifications_distinguish_permission_and_input() {
-        assert_eq!(
-            transition(
-                Provider::Claude,
-                "Notification",
-                &json!({"notification_type":"permission_prompt"}),
-                None
-            )
-            .unwrap()
-            .2,
-            Activity::Approval
-        );
-        for notification in [
-            "idle_prompt",
-            "elicitation_dialog",
-            "elicitation_url_dialog",
-        ] {
-            assert_eq!(
-                transition(
-                    Provider::Claude,
-                    "Notification",
-                    &json!({"notification_type":notification}),
-                    None
-                )
-                .unwrap()
-                .2,
-                Activity::Input
-            );
-        }
-        // Background-agent completion must not mark the parent turn complete.
-        for notification in ["agent_completed", "auth_success", "unknown"] {
-            assert!(
-                transition(
-                    Provider::Claude,
-                    "Notification",
-                    &json!({"notification_type":notification}),
-                    None
-                )
-                .is_none()
-            );
-        }
+        assert_eq!(hook_ancestor(10, &tree, Provider::Gemini), None);
     }
 
     #[test]
@@ -983,7 +805,7 @@ mod tests {
     fn aider_identity_is_process_only_and_never_a_resume_id() {
         assert!(valid_session_id(Provider::Aider, ""));
         assert!(!valid_session_id(Provider::Aider, "invented-session"));
-        for provider in [Provider::Codex, Provider::Claude, Provider::Gemini] {
+        for provider in [Provider::Codex, Provider::Gemini] {
             assert!(!valid_session_id(provider, ""));
             assert!(valid_session_id(provider, "session-123"));
             assert!(!valid_session_id(provider, "../session"));

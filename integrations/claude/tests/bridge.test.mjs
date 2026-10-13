@@ -1,0 +1,501 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { webcrypto } from 'node:crypto';
+import { describeQuestion, nativeAnswer, questionRace } from '../hooks/questions.js';
+import { TaskSnapshots } from '../hooks/tasks.js';
+import { NativeBridge, ComposerReadiness } from '../hooks/bridge.js';
+import { register } from '../hooks/register.js';
+
+const id = 'a'.repeat(32);
+const commandId = 'b'.repeat(32);
+const input = () => ({ tool: 'AskUserQuestion', tool_use_id: 'tool-1', questions: [{ question: 'Which?', header: 'Pick', options: [{ label: 'A', description: 'First' }, { label: 'B', description: 'Second', preview: 'preview' }], multiSelect: false }] });
+const answer = (overrides = {}) => ({ id: commandId, session_id: 'session', op: 'answer', question_id: id, cancel: false, answers: [{ id: '0', selected_options: ['A'] }], ...overrides });
+const fixture = () => {
+  const bridge = new NativeBridge();
+  bridge.session = 'session'; bridge.cwd = '/project'; bridge.socket = '/private/control'; bridge.state = 'idle';
+  const calls = [];
+  const $ = { session: { id: async () => 'session', cwd: async () => '/project' }, http: { fetch: async (url, init) => { calls.push({ url, body: JSON.parse(init.body) }); return { ok: true, text: '{"v":1,"ok":true}' }; } }, prompt: { submit: async ({ text }) => ({ text }) } };
+  return { bridge, $, calls };
+};
+const deferred = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; };
+
+test('question validation preserves native fields and rejects ambiguous mappings', () => {
+  const e = input(); e.annotations = { 'Which?': { existing: 'untouched' } };
+  const wire = describeQuestion(e, id);
+  const result = nativeAnswer(e, wire, answer());
+  assert.deepEqual(result.questions, e.questions);
+  assert.deepEqual(result.annotations, e.annotations);
+  assert.equal(result.answers['Which?'], 'A');
+  assert.equal(nativeAnswer(e, wire, answer({ cancel: true })), null);
+  assert.equal(nativeAnswer(e, wire, answer({ question_id: 'stale' })), null);
+  assert.equal(nativeAnswer(e, wire, answer({ answers: [{ id: '0', selected_options: ['A', 'B'] }] })), null);
+  assert.equal(nativeAnswer(e, wire, answer({ answers: [{ id: '0', selected_options: ['A'], custom_input: 'custom' }] })), null);
+  assert.equal(nativeAnswer(e, wire, answer({ answers: [{ id: '0', selected_options: ['A'], note: 'undeclared annotation shape' }] })), null);
+  e.questions.push(e.questions[0]); assert.equal(describeQuestion(e, id), null);
+});
+
+test('number/text questions validate constraints rather than discard them', () => {
+  const e = input();
+  e.questions = [{ question: 'Count?', header: 'Count', kind: 'number', options: [], multiSelect: false, min: 1, max: 5, step: 2 }];
+  const wire = describeQuestion(e, id);
+  const custom = value => answer({ answers: [{ id: '0', selected_options: [], custom_input: value }] });
+  assert.equal(nativeAnswer(e, wire, custom('3')).answers['Count?'], '3');
+  for (const value of ['2', '6', 'Infinity', '0x3', '']) assert.equal(nativeAnswer(e, wire, custom(value)), null);
+  e.questions[0] = { question: 'Text?', header: 'Text', kind: 'text', options: [], multiSelect: false };
+  assert.equal(nativeAnswer(e, describeQuestion(e, id), custom('literal text')).answers['Text?'], 'literal text');
+  e.questions[0].maxLength = 2; assert.equal(describeQuestion(e, id), null);
+});
+
+test('local settlement and abort win atomically against stale remote input', () => {
+  for (const winner of ['local', 'aborted', 'stale']) {
+    const race = questionRace(); assert.equal(race.claim(winner), true); assert.equal(race.claim('remote', {}), false);
+  }
+});
+
+test('remote result remains unacknowledged until outer native tool settles', async () => {
+  const { bridge, $, calls } = fixture();
+  const e = input(); bridge.tools.set(e.tool_use_id, {});
+  globalThis.crypto ??= webcrypto;
+  const entry = bridge.openQuestion(e); entry.wire.id = id;
+  await bridge.dispatch($, answer(), bridge.socket);
+  assert.equal(calls.at(-1).body.status, 'rejected'); // not yet a native dialog
+  calls.length = 0;
+  bridge.showQuestion({ requestId: e.tool_use_id, props: { questions: e.questions } });
+  await bridge.dispatch($, answer(), bridge.socket);
+  assert.equal(calls.some(c => c.body.status === 'accepted'), false);
+  const result = await entry.race.remote;
+  await bridge.finishTool($, e, result, false, bridge.epoch);
+  assert.equal(calls.filter(c => c.body.status === 'accepted').length, 1);
+});
+
+test('native result error after remote claim is uncertain, never accepted', async () => {
+  const { bridge, $, calls } = fixture(); const e = input(); bridge.tools.set(e.tool_use_id, {});
+  const entry = bridge.openQuestion(e); entry.wire.id = id; entry.visible = true;
+  await bridge.dispatch($, answer(), bridge.socket);
+  await bridge.finishTool($, e, { deny: 'native refused' }, false, bridge.epoch);
+  assert.equal(calls.some(c => c.body.status === 'accepted'), false);
+  assert.equal(calls.some(c => c.body.status === 'uncertain'), true);
+});
+
+test('text accepts only native receipt; drop rejects and throw is uncertain', async () => {
+  for (const [submit, status] of [[async () => ({ text: 'hello' }), 'accepted'], [async () => ({ drop: 'blocked' }), 'rejected'], [async () => { throw Error('lost'); }, 'uncertain']]) {
+    const { bridge, $, calls } = fixture(); $.prompt.submit = submit;
+    await bridge.dispatch($, { id: commandId, session_id: 'session', op: 'submit', text: 'hello', require_idle: true }, bridge.socket);
+    assert.equal(calls.find(c => c.url.endsWith('/settle')).body.status, status);
+    assert.equal(bridge.state, status === 'rejected' ? 'idle' : status === 'accepted' ? 'running' : 'unknown');
+  }
+});
+
+test('submit guards are atomic and preserve input on failure', async () => {
+  for (const guard of ['stale', 'running', 'tool', 'unknown', 'suspended']) {
+    const { bridge, $, calls } = fixture(); let submitted = 0; $.prompt.submit = async () => { submitted++; return { text: 'hello' }; };
+    if (guard === 'running' || guard === 'unknown') bridge.state = guard;
+    if (guard === 'tool') bridge.tools.set('permission-pending', {});
+    if (guard === 'suspended') bridge.suspended = true;
+    await bridge.dispatch($, { id: commandId, session_id: guard === 'stale' ? 'old' : 'session', op: 'submit', text: 'hello', require_idle: true }, bridge.socket);
+    assert.equal(submitted, 0); assert.equal(calls.at(-1).body.status, 'rejected');
+  }
+});
+
+test('rebind clears questions and authoritative todos with monotonic sequence', async () => {
+  const { bridge, $ } = fixture(); bridge.tools.set('old', {});
+  bridge.tasks.observe({ tool: 'TaskList' }, { result: { tasks: [] } });
+  const before = bridge.snapshot().seq; $.session.id = async () => 'new'; $.session.cwd = async () => '/new';
+  await bridge.refresh($);
+  assert.equal(bridge.session, 'new'); assert.equal(bridge.cwd, '/new'); assert.equal(bridge.tasks.snapshot(), null); assert.equal(bridge.tools.size, 0); assert.equal(bridge.state, 'unknown'); assert.ok(bridge.snapshot().seq > before);
+});
+
+test('tasks require authoritative root results and invalidate unprovable patches', () => {
+  const tasks = new TaskSnapshots();
+  tasks.observe({ tool: 'TaskCreate' }, { result: { task: { id: '1', subject: 'One' } } }); assert.equal(tasks.snapshot(), null);
+  tasks.observe({ tool: 'TaskList', agentId: 'child' }, { result: { tasks: [] } }); assert.equal(tasks.snapshot(), null);
+  tasks.observe({ tool: 'TaskList' }, { result: { tasks: [{ id: '1', subject: 'One', status: 'pending' }] } });
+  tasks.observe({ tool: 'TaskUpdate' }, { result: { success: true, taskId: '1', updatedFields: ['status'], statusChange: { from: 'pending', to: 'completed' } } });
+  assert.equal(tasks.snapshot().phases[0].items[0].status, 'done');
+  tasks.observe({ tool: 'TaskUpdate' }, { result: { success: true, taskId: '1', updatedFields: ['subject'] } }); assert.equal(tasks.snapshot(), null);
+  tasks.observe({ tool: 'TodoWrite' }, { result: { newTodos: [] } }); assert.deepEqual(tasks.snapshot().phases[0].items, []);
+  tasks.observe({ tool: 'TodoWrite' }, { isError: true, result: { newTodos: [{ content: 'Bad', status: 'pending' }] } }); assert.deepEqual(tasks.snapshot().phases[0].items, []);
+});
+
+test('native local question result passes through unchanged and child completion is ignored', async () => {
+  const hooks = [];
+  register((event, matcher, fn) => { hooks.push({ event, matcher: fn ? matcher : null, fn: fn ?? matcher }); });
+  const { $ } = fixture(); $.clock = { every: () => ({ cancel() {} }) };
+  const generic = hooks.find(h => h.event === 'tool.call' && !h.matcher).fn;
+  const question = hooks.find(h => h.event === 'tool.call' && h.matcher).fn;
+  const local = deferred(); const signal = new AbortController().signal;
+  const e = input();
+  const result = generic($, e, event => question($, event, Object.assign(() => local.promise, { signal })));
+  const native = { result: { questions: e.questions, answers: { 'Which?': 'B' } } };
+  local.resolve(native); assert.equal(await result, native);
+  const complete = hooks.find(h => h.event === 'turn.complete').fn;
+  const childResult = { text: 'child' };
+  assert.equal(await complete($, { agentId: 'child' }, async () => childResult), childResult);
+});
+
+test('native text receipt is not acknowledged early and never retried', async () => {
+  const { bridge, $, calls } = fixture();
+  const receipt = deferred();
+  let submitted = 0;
+  $.prompt.submit = () => { submitted++; return receipt.promise; };
+  const command = { id: commandId, session_id: 'session', op: 'submit', text: 'hello', require_idle: true };
+  const pending = bridge.dispatch($, command, bridge.socket);
+  assert.equal(submitted, 1);
+  assert.equal(calls.some(c => c.url.endsWith('/settle')), false);
+  assert.equal(bridge.canSubmit(), false);
+  receipt.resolve({ text: 'hello' });
+  await pending;
+  assert.equal(submitted, 1);
+  assert.equal(calls.find(c => c.url.endsWith('/settle')).body.status, 'accepted');
+});
+
+test('heartbeat republishes fresh state independently of an outstanding native receipt', async () => {
+  const { bridge, $, calls } = fixture();
+  bridge.enabled = true;
+  bridge.child = {};
+  bridge.pending = { id: commandId };
+  await bridge.heartbeat($);
+  $.session.cwd = async () => '/moved';
+  await bridge.heartbeat($);
+  const states = calls.filter(c => c.url.endsWith('/state')).map(c => c.body);
+  assert.equal(states.length, 2);
+  assert.ok(states[1].seq > states[0].seq);
+  assert.equal(states[1].cwd, '/moved');
+  assert.equal(states[1].can_submit, false);
+});
+
+test('question and task size limits fail closed rather than export truncated data', () => {
+  const e = input();
+  e.questions[0].options[0].preview = 'x'.repeat(65536);
+  assert.equal(describeQuestion(e, id), null);
+  const tasks = new TaskSnapshots();
+  tasks.observe({ tool: 'TaskList' }, { result: { tasks: Array.from({ length: 257 }, (_, i) => ({ id: String(i), subject: 'Task', status: 'pending' })) } });
+  assert.equal(tasks.snapshot(), null);
+  tasks.observe({ tool: 'TaskList' }, { result: { tasks: [null] } });
+  assert.equal(tasks.snapshot(), null);
+});
+
+test('initial interactive native composer establishes readiness without a user turn', () => {
+  const readiness = new ComposerReadiness();
+  const idle = { view: {}, isWorking: false, hasSurvey: false };
+  assert.equal(readiness.eligible(idle, 0), false);
+  readiness.start(true);
+  assert.equal(readiness.eligible(idle, 0), true);
+  const bridge = new NativeBridge();
+  if (readiness.eligible(idle, 0)) bridge.state = 'idle';
+  assert.equal(bridge.canSubmit(), true);
+});
+
+test('headless, child, working and survey renderers never establish startup readiness', () => {
+  const readiness = new ComposerReadiness();
+  const idle = { view: {}, isWorking: false, hasSurvey: false };
+  readiness.start(false);
+  assert.equal(readiness.eligible(idle, 0), false);
+  readiness.start(true);
+  for (const props of [{ ...idle, view: { agentId: 'child' } }, { ...idle, isWorking: true }, { ...idle, hasSurvey: true }, { isWorking: false, hasSurvey: false }]) {
+    assert.equal(readiness.eligible(props, 0), false);
+  }
+});
+
+test('stale idle render cannot reopen readiness after root activity or failure', () => {
+  const readiness = new ComposerReadiness();
+  readiness.start(true);
+  const frame = readiness.generation;
+  const idle = { view: {}, isWorking: false, hasSurvey: false };
+  readiness.activity();
+  assert.equal(readiness.eligible(idle, frame), false);
+  assert.equal(readiness.eligible(idle, readiness.generation), false);
+  // A heartbeat or another renderer cannot open the closed startup window.
+  readiness.start(true);
+  assert.equal(readiness.eligible(idle, readiness.generation), false);
+});
+
+test('clear requires a fresh root composer after native session end settles', () => {
+  const readiness = new ComposerReadiness();
+  const idle = { view: {}, isWorking: false, hasSurvey: false };
+  readiness.start(true);
+  const oldFrame = readiness.generation;
+  readiness.clear();
+  assert.equal(readiness.eligible(idle, readiness.generation), false);
+  readiness.start(readiness.interactive);
+  assert.equal(readiness.eligible(idle, oldFrame), false);
+  assert.equal(readiness.eligible(idle, readiness.generation), true);
+});
+
+test('explicit drop never restores readiness over newer activity or another prompt', async () => {
+  for (const changed of ['activity', 'session', 'prompt']) {
+    const { bridge, $ } = fixture();
+    $.prompt.submit = async () => {
+      if (changed === 'activity') bridge.activity++;
+      if (changed === 'session') bridge.invalidate();
+      if (changed === 'prompt') bridge.activePrompts++;
+      bridge.state = 'unknown';
+      return { drop: 'refused' };
+    };
+    await bridge.dispatch($, { id: commandId, session_id: 'session', op: 'submit', text: 'hello', require_idle: true }, bridge.socket);
+    assert.equal(bridge.state, 'unknown');
+  }
+});
+
+test('documented rejection can restore startup window but not override intervening activity', () => {
+  const readiness = new ComposerReadiness();
+  readiness.start(true);
+  readiness.activity();
+  assert.equal(readiness.rejected(readiness.generation, true), true);
+  assert.equal(readiness.eligible({ view: {}, isWorking: false, hasSurvey: false }, readiness.generation), true);
+  readiness.activity();
+  const pending = readiness.generation;
+  readiness.activity();
+  assert.equal(readiness.rejected(pending, true), false);
+});
+
+// Exercise the registered lifecycle hooks and the real poll/dispatch path.
+// Only the declared host API is simulated; bridge state is observed over /state.
+async function nativeHookHarness() {
+  const hooks = [];
+  const timers = new Map();
+  const states = [];
+  const waiters = [];
+  const ready = deferred();
+  const stopped = deferred();
+  const settled = deferred();
+  let queued = null;
+  register((event, matcher, fn) => { hooks.push({ event, matcher: fn ? matcher : null, fn: fn ?? matcher }); });
+  const $ = {
+    session: { id: async () => 'session', cwd: async () => '/project' },
+    clock: { every: (ms, fn) => { timers.set(ms, fn); return { cancel: () => timers.delete(ms) }; } },
+    process: { spawn: async function* () {
+      yield { stream: 'stdout', text: JSON.stringify({ v: 1, control_socket: '/private/control', identity: { provider: 'claude', pid: 123, process_start: '456', session_id: 'session' } }) + '\n' };
+      await stopped.promise;
+      return { code: 0, signal: null };
+    } },
+    http: { fetch: async (url, init) => {
+      const body = JSON.parse(init.body);
+      let response = { v: 1, ok: true };
+      if (url.endsWith('/state')) {
+        states.push(body);
+        ready.resolve();
+        for (const waiter of waiters) if (waiter.matches(body)) waiter.resolve(body);
+      } else if (url.endsWith('/poll')) {
+        response = { v: 1, command: queued };
+        queued = null;
+      } else if (url.endsWith('/settle')) settled.resolve(body);
+      return { ok: true, text: JSON.stringify(response) };
+    } },
+    prompt: { submit: async ({ text }) => ({ text }) },
+  };
+  const invoke = (event, e, next, matcher = null) => {
+    const hook = hooks.find(h => h.event === event && JSON.stringify(h.matcher) === JSON.stringify(matcher));
+    assert.ok(hook, `Missing native hook ${event}`);
+    return hook.fn($, e, next);
+  };
+  await invoke('session.start', { cwd: '/project', isInteractive: true, surface: 'terminal' }, async () => ({ cwd: '/project' }));
+  await ready.promise;
+  return {
+    $, invoke, states, settled,
+    poll(command) { queued = command; timers.get(250)(); },
+    stateWhere(matches) {
+      if (states.length && matches(states.at(-1))) return Promise.resolve(states.at(-1));
+      return new Promise(resolve => waiters.push({ matches, resolve }));
+    },
+    async close() {
+      await invoke('session.end', { reason: 'prompt_input_exit' }, async () => ({ sessionId: 'session' }));
+      stopped.resolve();
+    },
+  };
+}
+
+test('root API-error completion restores idle and permits the next remote prompt', { timeout: 2000 }, async () => {
+  const harness = await nativeHookHarness();
+  try {
+    await harness.invoke('turn.start', { turnId: 'failed-turn', text: 'first' }, async () => ({ turnId: 'failed-turn' }));
+    const completed = { text: '' };
+    assert.equal(await harness.invoke('turn.complete', { turnId: 'failed-turn', reason: 'error', isAborted: false }, async () => completed), completed);
+    assert.equal(harness.states.at(-1).state, 'idle');
+    assert.equal(harness.states.at(-1).can_submit, true);
+    let received;
+    harness.$.prompt.submit = async args => { received = args; return { text: args.text }; };
+    harness.poll({ id: commandId, session_id: 'session', op: 'submit', text: 'try again', require_idle: true });
+    assert.equal((await harness.settled.promise).status, 'accepted');
+    assert.deepEqual(received, { text: 'try again', asUser: true });
+  } finally { await harness.close(); }
+});
+
+test('root completion before prompt receipt keeps idle after the receipt settles', { timeout: 2000 }, async () => {
+  const harness = await nativeHookHarness();
+  const receipt = deferred();
+  const entered = deferred();
+  try {
+    // Establish a genuine settled root turn before the remote require_idle check.
+    await harness.invoke('turn.start', { turnId: 'initial', text: 'initial' }, async () => ({ turnId: 'initial' }));
+    await harness.invoke('turn.complete', { turnId: 'initial', reason: 'answer', isAborted: false }, async () => ({ text: 'done' }));
+    harness.$.prompt.submit = ({ text }) => harness.invoke('prompt.submit',
+      { text, origin: { kind: 'plugin', name: 'muxscope', asUser: true }, wait: false },
+      async () => {
+        await harness.invoke('turn.start', { turnId: 'fast-turn', text }, async () => ({ turnId: 'fast-turn' }));
+        entered.resolve();
+        return receipt.promise;
+      });
+    harness.poll({ id: commandId, session_id: 'session', op: 'submit', text: 'fast', require_idle: true });
+    await entered.promise;
+    const completion = deferred();
+    const completing = harness.invoke('turn.complete', { turnId: 'fast-turn', reason: 'answer', isAborted: false }, () => completion.promise);
+    assert.equal(harness.states.at(-1).state, 'running');
+    completion.resolve({ text: 'finished' });
+    await completing;
+    assert.equal(harness.states.at(-1).state, 'idle');
+    assert.equal(harness.states.at(-1).can_submit, false);
+    const available = harness.stateWhere(state => state.state === 'idle' && state.can_submit);
+    receipt.resolve({ text: 'fast' });
+    assert.equal((await harness.settled.promise).status, 'accepted');
+    assert.equal((await available).state, 'idle');
+  } finally {
+    receipt.resolve({ text: 'fast' });
+    await harness.close();
+  }
+});
+
+function cancellationFixture() {
+  const base = fixture();
+  const { bridge, $ } = base;
+  const aborted = deferred();
+  const settlement = deferred();
+  const aborts = [];
+  let timeout;
+  let timerCancelled = false;
+  $.turn = { abort: args => { aborts.push(args); return aborted.promise; } };
+  $.clock = { after: (ms, callback) => {
+    assert.equal(ms, 2000);
+    timeout = callback;
+    return { cancel: () => { timerCancelled = true; } };
+  } };
+  const fetch = $.http.fetch;
+  $.http.fetch = async (url, init) => {
+    const result = await fetch(url, init);
+    if (url.endsWith('/settle')) settlement.resolve(JSON.parse(init.body));
+    return result;
+  };
+  bridge.currentTurn = 'root-turn';
+  bridge.state = 'running';
+  const e = input();
+  bridge.tools.set(e.tool_use_id, {});
+  const entry = bridge.openQuestion(e);
+  entry.wire.id = id;
+  entry.visible = true;
+  return { ...base, e, entry, aborted, settlement, aborts,
+    expire: () => timeout(), timerCancelled: () => timerCancelled,
+    command: answer({ cancel: true, answers: [] }) };
+}
+
+test('cancel requires successful native abort, root aborted completion and outer question unwind', async () => {
+  for (const order of ['tool-first', 'completion-first', 'abort-last']) {
+    const { bridge, $, calls, e, aborted, settlement, aborts, command, timerCancelled } = cancellationFixture();
+    const epoch = bridge.epoch;
+    await bridge.dispatch($, command, bridge.socket);
+    assert.deepEqual(aborts, [{ turnId: 'root-turn' }]);
+    assert.equal(calls.some(c => c.body.status === 'accepted'), false);
+    if (order !== 'abort-last') { aborted.resolve(); await aborted.promise; }
+    const completed = { turnId: 'root-turn', reason: 'aborted', isAborted: true };
+    if (order === 'completion-first') {
+      await bridge.completeTurn($, completed, epoch);
+      assert.equal(calls.some(c => c.body.status === 'accepted'), false);
+      await bridge.finishTool($, e, undefined, true, epoch);
+    } else {
+      await bridge.finishTool($, e, undefined, true, epoch);
+      assert.equal(calls.some(c => c.body.status === 'accepted'), false);
+      await bridge.completeTurn($, completed, epoch);
+    }
+    if (order === 'abort-last') {
+      assert.equal(calls.some(c => c.body.status === 'accepted'), false);
+      aborted.resolve();
+    }
+    assert.equal((await settlement.promise).status, 'accepted');
+    assert.equal(aborts.length, 1);
+    assert.equal(bridge.pending, null);
+    assert.equal(bridge.question(), null);
+    assert.equal(bridge.state, 'idle');
+    assert.equal(timerCancelled(), true);
+  }
+});
+
+test('stale, hidden, locally resolved or unbound-turn cancellation rejects without aborting', async () => {
+  for (const stale of ['question', 'session', 'hidden', 'local', 'missing-turn', 'new-turn']) {
+    const { bridge, $, entry, settlement, aborts, command } = cancellationFixture();
+    if (stale === 'question') command.question_id = 'old';
+    if (stale === 'session') command.session_id = 'old';
+    if (stale === 'hidden') entry.visible = false;
+    if (stale === 'local') entry.race.claim('local');
+    if (stale === 'missing-turn') bridge.currentTurn = null;
+    if (stale === 'new-turn') bridge.currentTurn = 'different-turn';
+    await bridge.dispatch($, command, bridge.socket);
+    assert.equal((await settlement.promise).status, 'rejected');
+    assert.equal(aborts.length, 0);
+  }
+});
+
+test('abort rejection, expiry and non-aborted completion are uncertain and never retry', async () => {
+  for (const failure of ['throw', 'timeout', 'answered']) {
+    const { bridge, $, e, command, aborted, settlement, aborts, expire, calls } = cancellationFixture();
+    await bridge.dispatch($, command, bridge.socket);
+    if (failure === 'throw') aborted.reject(Error('native dispatch failed'));
+    if (failure === 'timeout') expire();
+    if (failure === 'answered') await bridge.completeTurn($, { turnId: 'root-turn', reason: 'answer', isAborted: false }, bridge.epoch);
+    assert.equal((await settlement.promise).status, 'uncertain');
+    aborted.resolve();
+    await bridge.finishTool($, e, undefined, true, bridge.epoch);
+    await bridge.completeTurn($, { turnId: 'root-turn', reason: 'aborted', isAborted: true }, bridge.epoch);
+    assert.equal(calls.some(c => c.body.status === 'accepted'), false);
+    assert.equal(aborts.length, 1);
+    assert.equal(bridge.pending, null);
+  }
+});
+
+test('session rebind invalidates in-flight cancel without accepting old completion', async () => {
+  const { bridge, $, command, aborted, calls, timerCancelled } = cancellationFixture();
+  const epoch = bridge.epoch;
+  await bridge.dispatch($, command, bridge.socket);
+  bridge.invalidate();
+  aborted.resolve();
+  await aborted.promise;
+  await bridge.completeTurn($, { turnId: 'root-turn', reason: 'aborted', isAborted: true }, epoch);
+  assert.equal(calls.some(c => c.body.status === 'accepted'), false);
+  assert.equal(timerCancelled(), true);
+  assert.equal(bridge.pending, null);
+});
+
+test('registered hooks cancel the visible question through native turn abort without fabricated result', { timeout: 2000 }, async () => {
+  const harness = await nativeHookHarness();
+  const local = deferred();
+  const abortSignal = new AbortController();
+  const aborts = [];
+  let question;
+  try {
+    harness.$.clock.after = () => ({ cancel() {} });
+    await harness.invoke('turn.start', { turnId: 'question-turn', text: 'ask' }, async () => ({ turnId: 'question-turn' }));
+    const e = input();
+    const nextLocal = Object.assign(() => local.promise, { signal: abortSignal.signal });
+    question = harness.invoke('tool.call', e, event => harness.invoke('tool.call', event, nextLocal, { tool: 'AskUserQuestion' }));
+    const questionStopped = question.catch(error => error);
+    await harness.stateWhere(state => state.state === 'running' && !state.can_submit);
+    await harness.invoke('ui.render', { requestId: e.tool_use_id, props: { questions: e.questions } }, async () => null, { component: 'AskUserQuestion' });
+    const wire = harness.states.at(-1).question;
+    assert.ok(wire);
+    harness.$.turn = { abort: async args => {
+      aborts.push(args);
+      abortSignal.abort();
+      local.reject(Error('native interrupted'));
+      await questionStopped;
+      await harness.invoke('turn.complete', { turnId: 'question-turn', reason: 'aborted', isAborted: true }, async () => ({ text: '' }));
+    } };
+    harness.poll(answer({ cancel: true, answers: [], question_id: wire.id }));
+    assert.equal((await harness.settled.promise).status, 'accepted');
+    assert.deepEqual(aborts, [{ turnId: 'question-turn' }]);
+    assert.equal((await questionStopped).message, 'native interrupted');
+    const available = await harness.stateWhere(state => state.state === 'idle' && state.can_submit);
+    assert.equal(available.question, null);
+  } finally {
+    local.resolve({ result: { questions: input().questions, answers: {} } });
+    if (question) await question.catch(() => {});
+    await harness.close();
+  }
+});

@@ -71,6 +71,8 @@ pub(crate) struct Answer {
 pub(crate) struct Inspection {
     pub question: Option<Question>,
     pub images_supported: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub can_submit: Option<bool>,
 }
 
 // Native plans remain memory-only, including their serializable transport form.
@@ -105,7 +107,7 @@ pub(crate) enum TodoStatus {
 }
 
 impl TodoSnapshot {
-    fn validate(&self) -> Result<()> {
+    pub(crate) fn validate(&self) -> Result<()> {
         ensure!(
             self.phases.len() <= 256
                 && self
@@ -286,6 +288,8 @@ struct Response {
     question: Option<Question>,
     images_supported: bool,
     #[serde(default)]
+    can_submit: Option<bool>,
+    #[serde(default)]
     submitted: Option<bool>,
     #[serde(default)]
     rejected: Option<bool>,
@@ -314,6 +318,10 @@ struct Request<'a> {
 enum Operation<'a> {
     Inspect,
     Todos,
+    Submit {
+        text: &'a str,
+        require_idle: bool,
+    },
     Answer {
         question_id: &'a str,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -333,10 +341,10 @@ struct ImagePayload<'a> {
 }
 
 fn supported(provider: &str) -> bool {
-    matches!(provider, "omp" | "opencode")
+    matches!(provider, "omp" | "opencode" | "claude")
 }
 
-fn directory() -> Result<PathBuf> {
+pub(crate) fn directory() -> Result<PathBuf> {
     let state = std::env::var_os("XDG_STATE_HOME")
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
@@ -382,7 +390,7 @@ pub(crate) fn inspect(agent: &Agent, start: &str) -> Result<Option<Inspection>> 
 }
 
 pub(crate) fn read_todos(agent: &Agent, start: &str) -> Result<(bool, Option<TodoSnapshot>)> {
-    if agent.provider != "omp" {
+    if !matches!(agent.provider.as_str(), "omp" | "claude") {
         return Ok((false, None));
     }
     let client = Client::new(agent, start, directory()?)?;
@@ -418,6 +426,41 @@ pub(crate) fn answer(
         .and_then(|directory| Client::new(agent, start, directory))
         .map_err(|_| rejection("Native answer target is unavailable"))?
         .answer(question_id, answers, cancel)
+}
+
+pub(crate) fn send_text(
+    agent: &Agent,
+    process_start: &str,
+    text: &str,
+    require_idle: bool,
+) -> Result<()> {
+    let client = directory()
+        .and_then(|directory| Client::new(agent, process_start, directory))
+        .map_err(|_| rejection("Native text target is unavailable"))?;
+    let preflight = || -> Result<()> {
+        ensure!(agent.provider == "claude", "Native text is unsupported");
+        ensure!(
+            !text.trim().is_empty() && text.len() <= MAX_QUESTION_BYTES,
+            "Invalid native text"
+        );
+        let inspection = client
+            .inspect()?
+            .context("Native text target is unavailable")?;
+        ensure!(
+            inspection.can_submit == Some(true) && inspection.question.is_none(),
+            "Native text is not ready"
+        );
+        Ok(())
+    };
+    preflight().map_err(|_| rejection("Native text preflight was rejected"))?;
+    let response = client
+        .exchange(Operation::Submit { text, require_idle })?
+        .context("Native text outcome is unknown")?;
+    ensure!(
+        response.submitted == Some(true),
+        "Native text was not acknowledged"
+    );
+    Ok(())
 }
 
 pub(crate) fn send_image(agent: &Agent, start: &str, images: &[Image], text: &str) -> Result<()> {
@@ -494,6 +537,7 @@ impl Client {
         Ok(Some(Inspection {
             question: response.question,
             images_supported: response.images_supported,
+            can_submit: response.can_submit,
         }))
     }
 
@@ -712,7 +756,7 @@ fn same_socket(directory: &Path, path: &Path, before: &fs::Metadata) -> Result<(
 // AF_UNIX can block indefinitely when its listener backlog is full. On Linux,
 // retry a nonblocking connect under the same deadline as the request and reply.
 #[cfg(target_os = "linux")]
-fn connect(path: &Path, deadline: Instant) -> io::Result<UnixStream> {
+pub(crate) fn connect(path: &Path, deadline: Instant) -> io::Result<UnixStream> {
     use std::os::{
         fd::{AsRawFd, FromRawFd, OwnedFd},
         unix::ffi::OsStrExt,
@@ -767,7 +811,7 @@ fn connect(path: &Path, deadline: Instant) -> io::Result<UnixStream> {
 }
 
 #[cfg(not(target_os = "linux"))]
-fn connect(path: &Path, _: Instant) -> io::Result<UnixStream> {
+pub(crate) fn connect(path: &Path, _: Instant) -> io::Result<UnixStream> {
     UnixStream::connect(path)
 }
 
@@ -810,7 +854,14 @@ fn verify_peer(stream: &UnixStream, identity: &Identity, owner: u32) -> Result<(
         result == 0
             && length as usize == std::mem::size_of::<Credentials>()
             && credentials.pid > 0
-            && credentials.pid as u32 == identity.pid
+            && (credentials.pid as u32 == identity.pid && identity.provider != "claude"
+                || identity.provider == "claude"
+                    && crate::claude_bridge::verify_helper(
+                        credentials.pid as u32,
+                        identity.pid,
+                        &identity.process_start
+                    )
+                    .is_ok())
             && credentials.uid == owner,
         "Native socket peer identity does not match"
     );
@@ -1373,7 +1424,7 @@ mod tests {
         symlink(&real_directory, &fixture.client.directory).unwrap();
         assert!(fixture.client.inspect().is_err());
         let mut unsupported = agent();
-        unsupported.provider = "claude".into();
+        unsupported.provider = "gemini".into();
         assert!(inspect(&unsupported, "invalid").unwrap().is_none());
     }
 

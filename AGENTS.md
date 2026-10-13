@@ -16,6 +16,7 @@ credentials, or network is required. Optional messaging is explicitly configured
 - `src/messaging/`: platform-neutral routing/checkpoints and the Telegram HTTP adapter.
 - `src/mcp_control.rs` and `src/mcp_messages.rs`: exact agent control and completed transcript replies.
 - `src/interactive.rs` and `integrations/.muxscope/interactive.ts`: exact-process native question/image IPC.
+- `src/claude_bridge.rs`, `src/claude_install.rs`, and `integrations/claude/`: native Claude Mod, exact-root helper, installation, and guarded prompt/question/task APIs.
 - `src/media.rs` and `src/messaging/photo_cache.rs`: validated image bytes and private bounded input files.
 - `src/transcription.rs`: transport-independent bounded audio decoding and subscription-backed transcription.
 - `src/desktop.rs`: owned Kitty layer panel, active Hyprland terminal matching, and geometry.
@@ -107,10 +108,10 @@ credentials, or network is required. Optional messaging is explicitly configured
   unambiguous consumed record within the bounded scan, never a header alone or
   a partially delivered final. Keep progress text in memory and uncertain edits
   unreplayed, without blocking final delivery.
-  OMP/OpenCode ordinary questions use native APIs and retain the local UI; custom
+  OMP/Claude/OpenCode ordinary questions use native APIs and retain the local UI; custom
   replies bind to exact question prompts. Stale answers must never become ordinary
-  input. Provider approvals remain local. Native image input uses the same guarded
-  bridge; other providers get explicitly labelled private-file/caption/path delivery.
+  input. Provider approvals remain local. OMP/OpenCode native image input uses the
+  same guarded bridge; other providers get explicit private-file/caption/path delivery.
   Track question-menu receipts and remove their buttons after accepted answers,
   cancellation, or local resolution. Preserve failed/uncertain answer controls;
   keyboard cleanup must never replay an answer or an uncertain edit.
@@ -123,6 +124,16 @@ credentials, or network is required. Optional messaging is explicitly configured
   file references and never replace the latest final-answer reference. Never
   export user attachments or scan terminal references. Preserve whole-Markdown
   context across reply chunks, private cache bounds, and uncertain image receipts.
+- Claude uses the official native Mod API, not a replacement headless client.
+  The helper must be a verified direct child of the exact native root process.
+  Root rendering cannot overwrite active turns/tools; stale state never grants
+  input or shutdown. Acknowledgments require native effects, not helper dispatch.
+  Commands expire without replay; reloads, session changes, and process replacement
+  invalidate pending work. Question cancellation requires confirmed native abort
+  and tool settlement. Persist only lifetime/ownership metadata, never question,
+  task, or prompt contents. Task snapshots require successful complete native
+  results; unknown is not empty. Installation never changes authentication,
+  permission policy, trust, or unrelated plugins.
 - Gemini hooks preserve enable/trust settings. `integrations/muxscope-aider` is an
   opt-in, version-gated in-process observer; keep provider answers unchanged, nested
   prompts in approval, unsupported versions unknown, and session IDs empty.

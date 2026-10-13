@@ -1,3 +1,5 @@
+mod claude_bridge;
+mod claude_install;
 mod codex;
 mod config;
 mod credentials;
@@ -92,6 +94,8 @@ enum Action {
         #[command(subcommand)]
         command: notifications::Command,
     },
+    #[command(hide = true)]
+    ClaudeBridge,
     /// Record a lifecycle hook from stdin. Silent and always exits successfully.
     Hook {
         #[arg(long, value_enum, default_value = "codex")]
@@ -103,7 +107,7 @@ enum Action {
     InstallOmp,
     /// Move an existing muxscope-master MCP definition to this installed executable.
     InstallMasterMcp,
-    /// Merge observer hooks into Claude Code's settings.json, preserving settings.
+    /// Install the native Claude Code integration, preserving unrelated settings.
     InstallClaude,
     /// Merge observer hooks into ~/.gemini/settings.json, preserving settings.
     InstallGemini,
@@ -113,6 +117,9 @@ enum Action {
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
+    if matches!(cli.command, Some(Action::ClaudeBridge)) {
+        return claude_bridge::run();
+    }
     if let Some(Action::Hook { provider }) = &cli.command {
         let _ = hooks::record(*provider);
         return Ok(());
@@ -127,7 +134,7 @@ fn main() -> Result<()> {
         return master_mcp_install::install();
     }
     if matches!(cli.command, Some(Action::InstallClaude)) {
-        return hooks::install(hooks::Provider::Claude);
+        return claude_install::install();
     }
     if matches!(cli.command, Some(Action::InstallGemini)) {
         return hooks::install(hooks::Provider::Gemini);

@@ -1,0 +1,173 @@
+use anyhow::{Context, Result, ensure};
+use serde_json::Value;
+use std::{fs, path::PathBuf, process::Command};
+
+const FILES: &[(&str, &str)] = &[
+    (
+        "hooks/questions.js",
+        include_str!("../integrations/claude/hooks/questions.js"),
+    ),
+    (
+        "hooks/tasks.js",
+        include_str!("../integrations/claude/hooks/tasks.js"),
+    ),
+    (
+        "hooks/bridge.js",
+        include_str!("../integrations/claude/hooks/bridge.js"),
+    ),
+    (
+        "hooks/register.js",
+        include_str!("../integrations/claude/hooks/register.js"),
+    ),
+    (
+        "hooks/hooks.json",
+        include_str!("../integrations/claude/hooks/hooks.json"),
+    ),
+    (
+        ".claude-plugin/plugin.json",
+        include_str!("../integrations/claude/.claude-plugin/plugin.json"),
+    ),
+];
+
+pub(crate) fn install() -> Result<()> {
+    let version = Command::new("claude")
+        .arg("--version")
+        .output()
+        .context("Claude Code 2.1.296 or newer is required")?;
+    ensure!(
+        version.status.success(),
+        "Cannot determine Claude Code version"
+    );
+    let version = String::from_utf8(version.stdout)?;
+    let release = version.split_whitespace().next().unwrap_or_default();
+    let parts: Vec<u32> = release
+        .split('.')
+        .map(str::parse)
+        .collect::<Result<_, _>>()
+        .context("A stable Claude Code release is required")?;
+    ensure!(
+        parts.len() == 3 && parts.as_slice() >= [2, 1, 296].as_slice(),
+        "Upgrade Claude Code to 2.1.296 or newer before installing the native integration"
+    );
+    let config = match std::env::var_os("CLAUDE_CONFIG_DIR").filter(|value| !value.is_empty()) {
+        Some(path) => PathBuf::from(path),
+        None => PathBuf::from(std::env::var_os("HOME").context("HOME is not set")?).join(".claude"),
+    };
+    let settings_path = config.join("settings.json");
+    let settings = match fs::read_to_string(&settings_path) {
+        Ok(raw) => Some(raw),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error.into()),
+    };
+    let mut parsed = settings
+        .as_ref()
+        .map(|raw| serde_json::from_str::<Value>(raw))
+        .transpose()
+        .context("Claude settings must contain strict JSON")?;
+    let changed = parsed
+        .as_mut()
+        .map(remove_observers)
+        .transpose()?
+        .unwrap_or(false);
+    let destination = config.join("skills/muxscope");
+    let manifest = destination.join(".claude-plugin/plugin.json");
+    if manifest.exists() {
+        let current: Value = serde_json::from_slice(&fs::read(&manifest)?)?;
+        ensure!(
+            current["name"] == "muxscope",
+            "Refusing to replace an unrelated Claude plugin"
+        );
+    }
+    let executable = std::env::current_exe()?;
+    let executable = executable
+        .to_str()
+        .context("Muxscope executable path must be UTF-8")?;
+    crate::hooks::install_extension_file(
+        &destination.join("hooks/host.js"),
+        &format!(
+            "export const executable = {};\n",
+            serde_json::to_string(executable)?
+        ),
+    )?;
+    for (path, source) in FILES {
+        crate::hooks::install_extension_file(&destination.join(path), source)?;
+    }
+    if changed {
+        crate::hooks::install_extension_file(
+            &settings_path,
+            &format!(
+                "{}\n",
+                serde_json::to_string_pretty(parsed.as_ref().unwrap())?
+            ),
+        )?;
+    }
+    println!(
+        "Installed native Claude integration at {}. Restart Claude Code or use /reload-plugins to load it. Plugin enablement, trust, permissions, and authentication settings were not changed.",
+        destination.display()
+    );
+    Ok(())
+}
+
+fn owned_observer(command: &str) -> bool {
+    let Some(path) = command.strip_prefix('\'').and_then(|command| {
+        command.strip_suffix("' hook --provider claude >/dev/null 2>&1 || true")
+    }) else {
+        return false;
+    };
+    let path = PathBuf::from(path.replace("'\"'\"'", "'"));
+    path.is_absolute() && path.file_name().is_some_and(|name| name == "muxscope")
+}
+
+fn remove_observers(settings: &mut Value) -> Result<bool> {
+    let root = settings
+        .as_object_mut()
+        .context("Claude settings must be an object")?;
+    let Some(hooks) = root.get_mut("hooks") else {
+        return Ok(false);
+    };
+    let hooks = hooks
+        .as_object_mut()
+        .context("Claude hooks must be an object")?;
+    let mut changed = false;
+    for groups in hooks.values_mut() {
+        let Some(groups) = groups.as_array_mut() else {
+            continue;
+        };
+        groups.retain_mut(|group| {
+            let Some(handlers) = group.get_mut("hooks").and_then(Value::as_array_mut) else {
+                return true;
+            };
+            let previous = handlers.len();
+            handlers.retain(|handler| {
+                !(handler["type"] == "command"
+                    && handler["command"].as_str().is_some_and(owned_observer))
+            });
+            let removed = previous != handlers.len();
+            changed |= removed;
+            !removed || !handlers.is_empty()
+        });
+    }
+    Ok(changed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn cutover_preserves_unrelated_handlers_and_policy() {
+        let foreign = json!({"type":"command","command":"my-observer --provider claude"});
+        let mut settings = json!({
+            "enabledPlugins":{"muxscope@skills-dir":false,"other@skills-dir":true},
+            "permissions":{"defaultMode":"manual"},
+            "hooks":{"Stop":[{"matcher":"*","hooks":[foreign.clone(),
+                {"type":"command","command":"'/tmp/it'\"'\"'s here/muxscope' hook --provider claude >/dev/null 2>&1 || true"}]}]}
+        });
+        assert!(remove_observers(&mut settings).unwrap());
+        assert_eq!(settings["hooks"]["Stop"][0]["hooks"], json!([foreign]));
+        assert_eq!(settings["enabledPlugins"]["muxscope@skills-dir"], false);
+        assert_eq!(settings["permissions"]["defaultMode"], "manual");
+        assert!(!remove_observers(&mut settings).unwrap());
+    }
+}

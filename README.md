@@ -127,7 +127,7 @@ cd muxscope
 bash install.sh
 ```
 
-This builds `~/.local/bin/muxscope`, creates the TOML config if absent, merges Codex, Claude Code, and Gemini CLI hooks, installs the omp extension and OpenCode plugin, and copies the opt-in `muxscope-aider` launcher. Existing integrations and settings are preserved; replaced hook/extension files are backed up. Aider itself is not installed or upgraded.
+This builds `~/.local/bin/muxscope`, creates the TOML config if absent, merges Codex and Gemini CLI hooks, installs the omp extension, Claude Code Mod and OpenCode plugin, and copies the opt-in `muxscope-aider` launcher. Existing integrations and settings are preserved; replaced integration files are backed up. Aider itself is not installed or upgraded.
 
 Follow the [tmux setup](#tmux-setup) below to bind Alt+S. `muxscope` also works directly, attaching your terminal if launched outside tmux. Put `~/.local/bin` on your shell's `PATH` to run it by name. Use `--socket /path/to/socket` for another server.
 
@@ -137,7 +137,18 @@ Open **`/hooks` in Codex** to review and trust the new Muxscope hooks. Codex ski
 
 Restart omp and resume your conversation to load an installed or upgraded extension. OMP's session `/reload` does not reload extension code. Running, completed, and `ask` question states come from lifecycle events. Automatic continuations remain running until a terminal completion; a nonterminal end event preserves pending questions and approvals. Interactive and headless root sessions (including `-p --mode json` and RPC) publish status; in-process task agents cannot overwrite their root's record. Separately launched omp subprocesses publish their own status under their own PID. Native permission dialogs require an omp release that emits `tool_approval_requested` and `tool_approval_resolved`. When extensions are disabled, Muxscope can still detect the process but cannot receive its lifecycle events.
 
-Claude Code: `muxscope install-claude` merges observer hooks into `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR/settings.json`). Start a new Claude Code session and review the hooks through `/hooks`; installing observer hooks does not change trust or approval settings. Hooks observe prompts starting, tool execution, questions, permission requests, turn completion, and session lifecycle. Subagent events do not overwrite the root session's status.
+Claude Code **2.1.296 or newer**: `muxscope install-claude` installs the native
+Muxscope Mod into `$CLAUDE_CONFIG_DIR/skills/muxscope` (default
+`~/.claude/skills/muxscope`). Start a session or use `/reload-plugins` to load an
+update. Review any native plugin/trust prompts locally. Installation preserves
+authentication, permissions, plugin enablement, and unrelated settings.
+
+The Mod retains Claude's official terminal UI. It reports root-session activity,
+submits text through the native prompt API, and bridges visible `AskUserQuestion`
+choices and cancellation. Permission dialogs remain local. Each session owns a
+small local helper with private sockets bound to its exact process lifetime;
+stale or unavailable inspection blocks input and idle shutdown. Helper crashes
+and executable upgrades recover without replaying pending commands.
 
 Claude replies are read from its native session JSONL under
 `$CLAUDE_CONFIG_DIR/projects` (default `~/.claude/projects`), not the terminal's
@@ -440,7 +451,7 @@ connection closed.
 | `list_tmux_sessions` | Read real project sessions, including shell-only sessions. Returns connection-local `id`, exact `tmux_session_id`, `tmux_session_name`, initial `cwd`, and `attached_clients`. This is discovery, not launch placement. |
 | `read_agent` | Read up to 2,000 terminal lines (default 200), bounded to 256 KiB. Set `check_input = true` to also obtain `input_ready` and a safe `input_blocked_reason` from the same preflight used by prompt submission. This is terminal output, not a complete conversation transcript. |
 | `read_agent_messages` | Read new completed assistant replies from an exact OMP/Codex/Claude Code conversation, including explicit OMP tool-result images. Omit `cursor` to establish a baseline without replaying history; pass the returned cursor to continue. A new Claude session without a transcript waits for its first real user input. |
-| `send_message` | Paste literal prompt text and press Enter on an idle, waiting (`input`), or running agent without sending an interrupt. Set `require_idle = true` to reject running targets. `submitted = true` means submitted, not completed. `submitted = false, rejected = true` confirms rejection before terminal submission and includes a safe `reason` code; an error after submission starts remains uncertain. |
+| `send_message` | Submit literal prompt text on an idle, waiting (`input`), or running agent without an interrupt. Claude uses its native prompt API; other providers use guarded terminal submission. Set `require_idle = true` to reject running targets. `submitted = true` means accepted, not completed. `submitted = false, rejected = true` confirms rejection before dispatch with a safe `reason`; an error after dispatch starts remains uncertain. |
 | `interrupt_agent` | Send Ctrl+C to a running, idle, or waiting agent without closing its window. |
 | `close_agent` | With explicit owner authorization, send SIGTERM once to the exact pinned agent PID and wait up to five seconds for confirmed exit. Optional `guard_state: true` rejects approval/unknown states and pending questions immediately before shutdown; Telegram lifecycle actions enable it. The default remains dialog-agnostic termination, never a dialog answer. Does not signal other processes or remove conversation files. Direct-exec tmux panes may end naturally; shell-hosted panes remain. No escalation or automatic retry. |
 | `create_agent` | Launch Codex, omp, Claude Code, or OpenCode in a native pane of the project's pinned Agents tab using `provider`, an existing absolute `cwd`, and `project`. OMP accepts an optional immutable `session_profile` with `name`, `description`, `skills`, `tools`, and `model`. No initial prompt or focus change. Applies per-harness native `args` and `env`; defaults enable YOLO. |
@@ -559,8 +570,8 @@ correlation, not write authorization; commands still require fresh opaque handle
 `read_agent_messages` accepts handles from `list_agents` or `list_history`, and an
 already-listed conversation remains readable after its process exits. Cursors are
 bound to that exact conversation and file, survive MCP reconnection, and never
-accept arbitrary file paths. Text comes only from completed OMP assistant replies
-and Codex `final_answer` records—not user messages, thinking, tool text, or redraws.
+accept arbitrary file paths. Text comes only from completed OMP/Claude assistant
+replies and Codex `final_answer` records—not user messages, thinking, tool text, or redraws.
 OMP tool-result image blocks are returned as image-only messages, without a
 final-answer reference.
 Results are marked `untrusted`, with at most 64 messages and 256 KiB of text per
@@ -812,7 +823,7 @@ the Yes/No confirmation described below is Telegram-only. Discord `/stop` and
 status-card Stop buttons remain interrupt-only. Manually deleting a Discord
 channel never authorizes agent termination.
 
-Discord supports the same native OMP/OpenCode question choices, multiple selection,
+Discord supports the same native OMP/Claude/OpenCode question choices, multiple selection,
 custom answers, OMP notes, cancellation, accepted-answer receipts, and stale-answer
 guards. Large menus use select controls. After choosing a custom answer or note, use
 Discord's **Reply** action on the new bot prompt or the question menu you selected.
@@ -936,9 +947,9 @@ uncertain launch. After a confirmed startup, a later exit allows another new
 General-chat prompt to start the Master again.
 
 - `/agents` lists live agents with their providers; `/help` explains the commands. Neither requires Master.
-- `/todo` reads the bound agent's full current todo list without sending input.
-  OMP requires the updated Muxscope extension; unsupported harnesses report that
-  native todo state is unavailable.
+- `/todo` reads native todo state without sending input. OMP requires the updated
+  extension. Claude exposes verified task snapshots from its native Mod; missing
+  or incomplete snapshots are reported as unavailable, not an empty plan.
 - `/status` checks remote-input readiness, not just activity. It reports ambiguity,
   foreground ownership, approval/question, or inspection blockers rather than
   inviting a prompt that cannot be accepted. Readiness is a snapshot; submission
@@ -1102,6 +1113,11 @@ Native snapshots are bounded to 256 tasks and 64 KiB; unsupported or invalid
 snapshots are not guessed from terminal text or proposed tool calls.
 Install the observer with `muxscope install-omp`, then restart OMP and resume the
 conversation to load todo support. OMP's `/reload` does not reload extension code.
+Claude's native Mod also publishes successful root `TaskList` and `TodoWrite`
+snapshots, followed by confirmed status/deletion updates. New tasks, incomplete
+updates, plugin reloads, and conversation changes invalidate the snapshot until
+a complete native list is observed. Muxscope does not invoke tools to refresh it
+or infer a plan from transcript fragments.
 Both progress content switches set to `false` disable automatic todo progress
 too; read-only `/todo` remains available.
 
@@ -1144,7 +1160,8 @@ remain blocked. Restart the notification service after recovery.
 | OMP | Native choices, multiple selection, custom answers, notes, and cancellation | Native image content with caption | Final assistant images and explicit local image links |
 | OpenCode | Native choices, multiple selection, permitted custom answers, and cancellation | Native image content with caption | Use `/photo <path>`; terminal snapshots are not parsed for image references |
 | Codex | Answer in the provider terminal | Private file, caption, and exact local path | Explicit local image links in final assistant replies |
-| Claude Code, Gemini CLI, Aider | Answer in the provider terminal | Private file, caption, and exact local path | Use `/photo <path>` |
+| Claude Code | Native choices, multiple selection, custom answers, and cancellation | Private file, caption, and exact local path | Final assistant images and explicit local image links |
+| Gemini CLI, Aider | Answer in the provider terminal | Private file, caption, and exact local path | Use `/photo <path>` |
 
 Question buttons are bound to the exact process, session, topic, question, and
 current page. Choose **Other / custom** or **Note**, then use your client's **Reply**

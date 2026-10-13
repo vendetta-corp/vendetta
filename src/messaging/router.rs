@@ -2354,7 +2354,7 @@ impl Router {
     }
 
     fn question_state(&mut self, agent: &Agent) -> Result<QuestionState> {
-        if !matches!(agent.provider.as_str(), "omp" | "opencode")
+        if !matches!(agent.provider.as_str(), "omp" | "opencode" | "claude")
             || !matches!(
                 agent.state,
                 AgentState::Idle | AgentState::Input | AgentState::Running
@@ -3516,7 +3516,14 @@ impl Router {
                 let parts = self.transport.render_styled(&plan.full())?;
                 return self.notice_parts(&update.destination, &parts);
             }
-            return self.notice(&update.destination, "No current plan.");
+            return self.notice(
+                &update.destination,
+                if agent.provider == "claude" {
+                    "No verified Claude task snapshot is available."
+                } else {
+                    "No current plan."
+                },
+            );
         }
         if command == Some("/agents") {
             let agents = self.discover()?;

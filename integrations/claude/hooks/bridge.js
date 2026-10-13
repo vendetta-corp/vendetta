@@ -1,0 +1,270 @@
+import { describeQuestion, nativeAnswer, sameNativeAnswer, questionRace } from './questions.js';
+import { TaskSnapshots } from './tasks.js';
+import { executable } from './host.js';
+
+export class NativeBridge {
+  constructor() {
+    this.session = null;
+    this.cwd = null;
+    this.seq = 0;
+    this.epoch = 0;
+    this.activity = 0;
+    this.activePrompts = 0;
+    this.state = 'unknown';
+    this.tools = new Map();
+    this.tasks = new TaskSnapshots();
+    this.socket = null;
+    this.child = null;
+    this.enabled = false;
+    this.suspended = false;
+    this.heartbeatBusy = false;
+    this.pollBusy = false;
+    this.refreshing = null;
+    this.pending = null;
+    this.currentTurn = null;
+    this.cancellation = null;
+  }
+  invalidate() {
+    this.epoch++;
+    this.currentTurn = null;
+    this.cancellation?.timer?.cancel();
+    this.cancellation = null;
+    this.state = 'unknown';
+    for (const entry of this.tools.values()) entry.race?.claim('stale');
+    this.tools.clear();
+    this.tasks.reset();
+    this.pending = null;
+  }
+  async refresh(api) {
+    if (this.refreshing) {
+      await this.refreshing;
+      return;
+    }
+    const epoch = this.epoch;
+    this.refreshing = (async () => {
+      const [id, cwd] = await Promise.all([api.session.id(), api.session.cwd()]);
+      if (epoch !== this.epoch) throw new Error('Native session changed');
+      if (typeof id !== 'string' || !id || typeof cwd !== 'string' || !cwd.startsWith('/')) throw new Error('Invalid native session');
+      if (id !== this.session) { this.invalidate(); this.session = id; }
+      this.cwd = cwd;
+    })();
+    try { await this.refreshing; } finally { this.refreshing = null; }
+  }
+  canSubmit() { return !this.suspended && !this.pending && this.activePrompts === 0 && this.tools.size === 0 && (this.state === 'idle' || this.state === 'running'); }
+  question() {
+    const entries = [...this.tools.values()].filter(t => t.wire && t.visible && t.race.winner === null);
+    return entries.length === 1 ? entries[0].wire : null;
+  }
+  snapshot() {
+    const question = this.question();
+    return { v: 1, seq: ++this.seq, session_id: this.session, cwd: this.cwd,
+      state: this.suspended ? 'unknown' : question ? 'input' : this.state,
+      can_submit: this.canSubmit(), question, todos: this.tasks.snapshot(), todos_supported: true };
+  }
+  async post(api, socket, path, body) {
+    const response = await api.http.fetch(`http://localhost/${path}`, {
+      socketPath: socket, method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    });
+    if (!response.ok || response.text.length > 262144) throw new Error('Bridge unavailable');
+    const data = JSON.parse(response.text);
+    if (data.v !== 1) throw new Error('Bridge version mismatch');
+    return data;
+  }
+  publish(api) {
+    if (!this.socket || !this.session || !this.cwd) return Promise.resolve();
+    return this.post(api, this.socket, 'state', this.snapshot()).catch(() => {});
+  }
+  settle(api, command, status, socket = this.socket) {
+    if (!socket) return Promise.resolve();
+    // Never retry even if the transport loses a settlement reply.
+    return this.post(api, socket, 'settle', { v: 1, id: command.id, session_id: command.session_id, status }).catch(() => {});
+  }
+  start(api) {
+    if (this.enabled) return;
+    this.enabled = true;
+    this.timer = api.clock.every(500, () => { void this.heartbeat(api); });
+    this.pollTimer = api.clock.every(250, () => { void this.poll(api); });
+    void this.heartbeat(api);
+  }
+  async heartbeat(api) {
+    if (this.heartbeatBusy || !this.enabled) return;
+    this.heartbeatBusy = true;
+    try {
+      if (!this.suspended) await this.refresh(api);
+      if (!this.child && this.session && !this.suspended) this.spawn(api);
+      await this.publish(api);
+    } catch { this.state = 'unknown'; }
+    finally { this.heartbeatBusy = false; }
+  }
+  spawn(api) {
+    const bootstrapSession = this.session;
+    const child = api.process.spawn({ argv: [executable, 'claude-bridge'], input: JSON.stringify({ v: 1, session_id: this.session, cwd: this.cwd }) + '\n' });
+    this.child = child;
+    void (async () => {
+      let line = '';
+      let ready = false;
+      try {
+        for await (const chunk of child) {
+          if (chunk.stream !== 'stdout' || ready) continue;
+          line += chunk.text;
+          if (line.length > 8192) break;
+          const end = line.indexOf('\n');
+          if (end < 0) continue;
+          const hello = JSON.parse(line.slice(0, end));
+          if (hello.v !== 1 || typeof hello.control_socket !== 'string' || !hello.control_socket.startsWith('/') || hello.control_socket.includes('\0') || hello.identity?.provider !== 'claude' || hello.identity.session_id !== bootstrapSession || !Number.isSafeInteger(hello.identity.pid) || hello.identity.pid <= 0 || typeof hello.identity.process_start !== 'string') break;
+          ready = true;
+          line = '';
+          this.socket = hello.control_socket;
+          await this.publish(api);
+        }
+      } catch { /* Integration failures never break native input. */ }
+      finally {
+        if (this.child === child) { this.child = null; this.socket = null; }
+        // A lost command is never replayed into a replacement helper.
+      }
+    })();
+  }
+  async poll(api) {
+    if (this.pollBusy || !this.socket || this.suspended || !this.enabled) return;
+    this.pollBusy = true;
+    const socket = this.socket;
+    try {
+      await this.refresh(api);
+      const session = this.session;
+      const response = await this.post(api, socket, 'poll', { v: 1, session_id: session });
+      await this.refresh(api);
+      if (response.command) await this.dispatch(api, response.command, socket);
+    } catch { /* Host freshness expires if communication stops. */ }
+    finally { this.pollBusy = false; }
+  }
+  async dispatch(api, command, socket) {
+    if (!/^[a-f0-9]{32}$/.test(command.id ?? '')) return;
+    if (this.pending || command.session_id !== this.session || this.suspended || socket !== this.socket) return this.settle(api, command, 'rejected', socket);
+    if (command.op === 'answer') {
+      const wire = this.question();
+      const entry = [...this.tools.values()].find(t => t.wire === wire && wire !== null);
+      if (command.cancel === true) {
+        if (!entry || wire.id !== command.question_id || !this.currentTurn ||
+            entry.turnId !== this.currentTurn || !entry.race.claim('cancel')) return this.settle(api, command, 'rejected', socket);
+        this.cancelQuestion(api, command, entry, socket);
+        return;
+      }
+      const result = entry && nativeAnswer(entry.input, wire, command);
+      if (!result || !entry.race.claim('remote', { result })) return this.settle(api, command, 'rejected', socket);
+      entry.remote = { command, result, socket };
+      this.pending = command;
+      void this.publish(api);
+      return;
+    }
+    if (command.op !== 'submit' || !this.canSubmit() || (command.require_idle && this.state !== 'idle') || typeof command.text !== 'string' || !command.text.trim() || new TextEncoder().encode(command.text).length > 65536) return this.settle(api, command, 'rejected', socket);
+    const before = { state: this.state, epoch: this.epoch, activity: this.activity };
+    // No await between the final identity/readiness guard and native dispatch.
+    this.pending = command;
+    this.state = 'running';
+    void this.publish(api);
+    let status = 'uncertain';
+    try {
+      const result = await api.prompt.submit({ text: command.text, asUser: true });
+      status = typeof result?.drop === 'string' ? 'rejected' : typeof result?.text === 'string' ? 'accepted' : 'uncertain';
+      if (status === 'rejected' && before.epoch === this.epoch && before.activity === this.activity &&
+          this.activePrompts === 0 && this.tools.size === 0 && !this.suspended) this.state = before.state;
+    } catch { this.state = 'unknown'; }
+    if (this.pending === command) this.pending = null;
+    await this.settle(api, command, status, socket);
+    void this.publish(api);
+  }
+  cancelQuestion(api, command, entry, socket) {
+    const cancellation = { command, socket, turnId: this.currentTurn, toolId: entry.input.tool_use_id,
+      epoch: this.epoch, abortReturned: false, completed: false, timer: null };
+    this.cancellation = cancellation;
+    this.pending = command;
+    void this.publish(api);
+    // This is the documented native whole-turn interrupt, matching local Escape.
+    // Its queued receipt is insufficient: both native completion and tool unwind
+    // must also be observed before an accepted settlement.
+    void (async () => {
+      try {
+        const aborted = api.turn.abort({ turnId: cancellation.turnId });
+        cancellation.timer = api.clock.after(2000, () => { void this.endCancellation(api, cancellation, 'uncertain'); });
+        await aborted;
+        cancellation.abortReturned = true;
+        await this.finishCancellation(api);
+      } catch {
+        await this.endCancellation(api, cancellation, 'uncertain');
+      }
+    })();
+  }
+  async endCancellation(api, cancellation, status) {
+    if (this.cancellation !== cancellation) return;
+    this.cancellation = null;
+    cancellation.timer?.cancel();
+    if (this.pending === cancellation.command) this.pending = null;
+    await this.settle(api, cancellation.command, status, cancellation.socket);
+    void this.publish(api);
+  }
+  finishCancellation(api) {
+    const cancellation = this.cancellation;
+    if (!cancellation || cancellation.epoch !== this.epoch || !cancellation.abortReturned ||
+        !cancellation.completed || this.tools.has(cancellation.toolId)) return Promise.resolve();
+    if (this.currentTurn === null && this.tools.size === 0 && this.activePrompts === 0 &&
+        this.activity === cancellation.completedActivity) this.state = 'idle';
+    return this.endCancellation(api, cancellation, 'accepted');
+  }
+  completeTurn(api, e, epoch) {
+    if (e.agentId !== undefined || epoch !== this.epoch) return Promise.resolve();
+    if (this.currentTurn === e.turnId) this.currentTurn = null;
+    const cancellation = this.cancellation;
+    if (!cancellation || cancellation.turnId !== e.turnId) return Promise.resolve();
+    if (e.reason !== 'aborted' || e.isAborted !== true) return this.endCancellation(api, cancellation, 'uncertain');
+    cancellation.completed = true;
+    cancellation.completedActivity = this.activity;
+    return this.finishCancellation(api);
+  }
+  openQuestion(e) {
+    const entry = this.tools.get(e.tool_use_id);
+    if (!entry) return null;
+    entry.input = e;
+    entry.turnId = this.currentTurn;
+    entry.wire = describeQuestion(e, crypto.randomUUID().replaceAll('-', ''));
+    entry.race = questionRace();
+    return entry;
+  }
+  showQuestion(e) {
+    const entry = this.tools.get(e.requestId);
+    if (entry?.wire) entry.visible = JSON.stringify(e.props.questions) === JSON.stringify(entry.input.questions);
+  }
+  async finishTool(api, e, result, failed, epoch) {
+    if (epoch !== this.epoch) return;
+    const entry = this.tools.get(e.tool_use_id);
+    this.tools.delete(e.tool_use_id);
+    if (failed) this.state = 'unknown';
+    else this.tasks.observe(e, result);
+    if (entry?.remote) {
+      const { command, result: expected, socket } = entry.remote;
+      if (this.pending === command) this.pending = null;
+      await this.settle(api, command, !failed && sameNativeAnswer(result, expected) ? 'accepted' : 'uncertain', socket);
+    }
+    await this.finishCancellation(api);
+    void this.publish(api);
+  }
+}
+
+// A render is readiness evidence only in the initial/cleared session window.
+// Root activity closes that window synchronously, before any awaited native API.
+export class ComposerReadiness {
+  constructor() { this.generation = 0; this.started = false; this.interactive = false; this.waiting = true; }
+  start(interactive) { this.started = true; this.interactive = interactive === true; }
+  activity() { this.waiting = false; this.generation++; }
+  clear() { this.waiting = true; this.started = false; this.generation++; }
+  rejected(generation, waiting) {
+    if (generation !== this.generation) return false;
+    this.waiting = waiting;
+    this.generation++;
+    return true;
+  }
+  eligible(props, generation) {
+    return this.started && this.interactive && this.waiting && generation === this.generation &&
+      props.view !== undefined && props.view.agentId === undefined &&
+      props.isWorking === false && props.hasSurvey === false;
+  }
+}

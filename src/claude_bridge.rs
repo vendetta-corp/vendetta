@@ -1,0 +1,1621 @@
+//! Private Claude Mod transport. Sensitive snapshots and commands never leave memory.
+use crate::{
+    codex::State,
+    hooks::HookState,
+    interactive::{Answer, Question, TodoSnapshot},
+};
+use anyhow::{Context, Result, bail, ensure};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    fs,
+    io::{Read, Write},
+    os::{
+        fd::AsRawFd,
+        unix::{
+            fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt},
+            net::{UnixListener, UnixStream},
+        },
+    },
+    path::{Component, Path, PathBuf},
+    time::{Duration, Instant},
+};
+
+const FRESH: Duration = Duration::from_secs(5);
+const COMMAND_TIME: Duration = Duration::from_secs(2);
+const BODY_LIMIT: usize = 256 * 1024;
+const EXTERNAL_LIMIT: usize = 128 * 1024;
+const IO_TIME: Duration = Duration::from_millis(250);
+
+#[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct Identity {
+    provider: String,
+    pid: u32,
+    process_start: String,
+    session_id: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Bootstrap {
+    v: u8,
+    session_id: String,
+    cwd: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Snapshot {
+    v: u8,
+    seq: u64,
+    session_id: String,
+    cwd: String,
+    state: State,
+    can_submit: bool,
+    question: Option<Question>,
+    todos: Option<TodoSnapshot>,
+    todos_supported: bool,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Poll {
+    v: u8,
+    session_id: String,
+}
+#[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum Settlement {
+    Accepted,
+    Rejected,
+    Uncertain,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Settle {
+    v: u8,
+    id: String,
+    session_id: String,
+    status: Settlement,
+}
+#[derive(Deserialize)]
+struct External {
+    v: u8,
+    identity: Identity,
+    #[serde(flatten)]
+    op: Operation,
+}
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+enum Operation {
+    Inspect,
+    Todos,
+    Submit {
+        text: String,
+        require_idle: bool,
+    },
+    Answer {
+        question_id: String,
+        #[serde(default)]
+        answers: Vec<Answer>,
+        cancel: bool,
+    },
+}
+struct Pending {
+    id: String,
+    session_id: String,
+    command: Option<Value>,
+    stream: UnixStream,
+    deadline: Instant,
+    dispatched: bool,
+}
+struct Host {
+    identity: Identity,
+    seq: u64,
+    snapshot: Option<Snapshot>,
+    healthy: Option<Instant>,
+    pending: Option<Pending>,
+    settled: Option<(String, String, Settlement)>,
+    hook: PathBuf,
+    hook_inode: Option<(u64, u64)>,
+}
+
+fn uid() -> u32 {
+    fs::metadata("/proc/self")
+        .map(|m| m.uid())
+        .unwrap_or(u32::MAX)
+}
+fn parent(pid: u32) -> Result<u32> {
+    let stat = fs::read_to_string(format!("/proc/{pid}/stat"))?;
+    stat.rsplit_once(')')
+        .and_then(|(_, tail)| tail.split_whitespace().nth(1))
+        .context("Missing process parent")?
+        .parse()
+        .context("Invalid process parent")
+}
+fn root_valid(pid: u32, start: &str) -> Result<()> {
+    ensure!(
+        pid > 1 && !start.is_empty() && crate::codex::process_start(pid) == start,
+        "Stale Claude root"
+    );
+    ensure!(
+        fs::metadata(format!("/proc/{pid}"))?.uid() == uid(),
+        "Claude owner mismatch"
+    );
+    let name = fs::read_to_string(format!("/proc/{pid}/comm"))?;
+    let args = fs::read(format!("/proc/{pid}/cmdline"))?;
+    ensure!(
+        crate::codex::process_provider(name.trim(), &args) == Some("claude"),
+        "Not a Claude root"
+    );
+    Ok(())
+}
+/// Exact direct child only; descendants and other installed Muxscope copies are not trusted.
+pub(crate) fn verify_helper(helper: u32, root: u32, start: &str) -> Result<()> {
+    root_valid(root, start)?;
+    let helper_start = crate::codex::process_start(helper);
+    ensure!(!helper_start.is_empty(), "Missing helper lifetime");
+    ensure!(
+        helper != root && parent(helper)? == root,
+        "Invalid Claude helper parent"
+    );
+    ensure!(
+        fs::metadata(format!("/proc/{helper}"))?.uid() == uid(),
+        "Helper owner mismatch"
+    );
+    let ours = fs::metadata("/proc/self/exe")?;
+    let theirs = fs::metadata(format!("/proc/{helper}/exe"))?;
+    ensure!(
+        ours.dev() == theirs.dev() && ours.ino() == theirs.ino(),
+        "Helper executable mismatch"
+    );
+    ensure!(
+        crate::codex::process_start(helper) == helper_start,
+        "Helper lifetime changed"
+    );
+    Ok(())
+}
+
+/// Native markers remain after helper death so classic Stop cannot resurrect Idle.
+pub(crate) fn record_fresh(path: &Path, hook: &HookState) -> Option<bool> {
+    let name = path.file_name()?.to_str()?;
+    if !name.starts_with("claude-native-") {
+        return None;
+    }
+    let valid = || -> Result<()> {
+        ensure!(hook.provider == "claude", "Invalid native provider");
+        let prefix = format!("claude-native-{}-{}-", hook.pid, hook.process_start);
+        let suffix = name
+            .strip_prefix(&prefix)
+            .and_then(|s| s.strip_suffix(".json"))
+            .context("Invalid native filename")?;
+        let (helper, helper_start) = suffix.split_once('-').context("Missing helper lifetime")?;
+        let helper: u32 = helper.parse()?;
+        ensure!(
+            !helper_start.is_empty() && crate::codex::process_start(helper) == helper_start,
+            "Stale helper lifetime"
+        );
+        verify_helper(helper, hook.pid, &hook.process_start)?;
+        ensure!(
+            crate::codex::process_start(helper) == helper_start,
+            "Helper lifetime changed"
+        );
+        let meta = fs::symlink_metadata(path)?;
+        ensure!(
+            meta.is_file() && meta.uid() == uid() && meta.mode() & 0o777 == 0o600,
+            "Unsafe native marker"
+        );
+        ensure!(
+            matches!(
+                hook.detail.as_str(),
+                "claude-native-running"
+                    | "claude-native-idle"
+                    | "claude-native-input"
+                    | "claude-native-unknown"
+            ),
+            "Invalid native detail"
+        );
+        let age = chrono::Utc::now()
+            .timestamp_millis()
+            .checked_sub(hook.updated_ms)
+            .context("Invalid native timestamp")?;
+        ensure!(
+            (0..=FRESH.as_millis() as i64).contains(&age),
+            "Stale native marker"
+        );
+        Ok(())
+    };
+    Some(valid().is_ok())
+}
+
+fn peer(stream: &UnixStream) -> Result<(u32, u32)> {
+    #[repr(C)]
+    struct Cred {
+        pid: i32,
+        uid: u32,
+        gid: u32,
+    }
+    unsafe extern "C" {
+        fn getsockopt(
+            fd: i32,
+            level: i32,
+            option: i32,
+            value: *mut std::ffi::c_void,
+            length: *mut u32,
+        ) -> i32;
+    }
+    let mut value = Cred {
+        pid: 0,
+        uid: 0,
+        gid: 0,
+    };
+    let mut length = std::mem::size_of::<Cred>() as u32;
+    let status = unsafe {
+        getsockopt(
+            stream.as_raw_fd(),
+            1,
+            17,
+            (&mut value as *mut Cred).cast(),
+            &mut length,
+        )
+    };
+    ensure!(
+        status == 0 && length as usize == std::mem::size_of::<Cred>() && value.pid > 0,
+        "Missing peer identity"
+    );
+    Ok((value.pid as u32, value.uid))
+}
+fn valid_session(session: &str) -> bool {
+    !session.is_empty() && session.len() <= 4096 && !session.chars().any(char::is_control)
+}
+fn valid_cwd(cwd: &str) -> bool {
+    cwd.len() <= 4096 && Path::new(cwd).is_absolute() && !cwd.contains('\0')
+}
+fn private_dir(path: &Path) -> Result<()> {
+    ensure!(path.is_absolute(), "Private directory must be absolute");
+    let mut current = PathBuf::new();
+    for component in path.components() {
+        ensure!(
+            matches!(component, Component::RootDir | Component::Normal(_)),
+            "Invalid private directory"
+        );
+        current.push(component);
+        match fs::symlink_metadata(&current) {
+            Ok(meta) => ensure!(
+                meta.is_dir() && !meta.file_type().is_symlink(),
+                "Unsafe directory component"
+            ),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                fs::DirBuilder::new().mode(0o700).create(&current)?
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
+    let meta = fs::symlink_metadata(path)?;
+    ensure!(
+        meta.uid() == uid() && meta.mode() & 0o777 == 0o700,
+        "Directory must be owned mode 0700"
+    );
+    Ok(())
+}
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SocketOwner {
+    root: u32,
+    root_start: String,
+    helper: u32,
+    helper_start: String,
+    uid: u32,
+    dev: u64,
+    ino: u64,
+}
+
+fn same_private_socket(meta: &fs::Metadata, owner: &SocketOwner) -> bool {
+    meta.file_type().is_socket()
+        && meta.uid() == owner.uid
+        && meta.mode() & 0o777 == 0o600
+        && meta.dev() == owner.dev
+        && meta.ino() == owner.ino
+}
+
+fn lifetime_gone(pid: u32, start: &str) -> Result<bool> {
+    ensure!(
+        pid > 1 && !start.is_empty() && start.bytes().all(|byte| byte.is_ascii_digit()),
+        "Invalid helper lifetime"
+    );
+    match fs::read_to_string(format!("/proc/{pid}/stat")) {
+        Ok(stat) => {
+            let tail = stat
+                .rsplit_once(')')
+                .map(|(_, tail)| tail)
+                .context("Unknown helper lifetime")?;
+            let mut fields = tail.split_whitespace();
+            let state = fields.next().context("Unknown helper state")?;
+            let actual = fields
+                .nth(18)
+                .filter(|value| {
+                    !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit())
+                })
+                .context("Unknown helper lifetime")?;
+            Ok(actual != start || matches!(state, "Z" | "X"))
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(true),
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn reclaim_socket(path: &Path, root: u32, root_start: &str) -> Result<()> {
+    reclaim_owned_socket(path, root, root_start, None)
+}
+
+fn reclaim_owned_socket(
+    path: &Path,
+    root: u32,
+    root_start: &str,
+    helper: Option<(u32, &str)>,
+) -> Result<()> {
+    private_dir(path.parent().context("Missing socket directory")?)?;
+    let socket = match fs::symlink_metadata(path) {
+        Ok(meta) => Some(meta),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error.into()),
+    };
+    let provenance = path.with_extension("owner");
+    // Linux O_NOFOLLOW | O_NONBLOCK: never follow a replacement symlink or block on a FIFO.
+    let file = match fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(0x20000 | 0x800)
+        .open(&provenance)
+    {
+        Ok(file) => file,
+        Err(error)
+            if error.kind() == std::io::ErrorKind::NotFound
+                && socket.is_none()
+                && fs::symlink_metadata(&provenance)
+                    .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound) =>
+        {
+            return Ok(());
+        }
+        Err(error) => return Err(error.into()),
+    };
+    let meta = file.metadata()?;
+    ensure!(
+        meta.is_file() && meta.uid() == uid() && meta.mode() & 0o777 == 0o600 && meta.len() <= 4096,
+        "Unsafe socket provenance"
+    );
+    let mut bytes = Vec::new();
+    file.take(4097).read_to_end(&mut bytes)?;
+    ensure!(bytes.len() <= 4096, "Oversized socket provenance");
+    let owner: SocketOwner = serde_json::from_slice(&bytes)?;
+    ensure!(
+        owner.root == root && owner.root_start == root_start && owner.uid == uid(),
+        "Socket root mismatch"
+    );
+    ensure!(
+        helper.is_none_or(|(pid, start)| owner.helper == pid && owner.helper_start == start),
+        "Companion socket helper mismatch"
+    );
+    ensure!(
+        lifetime_gone(owner.helper, &owner.helper_start)?,
+        "Socket owner is not provably stale"
+    );
+    if let Some(socket) = &socket {
+        ensure!(
+            same_private_socket(socket, &owner),
+            "Socket identity mismatch"
+        );
+        match crate::interactive::connect(path, Instant::now() + IO_TIME) {
+            Err(error) if error.kind() == std::io::ErrorKind::ConnectionRefused => (),
+            _ => bail!("Stale socket still accepts connections or has unknown state"),
+        }
+        ensure!(
+            same_private_socket(&fs::symlink_metadata(path)?, &owner),
+            "Socket replaced during recovery"
+        );
+    } else {
+        ensure!(
+            fs::symlink_metadata(path)
+                .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound),
+            "Socket appeared during orphan recovery"
+        );
+    }
+    // Recover the dead helper's control endpoint before discarding the external
+    // endpoint's provenance, which is our only authoritative link to that helper.
+    if helper.is_none()
+        && path
+            .file_name()
+            .is_some_and(|name| name == format!("claude-{root}-{root_start}.sock").as_str())
+    {
+        let control = path
+            .parent()
+            .context("Missing socket directory")?
+            .join(format!(
+                "claude-control-{}-{}.sock",
+                owner.helper, owner.helper_start
+            ));
+        reclaim_owned_socket(
+            &control,
+            root,
+            root_start,
+            Some((owner.helper, &owner.helper_start)),
+        )?;
+    }
+    let current = fs::symlink_metadata(&provenance)?;
+    ensure!(
+        current.dev() == meta.dev()
+            && current.ino() == meta.ino()
+            && current.is_file()
+            && current.uid() == owner.uid
+            && current.mode() & 0o777 == 0o600,
+        "Socket provenance replaced"
+    );
+    if socket.is_some() {
+        ensure!(
+            same_private_socket(&fs::symlink_metadata(path)?, &owner),
+            "Socket replaced during companion recovery"
+        );
+        fs::remove_file(path)?;
+    }
+    fs::remove_file(provenance)?;
+    Ok(())
+}
+
+struct Socket {
+    listener: UnixListener,
+    path: PathBuf,
+    dev: u64,
+    ino: u64,
+    owner_inode: Option<(u64, u64)>,
+}
+impl Socket {
+    fn bind(path: PathBuf, root: u32, root_start: &str, helper_start: &str) -> Result<Self> {
+        reclaim_socket(&path, root, root_start)?;
+        let listener = UnixListener::bind(&path)?;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+        let meta = fs::symlink_metadata(&path)?;
+        listener.set_nonblocking(true)?;
+        let mut socket = Self {
+            listener,
+            path,
+            dev: meta.dev(),
+            ino: meta.ino(),
+            owner_inode: None,
+        };
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(socket.path.with_extension("owner"))?;
+        let meta = file.metadata()?;
+        socket.owner_inode = Some((meta.dev(), meta.ino()));
+        serde_json::to_writer(
+            &mut file,
+            &SocketOwner {
+                root,
+                root_start: root_start.into(),
+                helper: std::process::id(),
+                helper_start: helper_start.into(),
+                uid: uid(),
+                dev: socket.dev,
+                ino: socket.ino,
+            },
+        )?;
+        Ok(socket)
+    }
+}
+impl Drop for Socket {
+    fn drop(&mut self) {
+        if fs::symlink_metadata(&self.path).is_ok_and(|m| {
+            m.dev() == self.dev
+                && m.ino() == self.ino
+                && m.uid() == uid()
+                && m.file_type().is_socket()
+        }) {
+            let _ = fs::remove_file(&self.path);
+            let provenance = self.path.with_extension("owner");
+            if fs::symlink_metadata(&provenance).is_ok_and(|m| {
+                self.owner_inode == Some((m.dev(), m.ino())) && m.uid() == uid() && m.is_file()
+            }) {
+                let _ = fs::remove_file(provenance);
+            }
+        }
+    }
+}
+fn read_line(reader: &mut impl Read, limit: usize) -> Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    let mut byte = [0];
+    while bytes.len() < limit {
+        ensure!(reader.read(&mut byte)? == 1, "Truncated frame");
+        if byte[0] == b'\n' {
+            return Ok(bytes);
+        }
+        bytes.push(byte[0]);
+    }
+    bail!("Frame exceeds limit")
+}
+// A fixed wall-clock deadline applies across every read, including trickled bytes.
+struct DeadlineReader<'a, R> {
+    reader: &'a mut R,
+    deadline: Instant,
+}
+impl<R: Read + AsRawFd> Read for DeadlineReader<'_, R> {
+    fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> {
+        #[repr(C)]
+        struct PollFd {
+            fd: i32,
+            events: i16,
+            revents: i16,
+        }
+        unsafe extern "C" {
+            fn poll(fds: *mut PollFd, count: std::ffi::c_ulong, timeout: i32) -> i32;
+        }
+        let Some(remaining) = self.deadline.checked_duration_since(Instant::now()) else {
+            return Err(std::io::Error::from(std::io::ErrorKind::TimedOut));
+        };
+        let mut fd = PollFd {
+            fd: self.reader.as_raw_fd(),
+            events: 1,
+            revents: 0,
+        };
+        let result = unsafe {
+            poll(
+                &mut fd,
+                1,
+                remaining.as_millis().min(i32::MAX as u128) as i32,
+            )
+        };
+        if result < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        if result == 0 {
+            return Err(std::io::Error::from(std::io::ErrorKind::TimedOut));
+        }
+        self.reader.read(bytes)
+    }
+}
+struct DeadlineWriter<'a> {
+    stream: &'a mut UnixStream,
+    deadline: Instant,
+}
+impl Write for DeadlineWriter<'_> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        let remaining = self
+            .deadline
+            .checked_duration_since(Instant::now())
+            .filter(|remaining| !remaining.is_zero())
+            .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::TimedOut))?;
+        self.stream.set_write_timeout(Some(remaining))?;
+        self.stream.write(bytes)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+fn http(stream: &mut UnixStream) -> Result<(String, Vec<u8>)> {
+    let deadline = Instant::now() + IO_TIME;
+    let mut header = Vec::new();
+    while !header.ends_with(b"\r\n\r\n") {
+        ensure!(
+            header.len() < 8192 && Instant::now() < deadline,
+            "HTTP header exceeds limit"
+        );
+        stream.set_read_timeout(Some(
+            deadline
+                .saturating_duration_since(Instant::now())
+                .max(Duration::from_millis(1)),
+        ))?;
+        let mut byte = [0];
+        stream.read_exact(&mut byte)?;
+        header.push(byte[0]);
+    }
+    let header = std::str::from_utf8(&header)?;
+    let mut lines = header.split("\r\n");
+    let request = lines.next().context("Missing HTTP request")?;
+    let fields: Vec<_> = request.split(' ').collect();
+    ensure!(
+        fields.len() == 3
+            && fields[0] == "POST"
+            && fields[2] == "HTTP/1.1"
+            && matches!(fields[1], "/state" | "/poll" | "/settle"),
+        "Invalid HTTP request"
+    );
+    let mut length = None;
+    for line in lines.filter(|line| !line.is_empty()) {
+        let (name, value) = line.split_once(':').context("Invalid HTTP header")?;
+        ensure!(
+            !name.eq_ignore_ascii_case("transfer-encoding"),
+            "Chunked framing prohibited"
+        );
+        if name.eq_ignore_ascii_case("content-length") {
+            ensure!(
+                length.is_none()
+                    && !value.trim().is_empty()
+                    && value.trim().bytes().all(|b| b.is_ascii_digit()),
+                "Invalid content length"
+            );
+            length = Some(value.trim().parse::<usize>()?);
+        }
+    }
+    let length = length.context("Content length required")?;
+    ensure!(length <= BODY_LIMIT, "HTTP body exceeds limit");
+    let mut body = vec![0; length];
+    stream.set_read_timeout(Some(
+        deadline
+            .saturating_duration_since(Instant::now())
+            .max(Duration::from_millis(1)),
+    ))?;
+    DeadlineReader {
+        reader: stream,
+        deadline,
+    }
+    .read_exact(&mut body)?;
+    Ok((fields[1].to_owned(), body))
+}
+fn respond_http(stream: &mut UnixStream, result: Result<Value>) {
+    let (status, value) = match result {
+        Ok(value) => ("200 OK", value),
+        Err(_) => ("400 Bad Request", json!({"v":1,"ok":false})),
+    };
+    if let Ok(body) = serde_json::to_vec(&value) {
+        let mut writer = DeadlineWriter {
+            stream,
+            deadline: Instant::now() + IO_TIME,
+        };
+        let _ = write!(writer, "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).and_then(|_| writer.write_all(&body));
+    }
+}
+fn respond_external(stream: &mut UnixStream, value: &Value) {
+    if let Ok(mut body) = serde_json::to_vec(value) {
+        if body.len() >= EXTERNAL_LIMIT {
+            return;
+        }
+        body.push(b'\n');
+        let _ = DeadlineWriter {
+            stream,
+            deadline: Instant::now() + IO_TIME,
+        }
+        .write_all(&body);
+    }
+}
+
+impl Host {
+    fn fresh(&self) -> bool {
+        self.healthy.is_some_and(|at| at.elapsed() < FRESH)
+    }
+    fn ready(&self) -> bool {
+        self.fresh()
+            && self.pending.is_none()
+            && self.snapshot.as_ref().is_some_and(|s| {
+                s.can_submit
+                    && s.question.is_none()
+                    && matches!(s.state, State::Idle | State::Running)
+            })
+    }
+    fn response(&self) -> Value {
+        json!({"v":1,"identity":self.identity,"ok":true,"images_supported":false,"can_submit":self.ready()})
+    }
+    fn finish(&mut self, status: Settlement) {
+        if let Some(mut pending) = self.pending.take() {
+            let mut response = json!({"v":1,"identity":{"provider":"claude","pid":self.identity.pid,"process_start":self.identity.process_start,"session_id":pending.session_id},"ok":status == Settlement::Accepted,"images_supported":false,"can_submit":false});
+            if status == Settlement::Accepted {
+                response["submitted"] = json!(true);
+            } else {
+                response["error"] = json!(if status == Settlement::Rejected {
+                    "unavailable"
+                } else {
+                    "uncertain"
+                });
+                response["rejected"] = json!(status == Settlement::Rejected);
+            }
+            respond_external(&mut pending.stream, &response);
+            self.settled = Some((pending.id, pending.session_id, status));
+        }
+    }
+    fn invalidate(&mut self) {
+        let status = if self.pending.as_ref().is_some_and(|p| p.dispatched) {
+            Settlement::Uncertain
+        } else {
+            Settlement::Rejected
+        };
+        self.finish(status);
+        self.snapshot = None;
+        self.healthy = None;
+    }
+    fn persist(&mut self) -> Result<()> {
+        let state = if self.fresh() {
+            self.snapshot
+                .as_ref()
+                .map(|s| s.state)
+                .unwrap_or(State::Unknown)
+        } else {
+            State::Unknown
+        };
+        let detail = match state {
+            State::Running => "claude-native-running",
+            State::Idle => "claude-native-idle",
+            State::Input => "claude-native-input",
+            _ => "claude-native-unknown",
+        };
+        let record = HookState {
+            provider: "claude".into(),
+            pid: self.identity.pid,
+            process_start: self.identity.process_start.clone(),
+            session_id: self.identity.session_id.clone(),
+            state,
+            activity: None,
+            question_pending: Some(
+                self.fresh() && self.snapshot.as_ref().is_some_and(|s| s.question.is_some()),
+            ),
+            detail: detail.into(),
+            updated_ms: chrono::Utc::now().timestamp_millis(),
+        };
+        match (self.hook_inode, fs::symlink_metadata(&self.hook)) {
+            (None, Err(e)) if e.kind() == std::io::ErrorKind::NotFound => (),
+            (Some((dev, ino)), Ok(meta))
+                if meta.is_file()
+                    && meta.uid() == uid()
+                    && meta.dev() == dev
+                    && meta.ino() == ino => {}
+            _ => bail!("Native marker ownership changed"),
+        }
+        let temporary = self.hook.with_extension("tmp");
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&temporary)?;
+        file.write_all(&serde_json::to_vec(&record)?)?;
+        let meta = file.metadata()?;
+        fs::rename(temporary, &self.hook)?;
+        self.hook_inode = Some((meta.dev(), meta.ino()));
+        Ok(())
+    }
+    fn control(&mut self, path: &str, bytes: &[u8]) -> Result<Value> {
+        if self.healthy.is_some() && !self.fresh() {
+            self.invalidate();
+        }
+        match path {
+            "/state" => {
+                let snapshot: Snapshot = serde_json::from_slice(bytes)?;
+                ensure!(
+                    snapshot.v == 1
+                        && snapshot.seq > self.seq
+                        && valid_session(&snapshot.session_id)
+                        && valid_cwd(&snapshot.cwd)
+                        && snapshot.state != State::Approval,
+                    "Invalid state update"
+                );
+                if let Some(question) = &snapshot.question {
+                    question.validate()?;
+                }
+                if let Some(todos) = &snapshot.todos {
+                    ensure!(snapshot.todos_supported, "Unsupported todos");
+                    todos.validate()?;
+                }
+                if snapshot.session_id != self.identity.session_id {
+                    self.invalidate();
+                    self.settled = None;
+                    self.identity.session_id = snapshot.session_id.clone();
+                }
+                self.seq = snapshot.seq;
+                self.snapshot = Some(snapshot);
+                self.healthy = Some(Instant::now());
+                self.persist()?;
+                Ok(json!({"v":1,"ok":true}))
+            }
+            "/poll" => {
+                let poll: Poll = serde_json::from_slice(bytes)?;
+                ensure!(
+                    poll.v == 1 && poll.session_id == self.identity.session_id,
+                    "Stale poll"
+                );
+                // Poll proves liveness, but cannot revive a snapshot invalidated by staleness.
+                self.healthy = Some(Instant::now());
+                self.persist()?;
+                // Parsing and persistence can cross the deadline checked by the event loop.
+                // An expired command that has never left this process is definitely rejected.
+                if self
+                    .pending
+                    .as_ref()
+                    .is_some_and(|pending| Instant::now() >= pending.deadline)
+                {
+                    let status = if self
+                        .pending
+                        .as_ref()
+                        .is_some_and(|pending| pending.dispatched)
+                    {
+                        Settlement::Uncertain
+                    } else {
+                        Settlement::Rejected
+                    };
+                    self.finish(status);
+                }
+                let command = self.pending.as_mut().and_then(|pending| {
+                    let command = pending.command.take();
+                    if command.is_some() {
+                        pending.dispatched = true;
+                    }
+                    command
+                });
+                Ok(json!({"v":1,"command":command}))
+            }
+            "/settle" => {
+                let settle: Settle = serde_json::from_slice(bytes)?;
+                ensure!(
+                    settle.v == 1 && settle.session_id == self.identity.session_id,
+                    "Stale settlement"
+                );
+                if let Some((id, session, status)) = &self.settled
+                    && id == &settle.id
+                    && session == &settle.session_id
+                    && *status == Settlement::Accepted
+                    && settle.status == Settlement::Accepted
+                {
+                    return Ok(json!({"v":1,"ok":true}));
+                }
+                ensure!(
+                    self.pending.as_ref().is_some_and(|p| p.dispatched
+                        && p.id == settle.id
+                        && p.session_id == settle.session_id
+                        && Instant::now() < p.deadline),
+                    "Unknown settlement"
+                );
+                self.finish(settle.status);
+                Ok(json!({"v":1,"ok":true}))
+            }
+            _ => bail!("Invalid control route"),
+        }
+    }
+    fn external(&mut self, mut stream: UnixStream) -> Result<()> {
+        ensure!(peer(&stream)?.1 == uid(), "External owner mismatch");
+        stream.set_read_timeout(Some(IO_TIME))?;
+        let bytes = read_line(
+            &mut std::io::BufReader::new(DeadlineReader {
+                reader: &mut stream,
+                deadline: Instant::now() + IO_TIME,
+            }),
+            EXTERNAL_LIMIT,
+        )?;
+        let request: External = serde_json::from_slice(&bytes)?;
+        let mut response = self.response();
+        let result = self.operation(request, &mut response);
+        match result {
+            Ok(Some(command)) => {
+                let id = nonce()?;
+                let mut command = command;
+                command["id"] = json!(id);
+                command["session_id"] = json!(self.identity.session_id);
+                self.pending = Some(Pending {
+                    id,
+                    session_id: self.identity.session_id.clone(),
+                    command: Some(command),
+                    stream,
+                    deadline: Instant::now() + COMMAND_TIME,
+                    dispatched: false,
+                });
+            }
+            Ok(None) => respond_external(&mut stream, &response),
+            Err(_) => {
+                response["ok"] = json!(false);
+                response["error"] = json!("unavailable");
+                response["rejected"] = json!(true);
+                respond_external(&mut stream, &response);
+            }
+        }
+        Ok(())
+    }
+    fn operation(&self, request: External, response: &mut Value) -> Result<Option<Value>> {
+        ensure!(
+            request.v == 1 && request.identity == self.identity,
+            "Stale interactive identity"
+        );
+        match request.op {
+            Operation::Inspect => {
+                response["question"] = if self.fresh() {
+                    json!(self.snapshot.as_ref().and_then(|s| s.question.as_ref()))
+                } else {
+                    Value::Null
+                };
+                Ok(None)
+            }
+            Operation::Todos => {
+                response["supported"] = json!(
+                    self.fresh() && self.snapshot.as_ref().is_some_and(|s| s.todos_supported)
+                );
+                response["todos"] = if self.fresh() {
+                    json!(self.snapshot.as_ref().and_then(|s| s.todos.as_ref()))
+                } else {
+                    Value::Null
+                };
+                Ok(None)
+            }
+            Operation::Submit { text, require_idle } => {
+                ensure!(
+                    self.ready() && !text.trim().is_empty() && text.len() <= 64 * 1024,
+                    "Submission unavailable"
+                );
+                ensure!(
+                    !require_idle
+                        || self
+                            .snapshot
+                            .as_ref()
+                            .is_some_and(|s| s.state == State::Idle),
+                    "Submission requires idle"
+                );
+                Ok(Some(
+                    json!({"op":"submit","text":text,"require_idle":require_idle}),
+                ))
+            }
+            Operation::Answer {
+                question_id,
+                answers,
+                cancel,
+            } => {
+                ensure!(self.fresh() && self.pending.is_none(), "Answer unavailable");
+                let question = self
+                    .snapshot
+                    .as_ref()
+                    .and_then(|s| s.question.as_ref())
+                    .context("Missing question")?;
+                ensure!(question.id == question_id, "Stale question");
+                ensure!(!cancel || answers.is_empty(), "Invalid cancellation");
+                if !cancel {
+                    question.validate_answers(&answers)?;
+                }
+                Ok(Some(
+                    json!({"op":"answer","question_id":question_id,"answers":answers,"cancel":cancel}),
+                ))
+            }
+        }
+    }
+}
+fn nonce() -> Result<String> {
+    let mut bytes = [0u8; 16];
+    fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut value = String::with_capacity(32);
+    for byte in bytes {
+        value.push(HEX[(byte >> 4) as usize] as char);
+        value.push(HEX[(byte & 15) as usize] as char);
+    }
+    Ok(value)
+}
+
+fn wait_listeners(
+    control: &UnixListener,
+    external: &UnixListener,
+    deadline: Instant,
+) -> std::io::Result<()> {
+    #[repr(C)]
+    struct PollFd {
+        fd: i32,
+        events: i16,
+        revents: i16,
+    }
+    unsafe extern "C" {
+        fn poll(fds: *mut PollFd, count: std::ffi::c_ulong, timeout: i32) -> i32;
+    }
+    let mut descriptors = [
+        PollFd {
+            fd: control.as_raw_fd(),
+            events: 1,
+            revents: 0,
+        },
+        PollFd {
+            fd: external.as_raw_fd(),
+            events: 1,
+            revents: 0,
+        },
+    ];
+    loop {
+        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+            return Ok(());
+        };
+        let timeout = remaining
+            .as_millis()
+            .saturating_add(1)
+            .min(i32::MAX as u128) as i32;
+        let result = unsafe {
+            poll(
+                descriptors.as_mut_ptr(),
+                descriptors.len() as std::ffi::c_ulong,
+                timeout,
+            )
+        };
+        if result >= 0 {
+            if descriptors
+                .iter()
+                .any(|descriptor| descriptor.revents & (8 | 16 | 32) != 0)
+            {
+                return Err(std::io::Error::other("Bridge listener became unavailable"));
+            }
+            return Ok(());
+        }
+        let error = std::io::Error::last_os_error();
+        if error.kind() != std::io::ErrorKind::Interrupted {
+            return Err(error);
+        }
+    }
+}
+
+fn wake_deadline(host: &Host, health: Instant) -> Instant {
+    let mut deadline = health;
+    if let Some(pending) = &host.pending {
+        deadline = deadline.min(pending.deadline);
+    }
+    if let Some(healthy) = host.healthy {
+        deadline = deadline.min(healthy + FRESH);
+    }
+    deadline
+}
+
+pub(crate) fn run() -> Result<()> {
+    let root = parent(std::process::id())?;
+    let start = crate::codex::process_start(root);
+    verify_helper(std::process::id(), root, &start)?;
+    // Duplicate the inherited descriptor without closing or buffering the caller's stdin.
+    let stdin = unsafe { std::os::fd::BorrowedFd::borrow_raw(0) }.try_clone_to_owned()?;
+    let mut stdin = fs::File::from(stdin);
+    let bootstrap_bytes = read_line(
+        &mut std::io::BufReader::new(DeadlineReader {
+            reader: &mut stdin,
+            deadline: Instant::now() + Duration::from_secs(3),
+        }),
+        16 * 1024,
+    )?;
+    let bootstrap: Bootstrap = serde_json::from_slice(&bootstrap_bytes)
+        .map_err(|_| anyhow::anyhow!("Invalid bridge bootstrap"))?;
+    ensure!(
+        bootstrap.v == 1 && valid_session(&bootstrap.session_id) && valid_cwd(&bootstrap.cwd),
+        "Invalid bridge bootstrap"
+    );
+    let directory = crate::interactive::directory()?;
+    private_dir(&directory)?;
+    let hooks = crate::hooks::directory();
+    private_dir(&hooks)?;
+    let helper_start = crate::codex::process_start(std::process::id());
+    ensure!(!helper_start.is_empty(), "Missing helper lifetime");
+    let control = Socket::bind(
+        directory.join(format!(
+            "claude-control-{}-{helper_start}.sock",
+            std::process::id()
+        )),
+        root,
+        &start,
+        &helper_start,
+    )?;
+    let external = Socket::bind(
+        directory.join(format!("claude-{root}-{start}.sock")),
+        root,
+        &start,
+        &helper_start,
+    )?;
+    let mut host = Host {
+        identity: Identity {
+            provider: "claude".into(),
+            pid: root,
+            process_start: start.clone(),
+            session_id: bootstrap.session_id,
+        },
+        seq: 0,
+        snapshot: None,
+        healthy: None,
+        pending: None,
+        settled: None,
+        hook: hooks.join(format!(
+            "claude-native-{root}-{start}-{}-{helper_start}.json",
+            std::process::id()
+        )),
+        hook_inode: None,
+    };
+    host.persist()?;
+    println!(
+        "{}",
+        json!({"v":1,"control_socket":control.path,"identity":host.identity})
+    );
+    std::io::stdout().flush()?;
+    let executable = crate::mcp::Executable::current()?;
+    let mut health_deadline = Instant::now();
+    loop {
+        if Instant::now() >= health_deadline {
+            if executable.replaced() || verify_helper(std::process::id(), root, &start).is_err() {
+                host.invalidate();
+                let _ = host.persist();
+                return Ok(());
+            }
+            health_deadline = Instant::now() + Duration::from_secs(1);
+        }
+        if host.healthy.is_some() && !host.fresh() {
+            host.invalidate();
+            host.persist()?;
+        }
+        if host
+            .pending
+            .as_ref()
+            .is_some_and(|p| Instant::now() >= p.deadline)
+        {
+            let status = if host.pending.as_ref().is_some_and(|p| p.dispatched) {
+                Settlement::Uncertain
+            } else {
+                Settlement::Rejected
+            };
+            host.finish(status);
+        }
+        match control.listener.accept() {
+            Ok((mut stream, _)) => {
+                let result = (|| {
+                    ensure!(peer(&stream)? == (root, uid()), "Control peer mismatch");
+                    root_valid(root, &start)?;
+                    let (path, body) = http(&mut stream)?;
+                    host.control(&path, &body)
+                })();
+                respond_http(&mut stream, result);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => (),
+            Err(e) => return Err(e.into()),
+        }
+        match external.listener.accept() {
+            Ok((stream, _)) => {
+                let _ = host.external(stream);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => (),
+            Err(e) => return Err(e.into()),
+        }
+        wait_listeners(
+            &control.listener,
+            &external.listener,
+            wake_deadline(&host, health_deadline),
+        )?;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn host() -> Host {
+        Host {
+            identity: Identity {
+                provider: "claude".into(),
+                pid: 1,
+                process_start: "1".into(),
+                session_id: "session".into(),
+            },
+            seq: 0,
+            snapshot: Some(Snapshot {
+                v: 1,
+                seq: 1,
+                session_id: "session".into(),
+                cwd: "/tmp".into(),
+                state: State::Idle,
+                can_submit: true,
+                question: None,
+                todos: None,
+                todos_supported: false,
+            }),
+            healthy: Some(Instant::now()),
+            pending: None,
+            settled: None,
+            hook: PathBuf::from("/unusable"),
+            hook_inode: None,
+        }
+    }
+    #[test]
+    fn stale_state_never_allows_submission() {
+        let mut host = host();
+        assert!(host.ready());
+        host.healthy = Some(Instant::now() - FRESH);
+        assert!(!host.ready());
+        host.invalidate();
+        host.healthy = Some(Instant::now());
+        assert!(!host.ready());
+    }
+    #[test]
+    fn unknown_state_and_idle_guard_fail_closed() {
+        let mut host = host();
+        host.snapshot.as_mut().unwrap().state = State::Unknown;
+        assert!(!host.ready());
+        host.snapshot.as_mut().unwrap().state = State::Running;
+        let request = External {
+            v: 1,
+            identity: host.identity.clone(),
+            op: Operation::Submit {
+                text: "synthetic".into(),
+                require_idle: true,
+            },
+        };
+        assert!(host.operation(request, &mut host.response()).is_err());
+        assert!(host.pending.is_none());
+    }
+    #[test]
+    fn malformed_state_is_atomic() {
+        let mut host = host();
+        assert!(host.control("/state", br#"{"v":1,"seq":2,"session_id":"replacement","cwd":"relative","state":"idle","can_submit":true,"question":null,"todos":null,"todos_supported":false}"#).is_err());
+        assert_eq!(host.identity.session_id, "session");
+        assert_eq!(host.seq, 0);
+        assert!(host.ready());
+    }
+    #[test]
+    fn bounded_lines_reject_truncation_and_overflow() {
+        assert!(read_line(&mut &b"1234\n"[..], 4).is_err());
+        assert!(read_line(&mut &b"123"[..], 4).is_err());
+        assert_eq!(read_line(&mut &b"123\n"[..], 4).unwrap(), b"123");
+    }
+    #[test]
+    fn http_rejects_ambiguous_framing() {
+        for header in [
+            "Content-Length: 2\r\nContent-Length: 2",
+            "Transfer-Encoding: chunked\r\nContent-Length: 2",
+            "Content-Length: 262145",
+        ] {
+            let (mut client, mut server) = UnixStream::pair().unwrap();
+            write!(client, "POST /state HTTP/1.1\r\n{header}\r\n\r\n{{}}").unwrap();
+            assert!(http(&mut server).is_err());
+        }
+    }
+    #[test]
+    fn settlement_requires_dispatch_and_never_replays() {
+        let mut host = host();
+        let (stream, _client) = UnixStream::pair().unwrap();
+        host.pending = Some(Pending {
+            id: "0123456789abcdef0123456789abcdef".into(),
+            session_id: "session".into(),
+            command: Some(json!({"op":"submit","text":"synthetic"})),
+            stream,
+            deadline: Instant::now() + COMMAND_TIME,
+            dispatched: false,
+        });
+        let accepted = br#"{"v":1,"id":"0123456789abcdef0123456789abcdef","session_id":"session","status":"accepted"}"#;
+        assert!(host.control("/settle", accepted).is_err());
+        host.pending.as_mut().unwrap().dispatched = true;
+        host.pending.as_mut().unwrap().command = None;
+        assert!(host.control("/settle", accepted).is_ok());
+        assert!(host.pending.is_none());
+        assert!(host.control("/settle", accepted).is_ok());
+        assert!(host.pending.is_none());
+        assert!(
+            host.control(
+                "/settle",
+                br#"{"v":1,"id":"other","session_id":"session","status":"accepted"}"#
+            )
+            .is_err()
+        );
+    }
+    #[test]
+    fn expired_dispatch_cannot_be_accepted() {
+        let mut host = host();
+        let (stream, _client) = UnixStream::pair().unwrap();
+        host.pending = Some(Pending {
+            id: "0123456789abcdef0123456789abcdef".into(),
+            session_id: "session".into(),
+            command: None,
+            stream,
+            deadline: Instant::now() - Duration::from_secs(1),
+            dispatched: true,
+        });
+        assert!(host.control("/settle", br#"{"v":1,"id":"0123456789abcdef0123456789abcdef","session_id":"session","status":"accepted"}"#).is_err());
+        host.finish(Settlement::Uncertain);
+        assert!(host.pending.is_none());
+        assert!(matches!(host.settled, Some((_, _, Settlement::Uncertain))));
+    }
+    #[test]
+    fn stale_identity_and_sequence_do_not_mutate() {
+        let mut host = host();
+        host.seq = 2;
+        let mut identity = host.identity.clone();
+        identity.session_id = "other".into();
+        let request = External {
+            v: 1,
+            identity,
+            op: Operation::Submit {
+                text: "synthetic".into(),
+                require_idle: false,
+            },
+        };
+        assert!(host.operation(request, &mut host.response()).is_err());
+        assert!(host.control("/state", br#"{"v":1,"seq":2,"session_id":"replacement","cwd":"/tmp","state":"idle","can_submit":true,"question":null,"todos":null,"todos_supported":false}"#).is_err());
+        assert_eq!(host.identity.session_id, "session");
+        assert!(host.pending.is_none());
+        assert!(host.ready());
+    }
+    #[test]
+    fn deadline_reader_bounds_silent_peer() {
+        let (_client, mut server) = UnixStream::pair().unwrap();
+        let mut reader = DeadlineReader {
+            reader: &mut server,
+            deadline: Instant::now() - Duration::from_millis(1),
+        };
+        assert_eq!(
+            reader.read(&mut [0]).unwrap_err().kind(),
+            std::io::ErrorKind::TimedOut
+        );
+    }
+    struct SocketFixture {
+        directory: PathBuf,
+        path: PathBuf,
+        owner: SocketOwner,
+        listener: Option<UnixListener>,
+    }
+    impl SocketFixture {
+        fn new() -> Self {
+            let directory =
+                std::env::temp_dir().join(format!("muxscope-bridge-test-{}", nonce().unwrap()));
+            fs::DirBuilder::new()
+                .mode(0o700)
+                .create(&directory)
+                .unwrap();
+            let path = directory.join("test.sock");
+            let listener = UnixListener::bind(&path).unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+            let meta = fs::symlink_metadata(&path).unwrap();
+            Self {
+                directory,
+                path,
+                owner: SocketOwner {
+                    root: 42,
+                    root_start: "77".into(),
+                    helper: u32::MAX,
+                    helper_start: "1".into(),
+                    uid: uid(),
+                    dev: meta.dev(),
+                    ino: meta.ino(),
+                },
+                listener: Some(listener),
+            }
+        }
+        fn provenance(&self) {
+            let mut file = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(self.path.with_extension("owner"))
+                .unwrap();
+            serde_json::to_writer(&mut file, &self.owner).unwrap();
+        }
+    }
+    impl Drop for SocketFixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.directory);
+        }
+    }
+    #[test]
+    fn recovery_requires_dead_lifetime_and_refused_socket() {
+        let mut fixture = SocketFixture::new();
+        fixture.provenance();
+        assert!(reclaim_socket(&fixture.path, 42, "77").is_err());
+        assert!(fixture.path.exists());
+        fixture.listener.take();
+        reclaim_socket(&fixture.path, 42, "77").unwrap();
+        assert!(!fixture.path.exists());
+        assert!(!fixture.path.with_extension("owner").exists());
+    }
+    #[test]
+    fn recovery_rejects_live_helpers_and_replaced_inodes() {
+        let mut fixture = SocketFixture::new();
+        fixture.owner.helper = std::process::id();
+        fixture.owner.helper_start = crate::codex::process_start(std::process::id());
+        fixture.provenance();
+        fixture.listener.take();
+        assert!(reclaim_socket(&fixture.path, 42, "77").is_err());
+        assert!(fixture.path.exists());
+        let mut replacement = SocketFixture::new();
+        replacement.owner.ino = replacement.owner.ino.wrapping_add(1);
+        replacement.provenance();
+        replacement.listener.take();
+        assert!(reclaim_socket(&replacement.path, 42, "77").is_err());
+        assert!(replacement.path.exists());
+    }
+    #[test]
+    fn recovery_rejects_wrong_root_unknown_owner_and_symlinks() {
+        let mut fixture = SocketFixture::new();
+        fixture.listener.take();
+        assert!(reclaim_socket(&fixture.path, 42, "77").is_err());
+        fixture.provenance();
+        assert!(reclaim_socket(&fixture.path, 43, "77").is_err());
+        assert!(reclaim_socket(&fixture.path, 42, "78").is_err());
+        fs::remove_file(fixture.path.with_extension("owner")).unwrap();
+        std::os::unix::fs::symlink("/dev/null", fixture.path.with_extension("owner")).unwrap();
+        assert!(reclaim_socket(&fixture.path, 42, "77").is_err());
+        assert!(fixture.path.exists());
+    }
+    #[test]
+    fn helper_lifetime_distinguishes_pid_reuse_without_assuming_death() {
+        let pid = std::process::id();
+        let start = crate::codex::process_start(pid);
+        assert!(!lifetime_gone(pid, &start).unwrap());
+        assert!(lifetime_gone(pid, "0").unwrap());
+        assert!(lifetime_gone(pid, "").is_err());
+    }
+    #[test]
+    fn poll_never_dispatches_an_expired_queued_command() {
+        let fixture = SocketFixture::new();
+        let mut host = host();
+        host.hook = fixture.directory.join("native.json");
+        let (stream, mut client) = UnixStream::pair().unwrap();
+        host.pending = Some(Pending {
+            id: "0123456789abcdef0123456789abcdef".into(),
+            session_id: "session".into(),
+            command: Some(json!({"op":"submit","text":"synthetic"})),
+            stream,
+            deadline: Instant::now() - Duration::from_millis(1),
+            dispatched: false,
+        });
+        let response = host
+            .control("/poll", br#"{"v":1,"session_id":"session"}"#)
+            .unwrap();
+        assert!(response["command"].is_null());
+        assert!(host.pending.is_none());
+        assert!(matches!(host.settled, Some((_, _, Settlement::Rejected))));
+        client.set_read_timeout(Some(IO_TIME)).unwrap();
+        let receipt: Value =
+            serde_json::from_slice(&read_line(&mut client, EXTERNAL_LIMIT).unwrap()).unwrap();
+        assert_eq!(receipt["rejected"], true);
+        assert_ne!(receipt["submitted"], true);
+    }
+    #[test]
+    fn recovery_removes_proven_stale_orphan_and_allows_rebind() {
+        let mut fixture = SocketFixture::new();
+        fixture.provenance();
+        fixture.listener.take();
+        fs::remove_file(&fixture.path).unwrap();
+        let socket = Socket::bind(
+            fixture.path.clone(),
+            42,
+            "77",
+            &crate::codex::process_start(std::process::id()),
+        )
+        .unwrap();
+        assert!(socket.path.exists());
+        assert!(socket.path.with_extension("owner").exists());
+        drop(socket);
+        assert!(!fixture.path.exists());
+        assert!(!fixture.path.with_extension("owner").exists());
+    }
+    #[test]
+    fn orphan_recovery_preserves_live_unknown_and_wrong_root_provenance() {
+        let mut live = SocketFixture::new();
+        live.owner.helper = std::process::id();
+        live.owner.helper_start = crate::codex::process_start(std::process::id());
+        live.provenance();
+        live.listener.take();
+        fs::remove_file(&live.path).unwrap();
+        assert!(reclaim_socket(&live.path, 42, "77").is_err());
+        assert!(live.path.with_extension("owner").exists());
+        let mut stale = SocketFixture::new();
+        stale.provenance();
+        stale.listener.take();
+        fs::remove_file(&stale.path).unwrap();
+        assert!(reclaim_socket(&stale.path, 43, "77").is_err());
+        assert!(stale.path.with_extension("owner").exists());
+        fs::remove_file(stale.path.with_extension("owner")).unwrap();
+        std::os::unix::fs::symlink(
+            stale.directory.join("missing"),
+            stale.path.with_extension("owner"),
+        )
+        .unwrap();
+        assert!(reclaim_socket(&stale.path, 42, "77").is_err());
+        assert!(
+            fs::symlink_metadata(stale.path.with_extension("owner"))
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+    }
+    #[test]
+    fn listener_wait_wakes_for_either_endpoint() {
+        let control = SocketFixture::new();
+        let external = SocketFixture::new();
+        for path in [&control.path, &external.path] {
+            let _connection = UnixStream::connect(path).unwrap();
+            wait_listeners(
+                control.listener.as_ref().unwrap(),
+                external.listener.as_ref().unwrap(),
+                Instant::now() + Duration::from_secs(1),
+            )
+            .unwrap();
+            if path == &control.path {
+                control.listener.as_ref().unwrap().accept().unwrap();
+            } else {
+                external.listener.as_ref().unwrap().accept().unwrap();
+            }
+        }
+    }
+    #[test]
+    fn listener_deadline_tracks_pending_and_freshness_before_health() {
+        let mut host = host();
+        let health = Instant::now() + Duration::from_secs(20);
+        assert_eq!(wake_deadline(&host, health), host.healthy.unwrap() + FRESH);
+        let (stream, _client) = UnixStream::pair().unwrap();
+        let expiry = Instant::now() + Duration::from_secs(1);
+        host.pending = Some(Pending {
+            id: "id".into(),
+            session_id: "session".into(),
+            command: None,
+            stream,
+            deadline: expiry,
+            dispatched: true,
+        });
+        assert_eq!(wake_deadline(&host, health), expiry);
+        let sooner = Instant::now();
+        assert_eq!(wake_deadline(&host, sooner), sooner);
+    }
+    #[test]
+    fn helper_shutdown_preserves_uncertain_effects_and_rejects_queued_work() {
+        for dispatched in [false, true] {
+            let mut host = host();
+            let fixture = SocketFixture::new();
+            host.hook = fixture.directory.join("native.json");
+            let (stream, mut client) = UnixStream::pair().unwrap();
+            host.pending = Some(Pending {
+                id: "id".into(),
+                session_id: "session".into(),
+                command: None,
+                stream,
+                deadline: Instant::now() + COMMAND_TIME,
+                dispatched,
+            });
+            host.invalidate();
+            host.persist().unwrap();
+            let marker: HookState = serde_json::from_slice(&fs::read(&host.hook).unwrap()).unwrap();
+            assert_eq!(marker.state, State::Unknown);
+            assert!(!host.ready());
+            assert!(host.pending.is_none());
+            let receipt: Value =
+                serde_json::from_slice(&read_line(&mut client, EXTERNAL_LIMIT).unwrap()).unwrap();
+            assert_eq!(receipt["rejected"], !dispatched);
+            assert_ne!(receipt["submitted"], true);
+        }
+    }
+    fn companion_fixture(helper_matches: bool) -> (SocketFixture, PathBuf) {
+        let mut fixture = SocketFixture::new();
+        let external = fixture.directory.join("claude-42-77.sock");
+        fs::rename(&fixture.path, &external).unwrap();
+        fixture.path = external;
+        fixture.provenance();
+        fixture.listener.take();
+        let control = fixture.directory.join(format!(
+            "claude-control-{}-{}.sock",
+            fixture.owner.helper, fixture.owner.helper_start
+        ));
+        let listener = UnixListener::bind(&control).unwrap();
+        fs::set_permissions(&control, fs::Permissions::from_mode(0o600)).unwrap();
+        let metadata = fs::symlink_metadata(&control).unwrap();
+        let owner = SocketOwner {
+            root: 42,
+            root_start: "77".into(),
+            helper: if helper_matches {
+                fixture.owner.helper
+            } else {
+                std::process::id()
+            },
+            helper_start: fixture.owner.helper_start.clone(),
+            uid: uid(),
+            dev: metadata.dev(),
+            ino: metadata.ino(),
+        };
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(control.with_extension("owner"))
+            .unwrap();
+        serde_json::to_writer(&mut file, &owner).unwrap();
+        drop(listener);
+        (fixture, control)
+    }
+    #[test]
+    fn external_recovery_reclaims_exact_dead_control_companion() {
+        let (fixture, control) = companion_fixture(true);
+        reclaim_socket(&fixture.path, 42, "77").unwrap();
+        assert!(!fixture.path.exists());
+        assert!(!fixture.path.with_extension("owner").exists());
+        assert!(!control.exists());
+        assert!(!control.with_extension("owner").exists());
+    }
+    #[test]
+    fn companion_replacement_is_preserved_with_external_provenance() {
+        let (fixture, control) = companion_fixture(false);
+        assert!(reclaim_socket(&fixture.path, 42, "77").is_err());
+        assert!(fixture.path.exists());
+        assert!(fixture.path.with_extension("owner").exists());
+        assert!(control.exists());
+        assert!(control.with_extension("owner").exists());
+    }
+}
