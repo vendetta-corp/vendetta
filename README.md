@@ -1507,11 +1507,16 @@ Install Muxscope on the machine running your tmux server and agents. The popup r
 # Alt+S opens Muxscope without the tmux prefix.
 bind-key -n M-s run-shell -C 'display-popup -c #{q:client_name} -E -w 95% -h 95% -T " Muxscope " -- "$HOME/.local/bin/muxscope" --socket #{q:socket_path} --client #{q:client_name}'
 bind-key -n M-d run-shell -C 'display-popup -c #{q:client_name} -E -w 95% -h 95% -T " Muxscope " -- "$HOME/.local/bin/muxscope" --socket #{q:socket_path} --client #{q:client_name} --focus history'
+bind-key -n M-D run-shell -b '"$HOME/.local/bin/muxscope" --socket #{q:socket_path} --client #{q:client_name} master-focus'
 ```
 
-Alt+S opens with your configured focus; Alt+D opens with history focused. Each binding passes the socket and client that pressed the key, so opening a target switches the correct terminal when several clients are attached. tmux launches the chooser directly, without a shell or intermediate launcher process. Change `M-s` or `M-d` to remap a launcher; `[keys]` in Muxscope controls shortcuts inside the app.
+Alt+s opens with your configured focus; Alt+d opens with history focused. Each binding passes the socket and client that pressed the key, so opening a target switches the correct terminal when several clients are attached. tmux launches the chooser directly, without a shell or intermediate launcher process. Change `M-s`, `M-d`, or `M-D` to remap a launcher; `[keys]` in Muxscope controls shortcuts inside the app.
 
-The tree initially selects the originating client's project, or the current pane's project for a direct launch, when that project is visible. Refreshes preserve your subsequent selection.
+The configured `messaging.master_project` stays first among visible project headers under every sort mode, including reverse. The tree initially selects the originating client's project, or the current pane's project for a direct launch, when that project is visible. Refreshes preserve your subsequent selection.
+
+Alt+Shift+D selects Master inside an open chooser, clearing filters that hide it without closing the chooser. Outside the chooser, it switches the originating client directly to the existing Master terminal. It never launches or resumes an agent; an absent or ambiguous Master is reported instead. In-flight creation or scheduling operations keep their receipt screen; press the shortcut again after the result.
+
+Rebind the in-chooser action with `keys.focus_master` (default `["Alt+D"]`). The context-sensitive command is `muxscope --socket /path/to/socket --client /dev/pts/N master-focus`.
 
 Completed agent scans wake the chooser immediately, independently of keyboard input and preview frame timing. Only requested provider glyphs are rasterized, in the background; normal badges remain available until the images are ready. Kitty images use lossless compression to reduce terminal traffic. Opening the chooser requires neither a resident service nor cached session snapshots.
 
@@ -1868,6 +1873,7 @@ Press **`?`** for the shortcut popup; arrows or Page Up/Down scroll it on smalle
 | c | Cycle all → agents → Codex → omp → Claude → OpenCode → Gemini → Aider |
 | ! | Filter to agents needing you |
 | g | Switch keyboard focus between the tree and activity history |
+| Alt+Shift+D | Focus the configured Master project |
 | x (exited row) | Remove the archived entry from both views; keep its conversation files |
 | Tab / Shift+Tab | Select the next / previous project (session) |
 | s | Create a cron schedule for the selection; Enter on a cron row opens management |

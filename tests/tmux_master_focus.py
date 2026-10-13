@@ -1,0 +1,180 @@
+#!/usr/bin/env python3
+"""Actual M-D routing on an isolated server with two independently attached clients."""
+import fcntl
+import os
+from pathlib import Path
+import pty
+import select
+import shlex
+import struct
+import subprocess
+import tempfile
+import termios
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+BINARY = ROOT / "target/release/muxscope"
+SERVER = f"muxscope-master-focus-{os.getpid()}"
+ENV = {**os.environ, "TERM": "xterm-256color"}
+ENV.pop("TMUX", None)
+ENV.pop("TMUX_PANE", None)
+clients = []
+
+
+def tmux(*args):
+    return subprocess.check_output(["tmux", "-L", SERVER, *args], env=ENV, text=True).strip()
+
+
+def drain():
+    for fd, _, _, wire in clients:
+        while select.select([fd], [], [], 0)[0]:
+            try:
+                wire.extend(os.read(fd, 65536))
+            except OSError:
+                break
+
+
+def wait_for(predicate, message):
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        drain()
+        if predicate():
+            return
+        time.sleep(0.06)
+    raise AssertionError(message)
+
+
+def attach(session):
+    fd, slave = pty.openpty()
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 44, 160, 0, 0))
+    def controlling_terminal():
+        os.setsid()
+        fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
+    process = subprocess.Popen(["tmux", "-L", SERVER, "attach-session", "-t", session],
+                               stdin=slave, stdout=slave, stderr=slave, env=ENV,
+                               preexec_fn=controlling_terminal)
+    clients.append((fd, slave, process, bytearray()))
+    name = os.ttyname(slave)
+    wait_for(lambda: name in tmux("list-clients", "-F", "#{client_name}").splitlines(), "client did not attach")
+    return fd, name, clients[-1][3]
+
+
+def current(client):
+    rows = [line.split("\x1f") for line in tmux(
+        "list-clients", "-F", "#{client_name}\x1f#{client_session}\x1f#{pane_id}"
+    ).splitlines()]
+    matches = [row for row in rows if row[0] == client]
+    assert len(matches) == 1, "Exact test client disappeared"
+    return f"{matches[0][1]}:{matches[0][2]}"
+
+
+def send(fd, value):
+    os.write(fd, value)
+    time.sleep(0.2)
+    drain()
+
+
+with tempfile.TemporaryDirectory(prefix="muxscope-master-focus-") as temporary:
+    temp = Path(temporary)
+    # Keep history and runtime files independent of the user's chooser state.
+    ENV["XDG_STATE_HOME"] = str(temp / "state")
+    ENV["XDG_RUNTIME_DIR"] = str(temp / "runtime")
+    (temp / "runtime").mkdir(mode=0o700)
+    config = temp / "config.toml"
+    config.write_text('view = "all"\nicons = "text"\nexpand = "sessions"\nsort = "name"\nrefresh_ms = 250\nfocus = "tree"\n[compact]\nmode = "never"\n[messaging]\nmaster_project = "z-custom-master"\n')
+    try:
+        for session in ["alpha", "other-client", "z-custom-master"]:
+            tmux("-f", "/dev/null", "new-session", "-d", "-s", session, "sleep 300")
+        target = tmux("display-message", "-p", "-t", "=z-custom-master:", "#{pane_id}")
+        socket = tmux("display-message", "-p", "#{socket_path}")
+        first_fd, first_client, wire = attach("alpha")
+        _, second_client, _ = attach("other-client")
+        other_before = current(second_client)
+        binding = temp / "binding.conf"
+        binding.write_text((ROOT / "integrations/tmux.conf").read_text().replace(
+            '"$HOME/.local/bin/muxscope"', shlex.quote(str(BINARY))).replace(
+            "--client", f"--config {shlex.quote(str(config))} --client"))
+        tmux("source-file", str(binding))
+        command = shlex.join([str(BINARY), "--socket", socket, "--config", str(config), "--client", first_client])
+        chooser = tmux("new-window", "-P", "-F", "#{pane_id}", "-t", "alpha:", command)
+        tmux("switch-client", "-c", first_client, "-t", chooser)
+        def screen():
+            return tmux("capture-pane", "-p", "-t", chooser)
+        def selected(name):
+            return any(line.startswith("│›") and name in line for line in screen().splitlines())
+        wait_for(lambda: "MUXSCOPE" in screen() and selected("alpha"), "startup selection did not remain on alpha")
+        for prefix in [b"", b"g", b"/does-not-exist", b"f", b"x"]:
+            send(first_fd, prefix)
+            send(first_fd, b"\x1bD")
+            try:
+                wait_for(lambda: selected("z-custom-master"), "M-D failed to select Master inside chooser")
+            except AssertionError:
+                print("MODE:", repr(prefix))
+                print("CLIENT:", current(first_client))
+                print("CHOOSER:", tmux("display-message", "-p", "-t", chooser, "#{pane_current_command} #{pane_dead}"))
+                print(screen())
+                raise
+            assert current(first_client).endswith(chooser), "M-D closed full-screen chooser"
+            assert "Type yes" not in screen(), "M-D did not cancel destructive confirmation"
+            assert tmux("has-session", "-t", "=z-custom-master") == ""
+            # User navigation and periodic refresh must not snap back to Master.
+            send(first_fd, b"\t")
+            wait_for(lambda: selected("alpha"), "navigation away from Master failed")
+            time.sleep(0.4)
+            assert selected("alpha"), "refresh reset user navigation"
+        # Preview entry uses tmux's extended key encoding, then actual M-D must
+        # leave interaction locally instead of sending the escape sequence onward.
+        send(first_fd, b"\x1bD")
+        wait_for(lambda: selected("z-custom-master"), "preview target was not Master")
+        tmux("send-keys", "-t", chooser, "S-Enter")
+        wait_for(lambda: "Typing in terminal" in screen(), "preview interaction did not start")
+        send(first_fd, b"\x1bD")
+        wait_for(lambda: selected("z-custom-master"), "M-D did not leave preview interaction")
+        assert "Typing in terminal" not in screen(), "M-D was forwarded to preview instead of leaving it"
+        assert current(first_client).endswith(chooser)
+        send(first_fd, b"q")
+        wait_for(lambda: chooser not in tmux("list-panes", "-a", "-F", "#{pane_id}").splitlines(), "chooser did not exit")
+        tmux("switch-client", "-c", first_client, "-t", "=alpha")
+        send(first_fd, b"\x1bD")
+        try:
+            wait_for(lambda: current(first_client) == f"z-custom-master:{target}", "outside M-D did not switch exact Master client/pane")
+        except AssertionError:
+            print("OUTSIDE CLIENTS:", tmux("list-clients", "-F", "#{client_name} #{client_session} #{pane_id} #{pane_tty}"))
+            raise
+        assert current(second_client) == other_before, "M-D moved the unrelated client"
+        print("PASS full-screen modes, safe cancellation, persistent navigation, outside M-D exact client")
+
+        # Lowercase M-d still opens history, not Master. With no tracked agents,
+        # Enter on empty history cannot open a project or close the chooser.
+        tmux("switch-client", "-c", first_client, "-t", "=alpha")
+        wire.clear()
+        send(first_fd, b"\x1bd")
+        wait_for(lambda: b"MUXSCOPE" in wire, "lowercase M-d did not open popup")
+        before = current(first_client)
+        send(first_fd, b"\r")
+        assert current(first_client) == before, "lowercase M-d did not retain history focus"
+        wire.clear()
+        send(first_fd, b"\x1bD")
+        # Popup keeps its terminal and selects Master; only explicit Enter opens.
+        assert current(first_client) == before, "popup M-D opened Master prematurely"
+        send(first_fd, b"\r")
+        wait_for(lambda: current(first_client) == f"z-custom-master:{target}", "popup M-D did not select Master")
+        assert current(second_client) == other_before
+        print("PASS lowercase M-d history unchanged and popup M-D selects without closing")
+
+        # An absent configured Master fails without creating sessions or moving clients.
+        config.write_text(config.read_text().replace("z-custom-master", "missing-master"))
+        before_sessions = tmux("list-sessions", "-F", "#{session_id}")
+        before = current(first_client)
+        result = subprocess.run([str(BINARY), "--socket", socket, "--config", str(config),
+                                 "master-focus", "--client", first_client], env=ENV, text=True, capture_output=True)
+        assert result.returncode != 0 and "not available" in result.stderr, result.stderr
+        assert tmux("list-sessions", "-F", "#{session_id}") == before_sessions
+        assert current(first_client) == before and current(second_client) == other_before
+        print("PASS absent Master fails without launch or client mutation")
+    finally:
+        subprocess.run(["tmux", "-L", SERVER, "kill-server"], env=ENV, capture_output=True)
+        for fd, slave, process, _ in clients:
+            process.wait(timeout=5)
+            os.close(fd)
+            os.close(slave)

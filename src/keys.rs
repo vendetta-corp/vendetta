@@ -28,6 +28,7 @@ actions! {
     PageUp: "Page up" => ["PageUp"],
     First: "First row" => ["Home"],
     FocusHistory: "Switch between tree and activity history" => ["g"],
+    FocusMaster: "Select the configured Master project" => ["Alt+D"],
     Last: "Last row" => ["End", "G"],
     ExpandAll: "Expand all branches" => ["+", "="],
     CollapseAll: "Collapse all branches" => ["-"],
@@ -205,6 +206,15 @@ impl<'de> Deserialize<'de> for Keys {
         {
             keys.bindings.insert(Action::NewSession, Vec::new());
         }
+        if !overrides.bindings.contains_key(&Action::FocusMaster)
+            && overrides
+                .bindings
+                .values()
+                .flatten()
+                .any(|value| parse(value).ok() == parse("Alt+D").ok())
+        {
+            keys.bindings.insert(Action::FocusMaster, Vec::new());
+        }
         for (action, values) in overrides.bindings {
             let values = values
                 .into_iter()
@@ -344,6 +354,37 @@ impl Keys {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn focus_master_normalizes_shift_and_remains_rebindable() {
+        let keys = Keys::default();
+        for (character, modifiers) in [
+            ('D', KeyModifiers::ALT),
+            ('D', KeyModifiers::ALT | KeyModifiers::SHIFT),
+            ('d', KeyModifiers::ALT | KeyModifiers::SHIFT),
+        ] {
+            assert_eq!(
+                keys.action(KeyEvent::new(KeyCode::Char(character), modifiers)),
+                Some(Action::FocusMaster)
+            );
+        }
+        assert_eq!(
+            keys.action(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::ALT)),
+            None
+        );
+        let keys: Keys = toml::from_str("focus_master = ['Alt+m']").unwrap();
+        assert_eq!(keys.label(Action::FocusMaster), "Alt+m");
+        assert_eq!(
+            keys.action(KeyEvent::new(KeyCode::Char('D'), KeyModifiers::ALT)),
+            None
+        );
+        assert_eq!(
+            keys.action(KeyEvent::new(KeyCode::Char('m'), KeyModifiers::ALT)),
+            Some(Action::FocusMaster)
+        );
+        let legacy: Keys = toml::from_str("down = ['Alt+Shift+d']").unwrap();
+        assert_eq!(legacy.label(Action::FocusMaster), "");
+    }
+
     #[test]
     fn new_session_is_distinct_configurable_and_reserved_from_hints() {
         let defaults = Keys::default();

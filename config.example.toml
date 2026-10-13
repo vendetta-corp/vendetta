@@ -87,6 +87,9 @@ include_title = false # Opt in to sending conversation titles, which may be priv
 # [messaging]
 # socket = "/tmp/tmux-1000/default" # Exact absolute socket; no guessed server.
 # master_project = "muxscope-master" # Omit for worker topics without a Master.
+# This exact project is pinned first in every chooser sort, including reverse.
+# Alt+Shift+D selects it in the chooser; the tmux M-D binding opens its existing
+# terminal outside the chooser, without starting or restoring an agent.
 # One live Master on this socket; managed launches/restores cannot create a second.
 # Telegram OMP /new resets worker or Master conversations in the same process and topic.
 # Start a missing Master for a new General/root-chat prompt; commands never launch it.
@@ -262,6 +265,7 @@ page_down = ["PageDown"]
 page_up = ["PageUp"]
 first = ["Home"]
 focus_history = ["g"]
+focus_master = ["Alt+D"] # Equivalent to Alt+Shift+d; lowercase Alt+d stays history.
 last = ["End", "G"]
 expand_all = ["+", "="]
 collapse_all = ["-"]

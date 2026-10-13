@@ -32,6 +32,19 @@ impl Dialog {
         }
     }
 
+    pub(crate) fn busy(&self) -> bool {
+        self.receiver.is_some()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_pending_for_test(
+        &mut self,
+        receiver: mpsc::Receiver<Result<TerminalRef, String>>,
+    ) {
+        self.dispatched = true;
+        self.receiver = Some(receiver);
+    }
+
     pub fn poll(&mut self) -> Option<Result<TerminalRef, String>> {
         let result = match self.receiver.as_ref()?.try_recv() {
             Ok(result) => result,

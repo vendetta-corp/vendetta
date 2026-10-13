@@ -752,6 +752,50 @@ impl App {
         }
     }
 
+    fn focus_master(&mut self) {
+        // A dispatched mutation is not cancellable: keep its receiver and
+        // no-retry UI until the worker returns, just like the dialogs' Cancel.
+        if self
+            .session_dialog
+            .as_ref()
+            .is_some_and(|dialog| dialog.busy())
+            || self
+                .launch_dialog
+                .as_ref()
+                .is_some_and(|dialog| dialog.busy())
+            || self
+                .schedule_manager
+                .as_ref()
+                .is_some_and(|manager| manager.busy())
+        {
+            return;
+        }
+        // This navigation action must never submit a dialog or reach a terminal.
+        self.mode = Mode::Normal;
+        self.interaction = None;
+        self.session_dialog = None;
+        self.launch_dialog = None;
+        self.schedule_manager = None;
+        self.launched_target = None;
+        self.query.clear();
+        self.agent_filter = View::All;
+        self.attention_only = false;
+        self.rebuild();
+        if let Some(index) = self.rows.iter().position(|row| {
+            row.kind == Kind::Session && row.label == self.config.messaging.master_project
+        }) {
+            self.focus = Focus::Tree;
+            self.selected = index;
+            self.error.clear();
+            self.keep_visible();
+        } else {
+            self.error = format!(
+                "Master project {:?} is not available.",
+                self.config.messaging.master_project
+            );
+        }
+    }
+
     fn preview_visible(&self, width: u16, height: u16) -> bool {
         self.interaction.is_some()
             || (self.config.preview.enabled
@@ -1409,6 +1453,11 @@ impl App {
         sessions.sort_by(|(sa, a), (sb, b)| {
             let name_a = session_name(sa, a);
             let name_b = session_name(sb, b);
+            let master_order = (name_b == self.config.messaging.master_project)
+                .cmp(&(name_a == self.config.messaging.master_project));
+            if !master_order.is_eq() {
+                return master_order;
+            }
             let order = match self.config.sort {
                 Sort::Name => name_a.to_lowercase().cmp(&name_b.to_lowercase()),
                 Sort::Activity => {
@@ -2753,6 +2802,14 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                     continue;
                 }
             };
+            if let Event::Key(key) = &event
+                && key.kind != KeyEventKind::Release
+                && app.config.keys.action(*key) == Some(Action::FocusMaster)
+            {
+                initial_project = None;
+                app.focus_master();
+                continue;
+            }
             if let Some(dialog) = &mut app.session_dialog {
                 match event {
                     Event::Key(key) if key.kind != KeyEventKind::Release => {
@@ -3502,6 +3559,175 @@ mod tests {
                 agents: vec![],
             })
             .collect()
+    }
+
+    #[test]
+    fn master_first_in_every_sort_preserves_navigation() {
+        for sort in [Sort::Name, Sort::Activity, Sort::Status] {
+            for reverse in [false, true] {
+                let mut app = App::new(Config {
+                    view: View::All,
+                    expand: Expand::Sessions,
+                    sort,
+                    ..Config::default()
+                });
+                app.panes = tracked_panes();
+                for (i, name) in ["alpha", "beta", "z-master"].into_iter().enumerate() {
+                    app.panes[i].session = format!("${i}");
+                    app.panes[i].session_name = name.into();
+                    app.panes[i].activity = i as u64;
+                }
+                app.panes[0].agents[0].state = State::Running;
+                app.panes[1].agents[0].state = State::Input;
+                app.reverse = reverse;
+                app.config.messaging.master_project = "absent".into();
+                app.rebuild();
+                let ordinary: Vec<_> = app
+                    .rows
+                    .iter()
+                    .filter(|row| row.label != "z-master")
+                    .map(|row| row.label.clone())
+                    .collect();
+                app.selected = app.rows.iter().position(|row| row.label == "beta").unwrap();
+                app.config.messaging.master_project = "z-master".into();
+                app.rebuild();
+                assert_eq!(app.rows[0].label, "z-master");
+                assert_eq!(app.rows[app.selected].label, "beta");
+                assert_eq!(
+                    app.rows[1..]
+                        .iter()
+                        .map(|row| row.label.clone())
+                        .collect::<Vec<_>>(),
+                    ordinary
+                );
+                app.focus_master();
+                assert_eq!(app.rows[app.selected].label, "z-master");
+                app.move_project(1);
+                let navigated = app.rows[app.selected].key.clone();
+                app.rebuild();
+                assert_eq!(app.rows[app.selected].key, navigated);
+            }
+        }
+    }
+
+    #[test]
+    fn focus_master_cancels_modes_clears_filters_and_reports_absence() {
+        let mut app = App::new(Config::default());
+        app.panes = panes();
+        app.config.messaging.master_project = "project".into();
+        for mode in [
+            Mode::Normal,
+            Mode::Search,
+            Mode::Rename("unsubmitted".into()),
+            Mode::Help,
+        ] {
+            app.mode = mode;
+            app.focus = Focus::History;
+            app.query = "no match".into();
+            app.attention_only = true;
+            app.agent_filter = View::Codex;
+            app.focus_master();
+            assert!(matches!(app.mode, Mode::Normal));
+            assert!(app.focus == Focus::Tree);
+            assert_eq!(app.rows[app.selected].label, "project");
+            assert!(app.query.is_empty());
+            assert!(app.agent_filter == View::All);
+            assert!(!app.attention_only);
+        }
+        app.begin_jump("a".into());
+        app.focus_master();
+        assert!(matches!(app.mode, Mode::Normal));
+        app.config.messaging.master_project = "missing-master".into();
+        let selected = app.rows[app.selected].key.clone();
+        app.focus_master();
+        assert!(app.error.contains("missing-master"));
+        assert_eq!(app.rows[app.selected].key, selected);
+        assert!(!app.rows.iter().any(|row| row.label == "missing-master"));
+    }
+
+    #[test]
+    fn focus_master_preserves_pending_mutations_and_their_receipts() {
+        let tmux = Tmux {
+            socket: "/unused".into(),
+        };
+        for kind in 0..3 {
+            let mut app = App::new(Config {
+                view: View::All,
+                ..Config::default()
+            });
+            app.config.messaging.master_project = "project".into();
+            app.panes = panes();
+            app.query = "project".into();
+            app.focus = Focus::History;
+            app.rebuild();
+            match kind {
+                0 => {
+                    let (sender, receiver) = mpsc::channel();
+                    let mut dialog = crate::session_ui::Dialog::new("/tmp".into());
+                    dialog.set_pending_for_test(receiver);
+                    app.session_dialog = Some(dialog);
+                    app.focus_master();
+                    let dialog = app
+                        .session_dialog
+                        .as_mut()
+                        .expect("pending session was dismissed");
+                    sender.send(Err("receipt-kept".into())).unwrap();
+                    assert_eq!(dialog.poll().unwrap().unwrap_err(), "receipt-kept");
+                    assert!(!dialog.key(
+                        crossterm::event::KeyEvent::new(KeyCode::Enter, KeyModifiers::empty()),
+                        &app.config.keys,
+                        &tmux,
+                    ));
+                    assert!(!dialog.busy(), "uncertain creation was dispatched again");
+                }
+                1 => {
+                    let (sender, receiver) = mpsc::channel();
+                    let mut dialog =
+                        crate::launch_ui::Dialog::new("project".into(), "/tmp".into(), vec![]);
+                    dialog.set_pending_for_test(receiver);
+                    app.launch_dialog = Some(dialog);
+                    app.focus_master();
+                    let dialog = app
+                        .launch_dialog
+                        .as_mut()
+                        .expect("pending launch was dismissed");
+                    sender.send(Err("receipt-kept".into())).unwrap();
+                    assert!(matches!(dialog.poll(), Some(Err(error)) if error == "receipt-kept"));
+                    assert!(!dialog.key(
+                        crossterm::event::KeyEvent::new(KeyCode::Enter, KeyModifiers::empty()),
+                        &app.config.keys,
+                        &tmux,
+                    ));
+                    assert!(!dialog.busy(), "uncertain launch was dispatched again");
+                }
+                _ => {
+                    app.open_schedules();
+                    let (sender, receiver) = mpsc::channel();
+                    app.schedule_manager
+                        .as_mut()
+                        .unwrap()
+                        .set_pending_for_test(receiver);
+                    app.focus_master();
+                    let manager = app
+                        .schedule_manager
+                        .as_mut()
+                        .expect("pending schedule was dismissed");
+                    sender.send(Err("receipt-kept".into())).unwrap();
+                    manager.poll();
+                    assert!(!manager.busy());
+                }
+            }
+            assert_eq!(app.query, "project", "pending shortcut changed filters");
+            assert!(app.focus == Focus::History, "pending shortcut moved focus");
+            assert!(rendered(&mut app, 160, 44).contains("receipt-kept"));
+            // A subsequent, explicit shortcut can dismiss the completed result.
+            app.focus_master();
+            assert!(app.session_dialog.is_none());
+            assert!(app.launch_dialog.is_none());
+            assert!(app.schedule_manager.is_none());
+            assert!(app.focus == Focus::Tree);
+            assert_eq!(app.rows[app.selected].label, "project");
+        }
     }
 
     fn tracked_panes() -> Vec<Pane> {

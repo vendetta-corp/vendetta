@@ -655,6 +655,13 @@ impl Tmux {
         Ok(())
     }
 
+    pub fn focus_master(&self, client: Option<&str>, project: &str) -> Result<()> {
+        let mut panes = self.panes()?;
+        crate::codex::Monitor::default().refresh(&mut panes);
+        let target = master_target(&panes, project)?;
+        self.open(client, &target)
+    }
+
     pub fn open(&self, client: Option<&str>, location: &TerminalRef) -> Result<()> {
         let physical = location.tmux()?;
         let pane = physical
@@ -1250,6 +1257,43 @@ fn validate_launch(cwd: &str, command: &[&str]) -> Result<()> {
     Ok(())
 }
 
+/// Prefer an identified agent, then a unique managed terminal, then the active
+/// public project pane. Never guess between multiple Master terminals.
+fn master_target(panes: &[Pane], project: &str) -> Result<TerminalRef> {
+    let candidates = || {
+        panes
+            .iter()
+            .filter(|pane| !pane.dead && pane.project() == project)
+    };
+    fn unique<'a>(
+        mut matches: impl Iterator<Item = &'a Pane>,
+        project: &str,
+    ) -> Result<Option<TerminalRef>> {
+        let Some(first) = matches.next() else {
+            return Ok(None);
+        };
+        ensure!(
+            matches.all(|pane| pane.server == first.server && pane.id == first.id),
+            "Master project {project:?} has multiple terminals; select one in the chooser"
+        );
+        Ok(Some(first.location()))
+    }
+    if let Some(target) = unique(candidates().filter(|pane| !pane.agents.is_empty()), project)? {
+        return Ok(target);
+    }
+    if let Some(target) = unique(
+        candidates().filter(|pane| pane.managed_project.is_some()),
+        project,
+    )? {
+        return Ok(target);
+    }
+    unique(
+        candidates().filter(|pane| pane.window_active && pane.active),
+        project,
+    )?
+    .with_context(|| format!("Master project {project:?} is not available"))
+}
+
 /// A snapshot agent is authoritative even when tmux reports a shell. Without
 /// an agent identity, only a verified empty shell is safe: a child or non-shell
 /// root can be a provider still starting, or one whose identity was lost.
@@ -1698,6 +1742,54 @@ mod tests {
             .join("\x1f"),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn master_focus_resolves_exact_public_managed_and_ambiguous_targets() {
+        let mut public = master_pane();
+        public.active = true;
+        public.window_active = true;
+        assert_eq!(
+            master_target(&[public.clone()], "configured-master").unwrap(),
+            public.location()
+        );
+        assert!(master_target(&[public.clone()], "other").is_err());
+        let mut managed = public.clone();
+        managed.server = "managed-server".into();
+        managed.id = "%9".into();
+        managed.managed_project = Some("configured-master".into());
+        managed.session_name = "private-storage".into();
+        assert_eq!(
+            master_target(&[public.clone(), managed.clone()], "configured-master").unwrap(),
+            managed.location()
+        );
+        let mut duplicate = managed.clone();
+        duplicate.id = "%10".into();
+        assert!(master_target(&[managed.clone(), duplicate], "configured-master").is_err());
+        public.agents.push(Agent {
+            provider: "omp".into(),
+            title: "Existing Master".into(),
+            pid: 100,
+            session_id: "master-thread".into(),
+            state: crate::codex::State::Running,
+            detail: String::new(),
+            updated_ms: 1,
+            source: "hook".into(),
+            question_pending: false,
+        });
+        assert_eq!(
+            master_target(&[public.clone(), managed.clone()], "configured-master").unwrap(),
+            public.location()
+        );
+        managed.agents = public.agents.clone();
+        assert!(master_target(&[public.clone(), managed.clone()], "configured-master").is_err());
+        managed.dead = true;
+        assert_eq!(
+            master_target(&[public.clone(), managed], "configured-master").unwrap(),
+            public.location()
+        );
+        public.dead = true;
+        assert!(master_target(&[public], "configured-master").is_err());
     }
 
     #[test]

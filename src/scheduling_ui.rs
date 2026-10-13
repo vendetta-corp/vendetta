@@ -114,6 +114,14 @@ impl Manager {
     pub(crate) fn busy(&self) -> bool {
         self.pending.is_some()
     }
+    #[cfg(test)]
+    pub(crate) fn set_pending_for_test(
+        &mut self,
+        receiver: mpsc::Receiver<Result<serde_json::Value, String>>,
+    ) {
+        self.pending = Some(receiver);
+    }
+
     fn send(&mut self, socket: &Path, command: Command) {
         let socket = socket.to_owned();
         let expected = self.record.clone().filter(|_| {

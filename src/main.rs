@@ -49,7 +49,7 @@ struct Cli {
     #[arg(long, global = true)]
     socket: Option<PathBuf>,
     /// Originating tmux client (set by the popup binding).
-    #[arg(long)]
+    #[arg(long, global = true)]
     client: Option<String>,
     /// Override ~/.config/muxscope/config.toml.
     #[arg(long)]
@@ -76,6 +76,8 @@ enum Action {
     Mcp,
     /// Start the configured Master through the shared guarded managed launcher.
     MasterStart,
+    /// Open the existing configured Master terminal without launching an agent.
+    MasterFocus,
     /// Manage native UTC cron and one-time schedules and their Muxscope worker.
     Schedule {
         #[command(subcommand)]
@@ -181,6 +183,14 @@ fn main() -> Result<()> {
             Ok(())
         }
         Some(Action::Mcp) => mcp::run(tmux),
+        Some(Action::MasterFocus) => {
+            if let Some(client) = cli.client.as_deref()
+                && visibility::forward_master(&tmux, client)?
+            {
+                return Ok(());
+            }
+            tmux.focus_master(cli.client.as_deref(), &config.messaging.master_project)
+        }
         Some(Action::MasterStart) => {
             anyhow::ensure!(
                 master_start::project(&tmux.socket)?
