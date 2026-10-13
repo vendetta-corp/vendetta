@@ -89,6 +89,8 @@ struct Cursor {
     awaiting_user_since_ms: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     reminder_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    claude_final: Option<(String, u64)>,
 }
 
 const MAX_FINAL_TEXT_BYTES: usize = 1024 * 1024;
@@ -197,10 +199,15 @@ pub(crate) fn read_final(reference: &FinalReference) -> Result<String> {
         }
         let value: Value =
             serde_json::from_slice(&line).context("Invalid final transcript record")?;
+        if reference.provider == "claude" {
+            validate_claude_record(&value, &reference.session_id)?;
+        }
         let id = if reference.provider == "codex" {
             value["payload"]["id"]
                 .as_str()
                 .or_else(|| value["id"].as_str())
+        } else if reference.provider == "claude" {
+            value["uuid"].as_str()
         } else {
             value["id"].as_str()
         };
@@ -215,7 +222,7 @@ pub(crate) fn read_final(reference: &FinalReference) -> Result<String> {
                     && reference.record_digest(&line) == reference.digest,
                 "Final record changed"
             );
-            let (content, text_type) = if reference.provider == "omp" {
+            let (content, text_type) = if matches!(reference.provider.as_str(), "omp" | "claude") {
                 (&value["message"]["content"], "text")
             } else {
                 (&value["payload"]["content"], "output_text")
@@ -237,6 +244,7 @@ pub(crate) fn read_final(reference: &FinalReference) -> Result<String> {
             let message = match reference.provider.as_str() {
                 "omp" => parse_omp(&value, offset, hash_bytes(&line), None, 0)?,
                 "codex" => parse_codex(&value, offset, hash_bytes(&line)),
+                "claude" => parse_claude(&value, 0)?,
                 _ => None,
             }
             .context("Referenced record is not a final answer")?;
@@ -263,10 +271,10 @@ pub(crate) fn read_final(reference: &FinalReference) -> Result<String> {
 }
 
 pub(crate) fn supports(provider: &str) -> bool {
-    matches!(provider, "omp" | "codex")
+    matches!(provider, "omp" | "codex" | "claude")
 }
 
-/// Reserve a reply baseline before input when OMP has not created its transcript.
+/// Reserve a reply baseline before input when OMP/Claude has no transcript yet.
 /// A later file must contain a new real user record before any replies are exported.
 pub(crate) fn prepare_input(
     provider: &str,
@@ -277,23 +285,35 @@ pub(crate) fn prepare_input(
     let since = chrono::Utc::now().timestamp_millis();
     match read(provider, session_id, conversation, hint, None) {
         Ok(result) => Ok(result.cursor),
-        Err(error) if provider == "omp" && missing_file(&error) => encode_cursor(&Cursor {
-            v: 2,
-            conversation: conversation.into(),
-            provider: provider.into(),
-            session_id: session_id.into(),
-            path_hash: 0,
-            device: 0,
-            inode: 0,
-            offset: 0,
-            anchor: 0,
-            text_offset: 0,
-            line_hash: None,
-            awaiting_user_since_ms: Some(since),
-            reminder_key: None,
-        }),
+        Err(error) if matches!(provider, "omp" | "claude") && missing_file(&error) => {
+            deferred_cursor(provider, session_id, conversation, since)
+        }
         Err(error) => Err(error),
     }
+}
+
+fn deferred_cursor(
+    provider: &str,
+    session_id: &str,
+    conversation: &str,
+    since: i64,
+) -> Result<String> {
+    encode_cursor(&Cursor {
+        v: 2,
+        conversation: conversation.into(),
+        provider: provider.into(),
+        session_id: session_id.into(),
+        path_hash: 0,
+        device: 0,
+        inode: 0,
+        offset: 0,
+        anchor: 0,
+        text_offset: 0,
+        line_hash: None,
+        awaiting_user_since_ms: Some(since),
+        reminder_key: None,
+        claude_final: None,
+    })
 }
 
 fn missing_file(error: &anyhow::Error) -> bool {
@@ -338,6 +358,8 @@ pub(crate) fn read(
             "Cursor belongs to another conversation"
         );
     }
+    let initial_claude_baseline =
+        (provider == "claude" && supplied.is_none()).then(|| chrono::Utc::now().timestamp_millis());
     let source = (|| -> Result<_> {
         let path = tmux::resolve_session_file(provider, session_id, hint)?.ok_or_else(|| {
             std::io::Error::new(
@@ -358,6 +380,21 @@ pub(crate) fn read(
         {
             return Ok(ReadResult {
                 cursor: encode_cursor(supplied.as_ref().unwrap())?,
+                messages: Vec::new(),
+                supported: true,
+                has_more: false,
+                reset: false,
+                path: None,
+            });
+        }
+        Err(error) if initial_claude_baseline.is_some() && missing_file(&error) => {
+            return Ok(ReadResult {
+                cursor: deferred_cursor(
+                    provider,
+                    session_id,
+                    conversation,
+                    initial_claude_baseline.unwrap(),
+                )?,
                 messages: Vec::new(),
                 supported: true,
                 has_more: false,
@@ -452,6 +489,7 @@ pub(crate) fn read(
         line_hash: scan.line_hash,
         awaiting_user_since_ms: scan.awaiting_user_since_ms,
         reminder_key: scan.reminder_key,
+        claude_final: scan.claude_final,
     })?;
     Ok(ReadResult {
         cursor,
@@ -699,6 +737,9 @@ fn baseline_progress(
     let mut turn_start = None;
     for line in bytes[first..=last].split_inclusive(|byte| *byte == b'\n') {
         if let Ok(value) = serde_json::from_slice::<Value>(line) {
+            if provider == "claude" {
+                validate_claude_record(&value, &cursor.session_id)?;
+            }
             if progress_turn(provider, &value, offset, cursor) {
                 turn_start = Some(offset);
             }
@@ -739,6 +780,9 @@ fn scan_progress(
             break;
         }
         if let Ok(value) = serde_json::from_slice::<Value>(&line) {
+            if provider == "claude" {
+                validate_claude_record(&value, &cursor.session_id)?;
+            }
             // Append before applying a closing boundary: a completed OMP
             // assistant record may contain reasoning as well as its final.
             // Previously closed turns must never admit stray later records.
@@ -766,6 +810,7 @@ fn scan_progress(
 // The scheduler still verifies ownership of the key before suppressing output.
 fn reminder_boundary(provider: &str, value: &Value) -> Option<Option<String>> {
     let content = match provider {
+        "claude" if claude_user(value) => &value["message"]["content"],
         "omp"
             if value["type"] == "message"
                 && value["message"]["role"] == "user"
@@ -837,6 +882,8 @@ fn baseline_reminder(file: &mut File, len: u64, provider: &str) -> Result<Option
                             value["message"]["stopReason"].as_str(),
                             Some("stop" | "length")
                         )
+                } else if provider == "claude" {
+                    claude_final(&value)
                 } else {
                     value["payload"]["role"] == "assistant"
                         && value["payload"]["phase"] == "final_answer"
@@ -857,6 +904,13 @@ fn progress_turn(provider: &str, value: &Value, offset: u64, cursor: &mut Progre
     }
     let mut next = None;
     match provider {
+        "claude" if claude_root(value) => {
+            if claude_user(value) {
+                next = value["uuid"].as_str().map(str::to_owned);
+            } else if claude_final(value) {
+                cursor.closed = true;
+            }
+        }
         "omp" if value["type"] == "message" => {
             let message = &value["message"];
             if message["role"] == "user" && message["synthetic"] != true {
@@ -907,6 +961,20 @@ fn progress_turn(provider: &str, value: &Value, offset: u64, cursor: &mut Progre
 
 fn append_progress(provider: &str, value: &Value, text: &mut String, selected: ProgressContent) {
     let (blocks, text_type, thinking_type, commentary) = match provider {
+        "claude"
+            if claude_root(value)
+                && value["type"] == "assistant"
+                && value["message"]["role"] == "assistant" =>
+        {
+            let Some(blocks) = value["message"]["content"].as_array() else {
+                return;
+            };
+            let commentary = value["message"]["stop_reason"] == "tool_use";
+            if !claude_final(value) && !commentary {
+                return;
+            }
+            (blocks, "text", "thinking", commentary)
+        }
         "omp" if value["type"] == "message" => {
             let message = &value["message"];
             let Some(blocks) = message["content"].as_array() else {
@@ -950,7 +1018,7 @@ fn append_progress(provider: &str, value: &Value, text: &mut String, selected: P
     let mut commentary_started = false;
     for block in blocks {
         if selected.reasoning && !thinking_type.is_empty() && block["type"] == thinking_type {
-            let field = if provider == "omp" {
+            let field = if matches!(provider, "omp" | "claude") {
                 "thinking"
             } else {
                 "text"
@@ -1054,6 +1122,7 @@ struct Scan {
     has_more: bool,
     awaiting_user_since_ms: Option<i64>,
     reminder_key: Option<String>,
+    claude_final: Option<(String, u64)>,
 }
 
 fn baseline(file: &mut File, len: u64, provider: &str) -> Result<Scan> {
@@ -1065,6 +1134,7 @@ fn baseline(file: &mut File, len: u64, provider: &str) -> Result<Scan> {
         has_more: false,
         awaiting_user_since_ms: None,
         reminder_key: baseline_reminder(file, len, provider)?,
+        claude_final: None,
     })
 }
 
@@ -1089,6 +1159,7 @@ fn scan(
         has_more: false,
         awaiting_user_since_ms: cursor.awaiting_user_since_ms,
         reminder_key: cursor.reminder_key.clone(),
+        claude_final: cursor.claude_final.clone(),
     };
     let mut text_bytes = 0;
     let mut image_bytes = 0;
@@ -1125,6 +1196,21 @@ fn scan(
             return Ok(None);
         }
         let value = serde_json::from_slice::<Value>(&line).ok();
+        if provider == "claude" {
+            let value = value.as_ref().context("Invalid Claude transcript record")?;
+            validate_claude_record(value, &cursor.session_id)?;
+            if claude_final(value)
+                && let Some((id, digest)) = &result.claude_final
+                && value["uuid"] == id.as_str()
+            {
+                ensure!(
+                    *digest == line_hash,
+                    "Claude final UUID was reused with different content"
+                );
+                result.offset += count as u64;
+                continue;
+            }
+        }
         match value.as_ref() {
             Some(value) => {
                 if let Some(key) = reminder_boundary(provider, value) {
@@ -1135,10 +1221,11 @@ fn scan(
         }
         if let Some(since) = result.awaiting_user_since_ms {
             let user = value.as_ref().is_some_and(|value| {
-                provider == "omp"
+                ((provider == "omp"
                     && value["type"] == "message"
                     && value["message"]["role"] == "user"
-                    && value["message"]["synthetic"] != true
+                    && value["message"]["synthetic"] != true)
+                    || (provider == "claude" && claude_user(value)))
                     && value["timestamp"]
                         .as_str()
                         .and_then(|timestamp| chrono::DateTime::parse_from_rfc3339(timestamp).ok())
@@ -1237,6 +1324,12 @@ fn scan(
             }
             if is_final {
                 result.reminder_key = None;
+                if provider == "claude" {
+                    result.claude_final = Some((
+                        value.as_ref().unwrap()["uuid"].as_str().unwrap().to_owned(),
+                        line_hash,
+                    ));
+                }
             }
         } else {
             ensure!(
@@ -1276,6 +1369,7 @@ fn parse_message(
         }
         "omp" => parse_omp(value, line_start, line_hash, blob_root, text_end)?,
         "codex" => parse_codex(value, line_start, line_hash),
+        "claude" => parse_claude(value, text_end)?,
         _ => None,
     };
     if let Some(message) = &mut message
@@ -1289,6 +1383,131 @@ fn parse_message(
     Ok(message.map(|message| ParsedMessage {
         message,
         is_final: !is_tool_image,
+    }))
+}
+
+// Claude's queue records are not input boundaries. Tool results are persisted
+// as user messages too; only real root text/image input opens a turn.
+fn claude_root(value: &Value) -> bool {
+    value["isSidechain"] == false
+        && value["sessionId"].as_str().is_some_and(|id| !id.is_empty())
+        && value["uuid"]
+            .as_str()
+            .is_some_and(|id| !id.is_empty() && id.len() <= MAX_MESSAGE_ID_BYTES)
+}
+
+fn claude_user(value: &Value) -> bool {
+    claude_root(value)
+        && value["type"] == "user"
+        && value["message"]["role"] == "user"
+        && value["isMeta"] != true
+        && value["isCompactSummary"] != true
+        && (value["message"]["content"].is_string()
+            || value["message"]["content"]
+                .as_array()
+                .is_some_and(|blocks| {
+                    !blocks.is_empty()
+                        && blocks
+                            .iter()
+                            .all(|block| matches!(block["type"].as_str(), Some("text" | "image")))
+                }))
+}
+
+fn claude_final(value: &Value) -> bool {
+    claude_root(value)
+        && value["type"] == "assistant"
+        && value["message"]["role"] == "assistant"
+        && matches!(
+            value["message"]["stop_reason"].as_str(),
+            Some("end_turn" | "stop_sequence" | "max_tokens")
+        )
+        && value["message"]["content"]
+            .as_array()
+            .is_some_and(|blocks| !blocks.iter().any(|block| block["type"] == "tool_use"))
+}
+
+// Validate each newly consumed record; never rescan an unbounded history or
+// infer ownership from the filename alone.
+fn validate_claude_record(value: &Value, session_id: &str) -> Result<()> {
+    ensure!(
+        value["sessionId"]
+            .as_str()
+            .is_none_or(|id| id == session_id),
+        "Claude record belongs to another session"
+    );
+    if matches!(value["type"].as_str(), Some("user" | "assistant")) && value["isSidechain"] != true
+    {
+        ensure!(
+            claude_root(value) && value["sessionId"] == session_id,
+            "Claude root record has no exact identity"
+        );
+    }
+    Ok(())
+}
+
+fn parse_claude(value: &Value, text_end: usize) -> Result<Option<Message>> {
+    if !claude_final(value) {
+        return Ok(None);
+    }
+    let content = value["message"]["content"].as_array().unwrap();
+    let text = content
+        .iter()
+        .filter(|block| block["type"] == "text")
+        .filter_map(|block| block["text"].as_str())
+        .collect::<String>();
+    let image_count = content
+        .iter()
+        .filter(|block| block["type"] == "image")
+        .count();
+    ensure!(
+        image_count <= MAX_IMAGES,
+        "Claude message exceeds the ten-image limit"
+    );
+    if text.trim().is_empty() && image_count == 0 {
+        return Ok(None);
+    }
+    let mut images = Vec::new();
+    if text_end != 0 && text.len() <= text_end {
+        for block in content.iter().filter(|block| block["type"] == "image") {
+            let source = &block["source"];
+            ensure!(
+                source["type"] == "base64",
+                "Unsupported Claude image source"
+            );
+            let mime = source["media_type"]
+                .as_str()
+                .context("Claude image has no media type")?;
+            ensure!(
+                matches!(mime, "image/png" | "image/jpeg" | "image/webp"),
+                "Claude image must be JPEG, PNG, or WebP"
+            );
+            let data = source["data"]
+                .as_str()
+                .context("Claude image has no data")?;
+            ensure!(
+                !data.is_empty() && data.len() <= MAX_IMAGE_BASE64_BYTES,
+                "Claude image exceeds the 8 MiB limit or is empty"
+            );
+            let bytes = STANDARD
+                .decode(data)
+                .context("Invalid Claude image base64")?;
+            ensure!(
+                !bytes.is_empty() && bytes.len() <= MAX_IMAGE_BYTES,
+                "Claude image exceeds the 8 MiB limit or is empty"
+            );
+            images.push(MessageImage {
+                mime_type: mime.to_owned(),
+                data: data.to_owned(),
+            });
+        }
+    }
+    Ok(Some(Message {
+        id: value["uuid"].as_str().unwrap().to_owned(),
+        text,
+        images,
+        image_refs: Vec::new(),
+        final_reference: None,
+        reminder_key: None,
     }))
 }
 
@@ -1716,10 +1935,19 @@ fn decode_cursor(value: &str) -> Result<Cursor> {
     );
     ensure!(
         cursor.awaiting_user_since_ms.is_none()
-            || (cursor.provider == "omp"
+            || (matches!(cursor.provider.as_str(), "omp" | "claude")
                 && cursor.text_offset == 0
                 && cursor.awaiting_user_since_ms.is_some_and(|since| since > 0)),
         "Invalid deferred transcript baseline"
+    );
+    ensure!(
+        cursor
+            .claude_final
+            .as_ref()
+            .is_none_or(|(id, _)| cursor.provider == "claude"
+                && !id.is_empty()
+                && id.len() <= MAX_MESSAGE_ID_BYTES),
+        "Invalid Claude final cursor identity"
     );
     Ok(cursor)
 }
@@ -1729,6 +1957,537 @@ mod tests {
     use super::*;
     use serde_json::json;
     use std::io::Write;
+
+    const CLAUDE_SESSION: &str = "977e0895-9d0d-429f-976b-2241cf573f0a";
+
+    // Shape captured from Claude Code 2.1.226's isolated native JSONL probe.
+    fn claude_record(cwd: &Path, id: &str, role: &str, stop: &str, content: Value) -> Value {
+        json!({
+            "parentUuid": "1bbdaa26-3210-458a-957e-5b0f01dc5790",
+            "isSidechain": false, "type": role, "uuid": id,
+            "timestamp": "2026-10-13T17:31:26.830Z",
+            "cwd": cwd, "sessionId": CLAUDE_SESSION, "version": "2.1.226",
+            "message": {"id": "msg_probe", "type": "message", "role": role,
+                "content": content, "stop_reason": stop}
+        })
+    }
+
+    fn claude_file(dir: &Path) -> (PathBuf, File) {
+        let path = dir.join(format!("{CLAUDE_SESSION}.jsonl"));
+        let mut file = File::create(&path).unwrap();
+        writeln!(
+            file,
+            "{}",
+            json!({"type":"queue-operation","operation":"enqueue",
+            "sessionId":CLAUDE_SESSION,"content":"PRIVATE_INPUT"})
+        )
+        .unwrap();
+        writeln!(
+            file,
+            "{}",
+            claude_record(dir, "user-initial", "user", "", json!("PRIVATE_INPUT"))
+        )
+        .unwrap();
+        (path, file)
+    }
+
+    #[test]
+    fn claude_native_finals_fragment_reference_and_resume_without_replay() {
+        let dir = tempfile::tempdir().unwrap();
+        let (path, mut file) = claude_file(dir.path());
+        let old = claude_record(
+            dir.path(),
+            "old",
+            "assistant",
+            "end_turn",
+            json!([{"type":"text","text":"historical"}]),
+        );
+        writeln!(file, "{old}").unwrap();
+        let base = read("claude", CLAUDE_SESSION, "conversation", Some(&path), None).unwrap();
+        assert!(base.supported && base.messages.is_empty());
+        let text = format!(
+            "**Markdown**\n{}\n[photo](https://example.com/image.png)",
+            "界".repeat(MAX_TEXT_BYTES / 2)
+        );
+        let record = claude_record(
+            dir.path(),
+            "b98bc46e-7b95-44bf-b6d5-ee20249f3066",
+            "assistant",
+            "end_turn",
+            json!([
+                {"type":"thinking","thinking":"PRIVATE_REASONING"},
+                {"type":"text","text":text}
+            ]),
+        );
+        writeln!(file, "{record}").unwrap();
+        let first = read(
+            "claude",
+            CLAUDE_SESSION,
+            "conversation",
+            Some(&path),
+            Some(&base.cursor),
+        )
+        .unwrap();
+        assert!(first.has_more);
+        assert!(first.messages[0].final_reference.is_none());
+        assert!(first.messages[0].image_refs.is_empty());
+        let last = read(
+            "claude",
+            CLAUDE_SESSION,
+            "conversation",
+            Some(&path),
+            Some(&first.cursor),
+        )
+        .unwrap();
+        assert_eq!(
+            format!("{}{}", first.messages[0].text, last.messages[0].text),
+            text
+        );
+        assert_ne!(first.messages[0].id, last.messages[0].id);
+        let reference = last.messages[0].final_reference.as_ref().unwrap();
+        assert_eq!(read_final(reference).unwrap(), text);
+        let resumed = read(
+            "claude",
+            CLAUDE_SESSION,
+            "conversation",
+            Some(&path),
+            Some(&last.cursor),
+        )
+        .unwrap();
+        assert!(resumed.messages.is_empty());
+        writeln!(file, "{record}").unwrap();
+        let duplicate = read(
+            "claude",
+            CLAUDE_SESSION,
+            "conversation",
+            Some(&path),
+            Some(&resumed.cursor),
+        )
+        .unwrap();
+        assert!(duplicate.messages.is_empty());
+        let mut changed = record;
+        changed["message"]["content"] = json!([{"type":"text","text":"changed"}]);
+        writeln!(file, "{changed}").unwrap();
+        assert!(
+            read(
+                "claude",
+                CLAUDE_SESSION,
+                "conversation",
+                Some(&path),
+                Some(&duplicate.cursor)
+            )
+            .is_err()
+        );
+        assert!(
+            read(
+                "claude",
+                CLAUDE_SESSION,
+                "different",
+                Some(&path),
+                Some(&last.cursor)
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn claude_filters_private_records_and_accepts_only_native_final_images() {
+        let dir = tempfile::tempdir().unwrap();
+        let (path, mut file) = claude_file(dir.path());
+        let base = read("claude", CLAUDE_SESSION, "c", Some(&path), None).unwrap();
+        for stop in ["tool_use", "", "error", "pause_turn"] {
+            let record = claude_record(
+                dir.path(),
+                &format!("intermediate-{stop}"),
+                "assistant",
+                stop,
+                json!([{"type":"text","text":"PRIVATE_INTERMEDIATE"},
+                    {"type":"tool_use","input":{"secret":"PRIVATE_TOOL"}}]),
+            );
+            writeln!(file, "{record}").unwrap();
+        }
+        let mut side = claude_record(
+            dir.path(),
+            "side",
+            "assistant",
+            "end_turn",
+            json!([{"type":"text","text":"PRIVATE_SIDECHAIN"}]),
+        );
+        side["isSidechain"] = json!(true);
+        writeln!(file, "{side}").unwrap();
+        writeln!(
+            file,
+            "{}",
+            claude_record(
+                dir.path(),
+                "tool-result",
+                "user",
+                "",
+                json!([{"type":"tool_result","content":[{"type":"image",
+                "source":{"type":"base64","media_type":"image/png","data":"invalid"}}]}])
+            )
+        )
+        .unwrap();
+        for stop in ["end_turn", "stop_sequence", "max_tokens"] {
+            writeln!(
+                file,
+                "{}",
+                claude_record(
+                    dir.path(),
+                    stop,
+                    "assistant",
+                    stop,
+                    json!([{"type":"text","text":stop},{"type":"image",
+                    "source":{"type":"base64","media_type":"image/png","data":PNG}}])
+                )
+            )
+            .unwrap();
+        }
+        let result = read(
+            "claude",
+            CLAUDE_SESSION,
+            "c",
+            Some(&path),
+            Some(&base.cursor),
+        )
+        .unwrap();
+        assert_eq!(result.messages.len(), 3);
+        for message in &result.messages {
+            assert!(!message.text.contains("PRIVATE"));
+            assert_eq!(message.images.len(), 1);
+            assert_eq!(message.images[0].data, PNG);
+        }
+        let mut foreign = claude_record(
+            dir.path(),
+            "foreign",
+            "assistant",
+            "end_turn",
+            json!([{"type":"text","text":"PRIVATE_FOREIGN"}]),
+        );
+        foreign["sessionId"] = json!("00000000-0000-0000-0000-000000000000");
+        writeln!(file, "{foreign}").unwrap();
+        assert!(
+            read(
+                "claude",
+                CLAUDE_SESSION,
+                "c",
+                Some(&path),
+                Some(&result.cursor)
+            )
+            .is_err()
+        );
+        let invalid = claude_record(
+            dir.path(),
+            "bad-image",
+            "assistant",
+            "end_turn",
+            json!([{"type":"image","source":{"type":"url","url":"https://example.com/private"}}]),
+        );
+        assert!(parse_claude(&invalid, MAX_TEXT_BYTES).is_err());
+        assert!(parse_claude(&invalid, 0).unwrap().is_some());
+    }
+
+    #[test]
+    fn claude_deferred_baseline_requires_fresh_real_root_user() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(format!("{CLAUDE_SESSION}.jsonl"));
+        let initial = read("claude", CLAUDE_SESSION, "c", Some(&path), None).unwrap();
+        assert!(initial.supported && initial.messages.is_empty() && !initial.reset);
+        assert!(initial.path.is_none());
+        let base = initial.cursor;
+        let since = decode_cursor(&base)
+            .unwrap()
+            .awaiting_user_since_ms
+            .unwrap();
+        assert!(
+            read("claude", CLAUDE_SESSION, "c", Some(&path), Some(&base))
+                .unwrap()
+                .messages
+                .is_empty()
+        );
+        let mut file = File::create(&path).unwrap();
+        let mut old = claude_record(dir.path(), "old-user", "user", "", json!("private"));
+        old["timestamp"] = json!(
+            chrono::DateTime::from_timestamp_millis(since - 1)
+                .unwrap()
+                .to_rfc3339()
+        );
+        writeln!(file, "{old}").unwrap();
+        writeln!(
+            file,
+            "{}",
+            claude_record(
+                dir.path(),
+                "old-reply",
+                "assistant",
+                "end_turn",
+                json!([{"type":"text","text":"old"}])
+            )
+        )
+        .unwrap();
+        let waiting = read("claude", CLAUDE_SESSION, "c", Some(&path), Some(&base)).unwrap();
+        assert!(waiting.messages.is_empty());
+        let mut user = old;
+        user["uuid"] = json!("new-user");
+        user["timestamp"] = json!(
+            chrono::DateTime::from_timestamp_millis(since + 1)
+                .unwrap()
+                .to_rfc3339()
+        );
+        user["message"]["content"] = json!([{"type":"tool_result","content":"PRIVATE"}]);
+        writeln!(file, "{user}").unwrap();
+        writeln!(
+            file,
+            "{}",
+            claude_record(
+                dir.path(),
+                "tool-reply",
+                "assistant",
+                "end_turn",
+                json!([{"type":"text","text":"not authorized"}])
+            )
+        )
+        .unwrap();
+        user["uuid"] = json!("real-user");
+        user["message"]["content"] = json!("new private input");
+        writeln!(file, "{user}").unwrap();
+        writeln!(
+            file,
+            "{}",
+            claude_record(
+                dir.path(),
+                "new-reply",
+                "assistant",
+                "end_turn",
+                json!([{"type":"text","text":"new"}])
+            )
+        )
+        .unwrap();
+        let reply = read(
+            "claude",
+            CLAUDE_SESSION,
+            "c",
+            Some(&path),
+            Some(&waiting.cursor),
+        )
+        .unwrap();
+        assert_eq!(reply.messages.len(), 1);
+        assert_eq!(reply.messages[0].text, "new");
+    }
+
+    #[test]
+    fn claude_progress_is_opt_in_and_tracks_real_user_and_final_boundaries() {
+        for commentary in [false, true] {
+            for reasoning in [false, true] {
+                let dir = tempfile::tempdir().unwrap();
+                let (path, mut file) = claude_file(dir.path());
+                let selected = ProgressContent {
+                    commentary,
+                    reasoning,
+                };
+                let base = read_progress(
+                    "claude",
+                    CLAUDE_SESSION,
+                    "c",
+                    Some(&path),
+                    None,
+                    false,
+                    selected,
+                )
+                .unwrap();
+                assert!(base.text.is_empty());
+                writeln!(
+                    file,
+                    "{}",
+                    claude_record(
+                        dir.path(),
+                        "step",
+                        "assistant",
+                        "tool_use",
+                        json!([{"type":"thinking","thinking":"selected reasoning"},
+                        {"type":"text","text":"selected commentary"},
+                        {"type":"tool_use","input":{"secret":"PRIVATE_TOOL"}}])
+                    )
+                )
+                .unwrap();
+                writeln!(
+                    file,
+                    "{}",
+                    claude_record(
+                        dir.path(),
+                        "tool",
+                        "user",
+                        "",
+                        json!([{"type":"tool_result","content":"PRIVATE_TOOL_RESULT"}])
+                    )
+                )
+                .unwrap();
+                let delta = read_progress(
+                    "claude",
+                    CLAUDE_SESSION,
+                    "c",
+                    Some(&path),
+                    Some(&base.cursor),
+                    false,
+                    selected,
+                )
+                .unwrap();
+                assert_eq!(delta.text.contains("selected commentary"), commentary);
+                assert_eq!(delta.text.contains("> selected reasoning"), reasoning);
+                assert!(!delta.text.contains("PRIVATE"));
+                assert_eq!(base.turn_id, delta.turn_id);
+                writeln!(
+                    file,
+                    "{}",
+                    claude_record(
+                        dir.path(),
+                        "done",
+                        "assistant",
+                        "end_turn",
+                        json!([{"type":"text","text":"final, not commentary"}])
+                    )
+                )
+                .unwrap();
+                writeln!(
+                    file,
+                    "{}",
+                    claude_record(
+                        dir.path(),
+                        "stray",
+                        "assistant",
+                        "tool_use",
+                        json!([{"type":"text","text":"stray"}])
+                    )
+                )
+                .unwrap();
+                let closed = read_progress(
+                    "claude",
+                    CLAUDE_SESSION,
+                    "c",
+                    Some(&path),
+                    Some(&delta.cursor),
+                    false,
+                    selected,
+                )
+                .unwrap();
+                assert!(closed.text.is_empty());
+                writeln!(
+                    file,
+                    "{}",
+                    claude_record(dir.path(), "next", "user", "", json!("PRIVATE"))
+                )
+                .unwrap();
+                let next = read_progress(
+                    "claude",
+                    CLAUDE_SESSION,
+                    "c",
+                    Some(&path),
+                    Some(&closed.cursor),
+                    false,
+                    selected,
+                )
+                .unwrap();
+                assert_ne!(next.turn_id, closed.turn_id);
+            }
+        }
+    }
+
+    #[test]
+    fn claude_replacement_resets_and_invalidates_exact_final_reference() {
+        let dir = tempfile::tempdir().unwrap();
+        let (path, mut file) = claude_file(dir.path());
+        let base = read("claude", CLAUDE_SESSION, "c", Some(&path), None).unwrap();
+        writeln!(
+            file,
+            "{}",
+            claude_record(
+                dir.path(),
+                "final",
+                "assistant",
+                "end_turn",
+                json!([{"type":"text","text":"answer"}])
+            )
+        )
+        .unwrap();
+        let reply = read(
+            "claude",
+            CLAUDE_SESSION,
+            "c",
+            Some(&path),
+            Some(&base.cursor),
+        )
+        .unwrap();
+        let replacement = dir.path().join("replacement");
+        fs::copy(&path, &replacement).unwrap();
+        fs::rename(&replacement, &path).unwrap();
+        let reset = read(
+            "claude",
+            CLAUDE_SESSION,
+            "c",
+            Some(&path),
+            Some(&reply.cursor),
+        )
+        .unwrap();
+        assert!(reset.reset && reset.messages.is_empty());
+        assert!(read_final(reply.messages[0].final_reference.as_ref().unwrap()).is_err());
+        let resumed = read(
+            "claude",
+            CLAUDE_SESSION,
+            "c",
+            Some(&path),
+            Some(&reset.cursor),
+        )
+        .unwrap();
+        assert!(!resumed.reset && resumed.messages.is_empty());
+    }
+
+    #[test]
+    fn claude_large_history_is_incremental_and_reread_is_exact() {
+        let dir = tempfile::tempdir().unwrap();
+        let (path, mut file) = claude_file(dir.path());
+        let padding = json!({"type":"queue-operation","sessionId":CLAUDE_SESSION,
+            "content":"x".repeat(1024 * 1024)})
+        .to_string();
+        for _ in 0..17 {
+            writeln!(file, "{padding}").unwrap();
+        }
+        let base = read("claude", CLAUDE_SESSION, "c", Some(&path), None).unwrap();
+        assert!(base.messages.is_empty());
+        writeln!(
+            file,
+            "{}",
+            claude_record(
+                dir.path(),
+                "large-history-final",
+                "assistant",
+                "end_turn",
+                json!([{"type":"text","text":"new final"}])
+            )
+        )
+        .unwrap();
+        let reply = read(
+            "claude",
+            CLAUDE_SESSION,
+            "c",
+            Some(&path),
+            Some(&base.cursor),
+        )
+        .unwrap();
+        assert_eq!(reply.messages.len(), 1);
+        assert_eq!(
+            read_final(reply.messages[0].final_reference.as_ref().unwrap()).unwrap(),
+            "new final"
+        );
+        let resumed = read(
+            "claude",
+            CLAUDE_SESSION,
+            "c",
+            Some(&path),
+            Some(&reply.cursor),
+        )
+        .unwrap();
+        assert!(resumed.messages.is_empty());
+    }
 
     #[test]
     fn reminder_input_correlation_survives_baseline_and_resets_on_next_user() {
@@ -3602,7 +4361,7 @@ mod tests {
             format!("{}newest", "界".repeat((MAX_PROGRESS_TEXT_BYTES - 6) / 3))
         );
         let unsupported = read_progress(
-            "claude",
+            "opencode",
             "",
             "",
             None,
@@ -5008,7 +5767,7 @@ mod tests {
 
     #[test]
     fn unsupported_providers_return_an_empty_supported_false_result() {
-        let result = read("claude", "id", "conversation", None, None).unwrap();
+        let result = read("unknown", "id", "conversation", None, None).unwrap();
         assert!(!result.supported);
         assert!(result.messages.is_empty());
         assert!(result.cursor.is_empty());

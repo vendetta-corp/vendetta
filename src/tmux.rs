@@ -446,6 +446,15 @@ impl Tmux {
             safe_session_id(&entry.session_id),
             "missing durable session identity"
         );
+        if entry.provider == "claude" {
+            let (_, cwd) =
+                session_metadata(Path::new(&entry.session_file), "claude", &entry.session_id)
+                    .context("missing exact root Claude transcript")?;
+            ensure!(
+                cwd == entry.cwd,
+                "Claude transcript working directory changed"
+            );
+        }
         let original = process_launch_path(&entry.server, pane_pid, pane_start)?;
         let mut saved = read_private_json::<SavedLaunch>(&original)?
             .context("missing durable launch arguments/environment")?;
@@ -470,7 +479,7 @@ impl Tmux {
             Some(p) => p,
             None => {
                 let output = Command::new("tmux")
-                    .args(["display-message", "-p", "#{socket_path}"])
+                    .args(["-u", "display-message", "-p", "#{socket_path}"])
                     .output()
                     .context("tmux is required")?;
                 if !output.status.success() {
@@ -522,7 +531,7 @@ impl Tmux {
 
     pub fn command(&self) -> Command {
         let mut cmd = Command::new("tmux");
-        cmd.arg("-S").arg(&self.socket);
+        cmd.args(["-u", "-S"]).arg(&self.socket);
         cmd
     }
 
@@ -1326,6 +1335,20 @@ fn exact_id(value: &str, prefix: char) -> bool {
 }
 
 fn recover_metadata(entry: &mut crate::history::Entry) -> Result<()> {
+    if entry.provider == "claude" {
+        let hint = (!entry.session_file.is_empty()).then(|| Path::new(&entry.session_file));
+        let path = resolve_session_file("claude", &entry.session_id, hint)?
+            .context("The exact saved Claude conversation is unavailable")?;
+        let (_, cwd) = session_metadata(&path, "claude", &entry.session_id)
+            .context("Claude transcript changed before metadata recovery")?;
+        ensure!(
+            entry.cwd.is_empty() || entry.cwd == cwd,
+            "Saved Claude working directory does not match its transcript"
+        );
+        entry.cwd = cwd;
+        entry.session_file = path.to_string_lossy().into_owned();
+        return Ok(());
+    }
     if !entry.cwd.is_empty() || !matches!(entry.provider.as_str(), "omp" | "codex") {
         return Ok(());
     }
@@ -1368,6 +1391,12 @@ pub(crate) fn session_roots(provider: &str) -> Vec<PathBuf> {
         if let Some(root) = std::env::var_os("XDG_DATA_HOME") {
             roots.push(PathBuf::from(root).join("omp/sessions"));
         }
+    } else if provider == "claude"
+        && let Some(root) = std::env::var_os("CLAUDE_CONFIG_DIR")
+            .map(PathBuf::from)
+            .or_else(|| home.as_ref().map(|home| home.join(".claude")))
+    {
+        roots.push(root.join("projects"));
     }
     roots
 }
@@ -1378,10 +1407,14 @@ pub(crate) fn resolve_session_file(
     hint: Option<&Path>,
 ) -> Result<Option<PathBuf>> {
     ensure!(
-        matches!(provider, "omp" | "codex"),
+        matches!(provider, "omp" | "codex" | "claude"),
         "Unsupported transcript provider: {provider}"
     );
     ensure!(safe_session_id(id), "Unsafe session ID");
+    ensure!(
+        provider != "claude" || claude_session_id(id),
+        "Invalid Claude session UUID"
+    );
     if let Some(path) = hint {
         ensure!(
             path.is_absolute() && !path.to_string_lossy().chars().any(char::is_control),
@@ -1406,6 +1439,51 @@ pub(crate) fn session_metadata_file(
 ) -> Option<(String, String)> {
     file.seek(SeekFrom::Start(0)).ok()?;
     let mut reader = BufReader::new(file.take(2 * 1024 * 1024));
+    if provider == "claude" {
+        if !id.is_empty() && !claude_session_id(id) {
+            return None;
+        }
+        let mut line = String::new();
+        for _ in 0..256 {
+            line.clear();
+            reader.read_line(&mut line).ok()?;
+            if !line.ends_with('\n') {
+                return None;
+            }
+            let record: serde_json::Value = serde_json::from_str(&line).ok()?;
+            if record.get("sessionId").is_some_and(|saved| {
+                saved.as_str().is_none_or(|saved| {
+                    !claude_session_id(saved) || (!id.is_empty() && saved != id)
+                })
+            }) || record
+                .get("isSidechain")
+                .is_some_and(|sidechain| sidechain != false)
+            {
+                return None;
+            }
+            match record["type"].as_str()? {
+                "queue-operation"
+                | "summary"
+                | "custom-title"
+                | "agent-name"
+                | "mode"
+                | "permission-mode"
+                | "atis-latch"
+                | "file-history-snapshot" => continue,
+                "user" | "assistant" if record["isSidechain"] == false => {
+                    let saved_id = record["sessionId"].as_str()?;
+                    let cwd = record["cwd"].as_str()?;
+                    return (claude_session_id(saved_id)
+                        && (id.is_empty() || saved_id == id)
+                        && Path::new(cwd).is_absolute()
+                        && !cwd.chars().any(char::is_control))
+                    .then(|| (saved_id.into(), cwd.into()));
+                }
+                _ => return None,
+            }
+        }
+        return None;
+    }
     let mut first = String::new();
     reader
         .read_line(&mut first)
@@ -1445,7 +1523,23 @@ pub(crate) fn find_session_metadata(
     provider: &str,
     id: &str,
 ) -> Result<Option<(PathBuf, String)>> {
-    let suffix = format!("{}{id}.jsonl", if provider == "omp" { "_" } else { "-" });
+    ensure!(
+        matches!(provider, "omp" | "codex" | "claude"),
+        "Unsupported transcript provider"
+    );
+    ensure!(safe_session_id(id), "Unsafe session ID");
+    ensure!(
+        provider != "claude" || claude_session_id(id),
+        "Invalid Claude session UUID"
+    );
+    let suffix = format!(
+        "{}{id}.jsonl",
+        match provider {
+            "omp" => "_",
+            "claude" => "",
+            _ => "-",
+        }
+    );
     let mut pending: Vec<_> = roots.iter().map(|root| (root.clone(), 0)).collect();
     let mut remaining = 50_000usize;
     let mut found: Option<(PathBuf, String)> = None;
@@ -1460,13 +1554,19 @@ pub(crate) fn find_session_metadata(
             );
             remaining -= 1;
             let Ok(kind) = file.file_type() else { continue };
-            if kind.is_dir() && depth < 3 {
+            if kind.is_dir()
+                && depth < (if provider == "claude" { 1 } else { 3 })
+                && (provider != "claude" || file.file_name() != "subagents")
+            {
                 pending.push((file.path(), depth + 1));
             } else if kind.is_file()
-                && file
-                    .file_name()
-                    .to_str()
-                    .is_some_and(|name| name.ends_with(&suffix))
+                && file.file_name().to_str().is_some_and(|name| {
+                    if provider == "claude" {
+                        name == suffix
+                    } else {
+                        name.ends_with(&suffix)
+                    }
+                })
             {
                 let Some((_, cwd)) = session_metadata(&file.path(), provider, id) else {
                     continue;
@@ -1487,10 +1587,29 @@ pub(crate) fn find_session_metadata(
 }
 
 fn session_metadata(path: &Path, provider: &str, id: &str) -> Option<(String, String)> {
-    // Only inspect the header, optionally preceded by omp's fixed title slot.
-    // Never parse messages or use a filename/title as conversation identity.
+    // Claude root transcripts use an exact UUID filename, never a subagent path.
+    if provider == "claude"
+        && (path.file_stem().and_then(|stem| stem.to_str()) != Some(id)
+            || path.extension().and_then(|ext| ext.to_str()) != Some("jsonl")
+            || path
+                .components()
+                .any(|part| part.as_os_str() == "subagents"))
+    {
+        return None;
+    }
     let mut file = File::open(path).ok()?;
     session_metadata_file(&mut file, provider, id)
+}
+
+fn claude_session_id(id: &str) -> bool {
+    id.len() == 36
+        && id.bytes().enumerate().all(|(index, byte)| {
+            if matches!(index, 8 | 13 | 18 | 23) {
+                byte == b'-'
+            } else {
+                byte.is_ascii_hexdigit()
+            }
+        })
 }
 
 pub(crate) fn safe_session_id(id: &str) -> bool {
@@ -1526,18 +1645,28 @@ fn resume_arguments(entry: &crate::history::Entry) -> Result<Vec<&str>> {
         "The saved working directory is missing or unavailable: {}",
         entry.cwd
     );
+    if entry.provider == "claude" {
+        ensure!(claude_session_id(id), "Invalid Claude session UUID");
+        let (_, cwd) = session_metadata(Path::new(&entry.session_file), "claude", id)
+            .context("The exact saved Claude conversation is unavailable")?;
+        ensure!(
+            cwd == entry.cwd,
+            "Saved Claude working directory does not match its transcript"
+        );
+    }
     let args = match entry.provider.as_str() {
         "codex" => vec!["resume", id],
-        "omp" if !entry.session_file.is_empty() => {
+        "omp" | "claude" if !entry.session_file.is_empty() => {
             ensure!(
                 Path::new(&entry.session_file).is_absolute()
                     && !entry.session_file.chars().any(char::is_control)
                     && Path::new(&entry.session_file).is_file(),
-                "The saved omp session file is missing or unavailable"
+                "The saved {} session file is missing or unavailable",
+                entry.provider
             );
             vec!["--resume", &entry.session_file]
         }
-        "omp" | "claude" => vec!["--resume", id],
+        "omp" => vec!["--resume", id],
         "opencode" => vec!["--session", id],
         _ => unreachable!(),
     };
@@ -1598,6 +1727,152 @@ fn parse_pane_fields(p: &[&str]) -> Result<Pane> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const CLAUDE_ID: &str = "977e0895-9d0d-429f-976b-2241cf573f0a";
+
+    fn claude_record(cwd: &Path) -> serde_json::Value {
+        serde_json::json!({
+            "type":"user", "sessionId":CLAUDE_ID, "isSidechain":false,
+            "cwd":cwd, "uuid":"message", "parentUuid":null,
+            "message":{"role":"user","content":"synthetic"}
+        })
+    }
+
+    #[test]
+    fn claude_metadata_skips_native_prefix_and_rejects_untrusted_roots() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(format!("{CLAUDE_ID}.jsonl"));
+        let root = claude_record(dir.path());
+        let prefix = format!(
+            "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n",
+            serde_json::json!({"type":"custom-title","sessionId":CLAUDE_ID,"customTitle":"Title"}),
+            serde_json::json!({"type":"agent-name","sessionId":CLAUDE_ID,"agentName":"Named fixture"}),
+            serde_json::json!({"type":"queue-operation","sessionId":CLAUDE_ID}),
+            serde_json::json!({"type":"summary","summary":"not identity"}),
+            serde_json::json!({"type":"mode","sessionId":CLAUDE_ID}),
+            serde_json::json!({"type":"permission-mode","sessionId":CLAUDE_ID}),
+            serde_json::json!({"type":"atis-latch","sessionId":CLAUDE_ID}),
+            serde_json::json!({"type":"file-history-snapshot","messageId":"not session identity"})
+        );
+        fs::write(&path, format!("{prefix}{root}\n")).unwrap();
+        assert_eq!(
+            session_metadata(&path, "claude", CLAUDE_ID),
+            Some((CLAUDE_ID.into(), dir.path().to_string_lossy().into_owned()))
+        );
+        for (field, value) in [
+            (
+                "sessionId",
+                serde_json::json!("11111111-1111-4111-8111-111111111111"),
+            ),
+            ("isSidechain", serde_json::json!(true)),
+            ("isSidechain", serde_json::Value::Null),
+            ("cwd", serde_json::json!("relative")),
+            ("cwd", serde_json::json!("/tmp/control\n")),
+        ] {
+            let mut invalid = root.clone();
+            invalid[field] = value;
+            fs::write(&path, format!("{prefix}{invalid}\n{root}\n")).unwrap();
+            assert!(
+                session_metadata(&path, "claude", CLAUDE_ID).is_none(),
+                "{field}"
+            );
+        }
+        for contents in [
+            format!("{prefix}{root}"),
+            format!("{{malformed}}\n{root}\n"),
+            format!(
+                "{}\n{root}\n",
+                serde_json::json!({"type":"queue-operation","sessionId":"11111111-1111-4111-8111-111111111111"})
+            ),
+            format!("{}{root}\n", "{\"type\":\"summary\"}\n".repeat(256)),
+            format!(
+                "{{\"type\":\"summary\",\"summary\":\"{}\"}}\n{root}\n",
+                "x".repeat(2 * 1024 * 1024)
+            ),
+        ] {
+            fs::write(&path, contents).unwrap();
+            assert!(session_metadata(&path, "claude", CLAUDE_ID).is_none());
+        }
+    }
+
+    #[test]
+    fn claude_discovery_requires_exact_root_filename_and_unambiguous_identity() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().join("encoded-project");
+        let subagents = project.join(CLAUDE_ID).join("subagents");
+        fs::create_dir_all(&subagents).unwrap();
+        let record = format!("{}\n", claude_record(dir.path()));
+        let nested = subagents.join(format!("{CLAUDE_ID}.jsonl"));
+        fs::write(&nested, &record).unwrap();
+        fs::write(project.join(format!("prefix-{CLAUDE_ID}.jsonl")), &record).unwrap();
+        let roots = [dir.path().to_owned()];
+        assert!(
+            find_session_metadata(&roots, "claude", CLAUDE_ID)
+                .unwrap()
+                .is_none()
+        );
+        assert!(resolve_session_file("claude", CLAUDE_ID, Some(&nested)).is_err());
+        let exact = project.join(format!("{CLAUDE_ID}.jsonl"));
+        fs::write(&exact, &record).unwrap();
+        assert_eq!(
+            find_session_metadata(&roots, "claude", CLAUDE_ID)
+                .unwrap()
+                .unwrap()
+                .0,
+            exact
+        );
+        assert!(find_session_metadata(&roots, "claude", "not-a-uuid").is_err());
+        let copy = dir.path().join("other-project");
+        fs::create_dir(&copy).unwrap();
+        fs::write(copy.join(format!("{CLAUDE_ID}.jsonl")), record).unwrap();
+        assert!(find_session_metadata(&roots, "claude", CLAUDE_ID).is_err());
+    }
+
+    #[test]
+    fn claude_restore_requires_matching_persisted_metadata() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(format!("{CLAUDE_ID}.jsonl"));
+        fs::write(&path, format!("{}\n", claude_record(dir.path()))).unwrap();
+        let mut entry = exited_entry(dir.path());
+        entry.provider = "claude".into();
+        entry.session_id = CLAUDE_ID.into();
+        entry.session_file = path.to_string_lossy().into_owned();
+        entry.cwd.clear();
+        recover_metadata(&mut entry).unwrap();
+        assert_eq!(entry.cwd, dir.path().to_string_lossy());
+        let saved = SavedLaunch {
+            provider: entry.provider.clone(),
+            cwd: entry.cwd.clone(),
+            session: Some(entry.session_id.clone()),
+            command: vec![
+                "env".into(),
+                "--".into(),
+                "CLAUDE_CONFIG_DIR=/isolated fixture".into(),
+                std::env::current_exe()
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned(),
+                "--model".into(),
+                "fixture-model".into(),
+            ],
+        };
+        let launch_path = dir.path().join("saved-launch.json");
+        save_launch_value(&launch_path, &saved).unwrap();
+        let restored = read_private_json::<SavedLaunch>(&launch_path)
+            .unwrap()
+            .unwrap();
+        restored.validate(&entry).unwrap();
+        let original = entry.clone();
+        entry.cwd = "/".into();
+        assert!(recover_metadata(&mut entry).is_err());
+        assert_eq!(entry.cwd, "/");
+        assert!(restored.validate(&entry).is_err());
+        assert!(resume_arguments(&entry).is_err());
+        entry = original;
+        fs::write(&path, "{\"type\":\"queue-operation\"}\n").unwrap();
+        assert!(resume_arguments(&entry).is_err());
+        assert!(recover_metadata(&mut entry).is_err());
+    }
 
     #[test]
     fn client_visibility_tracks_native_window_and_zoom_without_session_wide_exclusion() {

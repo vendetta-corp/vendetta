@@ -182,7 +182,7 @@ impl Entry {
         &mut self,
         indexes: &mut std::collections::HashMap<PathBuf, Option<crate::titles::Titles>>,
     ) {
-        if !matches!(self.provider.as_str(), "omp" | "codex")
+        if !matches!(self.provider.as_str(), "omp" | "codex" | "claude")
             || !crate::tmux::safe_session_id(&self.session_id)
         {
             return;
@@ -193,6 +193,14 @@ impl Entry {
         else {
             return;
         };
+        if self.provider == "claude" {
+            let Some((_, cwd)) = fs::File::open(&path).ok().and_then(|mut file| {
+                crate::tmux::session_metadata_file(&mut file, &self.provider, &self.session_id)
+            }) else {
+                return;
+            };
+            self.cwd = cwd;
+        }
         if let Some(title) =
             crate::titles::conversation(&path, &self.provider, &self.session_id, indexes)
         {
@@ -935,6 +943,8 @@ pub(crate) fn live_entries(_server: &str, panes: &[Pane]) -> Vec<Entry> {
                 // or previously saved metadata may supply a history title.
                 title: if matches!(agent.provider.as_str(), "omp" | "codex") {
                     String::new()
+                } else if agent.provider == "claude" {
+                    pane.title.clone()
                 } else {
                     agent.title.clone()
                 },
@@ -1086,6 +1096,34 @@ mod tests {
         );
     }
 
+    #[test]
+    fn claude_history_recovers_root_cwd_without_adopting_foreign_metadata() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut saved = entry();
+        saved.provider = "claude".into();
+        saved.session_id = "977e0895-9d0d-429f-976b-2241cf573f0a".into();
+        let path = dir.path().join(format!("{}.jsonl", saved.session_id));
+        saved.session_file = path.to_string_lossy().into_owned();
+        saved.cwd = "/stale-pane-cwd".into();
+        let record = serde_json::json!({
+            "type":"user","sessionId":saved.session_id,"isSidechain":false,"cwd":dir.path()
+        });
+        fs::write(
+            &path,
+            format!("{{\"type\":\"queue-operation\"}}\n{record}\n"),
+        )
+        .unwrap();
+        saved.recover_title(&mut Default::default());
+        assert_eq!(saved.cwd, dir.path().to_string_lossy());
+        assert_eq!(saved.session_file, path.to_string_lossy());
+        let mut foreign = record;
+        foreign["isSidechain"] = serde_json::json!(true);
+        fs::write(&path, format!("{foreign}\n")).unwrap();
+        saved.cwd = "/unchanged".into();
+        saved.recover_title(&mut Default::default());
+        assert_eq!(saved.cwd, "/unchanged");
+    }
+
     fn transcript(dir: &Path, id: &str, title: &str) -> String {
         let path = dir.join(format!("{id}.jsonl"));
         fs::write(&path, format!(
@@ -1219,6 +1257,14 @@ mod tests {
             live_entries(&old.server, std::slice::from_ref(&pane))[0]
                 .title
                 .is_empty()
+        );
+        let mut claude = pane.clone();
+        claude.agents[0].provider = "claude".into();
+        claude.agents[0].title = "Generic agent label".into();
+        claude.title = "Observed native Claude title".into();
+        assert_eq!(
+            live_entries(&old.server, &[claude])[0].title,
+            "Observed native Claude title"
         );
         let entries = refresh_from(dir.path(), &old.server, &[pane], 10, old.updated_ms + 1);
         assert_eq!(entries.len(), 1);

@@ -623,7 +623,7 @@ impl Control {
             "protected master"
         );
         ensure!(
-            matches!(agent.provider.as_str(), "omp" | "codex"),
+            matches!(agent.provider.as_str(), "omp" | "codex" | "claude"),
             "unsupported provider"
         );
         ensure!(

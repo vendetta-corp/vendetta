@@ -36,7 +36,7 @@ credentials, or network is required. Optional messaging is explicitly configured
   IDs, cursors, owner pinning, private metadata, and uncertain-delivery checkpoints.
   Private-chat topic archive/resume is local routing state: preserve the topic
   and never call Telegram's supergroup-only close/reopen methods.
-  Create new OMP/Codex topics only after a conversation ID is known; unidentified
+  Create new OMP/Codex/Claude topics only after a conversation ID is known; unidentified
   processes must not create orphan topics or duplicates during identity loss.
   Preserve existing bindings and process-only provider promotion. Never merge
   distinct conversations by project/title.
@@ -92,13 +92,13 @@ credentials, or network is required. Optional messaging is explicitly configured
   uncertain echo or its already submitted prompt.
   OpenAI transcription reuses Codex subscription auth without paid fallback;
   test real transcription only with owned synthetic audio.
-  OMP/Codex replies use exact transcripts; other providers use explicitly untrusted
+  OMP/Codex/Claude replies use exact transcripts; other providers use explicitly untrusted
   terminal snapshots, never presented as parsed assistant replies. Baseline startup
   and replacement processes without replaying old terminal contents.
-  OMP/Codex progress edits the exact running-message receipt with the configured
+  OMP/Codex/Claude progress edits the exact running-message receipt with the configured
   commentary and provider-recorded reasoning; both default on in
   `[messaging.progress]`. Keep the newest 4,000 rendered UTF-16 units and throttle edits.
-  OMP thinking text and readable Codex reasoning summaries are eligible; never
+  OMP/Claude thinking text and readable Codex reasoning summaries are eligible; never
   export encrypted/redacted reasoning, signatures, tool text, or arguments.
   Render reasoning in quote blocks without a heading; keep commentary outside them.
   Do not emit tool start/finish/failure notices. Final answers stay separate.
@@ -167,7 +167,7 @@ credentials, or network is required. Optional messaging is explicitly configured
   Enter restores and `x` deletes archives in either view, including with the history
   panel hidden. Immediate jump hints use the same opening path; preserve
   `confirm_jumps` and use the configured confirm key, not a separate restore action.
-  Recover missing Codex/omp cwd only from exact session headers;
+  Recover missing Codex/OMP/Claude cwd only from exact validated session metadata;
   never guess unrecorded project/window locations.
 - All Muxscope-managed launches use explicitly owned detached storage on the same
   tmux socket, never ordinary project tabs. Keep physical Pane session/window/pane

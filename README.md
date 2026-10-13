@@ -61,7 +61,7 @@ Set `enabled = false` to disable automatic shutdown. This is not a process-age
 limit: first observation starts a full grace period, actual conversation activity
 and returning from work reset it, and status heartbeats do not extend it.
 
-Automatic shutdown is limited to Telegram-bound OMP/Codex conversations with
+Automatic shutdown is limited to Telegram-bound OMP, Codex and Claude Code conversations with
 validated managed ownership, a saved transcript, and an immutable launch
 contract. Older launches without that contract, manually started agents, other
 providers, unbound conversations, the configured Master, the controller and its
@@ -138,6 +138,13 @@ Open **`/hooks` in Codex** to review and trust the new Muxscope hooks. Codex ski
 Restart omp and resume your conversation to load an installed or upgraded extension. OMP's session `/reload` does not reload extension code. Running, completed, and `ask` question states come from lifecycle events. Automatic continuations remain running until a terminal completion; a nonterminal end event preserves pending questions and approvals. Interactive and headless root sessions (including `-p --mode json` and RPC) publish status; in-process task agents cannot overwrite their root's record. Separately launched omp subprocesses publish their own status under their own PID. Native permission dialogs require an omp release that emits `tool_approval_requested` and `tool_approval_resolved`. When extensions are disabled, Muxscope can still detect the process but cannot receive its lifecycle events.
 
 Claude Code: `muxscope install-claude` merges observer hooks into `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR/settings.json`). Start a new Claude Code session and review the hooks through `/hooks`; installing observer hooks does not change trust or approval settings. Hooks observe prompts starting, tool execution, questions, permission requests, turn completion, and session lifecycle. Subagent events do not overwrite the root session's status.
+
+Claude replies are read from its native session JSONL under
+`$CLAUDE_CONFIG_DIR/projects` (default `~/.claude/projects`), not the terminal's
+visible lines. Root final replies are exported; tool results and subagent
+conversations are excluded. Restoring a conversation preserves its UUID and
+saved launch configuration without replaying previous replies. Native workspace
+trust and permission prompts still require local approval.
 
 OpenCode: `muxscope install-opencode` installs `muxscope.ts` under `~/.config/opencode/plugins/` (respecting `XDG_CONFIG_HOME` and `OPENCODE_CONFIG_DIR`). Restart OpenCode to load it. The plugin observes local root-session status, questions, permissions, errors, and completion. Normal local TUI sessions run the plugin in the same process. With `opencode attach`, the plugin belongs to the server, not the attaching terminal; remote activity cannot be attributed to that local pane and remains process-only there.
 
@@ -228,14 +235,14 @@ visible failure, never a fallback to a fresh agent or a dialog answer.
 | Mode | Providers |
 | --- | --- |
 | Existing live conversation | Recognized providers with an observed exact conversation ID and safe writable state |
-| Resume stopped conversation | OMP and Codex, with a validated matching persisted session header |
+| Resume stopped conversation | OMP, Codex and Claude Code, with validated matching persisted session metadata |
 | New conversation per occurrence | OMP, Codex, Claude Code, OpenCode |
 
-Stopped Claude/OpenCode conversations currently fail closed: scheduling does not
-have a persisted-header validator for them. Gemini/Aider do not support scheduled
-startup; processes without a durable conversation ID cannot be existing targets.
-For OMP, `--session-file` pins the transcript location (useful for profiles/custom
-session directories). Without it, OMP/Codex search their supported session roots.
+Stopped OpenCode conversations fail closed without a persisted-header validator.
+Gemini/Aider do not support scheduled startup; processes without a durable
+conversation ID cannot be existing targets. For OMP and Claude Code,
+`--session-file` pins the exact transcript used for resume; otherwise their
+configured session roots are searched. Codex resumes by UUID within its launch configuration.
 Prompts are limited to 65,536 bytes; newlines and tabs are allowed, other terminal
 control characters are rejected.
 
@@ -432,7 +439,7 @@ connection closed.
 | `list_agents` | List detected agents with connection-local handles, states, projects, pane locations, and stable conversation/process keys. Linked panes are deduplicated. |
 | `list_tmux_sessions` | Read real project sessions, including shell-only sessions. Returns connection-local `id`, exact `tmux_session_id`, `tmux_session_name`, initial `cwd`, and `attached_clients`. This is discovery, not launch placement. |
 | `read_agent` | Read up to 2,000 terminal lines (default 200), bounded to 256 KiB. Set `check_input = true` to also obtain `input_ready` and a safe `input_blocked_reason` from the same preflight used by prompt submission. This is terminal output, not a complete conversation transcript. |
-| `read_agent_messages` | Read new completed assistant replies from an exact OMP/Codex conversation, including explicit OMP tool-result images. Omit `cursor` to establish a baseline without replaying history; pass the returned cursor to continue. |
+| `read_agent_messages` | Read new completed assistant replies from an exact OMP/Codex/Claude Code conversation, including explicit OMP tool-result images. Omit `cursor` to establish a baseline without replaying history; pass the returned cursor to continue. A new Claude session without a transcript waits for its first real user input. |
 | `send_message` | Paste literal prompt text and press Enter on an idle, waiting (`input`), or running agent without sending an interrupt. Set `require_idle = true` to reject running targets. `submitted = true` means submitted, not completed. `submitted = false, rejected = true` confirms rejection before terminal submission and includes a safe `reason` code; an error after submission starts remains uncertain. |
 | `interrupt_agent` | Send Ctrl+C to a running, idle, or waiting agent without closing its window. |
 | `close_agent` | With explicit owner authorization, send SIGTERM once to the exact pinned agent PID and wait up to five seconds for confirmed exit. Optional `guard_state: true` rejects approval/unknown states and pending questions immediately before shutdown; Telegram lifecycle actions enable it. The default remains dialog-agnostic termination, never a dialog answer. Does not signal other processes or remove conversation files. Direct-exec tmux panes may end naturally; shell-hosted panes remain. No escalation or automatic retry. |
@@ -1025,9 +1032,9 @@ General-chat prompt to start the Master again.
   provider safety checks interactively in the terminal; messaging never approves
   them. Bots, other senders, out-of-scope chats/channels, edits, unsupported media, and
   service events are not forwarded.
-- **OMP and Codex:** completed assistant replies come from the exact transcript,
-  not screen scraping. User messages, thinking, and tool output are excluded.
-- **Claude Code, OpenCode, Gemini CLI, and Aider:** observed ready/input events
+- **OMP, Codex and Claude Code:** completed assistant replies come from the exact
+  transcript, not screen scraping. User messages, thinking, and tool output are excluded.
+- **OpenCode, Gemini CLI, and Aider:** observed ready/input events
   produce explicitly labelled **untrusted terminal snapshots**, not parsed
   assistant replies. These can include prompts, tool output, and other sensitive
   terminal content. They require a working observer; `/read` remains available
@@ -1043,7 +1050,7 @@ disabled. HTTP requests run in-process with bounded deadlines; only explicit
 rate-limit rejections receive a bounded retry. Uncertain sends, topic mutations,
 input, or interrupts are never automatically replayed.
 
-For **OMP and Codex**, selected assistant commentary and provider-recorded reasoning
+For **OMP, Codex and Claude Code**, selected assistant commentary and provider-recorded reasoning
 create and update one editable progress message from the exact conversation
 transcript. Both categories default on:
 
@@ -1057,8 +1064,8 @@ Set either switch to `false` to exclude that category, or both to `false` to
 disable edited progress. Final replies and images are unaffected. After changing
 settings, run `muxscope notify stop` then `muxscope notify start`.
 Reasoning can contain sensitive context and is forwarded to the configured
-messaging destination. OMP uses recorded thinking text; Codex uses readable
-reasoning summaries when present. Encrypted/redacted reasoning, signatures,
+messaging destination. OMP and Claude Code use recorded thinking text; Codex uses
+readable reasoning summaries when present. Encrypted/redacted reasoning, signatures,
 tool text, and arguments are never exported. Telegram keeps consecutive reasoning
 paragraphs and updates in one continuous quote block without a heading.
 Commentary stays outside the quote; code and message-size boundaries split it

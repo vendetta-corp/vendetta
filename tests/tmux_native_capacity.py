@@ -34,8 +34,9 @@ def main():
             '"literal": os.environ.get("OWNED_CAPACITY_LITERAL"), "unset": os.environ.get("OWNED_CAPACITY_UNSET")}) + "\\n")\n'
             'while True: time.sleep(1)\n')
         executable.chmod(0o700)
-        env = dict(os.environ, TERM='xterm-256color', XDG_STATE_HOME=str(root / 'state'),
-                   XDG_CONFIG_HOME=str(root / 'config'), PATH=str(root / 'bin') + os.pathsep + os.environ['PATH'])
+        env = dict(os.environ, TERM='xterm-256color', LANG='C', LC_ALL='C',
+                   XDG_STATE_HOME=str(root / 'state'), XDG_CONFIG_HOME=str(root / 'config'),
+                   PATH=str(root / 'bin') + os.pathsep + os.environ['PATH'])
         env.pop('TMUX', None)
         env.pop('TMUX_PANE', None)
         env.pop('OWNED_CAPACITY_LITERAL', None)

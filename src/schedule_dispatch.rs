@@ -113,7 +113,7 @@ pub(crate) fn hub_target(tmux: &Tmux, config: &crate::config::Config) -> Result<
 fn hub_schedule(master: &Value, project: &str) -> Result<Schedule> {
     let provider = field(master, "provider")?;
     let session_id = field(master, "session_id")?;
-    let session_file = if matches!(provider, "omp" | "codex") {
+    let session_file = if matches!(provider, "omp" | "codex" | "claude") {
         Some(
             tmux::resolve_session_file(
                 provider,
@@ -254,6 +254,33 @@ fn validate_prompt(prompt: &str) -> Result<()> {
     Ok(())
 }
 
+fn saved_session(schedule: &Schedule) -> Result<Option<std::path::PathBuf>> {
+    let Some(id) = &schedule.session_id else {
+        return Ok(None);
+    };
+    ensure!(
+        matches!(schedule.provider.as_str(), "omp" | "codex" | "claude"),
+        "Cannot safely validate saved {} metadata; only exact live dispatch is supported for existing sessions",
+        schedule.provider
+    );
+    let path = tmux::resolve_session_file(
+        &schedule.provider,
+        id,
+        schedule.session_file.as_deref().map(Path::new),
+    )?
+    .context("The exact saved conversation is unavailable; refusing to create a replacement")?;
+    if schedule.provider == "claude" {
+        let mut file = std::fs::File::open(&path).context("Open exact Claude transcript")?;
+        let (_, cwd) = tmux::session_metadata_file(&mut file, "claude", id)
+            .context("Claude transcript changed before scheduled resume")?;
+        ensure!(
+            cwd == schedule.cwd,
+            "Scheduled cwd does not match the saved Claude conversation"
+        );
+    }
+    Ok(Some(path))
+}
+
 pub(crate) fn dispatch(tmux: &Tmux, schedule: &Schedule) -> Result<Value> {
     if !hub_guard(tmux, schedule)? {
         return Ok(json!({"submitted":false,"suppressed":true,"completed":false}));
@@ -333,28 +360,10 @@ pub(crate) fn dispatch(tmux: &Tmux, schedule: &Schedule) -> Result<Value> {
     );
 
     // No provider's fuzzy picker, last-session default, or new-session fallback
-    // is allowed in existing mode. OMP resumes the exact validated file.
-    let saved = if let Some(id) = &schedule.session_id {
-        ensure!(
-            matches!(schedule.provider.as_str(), "omp" | "codex"),
-            "Cannot safely validate saved {} metadata; only exact live dispatch is supported for existing sessions",
-            schedule.provider
-        );
-        Some(
-            tmux::resolve_session_file(
-                &schedule.provider,
-                id,
-                schedule.session_file.as_deref().map(Path::new),
-            )?
-            .context(
-                "The exact saved conversation is unavailable; refusing to create a replacement",
-            )?,
-        )
-    } else {
-        None
-    };
+    // is allowed in existing mode. OMP and Claude resume the exact validated file.
+    let saved = saved_session(schedule)?;
     let arguments = match (schedule.provider.as_str(), schedule.session_id.as_deref()) {
-        ("omp", Some(_)) => vec![
+        ("omp" | "claude", Some(_)) => vec![
             "--resume",
             saved
                 .as_ref()
@@ -506,6 +515,34 @@ fn await_startup(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn claude_existing_schedule_validates_identity_and_metadata_cwd() {
+        let dir = tempfile::tempdir().unwrap();
+        let id = "977e0895-9d0d-429f-976b-2241cf573f0a";
+        let path = dir.path().join(format!("{id}.jsonl"));
+        let record = json!({"type":"user","sessionId":id,"isSidechain":false,"cwd":dir.path()});
+        std::fs::write(
+            &path,
+            format!("{{\"type\":\"queue-operation\"}}\n{record}\n"),
+        )
+        .unwrap();
+        let master = json!({
+            "provider":"claude","session_id":id,"session_file":path,"cwd":"/stale-pane"
+        });
+        let mut schedule = hub_schedule(&master, "fixture").unwrap();
+        assert_eq!(schedule.cwd, dir.path().to_string_lossy());
+        assert_eq!(saved_session(&schedule).unwrap(), Some(path.clone()));
+        schedule.cwd = "/".into();
+        assert!(saved_session(&schedule).is_err());
+        schedule.cwd = dir.path().to_string_lossy().into_owned();
+        let mut foreign = record;
+        foreign["sessionId"] = json!("11111111-1111-4111-8111-111111111111");
+        std::fs::write(&path, format!("{foreign}\n")).unwrap();
+        assert!(saved_session(&schedule).is_err());
+        std::fs::remove_file(&path).unwrap();
+        assert!(saved_session(&schedule).is_err());
+    }
 
     fn agent(provider: &str, session: &str, process: &str, pane: &str) -> Value {
         json!({"provider":provider,"session_id":session,"process_key":process,"pane":pane})

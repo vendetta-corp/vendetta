@@ -9409,7 +9409,7 @@ mod tests {
 
     #[test]
     fn terminal_providers_deliver_observed_completion_once_without_startup_replay() {
-        for provider in ["claude", "opencode", "gemini", "aider"] {
+        for provider in ["opencode", "gemini", "aider"] {
             let (directory, harness, mut router) = fixture("unknown");
             harness.lock().agents[0]["provider"] = json!(provider);
             router.tick().unwrap();
@@ -9506,7 +9506,7 @@ mod tests {
             assert!(mutations(&harness).is_empty());
         }
         let (_directory, harness, mut router) = fixture("running");
-        harness.lock().agents[0]["provider"] = json!("claude");
+        harness.lock().agents[0]["provider"] = json!("gemini");
         router.tick().unwrap();
         harness.lock().agents[0]["state"] = json!("idle");
         let mut changed = harness.lock().agents.clone();
@@ -12612,7 +12612,7 @@ mod tests {
     fn process_only_provider_identity_still_promotes_in_place() {
         let (_directory, harness, mut router) = fixture("idle");
         let mut provisional = agent("idle");
-        provisional["provider"] = json!("claude");
+        provisional["provider"] = json!("opencode");
         provisional["session_id"] = json!("");
         provisional["conversation_key"] = json!("process-a");
         harness.lock().agents = vec![provisional.clone()];
@@ -15848,43 +15848,42 @@ mod tests {
 
     #[test]
     fn dead_terminal_resume_does_not_export_startup_snapshot() {
-        for provider in ["claude", "opencode"] {
-            let (_directory, harness, mut router) = fixture("idle");
-            harness.lock().agents[0]["provider"] = json!(provider);
-            harness.lock().agents[0]["updated_ms"] = json!(1);
-            router.tick().unwrap();
-            prepare_dead_resume(&harness);
-            {
-                let mut h = harness.lock();
-                h.history[0]["provider"] = json!(provider);
-                h.resumed_agents.as_mut().unwrap()[0]["updated_ms"] = json!(2);
-            }
-            // Resuming succeeds but unconfigured transcription rejects the voice
-            // prompt. The replacement's existing screen is not a completed turn.
-            queue_voice(&router, &harness, 1);
-            router.tick().unwrap();
-            router.tick().unwrap();
-            assert_eq!(resume_calls(&harness).len(), 1);
-            assert!(mutations(&harness).is_empty());
-            let snapshots = || {
-                harness
-                    .lock()
-                    .sent
-                    .iter()
-                    .filter(|message| {
-                        message["text"]
-                            .as_str()
-                            .is_some_and(|text| text.contains("UNTRUSTED TERMINAL DATA"))
-                    })
-                    .count()
-            };
-            assert_eq!(snapshots(), 0, "{provider} replayed its startup screen");
-            harness.lock().agents[0]["updated_ms"] = json!(3);
-            router.tick().unwrap();
-            assert_eq!(snapshots(), 1, "{provider} lost its observed completion");
-            router.tick().unwrap();
-            assert_eq!(snapshots(), 1, "{provider} replayed its completion");
+        let provider = "opencode";
+        let (_directory, harness, mut router) = fixture("idle");
+        harness.lock().agents[0]["provider"] = json!(provider);
+        harness.lock().agents[0]["updated_ms"] = json!(1);
+        router.tick().unwrap();
+        prepare_dead_resume(&harness);
+        {
+            let mut h = harness.lock();
+            h.history[0]["provider"] = json!(provider);
+            h.resumed_agents.as_mut().unwrap()[0]["updated_ms"] = json!(2);
         }
+        // Resuming succeeds but unconfigured transcription rejects the voice
+        // prompt. The replacement's existing screen is not a completed turn.
+        queue_voice(&router, &harness, 1);
+        router.tick().unwrap();
+        router.tick().unwrap();
+        assert_eq!(resume_calls(&harness).len(), 1);
+        assert!(mutations(&harness).is_empty());
+        let snapshots = || {
+            harness
+                .lock()
+                .sent
+                .iter()
+                .filter(|message| {
+                    message["text"]
+                        .as_str()
+                        .is_some_and(|text| text.contains("UNTRUSTED TERMINAL DATA"))
+                })
+                .count()
+        };
+        assert_eq!(snapshots(), 0, "{provider} replayed its startup screen");
+        harness.lock().agents[0]["updated_ms"] = json!(3);
+        router.tick().unwrap();
+        assert_eq!(snapshots(), 1, "{provider} lost its observed completion");
+        router.tick().unwrap();
+        assert_eq!(snapshots(), 1, "{provider} replayed its completion");
     }
 
     #[test]
