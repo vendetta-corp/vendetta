@@ -24,7 +24,6 @@ mod messaging;
 mod notifications;
 mod personal_hub;
 mod preview;
-mod projections;
 mod schedule_dispatch;
 mod scheduling;
 mod scheduling_ui;
@@ -63,11 +62,6 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Action {
-    #[command(hide = true)]
-    ProjectionCleanup {
-        #[arg(long)]
-        server: String,
-    },
     /// Open a popup on the explicit originating tmux client.
     Popup,
     /// Print a live snapshot as JSON.
@@ -140,18 +134,6 @@ fn main() -> Result<()> {
     }
     if matches!(cli.command, Some(Action::InstallOpencode)) {
         return hooks::install_opencode();
-    }
-    if let Some(Action::ProjectionCleanup { server }) = &cli.command {
-        let socket = cli
-            .socket
-            .as_ref()
-            .context("projection cleanup requires --socket")?;
-        return projections::cleanup(
-            &tmux::Tmux {
-                socket: socket.clone(),
-            },
-            server,
-        );
     }
     if let Some(Action::Notify {
         command: command @ notifications::Command::Recovery { .. },

@@ -1249,6 +1249,7 @@ mod tests {
         Entry {
             server: "/tmp/test,socket,12,34,boot".into(),
             scope: None,
+            managed: false,
             pane: "%1".into(),
             tmux_session: "$1".into(),
             provider: "codex".into(),

@@ -2,7 +2,6 @@ import { test, expect } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createHash, randomUUID } from "node:crypto";
 import { createConnection } from "node:net";
 import type { Hooks, PluginInput } from "@opencode-ai/plugin";
 import plugin from "../integrations/opencode";
@@ -156,6 +155,7 @@ test("opencode journals only validated managed provenance and preserves physical
 [ "$#" = 7 ] && [ "$1" = -S ] && [ "$2" = /tmp/test-socket ] &&
 [ "$3" = display-message ] && [ "$4" = -p ] && [ "$5" = -t ] &&
 [ "$6" = '$0:.%98' ] || exit 1
+case "$7" in *'#{@muxscope_agents}'*) ;; *) exit 1;; esac
 exec /bin/cat '${response}'
 `, { mode: 0o700 });
     process.env.PATH = dir;
@@ -164,8 +164,8 @@ exec /bin/cat '${response}'
     const start = stat.slice(stat.lastIndexOf(")") + 1).trim().split(/\s+/)[19];
     const saved = { owner, project: "logical-project", pid: process.pid, start };
     const cases = [
-      { physical: "renamed-storage", owner, metadata: JSON.stringify(saved), expected: "logical-project" },
-      { physical: "muxscope-managed", owner: "", metadata: "", expected: "muxscope-managed" },
+      { physical: "renamed-project", owner, metadata: JSON.stringify(saved), expected: "renamed-project", managed: true },
+      { physical: "ordinary-project", owner: "", metadata: "", expected: "ordinary-project" },
       { owner, metadata: JSON.stringify({ ...saved, pid: process.pid + 1 }), expected: "" },
       { owner, metadata: JSON.stringify({ ...saved, start: "0" }), expected: "" },
       { owner, metadata: JSON.stringify({ ...saved, owner: `${owner.slice(0, -1)}d` }), expected: "" },
@@ -183,7 +183,8 @@ exec /bin/cat '${response}'
         await emit("session.created", { info: { id: "root" } });
         await emit("session.status", { sessionID: "root", status: { type: "busy" } });
         expect(history().at(-1)).toMatchObject({ project: item.expected, tmux_session: "$0", pane: "%98",
-          session_id: "root", activity: "working" });
+          session_id: "root", activity: "working", managed: item.managed ?? false });
+        expect(history().at(-1)).not.toHaveProperty("scope");
         await emit("session.idle", { sessionID: "root" });
       }
       rmSync(response);
@@ -196,68 +197,6 @@ exec /bin/cat '${response}'
   });
 });
 
-test("opencode private journal retains physical identity only under validated public scope", async () => {
-  const root = `/tmp/muxscope-${process.getuid!()}`;
-  mkdirSync(root, { recursive: true, mode: 0o700 });
-  const publicSocket = `/tmp/muxscope-observer-${randomUUID()}`;
-  const backing = join(root, createHash("sha256").update(publicSocket).digest("hex"));
-  mkdirSync(backing, { mode: 0o700 });
-  const socket = join(backing, "s");
-  try {
-    await withPlugin(async ({ dir, emit, state, history }) => {
-      const previousPath = process.env.PATH;
-      const owner = "v1-12345678-1234-1234-1234-123456789abc";
-      const start = readFileSync(`/proc/${process.pid}/stat`, "utf8").split(")").at(-1)!.trim().split(/\s+/)[19];
-      const server = `${socket},${process.pid},${start},${readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim()}`;
-      const origin = { version: 1, origin: publicSocket, owner, server };
-      const association = join(backing, "origin.json");
-      writeFileSync(association, JSON.stringify(origin), { mode: 0o600 });
-      const provenance = { owner, pid: process.pid, start, project: "logical-project" };
-      const response = join(dir, "location");
-      writeFileSync(response, ["$0", "%98", "private-storage", "0: agent", "Title", process.pid, owner, JSON.stringify(provenance)].join("\x1f"));
-      writeFileSync(join(dir, "tmux"), `#!/bin/sh
-[ "$1" = -S ] && [ "$2" = '${socket}' ] || exit 1
-case "$3:$5" in
-  show-options:@muxscope_backing) printf '%s\\n' '${owner}';;
-  show-options:@muxscope_origin) printf '%s\\n' '${origin.origin}';;
-  display-message:-t) exec /bin/cat '${response}';;
-  *) exit 1;;
-esac
-`, { mode: 0o700 });
-      process.env.PATH = dir;
-      try {
-        await emit("session.created", { info: { id: "root" } });
-        const initial = history();
-        expect(initial).toMatchObject([{ server, scope: origin.origin, project: "logical-project",
-          activity: "started", session_id: "root", pane: "%98" }]);
-        for (const invalid of [{ ...origin, server: `${server}-stale` }, { ...origin, extra: true }, null]) {
-          if (invalid) writeFileSync(association, JSON.stringify(invalid)); else rmSync(association);
-          await emit("session.status", { sessionID: "root", status: { type: "busy" } });
-          expect(history()).toEqual(initial);
-          await emit("session.idle", { sessionID: "root" });
-        }
-        writeFileSync(association, JSON.stringify(origin), { mode: 0o600 });
-        for (const metadata of ["", "{broken", JSON.stringify({ ...provenance, start: "0" })]) {
-          writeFileSync(response, ["$0", "%98", "private-storage", "0: agent", "Title", process.pid, owner, metadata].join("\x1f"));
-          await emit("session.status", { sessionID: "root", status: { type: "busy" } });
-          expect(history()).toEqual(initial);
-          await emit("session.idle", { sessionID: "root" });
-        }
-        expect(state().activity).toBe("completed");
-        writeFileSync(response, ["$0", "%98", "private-storage", "0: agent", "Title", process.pid, owner, JSON.stringify(provenance)].join("\x1f"));
-        await emit("session.status", { sessionID: "root", status: { type: "busy" } });
-        await emit("session.status", { sessionID: "root", status: { type: "busy" } });
-        expect(history()).toMatchObject(["started", "working"].map(activity => ({
-          activity, server, scope: publicSocket, project: "logical-project", session_id: "root",
-        })));
-      } finally {
-        if (previousPath === undefined) delete process.env.PATH; else process.env.PATH = previousPath;
-      }
-    }, socket);
-  } finally {
-    rmSync(backing, { recursive: true, force: true });
-  }
-});
 
 test("opencode observes turn state and preserves concurrent permission/question precedence", async () => {
   await withPlugin(async ({ emit, state, history }) => {

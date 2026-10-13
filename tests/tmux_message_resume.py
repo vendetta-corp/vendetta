@@ -153,11 +153,11 @@ def main():
         def assert_managed(agent, logical_project):
             transport = tmux_mcp.physical_tmux(agent)
             actual_socket, session, name, attached, pid = pane_location(agent['pane'], transport)
-            assert actual_socket == transport[-1] and actual_socket != socket, agent
+            assert actual_socket == transport[-1] == socket and name == logical_project, agent
             assert attached == '0', (name, attached)
             assert agent['project'] == logical_project, agent
             owner = subprocess.check_output(transport + [
-                'show-options', '-qv', '-t', session, '@muxscope_storage'],
+                'show-options', '-wqv', '-t', agent['pane'], '@muxscope_agents'],
                 env=env, text=True).strip()
             metadata = json.loads(subprocess.check_output(transport + [
                 'show-options', '-pqv', '-t', agent['pane'], '@muxscope_launch'],
@@ -215,7 +215,7 @@ def main():
                 for index, pane in enumerate(panes, 1):
                     agent = wait_for(lambda: ready(pane), 'Owned OMP did not become ready')
                     assert agent['project'] == project, agent
-                    assert pane_location(pane)[2] == project, 'Manual OMP was moved into storage'
+                    assert pane_location(pane)[2] == project, 'Manual OMP moved out of its project'
                     wait_for(lambda: call('read_agent', {
                         'id': agent['id'], 'lines': 1, 'check_input': True}).get('input_ready'),
                         'Owned OMP input bridge did not become ready')
@@ -268,8 +268,8 @@ def main():
                 masters = [agent for agent in all_live if agent['project'] == 'muxscope-owned-master']
                 assert len(masters) == 1, masters
                 assert len(live) == 1 and live[0]['session_id'] == identities[0], live
-                storage = assert_managed(live[0], project)
-                assert assert_managed(masters[0], 'muxscope-owned-master') == storage
+                native_socket = assert_managed(live[0], project)
+                assert assert_managed(masters[0], 'muxscope-owned-master') == native_socket
                 assert masters[0]['tmux_session_id'] != live[0]['tmux_session_id']
                 for index, expected in ((11, 'Owned General Master startup prompt.'),
                                         (13, 'Owned General Master reused prompt.')):
@@ -299,13 +299,13 @@ def main():
                     tmux_mcp.physical_tmux(live[0]) + ['capture-pane', '-p', '-t', target], env=env, text=True),
                     'Resumed OMP did not render the real model response')
                 assert subprocess.run(tmux + ['has-session', '-t', '=' + project],
-                                      env=env, capture_output=True).returncode != 0, \
-                    'Topic restore recreated the original project session'
+                                      env=env, capture_output=True).returncode == 0, \
+                    'Topic restore did not recreate its native project session'
                 assert subprocess.run(tmux + ['has-session', '-t', '=muxscope-owned-master'],
-                                      env=env, capture_output=True).returncode != 0, \
-                    'Master startup created an ordinary project session'
+                                      env=env, capture_output=True).returncode == 0, \
+                    'Master startup did not create its native project session'
                 print('PASS real topic prompt after server restart: only selected conversation resumed, '
-                      'same topic, exact prompt once, logical project in managed storage, rendered reply')
+                      'same topic, exact prompt once, native project Agents tab, rendered reply')
                 print('PASS real messaging router /queue: native OMP follow-up after completion, exact text once, final reply delivered')
                 print('PASS real OMP commentary: no running placeholder, first update creates, second edits, final separate')
                 print('PASS real running OMP steer: new reply bubble, subsequent edits target it, final separate')

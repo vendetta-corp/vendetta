@@ -57,9 +57,7 @@ impl Row {
                 Kind::Session => {
                     return panes
                         .iter()
-                        .find(|pane| {
-                            pane.managed_project.is_none() && pane.session_name == self.label
-                        })
+                        .find(|pane| pane.session_name == self.label)
                         .map(|pane| TerminalRef::new(pane.server.clone(), pane.session.clone()));
                 }
                 Kind::Window if p.managed_project.is_some() => return Some(p.location()),
@@ -70,13 +68,6 @@ impl Row {
     }
     fn rename_target(&self, panes: &[Pane]) -> Option<TerminalRef> {
         let selected = panes.get(self.pane?)?;
-        if self.kind == Kind::Session
-            && panes
-                .iter()
-                .any(|pane| pane.project() == self.label && pane.managed_project.is_some())
-        {
-            return None;
-        }
         if self.kind == Kind::Window
             && panes.iter().any(|pane| {
                 pane.server == selected.server
@@ -99,19 +90,11 @@ impl Row {
 fn project_key(project: &str, panes: &[Pane]) -> String {
     panes
         .iter()
-        .find(|pane| pane.managed_project.is_none() && pane.session_name == project)
+        .find(|pane| pane.session_name == project)
         .map(|pane| format!("{:?}/{}", pane.server, pane.session))
         .unwrap_or_else(|| format!("archive-{project}"))
 }
 
-fn ordinary_project_session(tmux: &Tmux, target: &str) -> Result<()> {
-    let owner = tmux.call(&["show-options", "-qv", "-t", target, "@muxscope_storage"])?;
-    anyhow::ensure!(
-        owner.trim().is_empty(),
-        "The owned storage session is not an ordinary project session"
-    );
-    Ok(())
-}
 // The same unfiltered projection defines both displayed archive parents and
 // parent-selection deletion scope. Topic lookup still uses exact identities.
 fn archive_location(
@@ -127,7 +110,8 @@ fn archive_location(
     }
     let index = entry.tab.split_once(':')?.0.parse::<u32>().ok()?;
     let project_panes = panes.iter().filter(|pane| pane.project() == entry.project);
-    if entry.scope.is_none()
+    if !entry.managed
+        && entry.scope.is_none()
         && project_panes.clone().any(|pane| {
             pane.managed_project.is_none()
                 && pane.window_index == index
@@ -889,13 +873,7 @@ impl App {
                 .filter(|row| row.kind == Kind::Session)
         {
             if let Some(target) = row.target(&self.panes) {
-                return match ordinary_project_session(tmux, &target.target) {
-                    Ok(()) => Some(target),
-                    Err(error) => {
-                        self.error = error.to_string();
-                        None
-                    }
-                };
+                return Some(target);
             }
             let entry = self
                 .history
@@ -909,6 +887,7 @@ impl App {
                         cwd: pane.cwd.clone(),
                         server: self.server.clone(),
                         scope: None,
+                        managed: false,
                         pane: String::new(),
                         tmux_session: String::new(),
                         provider: String::new(),
@@ -1267,7 +1246,6 @@ impl App {
         let mut project_keys: HashMap<&str, String> = self
             .panes
             .iter()
-            .filter(|pane| pane.managed_project.is_none())
             .map(|pane| {
                 (
                     pane.session_name.as_str(),
@@ -1286,8 +1264,7 @@ impl App {
                 .cloned()
                 .unwrap_or_else(|| format!("archive-{project}"))
         };
-        // A real project shell can appear/disappear while its managed agents
-        // stay live. Carry UI state across that physical-key transition.
+        // Carry archive tree state into a restored native project session.
         let migrations: Vec<_> = self
             .rows
             .iter()
@@ -1356,7 +1333,9 @@ impl App {
                     .get(&project_keys[p.project()])
                     .is_some_and(|entries| {
                         entries.iter().any(|(index, archive)| {
-                            *index == p.window_index && self.history[*archive].scope.is_none()
+                            *index == p.window_index
+                                && !self.history[*archive].managed
+                                && self.history[*archive].scope.is_none()
                         })
                     })
             {
@@ -1578,6 +1557,14 @@ impl App {
                 };
                 let p = &self.panes[representative];
                 let key = format!("{}\x1f{:?}/{}", session, p.server, p.window);
+                if matches!(self.config.expand, Expand::Tabs)
+                    && !self.expanded.contains_key(&key)
+                    && window
+                        .iter()
+                        .any(|i| self.panes[*i].managed_project.is_some())
+                {
+                    self.expanded.insert(key.clone(), true);
+                }
                 let title = titles(window.iter().flat_map(|i| &self.panes[*i].agents));
                 rows.push(Row {
                     key: key.clone(),
@@ -1864,7 +1851,8 @@ impl App {
             let selected = chosen.iter().any(|row| match row.kind {
                 Kind::Session => row.key == session,
                 Kind::Window => row.pane.is_some_and(|pane| {
-                    entry.scope.is_none()
+                    !entry.managed
+                        && entry.scope.is_none()
                         && self.panes[pane].managed_project.is_none()
                         && project_key(self.panes[pane].project(), &self.panes) == session
                         && self.panes[pane].window_index == index
@@ -3116,12 +3104,8 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                                         ]
                                     }
                                 };
-                                let result = target.tmux().and_then(|physical| {
-                                    if row.kind == Kind::Session {
-                                        ordinary_project_session(&physical, &target.target)?;
-                                    }
-                                    physical.call(&args)
-                                });
+                                let result =
+                                    target.tmux().and_then(|physical| physical.call(&args));
                                 if let Err(e) = result {
                                     app.error = e.to_string();
                                 }
@@ -3449,7 +3433,6 @@ mod tests {
         let public = panes().remove(0);
         let mut private = public.clone();
         private.server = "private,2".into();
-        private.scope = Some("test".into());
         private.managed_project = Some(public.project().to_owned());
         app.panes = vec![public, private];
         app.rebuild();
@@ -3538,7 +3521,6 @@ mod tests {
         (0..3)
             .map(|i| Pane {
                 server: "test,1".into(),
-                scope: None,
                 session: "$1".into(),
                 session_name: "project".into(),
                 managed_project: None,
@@ -3752,7 +3734,8 @@ mod tests {
     fn activity(pane: &Pane, state: State, time: i64) -> crate::history::Entry {
         crate::history::Entry {
             server: pane.server.clone(),
-            scope: pane.scope.clone(),
+            scope: None,
+            managed: pane.managed_project.is_some(),
             pane: pane.id.clone(),
             tmux_session: pane.session.clone(),
             provider: "codex".into(),
@@ -3861,6 +3844,46 @@ mod tests {
         };
         assert!(deletion.entries.is_empty());
         assert!(Deletion::contains(&deletion.targets, &app.panes[0]));
+    }
+
+    #[test]
+    fn native_managed_archive_does_not_hide_or_claim_renumbered_ordinary_window() {
+        let mut app = App::new(Config {
+            view: View::All,
+            expand: Expand::Panes,
+            ..Config::default()
+        });
+        app.server = "/tmp/muxscope-test,200,2000".into();
+        let mut ordinary = panes().remove(0);
+        ordinary.window_index = 0;
+        let mut archive = archived(&ordinary);
+        archive.managed = true;
+        archive.scope = None;
+        archive.tab = "0: Agents".into();
+        app.history.push(archive);
+        app.panes.push(ordinary);
+        for command in ["fish", "sleep"] {
+            app.panes[0].command = command.into();
+            app.rebuild();
+            assert!(app.rows.iter().any(|row| row.archive == Some(0)));
+            assert!(app.rows.iter().any(|row| {
+                row.kind == Kind::Pane && row.target(&app.panes) == Some(app.panes[0].location())
+            }));
+            app.selected = app
+                .rows
+                .iter()
+                .position(|row| {
+                    row.kind == Kind::Window && row.pane == Some(0) && row.archive.is_none()
+                })
+                .unwrap();
+            assert!(app.selected_target().is_some());
+            app.kill_mode(false);
+            let Mode::Kill { deletion, .. } = &app.mode else {
+                panic!("missing ordinary-window confirmation");
+            };
+            assert!(deletion.entries.is_empty());
+            app.mode = Mode::Normal;
+        }
     }
 
     #[test]
@@ -4719,6 +4742,60 @@ mod tests {
         );
     }
     #[test]
+    fn native_agents_are_individually_selectable_with_default_tab_expansion() {
+        let mut app = App::new(Config {
+            view: View::All,
+            expand: Expand::Tabs,
+            ..Config::default()
+        });
+        let mut agents = panes();
+        for (index, pane) in agents.iter_mut().enumerate() {
+            pane.managed_project = Some("project".into());
+            pane.window = "@20".into();
+            pane.window_name = "Agents".into();
+            pane.window_index = 0;
+            pane.index = index as u32;
+        }
+        app.panes = agents;
+        app.rebuild();
+        for pane in &app.panes {
+            assert!(app.rows.iter().any(|row| {
+                row.kind == Kind::Pane && row.target(&app.panes) == Some(pane.location())
+            }));
+        }
+        let session = app
+            .rows
+            .iter()
+            .find(|row| row.kind == Kind::Session)
+            .unwrap();
+        assert_eq!(
+            session.target(&app.panes),
+            Some(TerminalRef::new("test,1".into(), "$1".into()))
+        );
+        app.selected = app
+            .rows
+            .iter()
+            .position(|row| row.kind == Kind::Window)
+            .unwrap();
+        let window = app.rows[app.selected].key.clone();
+        assert!(app.is_expanded(&window));
+        app.branch(false);
+        assert!(!app.is_expanded(&window));
+        assert!(
+            !app.rows
+                .iter()
+                .any(|row| row.parent.as_ref() == Some(&window))
+        );
+        app.branch(true);
+        assert!(app.is_expanded(&window));
+        assert!(
+            app.rows
+                .iter()
+                .any(|row| row.kind == Kind::Pane && row.parent.as_ref() == Some(&window))
+        );
+    }
+
+    #[test]
     fn managed_projects_group_with_manual_panes_without_broad_targets() {
         let mut app = App::new(Config {
             view: View::All,
@@ -4727,13 +4804,14 @@ mod tests {
         });
         app.panes = panes();
         let mut managed = app.panes[0].clone();
-        managed.session = "$9".into();
-        managed.session_name = "muxscope-managed".into();
+        managed.session_name = "project".into();
         managed.managed_project = Some("project".into());
         managed.window = "@20".into();
         managed.id = "%20".into();
         app.panes.push(managed.clone());
         managed.managed_project = Some("other".into());
+        managed.session = "$9".into();
+        managed.session_name = "other".into();
         managed.window = "@21".into();
         managed.id = "%21".into();
         app.panes.push(managed);
@@ -4759,8 +4837,14 @@ mod tests {
             project.target(&app.panes),
             Some(TerminalRef::new("test,1".into(), "$1".into()))
         );
-        assert!(project.rename_target(&app.panes).is_none());
-        assert!(projects[0].target(&app.panes).is_none());
+        assert_eq!(
+            project.rename_target(&app.panes),
+            project.target(&app.panes)
+        );
+        assert_eq!(
+            projects[0].target(&app.panes),
+            Some(TerminalRef::new("test,1".into(), "$9".into()))
+        );
         assert!(
             app.rows.iter().any(|row| row.kind == Kind::Pane
                 && row.target(&app.panes) == Some(app.panes[3].location()))

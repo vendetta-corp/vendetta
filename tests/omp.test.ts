@@ -1,8 +1,7 @@
 import { test, expect } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, existsSync, readdirSync, lstatSync, chmodSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, existsSync, readdirSync, lstatSync, chmodSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createHash } from "node:crypto";
 import { createConnection } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import type { AskToolInput, ExtensionAPI, ExtensionContext, ToolDefinition } from "@oh-my-pi/pi-coding-agent";
@@ -117,6 +116,7 @@ test("omp journals only validated managed provenance and preserves physical iden
 [ "$#" = 7 ] && [ "$1" = -S ] && [ "$2" = /tmp/test-socket ] &&
 [ "$3" = display-message ] && [ "$4" = -p ] && [ "$5" = -t ] &&
 [ "$6" = '$0:.%99' ] || exit 1
+case "$7" in *'#{@muxscope_agents}'*) ;; *) exit 1;; esac
 exec /bin/cat '${response}'
 `, { mode: 0o700 });
   process.env.PATH = dir;
@@ -132,8 +132,8 @@ exec /bin/cat '${response}'
   const start = stat.slice(stat.lastIndexOf(")") + 1).trim().split(/\s+/)[19];
   const saved = { owner, project: "logical-project", pid: process.pid, start };
   const cases = [
-    { physical: "renamed-storage", owner, metadata: JSON.stringify(saved), expected: "logical-project" },
-    { physical: "muxscope-managed", owner: "", metadata: "", expected: "muxscope-managed" },
+    { physical: "renamed-project", owner, metadata: JSON.stringify(saved), expected: "renamed-project", managed: true },
+    { physical: "ordinary-project", owner: "", metadata: "", expected: "ordinary-project" },
     { owner, metadata: JSON.stringify({ ...saved, pid: process.pid + 1 }), expected: "" },
     { owner, metadata: JSON.stringify({ ...saved, start: "0" }), expected: "" },
     { owner, metadata: JSON.stringify({ ...saved, owner: `${owner.slice(0, -1)}d` }), expected: "" },
@@ -155,7 +155,8 @@ exec /bin/cat '${response}'
       const historyDir = join(dir, "muxscope", "history");
       const entries = JSON.parse(readFileSync(join(historyDir, readdirSync(historyDir).find(name => name.endsWith(".json"))!), "utf8"));
       expect(entries.at(-1)).toMatchObject({ project: item.expected, tmux_session: "$0", pane: "%99",
-        session_id: "conversation", activity: "working" });
+        session_id: "conversation", activity: "working", managed: item.managed ?? false });
+      expect(entries.at(-1)).not.toHaveProperty("scope");
     }
     // A failed read never breaks provider lifecycle or suppresses its history.
     rmSync(response);
@@ -174,81 +175,6 @@ exec /bin/cat '${response}'
   }
 });
 
-test("omp private journals require owned public association and exact launch provenance", async () => {
-  const root = `/tmp/muxscope-${process.getuid!()}`;
-  mkdirSync(root, { recursive: true, mode: 0o700 });
-  const dir = mkdtempSync(join(tmpdir(), "muxscope-private-omp-"));
-  const publicSocket = join(dir, "public");
-  const backing = join(root, createHash("sha256").update(publicSocket).digest("hex"));
-  mkdirSync(backing, { mode: 0o700 });
-  const socket = join(backing, "s");
-  const old = { PATH: process.env.PATH, XDG_STATE_HOME: process.env.XDG_STATE_HOME,
-    TMUX: process.env.TMUX, TMUX_PANE: process.env.TMUX_PANE };
-  const owner = "v1-12345678-1234-1234-1234-123456789abc";
-  const start = readFileSync(`/proc/${process.pid}/stat`, "utf8").split(")").at(-1)!.trim().split(/\s+/)[19];
-  const server = `${socket},${process.pid},${start},${readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim()}`;
-  const origin = { version: 1, origin: publicSocket, owner, server };
-  const association = join(backing, "origin.json");
-  writeFileSync(association, JSON.stringify(origin), { mode: 0o600 });
-  const response = join(dir, "location");
-  const provenance = { owner, pid: process.pid, start, project: "logical-project" };
-  writeFileSync(response, ["$0", "%99", "private-storage", "0: agent", process.pid, owner, JSON.stringify(provenance)].join("\x1f"));
-  writeFileSync(join(dir, "tmux"), `#!/bin/sh
-[ "$1" = -S ] && [ "$2" = '${socket}' ] || exit 1
-case "$3:$5" in
-  show-options:@muxscope_backing) printf '%s\\n' '${owner}';;
-  show-options:@muxscope_origin) printf '%s\\n' '${origin.origin}';;
-  display-message:-t) exec /bin/cat '${response}';;
-  *) exit 1;;
-esac
-`, { mode: 0o700 });
-  process.env.PATH = dir;
-  process.env.XDG_STATE_HOME = dir;
-  process.env.TMUX = `${socket},${process.pid},0`;
-  process.env.TMUX_PANE = "%99";
-  const handlers = new Map<string, Function>();
-  const ctx = { hasUI: false, cwd: "/tmp", isIdle: () => true,
-    sessionManager: { getSessionId: () => "private-conversation", getSessionFile: () => "/tmp/exact.jsonl" } };
-  const emit = (name: string) => handlers.get(name)!({ messages: [] }, ctx);
-  try {
-    extension({ on: (event: string, handler: Function) => handlers.set(event, handler) } as unknown as ExtensionAPI);
-    await emit("session_start");
-    const historyDir = join(dir, "muxscope", "history");
-    const file = join(historyDir, readdirSync(historyDir).find(name => name.endsWith(".json"))!);
-    const initial = JSON.parse(readFileSync(file, "utf8"));
-    expect(initial.map((entry: Record<string, unknown>) => ({ server: entry.server, scope: entry.scope,
-      project: entry.project, activity: entry.activity, session_file: entry.session_file }))).toEqual([
-      { server, scope: origin.origin, project: "logical-project", activity: "started", session_file: "/tmp/exact.jsonl" },
-    ]);
-    for (const invalid of [{ ...origin, server: `${server}-stale` }, { ...origin, extra: true }, null]) {
-      if (invalid) writeFileSync(association, JSON.stringify(invalid)); else rmSync(association);
-      await emit("agent_start");
-      expect(JSON.parse(readFileSync(file, "utf8"))).toEqual(initial);
-      await emit("agent_end");
-    }
-    writeFileSync(association, JSON.stringify(origin), { mode: 0o600 });
-    for (const metadata of ["", "{broken", JSON.stringify({ ...provenance, start: "0" })]) {
-      writeFileSync(response, ["$0", "%99", "private-storage", "0: agent", process.pid, owner, metadata].join("\x1f"));
-      await emit("agent_start");
-      expect(JSON.parse(readFileSync(file, "utf8"))).toEqual(initial);
-      await emit("agent_end");
-    }
-    expect(JSON.parse(readFileSync(join(dir, "muxscope", `omp-${process.pid}.json`), "utf8")).activity).toBe("completed");
-    writeFileSync(response, ["$0", "%99", "private-storage", "0: agent", process.pid, owner, JSON.stringify(provenance)].join("\x1f"));
-    await emit("agent_start");
-    await emit("agent_start");
-    expect(JSON.parse(readFileSync(file, "utf8")).map((entry: Record<string, unknown>) => ({
-      activity: entry.activity, server: entry.server, scope: entry.scope, project: entry.project,
-    }))).toEqual(["started", "working"].map(activity => ({ activity, server, scope: publicSocket, project: "logical-project" })));
-  } finally {
-    await emit("session_shutdown");
-    for (const [key, value] of Object.entries(old)) {
-      if (value === undefined) delete process.env[key]; else process.env[key] = value;
-    }
-    rmSync(backing, { recursive: true, force: true });
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
 
 type NativeResult = { content: Array<{ type: "text"; text: string }>; details: Record<string, unknown> };
 type NativeCall = { params: unknown; signal?: AbortSignal; resolve: (result: NativeResult) => void; reject: (error: Error) => void };

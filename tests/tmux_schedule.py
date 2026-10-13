@@ -202,11 +202,11 @@ def main():
         def assert_managed(agent, project):
             transport = tmux_mcp.physical_tmux(agent)
             actual_socket, session, name, attached = pane_location(agent['pane'], transport)
-            assert actual_socket == transport[-1] and actual_socket != socket, agent
+            assert actual_socket == transport[-1] == socket and name == project, agent
             assert attached == '0', (name, attached)
             assert agent['project'] == project, agent
             owner = subprocess.check_output(transport + [
-                'show-options', '-qv', '-t', session, '@muxscope_storage'],
+                'show-options', '-wqv', '-t', agent['pane'], '@muxscope_agents'],
                 env=env, text=True).strip()
             metadata = json.loads(subprocess.check_output(transport + [
                 'show-options', '-pqv', '-t', agent['pane'], '@muxscope_launch'],
@@ -313,20 +313,20 @@ def main():
                 received(resume_prompt, 1)
                 resumed = wait_for(lambda: ready(session_id), 'Exact stopped session did not resume')
                 assert resumed['project'] == 'owned-placement', resumed
-                storage = assert_managed(resumed, 'owned-placement')
+                native_socket = assert_managed(resumed, 'owned-placement')
                 assert_receipt('resume', resumed)
                 assert resumed['pid'] != current['pid'], 'Resume reused dead process identity'
                 assert_native_arguments(resumed, ['--resume', str(session_file)])
-                assert placement == pane_set(), 'Resume changed public tmux placement'
-                assert resumed['server_key'] != current['server_key'], 'Resume reused the public server'
-                assert subprocess.check_output(
+                assert pane_set() == placement | {resumed['pane']}, 'Resume changed unrelated native panes'
+                assert tmux_mcp.physical_tmux(resumed)[-1] == socket, 'Resume escaped the native server'
+                assert set(placement_windows) < set(subprocess.check_output(
                     tmux + ['list-windows', '-t', '=owned-placement', '-F', '#{window_id}'],
-                    env=env, text=True).splitlines() == placement_windows
-                assert subprocess.check_output(
+                    env=env, text=True).splitlines())
+                assert set(placement_processes) < set(subprocess.check_output(
                     tmux + ['list-panes', '-s', '-t', '=owned-placement', '-F', '#{pane_id} #{pane_pid}'],
-                    env=env, text=True).splitlines() == placement_processes
+                    env=env, text=True).splitlines())
                 remove('resume')
-                print('PASS stopped exact session resumes in detached storage without changing project windows')
+                print('PASS stopped exact session resumes in native Agents tab preserving ordinary windows')
 
                 missing = str(uuid.uuid4())
                 add('missing', 'Must never reach a model.', missing,
@@ -357,18 +357,18 @@ def main():
                                                    and item['state'] in ('idle', 'input')), None),
                                      'New mode did not produce a fresh ready session')
                     assert_native_arguments(fresh, [])
-                    assert assert_managed(fresh, 'owned-fresh') == storage
+                    assert assert_managed(fresh, 'owned-fresh') == native_socket
                     assert_receipt('fresh', fresh)
                     assert subprocess.run(tmux + ['has-session', '-t', '=owned-fresh'],
-                                          env=env, capture_output=True).returncode != 0, \
-                        'New managed launch created a logical-project tmux session'
+                                          env=env, capture_output=True).returncode == 0, \
+                        'New managed launch did not create its native project session'
                     fresh_ids.append(fresh['session_id'])
                 assert len(set(fresh_ids)) == 2 and session_id not in fresh_ids
                 remove('fresh')
-                print('PASS new mode creates distinct durable sessions each occurrence in shared managed storage')
+                print('PASS new mode creates distinct durable sessions each occurrence in native Agents tab')
 
-                # Removing the ordinary project session must not affect managed
-                # storage or recreate a project window on the next exact resume.
+                # Removing a stopped project must recreate that real project
+                # and its owned Agents tab on the next exact resume.
                 assert call('close_agent', {'id': resumed['id']})['terminated']
                 wait_for(lambda: not Path(f'/proc/{resumed["pid"]}').exists(), 'Resumed OMP did not exit')
                 subprocess.run(tmux + ['kill-session', '-t', '=owned-placement'], env=env, check=True)
@@ -379,13 +379,13 @@ def main():
                 recreated = wait_for(lambda: ready(session_id), 'Exact conversation did not resume')
                 assert recreated['project'] == 'owned-placement'
                 assert_native_arguments(recreated, ['--resume', str(session_file)])
-                assert assert_managed(recreated, 'owned-placement') == storage
+                assert assert_managed(recreated, 'owned-placement') == native_socket
                 assert_receipt('recreate', recreated)
                 assert subprocess.run(tmux + ['has-session', '-t', '=owned-placement'],
-                                      env=env, capture_output=True).returncode != 0, \
-                    'Resume recreated an ordinary project session'
+                                      env=env, capture_output=True).returncode == 0, \
+                    'Resume did not recreate its native project session'
                 remove('recreate')
-                print('PASS exact resume retains logical project without recreating its ordinary session')
+                print('PASS exact resume recreates its native project session')
 
                 # tmux retains its socket inode after normal server shutdown.
                 # Socket existence must not be mistaken for a running server.

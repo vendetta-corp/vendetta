@@ -346,7 +346,6 @@ mod tests {
     fn pane(pid: u32, state: State, updated_ms: i64) -> Pane {
         Pane {
             server: "test,1".into(),
-            scope: None,
             session: "$1".into(),
             session_name: "project".into(),
             managed_project: None,

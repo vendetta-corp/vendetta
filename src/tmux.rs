@@ -13,7 +13,6 @@ use crate::codex::Agent;
 #[derive(Clone, Debug, Serialize)]
 pub struct Pane {
     pub server: String,
-    pub scope: Option<String>,
     pub session: String,
     pub session_name: String,
     pub managed_project: Option<String>,
@@ -47,9 +46,7 @@ pub fn is_shell(command: &str) -> bool {
 
 impl Pane {
     pub fn namespace(&self) -> &str {
-        self.scope
-            .as_deref()
-            .unwrap_or_else(|| crate::history::server_namespace(&self.server))
+        crate::history::server_namespace(&self.server)
     }
 
     pub fn location(&self) -> TerminalRef {
@@ -63,11 +60,9 @@ impl Pane {
         self.location().tmux()
     }
 
-    /// Logical project for managed agents; physical session for manual panes.
+    /// The real tmux project session is authoritative, including after renames.
     pub fn project(&self) -> &str {
-        self.managed_project
-            .as_deref()
-            .unwrap_or(&self.session_name)
+        &self.session_name
     }
 }
 
@@ -487,8 +482,7 @@ impl Tmux {
                 PathBuf::from(String::from_utf8_lossy(&output.stdout).trim())
             }
         };
-        let socket = crate::managed::scope_for_socket(&socket)?
-            .unwrap_or(crate::managed::canonical_socket(&socket)?);
+        let socket = crate::managed::canonical_socket(&socket)?;
         Ok(Self { socket })
     }
 
@@ -540,25 +534,29 @@ impl Tmux {
         Ok(String::from_utf8_lossy(&output.stdout).into_owned())
     }
 
+    /// A client sees all panes of an unzoomed window, or only its zoomed pane.
+    /// Window IDs also cover a window linked into a different project session.
+    pub(crate) fn pane_visible(&self, pane: &Pane) -> Result<bool> {
+        ensure!(self.server_key()? == pane.server, "Terminal server changed");
+        let clients = self.call(&[
+            "list-clients",
+            "-F",
+            "#{window_id}\x1f#{window_zoomed_flag}\x1f#{pane_id}",
+        ])?;
+        ensure!(self.server_key()? == pane.server, "Terminal server changed");
+        visible_in_clients(&clients, &pane.window, &pane.id)
+    }
+
     pub fn panes(&self) -> Result<Vec<Pane>> {
-        if crate::managed::scope_for_socket(&self.socket)?.is_some() {
-            return self.raw_panes();
-        }
-        let mut panes = if self.server_running()? {
-            self.raw_panes()?
+        if self.server_running()? {
+            self.raw_panes()
         } else {
-            Vec::new()
-        };
-        if let Some(backing) = crate::managed::backing(self, false)? {
-            panes.extend(backing.raw_panes()?);
+            Ok(Vec::new())
         }
-        Ok(panes)
     }
 
     pub fn raw_panes(&self) -> Result<Vec<Pane>> {
         let server = self.server_key()?;
-        let scope = crate::managed::scope_for_socket(&self.socket)?
-            .map(|socket| socket.to_string_lossy().into_owned());
         // A literal separator, not a shell-escaped or tmux-escaped tab.
         let format = [
             "session_id",
@@ -577,15 +575,13 @@ impl Tmux {
             "pane_current_path",
             "pane_dead",
             "pane_title",
-            "@muxscope_storage",
+            "@muxscope_agents",
             "@muxscope_launch",
-            "@muxscope_projection",
         ]
         .map(|s| format!("#{{{s}}}"))
         .join("\x1f");
-        // Private servers intentionally survive their last session. tmux
-        // rejects list-panes without any target, so guard enumeration in the
-        // same command queue rather than treating an arbitrary error as empty.
+        // A user server may intentionally survive its last session.
+        // Guard enumeration in the same queue without suppressing other errors.
         let raw = self.call(&[
             "if-shell",
             "-F",
@@ -595,19 +591,9 @@ impl Tmux {
         let mut panes = Vec::new();
         for line in raw.lines() {
             let fields: Vec<_> = line.split('\x1f').collect();
-            ensure!(fields.len() == 19, "Invalid physical pane record");
-            let mut pane = parse_pane_fields(&fields[..18])?;
-            if crate::projections::is_artifact(fields[18], &server, &pane) {
-                continue;
-            }
-            if (scope.is_some() || !fields[16].is_empty()) && pane.managed_project.is_none() {
-                continue;
-            }
+            ensure!(fields.len() == 18, "Invalid physical pane record");
+            let mut pane = parse_pane_fields(&fields)?;
             pane.server = server.clone();
-            pane.scope = scope.clone();
-            if let Some(project) = &pane.managed_project {
-                pane.session_name = project.clone();
-            }
             panes.push(pane);
         }
         ensure!(
@@ -668,15 +654,34 @@ impl Tmux {
             .raw_panes()?
             .into_iter()
             .find(|pane| pane.location() == *location);
-        if let Some(pane) = pane
-            && pane.managed_project.is_some()
-        {
-            return crate::projections::open(self, client, &pane);
-        }
         ensure!(
             self.server_key()? == location.server,
-            "Foreign public terminal"
+            "Foreign terminal server"
         );
+        if pane.is_some_and(|pane| pane.managed_project.is_some()) {
+            if let Some(client) = client {
+                let clients = self.call(&["list-clients", "-F", "#{client_name}"])?;
+                ensure!(
+                    clients.lines().any(|name| name == client),
+                    "Originating client disappeared"
+                );
+            }
+            // Preserve zoom while changing the selected native pane, then
+            // establish zoom only if this window was not already zoomed.
+            self.call(&[
+                "select-pane",
+                "-Z",
+                "-t",
+                &location.target,
+                ";",
+                "if-shell",
+                "-F",
+                "-t",
+                &location.target,
+                "#{!=:#{window_zoomed_flag},1}",
+                &crate::managed::queue(&["resize-pane", "-Z", "-t", &location.target]),
+            ])?;
+        }
         if client.is_some() {
             self.jump(client, &location.target)
         } else {
@@ -692,10 +697,6 @@ impl Tmux {
 
     pub fn create_session(&self, name: &str, cwd: &str) -> Result<TerminalRef> {
         validate_session(name, cwd)?;
-        ensure!(
-            crate::managed::scope_for_socket(&self.socket)?.is_none(),
-            "Ordinary sessions must be created on the public tmux socket"
-        );
         // Creation rejects duplicate names atomically; never attach to or reuse
         // an existing project as a fallback. Capture identity in the same queue.
         let receipt = self.call(&[
@@ -741,11 +742,6 @@ impl Tmux {
             .filter_map(|line| line.split_once('\x1f'))
             .find(|(id, name)| exact_id(id, '$') && *name == entry.project)
         {
-            let owner = self.call(&["show-options", "-qv", "-t", id, "@muxscope_storage"])?;
-            ensure!(
-                !crate::managed::valid_owner(owner.trim()),
-                "Project name collides with managed storage; choose an ordinary project name"
-            );
             return Ok(id.to_owned());
         }
         let mut entry = entry.clone();
@@ -859,8 +855,8 @@ impl Tmux {
         Ok(receipt)
     }
 
-    /// Start in detached managed storage without touching existing panes.
-    /// The configured session field is a logical project, not physical placement.
+    /// Start a native agent pane without changing the selected window or pane.
+    /// The configured session names the real project session.
     pub(crate) fn schedule_launch(
         &self,
         provider: &str,
@@ -952,8 +948,8 @@ impl Tmux {
         Ok(receipt)
     }
 
-    /// Resolve an exact selected session to its logical project, or use a project
-    /// name directly. A stale exact selection never falls back to another project.
+    /// Resolve an exact selected session to its real project name, or use a name
+    /// directly. A stale exact selection never falls back to another project.
     pub(crate) fn launch_agent(
         &self,
         provider: &str,
@@ -1041,8 +1037,10 @@ impl Tmux {
         match destination {
             LaunchDestination::New { name } => {
                 ensure!(
-                    !name.is_empty() && !name.chars().any(char::is_control),
-                    "Invalid logical project name"
+                    !name.is_empty()
+                        && !name.chars().any(char::is_control)
+                        && !name.contains([':', '.']),
+                    "Invalid project session name"
                 );
                 Ok((*name).to_owned())
             }
@@ -1063,7 +1061,7 @@ impl Tmux {
                 let project = first.project();
                 ensure!(
                     selected.all(|pane| pane.project() == project),
-                    "Selected storage contains multiple logical projects; select a project name"
+                    "Selected session changed during discovery"
                 );
                 Ok(project.to_owned())
             }
@@ -1181,25 +1179,6 @@ impl Tmux {
         crate::managed::launch(self, cwd, &project, &destination, command)
     }
 
-    /// Validate provenance on the exact pane, including its current root lifetime.
-    pub fn managed_project(&self, pane: &str) -> Result<Option<String>> {
-        ensure!(exact_id(pane, '%'), "Invalid exact tmux pane ID");
-        let raw = self.call(&[
-            "display-message",
-            "-p",
-            "-t",
-            pane,
-            "#{pane_pid}\x1f#{@muxscope_storage}\x1f#{@muxscope_launch}",
-        ])?;
-        let fields: Vec<_> = raw.trim_end_matches('\n').split('\x1f').collect();
-        ensure!(fields.len() == 3, "Invalid managed pane metadata");
-        Ok(crate::managed::project(
-            fields[1],
-            fields[2],
-            fields[0].parse()?,
-        ))
-    }
-
     pub fn popup(
         &self,
         client: &str,
@@ -1255,6 +1234,26 @@ fn validate_launch(cwd: &str, command: &[&str]) -> Result<()> {
         "Launch command must be nonempty argv without NUL bytes"
     );
     Ok(())
+}
+
+fn visible_in_clients(clients: &str, window: &str, pane: &str) -> Result<bool> {
+    let mut visible = false;
+    for client in clients.lines() {
+        let mut fields = client.split('\x1f');
+        let (Some(active_window), Some(zoomed), Some(active_pane), None) =
+            (fields.next(), fields.next(), fields.next(), fields.next())
+        else {
+            bail!("Invalid client visibility record");
+        };
+        ensure!(
+            exact_id(active_window, '@')
+                && matches!(zoomed, "0" | "1")
+                && exact_id(active_pane, '%'),
+            "Invalid client visibility record"
+        );
+        visible |= active_window == window && (zoomed == "0" || active_pane == pane);
+    }
+    Ok(visible)
 }
 
 /// Prefer an identified agent, then a unique managed terminal, then the active
@@ -1571,11 +1570,10 @@ fn parse_pane_fields(p: &[&str]) -> Result<Pane> {
     }
     Ok(Pane {
         server: String::new(),
-        scope: None,
         session: p[0].into(),
         session_name: p[1].into(),
         managed_project: if p.len() == 18 {
-            crate::managed::project(p[16], p[17], p[11].parse()?)
+            crate::managed::project(p[16], p[17], p[11].parse()?).map(|_| p[1].to_owned())
         } else {
             None
         },
@@ -1600,6 +1598,66 @@ fn parse_pane_fields(p: &[&str]) -> Result<Pane> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn client_visibility_tracks_native_window_and_zoom_without_session_wide_exclusion() {
+        assert!(!visible_in_clients("", "@1", "%1").unwrap());
+        assert!(!visible_in_clients("@2\x1f0\x1f%2", "@1", "%1").unwrap());
+        assert!(visible_in_clients("@1\x1f0\x1f%2", "@1", "%1").unwrap());
+        assert!(!visible_in_clients("@1\x1f1\x1f%2", "@1", "%1").unwrap());
+        assert!(visible_in_clients("@1\x1f1\x1f%1", "@1", "%1").unwrap());
+        assert!(visible_in_clients("@2\x1f0\x1f%2\n@1\x1f1\x1f%1", "@1", "%1").unwrap());
+        assert!(visible_in_clients("@1\x1f1\x1f%1\ninvalid", "@1", "%1").is_err());
+    }
+
+    #[test]
+    fn native_pane_ownership_keeps_real_session_and_rejects_unmatched_metadata() {
+        let pid = std::process::id().to_string();
+        let owner = "v1-01234567-89ab-cdef-0123-456789abcdef";
+        let metadata = serde_json::json!({
+            "owner": owner,
+            "project": "name-before-rename",
+            "pid": std::process::id(),
+            "start": crate::codex::process_start(std::process::id()),
+        })
+        .to_string();
+        let mut fields = [
+            "$1",
+            "real-project",
+            "1",
+            "0",
+            "@2",
+            "0",
+            "Agents",
+            "1",
+            "%3",
+            "0",
+            "1",
+            &pid,
+            "omp",
+            "/tmp",
+            "0",
+            "Agent",
+            owner,
+            &metadata,
+        ];
+        let pane = parse_pane_fields(&fields).unwrap();
+        assert_eq!(pane.managed_project.as_deref(), Some("real-project"));
+        assert_eq!(pane.project(), "real-project");
+        assert_eq!(pane.location().target, "$1:@2.%3");
+        fields[16] = "";
+        let ordinary = parse_pane_fields(&fields).unwrap();
+        assert!(ordinary.managed_project.is_none());
+        assert_eq!(ordinary.project(), "real-project");
+        fields[16] = owner;
+        fields[17] = "{}";
+        assert!(
+            parse_pane_fields(&fields)
+                .unwrap()
+                .managed_project
+                .is_none()
+        );
+    }
 
     #[test]
     fn resume_fence_serializes_launches_and_retains_unknown_outcomes() {
@@ -1755,10 +1813,8 @@ mod tests {
         );
         assert!(master_target(&[public.clone()], "other").is_err());
         let mut managed = public.clone();
-        managed.server = "managed-server".into();
         managed.id = "%9".into();
         managed.managed_project = Some("configured-master".into());
-        managed.session_name = "private-storage".into();
         assert_eq!(
             master_target(&[public.clone(), managed.clone()], "configured-master").unwrap(),
             managed.location()
@@ -1793,10 +1849,9 @@ mod tests {
     }
 
     #[test]
-    fn managed_project_changes_grouping_not_exact_routing_or_master_guard() {
+    fn real_session_controls_grouping_and_master_guard() {
         let mut pane = master_pane();
-        pane.session_name = "muxscope-managed".into();
-        pane.managed_project = Some("configured-master".into());
+        pane.managed_project = Some("old-project-name".into());
         assert_eq!(pane.project(), "configured-master");
         assert_eq!(
             format!("{}:{}.{}", pane.session, pane.window, pane.id),
@@ -1811,8 +1866,8 @@ mod tests {
             ensure_master_panes_absent("different-project", [&pane].into_iter(), &processes)
                 .is_ok()
         );
-        pane.managed_project = None;
-        assert_eq!(pane.project(), "muxscope-managed");
+        pane.session_name = "renamed-project".into();
+        assert_eq!(pane.project(), "renamed-project");
         assert!(
             ensure_master_panes_absent("configured-master", [&pane].into_iter(), &processes)
                 .is_ok()
@@ -1934,6 +1989,7 @@ mod tests {
         crate::history::Entry {
             server: "fixture".into(),
             scope: None,
+            managed: false,
             pane: "%1".into(),
             tmux_session: "$1".into(),
             provider: "codex".into(),

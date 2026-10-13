@@ -121,7 +121,7 @@ pub(crate) fn process_identity(key: &str) -> Option<(&str, &str, u32, &str)> {
 }
 
 /// A new handle or disappearing discovery result is not proof of process exit.
-/// Both keys must name the same provider/public scope, and the replacement must be live.
+/// Both keys must name the same provider/socket, and the replacement must be live.
 pub(crate) fn replaced_process_exited(previous: &str, current: &str) -> bool {
     let Some((old_server, old_provider, old_pid, old_start)) = process_identity(previous) else {
         return false;
@@ -145,17 +145,9 @@ pub(crate) fn replaced_process_exited(previous: &str, current: &str) -> bool {
                 }
             })
     };
-    let same_scope = || -> Result<bool> {
-        let old_scope = crate::managed::scope_for_socket(Path::new(old_socket))?;
-        let scope = crate::managed::scope_for_socket(Path::new(socket))?;
-        // A changed physical socket needs a validated private/public association.
-        Ok((old_scope.is_some() || scope.is_some())
-            && old_scope.as_deref().unwrap_or(Path::new(old_socket))
-                == scope.as_deref().unwrap_or(Path::new(socket)))
-    };
     previous != current
         && old_provider == provider
-        && (old_socket == socket || same_scope().unwrap_or(false))
+        && old_socket == socket
         && valid_boot(old_boot)
         && valid_boot(boot)
         && codex::process_start(pid) == start
@@ -648,12 +640,11 @@ impl Control {
             !identity.executable.as_os_str().is_empty(),
             "missing executable identity"
         );
-        // Linked panes can be visible through a different attached session.
+        // Visibility is window/pane-local: an attached project shell must not
+        // prevent reclamation of its hidden background agents.
         let (_, panes) = self.snapshot()?;
         ensure!(
-            !panes
-                .iter()
-                .any(|other| other.server == pane.server && other.id == pane.id && other.attached),
+            !pane.tmux()?.pane_visible(&pane)?,
             "local terminal attached"
         );
         ensure!(
@@ -763,7 +754,10 @@ impl Control {
             return Ok(rejected());
         };
         if pane.managed_project.is_none()
-            || pane.attached
+            || pane
+                .tmux()
+                .and_then(|tmux| tmux.pane_visible(&pane))
+                .unwrap_or(true)
             || !matches!(agent.state, State::Idle | State::Input)
             || agent.question_pending
             || self
@@ -817,7 +811,7 @@ impl Control {
         let rows = self.tmux.call(&[
             "list-sessions",
             "-F",
-            "#{session_id}\x1f#{session_name}\x1f#{session_path}\x1f#{session_attached}\x1f#{session_activity}\x1f#{@muxscope_storage}",
+            "#{session_id}\x1f#{session_name}\x1f#{session_path}\x1f#{session_attached}\x1f#{session_activity}",
         ])?;
         let current = self
             .tmux
@@ -839,15 +833,12 @@ impl Control {
         for row in rows.lines() {
             let fields: Vec<_> = row.split('\x1f').collect();
             ensure!(
-                fields.len() == 6
+                fields.len() == 5
                     && fields[0].strip_prefix('$').is_some_and(|id| {
                         !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit())
                     }),
                 "Invalid tmux session discovery record"
             );
-            if crate::managed::valid_owner(fields[5]) {
-                continue;
-            }
             let identity = SessionIdentity {
                 server: server.clone(),
                 session_id: fields[0].to_owned(),
@@ -953,7 +944,7 @@ impl Control {
         }
         Ok(listed)
     }
-    /// Use explicit logical project attribution, never cwd or title inference.
+    /// Use the real project session name, never cwd or title inference.
     fn master_handle(&mut self, project: &str) -> Result<Option<String>> {
         let (_, panes) = self.snapshot()?;
         let mut candidates = panes

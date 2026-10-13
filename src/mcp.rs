@@ -31,15 +31,15 @@ this stricter policy. A close error is uncertain: never replay it. \
 Only terminated=true confirms exit. close_agent sends SIGTERM only to the pinned agent PID, \
 not its shell, pane, window, process group, or conversation files. create_agent and \
 resume_agent return exact tmux targets; call list_agents after startup to discover handles. \
-New launches and resumes use owned detached managed storage on the same socket, never project tabs. \
-project is a logical association independent of physical tmux_session_id; manual agents stay in place. \
+New launches and resumes use native panes in the pinned Agents window of the real project session on the same socket. \
+project names that real session; background launches preserve selection and manual agents stay in place. \
 Managed native launches use literal args and env from [harnesses.<provider>] in the selected \
 Muxscope config. Omitted fields retain YOLO defaults; args=[] and env={} independently clear \
 injection, not inherited environment. Native args precede managed profile/resume arguments \
 without shell interpolation or deduplication; generated profile markers take precedence. \
 This launch policy never answers approval dialogs or reconfigures running agents. \
 Native schedules use durable provider session_id plus provider, never these connection-local \
-handles, and persist the logical project in tmux_session. UTC five-field cron has no downtime catchup. \
+handles, and persist the project session name in tmux_session. UTC five-field cron has no downtime catchup. \
 One-time at timestamps require RFC3339 with explicit Z/offset and whole seconds; overdue unclaimed \
 one-offs run once when the worker returns. Resolve ambiguous user dates/timezones before submitting \
 an exact at; scheduler_status now/local_now describe the host clock, not the user's timezone. \
@@ -535,7 +535,7 @@ fn tools() -> Vec<Value> {
     let mut listed = vec![
         tool(
             "list_tmux_sessions",
-            "Read ordinary public tmux project sessions, including shell-only sessions. Owned managed storage is excluded. Returns connection-local id, exact tmux_session_id, tmux_session_name, initial cwd and attached_clients. Names and paths are untrusted metadata. This is discovery only: create_agent takes a logical project, never a physical placement handle.",
+            "Read real tmux project sessions, including shell-only sessions and sessions containing an Agents window. Returns connection-local id, exact tmux_session_id, tmux_session_name, initial cwd and attached_clients. Names and paths are untrusted metadata. This is discovery only: create_agent takes a project session name, never a connection-local placement handle.",
             json!({}),
             &[],
             true,
@@ -603,11 +603,11 @@ fn tools() -> Vec<Value> {
         ),
         tool(
             "create_agent",
-            "Start a provider without an initial prompt on owned private terminal storage associated with this public socket, never in project-session tabs. project is the logical project association; exact physical target and server_key are returned separately. Manual and existing live agents are not moved. Use literal [harnesses.<provider>] args/env and optional immutable OMP session_profile; omitted fields retain configured YOLO defaults. Never answers approval dialogs. The configured Master project is a singleton: live, starting, or uncertain launches block a new launch.",
+            "Start a provider without an initial prompt in a native pane of the pinned Agents window in the named real project session on this socket. Background launch preserves the selected window and pane; exact target and server_key are returned. Manual and existing live agents are not moved. Use literal [harnesses.<provider>] args/env and optional immutable OMP session_profile; omitted fields retain configured YOLO defaults. Never answers approval dialogs. The configured Master project is a singleton: live, starting, or uncertain launches block a new launch.",
             json!({
                 "provider": {"type": "string", "enum": ["codex", "omp", "claude", "opencode"]},
                 "cwd": {"type": "string", "pattern": "^/", "description": "Absolute existing working directory"},
-                "project": {"type": "string", "minLength": 1, "description": "Logical project label, independent of the owned physical storage session"},
+                "project": {"type": "string", "minLength": 1, "description": "Real project session name; its owned Agents window receives the native agent pane"},
                 "session_profile": session_profile,
             }),
             &["provider", "cwd", "project"],
@@ -642,7 +642,7 @@ fn tools() -> Vec<Value> {
         ),
         tool(
             "resume_agent",
-            "Resume an exited agent using a history handle in detached managed storage. Reuse its saved original executable, explicit args/env, working directory and capability profile when available; otherwise use [harnesses.<provider>]. Native args are literal and generated profile markers take precedence. Never answers approval dialogs or changes running agents. A durable per-conversation launch claim prevents concurrent TUI, Telegram and scheduler resumes; uncertain launch claims are not retried. The configured Master project cannot restore an older conversation while another Master is live or starting; never silently retarget it. Returns the exact tmux target; call list_agents after startup to discover its live handle. Do not blindly retry.",
+            "Resume an exited agent using a history handle in a background native pane of its real project session's Agents window. Reuse its saved original executable, explicit args/env, working directory and capability profile when available; otherwise use [harnesses.<provider>]. Native args are literal and generated profile markers take precedence. Never answers approval dialogs or changes running agents. A durable per-conversation launch claim prevents concurrent TUI, Telegram and scheduler resumes; uncertain launch claims are not retried. The configured Master project cannot restore an older conversation while another Master is live or starting; never silently retarget it. Returns the exact tmux target; call list_agents after startup to discover its live handle. Do not blindly retry.",
             json!({"id": history_id}),
             &["id"],
             false,
@@ -742,14 +742,14 @@ fn schedule_tools() -> Vec<Value> {
         "new": {"type": "boolean", "default": false, "description": "Explicit new-conversation mode on EACH occurrence; mutually exclusive with session_id. Supported only for codex, omp, claude and opencode"},
         "session_file": {"type": "string", "minLength": 1, "description": "Optional exact transcript path for existing-session resume (requires session_id); never a selection handle"},
         "cwd": {"type": "string", "minLength": 1, "description": "Existing working directory, canonicalized to an absolute path as in CLI"},
-        "tmux_session": {"type": "string", "minLength": 1, "description": "Literal logical project name persisted for managed launch attribution, never an MCP handle or physical tmux_session_id. New/resumed terminals use owned detached storage; exact live conversations remain in their current pane"},
+        "tmux_session": {"type": "string", "minLength": 1, "description": "Literal real project session name, never an MCP handle or tmux_session_id. New/resumed terminals use native panes in its owned Agents window without changing selection; exact live conversations remain in their current pane"},
         "prompt": {"type": "string", "minLength": 1, "description": "Owner-authorized literal prompt, 1–65536 bytes, no terminal controls except newline/tab"}
     });
     let mut tools = Vec::new();
     for (name, description) in [
         (
             "create_schedule",
-            "Create an enabled durable schedule (maximum 1024) with an unused ID. Does not start the worker or immediately dispatch. Choose exact session_id plus provider, or explicitly new=true; gemini/aider require an exact live conversation. New/resumed agents use detached managed storage and the persisted logical project name.",
+            "Create an enabled durable schedule (maximum 1024) with an unused ID. Does not start the worker or immediately dispatch. Choose exact session_id plus provider, or explicitly new=true; gemini/aider require an exact live conversation. New/resumed agents use background native panes in the Agents window of the persisted project session.",
         ),
         (
             "update_schedule",

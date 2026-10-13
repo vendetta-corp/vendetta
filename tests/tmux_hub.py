@@ -137,8 +137,9 @@ def main():
                 'provider': 'omp', 'cwd': str(root), 'project': 'hub-master'}})
             assert not receipt.get('isError'), receipt
             placement = receipt['structuredContent']
-            assert tmux_mcp.physical_tmux(placement)[-1] != socket
-            wait_for(lambda: (root / 'master/ready').exists(), 'private Master ready')
+            assert tmux_mcp.physical_tmux(placement)[-1] == socket
+            assert tmux('display-message', '-p', '-t', placement['pane'], '#{session_name}:#{window_index}') == 'hub-master:0'
+            wait_for(lambda: (root / 'master/ready').exists(), 'native Master ready')
             agents = control.request('tools/call', {'name': 'list_agents', 'arguments': {}})['structuredContent']['agents']
             assert len(agents) == 1 and agents[0]['server_key'] == placement['server_key'], agents
             assert agents[0]['project'] == 'hub-master', agents

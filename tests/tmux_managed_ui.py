@@ -83,11 +83,12 @@ def main():
         def records():
             return [json.loads(line) for line in launches.read_text().splitlines()] if launches.exists() else []
 
-        def backing(record, *args):
-            return subprocess.check_output(['tmux', '-S', record['tmux'].split(',')[0], *args], env=env, text=True).strip()
+        def native(record, *args):
+            assert record['tmux'].split(',')[0] == socket
+            return tmux(*args)
 
         def alive(record):
-            return backing(record, 'display-message', '-p', '-t', record['pane'], '#{pane_pid}') == str(record['pid'])
+            return native(record, 'display-message', '-p', '-t', record['pane'], '#{pane_pid}') == str(record['pid'])
 
         def client_location(name):
             rows = tmux('list-clients', '-F', '#{client_name}\x1f#{session_name}\x1f#{window_id}\x1f#{pane_id}')
@@ -136,18 +137,19 @@ def main():
             first = records()[0]
             assert first['provider'] == 'omp' and first['cwd'] == str(cwd), first
             assert '--no-tools' in first['argv'] and '--no-skills' in first['argv'] and first['profile'], first
-            assert tmux('list-windows', '-t', '=alpha', '-F', '#{window_id}') == project_tabs
-            metadata = json.loads(backing(first, 'show-options', '-p', '-v', '-t', first['pane'], '@muxscope_launch'))
+            assert set(project_tabs.splitlines()) < set(tmux('list-windows', '-t', '=alpha', '-F', '#{window_id}').splitlines())
+            project_tabs = tmux('list-windows', '-t', '=alpha', '-F', '#{window_id}')
+            metadata = json.loads(native(first, 'show-options', '-p', '-v', '-t', first['pane'], '@muxscope_launch'))
             assert metadata['project'] == 'alpha', metadata
-            assert first['tmux'].split(',')[0] != socket
-            assert first['pane'] in tmux('list-panes', '-a', '-F', '#{pane_id}').splitlines(), 'fixture must exercise duplicate numeric pane IDs'
-            assert str(first['pid']) not in tmux('list-panes', '-a', '-F', '#{pane_pid}').splitlines()
-            original_size = backing(first, 'display-message', '-p', '-t', first['pane'], '#{pane_width}x#{pane_height}')
+            assert first['tmux'].split(',')[0] == socket
+            assert str(first['pid']) in tmux('list-panes', '-a', '-F', '#{pane_pid}').splitlines()
+            assert native(first, 'display-message', '-p', '-t', first['pane'], '#{session_name}:#{window_index}') == 'alpha:0'
+            original_size = native(first, 'display-message', '-p', '-t', first['pane'], '#{pane_width}x#{pane_height}')
             wait(lambda: 'MANAGED UI FIXTURE READY' in screen(), 'new exact target was not selected for preview')
             key('F8')
             text('preview-only-input')
             wait(lambda: received.exists() and b'preview-only-input' in received.read_bytes(), 'preview input missed exact agent')
-            assert backing(first, 'display-message', '-p', '-t', first['pane'], '#{pane_width}x#{pane_height}') == original_size
+            assert native(first, 'display-message', '-p', '-t', first['pane'], '#{pane_width}x#{pane_height}') == original_size
             ordinary_now = tmux('display-message', '-p', '-t', ordinary_pane, '#{pane_pid}')
             assert ordinary_now == ordinary_pid, (ordinary_pane, ordinary_pid, ordinary_now,
                 tmux('list-panes', '-a', '-F', '#{session_name} #{pane_id} #{pane_pid} #{pane_start_command}'))
@@ -160,16 +162,16 @@ def main():
             key('Enter')
             wait(lambda: len(records()) == 2 and 'New agent' not in screen(), 'second logical project launch failed')
             second = records()[1]
-            assert backing(second, 'display-message', '-p', '-t', second['pane'], '#{session_id}') != backing(first, 'display-message', '-p', '-t', first['pane'], '#{session_id}')
+            assert native(second, 'display-message', '-p', '-t', second['pane'], '#{session_name}:#{window_index}') == 'beta:0'
             wait(lambda: 'alpha' in screen() and 'beta' in screen(), 'logical projects not separately rendered')
             assert '▾ muxscope-managed' not in screen(), screen()
             assert tmux('list-windows', '-t', '=alpha', '-F', '#{window_id}') == project_tabs
-            ordinary = tmux('new-session', '-d', '-P', '-F', '#{session_id}', '-s', 'beta', '-n', 'ordinary', '/bin/sh')
-            wait(lambda: 'ordinary' in screen(), 'ordinary project session did not appear')
-            assert f"Preview · {second['pane']}" in screen(), 'ordinary session creation lost managed selection'
-            tmux('kill-session', '-t', ordinary)
-            wait(lambda: 'ordinary' not in screen(), 'ordinary project session did not disappear')
-            assert f"Preview · {second['pane']}" in screen(), 'ordinary session closure lost managed selection'
+            ordinary = tmux('new-window', '-d', '-P', '-F', '#{window_id}', '-t', '=beta:', '-n', 'ordinary', '/bin/sh')
+            wait(lambda: 'ordinary' in screen(), 'ordinary project window did not appear')
+            assert f"Preview · {second['pane']}" in screen(), 'ordinary window creation lost managed selection'
+            tmux('kill-window', '-t', ordinary)
+            wait(lambda: 'ordinary' not in screen(), 'ordinary project window did not disappear')
+            assert f"Preview · {second['pane']}" in screen(), 'ordinary window closure lost managed selection'
             for width, height in ((40, 12), (30, 8)):
                 key('n')
                 tmux('resize-window', '-t', chooser, '-x', str(width), '-y', str(height))
@@ -182,8 +184,8 @@ def main():
                 assert len(records()) == 2, 'compact cancel unexpectedly launched'
                 # Return to full dimensions before the main tree handles n.
                 tmux('resize-window', '-t', chooser, '-x', '120', '-y', '32')
-            assert str(second['pid']) not in tmux('list-panes', '-a', '-F', '#{pane_pid}').splitlines()
-            assert set(tmux('list-sessions', '-F', '#{session_name}').splitlines()) == {'alpha', 'chooser'}
+            assert str(second['pid']) in tmux('list-panes', '-a', '-F', '#{pane_pid}').splitlines()
+            assert set(tmux('list-sessions', '-F', '#{session_name}').splitlines()) == {'alpha', 'beta', 'chooser'}
             alpha_session = tmux('display-message', '-p', '-t', ordinary_pane, '#{session_id}')
             tmux('set-hook', '-g', 'client-session-changed[7]',
                  'set-option -g @owned-global-fired yes')
@@ -202,28 +204,31 @@ def main():
             key('Enter', 'End', 'Enter')
             wait(lambda: client_location(client_name)[0] == 'beta',
                  'Enter did not open a real beta project tab')
-            _, projection, relay = client_location(client_name)
-            wait(lambda: 'MANAGED UI FIXTURE READY' in tmux('capture-pane', '-p', '-t', relay),
-                 'project tab did not relay canonical terminal')
+            _, agents_window, selected = client_location(client_name)
+            assert selected == second['pane'], 'Enter opened something other than the native pane'
+            assert (tmux('display-message', '-p', '-t', selected, '#{window_zoomed_flag}') == '1'
+                    or len(tmux('list-panes', '-t', agents_window, '-F', '#{pane_id}').splitlines()) == 1)
+            wait(lambda: 'MANAGED UI FIXTURE READY' in tmux('capture-pane', '-p', '-t', selected),
+                 'native pane did not display provider output')
             assert client_location(other_client)[0] == 'alpha'
             assert alive(first) and alive(second)
             assert tmux('list-windows', '-t', '=alpha', '-F', '#{window_id}') == project_tabs
             user_window = tmux('new-window', '-d', '-t', '=beta:', '-n', 'user-window', '-P', '-F', '#{window_id}', '/bin/sh')
             tmux('switch-client', '-c', other_client, '-t', '=beta')
             tmux('switch-client', '-c', client_name, '-t', '=alpha')
-            assert projection in tmux('list-windows', '-t', '=beta', '-F', '#{window_id}').splitlines(), 'projection removed while another client uses project'
+            assert agents_window in tmux('list-windows', '-t', '=beta', '-F', '#{window_id}').splitlines()
             tmux('switch-client', '-c', other_client, '-t', '=alpha')
-            wait(lambda: projection not in tmux('list-windows', '-a', '-F', '#{window_id}').splitlines(),
-                 'unused projection was not reconciled on project switch')
+            assert agents_window in tmux('list-windows', '-t', '=beta', '-F', '#{window_id}').splitlines(), \
+                'Pinned Agents tab disappeared when the final client left'
             assert user_window in tmux('list-windows', '-t', '=beta', '-F', '#{window_id}').splitlines()
-            assert alive(first) and alive(second), 'projection cleanup killed a canonical agent'
+            assert alive(first) and alive(second), 'Switching projects killed a native agent'
             assert tmux('display-message', '-p', '-t', ordinary_pane, '#{pane_pid}') == ordinary_pid
             assert tmux('show-hooks', '-g', 'client-session-changed[7]') == global_hook
             assert tmux('show-hooks', '-t', alpha_session, 'client-session-changed[8]') == local_hook
             assert tmux('show-options', '-gqv', '@owned-global-fired') == 'yes'
             assert tmux('show-options', '-gqv', '@owned-local-fired') == 'yes'
             assert tmux('list-windows', '-t', '=alpha', '-F', '#{window_id}') == project_tabs
-            print('PASS private backend invisibility, duplicate IDs, physical preview/input, real project Enter, switch cleanup, multi-client preservation, user-window and canonical PID preservation')
+            print('PASS native Agents placement, exact preview/input, zoomed Enter, pinned tabs, multi-client preservation, user-window and PID preservation')
             print('PASS managed UI cancel/confirmation, profile, literal cwd, logical grouping, stable selection and compact controls')
         finally:
             for process, master_fd, slave_fd, name in clients:
@@ -232,8 +237,6 @@ def main():
                 process.wait(timeout=5)
                 os.close(master_fd)
                 os.close(slave_fd)
-            for private in {record['tmux'].split(',')[0] for record in records()}:
-                subprocess.run(['tmux', '-S', private, 'kill-server'], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
             subprocess.run(['tmux', '-S', socket, 'kill-server'], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
 
 

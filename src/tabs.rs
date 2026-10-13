@@ -84,32 +84,30 @@ fn title(value: &str, width: usize) -> String {
 fn labels(
     panes: &[Pane],
     public_server: &str,
-    projections: &[(String, crate::tmux::TerminalRef)],
     icons: &IconSet,
     width: usize,
 ) -> HashMap<String, String> {
     let mut windows = BTreeMap::<_, BTreeMap<_, _>>::new();
-    for pane in panes.iter().filter(|pane| !pane.dead) {
-        let ordinary = pane.server == public_server && pane.managed_project.is_none();
-        let location = (!ordinary).then(|| pane.location());
-        let windows_for_pane = ordinary.then_some(pane.window.as_str()).into_iter().chain(
-            projections
-                .iter()
-                .filter(|(_, target)| location.as_ref() == Some(target))
-                .map(|(window, _)| window.as_str()),
-        );
-        for window in windows_for_pane {
-            for agent in &pane.agents {
-                windows
-                    .entry(window)
-                    .or_default()
-                    .insert((pane.index, agent.pid, &agent.provider), (pane, agent));
-            }
+    for pane in panes
+        .iter()
+        .filter(|pane| !pane.dead && pane.server == public_server)
+    {
+        for agent in &pane.agents {
+            windows
+                .entry(pane.window.as_str())
+                .or_default()
+                .insert((pane.index, agent.pid, &agent.provider), (pane, agent));
         }
     }
     windows
         .into_iter()
         .map(|(window, agents)| {
+            if agents
+                .values()
+                .any(|(pane, _)| pane.managed_project.is_some())
+            {
+                return (window.to_owned(), "Agents".to_owned());
+            }
             let mut seen = HashSet::new();
             let parts: Vec<_> = agents
                 .values()
@@ -219,7 +217,6 @@ fn run(tmux: &Tmux, path: Option<PathBuf>) -> Result<()> {
                     &labels(
                         &panes,
                         &tmux.server_key()?,
-                        &crate::projections::locations(tmux)?,
                         &icons,
                         config.tabs.title_width.into(),
                     ),

@@ -358,6 +358,7 @@ mod tests {
         Entry {
             server: "/tmp/owned-socket".into(),
             scope: None,
+            managed: false,
             pane: "%1".into(),
             tmux_session: "$1".into(),
             provider: "omp".into(),

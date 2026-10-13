@@ -1,9 +1,9 @@
 // Muxscope observer and private native input bridge. Journals contain metadata only.
-import { mkdirSync, readFileSync, renameSync, writeFileSync, unlinkSync, lstatSync, realpathSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, writeFileSync, unlinkSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { execFileSync } from "node:child_process";
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { boundedQuestion, boundedTodos, createInteractiveBridge, preflightRejection, rejection, type Identity, type InteractiveBridge, type Question, type Request, type TodoInspection, type TodoSnapshot } from "./.muxscope/interactive";
 import type { AskToolDetails, AskToolInput, ExtensionAPI, ExtensionContext, QuestionResult, ToolDefinition } from "@oh-my-pi/pi-coding-agent";
 
@@ -35,36 +35,6 @@ function managedProject(owner: string, metadata: string, rootPid: string): strin
     const start = stat.slice(stat.lastIndexOf(")") + 1).trim().split(/\s+/)[19];
     if (start && start === saved.start) return saved.project;
   } catch { /* Invalid provenance is never a logical project. */ }
-}
-
-// Match the owned backing association; an internal socket without proof is not public.
-function managedScope(socket: string, server: string): string | undefined {
-  const root = `/tmp/muxscope-${process.getuid!()}`;
-  if (!socket.startsWith(`${root}/`)) return;
-  const directory = dirname(socket);
-  if (socket !== join(directory, "s") || dirname(directory) !== root) throw new Error("Invalid backing layout");
-  const owned = (path: string, folder: boolean) => {
-    const stat = lstatSync(path);
-    if (stat.uid !== process.getuid!() || (stat.mode & 0o077) !== 0
-      || (folder ? !stat.isDirectory() : !stat.isFile()) || realpathSync(path) !== path) throw new Error("Invalid backing ownership");
-  };
-  owned(root, true);
-  owned(directory, true);
-  const file = join(directory, "origin.json");
-  owned(file, false);
-  const origin = JSON.parse(readFileSync(file, "utf8"));
-  if (!origin || Object.keys(origin).sort().join(",") !== "origin,owner,server,version"
-    || origin.version !== 1 || origin.server !== server
-    || !/^v1-[\da-fA-F-]{36}$/.test(origin.owner)
-    || typeof origin.origin !== "string" || !origin.origin.startsWith("/")
-    || origin.origin.startsWith(`${root}/`) || /[\u0000-\u001f\u007f-\u009f]/.test(origin.origin)
-    || join(realpathSync(dirname(origin.origin)), origin.origin.slice(origin.origin.lastIndexOf("/") + 1)) !== origin.origin) throw new Error("Invalid backing origin");
-  if (directory !== join(root, createHash("sha256").update(origin.origin).digest("hex"))) throw new Error("Invalid backing association");
-  const [owner, publicSocket] = ["@muxscope_backing", "@muxscope_origin"].map(name =>
-    execFileSync("tmux", ["-S", socket, "show-options", "-gqv", name],
-      { encoding: "utf8", timeout: 250, stdio: ["ignore", "pipe", "ignore"] }).trimEnd());
-  if (owner !== origin.owner || publicSocket !== origin.origin) throw new Error("Stale backing association");
-  return origin.origin;
 }
 
 function remoteResult(question: Question, request: Request): AskResult {
@@ -342,28 +312,25 @@ export default function muxscope(pi: ExtensionAPI) {
     if (signature === historyLast) return;
     const historyDir = join(dir, "history");
     let project = "", tab = "";
+    let managed = false;
     const socket = socketAndPid.slice(0, socketAndPid.lastIndexOf(","));
-    const scope = managedScope(socket, server);
     const tmuxSession = "$" + tmux.slice(tmux.lastIndexOf(",") + 1);
     try {
-      // Keep the physical endpoint even when membership is public.
       const location = execFileSync("tmux", ["-S", socket, "display-message", "-p",
-        "-t", `${tmuxSession}:.${pane}`, "#{session_id}\x1f#{pane_id}\x1f#{session_name}\x1f#{window_index}: #{window_name}\x1f#{pane_pid}\x1f#{@muxscope_storage}\x1f#{@muxscope_launch}"],
+        "-t", `${tmuxSession}:.${pane}`, "#{session_id}\x1f#{pane_id}\x1f#{session_name}\x1f#{window_index}: #{window_name}\x1f#{pane_pid}\x1f#{@muxscope_agents}\x1f#{@muxscope_launch}"],
         { encoding: "utf8", timeout: 250, stdio: ["ignore", "pipe", "ignore"] }).replace(/\n$/, "").split("\x1f");
       if (location[0] === tmuxSession && location[1] === pane) {
-        const managed = managedProject(location[5], location[6], location[4]);
-        if (scope && !managed) return;
-        project = managed ?? (location[5] || location[6] ? "" : location[2] ?? "");
+        managed = managedProject(location[5], location[6], location[4]) !== undefined;
+        project = (location[5] || location[6]) && !managed ? "" : location[2] ?? "";
         tab = location[3] ?? "";
       }
-    } catch { if (scope) return; /* Ordinary closed panes may still journal final events. */ }
+    } catch { /* Closed panes may still journal final events. */ }
     const file = join(historyDir, `hook-omp-${process.pid}-${signal.process_start}.json`);
     const temporary = join(historyDir, `.omp-${process.pid}.tmp`);
     mkdirSync(historyDir, { recursive: true, mode: 0o700 });
     let entries: unknown[] = [];
     try { const saved = JSON.parse(readFileSync(file, "utf8")); if (Array.isArray(saved)) entries = saved; } catch { /* First event. */ }
-    if (scope && !project) return;
-    entries.push({ ...signal, server, scope, pane, tmux_session: tmuxSession, title: "", project, tab, cwd, session_file: sessionFile });
+    entries.push({ ...signal, server, pane, tmux_session: tmuxSession, managed, title: "", project, tab, cwd, session_file: sessionFile });
     writeFileSync(temporary, JSON.stringify(entries.slice(-256)), { mode: 0o600 });
     renameSync(temporary, file);
     historyLast = signature;

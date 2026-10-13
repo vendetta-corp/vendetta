@@ -1,4 +1,4 @@
-//! Private owned backing servers. A gate preserves the root PID across exec so
+//! Native project agent panes. A gate preserves the root PID across exec so
 //! provenance is installed before providers or their hooks can run.
 use crate::tmux::{LaunchDestination, LaunchReceipt, Tmux};
 use anyhow::{Context, Result, ensure};
@@ -9,7 +9,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const OWNER: &str = "@muxscope_storage";
+pub(crate) const WINDOW_OPTION: &str = "@muxscope_agents";
 const METADATA: &str = "@muxscope_launch";
 
 #[derive(Serialize, Deserialize)]
@@ -103,15 +103,6 @@ pub(crate) fn nonce() -> Result<String> {
         .to_owned())
 }
 
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Origin {
-    version: u32,
-    origin: PathBuf,
-    owner: String,
-    server: Option<String>,
-}
-
 pub(crate) fn canonical_socket(socket: &Path) -> Result<PathBuf> {
     let absolute;
     let socket = if socket.is_absolute() {
@@ -129,249 +120,6 @@ pub(crate) fn canonical_socket(socket: &Path) -> Result<PathBuf> {
     )
 }
 
-fn private_dir(path: &Path, create: bool) -> Result<bool> {
-    if create {
-        match fs::DirBuilder::new().mode(0o700).create(path) {
-            Ok(()) => (),
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => (),
-            Err(error) => return Err(error.into()),
-        }
-    }
-    let meta = match fs::symlink_metadata(path) {
-        Ok(meta) => meta,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-        Err(error) => return Err(error.into()),
-    };
-    ensure!(
-        meta.is_dir()
-            && meta.uid() == fs::metadata("/proc/self")?.uid()
-            && meta.mode() & 0o077 == 0,
-        "Backing directory is not private and owned"
-    );
-    Ok(true)
-}
-
-fn runtime() -> Result<PathBuf> {
-    Ok(PathBuf::from(format!(
-        "/tmp/muxscope-{}",
-        fs::metadata("/proc/self")?.uid()
-    )))
-}
-
-fn read_origin(dir: &Path) -> Result<Origin> {
-    use std::io::Read;
-    let mut file = OpenOptions::new()
-        .read(true)
-        .custom_flags(0x20000 | 0x800)
-        .open(dir.join("origin.json"))?;
-    let meta = file.metadata()?;
-    ensure!(
-        meta.is_file()
-            && meta.uid() == fs::metadata("/proc/self")?.uid()
-            && meta.mode() & 0o077 == 0,
-        "Backing origin is not private and owned"
-    );
-    let mut text = String::new();
-    file.read_to_string(&mut text)?;
-    let origin: Origin = serde_json::from_str(&text)?;
-    ensure!(
-        origin.version == 1 && valid_owner(&origin.owner) && origin.origin.is_absolute(),
-        "Invalid backing origin"
-    );
-    Ok(origin)
-}
-
-fn write_origin(dir: &Path, origin: &Origin) -> Result<()> {
-    use std::io::Write;
-    let temporary = dir.join(format!("origin-{}.tmp", nonce()?));
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&temporary)?;
-    file.write_all(&serde_json::to_vec(origin)?)?;
-    file.sync_all()?;
-    fs::rename(temporary, dir.join("origin.json"))?;
-    File::open(dir)?.sync_all()?;
-    Ok(())
-}
-
-fn verify_backing(tmux: &Tmux, origin: &Origin) -> Result<()> {
-    ensure!(
-        origin.server.as_deref() == Some(tmux.server_key()?.as_str()),
-        "Backing server changed or creation is uncertain"
-    );
-    let options = tmux.call(&[
-        "show-options",
-        "-gqv",
-        "@muxscope_backing",
-        ";",
-        "show-options",
-        "-gqv",
-        "@muxscope_origin",
-    ])?;
-    let mut lines = options.lines();
-    ensure!(
-        lines.next() == Some(origin.owner.as_str())
-            && lines.next() == origin.origin.to_str()
-            && lines.next().is_none(),
-        "Backing server ownership changed"
-    );
-    Ok(())
-}
-
-/// Read-only mapping for inherited CLI/MCP calls; never create or adopt storage.
-pub(crate) fn scope_for_socket(socket: &Path) -> Result<Option<PathBuf>> {
-    let socket = canonical_socket(socket)?;
-    let root = runtime()?;
-    if !socket.starts_with(&root) {
-        return Ok(None);
-    }
-    ensure!(
-        socket.file_name().is_some_and(|name| name == "s"),
-        "Unrecognized private socket"
-    );
-    let dir = socket.parent().context("Missing backing directory")?;
-    ensure!(
-        dir.parent() == Some(root.as_path())
-            && private_dir(&root, false)?
-            && private_dir(dir, false)?,
-        "Invalid backing directory"
-    );
-    let origin = read_origin(dir)?;
-    ensure!(
-        canonical_socket(&origin.origin)? == origin.origin
-            && dir.file_name().and_then(|name| name.to_str())
-                == Some(origin_hash(&origin.origin).as_str()),
-        "Backing origin path association changed"
-    );
-    verify_backing(&Tmux { socket }, &origin)?;
-    Ok(Some(origin.origin))
-}
-
-fn origin_hash(socket: &Path) -> String {
-    use sha2::{Digest, Sha256};
-    format!(
-        "{:x}",
-        Sha256::digest(socket.as_os_str().as_encoded_bytes())
-    )
-}
-
-/// Callers creating storage hold the shared managed lock through gated launch.
-pub(crate) fn backing(public: &Tmux, create: bool) -> Result<Option<Tmux>> {
-    let public_socket = canonical_socket(&public.socket)?;
-    let root = runtime()?;
-    if !private_dir(&root, create)? {
-        return Ok(None);
-    }
-    let dir = root.join(origin_hash(&public_socket));
-    if !private_dir(&dir, create)? {
-        return Ok(None);
-    }
-    let tmux = Tmux {
-        socket: dir.join("s"),
-    };
-    let origin_path = dir.join("origin.json");
-    let prior = if origin_path.try_exists()? {
-        Some(read_origin(&dir)?)
-    } else {
-        None
-    };
-    if let Some(origin) = &prior {
-        ensure!(
-            origin.origin == public_socket,
-            "Backing origin association changed"
-        );
-    }
-    if tmux.server_running()? {
-        verify_backing(&tmux, prior.as_ref().context("Unowned backing server")?)?;
-        return Ok(Some(tmux));
-    }
-    if !create {
-        return Ok(None);
-    }
-    if let Some(origin) = &prior {
-        let server = origin
-            .server
-            .as_ref()
-            .context("Backing creation uncertain; refusing replay")?;
-        let (_, pid, start, _) =
-            crate::history::server_parts(server).context("Invalid previous backing identity")?;
-        ensure!(
-            crate::history::process_exited(pid, start),
-            "Previous backing lifetime is uncertain"
-        );
-    }
-    let mut origin = Origin {
-        version: 1,
-        origin: public_socket,
-        owner: format!("v1-{}", nonce()?),
-        server: None,
-    };
-    write_origin(&dir, &origin)?;
-    let output = tmux
-        .command()
-        .args([
-            "-f",
-            "/dev/null",
-            "new-session",
-            "-d",
-            "-s",
-            "bootstrap",
-            "--",
-            "/bin/sleep",
-            "infinity",
-        ])
-        .output()?;
-    ensure!(
-        output.status.success(),
-        "Backing creation uncertain: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    tmux.call(&[
-        "set-option",
-        "-g",
-        "@muxscope_backing",
-        &origin.owner,
-        ";",
-        "set-option",
-        "-g",
-        "@muxscope_origin",
-        origin.origin.to_str().context("Non-UTF8 origin")?,
-        ";",
-        "set-option",
-        "-g",
-        "exit-empty",
-        "off",
-        ";",
-        "set-option",
-        "-g",
-        "status",
-        "off",
-        ";",
-        "set-option",
-        "-g",
-        "prefix",
-        "None",
-        ";",
-        "set-option",
-        "-g",
-        "prefix2",
-        "None",
-        ";",
-        "unbind-key",
-        "-a",
-        ";",
-        "kill-session",
-        "-t",
-        "bootstrap",
-    ])?;
-    origin.server = Some(tmux.server_key()?);
-    write_origin(&dir, &origin)?;
-    verify_backing(&tmux, &origin)?;
-    Ok(Some(tmux))
-}
-
 fn launch_environment(
     public: &Tmux,
     destination: &LaunchDestination<'_>,
@@ -386,8 +134,8 @@ fn launch_environment(
             .collect());
     }
     let server = public.server_key()?;
-    let root = runtime()?;
-    private_dir(&root, true)?;
+    let root = crate::hooks::directory().join("managed-storage");
+    // launch holds lock(), which creates and validates this private handoff directory.
     let path = root.join(format!("env-{}", nonce()?));
     let name = std::ffi::CString::new(path.as_os_str().as_bytes())?;
     unsafe extern "C" {
@@ -497,49 +245,129 @@ fn launch_environment(
     Ok(environment)
 }
 
+// Native -e options are not part of pane_start_command. Never embed captured
+// credentials in the gate's retained shell command or change public environment
+// options. tmux environ_put ignores bare NAME, so absent keys need env -u.
 fn inherit_environment(
     tmux: &Tmux,
+    destination: &LaunchDestination<'_>,
     environment: &[(std::ffi::OsString, std::ffi::OsString)],
-) -> Result<()> {
-    let prior = tmux.call(&["show-options", "-gqv", "@muxscope_environment_names"])?;
-    let mut names: std::collections::BTreeSet<String> =
-        prior.split_whitespace().map(str::to_owned).collect();
-    // Mark absent startup keys unset rather than leaking backing-server defaults.
-    for (key, _) in std::env::vars_os() {
-        if key != "TMUX" && key != "TMUX_PANE" {
-            let key = key.to_str().context("Non-UTF8 environment key")?.to_owned();
+    args: &mut Vec<std::ffi::OsString>,
+) -> Result<String> {
+    use std::os::unix::ffi::OsStrExt;
+    let mut absent = std::collections::BTreeSet::new();
+    if tmux.server_running()? {
+        let mut scopes = vec![vec!["show-environment", "-g"]];
+        if let LaunchDestination::Existing { session_id, .. } = destination {
+            scopes.push(vec!["show-environment", "-t", session_id]);
+        }
+        for scope in scopes {
+            let output = tmux.command().args(scope).output()?;
             ensure!(
-                key.bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_'),
-                "Unsupported environment key"
+                output.status.success(),
+                "Cannot read inherited environment names"
             );
-            names.insert(key);
+            for line in output.stdout.split(|byte| *byte == b'\n') {
+                let key = line.split(|byte| *byte == b'=').next().unwrap_or_default();
+                let key = key.strip_prefix(b"-").unwrap_or(key);
+                if key.is_empty()
+                    || !key
+                        .iter()
+                        .all(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
+                    || key == b"TMUX"
+                    || key == b"TMUX_PANE"
+                    || environment.iter().any(|(name, _)| name.as_bytes() == key)
+                {
+                    continue;
+                }
+                absent.insert(std::str::from_utf8(key)?.to_owned());
+            }
         }
     }
-    for (key, _) in environment {
-        let key = key.to_str().context("Non-UTF8 environment key")?;
-        ensure!(
-            !key.is_empty()
-                && key
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_'),
-            "Unsupported environment key"
-        );
-        names.insert(key.into());
+    environment_options(environment, args);
+    let mut script = String::from("tmux -S \"$1\" wait-for \"$2\" && { shift 2; exec /usr/bin/env");
+    for key in absent {
+        script.push_str(" -u ");
+        script.push_str(&quote(&key));
     }
-    let names = names.into_iter().collect::<Vec<_>>().join(" ");
-    tmux.call(&[
-        "set-option",
-        "-g",
-        "update-environment",
-        &names,
-        ";",
-        "set-option",
-        "-g",
-        "@muxscope_environment_names",
-        &names,
-    ])?;
-    Ok(())
+    script.push_str(" -- \"$@\"; }");
+    Ok(script)
+}
+
+fn environment_options(
+    environment: &[(std::ffi::OsString, std::ffi::OsString)],
+    args: &mut Vec<std::ffi::OsString>,
+) {
+    for (key, value) in environment {
+        let mut assignment = key.clone();
+        assignment.push("=");
+        assignment.push(value);
+        args.push("-e".into());
+        args.push(assignment);
+    }
+}
+
+fn append_quoted(output: &mut Vec<u8>, value: &[u8]) {
+    output.push(b'\'');
+    for byte in value {
+        if *byte == b'\'' {
+            output.extend_from_slice(b"'\\''");
+        } else {
+            output.push(*byte);
+        }
+    }
+    output.push(b'\'');
+}
+
+fn queue_os(args: &[std::ffi::OsString]) -> std::ffi::OsString {
+    use std::os::unix::ffi::{OsStrExt, OsStringExt};
+    let mut output = Vec::new();
+    for arg in args {
+        if !output.is_empty() {
+            output.push(b' ');
+        }
+        append_quoted(&mut output, arg.as_bytes());
+    }
+    std::ffi::OsString::from_vec(output)
+}
+
+// window_layout describes the underlying (not zoomed) geometry. Split the
+// largest available leaf, not the selected/zoomed pane repeatedly. Keeping at
+// least three rows per pane leaves room for configured pane-border status.
+fn split_target(layout: &str) -> Option<(String, &'static str)> {
+    let (_, layout) = layout.split_once(',')?;
+    let mut best = None;
+    let mut area = 0u64;
+    for group in layout.split(['{', '}', '[', ']']) {
+        let fields: Vec<_> = group.split(',').collect();
+        for (index, field) in fields.iter().enumerate() {
+            let Some((width, height)) = field.split_once('x') else {
+                continue;
+            };
+            let (Ok(width), Ok(height)) = (width.parse::<u32>(), height.parse::<u32>()) else {
+                continue;
+            };
+            let Some(pane) = fields.get(index + 3) else {
+                continue;
+            };
+            if pane.is_empty() || !pane.bytes().all(|byte| byte.is_ascii_digit()) {
+                continue;
+            }
+            let direction = if width >= 7 && (width >= height.saturating_mul(2) || height < 7) {
+                "-h"
+            } else if height >= 7 {
+                "-v"
+            } else {
+                continue;
+            };
+            let size = u64::from(width) * u64::from(height);
+            if size > area {
+                area = size;
+                best = Some((format!("%{pane}"), direction));
+            }
+        }
+    }
+    best
 }
 
 pub(crate) fn launch(
@@ -550,6 +378,28 @@ pub(crate) fn launch(
     command: &[&str],
 ) -> Result<LaunchReceipt> {
     let _lock = lock()?;
+    // Named launches (including resume and schedules) reuse a real project.
+    // Resolve under the launch lock before capturing its session environment.
+    let existing = if let LaunchDestination::New { name } = destination
+        && tmux.server_running()?
+    {
+        let server = tmux.server_key()?;
+        let sessions = tmux.call(&["list-sessions", "-F", "#{session_id}\x1f#{session_name}"])?;
+        sessions
+            .lines()
+            .filter_map(|line| line.split_once('\x1f'))
+            .find(|(session, candidate)| id(session, '$') && candidate == name)
+            .map(|(session, _)| (server, session.to_owned()))
+    } else {
+        None
+    };
+    let resolved;
+    let destination = if let Some((server, session_id)) = &existing {
+        resolved = LaunchDestination::Existing { server, session_id };
+        &resolved
+    } else {
+        destination
+    };
     if let LaunchDestination::Existing { server, session_id } = destination {
         ensure!(
             tmux.server_key()? == *server,
@@ -562,12 +412,78 @@ pub(crate) fn launch(
             "Selected project disappeared"
         );
     }
+    ensure!(!command.is_empty(), "Missing agent command");
     let environment = launch_environment(tmux, destination)?;
-    let tmux = backing(tmux, true)?.context("Missing private backing")?;
-    inherit_environment(&tmux, &environment)?;
-    let current = Some(tmux.server_key()?);
-    let fresh_owner = format!("v1-{}", nonce()?);
-    let owner = fresh_owner.as_str();
+    let current = if tmux.server_running()? {
+        Some(tmux.server_key()?)
+    } else {
+        None
+    };
+    if let LaunchDestination::Existing { server, .. } = destination {
+        ensure!(
+            current.as_deref() == Some(*server),
+            "Selected public server changed"
+        );
+    }
+    let mut owner = format!("v1-{}", nonce()?);
+    let mut args: Vec<std::ffi::OsString> = Vec::new();
+    let mut expected_window = None;
+    let mut zoom_singleton = false;
+    match destination {
+        LaunchDestination::New { name } => {
+            args.extend(["new-session", "-d", "-s"].map(std::ffi::OsString::from));
+            args.push(name.replace('#', "##").into());
+            args.extend(["-n", "Agents"].map(std::ffi::OsString::from));
+        }
+        LaunchDestination::Existing { session_id, .. } => {
+            let windows = tmux.call(&[
+                "list-windows", "-t", session_id, "-F",
+                "#{window_id}\x1f#{window_index}\x1f#{@muxscope_agents}\x1f#{window_layout}\x1f#{window_linked_sessions}",
+            ])?;
+            let mut owned = None;
+            let mut zero = false;
+            for line in windows.lines() {
+                let fields: Vec<_> = line.split('\x1f').collect();
+                ensure!(fields.len() == 5, "Invalid project window identity");
+                zero |= fields[1] == "0";
+                if fields[2].is_empty() {
+                    continue;
+                }
+                ensure!(valid_owner(fields[2]), "Invalid Agents window ownership");
+                ensure!(owned.is_none(), "Multiple owned Agents windows in project");
+                ensure!(fields[4] == "1", "Agents window is linked across projects");
+                owned = Some(fields);
+            }
+            if let Some(fields) = owned {
+                let (pane, direction) = split_target(fields[3])
+                    .context("Agents window has no room for another pane; enlarge the window")?;
+                owner = fields[2].into();
+                expected_window = Some(fields[0].to_owned());
+                zoom_singleton = !fields[3].contains(['{', '[']);
+                args.extend(
+                    ["split-window", "-d", "-Z", direction, "-t", &pane]
+                        .map(std::ffi::OsString::from),
+                );
+            } else {
+                args.extend(
+                    [
+                        "new-window",
+                        "-d",
+                        "-n",
+                        "Agents",
+                        "-t",
+                        &format!("{session_id}:0"),
+                    ]
+                    .map(std::ffi::OsString::from),
+                );
+                if zero {
+                    // tmux inserts before index zero and shifts occupied indexes,
+                    // preserving window IDs, contents and client selections.
+                    args.push("-b".into());
+                }
+            }
+        }
+    }
     let channel = format!("muxscope-launch-{}", nonce()?);
     let socket_path = if tmux.socket.is_absolute() {
         tmux.socket.clone()
@@ -576,35 +492,46 @@ pub(crate) fn launch(
     };
     let socket = socket_path.to_str().context("Non-UTF8 tmux socket")?;
     let cwd = cwd.replace('#', "##");
-    let selection = format!("terminal-{}", nonce()?);
-    let mut args = vec![
-        "new-session",
-        "-d",
-        "-P",
-        "-F",
-        "#{session_id}:#{window_id}.#{pane_id}\x1f#{socket_path},#{pid}\x1f#{pane_pid}",
-        "-c",
-        &cwd,
-        "-s",
-        &selection,
-        "--",
-        "/bin/sh",
-        "-c",
-        "socket=$1; channel=$2; shift 2; tmux -S \"$socket\" wait-for \"$channel\" && exec /usr/bin/env -- \"$@\"",
-        "muxscope-launch",
-        socket,
-        &channel,
-    ];
-    args.extend_from_slice(command);
-    let server = current.as_ref().context("Missing private server")?;
-    let (_, pid, _, _) =
-        crate::history::server_parts(server).context("Invalid private server identity")?;
-    let condition = format!("#{{==:#{{pid}},{pid}}}");
-    let output = tmux
-        .command()
-        .env_clear()
-        .envs(environment)
-        .args(["if-shell", "-F", &condition, &queue(&args)])
+    let gate = inherit_environment(tmux, destination, &environment, &mut args)?;
+    args.extend(
+        [
+            "-P",
+            "-F",
+            "#{session_id}:#{window_id}.#{pane_id}\x1f#{socket_path},#{pid}\x1f#{pane_pid}",
+            "-c",
+            &cwd,
+            "--",
+            "/bin/sh",
+            "-c",
+            &gate,
+            "muxscope-launch",
+            socket,
+            &channel,
+        ]
+        .map(std::ffi::OsString::from),
+    );
+    args.extend(command.iter().map(|arg| std::ffi::OsString::from(*arg)));
+    let mut launch = tmux.command();
+    launch.env_clear().envs(environment);
+    if let Some(server) = &current {
+        let (_, pid, _, _) =
+            crate::history::server_parts(server).context("Invalid public server identity")?;
+        launch
+            .args(["if-shell", "-F", &format!("#{{==:#{{pid}},{pid}}}")])
+            .arg(queue_os(&args));
+    } else {
+        // Direct argv treats a trailing semicolon as a command separator.
+        // Queued commands above already protect it through quoting.
+        use std::os::unix::ffi::OsStringExt;
+        for arg in args {
+            let mut bytes = arg.into_vec();
+            if bytes.last() == Some(&b';') {
+                bytes.insert(bytes.len() - 1, b'\\');
+            }
+            launch.arg(std::ffi::OsString::from_vec(bytes));
+        }
+    }
+    let output = launch
         .output()
         .context("Managed launch may have started; do not replay")?;
     ensure!(
@@ -647,13 +574,68 @@ pub(crate) fn launch(
         !start.is_empty(),
         "Managed root process unavailable; gate remains closed; do not replay"
     );
+    if let LaunchDestination::Existing { session_id, .. } = destination {
+        ensure!(
+            session == *session_id,
+            "Managed project changed; gate remains closed"
+        );
+    }
+    ensure!(
+        expected_window
+            .as_deref()
+            .is_none_or(|expected| expected == window),
+        "Agents window changed; gate remains closed"
+    );
     let metadata = serde_json::to_string(&Provenance {
-        owner: owner.into(),
+        owner: owner.clone(),
         project: project.into(),
         pid,
         start,
     })?;
-    let mut install = format!("{} ; ", queue(&["set-option", "-t", session, OWNER, owner]));
+    // Native panes retain live scrollback across switches and disappear on exit;
+    // no dead panes or placeholder shells accumulate. All other terminal options
+    // (including history-limit, prefix and mouse) inherit the user's configuration.
+    let mut install = queue(&["set-option", "-w", "-t", window, WINDOW_OPTION, &owner]);
+    install.push_str(" ; ");
+    install.push_str(&queue(&[
+        "set-option",
+        "-w",
+        "-t",
+        window,
+        "remain-on-exit",
+        "off",
+    ]));
+    install.push_str(" ; ");
+    install.push_str(&queue(&[
+        "set-option",
+        "-w",
+        "-t",
+        window,
+        "automatic-rename",
+        "off",
+    ]));
+    install.push_str(" ; ");
+    install.push_str(&queue(&["rename-window", "-t", window, "Agents"]));
+    install.push_str(" ; ");
+    let indices = tmux.call(&[
+        "list-windows",
+        "-t",
+        session,
+        "-F",
+        "#{window_id} #{window_index}",
+    ])?;
+    let pinned_identity = format!("{window} 0");
+    let pinned = indices.lines().any(|line| line == pinned_identity);
+    if !pinned {
+        let destination = format!("{session}:0");
+        let occupied = indices.lines().any(|line| line.ends_with(" 0"));
+        let mut pin = vec!["move-window", "-d", "-s", window, "-t", &destination];
+        if occupied {
+            pin.push("-b");
+        }
+        install.push_str(&queue(&pin));
+        install.push_str(" ; ");
+    }
     install.push_str(&queue(&[
         "set-option",
         "-p",
@@ -663,6 +645,19 @@ pub(crate) fn launch(
         &metadata,
     ]));
     install.push_str(" ; ");
+    if zoom_singleton {
+        // A singleton is fullscreen without tmux's zoom flag. Preserve that
+        // presentation after its first background split without selecting it.
+        install.push_str(&queue(&[
+            "if-shell",
+            "-F",
+            "-t",
+            window,
+            "#{==:#{window_zoomed_flag},0}",
+            &queue(&["resize-pane", "-Z", "-t", window]),
+        ]));
+        install.push_str(" ; ");
+    }
     install.push_str(&queue(&["wait-for", "-S", &channel]));
     install.push_str(" ; display-message -p managed-ready");
     let condition = format!("#{{&&:#{{==:#{{pid}},{server_pid}}},#{{==:#{{pane_pid}},{pid}}}}}");
@@ -705,7 +700,7 @@ mod tests {
         assert_eq!(project_at(TOKEN, &record, 42, ""), None);
     }
     #[test]
-    fn names_and_foreign_storage_cannot_grant_provenance() {
+    fn names_and_foreign_windows_cannot_grant_provenance() {
         let record = saved();
         assert_eq!(project_at("", &record, 42, "123"), None);
         assert_eq!(project_at("muxscope-managed", &record, 42, "123"), None);
@@ -719,5 +714,42 @@ mod tests {
             None
         );
         assert_eq!(project_at(TOKEN, "{}", 42, "123"), None);
+    }
+    #[test]
+    fn native_splits_use_underlying_balanced_geometry() {
+        assert_eq!(split_target("abcd,80x24,0,0,7"), Some(("%7".into(), "-h")));
+        assert_eq!(
+            split_target("abcd,80x24,0,0{39x24,0,0,1,40x24,40,0,2}"),
+            Some(("%2".into(), "-v"))
+        );
+        assert_eq!(
+            split_target("abcd,80x24,0,0{39x24,0,0[39x11,0,0,1,39x12,0,12,3],40x24,40,0,2}"),
+            Some(("%2".into(), "-v"))
+        );
+    }
+
+    #[test]
+    fn native_capacity_rejects_tiny_or_invalid_layouts() {
+        assert_eq!(split_target("abcd,6x6,0,0,1"), None);
+        assert_eq!(split_target("invalid"), None);
+        assert_eq!(split_target("abcd,80x24,0,0"), None);
+    }
+
+    #[test]
+    fn native_environment_options_preserve_bytes_without_retained_shell_secrets() {
+        use std::os::unix::ffi::{OsStrExt, OsStringExt};
+        let mut args = Vec::new();
+        environment_options(
+            &[(
+                "VALUE".into(),
+                std::ffi::OsString::from_vec(b"a'\n\xff".to_vec()),
+            )],
+            &mut args,
+        );
+        assert_eq!(args.len(), 2);
+        assert_eq!(args[0], "-e");
+        assert_eq!(args[1].as_bytes(), b"VALUE=a'\n\xff");
+        let queued = queue_os(&args);
+        assert_eq!(queued.as_bytes(), b"'-e' 'VALUE=a'\\''\n\xff'");
     }
 }

@@ -1,9 +1,9 @@
 # Native cron and one-time schedules use `muxscope schedule --help`.
 # Cron uses UTC; one-time dates use RFC3339 with an explicit UTC offset.
 # Both are durable per tmux socket and require `schedule start` or `schedule run`.
-# Managed launches/resumes use private backing terminals scoped to this socket.
-# Enter opens an agent in a temporary project tab; leaving the project removes it.
-# Existing terminals stay in place. Press n to create; Shift+Enter enters preview.
+# Managed launches/resumes use native panes in each project's pinned Agents tab.
+# Enter selects and zooms an agent; switching preserves each pane's scrollback.
+# Manually started terminals stay in place. Press n to create; Shift+Enter enters preview.
 
 # Initial filter: all, agents, codex, omp, claude, opencode, gemini, aider.
 view = "agents"

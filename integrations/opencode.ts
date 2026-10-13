@@ -1,9 +1,9 @@
 // Muxscope observer and private native input bridge. History remains content-free.
 // API: opencode.ai/docs/plugins and anomalyco/opencode@830d5eb5354874105cc31599635a80c1662609e8.
-import { mkdirSync, readFileSync, renameSync, writeFileSync, unlinkSync, lstatSync, realpathSync } from "node:fs";
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { mkdirSync, readFileSync, renameSync, writeFileSync, unlinkSync } from "node:fs";
+import { randomBytes, randomUUID } from "node:crypto";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import type { Plugin } from "@opencode-ai/plugin";
 import { createInteractiveBridge, preflightRejection, rejection } from "./.muxscope/interactive.ts";
@@ -46,36 +46,6 @@ function managedProject(owner: string, metadata: string, rootPid: string): strin
     const start = stat.slice(stat.lastIndexOf(")") + 1).trim().split(/\s+/)[19];
     if (start && start === saved.start) return saved.project;
   } catch { /* Invalid provenance is never a logical project. */ }
-}
-
-// Match the owned backing association; an internal socket without proof is not public.
-function managedScope(socket: string, server: string): string | undefined {
-  const root = `/tmp/muxscope-${process.getuid!()}`;
-  if (!socket.startsWith(`${root}/`)) return;
-  const directory = dirname(socket);
-  if (socket !== join(directory, "s") || dirname(directory) !== root) throw new Error("Invalid backing layout");
-  const owned = (path: string, folder: boolean) => {
-    const stat = lstatSync(path);
-    if (stat.uid !== process.getuid!() || (stat.mode & 0o077) !== 0
-      || (folder ? !stat.isDirectory() : !stat.isFile()) || realpathSync(path) !== path) throw new Error("Invalid backing ownership");
-  };
-  owned(root, true);
-  owned(directory, true);
-  const file = join(directory, "origin.json");
-  owned(file, false);
-  const origin = JSON.parse(readFileSync(file, "utf8"));
-  if (!origin || Object.keys(origin).sort().join(",") !== "origin,owner,server,version"
-    || origin.version !== 1 || origin.server !== server
-    || !/^v1-[\da-fA-F-]{36}$/.test(origin.owner)
-    || typeof origin.origin !== "string" || !origin.origin.startsWith("/")
-    || origin.origin.startsWith(`${root}/`) || /[\u0000-\u001f\u007f-\u009f]/.test(origin.origin)
-    || join(realpathSync(dirname(origin.origin)), origin.origin.slice(origin.origin.lastIndexOf("/") + 1)) !== origin.origin) throw new Error("Invalid backing origin");
-  if (directory !== join(root, createHash("sha256").update(origin.origin).digest("hex"))) throw new Error("Invalid backing association");
-  const [owner, publicSocket] = ["@muxscope_backing", "@muxscope_origin"].map(name =>
-    execFileSync("tmux", ["-S", socket, "show-options", "-gqv", name],
-      { encoding: "utf8", timeout: 250, stdio: ["ignore", "pipe", "ignore"] }).trimEnd());
-  if (owner !== origin.owner || publicSocket !== origin.origin) throw new Error("Stale backing association");
-  return origin.origin;
 }
 
 const muxscope: Plugin = async ({ client, directory }) => {
@@ -343,20 +313,19 @@ const muxscope: Plugin = async ({ client, directory }) => {
     const signature = `${tmuxIdentity.server}:${tmuxIdentity.pane}:${signal.session_id}:${signal.activity}`;
     if (signature === historyLast) return;
     let project = "", tab = "", title = "";
+    let managed = false;
     const socket = tmuxIdentity.server.split(",").slice(0, -3).join(",");
-    const scope = managedScope(socket, tmuxIdentity.server);
     try {
       const location = execFileSync("tmux", ["-S", socket, "display-message", "-p",
         "-t", `${tmuxIdentity.tmux_session}:.${tmuxIdentity.pane}`,
-        "#{session_id}\x1f#{pane_id}\x1f#{session_name}\x1f#{window_index}: #{window_name}\x1f#{pane_title}\x1f#{pane_pid}\x1f#{@muxscope_storage}\x1f#{@muxscope_launch}"],
+        "#{session_id}\x1f#{pane_id}\x1f#{session_name}\x1f#{window_index}: #{window_name}\x1f#{pane_title}\x1f#{pane_pid}\x1f#{@muxscope_agents}\x1f#{@muxscope_launch}"],
         { encoding: "utf8", timeout: 250, stdio: ["ignore", "pipe", "ignore"] }).replace(/\n$/, "").split("\x1f");
       if (location[0] === tmuxIdentity.tmux_session && location[1] === tmuxIdentity.pane) {
-        const managed = managedProject(location[6], location[7], location[5]);
-        if (scope && !managed) return;
-        project = managed ?? (location[6] || location[7] ? "" : location[2] ?? "");
+        managed = managedProject(location[6], location[7], location[5]) !== undefined;
+        project = (location[6] || location[7]) && !managed ? "" : location[2] ?? "";
         tab = location[3] ?? ""; title = location[4] ?? "";
       }
-    } catch { if (scope) return; /* Ordinary closed panes may still journal final events. */ }
+    } catch { /* Closed panes may still journal final events. */ }
     const historyDir = join(dir, "history");
     const file = join(historyDir, `hook-opencode-${process.pid}-${processStart}.json`);
     mkdirSync(historyDir, { recursive: true, mode: 0o700 });
@@ -365,8 +334,7 @@ const muxscope: Plugin = async ({ client, directory }) => {
       const saved = JSON.parse(readFileSync(file, "utf8"));
       if (Array.isArray(saved)) entries = saved.slice(-255);
     } catch { /* First event or damaged history. */ }
-    if (scope && !project) return;
-    entries.push({ ...signal, ...tmuxIdentity, scope, title, project, tab, cwd: process.cwd() });
+    entries.push({ ...signal, ...tmuxIdentity, managed, title, project, tab, cwd: process.cwd() });
     atomic(file, entries);
     historyLast = signature;
   }

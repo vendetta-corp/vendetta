@@ -335,16 +335,22 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
             if not current().startswith(project + ":"):
                 return False
             session = launch["target"].split(":", 1)[0]
-            return session in physical(launch, "list-clients", "-F", "#{session_id}").splitlines()
+            return (session in physical(launch, "list-clients", "-F", "#{session_id}").splitlines()
+                    and current().endswith(launch["pane"])
+                    and (physical(launch, "display-message", "-p", "-t", launch["target"],
+                                  "#{window_zoomed_flag}") == "1"
+                         or len(physical(launch, "list-panes", "-t", launch["target"],
+                                         "-F", "#{pane_id}").splitlines()) == 1))
 
         def assert_managed(launch, project):
             pane = launch["pane"]
             location = physical(launch, "display-message", "-p", "-t", launch["target"],
                                 "#{socket_path}\t#{session_id}\t#{session_name}\t#{pane_pid}").split("\t")
-            assert location[0] != socket, location
-            assert launch["server_key"].rsplit(",", 3)[0] == location[0], launch
-            assert str(launch["pid"]) not in tmux("list-panes", "-a", "-F", "#{pane_pid}").splitlines()
-            owner = physical(launch, "show-options", "-qv", "-t", location[1], "@muxscope_storage")
+            assert location[0] == socket and location[2] == project, location
+            assert launch["server_key"].rsplit(",", 3)[0] == socket, launch
+            assert str(launch["pid"]) in tmux("list-panes", "-a", "-F", "#{pane_pid}").splitlines()
+            assert physical(launch, "display-message", "-p", "-t", pane, "#{window_index}") == "0"
+            owner = physical(launch, "show-options", "-wqv", "-t", pane, "@muxscope_agents")
             metadata = json.loads(physical(launch, "show-options", "-pqv", "-t", pane, "@muxscope_launch"))
             assert owner.startswith("v1-") and metadata["owner"] == owner, metadata
             assert metadata["project"] == project, metadata
@@ -523,7 +529,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
                               f"{provider} restore did not launch")
             assert_native_launch(launch, provider, expected_argv)
             assert launch["cwd"] == str(workdir), launch
-            wait_for(lambda: opened(launch, name), "restore did not open its exact private session")
+            wait_for(lambda: opened(launch, name), "restore did not open its exact native pane zoomed")
             destination = assert_managed(launch, name)
             assert set(preserved_panes) <= set(tmux("list-panes", "-s", "-t", preserved_session,
                         "-F", "#{pane_id} #{pane_pid}").splitlines())
@@ -546,7 +552,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
                      "restored conversation did not replace its archived process")
             key("q")
         assert transcript.read_text() == "owned omp sentinel\n"
-        print("PASS all native resume argv/cwd, remapped restore, managed storage, original-window preservation, and conversation dedupe")
+        print("PASS all native resume argv/cwd, remapped restore, Agents placement, original-window preservation, and conversation dedupe")
 
         # Re-exiting a restored process must retain metadata absent from its hook.
         prior_omp = launches()[1]
@@ -591,8 +597,8 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
                                        env=ENV, capture_output=True).returncode != 0,
                  "old server still accepts clients")
         tmux("-f", "/dev/null", "new-session", "-d", "-s", "unrelated", "sleep", "300")
-        for surviving in [item for item in launches() if item["pid"] != prior_omp["pid"]]:
-            os.kill(surviving["pid"], 0)
+        wait_for(lambda: all(not Path(f"/proc/{item['pid']}").exists() for item in launches()),
+                 "Native managed providers survived their tmux server shutdown")
         tmux("new-session", "-d", "-s", "chooser-home", "sleep", "300")
         unrelated_pane = tmux("display-message", "-p", "-t", "unrelated:", "#{pane_id}")
         unrelated_pid = tmux("display-message", "-p", "-t", unrelated_pane, "#{pane_pid}")
@@ -898,12 +904,6 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
             subprocess.run(["tmux", "-L", SERVER, "detach-client", "-t", client_name],
                            env=ENV, capture_output=True)
         subprocess.run(["tmux", "-L", SERVER, "kill-server"], env=ENV, capture_output=True)
-        if launch_log.exists():
-            private_sockets = {json.loads(line)["server_key"].rsplit(",", 3)[0]
-                               for line in launch_log.read_text().splitlines()}
-            for private_socket in private_sockets:
-                if private_socket != socket:
-                    subprocess.run(["tmux", "-S", private_socket, "kill-server"], env=ENV, capture_output=True)
         if client:
             client.wait(timeout=5)
         os.close(master)

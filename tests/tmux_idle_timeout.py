@@ -6,14 +6,19 @@ Run after cargo test --locked and cargo build --release --locked.
 """
 import argparse
 import base64
+import fcntl
 import http.server
 import json
 import os
 from pathlib import Path
+import pty
+import select
 import shlex
 import shutil
 import subprocess
+import struct
 import tempfile
+import termios
 import threading
 import time
 
@@ -157,19 +162,38 @@ def main():
         (root / 'config/muxscope').mkdir()
         (root / 'config/muxscope/config.toml').write_text('[messaging]\nmaster_project = "owned-master"\nsocket = ' + json.dumps(socket) + '\n')
         rpc = smoke = None
+        client = None
+        client_master, client_slave = pty.openpty()
+        fcntl.ioctl(client_slave, termios.TIOCSWINSZ, struct.pack('HHHH', 40, 140, 0, 0))
+        def drain():
+            while select.select([client_master], [], [], 0)[0]:
+                try:
+                    os.read(client_master, 65536)
+                except OSError:
+                    break
         try:
             subprocess.run(tmux + ['new-session', '-d', '-s', 'owned-project', '-x', '140', '-y', '40',
                                    '-c', str(root / 'project'), '/bin/sh'], env=env, check=True)
             subprocess.run(tmux + ['new-window', '-d', '-t', '=owned-project', '-n',
-                                   'same-id-public-shell', '/bin/sh'], env=env, check=True)
+                                   'ordinary-shell', '/bin/sh'], env=env, check=True)
             subprocess.run(tmux + ['set-window-option', '-t', '=owned-project', 'automatic-rename', 'off'],
                            env=env, check=True)
             def windows():
-                return subprocess.check_output(tmux + ['list-windows', '-t', '=owned-project', '-F',
-                    '#{window_id}:#{window_index}:#{window_name}:#{window_active}'], env=env, text=True)
+                return subprocess.check_output(tmux + ['list-windows', '-t', '=owned-project',
+                    '-f', '#{==:#{@muxscope_agents},}', '-F',
+                    '#{window_id}:#{window_name}:#{window_active}'], env=env, text=True)
             original_windows = windows()
+            def controlling_terminal():
+                os.setsid()
+                fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+            client = subprocess.Popen(tmux + ['attach-session', '-t', '=owned-project'],
+                env=env, stdin=client_slave, stdout=client_slave, stderr=client_slave,
+                preexec_fn=controlling_terminal)
+            wait_for(lambda: os.ttyname(client_slave) in subprocess.check_output(
+                tmux + ['list-clients', '-F', '#{client_name}'], env=env, text=True),
+                'Ordinary project client did not attach')
             with (root / 'mcp.log').open('wb') as mcp_log, (root / 'smoke.log').open('w+') as smoke_log:
-                rpc = tmux_mcp.Rpc(socket, env, mcp_log, lambda: None)
+                rpc = tmux_mcp.Rpc(socket, env, mcp_log, drain)
                 rpc.initialize()
                 def call(name, arguments=None):
                     result = rpc.request('tools/call', {'name': name, 'arguments': arguments or {}})
@@ -177,7 +201,7 @@ def main():
                     return json.loads(result['content'][0]['text'])
                 launch = call('create_agent', {'provider': 'omp', 'cwd': str(root / 'project'), 'project': 'owned-project'})
                 pane = launch['pane']
-                assert tmux_mcp.physical_tmux(launch)[-1] != socket
+                assert tmux_mcp.physical_tmux(launch)[-1] == socket
                 def ready():
                     return next((a for a in call('list_agents')['agents'] if a['pane'] == pane
                                  and a['server_key'] == launch['server_key']
@@ -185,7 +209,7 @@ def main():
                 seed = wait_for(ready, 'Managed seed did not become ready')
                 assert seed['pane'] in subprocess.check_output(
                     tmux + ['list-panes', '-a', '-F', '#{pane_id}'], env=env, text=True).splitlines(), \
-                    'Fixture must exercise duplicate public/private numeric pane IDs'
+                    'Native managed pane missing from the project server'
                 assert windows() == original_windows
                 wait_for(lambda: call('read_agent', {'id': seed['id'], 'lines': 1, 'check_input': True}).get('input_ready'), 'Native input unavailable')
                 assert call('send_message', {'id': seed['id'], 'text': 'OWNED_IDLE_SEED'})['submitted']
@@ -202,6 +226,7 @@ def main():
                         env=smoke_env, cwd=ROOT, stdout=smoke_log, stderr=subprocess.STDOUT)
                 smoke = start()
                 def status():
+                    drain()
                     assert not errors, errors
                     if smoke.poll() is not None:
                         smoke_log.seek(0)
@@ -238,6 +263,9 @@ def main():
                 (root / 'expire-pending-delivery').touch()
                 completed_at = time.monotonic()
                 wait_for(lambda: not Path(f'/proc/{old_pid}').exists(), 'Idle process did not exit', timeout=30)
+                assert client.poll() is None, 'Idle reclamation detached an ordinary project client'
+                assert subprocess.check_output(tmux + ['display-message', '-p', '-c',
+                    os.ttyname(client_slave), '#{session_name}'], env=env, text=True).strip() == 'owned-project'
                 assert time.monotonic() - completed_at >= 2.5, 'Working-to-idle did not reset full grace'
                 checkpoint = root / 'state/muxscope/notifications/messaging-telegram-123-42.json'
                 wait_for(lambda: json.loads(checkpoint.read_text())['topics'][0]['closed'],
@@ -249,7 +277,7 @@ def main():
                 assert windows() == original_windows
                 assert status()['topics'][0]['name'] == paused_name
                 assert not [m for m, _ in calls[pause_call_start:] if m not in ('getUpdates', 'getMe')]
-                print('PASS running protection, fresh idle grace, real process exit and silent retained topic/history')
+                print('PASS running protection, fresh idle grace, hidden native agent reclaimed despite attached ordinary project client, silent retained topic/history')
                 assert sum(m == 'sendMessage' and 'OWNED_REPLY_2' in p.get('text', '') for m, p in calls) == 1
                 print('PASS uncertain delivery protects its agent, expires durably and never resends the accepted reply')
                 (root / 'idle-enabled').unlink()
@@ -290,7 +318,7 @@ def main():
                 assert resumed['pid'] != old_pid and resumed['managed']
                 assert resumed['project'] == 'owned-project'
                 assert (resumed['server_key'], resumed['pane']) != (seed['server_key'], pane)
-                assert tmux_mcp.physical_tmux(resumed)[-1] != socket
+                assert tmux_mcp.physical_tmux(resumed)[-1] == socket
                 tmux_mcp.OBSERVED_SERVERS.setdefault(socket, set()).add(resumed['server_key'])
                 assert status()['topics'][0]['destination'] == topic['destination']
                 assert windows() == original_windows
@@ -303,7 +331,7 @@ def main():
                 assert not any(m in ('deleteForumTopic', 'closeForumTopic', 'reopenForumTopic') for m, _ in calls)
                 (root / 'idle-finish').touch()
                 assert smoke.wait(timeout=15) == 0
-                print('PASS restart provenance, single exact hidden resume, ordered concurrent prompts, duplicate suppression, stable topic/project tabs')
+                print('PASS restart provenance, single exact native resume, ordered concurrent prompts, duplicate suppression, stable topic/project tabs')
         finally:
             release.set()
             if smoke and smoke.poll() is None:
@@ -311,6 +339,11 @@ def main():
                 smoke.wait(timeout=15)
             if rpc:
                 rpc.close()
+            if client and client.poll() is None:
+                subprocess.run(tmux + ['detach-client', '-t', os.ttyname(client_slave)], env=env, capture_output=True)
+                client.wait(timeout=5)
+            os.close(client_master)
+            os.close(client_slave)
             tmux_mcp.cleanup_servers(socket, env)
             for server in servers:
                 server.shutdown()

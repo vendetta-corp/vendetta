@@ -505,8 +505,9 @@ def main():
         client = None
         master = slave = None
         try:
-            subprocess.run(tmux + ['new-session', '-d', '-s', 'lifecycle', '-x', '140', '-y', '40',
-                                   '-c', str(root / 'project'), '/bin/sleep', '300'], env=env, check=True)
+            subprocess.run(tmux + ['new-session', '-d', '-s', 'lifecycle', '-n', 'ordinary',
+                                   '-x', '140', '-y', '40', '-c', str(root / 'project'), '/bin/sleep', '300'],
+                           env=env, check=True)
             shell = subprocess.check_output(tmux + [
                 'new-window', '-d', '-P', '-F', '#{pane_id}', '-t', 'lifecycle:8',
                 '-n', 'unselected-shell', '/bin/sh'], env=env, text=True).strip()
@@ -527,19 +528,24 @@ def main():
 
                 def manual_windows(session):
                     return subprocess.check_output(tmux + [
-                        'list-windows', '-t', session,
-                        '-F', '#{window_id}:#{window_index}:#{window_name}:#{window_active}'],
+                        'list-windows', '-t', session, '-f', '#{==:#{@muxscope_agents},}',
+                        '-F', '#{window_id}:#{window_name}:#{window_active}'],
                         env=env, text=True)
 
                 def assert_managed(agent, project):
                     assert agent['project'] == project, agent
                     tmux_mcp.OBSERVED_SERVERS.setdefault(socket, set()).add(agent['server_key'])
                     transport = tmux_mcp.physical_tmux(agent)
-                    assert transport[-1] != socket, 'Managed agent is on the public server'
-                    assert subprocess.check_output(transport + [
+                    assert transport[-1] == socket, 'Managed agent escaped the native server'
+                    name, index, owner = subprocess.check_output(transport + [
                         'display-message', '-p', '-t', agent['pane'],
-                        '#{session_attached}:#{socket_path}'],
-                        env=env, text=True).strip() == f'0:{transport[-1]}'
+                        '#{session_name}\t#{window_index}\t#{@muxscope_agents}'],
+                        env=env, text=True).strip().split('\t')
+                    assert name == project and index == '0' and owner.startswith('v1-'), agent
+                    metadata = json.loads(subprocess.check_output(transport + [
+                        'show-options', '-pqv', '-t', agent['pane'], '@muxscope_launch'],
+                        env=env, text=True))
+                    assert metadata['owner'] == owner and metadata['project'] == project, metadata
 
                 def ready(pane, server_key=None):
                     return next((a for a in call('list_agents')['agents']
@@ -708,7 +714,8 @@ def main():
                 assert resumed['pid'] != target['pid']
                 assert (resumed['server_key'], resumed['pane']) != (target['server_key'], target['pane']), 'Restore reused the original manual pane'
                 assert_managed(resumed, 'lifecycle')
-                assert manual_windows('lifecycle') == preserved_windows, 'Restore changed manual project windows'
+                manual_after = manual_windows('lifecycle')
+                assert manual_after == preserved_windows, ('Restore changed manual project windows', preserved_windows, manual_after)
                 assert len(model_requests) == 3, 'Prompt was replayed'
                 user = next(m for m in reversed(model_requests[2]['messages']) if m['role'] == 'user')['content']
                 assert (user == PROMPT if isinstance(user, str) else
@@ -1656,7 +1663,7 @@ def main():
                 assert live_master()['process_key'] == original_process
                 assert Path(created['cwd']).resolve() == root / 'project'
                 assert_managed(created, 'wizard-project')
-                assert created['tmux_session_id'] != project_session_id
+                assert created['tmux_session_id'] == project_session_id
                 assert manual_windows(project_session_id) == project_windows
                 inject(confirmation=launch_menu, choice='Start')
                 assert len(call('list_agents')['agents']) == before + 1, 'Launch button replay duplicated agent'
@@ -1700,11 +1707,12 @@ def main():
                                            and t['destination'] and not t['pending']
                                            for t in status().get('topics', []))), None),
                                    'Second project conversation did not bind')
-                assert sibling['tmux_session_id'] != restored['tmux_session_id']
+                assert sibling['tmux_session_id'] == restored['tmux_session_id']
+                assert sibling['window'] == restored['window']
                 assert sibling['pane'] != restored['pane']
                 assert_managed(sibling, 'wizard-project')
                 assert manual_windows(project_session_id) == project_windows
-                print('PASS repeated logical project selection creates separate conversations in managed storage')
+                print('PASS repeated project selection creates separate conversations in one native Agents tab')
                 inject('/session')
                 click('Type project/path')
                 inject(str(root / 'free-project'))
@@ -1713,7 +1721,7 @@ def main():
                 free_agent = wait_for(lambda: wizard_agent('free-project'), 'Free-typed project did not launch')
                 assert Path(free_agent['cwd']).resolve() == root / 'free-project'
                 assert_managed(free_agent, 'free-project')
-                assert 'free-project' not in subprocess.check_output(tmux + [
+                assert 'free-project' in subprocess.check_output(tmux + [
                     'list-sessions', '-F', '#{session_name}'], env=env, text=True).splitlines()
                 assert live_master()['process_key'] == original_process
                 terminal_activity = {
@@ -1844,7 +1852,7 @@ def main():
                     assert receipt_binding['process_key'] == agent['process_key']
                     assert agent['process_key'] not in before_agents
                     assert_managed(agent, 'wizard-project')
-                    assert agent['tmux_session_id'] != project_session_id
+                    assert agent['tmux_session_id'] == project_session_id
                     assert manual_windows(project_session_id) == project_windows
                     assert Path(agent['cwd']).resolve() == root / 'project'
                     assert any(b['text'] == 'No'

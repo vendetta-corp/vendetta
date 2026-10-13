@@ -57,7 +57,7 @@ impl Target {
             "#{{&&:#{{==:#{{pane_pid}},{}}},#{{==:#{{pane_dead}},0}}}}",
             self.pid
         );
-        // Draft typing in a pinned preview does not attach the storage session.
+        // Draft typing in a pinned preview need not attach the project session.
         // Record only an opaque revision, atomically ordered before the input in
         // tmux's queue, so idle shutdown sees local activity without prompt bytes.
         static REVISION: AtomicU64 = AtomicU64::new(0);
