@@ -63,16 +63,28 @@ def current():
     return tmux("display-message", "-p", "-c", client_name, "#{session_name}:#{window_name}:#{pane_id}")
 
 
-def start(expanded=True, width=160, confirm_jumps=None, relative_jumps=False, keys=""):
+def start(expanded=True, width=160, confirm_jumps=None, relative_jumps=False, keys="",
+          origin_client=True, inherited_pane=None):
     global chooser
     confirmation = "" if confirm_jumps is None else f"confirm_jumps = {str(confirm_jumps).lower()}\n"
     relative = "" if relative_jumps is None else f"relative_jumps = {str(relative_jumps).lower()}\n"
     config.write_text(f'view = "all"\nicons = "text"\nexpand = "{"panes" if expanded else "sessions"}"\nsort = "name"\nrefresh_ms = 250\n' + confirmation + relative + "\n[history]\nenabled = false\n[compact]\nmode = 'never'\n" + ("\n[keys]\n" + keys if keys else ""))
-    command = shlex.join([str(BINARY), "--socket", socket, "--client", client_name, "--config", str(config)])
+    tmux("switch-client", "-c", client_name, "-t", "chooser-home")
+    arguments = [str(BINARY), "--socket", socket, "--config", str(config)]
+    if origin_client:
+        arguments += ["--client", client_name]
+    if inherited_pane is not None:
+        arguments = ["env", f"TMUX_PANE={inherited_pane}", *arguments]
+    command = shlex.join(arguments)
     chooser = tmux("new-window", "-P", "-F", "#{pane_id}", "-t", "chooser-home:", "-n", "chooser", command)
     tmux("switch-client", "-c", client_name, "-t", chooser)
     tmux("resize-window", "-t", chooser, "-x", str(width), "-y", "44")
     wait_for(lambda: "MUXSCOPE" in screen() and "alpha" in screen(), "chooser did not render")
+    wait_for(lambda: any(line.startswith("│›") and "chooser-home" in line
+                         for line in screen().splitlines()),
+             "chooser did not initially select its originating project")
+    # Navigation scenarios below start from an explicit, deterministic position.
+    key("Home")
 
 
 def find(query):
@@ -123,6 +135,12 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
                                   stdin=slave, stdout=slave, stderr=slave, env=ENV,
                                   preexec_fn=controlling_terminal)
         client_name = wait_for(lambda: tmux("list-clients", "-F", "#{client_name}"), "no test client")
+        start(origin_client=False)
+        key("q")
+        start(inherited_pane=first)
+        key("q")
+        print("PASS initial project from direct pane and explicit client over conflicting inherited pane")
+
 
         start()
         assert "Preview" in screen() and first in screen() and second in screen()

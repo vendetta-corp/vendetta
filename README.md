@@ -1511,6 +1511,8 @@ bind-key -n M-d run-shell -C 'display-popup -c #{q:client_name} -E -w 95% -h 95%
 
 Alt+S opens with your configured focus; Alt+D opens with history focused. Each binding passes the socket and client that pressed the key, so opening a target switches the correct terminal when several clients are attached. tmux launches the chooser directly, without a shell or intermediate launcher process. Change `M-s` or `M-d` to remap a launcher; `[keys]` in Muxscope controls shortcuts inside the app.
 
+The tree initially selects the originating client's project, or the current pane's project for a direct launch, when that project is visible. Refreshes preserve your subsequent selection.
+
 Completed agent scans wake the chooser immediately, independently of keyboard input and preview frame timing. Only requested provider glyphs are rasterized, in the background; normal badges remain available until the images are ready. Kitty images use lossless compression to reduce terminal traffic. Opening the chooser requires neither a resident service nor cached session snapshots.
 
 For a prefix binding instead, use this alternative (`prefix`, then `s`):

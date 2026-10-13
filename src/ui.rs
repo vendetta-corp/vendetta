@@ -2503,6 +2503,33 @@ impl std::task::Wake for UiWake {
 }
 
 pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
+    // Capture the invoking context before asynchronous discovery or navigation.
+    // An explicit popup client takes precedence over inherited pane variables.
+    let mut initial_project = (|| {
+        if let Some(client) = client.as_deref() {
+            return tmux
+                .call(&["display-message", "-p", "-c", client, "#{client_session}"])
+                .ok();
+        }
+        let environment = std::env::var("TMUX").ok()?;
+        let (socket, _) = environment.rsplit_once(',')?;
+        let (socket, _) = socket.rsplit_once(',')?;
+        let origin = Tmux {
+            socket: socket.into(),
+        };
+        if Tmux::new(Some(origin.socket.clone())).ok()?.socket != tmux.socket {
+            return None;
+        }
+        let pane = std::env::var("TMUX_PANE").ok()?;
+        origin
+            .call(&["display-message", "-p", "-t", &pane, "#{session_name}"])
+            .ok()
+    })()
+    .map(|mut name| {
+        name.truncate(name.trim_end_matches('\n').len());
+        name
+    })
+    .filter(|name| !name.is_empty());
     let refresh = Duration::from_millis(config.refresh_ms);
     let preview_interval = Duration::from_secs_f64(1.0 / f64::from(config.preview.fps));
     let (sender, receiver) = mpsc::sync_channel(1);
@@ -2628,6 +2655,19 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                             app.server = server;
                             app.panes = panes;
                             app.update_history(history);
+                            if let Some(origin) = initial_project.take() {
+                                let project = app
+                                    .panes
+                                    .iter()
+                                    .find(|pane| pane.session_name == origin)
+                                    .map_or(origin.as_str(), Pane::project);
+                                if let Some(index) = app.rows.iter().position(|row| {
+                                    row.kind == Kind::Session && row.label == project
+                                }) {
+                                    app.selected = index;
+                                    app.keep_visible();
+                                }
+                            }
                             if let Some(target) = app.launched_target.clone()
                                 && let Some(pane) =
                                     app.panes.iter().find(|pane| pane.location() == target)
