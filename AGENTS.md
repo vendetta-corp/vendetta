@@ -169,15 +169,16 @@ credentials, or network is required. Optional messaging is explicitly configured
   `confirm_jumps` and use the configured confirm key, not a separate restore action.
   Recover missing Codex/OMP/Claude cwd only from exact validated session metadata;
   never guess unrecorded project/window locations.
-- All Muxscope-managed launches use explicitly owned detached storage on the same
-  tmux socket, never ordinary project tabs. Keep physical Pane session/window/pane
-  IDs separate from validated managed project provenance tied to PID/start time.
-  MCP, TUI new-agent, schedules, Telegram, and Master startup share this launcher.
-  Manual and existing live agents stay where they were started. Never adopt or
-  migrate them by name/cwd/title. The `n` form uses the shared create contract;
-  provider approvals remain human-only. Preview interaction and exact session
-  switching inspect terminals without linking them into project sessions.
-  Project headers must not open, rename, or close shared storage as a project.
+- All Muxscope-managed launches use fresh native panes in the real project's
+  explicitly owned `Agents` window, pinned at index zero on the same tmux socket.
+  Keep physical session/window/pane IDs separate from validated managed ownership
+  tied to PID/start time. MCP, TUI creation, schedules, Telegram, and Master
+  startup share this launcher. Do not create hidden backing servers or projection
+  terminals. Selecting an agent zooms its native pane and retains that selection
+  across chooser closes; native scrollback and terminal controls remain available.
+  Preserve ordinary project windows and panes. Manual and existing live agents
+  stay where started; never adopt them by name, cwd, or title. Provider approvals
+  remain human-only. Project headers open ordinary project sessions, not agents.
   Confirmed close scopes revalidate every logical member and preserve unrelated
   linked-window memberships and other projects.
 - Tab and Shift+Tab select the next and previous project headers, wrapping among
