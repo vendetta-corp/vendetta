@@ -18,11 +18,29 @@ pub struct Settings {
     pub profiles: Vec<Profile>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize, clap::ValueEnum)]
+#[serde(rename_all = "lowercase")]
+pub enum Provider {
+    #[default]
+    Omp,
+    Claude,
+}
+
+impl Provider {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Omp => "omp",
+            Self::Claude => "claude",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Profile {
     pub name: String,
     pub description: String,
+    pub provider: Provider,
     pub skills: Option<Vec<String>>,
     pub tools: Option<Vec<String>>,
     pub model: Option<String>,
@@ -50,6 +68,66 @@ impl Settings {
 impl Profile {
     pub fn validate(&self) -> Result<()> {
         ensure!(text(&self.name, 128), "Invalid session profile name");
+        if self.provider == Provider::Claude {
+            ensure!(
+                self.skills.as_ref().is_none_or(Vec::is_empty),
+                "Claude skills support inheritance or [] (disable all skills and commands), not an allowlist"
+            );
+            if let Some(tools) = &self.tools {
+                ensure!(
+                    tools.iter().all(|tool| matches!(
+                        tool.as_str(),
+                        "Agent"
+                            | "Artifact"
+                            | "AskUserQuestion"
+                            | "Bash"
+                            | "CronCreate"
+                            | "CronDelete"
+                            | "CronList"
+                            | "Edit"
+                            | "EndConversation"
+                            | "EnterPlanMode"
+                            | "EnterWorktree"
+                            | "ExitPlanMode"
+                            | "ExitWorktree"
+                            | "Glob"
+                            | "Grep"
+                            | "ListAgents"
+                            | "ListMcpResourcesTool"
+                            | "LSP"
+                            | "Monitor"
+                            | "NotebookEdit"
+                            | "PowerShell"
+                            | "PushNotification"
+                            | "Read"
+                            | "ReadMcpResourceTool"
+                            | "RemoteTrigger"
+                            | "ReportFindings"
+                            | "ScheduleWakeup"
+                            | "SendFeedback"
+                            | "SendMessage"
+                            | "SendUserFile"
+                            | "ShareOnboardingGuide"
+                            | "Skill"
+                            | "SubagentHandback"
+                            | "TaskCreate"
+                            | "TaskGet"
+                            | "TaskList"
+                            | "TaskOutput"
+                            | "TaskStop"
+                            | "TaskUpdate"
+                            | "TodoWrite"
+                            | "ToolSearch"
+                            | "WaitForMcpServers"
+                            | "WebFetch"
+                            | "WebSearch"
+                            | "Workflow"
+                            | "Write"
+                    )),
+                    "Claude tools must be documented native built-in names, not unknown tools, permission rules, patterns or MCP tools"
+                );
+            }
+        }
         ensure!(
             self.description.len() <= 1024 && !self.description.chars().any(char::is_control),
             "Invalid session profile description"
@@ -79,15 +157,24 @@ impl Profile {
     pub(crate) fn arguments(&self) -> Result<Vec<String>> {
         self.validate()?;
         let mut args = Vec::new();
-        for (values, flag, disabled) in [
-            (&self.skills, "--skills", "--no-skills"),
-            (&self.tools, "--tools", "--no-tools"),
-        ] {
-            if let Some(values) = values {
-                if values.is_empty() {
-                    args.push(disabled.into());
-                } else {
-                    args.push(format!("{flag}={}", values.join(",")));
+        if self.provider == Provider::Claude {
+            if self.skills.is_some() {
+                args.push("--disable-slash-commands".into());
+            }
+            if let Some(tools) = &self.tools {
+                args.push(format!("--tools={}", tools.join(",")));
+            }
+        } else {
+            for (values, flag, disabled) in [
+                (&self.skills, "--skills", "--no-skills"),
+                (&self.tools, "--tools", "--no-tools"),
+            ] {
+                if let Some(values) = values {
+                    if values.is_empty() {
+                        args.push(disabled.into());
+                    } else {
+                        args.push(format!("{flag}={}", values.join(",")));
+                    }
                 }
             }
         }
@@ -197,7 +284,7 @@ impl Store {
             ensure!(
                 token_valid(&snapshot.token)
                     && tokens.insert(&snapshot.token)
-                    && snapshot.provider == "omp"
+                    && snapshot.provider == snapshot.profile.provider.as_str()
                     && Path::new(&snapshot.socket).is_absolute(),
                 "Invalid session profile snapshot identity"
             );
@@ -261,7 +348,7 @@ impl Store {
         self.snapshots.push(Snapshot {
             token: token.clone(),
             socket: socket.into(),
-            provider: "omp".into(),
+            provider: profile.provider.as_str().into(),
             profile: profile.clone(),
             sessions: Vec::new(),
         });
@@ -278,7 +365,9 @@ impl Store {
         expected: Option<&Profile>,
     ) -> Result<Profile> {
         ensure!(
-            provider == "omp" && token_valid(token) && crate::tmux::safe_session_id(session),
+            matches!(provider, "omp" | "claude")
+                && token_valid(token)
+                && crate::tmux::safe_session_id(session),
             "Invalid session profile binding identity"
         );
         let index = self
@@ -429,6 +518,90 @@ mod tests {
             name: "limited".into(),
             ..Profile::default()
         }
+    }
+
+    #[test]
+    fn claude_native_flags_and_unsupported_capabilities_fail_closed() {
+        let mut p = Profile {
+            provider: Provider::Claude,
+            ..profile()
+        };
+        assert!(p.arguments().unwrap().is_empty());
+        p.skills = Some(vec![]);
+        p.tools = Some(vec![]);
+        p.model = Some("sonnet".into());
+        assert_eq!(
+            p.arguments().unwrap(),
+            ["--disable-slash-commands", "--tools=", "--model=sonnet"]
+        );
+        p.tools = Some(vec!["Read".into(), "Bash".into()]);
+        assert_eq!(p.arguments().unwrap()[1], "--tools=Read,Bash");
+        p.skills = Some(vec!["git-*".into()]);
+        assert!(p.arguments().is_err());
+        p.skills = None;
+        for tool in [
+            "read",
+            "Bash(*)",
+            "mcp__server__tool",
+            "*",
+            "UnknownTool",
+            "default",
+        ] {
+            p.tools = Some(vec![tool.into()]);
+            assert!(p.arguments().is_err(), "{tool}");
+        }
+        for field in ["plugins", "mcp_config", "allowedTools", "permission_mode"] {
+            let mut value = serde_json::json!({"name":"native","provider":"claude"});
+            value[field] = serde_json::json!([]);
+            assert!(serde_json::from_value::<Profile>(value).is_err());
+        }
+        let legacy: Profile = serde_json::from_str(r#"{"name":"legacy"}"#).unwrap();
+        assert_eq!(legacy.provider, Provider::Omp);
+    }
+
+    #[test]
+    fn claude_snapshot_preserves_flags_and_rejects_provider_and_capability_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("private");
+        let p = Profile {
+            provider: Provider::Claude,
+            skills: Some(vec![]),
+            tools: Some(vec!["Read".into()]),
+            model: Some("sonnet".into()),
+            ..profile()
+        };
+        let token = {
+            let mut store = Store::open(&root).unwrap();
+            let token = store.prepare("/tmp/socket", &p).unwrap();
+            assert!(
+                store
+                    .bind("/tmp/socket", "omp", "session", &token, Some(&p))
+                    .is_err()
+            );
+            let changed = Profile {
+                model: Some("opus".into()),
+                ..p.clone()
+            };
+            assert!(
+                store
+                    .bind("/tmp/socket", "claude", "session", &token, Some(&changed))
+                    .is_err()
+            );
+            assert!(store.snapshots[0].sessions.is_empty());
+            store
+                .bind("/tmp/socket", "claude", "session", &token, Some(&p))
+                .unwrap();
+            token
+        };
+        let mut store = Store::open(&root).unwrap();
+        assert_eq!(
+            store
+                .bind("/tmp/socket", "claude", "session", &token, None)
+                .unwrap()
+                .arguments()
+                .unwrap(),
+            p.arguments().unwrap()
+        );
     }
 
     #[test]

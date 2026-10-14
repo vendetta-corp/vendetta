@@ -15,6 +15,106 @@ const NOFOLLOW: i32 = 0x20000;
 const NONBLOCK: i32 = 0x800;
 const DIRECTORY: i32 = 0x10000;
 
+pub fn install_provider(
+    provider: crate::session_profiles::Provider,
+    path: Option<&Path>,
+    socket: Option<&Path>,
+    config: Option<&Path>,
+) -> Result<()> {
+    if provider == crate::session_profiles::Provider::Omp {
+        ensure!(path.is_none(), "OMP uses its existing Master profile path");
+        return install();
+    }
+    let path = path.context("Claude requires --path to a fresh private MCP JSON file")?;
+    let executable = std::env::current_exe()?;
+    let mut args = Vec::new();
+    for (flag, value) in [("--socket", socket), ("--config", config)] {
+        if let Some(value) = value {
+            ensure!(value.is_absolute(), "Master MCP paths must be absolute");
+            args.push(flag.to_owned());
+            args.push(
+                value
+                    .to_str()
+                    .context("Non-UTF8 Master MCP path")?
+                    .to_owned(),
+            );
+        }
+    }
+    args.push("mcp".into());
+    let value = serde_json::json!({"mcpServers":{"muxscope":{
+        "type":"stdio","command":executable,"args":args
+    }}});
+    create_claude_config(path, &serde_json::to_vec_pretty(&value)?)?;
+    println!("Private Claude MCP configuration: {}", path.display());
+    println!(
+        "Set [messaging.master_start].command to this native argv (preserve any chosen permission flags):"
+    );
+    println!(
+        "{}",
+        serde_json::json!(["claude", "--strict-mcp-config", "--mcp-config", path])
+    );
+    println!(
+        "Then use muxscope master-start. No authentication, trust or existing Master configuration was changed."
+    );
+    Ok(())
+}
+
+fn create_claude_config(path: &Path, raw: &[u8]) -> Result<()> {
+    ensure!(
+        path.is_absolute(),
+        "Claude MCP configuration path must be absolute"
+    );
+    let parent = path.parent().context("Missing Claude MCP parent")?;
+    for ancestor in parent.ancestors() {
+        ensure!(
+            !fs::symlink_metadata(ancestor)?.file_type().is_symlink(),
+            "Claude MCP configuration ancestors must not be symlinks"
+        );
+    }
+    let dir = OpenOptions::new()
+        .read(true)
+        .custom_flags(NOFOLLOW | DIRECTORY)
+        .open(parent)?;
+    let metadata = dir.metadata()?;
+    ensure!(
+        metadata.uid() == fs::metadata("/proc/self")?.uid() && metadata.mode() & 0o077 == 0,
+        "Claude MCP directory must be private and owned"
+    );
+    let anchored = PathBuf::from(format!("/proc/self/fd/{}", dir.as_raw_fd()));
+    let target = anchored.join(path.file_name().context("Missing Claude MCP filename")?);
+    let nonce = fs::read_to_string("/proc/sys/kernel/random/uuid")?;
+    let temporary = anchored.join(format!(".claude-mcp-{}.tmp", nonce.trim()));
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .custom_flags(NOFOLLOW)
+        .open(&temporary)?;
+    let created = file.metadata()?;
+    let result = (|| -> Result<()> {
+        file.write_all(raw)?;
+        file.sync_all()?;
+        ensure!(
+            same_file(&metadata, &fs::symlink_metadata(parent)?),
+            "Claude MCP directory changed during installation"
+        );
+        ensure!(
+            same_file(&file.metadata()?, &fs::symlink_metadata(&temporary)?),
+            "Claude MCP temporary file was replaced"
+        );
+        fs::hard_link(&temporary, &target).context(
+            "Claude MCP destination must be a new file; existing files are never overwritten",
+        )?;
+        dir.sync_all()?;
+        Ok(())
+    })();
+    if fs::symlink_metadata(&temporary).is_ok_and(|current| same_file(&created, &current)) {
+        fs::remove_file(&temporary)?;
+        dir.sync_all()?;
+    }
+    result
+}
+
 pub fn install() -> Result<()> {
     let path = PathBuf::from(std::env::var_os("HOME").context("HOME is not set")?)
         .join(".omp/profiles/muxscope-master/agent/mcp.json");
@@ -180,6 +280,27 @@ mod tests {
     use super::*;
     use serde_json::json;
     use std::os::unix::fs::{PermissionsExt, symlink};
+
+    #[test]
+    fn claude_explicit_config_is_private_and_never_overwrites() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+        let path = dir.path().join("native.json");
+        let raw = br#"{"mcpServers":{"muxscope":{"type":"stdio","command":"/fixture/muxscope","args":["mcp"]}}}"#;
+        create_claude_config(&path, raw).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), raw);
+        assert_eq!(fs::metadata(&path).unwrap().mode() & 0o777, 0o600);
+        assert!(create_claude_config(&path, b"changed").is_err());
+        assert_eq!(fs::read(&path).unwrap(), raw);
+        let link = dir.path().join("link.json");
+        symlink(&path, &link).unwrap();
+        assert!(create_claude_config(&link, b"changed").is_err());
+        assert_eq!(fs::read(&path).unwrap(), raw);
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o755)).unwrap();
+        let public = dir.path().join("public.json");
+        assert!(create_claude_config(&public, raw).is_err());
+        assert!(!public.exists());
+    }
 
     fn fixture(command: Value) -> Value {
         json!({"unknown": {"keep": [1, true]}, "mcpServers": {

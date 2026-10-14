@@ -157,6 +157,8 @@ export class NativeBridge {
       return;
     }
     if (command.op !== 'submit' || !this.canSubmit() || (command.require_idle && this.state !== 'idle') || typeof command.text !== 'string' || !command.text.trim() || new TextEncoder().encode(command.text).length > 65536) return this.settle(api, command, 'rejected', socket);
+    // Conversation reset is local-only; never turn reset commands into model text.
+    if (/^\/(?:new|clear)(?:\s|$)/.test(command.text.trim())) return this.settle(api, command, 'rejected', socket);
     const before = { state: this.state, epoch: this.epoch, activity: this.activity };
     // No await between the final identity/readiness guard and native dispatch.
     this.pending = command;

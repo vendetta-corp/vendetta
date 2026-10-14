@@ -1548,8 +1548,10 @@ impl Control {
                     "Unsupported provider"
                 );
                 ensure!(
-                    args.session_profile.is_none() || args.provider == "omp",
-                    "Session capability profiles currently require OMP"
+                    args.session_profile
+                        .as_ref()
+                        .is_none_or(|p| p.provider.as_str() == args.provider),
+                    "Session capability profile provider does not match launch provider"
                 );
                 if let Some(profile) = &args.session_profile {
                     profile.validate()?;
@@ -1594,8 +1596,9 @@ impl Control {
                 args.session_profile.validate()?;
                 let (_, agent) = self.resolve(&args.id)?;
                 ensure!(
-                    agent.provider == "omp" && !agent.session_id.is_empty(),
-                    "Binding requires an exact known OMP conversation"
+                    agent.provider == args.session_profile.provider.as_str()
+                        && !agent.session_id.is_empty(),
+                    "Binding requires an exact known conversation with the profile provider"
                 );
                 let identity = self
                     .agents

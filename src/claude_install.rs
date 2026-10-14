@@ -102,7 +102,7 @@ pub(crate) fn install() -> Result<()> {
         )?;
     }
     println!(
-        "Installed native Claude integration at {}. Restart Claude Code or use /reload-plugins to load it. Plugin enablement, trust, permissions, and authentication settings were not changed.",
+        "Installed native Claude integration at {}. Restart Claude Code and resume your session to load it; existing native modules may reload automatically when their files change. Plugin enablement, trust, permissions, and authentication settings were not changed.",
         destination.display()
     );
     Ok(())

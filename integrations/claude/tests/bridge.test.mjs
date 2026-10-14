@@ -499,3 +499,17 @@ test('registered hooks cancel the visible question through native turn abort wit
     await harness.close();
   }
 });
+
+test('remote reset text is rejected without native submission or pending state', async () => {
+  for (const text of ['/new', '/clear', ' /new argument ', '/clear argument']) {
+    const { bridge, $, calls } = fixture();
+    let submitted = 0;
+    $.prompt.submit = async () => { submitted++; return { text }; };
+    await bridge.dispatch($, { id, session_id: 'session', op: 'submit', text, require_idle: true }, bridge.socket);
+    assert.equal(submitted, 0);
+    assert.equal(calls.at(-1).body.status, 'rejected');
+    assert.equal(bridge.pending, null);
+    assert.equal(bridge.state, 'idle');
+    assert.equal(bridge.session, 'session');
+  }
+});

@@ -1361,14 +1361,17 @@ fn parse_message(
     let Some(value) = value else {
         return Ok(None);
     };
-    let is_tool_image =
-        provider == "omp" && value["type"] == "message" && value["message"]["role"] == "toolResult";
+    let is_tool_image = (provider == "omp"
+        && value["type"] == "message"
+        && value["message"]["role"] == "toolResult")
+        || (provider == "claude" && claude_tool_result(value));
     let mut message = match provider {
         "omp" if is_tool_image => {
             parse_omp_content(value, line_start, line_hash, blob_root, text_end, false)?
         }
         "omp" => parse_omp(value, line_start, line_hash, blob_root, text_end)?,
         "codex" => parse_codex(value, line_start, line_hash),
+        "claude" if is_tool_image => parse_claude_tool_images(value, text_end)?,
         "claude" => parse_claude(value, text_end)?,
         _ => None,
     };
@@ -1413,6 +1416,35 @@ fn claude_user(value: &Value) -> bool {
                 }))
 }
 
+fn claude_tool_result(value: &Value) -> bool {
+    claude_root(value)
+        && value["type"] == "user"
+        && value["message"]["role"] == "user"
+        && value["isMeta"] != true
+        && value["isCompactSummary"] != true
+        && value["message"]["content"]
+            .as_array()
+            .is_some_and(|blocks| blocks.iter().any(claude_tool_block))
+}
+
+fn claude_tool_block(block: &Value) -> bool {
+    block["type"] == "tool_result"
+        && block["tool_use_id"]
+            .as_str()
+            .is_some_and(|id| !id.is_empty() && id.len() <= MAX_MESSAGE_ID_BYTES)
+}
+
+fn parse_claude_tool_images(value: &Value, text_end: usize) -> Result<Option<Message>> {
+    let blocks = value["message"]["content"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|block| claude_tool_block(block))
+        .filter_map(|block| block["content"].as_array())
+        .flatten();
+    parse_claude_content(value, blocks, text_end, false)
+}
+
 fn claude_final(value: &Value) -> bool {
     claude_root(value)
         && value["type"] == "assistant"
@@ -1449,14 +1481,31 @@ fn parse_claude(value: &Value, text_end: usize) -> Result<Option<Message>> {
     if !claude_final(value) {
         return Ok(None);
     }
-    let content = value["message"]["content"].as_array().unwrap();
-    let text = content
-        .iter()
-        .filter(|block| block["type"] == "text")
-        .filter_map(|block| block["text"].as_str())
-        .collect::<String>();
+    parse_claude_content(
+        value,
+        value["message"]["content"].as_array().unwrap().iter(),
+        text_end,
+        true,
+    )
+}
+
+fn parse_claude_content<'a>(
+    value: &Value,
+    content: impl Iterator<Item = &'a Value> + Clone,
+    text_end: usize,
+    include_text: bool,
+) -> Result<Option<Message>> {
+    let text = if include_text {
+        content
+            .clone()
+            .filter(|block| block["type"] == "text")
+            .filter_map(|block| block["text"].as_str())
+            .collect::<String>()
+    } else {
+        String::new()
+    };
     let image_count = content
-        .iter()
+        .clone()
         .filter(|block| block["type"] == "image")
         .count();
     ensure!(
@@ -1468,7 +1517,7 @@ fn parse_claude(value: &Value, text_end: usize) -> Result<Option<Message>> {
     }
     let mut images = Vec::new();
     if text_end != 0 && text.len() <= text_end {
-        for block in content.iter().filter(|block| block["type"] == "image") {
+        for block in content.filter(|block| block["type"] == "image") {
             let source = &block["source"];
             ensure!(
                 source["type"] == "base64",
@@ -2185,6 +2234,92 @@ mod tests {
         );
         assert!(parse_claude(&invalid, MAX_TEXT_BYTES).is_err());
         assert!(parse_claude(&invalid, 0).unwrap().is_some());
+    }
+
+    #[test]
+    fn claude_tool_previews_exclude_user_images_text_and_final_references() {
+        let dir = tempfile::tempdir().unwrap();
+        let (path, mut file) = claude_file(dir.path());
+        let base = read("claude", CLAUDE_SESSION, "c", Some(&path), None).unwrap();
+        let image = json!({"type":"image","source":{"type":"base64",
+            "media_type":"image/png","data":STANDARD.encode(b"owned-preview")}});
+        let tool = claude_record(
+            dir.path(),
+            "preview",
+            "user",
+            "",
+            json!([
+                {"type":"text","text":"PRIVATE_USER_TEXT"},
+                image.clone(),
+                {"type":"tool_result","tool_use_id":"toolu_preview","content":[
+                    {"type":"text","text":"PRIVATE_TOOL_TEXT ![private](/tmp/private.png)"},
+                    image.clone()
+                ]}
+            ]),
+        );
+        for field in ["isSidechain", "isMeta", "isCompactSummary"] {
+            let mut excluded = tool.clone();
+            excluded[field] = json!(true);
+            writeln!(file, "{excluded}").unwrap();
+        }
+        let user = claude_record(dir.path(), "attachment", "user", "", json!([image]));
+        writeln!(file, "{user}").unwrap();
+        writeln!(file, "{tool}").unwrap();
+        let final_reply = claude_record(
+            dir.path(),
+            "final",
+            "assistant",
+            "end_turn",
+            json!([{"type":"text","text":"Final answer"}]),
+        );
+        writeln!(file, "{final_reply}").unwrap();
+        let result = read(
+            "claude",
+            CLAUDE_SESSION,
+            "c",
+            Some(&path),
+            Some(&base.cursor),
+        )
+        .unwrap();
+        assert_eq!(result.messages.len(), 2);
+        let preview = &result.messages[0];
+        assert_eq!(preview.id, "preview");
+        assert!(preview.text.is_empty() && preview.image_refs.is_empty());
+        assert!(preview.final_reference.is_none());
+        assert_eq!(preview.images.len(), 1);
+        assert_eq!(
+            STANDARD.decode(&preview.images[0].data).unwrap(),
+            b"owned-preview"
+        );
+        assert_eq!(result.messages[1].text, "Final answer");
+        assert!(result.messages[1].final_reference.is_some());
+        assert!(
+            read(
+                "claude",
+                CLAUDE_SESSION,
+                "c",
+                Some(&path),
+                Some(&result.cursor)
+            )
+            .unwrap()
+            .messages
+            .is_empty()
+        );
+
+        let mut invalid = tool;
+        invalid["uuid"] = json!("invalid-preview");
+        invalid["message"]["content"][2]["content"][1]["source"]["data"] = json!("invalid base64");
+        writeln!(file, "{invalid}").unwrap();
+        assert!(
+            read(
+                "claude",
+                CLAUDE_SESSION,
+                "c",
+                Some(&path),
+                Some(&result.cursor)
+            )
+            .is_err()
+        );
     }
 
     #[test]

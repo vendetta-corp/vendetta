@@ -12,7 +12,7 @@ Manually started agents remain in their original terminals.
 Project names must be valid tmux session names: neither `:` nor `.` is allowed.
 
 Press **`n`** to start an agent. The form seeds project, working directory, and
-provider from the selection; edit them, optionally choose an OMP capability
+provider from the selection; edit them, optionally choose an OMP or Claude capability
 profile, then review and confirm. Launchable providers are Codex, OMP, Claude
 Code, and OpenCode. Gemini and Aider remain discoverable when started manually.
 
@@ -139,8 +139,9 @@ Restart omp and resume your conversation to load an installed or upgraded extens
 
 Claude Code **2.1.296 or newer**: `muxscope install-claude` installs the native
 Muxscope Mod into `$CLAUDE_CONFIG_DIR/skills/muxscope` (default
-`~/.claude/skills/muxscope`). Start a session or use `/reload-plugins` to load an
-update. Review any native plugin/trust prompts locally. Installation preserves
+`~/.claude/skills/muxscope`). Restart Claude and resume the conversation to load
+an update reliably; native automatic module reload may load changes in an open
+session. Review any native plugin/trust prompts locally. Installation preserves
 authentication, permissions, plugin enablement, and unrelated settings.
 
 The Mod retains Claude's official terminal UI. It reports root-session activity,
@@ -152,10 +153,10 @@ and executable upgrades recover without replaying pending commands.
 
 Claude replies are read from its native session JSONL under
 `$CLAUDE_CONFIG_DIR/projects` (default `~/.claude/projects`), not the terminal's
-visible lines. Root final replies are exported; tool results and subagent
-conversations are excluded. Restoring a conversation preserves its UUID and
-saved launch configuration without replaying previous replies. Native workspace
-trust and permission prompts still require local approval.
+visible lines. Root final replies and explicit root tool-result image blocks are
+exported; tool text, user attachments, and subagent conversations are excluded.
+Restoring preserves its UUID and saved launch configuration without replaying
+previous replies. Native trust and permission prompts require local approval.
 
 OpenCode: `muxscope install-opencode` installs `muxscope.ts` under `~/.config/opencode/plugins/` (respecting `XDG_CONFIG_HOME` and `OPENCODE_CONFIG_DIR`). Restart OpenCode to load it. The plugin observes local root-session status, questions, permissions, errors, and completion. Normal local TUI sessions run the plugin in the same process. With `opencode attach`, the plugin belongs to the server, not the attaching terminal; remote activity cannot be attributed to that local pane and remains process-only there.
 
@@ -450,12 +451,12 @@ connection closed.
 | `list_agents` | List detected agents with connection-local handles, states, projects, pane locations, and stable conversation/process keys. Linked panes are deduplicated. |
 | `list_tmux_sessions` | Read real project sessions, including shell-only sessions. Returns connection-local `id`, exact `tmux_session_id`, `tmux_session_name`, initial `cwd`, and `attached_clients`. This is discovery, not launch placement. |
 | `read_agent` | Read up to 2,000 terminal lines (default 200), bounded to 256 KiB. Set `check_input = true` to also obtain `input_ready` and a safe `input_blocked_reason` from the same preflight used by prompt submission. This is terminal output, not a complete conversation transcript. |
-| `read_agent_messages` | Read new completed assistant replies from an exact OMP/Codex/Claude Code conversation, including explicit OMP tool-result images. Omit `cursor` to establish a baseline without replaying history; pass the returned cursor to continue. A new Claude session without a transcript waits for its first real user input. |
+| `read_agent_messages` | Read new completed assistant replies from an exact OMP/Codex/Claude Code conversation, including explicit OMP/Claude tool-result images. Omit `cursor` to establish a baseline without replaying history; pass the returned cursor to continue. A new Claude session without a transcript waits for its first real user input. |
 | `send_message` | Submit literal prompt text on an idle, waiting (`input`), or running agent without an interrupt. Claude uses its native prompt API; other providers use guarded terminal submission. Set `require_idle = true` to reject running targets. `submitted = true` means accepted, not completed. `submitted = false, rejected = true` confirms rejection before dispatch with a safe `reason`; an error after dispatch starts remains uncertain. |
 | `interrupt_agent` | Send Ctrl+C to a running, idle, or waiting agent without closing its window. |
 | `close_agent` | With explicit owner authorization, send SIGTERM once to the exact pinned agent PID and wait up to five seconds for confirmed exit. Optional `guard_state: true` rejects approval/unknown states and pending questions immediately before shutdown; Telegram lifecycle actions enable it. The default remains dialog-agnostic termination, never a dialog answer. Does not signal other processes or remove conversation files. Direct-exec tmux panes may end naturally; shell-hosted panes remain. No escalation or automatic retry. |
-| `create_agent` | Launch Codex, omp, Claude Code, or OpenCode in a native pane of the project's pinned Agents tab using `provider`, an existing absolute `cwd`, and `project`. OMP accepts an optional immutable `session_profile` with `name`, `description`, `skills`, `tools`, and `model`. No initial prompt or focus change. Applies per-harness native `args` and `env`; defaults enable YOLO. |
-| `bind_session_profile` | Bind a launched OMP profile to its exact known conversation. Requires the discovered agent `id`, original `session_profile`, and `expected_launch_token` / `expected_server_key` from the launch receipt; rejects replacement processes and server lifetimes. |
+| `create_agent` | Launch Codex, omp, Claude Code, or OpenCode in a native pane of the project's pinned Agents tab using `provider`, an existing absolute `cwd`, and `project`. OMP and Claude accept an immutable `session_profile` with matching `provider`, `name`, `description`, `skills`, `tools`, and `model`. No initial prompt or focus change. Applies per-harness native `args` and `env`; defaults enable YOLO. |
+| `bind_session_profile` | Bind a launched OMP/Claude profile to its exact known conversation. Requires the discovered agent `id`, original `session_profile`, and `expected_launch_token` / `expected_server_key` from the launch receipt; rejects replacement processes and server lifetimes. |
 | `list_history` | List up to 256 tracked live/archived conversations with explicit `exited` and connection-local history handles. |
 | `resume_agent` | Restore an exited conversation with its exact recorded provider/session/profile and project into a fresh managed terminal; old project panes remain untouched. |
 | `wait_for_agent` | Wait for a state/event change, a requested state, or target unavailability. Default 10 seconds; maximum 30 seconds. |
@@ -572,7 +573,7 @@ already-listed conversation remains readable after its process exits. Cursors ar
 bound to that exact conversation and file, survive MCP reconnection, and never
 accept arbitrary file paths. Text comes only from completed OMP/Claude assistant
 replies and Codex `final_answer` records—not user messages, thinking, tool text, or redraws.
-OMP tool-result image blocks are returned as image-only messages, without a
+OMP/Claude tool-result image blocks are returned as image-only messages, without a
 final-answer reference.
 Results are marked `untrusted`, with at most 64 messages and 256 KiB of text per
 batch. Continue while `has_more` is true; large replies use stable part IDs without
@@ -667,12 +668,13 @@ live agents by recent activity, then exited history. Each project appears once,
 at its highest-ranked agent. This includes activity from Telegram; sessions without
 tracked history follow by tmux terminal activity. The list stays fixed while the
 picker is open; reopening picks up current activity.
-Choose a capability profile, then press **Start**. Typed input accepts a unique
-project name or an existing absolute directory; it does not create directories.
+Choose **OMP** or **Claude**, then a matching capability profile or **Existing
+environment**, and press **Start**. Typed project input accepts a unique project
+name or an existing absolute directory; it does not create directories.
 Every new agent uses a native pane in the project's Agents tab without changing focus.
 The configured Master project is excluded from the picker.
 
-After the new OMP conversation is identified and bound to the original chat/topic,
+After the new conversation is identified and bound to the original chat/topic,
 Muxscope asks whether to use your first message as its initial prompt. **Yes**
 submits it once through the normal text/photo/file/voice guards; **No** sends nothing.
 Replies stay in that chat/topic. Nothing is submitted before confirmation.
@@ -695,18 +697,32 @@ description = "Read and search without editing tools"
 skills = []
 tools = ["read", "grep", "glob", "web_search"]
 # model = "provider/model" # Optional configured OMP model.
+
+[[messaging.sessions.profiles]]
+provider = "claude"
+name = "claude-reader"
+description = "Claude read/search tools"
+tools = ["Read", "Grep", "Glob"]
+# model = "sonnet"
+# skills = [] # Disables native skills and slash commands.
 ```
 
-When no profiles are configured, **default** inherits OMP settings. For named profiles, omitted
-`skills`, `tools`, or `model` inherit their OMP settings; empty skill/tool lists
-disable those capabilities. Lists select OMP's per-run capabilities, not an OS
-sandbox. Profiles do not switch OMP accounts or credential/session directories.
-Local trust and approval dialogs still require local action.
+**Existing environment** inherits the selected provider's settings. A profile's
+omitted `provider` means OMP. Omitted `skills`, `tools`, or `model` inherit native
+settings; empty lists disable those capabilities. These are launch selections,
+not an OS sandbox or permission grants.
+
+Claude tool names are native built-ins; `tools` does not restrict MCP servers.
+Claude skills support inheritance or `[]`, not a selected-skill allowlist;
+`[]` uses the native flag that disables skills and slash commands, including
+local `/clear`. Omit `skills` when those commands are needed. OMP skill allowlists
+keep their existing behavior. Profiles do not switch accounts or credential/session
+directories. Native trust and approvals remain local.
 
 Profile settings are fixed for that conversation and retained on history,
 Telegram, and scheduled restores, even if the configured profile later changes.
 No hot-swapping or handoff is performed. Restart the notification worker after
-editing configuration. The wizard currently launches OMP only.
+editing configuration.
 
 Launches and topic creation are not retried after an uncertain result. A worker
 restart expires unfinished menus. **Cancel** can dismiss an expired selection;
@@ -912,6 +928,9 @@ locally first. Muxscope checkpoints the reset before submission and verifies the
 new conversation against the same exact process. During an unresolved reset,
 input stays blocked; restarts never repeat the reset or create another topic.
 
+Claude resets are **local-only**: use `/clear` in Claude's terminal. Remote `/new`
+and `/clear` are rejected without sending model text or retaining a reset intent.
+
 To start a missing Master when a prompt arrives in General/root chat, configure:
 
 ```toml
@@ -1044,7 +1063,7 @@ General-chat prompt to start the Master again.
   them. Bots, other senders, out-of-scope chats/channels, edits, unsupported media, and
   service events are not forwarded.
 - **OMP, Codex and Claude Code:** completed assistant replies come from the exact
-  transcript, not screen scraping. User messages, thinking, and tool output are excluded.
+  transcript, not screen scraping. User messages, thinking, and tool text are excluded.
 - **OpenCode, Gemini CLI, and Aider:** observed ready/input events
   produce explicitly labelled **untrusted terminal snapshots**, not parsed
   assistant replies. These can include prompts, tool output, and other sensitive
@@ -1157,10 +1176,10 @@ remain blocked. Restart the notification service after recovery.
 
 | Provider | Ordinary questions | Incoming photos | Automatic outgoing images |
 | --- | --- | --- | --- |
-| OMP | Native choices, multiple selection, custom answers, notes, and cancellation | Native image content with caption | Final assistant images and explicit local image links |
+| OMP | Native choices, multiple selection, custom answers, notes, and cancellation | Native image content with caption | Final assistant images, tool previews, and explicit local image links |
 | OpenCode | Native choices, multiple selection, permitted custom answers, and cancellation | Native image content with caption | Use `/photo <path>`; terminal snapshots are not parsed for image references |
 | Codex | Answer in the provider terminal | Private file, caption, and exact local path | Explicit local image links in final assistant replies |
-| Claude Code | Native choices, multiple selection, custom answers, and cancellation | Private file, caption, and exact local path | Final assistant images and explicit local image links |
+| Claude Code | Native choices, multiple selection, custom answers, and cancellation | Private file, caption, and exact local path | Final assistant images, tool previews, and explicit local image links |
 | Gemini CLI, Aider | Answer in the provider terminal | Private file, caption, and exact local path | Use `/photo <path>` |
 
 Question buttons are bound to the exact process, session, topic, question, and
@@ -1243,7 +1262,7 @@ image limits and resizing after receiving the batch.
 Restart OMP and resume the conversation, or restart OpenCode, after updating the
 native integrations. OMP's `/reload` does not reload extension code.
 
-OMP inline images, including screenshots and previews returned by tools, are sent
+OMP/Claude inline images, including screenshots and previews returned by tools, are sent
 automatically to the bound messaging topic. Only explicit image blocks are
 forwarded from tool results—not tool text, arguments, or file references. Tool
 images do not replace the latest final answer used by `/transcribe`.
@@ -1433,6 +1452,28 @@ Telegram bot chats and Discord bot channels are **not end-to-end encrypted**.
 This is configuration separation, not a sandbox against other processes running as your Linux user.
 Avoid requesting snapshots of unrelated private terminal content.
 
+#### Optional Claude Master
+
+Create a private directory and a new native MCP configuration:
+
+```sh
+install -d -m 700 "$HOME/.local/share/muxscope/claude-master"
+muxscope --socket /absolute/tmux.sock install-master-mcp \
+  --provider claude \
+  --path "$HOME/.local/share/muxscope/claude-master/mcp.json"
+```
+
+Use the printed argument vector as `[messaging.master_start].command` and set
+its `cwd` to an existing workspace. Configure `messaging.socket` to the same
+socket. The native `--strict-mcp-config --mcp-config` launch loads this Muxscope
+server without modifying Claude's global MCP settings.
+
+The installer refuses existing files and unsafe paths. It preserves login,
+trust, and permission policy; it does not add approval-bypass flags. Start with
+`muxscope master-start` and inspect Claude's `/mcp` screen. Provider approvals
+remain local. Claude Master uses the same transcript delivery, native questions,
+navigation, and exact restore paths as Claude workers; reset stays local-only.
+
 #### Optional dedicated OMP Master
 
 `integrations/omp-master` is a Linux/systemd-user launcher for an isolated
@@ -1596,7 +1637,7 @@ muxscope install-claude
 muxscope install-opencode
 ```
 
-Review/trust the observers under `/hooks` in Codex and Claude Code, restart and resume existing omp sessions, and restart OpenCode after installing its plugin. Hook commands use the installed binary immediately. The chooser can display currently tracked agent state before observer restarts, while complete activity between chooser openings requires the observers. No background Muxscope daemon is needed.
+Review/trust Codex observers under `/hooks`, restart and resume existing OMP and Claude Code sessions, and restart OpenCode after installing its plugin. Hook commands use the installed binary immediately. The chooser can display currently tracked agent state before observer restarts, while complete activity between chooser openings requires the observers. No background Muxscope daemon is needed.
 
 ## Desktop and mobile notifications
 

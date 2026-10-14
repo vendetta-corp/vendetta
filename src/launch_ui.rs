@@ -47,6 +47,13 @@ impl Dialog {
             .iter()
             .position(|candidate| *candidate == provider)
             .unwrap_or(0);
+        self.profile = 0;
+    }
+
+    fn profiles(&self) -> impl Iterator<Item = &Profile> {
+        self.profiles
+            .iter()
+            .filter(|p| p.provider.as_str() == PROVIDERS[self.provider])
     }
 
     fn arguments(&self) -> anyhow::Result<serde_json::Value> {
@@ -56,8 +63,11 @@ impl Dialog {
             "Cwd must be absolute"
         );
         let mut value = serde_json::json!({"provider": PROVIDERS[self.provider], "project": self.project, "cwd": self.cwd});
-        if PROVIDERS[self.provider] == "omp" && self.profile > 0 {
-            value["session_profile"] = serde_json::to_value(&self.profiles[self.profile - 1])?;
+        if self.profile > 0 {
+            let profile = self.profiles().nth(self.profile - 1).ok_or_else(|| {
+                anyhow::anyhow!("Selected profile is unavailable for this provider")
+            })?;
+            value["session_profile"] = serde_json::to_value(profile)?;
         }
         Ok(value)
     }
@@ -183,9 +193,10 @@ impl Dialog {
                 if self.field == 0 {
                     let count = PROVIDERS.len();
                     self.provider = (self.provider + if backwards { count - 1 } else { 1 }) % count;
+                    self.profile = 0;
                 }
                 if self.field == 3 {
-                    let count = self.profiles.len() + 1;
+                    let count = self.profiles().count() + 1;
                     self.profile = (self.profile + if backwards { count - 1 } else { 1 }) % count;
                 }
             }
@@ -205,13 +216,11 @@ impl Dialog {
         let block = Block::default().borders(Borders::ALL).title("New agent");
         let inner = block.inner(frame.area());
         frame.render_widget(block, frame.area());
-        let profile = if PROVIDERS[self.provider] != "omp" {
-            "OMP only"
-        } else if self.profile == 0 {
-            "Existing environment"
-        } else {
-            &self.profiles[self.profile - 1].name
-        };
+        let profile = self
+            .profile
+            .checked_sub(1)
+            .and_then(|index| self.profiles().nth(index))
+            .map_or("Existing environment", |profile| profile.name.as_str());
         let fields = [
             ("Provider", PROVIDERS[self.provider]),
             ("Project", self.project.as_str()),
@@ -284,6 +293,40 @@ impl Dialog {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn profiles_follow_provider_and_always_offer_inheritance() {
+        let omp = Profile {
+            name: "omp-reader".into(),
+            ..Default::default()
+        };
+        let claude = Profile {
+            name: "claude-reader".into(),
+            provider: crate::session_profiles::Provider::Claude,
+            ..Default::default()
+        };
+        let mut dialog = Dialog::new("project".into(), "/tmp".into(), vec![omp, claude]);
+        dialog.seed_provider("claude");
+        assert_eq!(dialog.profiles().count(), 1);
+        assert!(dialog.arguments().unwrap().get("session_profile").is_none());
+        dialog.profile = 1;
+        let args = dialog.arguments().unwrap();
+        assert_eq!(args["provider"], "claude");
+        assert_eq!(args["session_profile"]["name"], "claude-reader");
+        assert_eq!(args["session_profile"]["provider"], "claude");
+        dialog.seed_provider("omp");
+        assert_eq!(dialog.profile, 0);
+        assert!(dialog.arguments().unwrap().get("session_profile").is_none());
+        dialog.profile = 1;
+        assert_eq!(
+            dialog.arguments().unwrap()["session_profile"]["name"],
+            "omp-reader"
+        );
+        dialog.seed_provider("codex");
+        assert_eq!(dialog.profiles().count(), 0);
+        dialog.profile = 1;
+        assert!(dialog.arguments().is_err());
+    }
     #[test]
     fn invalid_input_cannot_reach_launch_confirmation() {
         let keys = Keys::default();

@@ -96,6 +96,13 @@ include_title = false # Opt in to sending conversation titles, which may be priv
 # [messaging.master_start]
 # cwd = "/home/you/.local/share/muxscope/master" # Existing absolute directory.
 # command = ["/home/you/.local/bin/omp-master"] # argv, not a shell command.
+# Claude uses the same master_start command seam, with the official native UI.
+# Explicit setup (never changes the existing OMP Master or global Claude settings):
+# muxscope --socket /absolute/tmux.sock install-master-mcp --provider claude --path /private/dir/master-mcp.json
+# The parent directory must already exist, be owned/private (0700), without symlinks.
+# The destination must not exist. Setup prints the native argv for command above.
+# --strict-mcp-config is exclusive, not additive; provider-managed MCP policy can
+# still override native CLI settings. No trust, permission or authentication is granted.
 # Reuses a live Master; waits up to 30s, without answering local approvals/questions.
 # [messaging.idle_timeout]
 # enabled = true
@@ -108,7 +115,7 @@ include_title = false # Opt in to sending conversation titles, which may be priv
 # reasoning = true # Forward provider-recorded reasoning; may contain sensitive context.
 # Both default on. Disable both to hide edited progress; final replies/images stay unchanged.
 # A first message in an unbound Telegram chat/topic opens the session chooser.
-# Choose a tracked project/session (or type a path), choose a profile, then Start.
+# Choose a tracked project/session (or type a path), provider (OMP/Claude), profile, Start.
 # Projects follow TUI agent-history order, including Telegram activity.
 # Untracked sessions follow by tmux activity; reopening refreshes the order.
 # The chooser cancels automatically after five idle minutes; valid selections reset its timer.
@@ -118,11 +125,24 @@ include_title = false # Opt in to sending conversation titles, which may be priv
 # [[messaging.sessions.profiles]]
 # name = "reader"
 # description = "Read and search without editing tools"
+# provider = "omp" # Omitted provider defaults to OMP, including older snapshots.
 # skills = [] # Omitted inherits OMP skills; [] disables skills.
 # tools = ["read", "grep", "glob", "web_search"] # Omitted inherits; [] disables tools.
 # model = "provider/model" # Optional model from your OMP configuration.
-# No configured profiles: offer default, inheriting OMP settings.
-# Profiles stay fixed on restore; tool filtering is not an OS sandbox.
+# Existing environment is always offered, even with configured profiles.
+# [[messaging.sessions.profiles]]
+# name = "claude-reader"
+# provider = "claude"
+# description = "Native Claude built-in reading tools"
+# tools = ["Read", "Grep", "Glob"]
+# model = "sonnet" # Native alias or model ID; no authentication changes.
+# skills = [] # Disables ALL skills and slash commands; omit to inherit.
+# Claude skill allowlists are rejected, not translated to permission rules.
+# Claude tools=[] disables native built-ins, NOT MCP tools; native EndConversation
+# can remain while any other tools exist. Availability remains model/platform dependent.
+# Plugin and MCP artifact fields are not exposed by profiles; unknown fields fail.
+# Profiles preserve launch flags on restore, not mutable inherited native settings.
+# Tool filtering is not an OS sandbox and never grants permission.
 # Uses per-run flags, not an OMP account profile. Restart notify after config edits.
 # [messaging.telegram]
 # owner_id = 123456789
@@ -293,7 +313,7 @@ close_tagged = ["X"]
 rename = ["R"]
 native = ["b"]
 schedule = ["s"] # schedule form for selection; Enter on a schedule row opens its manager
-new_agent = ["n"] # shared managed launch form: provider, project, cwd, optional OMP profile
+new_agent = ["n"] # shared managed launch: provider, project, cwd, optional provider-filtered profile
 new_session = ["N"] # ordinary tmux session: name, existing absolute cwd, confirm and open
 quit = ["q"]
 abort = ["Ctrl+c"]

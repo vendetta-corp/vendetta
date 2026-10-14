@@ -989,14 +989,14 @@ impl Tmux {
         profile: &crate::session_profiles::Profile,
     ) -> Result<LaunchReceipt> {
         ensure!(
-            provider == "omp",
-            "Session capability profiles currently require OMP"
+            provider == profile.provider.as_str(),
+            "Session capability profile provider does not match launch provider"
         );
         let arguments = profile.arguments()?;
         let policy = crate::harnesses::policy(provider)?;
         let executable = provider_executable(provider, Path::new(cwd))?;
         // Persist before any launch side effect. A lost receipt must never erase
-        // the launch contract; the inherited marker is recorded by OMP hooks.
+        // the launch contract; the inherited marker is recorded by lifecycle discovery.
         let token = crate::session_profiles::prepare(&self.socket, profile)?;
         let environment = format!("{}={token}", crate::session_profiles::MARKER);
         let mut command = Vec::with_capacity(
@@ -1469,6 +1469,8 @@ pub(crate) fn session_metadata_file(
                 | "mode"
                 | "permission-mode"
                 | "atis-latch"
+                | "system"
+                | "attachment"
                 | "file-history-snapshot" => continue,
                 "user" | "assistant" if record["isSidechain"] == false => {
                     let saved_id = record["sessionId"].as_str()?;
@@ -1744,7 +1746,7 @@ mod tests {
         let path = dir.path().join(format!("{CLAUDE_ID}.jsonl"));
         let root = claude_record(dir.path());
         let prefix = format!(
-            "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n",
+            "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n",
             serde_json::json!({"type":"custom-title","sessionId":CLAUDE_ID,"customTitle":"Title"}),
             serde_json::json!({"type":"agent-name","sessionId":CLAUDE_ID,"agentName":"Named fixture"}),
             serde_json::json!({"type":"queue-operation","sessionId":CLAUDE_ID}),
@@ -1752,6 +1754,10 @@ mod tests {
             serde_json::json!({"type":"mode","sessionId":CLAUDE_ID}),
             serde_json::json!({"type":"permission-mode","sessionId":CLAUDE_ID}),
             serde_json::json!({"type":"atis-latch","sessionId":CLAUDE_ID}),
+            serde_json::json!({"type":"system","subtype":"local_command","sessionId":CLAUDE_ID,
+                "isSidechain":false,"cwd":dir.path(),"uuid":"local-menu"}),
+            serde_json::json!({"type":"attachment","sessionId":CLAUDE_ID,
+                "isSidechain":false,"cwd":dir.path(),"uuid":"native-attachment"}),
             serde_json::json!({"type":"file-history-snapshot","messageId":"not session identity"})
         );
         fs::write(&path, format!("{prefix}{root}\n")).unwrap();

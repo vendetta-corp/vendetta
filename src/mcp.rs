@@ -522,11 +522,12 @@ fn tools() -> Vec<Value> {
         "description": "Opaque history handle from list_history in this MCP connection"});
     let session_profile = json!({
         "type": "object", "additionalProperties": false,
-        "description": "Immutable OMP launch capability selection, not an OMP auth/state --profile. Omitted capability fields inherit the existing environment; empty lists disable that capability. No arbitrary CLI or approval settings.",
+        "description": "Immutable native launch selection. Provider defaults to omp and must match the launched agent. Omitted fields inherit the environment. Claude skills accepts only null/inherit or []/disable all skills and commands; tools selects built-ins only (MCP unaffected, EndConversation may remain). No arbitrary CLI, plugin/MCP artifacts, authentication or approval settings.",
         "properties": {
             "name": {"type":"string","minLength":1,"maxLength":128},
             "description": {"type":"string","maxLength":1024},
-            "skills": {"type":["array","null"],"maxItems":128,"items":{"type":"string","minLength":1,"maxLength":256},"description":"OMP skill glob patterns"},
+            "provider": {"type":"string","enum":["omp","claude"],"default":"omp"},
+            "skills": {"type":["array","null"],"maxItems":128,"items":{"type":"string","minLength":1,"maxLength":256},"description":"OMP skill glob patterns; Claude permits only null or []"},
             "tools": {"type":["array","null"],"maxItems":128,"items":{"type":"string","minLength":1,"maxLength":256}},
             "model": {"type":["string","null"],"minLength":1,"maxLength":256}
         },
@@ -603,7 +604,7 @@ fn tools() -> Vec<Value> {
         ),
         tool(
             "create_agent",
-            "Start a provider without an initial prompt in a native pane of the pinned Agents window in the named real project session on this socket. Background launch preserves the selected window and pane; exact target and server_key are returned. Manual and existing live agents are not moved. Use literal [harnesses.<provider>] args/env and optional immutable OMP session_profile; omitted fields retain configured YOLO defaults. Never answers approval dialogs. The configured Master project is a singleton: live, starting, or uncertain launches block a new launch.",
+            "Start a provider without an initial prompt in a native pane of the pinned Agents window in the named real project session on this socket. Background launch preserves the selected window and pane; exact target and server_key are returned. Manual and existing live agents are not moved. Use literal [harnesses.<provider>] args/env and optional immutable OMP or Claude session_profile with matching provider; omitted fields retain configured launch defaults. Never answers approval dialogs. The configured Master project is a singleton: live, starting, or uncertain launches block a new launch.",
             json!({
                 "provider": {"type": "string", "enum": ["codex", "omp", "claude", "opencode"]},
                 "cwd": {"type": "string", "pattern": "^/", "description": "Absolute existing working directory"},
@@ -617,7 +618,7 @@ fn tools() -> Vec<Value> {
         ),
         tool(
             "bind_session_profile",
-            "Confirm the immutable launch snapshot for an exact known OMP agent after discovery. Requires the launch_token and exact server_key saved from create_agent as expected_launch_token and expected_server_key. A replacement launch or server is rejected even with the same profile. Existing agents cannot be reconfigured. No hot swap or prompt is performed.",
+            "Confirm the immutable launch snapshot for an exact known OMP or Claude agent after discovery. Requires the launch_token and exact server_key saved from create_agent as expected_launch_token and expected_server_key. A replacement launch, provider or server is rejected even with the same profile. Existing agents cannot be reconfigured. No hot swap or prompt is performed.",
             json!({"id":id,"session_profile":session_profile,
                 "expected_launch_token":{"type":"string","minLength":1},
                 "expected_server_key":{"type":"string","minLength":1}}),

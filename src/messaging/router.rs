@@ -3740,6 +3740,14 @@ impl Router {
         {
             return self.rejected_input(update, "This agent topic is blocked by an uncertain operation or superseded identity. Nothing was sent. Inspect its terminal and messaging state before recovery.");
         }
+        if self.state.topics[index].provider == "claude"
+            && matches!(text.split_whitespace().next(), Some("/new" | "/clear"))
+        {
+            return self.rejected_input(
+                update,
+                "Claude conversation reset is local-only. Use /clear in the native Claude terminal. Nothing was sent.",
+            );
+        }
         if initial.is_none()
             && self.transport.platform() == "telegram"
             && commands::new_command(text)
@@ -10320,6 +10328,30 @@ mod tests {
     }
 
     #[test]
+    fn claude_reset_commands_are_local_only_without_mutation_or_pending_intent() {
+        for master in [false, true] {
+            for text in ["/new", "/clear", "/new argument", "/clear argument"] {
+                let (_directory, harness, mut router) = platform_fixture("idle", true);
+                harness.lock().agents[0]["provider"] = json!("claude");
+                if master {
+                    router.master_project = "project".into();
+                }
+                router.tick().unwrap();
+                let destination = router.state.topics[0].destination.clone();
+                let conversation = router.state.topics[0].conversation_key.clone();
+                update(&mut router, &harness, 1, text, master);
+                router.tick().unwrap();
+                assert!(router.state.topics[0].pending.is_none());
+                assert_eq!(router.state.topics[0].destination, destination);
+                assert_eq!(router.state.topics[0].conversation_key, conversation);
+                assert!(mutations(&harness).is_empty());
+                assert_eq!(harness.lock().acknowledgments.len(), 1);
+                assert_eq!(harness.lock().acknowledgments[0].2, InputOutcome::Rejected);
+            }
+        }
+    }
+
+    #[test]
     fn master_reset_keeps_destination_and_followup_uses_new_session_after_restart() {
         for root in [false, true] {
             let (directory, harness, mut router) = reset_fixture();
@@ -14078,7 +14110,7 @@ mod tests {
         router.finish_albums().unwrap();
         assert!(router.session_wizard.is_some());
         assert_eq!(router.initial_sessions.len(), 1);
-        for label in ["existing", "default", "Start"] {
+        for label in ["existing", "OMP", "Existing environment", "Start"] {
             router
                 .handle(&wizard_click(&harness, destination.clone(), label))
                 .unwrap();
@@ -17310,7 +17342,7 @@ mod tests {
     fn auto_session_launch(router: &mut Router, harness: &Arc<Mutex<Harness>>, starter: &Incoming) {
         router.handle(starter).unwrap();
         assert!(mutations(harness).is_empty());
-        for label in ["existing", "default", "Start"] {
+        for label in ["existing", "OMP", "Existing environment", "Start"] {
             router
                 .handle(&wizard_click(harness, starter.destination.clone(), label))
                 .unwrap();
@@ -17813,6 +17845,9 @@ mod tests {
         text.text = Some(directory.path().to_str().unwrap().into());
         router.handle(&text).unwrap();
         router
+            .handle(&wizard_click(&harness, original.clone(), "OMP"))
+            .unwrap();
+        router
             .handle(&wizard_click(&harness, original.clone(), "reader"))
             .unwrap();
         let start = wizard_click(&harness, original, "Start");
@@ -17845,7 +17880,7 @@ mod tests {
         assert_eq!(harness.lock().creates, 1);
         let dest = destination(None);
         wizard_begin(&mut router, dest.clone());
-        for label in ["existing", "reader", "Start"] {
+        for label in ["existing", "OMP", "reader", "Start"] {
             router
                 .handle(&wizard_click(&harness, dest.clone(), label))
                 .unwrap();
@@ -17878,7 +17913,14 @@ mod tests {
             .handle(&wizard_click(&harness, dest.clone(), "existing"))
             .unwrap();
         router
-            .handle(&wizard_click(&harness, dest.clone(), "default"))
+            .handle(&wizard_click(&harness, dest.clone(), "OMP"))
+            .unwrap();
+        router
+            .handle(&wizard_click(
+                &harness,
+                dest.clone(),
+                "Existing environment",
+            ))
             .unwrap();
         let start = wizard_click(&harness, dest.clone(), "Start");
         harness.lock().fail_master_start = true;
@@ -17938,7 +17980,7 @@ mod tests {
                 // An old control must not cancel the newly opened menu.
                 router.handle(&old_cancel).unwrap();
                 assert_eq!(router.state.session_draft.as_ref(), Some(&destination));
-                for label in ["existing", "default", "Start"] {
+                for label in ["existing", "OMP", "Existing environment", "Start"] {
                     router
                         .handle(&wizard_click(&harness, destination.clone(), label))
                         .unwrap();
@@ -18024,6 +18066,9 @@ mod tests {
             .handle(&wizard_click(&harness, dest.clone(), "project-7"))
             .unwrap();
         router
+            .handle(&wizard_click(&harness, dest.clone(), "OMP"))
+            .unwrap();
+        router
             .handle(&wizard_click(&harness, dest.clone(), "pinned"))
             .unwrap();
         router.configure_sessions(crate::session_profiles::Settings::default());
@@ -18038,8 +18083,14 @@ mod tests {
             Arc::new(AtomicBool::new(false)),
         );
         let shared = harness.clone();
+        let mut backend = std::mem::replace(
+            &mut router.control,
+            Backend::Script(Box::new(|_, _| bail!("backend replaced"))),
+        );
         router.control = Backend::Script(Box::new(move |name, args| {
-            ensure!(name == "bind_session_profile", "Unexpected mutation");
+            if name != "bind_session_profile" {
+                return backend.call(name, args);
+            }
             assert_eq!(args["session_profile"]["name"], "pinned");
             assert_eq!(args["session_profile"]["tools"], json!(["read"]));
             shared.lock().calls.push((name.into(), args.clone()));
@@ -18054,6 +18105,9 @@ mod tests {
         observed["pane"] = json!("%99");
         observed["launch_token"] = json!("launch-exact");
         observed["server_key"] = json!("server-exact");
+        let mut discovered = observed.clone();
+        discovered["pane"] = json!("%12");
+        harness.lock().agents = vec![discovered];
         let mut observed: Agent = serde_json::from_value(observed).unwrap();
         router
             .complete_session_launches(&[observed.clone()])
@@ -18135,7 +18189,7 @@ mod tests {
             router.tick().unwrap();
             let dest = destination(None);
             wizard_begin(&mut router, dest.clone());
-            for choice in ["existing", "default", "Start"] {
+            for choice in ["existing", "OMP", "Existing environment", "Start"] {
                 router
                     .handle(&wizard_click(&harness, dest.clone(), choice))
                     .unwrap();
@@ -18244,7 +18298,14 @@ mod tests {
             .handle(&wizard_click(&harness, dest.clone(), "existing"))
             .unwrap();
         router
-            .handle(&wizard_click(&harness, dest.clone(), "default"))
+            .handle(&wizard_click(&harness, dest.clone(), "OMP"))
+            .unwrap();
+        router
+            .handle(&wizard_click(
+                &harness,
+                dest.clone(),
+                "Existing environment",
+            ))
             .unwrap();
         router
             .handle(&wizard_click(&harness, dest.clone(), "Cancel"))

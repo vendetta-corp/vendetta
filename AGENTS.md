@@ -1,7 +1,7 @@
 # Working on Muxscope
 
 Muxscope is a Linux Rust TUI for navigating tmux sessions, windows, and panes
-with live Codex and omp status. Keep the core chooser local: no service,
+with live Codex, omp, and Claude Code status. Keep the core chooser local: no service,
 credentials, or network is required. Optional messaging is explicitly configured.
 
 ## Source map
@@ -119,7 +119,7 @@ credentials, or network is required. Optional messaging is explicitly configured
   the question and accepted selections/custom answers/notes, or cancellation.
   Never claim rejected/uncertain answers were accepted, persist receipt text, or
   replay an uncertain receipt or its already accepted native answer.
-  Export explicit final assistant images/links, OMP tool-result image blocks, and
+  Export explicit final assistant images/links, OMP/Claude tool-result image blocks, and
   owner-requested `/photo` files. Tool images carry no tool text, arguments, or
   file references and never replace the latest final-answer reference. Never
   export user attachments or scan terminal references. Preserve whole-Markdown
@@ -134,6 +134,10 @@ credentials, or network is required. Optional messaging is explicitly configured
   task, or prompt contents. Task snapshots require successful complete native
   results; unknown is not empty. Installation never changes authentication,
   permission policy, trust, or unrelated plugins.
+  Claude conversation reset stays local: reject remote /new and /clear before
+  input or durable reset intent; never forward them as model text. Preserve
+  normal observation of local /clear. Provider-tagged OMP/Claude profiles retain
+  exact launch flags and binding identity across restore without moving credentials.
 - Gemini hooks preserve enable/trust settings. `integrations/muxscope-aider` is an
   opt-in, version-gated in-process observer; keep provider answers unchanged, nested
   prompts in approval, unsupported versions unknown, and session IDs empty.

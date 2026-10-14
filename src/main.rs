@@ -105,8 +105,14 @@ enum Action {
     InstallHooks,
     /// Install the omp lifecycle extension in ~/.omp/agent/extensions/.
     InstallOmp,
-    /// Move an existing muxscope-master MCP definition to this installed executable.
-    InstallMasterMcp,
+    /// Update OMP Master MCP, or explicitly create a private native Claude MCP config.
+    InstallMasterMcp {
+        #[arg(long, value_enum, default_value = "omp")]
+        provider: session_profiles::Provider,
+        /// Fresh file in an existing private directory; required for Claude.
+        #[arg(long)]
+        path: Option<PathBuf>,
+    },
     /// Install the native Claude Code integration, preserving unrelated settings.
     InstallClaude,
     /// Merge observer hooks into ~/.gemini/settings.json, preserving settings.
@@ -130,8 +136,13 @@ fn main() -> Result<()> {
     if matches!(cli.command, Some(Action::InstallOmp)) {
         return hooks::install_omp();
     }
-    if matches!(cli.command, Some(Action::InstallMasterMcp)) {
-        return master_mcp_install::install();
+    if let Some(Action::InstallMasterMcp { provider, path }) = &cli.command {
+        return master_mcp_install::install_provider(
+            *provider,
+            path.as_deref(),
+            cli.socket.as_deref(),
+            cli.config.as_deref(),
+        );
     }
     if matches!(cli.command, Some(Action::InstallClaude)) {
         return claude_install::install();

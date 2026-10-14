@@ -15,6 +15,14 @@ use std::{
 const JOURNAL_LIMIT: usize = 256;
 const MAX_AGE_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 
+struct Lock(fs::File);
+impl Drop for Lock {
+    fn drop(&mut self) {
+        // Closing our descriptor alone can leave the lock held by a forked child.
+        let _ = self.0.unlock();
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Activity {
@@ -301,7 +309,7 @@ pub fn record_hook(signal: &HookState) -> Result<()> {
         pid: signal.pid,
         process_start: signal.process_start.clone(),
         session_id: signal.session_id.clone(),
-        session_profile_id: (signal.provider == "omp")
+        session_profile_id: matches!(signal.provider.as_str(), "omp" | "claude")
             .then(|| crate::session_profiles::process_marker(signal.pid, &signal.process_start))
             .flatten(),
         cwd: std::env::current_dir()
@@ -410,6 +418,7 @@ pub(crate) fn delete_from(dir: &Path, entry: &Entry) -> Result<()> {
     // removing any records so stale scans and delayed hooks cannot resurrect them.
     let lock = fs::File::open(dir)?;
     lock.lock()?;
+    let lock = Lock(lock);
     ensure!(entry.process_exited(), "This agent is still running");
     let now = chrono::Utc::now().timestamp_millis();
     let mut removed = deleted(dir)?;
@@ -457,7 +466,7 @@ pub(crate) fn delete_from(dir: &Path, entry: &Entry) -> Result<()> {
         }
     }
     save(dir, "deleted", &removed)?;
-    lock.sync_all()?;
+    lock.0.sync_all()?;
     for (path, entries) in journals {
         let Some(name) = path.file_stem().and_then(|name| name.to_str()) else {
             continue;
@@ -465,7 +474,7 @@ pub(crate) fn delete_from(dir: &Path, entry: &Entry) -> Result<()> {
         // Keep journal lock files: a delayed writer may already hold that inode.
         save(dir, name, &entries)?;
     }
-    lock.sync_all()?;
+    lock.0.sync_all()?;
     Ok(())
 }
 
@@ -482,6 +491,7 @@ fn append(dir: &Path, source: &str, entry: &Entry) -> Result<bool> {
     if directory_lock.try_lock_shared().is_err() {
         return Ok(false);
     }
+    let _directory_lock = Lock(directory_lock);
     let key = entry.agent_key();
     let cutoff = chrono::Utc::now().timestamp_millis() - MAX_AGE_MS;
     if deleted(dir)?
@@ -500,8 +510,7 @@ fn append(dir: &Path, source: &str, entry: &Entry) -> Result<bool> {
         .truncate(false)
         .mode(0o600)
         .open(dir.join(format!("{name}.lock")))?;
-    // A concurrent hook (or a fork briefly inheriting its lock) may still be
-    // finishing. Retry briefly, with a strict bound on observer latency.
+    // A concurrent hook may still be finishing. Bound observer latency.
     for attempt in 0..5 {
         if lock.try_lock().is_ok() {
             break;
@@ -511,6 +520,7 @@ fn append(dir: &Path, source: &str, entry: &Entry) -> Result<bool> {
         }
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
+    let _lock = Lock(lock);
     let destination = dir.join(format!("{name}.json"));
     let mut entries = fs::read(&destination)
         .ok()
@@ -588,6 +598,7 @@ fn reclaim(path: &Path) {
             return;
         };
         if lock.try_lock().is_ok() {
+            let _lock = Lock(lock);
             let _ = fs::remove_file(path);
         }
     } else {
@@ -599,6 +610,7 @@ fn reclaim(path: &Path) {
             if lock.try_lock().is_err() {
                 return;
             }
+            let _lock = Lock(lock);
             let _ = fs::remove_file(path);
         } else {
             let _ = fs::remove_file(path);
@@ -612,7 +624,8 @@ fn load(dir: &Path, server: &str, now: i64) -> Vec<Entry> {
     };
     let cleanup_lock = fs::File::open(dir)
         .ok()
-        .filter(|lock| lock.try_lock().is_ok());
+        .filter(|lock| lock.try_lock().is_ok())
+        .map(Lock);
     // Read tombstones independently of the bounded journal list, and compact
     // them under the cleanup lock so seven-day retention also bounds metadata.
     let Ok(mut removed) = deleted(dir) else {
@@ -742,6 +755,7 @@ fn save_before_idle_stop_at(dir: &Path, entry: &Entry) -> Result<()> {
         .create(dir)?;
     let lock = fs::File::open(dir)?;
     lock.try_lock_shared()?;
+    let lock = Lock(lock);
     ensure!(
         !deleted(dir)?
             .iter()
@@ -757,7 +771,7 @@ fn save_before_idle_stop_at(dir: &Path, entry: &Entry) -> Result<()> {
     // stop checkpoint must remain visible independently of that event's age.
     entry.updated_ms = chrono::Utc::now().timestamp_millis();
     save(dir, &name, &vec![entry])?;
-    lock.sync_all()?;
+    lock.0.sync_all()?;
     Ok(())
 }
 
@@ -916,7 +930,7 @@ pub(crate) fn live_entries(_server: &str, panes: &[Pane]) -> Vec<Entry> {
             let pane = item.pane;
             let agent = item.agent;
             let process_start = crate::codex::process_start(agent.pid);
-            let session_profile_id = (agent.provider == "omp")
+            let session_profile_id = matches!(agent.provider.as_str(), "omp" | "claude")
                 .then(|| crate::session_profiles::process_marker(agent.pid, &process_start))
                 .flatten();
             Entry {
@@ -958,6 +972,21 @@ pub(crate) fn live_entries(_server: &str, panes: &[Pane]) -> Vec<Entry> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn history_lock_release_does_not_wait_for_inherited_descriptors() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = fs::File::open(dir.path()).unwrap();
+        file.lock().unwrap();
+        let inherited = file.try_clone().unwrap();
+        let guard = Lock(file);
+        let contender = fs::File::open(dir.path()).unwrap();
+        assert!(contender.try_lock().is_err());
+        drop(guard);
+        contender.try_lock().unwrap();
+        contender.unlock().unwrap();
+        drop(inherited);
+    }
 
     #[test]
     fn managed_ownership_survives_sparse_final_metadata_only_for_exact_process_location() {
@@ -1315,6 +1344,7 @@ mod tests {
         let held_lock = write("hook-codex-4294967295-3.lock", true);
         let lock = fs::OpenOptions::new().write(true).open(&held_lock).unwrap();
         lock.try_lock().unwrap();
+        let lock = Lock(lock);
         let pid = std::process::id();
         let live = write(
             &format!("hook-codex-{pid}-{}.json", crate::codex::process_start(pid)),
@@ -1544,7 +1574,7 @@ mod tests {
         legacy.pid = std::process::id();
         legacy.process_start = crate::codex::process_start(legacy.pid);
         legacy.server = legacy.server.rsplit_once(',').unwrap().0.to_owned();
-        append(dir.path(), "observed", &legacy).unwrap();
+        assert!(append(dir.path(), "observed", &legacy).unwrap());
         let entries = refresh_from(dir.path(), &current.server, &[], 10, legacy.updated_ms);
         assert_eq!(entries.len(), 1);
         assert!(entries[0].exited && entries[0].process_exited());

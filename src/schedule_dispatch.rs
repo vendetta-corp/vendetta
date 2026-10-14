@@ -167,8 +167,8 @@ fn launch_hub_master(tmux: &Tmux, schedule: &Schedule, saved: &Path) -> Result<L
     let settings = config.messaging.master_start.as_ref()
         .context("Managed hub resume requires configured messaging.master_start.command to preserve the master profile")?;
     ensure!(
-        schedule.provider == "omp",
-        "Managed master resume currently requires the configured OMP launcher"
+        matches!(schedule.provider.as_str(), "omp" | "claude"),
+        "Managed master resume requires an OMP or Claude launcher with exact transcript resume"
     );
     ensure!(
         settings.cwd == Path::new(&schedule.cwd),
