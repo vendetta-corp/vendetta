@@ -1573,9 +1573,13 @@ Install Muxscope on the machine running your tmux server and agents. The popup r
 bind-key -n M-s run-shell -C 'display-popup -c #{q:client_name} -E -w 95% -h 95% -T " Muxscope " -- "$HOME/.local/bin/muxscope" --socket #{q:socket_path} --client #{q:client_name}'
 bind-key -n M-d run-shell -C 'display-popup -c #{q:client_name} -E -w 95% -h 95% -T " Muxscope " -- "$HOME/.local/bin/muxscope" --socket #{q:socket_path} --client #{q:client_name} --focus history'
 bind-key -n M-D run-shell -b '"$HOME/.local/bin/muxscope" --socket #{q:socket_path} --client #{q:client_name} master-focus'
+bind-key -n M-a select-window -t :0
 ```
 
 Alt+s opens with your configured focus; Alt+d opens with history focused. Each binding passes the socket and client that pressed the key, so opening a target switches the correct terminal when several clients are attached. tmux launches the chooser directly, without a shell or intermediate launcher process. Change `M-s`, `M-d`, or `M-D` to remap a launcher; `[keys]` in Muxscope controls shortcuts inside the app.
+
+Alt+a selects the agent window at index 0 in the current tmux session, without
+switching projects or opening the chooser. The session must already have window 0.
 
 The configured `messaging.master_project` stays first among visible project headers under every sort mode, including reverse. The tree initially selects the originating client's project, or the current pane's project for a direct launch, when that project is visible. Refreshes preserve your subsequent selection.
 
@@ -1820,12 +1824,13 @@ In Kitty, also add this to `kitty.conf` and reload its configuration:
 ```kitty
 map shift+enter send_text normal,application \x1b[13;2u
 map --allow-fallback=shifted,ascii alt+shift+d send_text all \x1bD
+map --allow-fallback=shifted,ascii alt+a send_text all \x1ba
 ```
 
 The first mapping preserves Shift+Enter through tmux without changing arrow keys
-or Num Lock. The second keeps the Master shortcut on the physical D key when a
-non-Latin layout is active, such as Bulgarian: Kitty's explicit ASCII fallback
-converts the chord to `M-D` in both ordinary and enhanced keyboard modes.
+or Num Lock. The other mappings keep the Master and agent shortcuts on the physical
+D and A keys when a non-Latin layout is active, such as Bulgarian. Kitty's explicit
+ASCII fallback works in both ordinary and enhanced keyboard modes.
 Copyable settings are in `integrations/tmux.conf` and `integrations/kitty.conf`.
 
 ## Floating agent panel
