@@ -768,6 +768,8 @@ impl App {
         if let Some(index) = self.rows.iter().position(|row| {
             row.kind == Kind::Session && row.label == self.config.messaging.master_project
         }) {
+            self.expanded.insert(self.rows[index].key.clone(), true);
+            self.rebuild();
             self.focus = Focus::Tree;
             self.selected = index;
             self.error.clear();

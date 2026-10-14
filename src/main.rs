@@ -184,12 +184,13 @@ fn main() -> Result<()> {
         }
         Some(Action::Mcp) => mcp::run(tmux),
         Some(Action::MasterFocus) => {
-            if let Some(client) = cli.client.as_deref()
+            let client = tmux.navigation_client(cli.client.as_deref())?;
+            if let Some(client) = client.as_deref()
                 && visibility::forward_master(&tmux, client)?
             {
                 return Ok(());
             }
-            tmux.focus_master(cli.client.as_deref(), &config.messaging.master_project)
+            tmux.focus_master(client.as_deref(), &config.messaging.master_project)
         }
         Some(Action::MasterStart) => {
             anyhow::ensure!(

@@ -1,6 +1,7 @@
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
+    borrow::Cow,
     fs::{self, File},
     io::{BufRead, BufReader, Read, Seek, SeekFrom},
     os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
@@ -650,14 +651,50 @@ impl Tmux {
         Ok(())
     }
 
+    pub fn navigation_client<'a>(&self, client: Option<&'a str>) -> Result<Option<Cow<'a, str>>> {
+        if let Some(client) = client {
+            return Ok(Some(Cow::Borrowed(client)));
+        }
+        let environment = match std::env::var("TMUX") {
+            Ok(environment) => environment,
+            Err(std::env::VarError::NotPresent) => return Ok(None),
+            Err(error) => return Err(error).context("Invalid originating tmux context"),
+        };
+        let socket = environment
+            .rsplit_once(',')
+            .and_then(|(prefix, _)| prefix.rsplit_once(','))
+            .map(|(socket, _)| socket)
+            .context("Invalid originating tmux context; pass --client")?;
+        ensure!(
+            Self::new(Some(socket.into()))?.socket == self.socket,
+            "Originating tmux server differs; pass --client instead of nesting an attachment"
+        );
+        let pane = std::env::var("TMUX_PANE").context("Missing originating pane; pass --client")?;
+        ensure!(!pane.is_empty(), "Missing originating pane; pass --client");
+        let clients = self.call(&["list-clients", "-F", "#{client_name}\x1f#{pane_id}"])?;
+        let mut matches = clients.lines().filter_map(|line| {
+            let (name, current) = line.split_once('\x1f')?;
+            (current == pane && !name.is_empty()).then_some(name)
+        });
+        let client = matches
+            .next()
+            .context("No client is viewing the originating pane; pass --client")?;
+        ensure!(
+            matches.next().is_none(),
+            "Multiple clients are viewing the originating pane; pass --client"
+        );
+        Ok(Some(Cow::Owned(client.to_owned())))
+    }
+
     pub fn focus_master(&self, client: Option<&str>, project: &str) -> Result<()> {
-        let mut panes = self.panes()?;
-        crate::codex::Monitor::default().refresh(&mut panes);
+        let panes = self.raw_panes()?;
         let target = master_target(&panes, project)?;
         self.open(client, &target)
     }
 
     pub fn open(&self, client: Option<&str>, location: &TerminalRef) -> Result<()> {
+        let client = self.navigation_client(client)?;
+        let client = client.as_deref();
         let physical = location.tmux()?;
         let pane = physical
             .raw_panes()?
@@ -1265,41 +1302,19 @@ fn visible_in_clients(clients: &str, window: &str, pane: &str) -> Result<bool> {
     Ok(visible)
 }
 
-/// Prefer an identified agent, then a unique managed terminal, then the active
-/// public project pane. Never guess between multiple Master terminals.
+/// Switch to the configured project's selected terminal without choosing an agent.
 fn master_target(panes: &[Pane], project: &str) -> Result<TerminalRef> {
-    let candidates = || {
-        panes
-            .iter()
-            .filter(|pane| !pane.dead && pane.project() == project)
-    };
-    fn unique<'a>(
-        mut matches: impl Iterator<Item = &'a Pane>,
-        project: &str,
-    ) -> Result<Option<TerminalRef>> {
-        let Some(first) = matches.next() else {
-            return Ok(None);
-        };
-        ensure!(
-            matches.all(|pane| pane.server == first.server && pane.id == first.id),
-            "Master project {project:?} has multiple terminals; select one in the chooser"
-        );
-        Ok(Some(first.location()))
-    }
-    if let Some(target) = unique(candidates().filter(|pane| !pane.agents.is_empty()), project)? {
-        return Ok(target);
-    }
-    if let Some(target) = unique(
-        candidates().filter(|pane| pane.managed_project.is_some()),
-        project,
-    )? {
-        return Ok(target);
-    }
-    unique(
-        candidates().filter(|pane| pane.window_active && pane.active),
-        project,
-    )?
-    .with_context(|| format!("Master project {project:?} is not available"))
+    let mut candidates = panes.iter().filter(|pane| {
+        !pane.dead && pane.project() == project && pane.window_active && pane.active
+    });
+    let first = candidates
+        .next()
+        .with_context(|| format!("Master project {project:?} is not available"))?;
+    ensure!(
+        candidates.all(|pane| pane.server == first.server && pane.id == first.id),
+        "Master project {project:?} has multiple active terminals"
+    );
+    Ok(first.location())
 }
 
 /// A snapshot agent is authoritative even when tmux reports a shell. Without
@@ -2084,7 +2099,7 @@ mod tests {
     }
 
     #[test]
-    fn master_focus_resolves_exact_public_managed_and_ambiguous_targets() {
+    fn master_focus_preserves_selected_terminal_regardless_of_agents() {
         let mut public = master_pane();
         public.active = true;
         public.window_active = true;
@@ -2096,13 +2111,15 @@ mod tests {
         let mut managed = public.clone();
         managed.id = "%9".into();
         managed.managed_project = Some("configured-master".into());
+        managed.active = false;
         assert_eq!(
             master_target(&[public.clone(), managed.clone()], "configured-master").unwrap(),
-            managed.location()
+            public.location()
         );
         let mut duplicate = managed.clone();
         duplicate.id = "%10".into();
-        assert!(master_target(&[managed.clone(), duplicate], "configured-master").is_err());
+        duplicate.active = true;
+        assert!(master_target(&[public.clone(), duplicate], "configured-master").is_err());
         public.agents.push(Agent {
             provider: "omp".into(),
             title: "Existing Master".into(),
@@ -2119,7 +2136,10 @@ mod tests {
             public.location()
         );
         managed.agents = public.agents.clone();
-        assert!(master_target(&[public.clone(), managed.clone()], "configured-master").is_err());
+        assert_eq!(
+            master_target(&[public.clone(), managed.clone()], "configured-master").unwrap(),
+            public.location()
+        );
         managed.dead = true;
         assert_eq!(
             master_target(&[public.clone(), managed], "configured-master").unwrap(),

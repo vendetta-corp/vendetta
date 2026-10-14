@@ -86,6 +86,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-master-focus-") as temporary:
         for session in ["alpha", "other-client", "z-custom-master"]:
             tmux("-f", "/dev/null", "new-session", "-d", "-s", session, "sleep 300")
         target = tmux("display-message", "-p", "-t", "=z-custom-master:", "#{pane_id}")
+        tmux("rename-window", "-t", "=z-custom-master:", "Master choices")
         socket = tmux("display-message", "-p", "#{socket_path}")
         first_fd, first_client, wire = attach("alpha")
         _, second_client, _ = attach("other-client")
@@ -95,7 +96,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-master-focus-") as temporary:
             '"$HOME/.local/bin/muxscope"', shlex.quote(str(BINARY))).replace(
             "--client", f"--config {shlex.quote(str(config))} --client"))
         tmux("source-file", str(binding))
-        command = shlex.join([str(BINARY), "--socket", socket, "--config", str(config), "--client", first_client])
+        command = shlex.join([str(BINARY), "--socket", socket, "--config", str(config)])
         chooser = tmux("new-window", "-P", "-F", "#{pane_id}", "-t", "alpha:", command)
         tmux("switch-client", "-c", first_client, "-t", chooser)
         def screen():
@@ -115,6 +116,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-master-focus-") as temporary:
                 print(screen())
                 raise
             assert current(first_client).endswith(chooser), "M-D closed full-screen chooser"
+            assert "Master choices" in screen(), "Master header did not expand for choosing a terminal"
             assert "Type yes" not in screen(), "M-D did not cancel destructive confirmation"
             assert tmux("has-session", "-t", "=z-custom-master") == ""
             # User navigation and periodic refresh must not snap back to Master.
@@ -132,7 +134,11 @@ with tempfile.TemporaryDirectory(prefix="muxscope-master-focus-") as temporary:
         wait_for(lambda: selected("z-custom-master"), "M-D did not leave preview interaction")
         assert "Typing in terminal" not in screen(), "M-D was forwarded to preview instead of leaving it"
         assert current(first_client).endswith(chooser)
-        send(first_fd, b"q")
+        clients_before = tmux("list-clients", "-F", "#{client_name}")
+        send(first_fd, b"\r")
+        wait_for(lambda: current(first_client) == f"z-custom-master:{target}",
+                 "direct chooser nested an attachment instead of switching the existing client")
+        assert tmux("list-clients", "-F", "#{client_name}") == clients_before, "navigation created another tmux client"
         wait_for(lambda: chooser not in tmux("list-panes", "-a", "-F", "#{pane_id}").splitlines(), "chooser did not exit")
         tmux("switch-client", "-c", first_client, "-t", "=alpha")
         send(first_fd, b"\x1bD")
@@ -161,6 +167,29 @@ with tempfile.TemporaryDirectory(prefix="muxscope-master-focus-") as temporary:
         wait_for(lambda: current(first_client) == f"z-custom-master:{target}", "popup M-D did not select Master")
         assert current(second_client) == other_before
         print("PASS lowercase M-d history unchanged and popup M-D selects without closing")
+
+        tmux("switch-client", "-c", first_client, "-t", "=alpha")
+        origin_pane = current(first_client).split(":", 1)[1]
+        origin_env = {**ENV, "TMUX": tmux("display-message", "-p", "-t", origin_pane,
+                                      "#{socket_path},#{pid},#{session_id}"),
+                      "TMUX_PANE": origin_pane}
+        clients_before = tmux("list-clients", "-F", "#{client_name}")
+        subprocess.run([str(BINARY), "--socket", socket, "--config", str(config), "master-focus"],
+                       env=origin_env, check=True, capture_output=True, timeout=10)
+        assert current(first_client) == f"z-custom-master:{target}"
+        assert current(second_client) == other_before
+        assert tmux("list-clients", "-F", "#{client_name}") == clients_before
+        print("PASS implicit originating client switches without nesting")
+
+        tmux("switch-client", "-c", first_client, "-t", "=alpha")
+        _, third_client, _ = attach("alpha")
+        before = current(first_client)
+        result = subprocess.run([str(BINARY), "--socket", socket, "--config", str(config), "master-focus"],
+                                env=origin_env, text=True, capture_output=True, timeout=10)
+        assert result.returncode != 0 and "Multiple clients" in result.stderr, result.stderr
+        assert current(first_client) == before and current(third_client) == before
+        assert current(second_client) == other_before
+        print("PASS ambiguous implicit client fails without switching anyone")
 
         # An absent configured Master fails without creating sessions or moving clients.
         config.write_text(config.read_text().replace("z-custom-master", "missing-master"))

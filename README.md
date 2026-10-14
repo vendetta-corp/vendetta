@@ -1579,7 +1579,17 @@ Alt+s opens with your configured focus; Alt+d opens with history focused. Each b
 
 The configured `messaging.master_project` stays first among visible project headers under every sort mode, including reverse. The tree initially selects the originating client's project, or the current pane's project for a direct launch, when that project is visible. Refreshes preserve your subsequent selection.
 
-Alt+Shift+D selects Master inside an open chooser, clearing filters that hide it without closing the chooser. Outside the chooser, it switches the originating client directly to the existing Master terminal. It never launches or resumes an agent; an absent or ambiguous Master is reported instead. In-flight creation or scheduling operations keep their receipt screen; press the shortcut again after the result.
+Alt+Shift+D highlights and expands the Master project inside an open chooser,
+clearing filters without opening a terminal or closing the chooser. Select an
+entry and press Enter when ready. Outside the chooser, the shortcut switches the
+existing originating tmux client to the Master session, preserving its selected
+terminal. It never launches or resumes an agent or nests another tmux client.
+
+A chooser launched directly inside tmux resolves its client from the originating
+pane. If multiple clients share that pane, pass `--client` rather than guessing
+which terminal to switch. An absent Master is reported without creating a session.
+In-flight creation or scheduling operations keep their receipt screen; press the
+shortcut again after the result.
 
 Rebind the in-chooser action with `keys.focus_master` (default `["Alt+D"]`). The context-sensitive command is `muxscope --socket /path/to/socket --client /dev/pts/N master-focus`.
 
