@@ -44,7 +44,10 @@ def wait_for(predicate, description):
         if predicate():
             return
         time.sleep(.04)
-    raise AssertionError(description)
+    capture = screen() if 'screen' in globals() else ''
+    if 'received' in globals() and received.exists():
+        capture += '\nReceived input bytes: ' + received.read_bytes().hex()
+    raise AssertionError(description + '\n' + capture)
 
 
 before = active_windows()
@@ -128,16 +131,18 @@ min_width = 60
         def screen():
             return kitty('get-text', '--match', 'id:' + window)
 
-        def key(*keys):
+        def key(*keys, alternate=None):
             for value in keys:
-                kitty('kitten', '--match', 'id:' + window, str(root / 'tests/kitty_key.py'), value)
+                extra = [alternate] if alternate is not None else []
+                kitty('kitten', '--match', 'id:' + window, str(root / 'tests/kitty_key.py'), value, *extra)
 
         wait_for(lambda: 'MUXSCOPE' in screen(), 'Popup did not open')
         # On the live server, filter out all user projects before entering a terminal.
         key('/')
         kitty('send-text', '--match', 'id:' + window, name)
         key('enter')
-        wait_for(lambda: 'PREVIEW INPUT FIXTURE' in screen(), 'Fixture preview did not appear')
+        wait_for(lambda: f'Preview · {pane}' in screen() and 'PREVIEW INPUT FIXTURE' in screen(),
+                 'Fixture preview did not appear')
         for down, up in [('num_lock+down', 'num_lock+up'), ('caps_lock+down', 'caps_lock+up'), ('j', 'k')]:
             key(down)
             wait_for(lambda: f'Preview · {second}' in screen(), f'{down} did not navigate history')
@@ -181,6 +186,36 @@ min_width = 60
         key('alt+shift+s')
         wait_for(lambda: clients().get(client) == session, 'Repeated Alt+Shift+S did not return')
         print('PASS Kitty Alt+Shift+S retains the existing last-session binding')
+        if not args.socket:
+            with config.open('a') as settings:
+                settings.write(f'\n[messaging]\nmaster_project = "{other_session}"\n')
+            tmux('bind-key', '-n', 'M-D', 'run-shell', '-b',
+                 shlex.join([str(args.binary), '--config', str(config)])
+                 + ' --socket #{q:socket_path} --client #{q:client_name} master-focus')
+            for chord, alternate in [
+                ('alt+shift+d', None),
+                ('num_lock+alt+shift+d', None),
+                ('caps_lock+alt+shift+d', None),
+                ('alt+shift+д', 'd'),
+            ]:
+                tmux('switch-client', '-c', client, '-t', session)
+                key(chord, alternate=alternate)
+                wait_for(lambda: clients().get(client) == other,
+                         f'{chord} did not switch the existing client to Master')
+                assert received.read_bytes() == expected, 'Master shortcut leaked to the application'
+            tmux('switch-client', '-c', client, '-t', session)
+            popup = subprocess.Popen([str(args.binary), '--socket', socket, '--client', client,
+                                      '--config', str(config), 'popup'], env=env,
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            wait_for(lambda: 'MUXSCOPE' in screen() and other_session in screen(),
+                     'Master selection popup did not load its project')
+            key('alt+shift+д', alternate='d')
+            wait_for(lambda: any('›' in line and other_session in line for line in screen().splitlines()),
+                     'Bulgarian Master shortcut did not select the project in the chooser')
+            assert popup.poll() is None and clients().get(client) == session
+            key('q')
+            wait_for(lambda: popup.poll() is not None, 'Master selection popup did not close')
+            print('PASS Kitty English/Bulgarian Master shortcut switches outside and selects inside')
         # The terminal outside tmux must recover its ordinary keyboard mode.
         detached = temp / 'detached'
         tmux('detach-client', '-t', client, '-E',

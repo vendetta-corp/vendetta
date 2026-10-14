@@ -1819,12 +1819,14 @@ In Kitty, also add this to `kitty.conf` and reload its configuration:
 
 ```kitty
 map shift+enter send_text normal,application \x1b[13;2u
+map --allow-fallback=shifted,ascii alt+shift+d send_text all \x1bD
 ```
 
-This mapping preserves Shift+Enter through tmux while keeping arrow keys,
-Num Lock, and Alt+Shift shortcuts in their ordinary encoding. Programs using
-Kitty's native keyboard protocol retain their own handling. Copyable settings
-are in `integrations/tmux.conf` and `integrations/kitty.conf`.
+The first mapping preserves Shift+Enter through tmux without changing arrow keys
+or Num Lock. The second keeps the Master shortcut on the physical D key when a
+non-Latin layout is active, such as Bulgarian: Kitty's explicit ASCII fallback
+converts the chord to `M-D` in both ordinary and enhanced keyboard modes.
+Copyable settings are in `integrations/tmux.conf` and `integrations/kitty.conf`.
 
 ## Floating agent panel
 
