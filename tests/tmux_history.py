@@ -84,19 +84,39 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
     fake_provider = fake_bin / "provider"
     fake_provider.write_text(
         f"#!{sys.executable}\n"
-        "import json, os, signal, subprocess, sys\n"
+        "import http.client, json, os, signal, socket as unixsocket, subprocess, sys, time\n"
         "from pathlib import Path\n"
         "socket, server_pid, session = os.environ['TMUX'].rsplit(',', 2)\n"
         "start = Path('/proc/' + server_pid + '/stat').read_text().rsplit(')', 1)[1].split()[19]\n"
         "server_key = socket + ',' + server_pid + ',' + start + ',' + Path('/proc/sys/kernel/random/boot_id').read_text().strip()\n"
         "target = subprocess.check_output(['tmux', '-S', socket, 'display-message', '-p', '-t', os.environ['TMUX_PANE'], '#{session_id}:#{window_id}.#{pane_id}'], text=True).strip()\n"
+        "bridge = None\n"
+        "if os.path.basename(sys.argv[0]) == 'claude':\n"
+        "    identity = Path(sys.argv[sys.argv.index('--resume') + 1]).stem\n"
+        f"    bridge = subprocess.Popen([{str(BINARY)!r}, 'claude-bridge'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=open({str(Path(temp) / 'claude-helper.log')!r}, 'w'), text=True, env={{**os.environ, 'XDG_STATE_HOME': {str(Path(temp) / 'state')!r}}})\n"
+        "    bridge.stdin.write(json.dumps(dict(v=1, session_id=identity, cwd=os.getcwd())) + '\\n')\n"
+        "    bridge.stdin.flush()\n"
+        "    control = json.loads(bridge.stdout.readline())['control_socket']\n"
+        "    sequence = 0\n"
         f"with open({str(launch_log)!r}, 'a') as log:\n"
         "    log.write(json.dumps(dict(provider=os.path.basename(sys.argv[0]), "
         "argv=sys.argv[1:], cwd=os.getcwd(), pid=os.getpid(), "
         "fixture_env=os.environ.get('MUXSCOPE_NATIVE_FIXTURE'), "
         "pane=os.environ['TMUX_PANE'], server_key=server_key, target=target, opencode_permission=os.environ.get('OPENCODE_PERMISSION'))) + '\\n')\n"
         "while True:\n"
-        "    signal.pause()\n"
+        "    if bridge is None:\n"
+        "        signal.pause()\n"
+        "        continue\n"
+        "    sequence += 1\n"
+        "    body = json.dumps(dict(v=1, seq=sequence, session_id=identity, cwd=os.getcwd(), state='idle', can_submit=True, question=None, todos=None, todos_supported=False)).encode()\n"
+        "    with unixsocket.socket(unixsocket.AF_UNIX, unixsocket.SOCK_STREAM) as connection:\n"
+        "        connection.settimeout(2)\n"
+        "        connection.connect(control)\n"
+        "        connection.sendall(('POST /state HTTP/1.1\\r\\nContent-Length: ' + str(len(body)) + '\\r\\n\\r\\n').encode() + body)\n"
+        "        response = http.client.HTTPResponse(connection)\n"
+        "        response.begin()\n"
+        "        assert response.status == 200 and json.loads(response.read())['ok']\n"
+        "    time.sleep(.5)\n"
     )
     fake_provider.chmod(0o755)
     for provider in ("codex", "omp", "claude", "opencode"):
@@ -125,6 +145,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         # Do not alter HOME or provider session directories.
         history_dir = Path(temp) / "state" / "muxscope" / "history"
         history_dir.mkdir(parents=True)
+        history_dir.parent.chmod(0o700)
         ENV["XDG_STATE_HOME"] = str(Path(temp) / "state")
         server = tmux("display-message", "-p", "#{socket_path},#{pid}")
         beta = tmux("display-message", "-p", "-t", "beta:terminal", "#{pane_id}")
@@ -488,11 +509,17 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         # A transcript filename with spaces and shell metacharacters stays one argv.
         transcript = workdir / "omp session ; literal.jsonl"
         transcript.write_text("owned omp sentinel\n")
+        claude_identity = "22222222-2222-4222-8222-222222222222"
+        claude_transcript = workdir / f"{claude_identity}.jsonl"
+        claude_transcript.write_text(json.dumps({
+            "type": "user", "sessionId": claude_identity, "isSidechain": False,
+            "cwd": str(workdir), "message": {"role": "user", "content": "Owned restore fixture"},
+        }) + "\n")
         restore_cases = [
             ("codex", "codex-exact-identity", "", ["resume", "codex-exact-identity"], False, False),
             ("omp", "omp-file-identity", str(transcript), ["--resume", str(transcript)], False, True),
             ("omp", "omp-fallback-identity", "", ["--resume", "omp-fallback-identity"], False, False),
-            ("claude", "claude-exact-identity", "", ["--resume", "claude-exact-identity"], True, False),
+            ("claude", claude_identity, str(claude_transcript), ["--resume", str(claude_transcript)], True, False),
             ("opencode", "opencode-exact-identity", "", ["--session", "opencode-exact-identity"], False, False),
         ]
         for index, (provider, identity, session_file, expected_argv, close_original, remapped) in enumerate(restore_cases):
@@ -899,6 +926,9 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         key("q")
         print("PASS confirmed tagged multi-agent deletion, exact topic enumeration, stale scope rejection, offline receipts")
     finally:
+        helper_log = Path(temp) / "claude-helper.log"
+        if helper_log.exists() and helper_log.stat().st_size:
+            print(helper_log.read_text())
         # Detach the owned client before terminating only this unique test server.
         if client and client.poll() is None and client_name:
             subprocess.run(["tmux", "-L", SERVER, "detach-client", "-t", client_name],
