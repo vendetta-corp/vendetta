@@ -116,8 +116,8 @@ impl Request {
 }
 
 /// The lock file is permanent: unlinking it would split concurrent lock owners.
-/// Unconfirmed intent survives errors and restarts. Only an exact live, ready
-/// launch receipt can settle it; unknown outcomes require manual recovery.
+/// Unconfirmed intent survives errors and restarts. An exact live, ready receipt
+/// or proof of its process exit can settle it; unknown outcomes fail closed.
 pub(crate) struct Guard {
     dir: PathBuf,
     _lock: File,
@@ -146,6 +146,29 @@ pub(crate) struct Receipt {
     pub(crate) server: String,
     pub(crate) pane_pid: u32,
     pub(crate) pane_start: String,
+}
+
+impl Receipt {
+    pub(crate) fn exited(&self) -> bool {
+        let Some((_, _, _, Some(boot))) = crate::history::server_parts(&self.server) else {
+            return false;
+        };
+        if boot.len() != 36
+            || !boot.bytes().enumerate().all(|(index, byte)| {
+                if matches!(index, 8 | 13 | 18 | 23) {
+                    byte == b'-'
+                } else {
+                    byte.is_ascii_hexdigit()
+                }
+            })
+        {
+            return false;
+        }
+        let Ok(current) = fs::read_to_string("/proc/sys/kernel/random/boot_id") else {
+            return false;
+        };
+        boot != current.trim() || crate::history::process_exited(self.pane_pid, &self.pane_start)
+    }
 }
 
 impl Guard {
@@ -179,7 +202,13 @@ impl Guard {
         );
         lock.try_lock()
             .context("Master startup is already in progress; do not replay")?;
-        Ok(Self { dir, _lock: lock })
+        let guard = Self { dir, _lock: lock };
+        if let Some(receipt) = guard.receipt()?
+            && receipt.exited()
+        {
+            guard.confirm(&receipt)?;
+        }
+        Ok(guard)
     }
 
     pub(crate) fn pending(&self) -> Result<bool> {
@@ -225,18 +254,14 @@ impl Guard {
         Ok(())
     }
 
-    pub(crate) fn confirm(&self, live: &Receipt) -> Result<()> {
-        if !self.dir.join("intent.json").try_exists()? {
-            return Ok(());
-        }
+    fn receipt(&self) -> Result<Option<Receipt>> {
         let file = match OpenOptions::new()
             .read(true)
             .custom_flags(0x20000 | 0x800)
             .open(self.dir.join("receipt.json"))
         {
             Ok(file) => file,
-            // A live Master remains usable, but cannot clear a no-target intent.
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error.into()),
         };
         let meta = file.metadata()?;
@@ -249,7 +274,14 @@ impl Guard {
         );
         let mut raw = Vec::new();
         file.take(64 * 1024 + 1).read_to_end(&mut raw)?;
-        let receipt: Receipt = serde_json::from_slice(&raw)?;
+        Ok(Some(serde_json::from_slice(&raw)?))
+    }
+
+    pub(crate) fn confirm(&self, live: &Receipt) -> Result<()> {
+        let Some(receipt) = self.receipt()? else {
+            // A live Master remains usable, but cannot clear a no-target intent.
+            return Ok(());
+        };
         if receipt != *live {
             // An independently started/replaced live Master can accept new
             // owner input, but must never settle another startup's intent.
@@ -258,7 +290,12 @@ impl Guard {
         // Removing receipt first fails closed if interrupted during settlement.
         fs::remove_file(self.dir.join("receipt.json"))?;
         File::open(&self.dir)?.sync_all()?;
-        fs::remove_file(self.dir.join("intent.json"))?;
+        match fs::remove_file(self.dir.join("intent.json")) {
+            Ok(()) => {}
+            // A recorded receipt without an intent must not strand startup.
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
         File::open(&self.dir)?.sync_all()?;
         Ok(())
     }
@@ -316,6 +353,130 @@ mod tests {
         let path = std::env::temp_dir().join(format!("muxscope-master-start-{}", nonce.trim()));
         private_directory(&path).unwrap();
         path
+    }
+
+    fn live_receipt() -> Receipt {
+        let pid = std::process::id();
+        let start = crate::codex::process_start(pid);
+        assert!(!start.is_empty());
+        let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap();
+        Receipt {
+            target: "$1:@2.%3".into(),
+            server: format!("/tmp/master-test.sock,{pid},{start},{}", boot.trim()),
+            pane_pid: pid,
+            pane_start: start,
+        }
+    }
+
+    #[test]
+    fn previous_boot_receipt_retries_even_with_reused_live_pid() {
+        for has_intent in [true, false] {
+            let dir = directory();
+            let guard = Guard::at(dir.clone()).unwrap();
+            if has_intent {
+                guard.claim("Master").unwrap();
+            }
+            let mut receipt = live_receipt();
+            let previous = fs::read_to_string("/proc/sys/kernel/random/uuid").unwrap();
+            let (server, current) = receipt.server.rsplit_once(',').unwrap();
+            assert_ne!(previous.trim(), current);
+            receipt.server = format!("{server},{}", previous.trim());
+            assert!(receipt.exited());
+            guard.record(&receipt).unwrap();
+            drop(guard);
+            let restarted = Guard::at(dir.clone()).unwrap();
+            assert!(!restarted.pending().unwrap());
+            assert!(!dir.join("receipt.json").exists());
+            restarted.claim("Master").unwrap();
+            drop(restarted);
+            fs::remove_dir_all(dir).unwrap();
+        }
+    }
+
+    #[test]
+    fn current_boot_live_receipt_blocks_with_or_without_intent() {
+        for has_intent in [true, false] {
+            let dir = directory();
+            let guard = Guard::at(dir.clone()).unwrap();
+            if has_intent {
+                guard.claim("Master").unwrap();
+            }
+            let receipt = live_receipt();
+            assert!(!receipt.exited());
+            guard.record(&receipt).unwrap();
+            let recorded = fs::read(dir.join("receipt.json")).unwrap();
+            drop(guard);
+            let restarted = Guard::at(dir.clone()).unwrap();
+            assert_eq!(restarted.pending().unwrap(), has_intent);
+            assert!(restarted.claim("Master").is_err());
+            assert_eq!(fs::read(dir.join("receipt.json")).unwrap(), recorded);
+            drop(restarted);
+            fs::remove_dir_all(dir).unwrap();
+        }
+    }
+
+    #[test]
+    fn same_boot_exited_receipt_allows_retry() {
+        let dir = directory();
+        let guard = Guard::at(dir.clone()).unwrap();
+        guard.claim("Master").unwrap();
+        let mut receipt = live_receipt();
+        // A different start time proves that this exact process exited, even
+        // if its PID has already been reused within the same boot.
+        receipt.pane_start = if receipt.pane_start == "1" { "2" } else { "1" }.into();
+        assert!(receipt.exited());
+        guard.record(&receipt).unwrap();
+        drop(guard);
+        let restarted = Guard::at(dir.clone()).unwrap();
+        assert!(!restarted.pending().unwrap());
+        assert!(!dir.join("receipt.json").exists());
+        restarted.claim("Master").unwrap();
+        drop(restarted);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn invalid_boot_identity_does_not_retire_receipt() {
+        let dir = directory();
+        let guard = Guard::at(dir.clone()).unwrap();
+        guard.claim("Master").unwrap();
+        let mut receipt = live_receipt();
+        receipt.server = "/tmp/master-test.sock,1,1,not-a-boot".into();
+        assert!(!receipt.exited());
+        guard.record(&receipt).unwrap();
+        let recorded = fs::read(dir.join("receipt.json")).unwrap();
+        drop(guard);
+        let restarted = Guard::at(dir.clone()).unwrap();
+        assert!(restarted.pending().unwrap());
+        assert!(restarted.claim("Master").is_err());
+        assert_eq!(fs::read(dir.join("receipt.json")).unwrap(), recorded);
+        drop(restarted);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn malformed_or_nonprivate_receipt_fails_closed() {
+        use std::os::unix::fs::PermissionsExt;
+
+        for malformed in [true, false] {
+            let dir = directory();
+            let guard = Guard::at(dir.clone()).unwrap();
+            guard.claim("Master").unwrap();
+            guard.record(&live_receipt()).unwrap();
+            let path = dir.join("receipt.json");
+            if malformed {
+                fs::write(&path, b"{").unwrap();
+            } else {
+                fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+            }
+            let recorded = fs::read(&path).unwrap();
+            let intent = fs::read(dir.join("intent.json")).unwrap();
+            drop(guard);
+            assert!(Guard::at(dir.clone()).is_err());
+            assert_eq!(fs::read(&path).unwrap(), recorded);
+            assert_eq!(fs::read(dir.join("intent.json")).unwrap(), intent);
+            fs::remove_dir_all(dir).unwrap();
+        }
     }
 
     #[test]
@@ -499,9 +660,7 @@ mod tests {
                 .is_err()
         );
         drop(guard);
-        let restarted = Guard::at(dir.clone()).unwrap();
-        assert!(restarted.claim("Master").is_err());
-        drop(restarted);
+        assert!(Guard::at(dir.clone()).is_err());
         fs::remove_dir_all(dir).unwrap();
     }
 

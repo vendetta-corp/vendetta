@@ -962,8 +962,11 @@ or timed-out prompts are not replayed; send a new prompt once the Master is read
 Concurrent startup and uncertain creation are guarded by private launch records
 under `$XDG_STATE_HOME/muxscope/master-start` (normally
 `~/.local/state/muxscope/master-start`). Do not erase these records to retry an
-uncertain launch. After a confirmed startup, a later exit allows another new
-General-chat prompt to start the Master again.
+uncertain launch. A valid private launch receipt is retired automatically after
+its exact process is proven exited, including across a verified host reboot,
+so a new prompt or `master-start` can retry. Live processes, invalid records,
+and unknown creation outcomes without a receipt remain blocked. Old prompts
+are never replayed.
 
 - `/agents` lists live agents with their providers; `/help` explains the commands. Neither requires Master.
 - `/todo` reads native todo state without sending input. OMP requires the updated

@@ -313,27 +313,6 @@ struct ResumeIntent {
     receipt: Option<crate::master_start::Receipt>,
 }
 
-fn resume_receipt_exited(receipt: &crate::master_start::Receipt) -> bool {
-    let Some((_, _, _, Some(boot))) = crate::history::server_parts(&receipt.server) else {
-        return false;
-    };
-    if boot.len() != 36
-        || !boot.bytes().enumerate().all(|(index, byte)| {
-            if matches!(index, 8 | 13 | 18 | 23) {
-                byte == b'-'
-            } else {
-                byte.is_ascii_hexdigit()
-            }
-        })
-    {
-        return false;
-    }
-    let Ok(current) = fs::read_to_string("/proc/sys/kernel/random/boot_id") else {
-        return false;
-    };
-    boot != current.trim() || crate::history::process_exited(receipt.pane_pid, &receipt.pane_start)
-}
-
 impl ResumeGuard {
     fn acquire(tmux: &Tmux, provider: &str, session: &str) -> Result<Self> {
         ensure!(safe_session_id(session), "Missing safe resume conversation");
@@ -387,7 +366,10 @@ impl ResumeGuard {
         };
         if let Some(intent) = read_private_json::<ResumeIntent>(&guard.path)? {
             ensure!(
-                intent.receipt.as_ref().is_some_and(resume_receipt_exited),
+                intent
+                    .receipt
+                    .as_ref()
+                    .is_some_and(crate::master_start::Receipt::exited),
                 "Conversation launch is live or uncertain; refusing duplicate resume"
             );
         }
@@ -417,8 +399,9 @@ impl Tmux {
         destination: LaunchDestination<'_>,
         command: &[&str],
         base_len: usize,
+        resume: Option<&ResumeGuard>,
     ) -> Result<LaunchReceipt> {
-        let receipt = self.launch_command(cwd, destination, command)?;
+        let receipt = self.launch_command_with_resume(cwd, destination, command, resume)?;
         let root = self.master_receipt(&receipt.location())?;
         let saved = SavedLaunch {
             provider: provider.into(),
@@ -853,7 +836,6 @@ impl Tmux {
             let base_len = command.len();
             command.extend(resume);
             validate_launch(&saved.cwd, &command)?;
-            guard.claim()?;
             let receipt = self.remember_launch(
                 &entry.provider,
                 &saved.cwd,
@@ -862,6 +844,7 @@ impl Tmux {
                 },
                 &command,
                 base_len,
+                Some(&guard),
             )?;
             guard.record(self, &receipt)?;
             return Ok(receipt);
@@ -887,7 +870,6 @@ impl Tmux {
         command.extend(profile_arguments.iter().map(String::as_str));
         let base_len = command.len();
         command.extend(resume);
-        guard.claim()?;
         let receipt = self.remember_launch(
             &entry.provider,
             &entry.cwd,
@@ -896,6 +878,7 @@ impl Tmux {
             },
             &command,
             base_len,
+            Some(&guard),
         )?;
         guard.record(self, &receipt)?;
         Ok(receipt)
@@ -941,9 +924,14 @@ impl Tmux {
                 command.extend_from_slice(arguments);
                 validate_launch(cwd, &command)?;
                 let guard = guard.as_ref().context("Missing resume guard")?;
-                guard.claim()?;
-                let receipt =
-                    self.remember_launch(provider, cwd, destination, &command, base_len)?;
+                let receipt = self.remember_launch(
+                    provider,
+                    cwd,
+                    destination,
+                    &command,
+                    base_len,
+                    Some(guard),
+                )?;
                 guard.record(self, &receipt)?;
                 return Ok(receipt);
             }
@@ -984,10 +972,14 @@ impl Tmux {
         let base_len = command.len();
         command.extend_from_slice(arguments);
         validate_launch(cwd, &command)?;
-        if let Some(guard) = &guard {
-            guard.claim()?;
-        }
-        let receipt = self.remember_launch(provider, cwd, destination, &command, base_len)?;
+        let receipt = self.remember_launch(
+            provider,
+            cwd,
+            destination,
+            &command,
+            base_len,
+            guard.as_ref(),
+        )?;
         if let Some(guard) = &guard {
             guard.record(self, &receipt)?;
         }
@@ -1015,7 +1007,7 @@ impl Tmux {
         );
         let base_len = command.len();
         command.extend_from_slice(arguments);
-        self.remember_launch(provider, cwd, destination, &command, base_len)
+        self.remember_launch(provider, cwd, destination, &command, base_len, None)
     }
 
     pub(crate) fn launch_profile(
@@ -1046,7 +1038,7 @@ impl Tmux {
         );
         command.extend(arguments.iter().map(String::as_str));
         let mut receipt =
-            self.remember_launch(provider, cwd, destination, &command, command.len())?;
+            self.remember_launch(provider, cwd, destination, &command, command.len(), None)?;
         receipt.launch_token = Some(token);
         Ok(receipt)
     }
@@ -1059,12 +1051,32 @@ impl Tmux {
         destination: LaunchDestination<'_>,
         command: &[&str],
     ) -> Result<LaunchReceipt> {
+        self.launch_command_with_resume(cwd, destination, command, None)
+    }
+
+    fn launch_command_with_resume(
+        &self,
+        cwd: &str,
+        destination: LaunchDestination<'_>,
+        command: &[&str],
+        resume: Option<&ResumeGuard>,
+    ) -> Result<LaunchReceipt> {
         let project = self.launch_project(&destination)?;
         let guard = self.master_guard(&project)?;
         if let Some(guard) = &guard {
-            return self.launch_master_command(guard, &project, cwd, destination, command);
+            return self.launch_master_command_with_resume(
+                guard,
+                &project,
+                cwd,
+                destination,
+                command,
+                resume,
+            );
         }
         validate_launch(cwd, command)?;
+        if let Some(resume) = resume {
+            resume.claim()?;
+        }
         self.launch_command_unchecked(cwd, destination, command)
     }
 
@@ -1124,6 +1136,18 @@ impl Tmux {
         destination: LaunchDestination<'_>,
         command: &[&str],
     ) -> Result<LaunchReceipt> {
+        self.launch_master_command_with_resume(guard, project, cwd, destination, command, None)
+    }
+
+    fn launch_master_command_with_resume(
+        &self,
+        guard: &crate::master_start::Guard,
+        project: &str,
+        cwd: &str,
+        destination: LaunchDestination<'_>,
+        command: &[&str],
+        resume: Option<&ResumeGuard>,
+    ) -> Result<LaunchReceipt> {
         validate_launch(cwd, command)?;
         ensure!(
             self.launch_project(&destination)? == project,
@@ -1131,6 +1155,9 @@ impl Tmux {
         );
         self.ensure_master_absent(project)?;
         guard.claim(project)?;
+        if let Some(resume) = resume {
+            resume.claim()?;
+        }
         let receipt = self.launch_command_unchecked(cwd, destination, command)?;
         let master = self.master_receipt(&receipt.location())?;
         ensure!(
@@ -1999,16 +2026,29 @@ mod tests {
     }
 
     #[test]
-    fn resume_receipt_requires_boot_identity_and_handles_reboot_pid_reuse() {
-        let mut receipt = crate::master_start::Receipt {
-            target: "$1:@1.%1".into(),
-            server: "/tmp/test,1,1".into(),
-            pane_pid: std::process::id(),
-            pane_start: crate::codex::process_start(std::process::id()),
+    fn rejected_launch_does_not_consume_resume() {
+        let dir = tempfile::tempdir().unwrap();
+        let guard = ResumeGuard::at(dir.path(), "thread").unwrap();
+        let tmux = Tmux {
+            socket: dir.path().join("unused.sock"),
         };
-        assert!(!resume_receipt_exited(&receipt));
-        receipt.server = "/tmp/test,1,1,00000000-0000-0000-0000-000000000000".into();
-        assert!(resume_receipt_exited(&receipt));
+        let error = tmux
+            .launch_command_with_resume(
+                dir.path().join("missing").to_str().unwrap(),
+                LaunchDestination::New {
+                    name: "owned-rejected-resume",
+                },
+                &["sleep", "300"],
+                Some(&guard),
+            )
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("cwd must be an existing absolute directory")
+        );
+        drop(guard);
+        assert!(ResumeGuard::at(dir.path(), "thread").is_ok());
     }
 
     #[test]
