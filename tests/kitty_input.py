@@ -177,7 +177,12 @@ min_width = 60
         assert received.read_bytes() == expected, 'Opening the selection sent input'
         print('PASS Kitty key encoder → tmux → popup: Shift+Enter, typing, Ctrl+C, arrows, Alt+Q, ordinary Enter')
         other_session = name + '-other'
-        other = tmux('new-session', '-d', '-s', other_session, '-P', '-F', '#{session_id}', 'sleep', '300')
+        # The other project runs a Master agent fixture for the Master shortcut.
+        master_agent = temp / 'codex'
+        master_agent.write_text("import ctypes, signal\nctypes.CDLL(None).prctl(15, b'codex', 0, 0, 0)\n"
+                                "while True: signal.pause()\n")
+        other = tmux('new-session', '-d', '-s', other_session, '-P', '-F', '#{session_id}',
+                     'python3', str(master_agent))
         tmux('switch-client', '-c', client, '-t', other)
         key('alt+shift+s')
         wait_for(lambda: clients().get(client) == session, 'Alt+Shift+S did not return to the last session')
@@ -189,14 +194,14 @@ min_width = 60
         if not args.socket:
             with config.open('a') as settings:
                 settings.write(f'\n[messaging]\nmaster_project = "{other_session}"\n')
-            tmux('bind-key', '-n', 'M-D', 'run-shell', '-b',
+            tmux('bind-key', '-n', 'M-A', 'run-shell', '-b',
                  shlex.join([str(args.binary), '--config', str(config)])
                  + ' --socket #{q:socket_path} --client #{q:client_name} master-focus')
             for chord, alternate in [
-                ('alt+shift+d', None),
-                ('num_lock+alt+shift+d', None),
-                ('caps_lock+alt+shift+d', None),
-                ('alt+shift+д', 'd'),
+                ('alt+shift+a', None),
+                ('num_lock+alt+shift+a', None),
+                ('caps_lock+alt+shift+a', None),
+                ('alt+shift+а', 'a'),
             ]:
                 tmux('switch-client', '-c', client, '-t', session)
                 key(chord, alternate=alternate)
@@ -209,9 +214,9 @@ min_width = 60
                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             wait_for(lambda: 'MUXSCOPE' in screen() and other_session in screen(),
                      'Master selection popup did not load its project')
-            key('alt+shift+д', alternate='d')
-            wait_for(lambda: any('›' in line and other_session in line for line in screen().splitlines()),
-                     'Bulgarian Master shortcut did not select the project in the chooser')
+            key('alt+shift+а', alternate='a')
+            wait_for(lambda: any('›' in line and 'Codex' in line for line in screen().splitlines()),
+                     'Bulgarian Master shortcut did not select the Master agent in the chooser')
             assert popup.poll() is None and clients().get(client) == session
             key('q')
             wait_for(lambda: popup.poll() is not None, 'Master selection popup did not close')

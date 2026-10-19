@@ -1595,22 +1595,23 @@ Install Muxscope on the machine running your tmux server and agents. The popup r
 # Alt+S opens Muxscope without the tmux prefix.
 bind-key -n M-s run-shell -C 'display-popup -c #{q:client_name} -E -w 95% -h 95% -T " Muxscope " -- "$HOME/.local/bin/muxscope" --socket #{q:socket_path} --client #{q:client_name}'
 bind-key -n M-d run-shell -C 'display-popup -c #{q:client_name} -E -w 95% -h 95% -T " Muxscope " -- "$HOME/.local/bin/muxscope" --socket #{q:socket_path} --client #{q:client_name} --focus history'
-bind-key -n M-D run-shell -b '"$HOME/.local/bin/muxscope" --socket #{q:socket_path} --client #{q:client_name} master-focus'
+bind-key -n M-A run-shell -b '"$HOME/.local/bin/muxscope" --socket #{q:socket_path} --client #{q:client_name} master-focus'
 bind-key -n M-a select-window -t :0
 ```
 
-Alt+s opens with your configured focus; Alt+d opens with history focused. Each binding passes the socket and client that pressed the key, so opening a target switches the correct terminal when several clients are attached. tmux launches the chooser directly, without a shell or intermediate launcher process. Change `M-s`, `M-d`, or `M-D` to remap a launcher; `[keys]` in Muxscope controls shortcuts inside the app.
+Alt+s opens with your configured focus; Alt+d opens with history focused. Each binding passes the socket and client that pressed the key, so opening a target switches the correct terminal when several clients are attached. tmux launches the chooser directly, without a shell or intermediate launcher process. Change `M-s`, `M-d`, or `M-A` to remap a launcher; `[keys]` in Muxscope controls shortcuts inside the app.
 
 Alt+a selects the agent window at index 0 in the current tmux session, without
 switching projects or opening the chooser. The session must already have window 0.
 
 The configured `messaging.master_project` stays first among visible project headers under every sort mode, including reverse. The tree initially selects the originating client's current pane at its most specific visible row (agent, tab, then project), or the current pane's project for a direct launch. Refreshes preserve your subsequent selection.
 
-Alt+Shift+D highlights and expands the Master project inside an open chooser,
-clearing filters without opening a terminal or closing the chooser. Select an
-entry and press Enter when ready. Outside the chooser, the shortcut switches the
-existing originating tmux client to the Master session, preserving its selected
-terminal. It never launches or resumes an agent or nests another tmux client.
+Alt+Shift+A selects the running Master agent inside an open chooser, expanding
+its project and clearing filters without opening a terminal or closing the
+chooser; without a running Master agent it selects the Master project. Press
+Enter when ready. Outside the chooser, the shortcut switches the originating tmux
+client to the Master agent's exact pane, not the project's selected terminal.
+It never launches or resumes an agent or nests another tmux client.
 
 A chooser launched directly inside tmux resolves its client from the originating
 pane. If multiple clients share that pane, pass `--client` rather than guessing
@@ -1618,7 +1619,7 @@ which terminal to switch. An absent Master is reported without creating a sessio
 In-flight creation or scheduling operations keep their receipt screen; press the
 shortcut again after the result.
 
-Rebind the in-chooser action with `keys.focus_master` (default `["Alt+D"]`). The context-sensitive command is `muxscope --socket /path/to/socket --client /dev/pts/N master-focus`.
+Rebind the in-chooser action with `keys.focus_master` (default `["Alt+A"]`). The context-sensitive command is `muxscope --socket /path/to/socket --client /dev/pts/N master-focus`.
 
 Completed agent scans wake the chooser immediately, independently of keyboard input and preview frame timing. Only requested provider glyphs are rasterized, in the background; normal badges remain available until the images are ready. Kitty images use lossless compression to reduce terminal traffic. Opening the chooser requires neither a resident service nor cached session snapshots.
 
@@ -1846,7 +1847,7 @@ In Kitty, also add this to `kitty.conf` and reload its configuration:
 
 ```kitty
 map shift+enter send_text normal,application \x1b[13;2u
-map --allow-fallback=shifted,ascii alt+shift+d send_text all \x1bD
+map --allow-fallback=shifted,ascii alt+shift+a send_text all \x1bA
 map --allow-fallback=shifted,ascii alt+a send_text all \x1ba
 ```
 
@@ -1978,7 +1979,7 @@ Press **`?`** for the shortcut popup; arrows or Page Up/Down scroll it on smalle
 | c | Cycle all → agents → Codex → omp → Claude → OpenCode → Gemini → Aider |
 | ! | Filter to agents needing you |
 | g | Switch keyboard focus between the tree and activity history |
-| Alt+Shift+D | Focus the configured Master project |
+| Alt+Shift+A | Select the running Master agent |
 | x (exited row) | Remove the archived entry from both views; keep its conversation files |
 | Tab / Shift+Tab | Select the next / previous project (session) |
 | s | Create a cron schedule for the selection; Enter on a cron row opens management |

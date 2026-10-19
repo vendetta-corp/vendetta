@@ -768,14 +768,24 @@ impl App {
         self.agent_filter = View::All;
         self.attention_only = false;
         self.rebuild();
-        if let Some(index) = self.rows.iter().position(|row| {
+        let master = &self.config.messaging.master_project;
+        let agent = self
+            .panes
+            .iter()
+            .position(|pane| !pane.dead && !pane.agents.is_empty() && pane.project() == master);
+        if let Some(index) = agent
+            && self.reveal(index)
+        {
+            self.focus = Focus::Tree;
+            self.error.clear();
+        } else if let Some(index) = self.rows.iter().position(|row| {
             row.kind == Kind::Session && row.label == self.config.messaging.master_project
         }) {
             self.expanded.insert(self.rows[index].key.clone(), true);
             self.rebuild();
             self.focus = Focus::Tree;
             self.selected = index;
-            self.error.clear();
+            self.error = "The Master agent is not running.".into();
             self.keep_visible();
         } else {
             self.error = format!(
@@ -1778,6 +1788,37 @@ impl App {
         self.keep_visible();
     }
 
+    /// Expand a pane's project (and its tab when it holds several panes), then
+    /// select the most specific row for that exact pane.
+    fn reveal(&mut self, index: usize) -> bool {
+        let Some(pane) = self.panes.get(index) else {
+            return false;
+        };
+        let project = project_key(pane.project(), &self.panes);
+        let siblings = self
+            .panes
+            .iter()
+            .filter(|other| {
+                other.server == pane.server
+                    && other.session == pane.session
+                    && other.window == pane.window
+            })
+            .count();
+        let window = format!("{project}\x1f{:?}/{}", pane.server, pane.window);
+        let (session, id) = (pane.session.clone(), pane.id.clone());
+        self.expanded.insert(project, true);
+        if siblings > 1 {
+            self.expanded.insert(window, true);
+        }
+        self.rebuild();
+        let Some(row) = self.origin_row(&session, &id) else {
+            return false;
+        };
+        self.selected = row;
+        self.keep_visible();
+        true
+    }
+
     /// The most specific visible row containing the exact originating pane.
     fn origin_row(&self, session: &str, pane: &str) -> Option<usize> {
         let depth = |kind: Kind| match kind {
@@ -2775,38 +2816,11 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                                 }
                             }
                             if let Some(target) = app.launched_target.clone()
-                                && let Some(pane) =
-                                    app.panes.iter().find(|pane| pane.location() == target)
+                                && let Some(index) =
+                                    app.panes.iter().position(|pane| pane.location() == target)
                             {
-                                let project = project_key(pane.project(), &app.panes);
-                                let siblings = app
-                                    .panes
-                                    .iter()
-                                    .filter(|other| {
-                                        other.server == pane.server
-                                            && other.session == pane.session
-                                            && other.window == pane.window
-                                    })
-                                    .count();
-                                app.expanded.insert(project.clone(), true);
-                                if siblings > 1 {
-                                    app.expanded.insert(
-                                        format!("{project}\x1f{:?}/{}", pane.server, pane.window),
-                                        true,
-                                    );
-                                }
-                                app.rebuild();
-                                let exact = |kind| {
-                                    app.rows.iter().position(|row: &Row| {
-                                        row.kind == kind
-                                            && row.target(&app.panes).as_ref() == Some(&target)
-                                    })
-                                };
-                                app.selected = exact(Kind::Pane)
-                                    .or_else(|| exact(Kind::Window))
-                                    .unwrap_or(app.selected);
+                                app.reveal(index);
                                 app.launched_target = None;
-                                app.keep_visible();
                             }
                         }
                         Err(error) => app.error = error,
@@ -3656,7 +3670,9 @@ mod tests {
                     ordinary
                 );
                 app.focus_master();
-                assert_eq!(app.rows[app.selected].label, "z-master");
+                // The Master project's agent row, not its header.
+                let master = &app.rows[app.selected];
+                assert!(master.kind != Kind::Session && master.members == [2]);
                 app.move_project(1);
                 let navigated = app.rows[app.selected].key.clone();
                 app.rebuild();
@@ -3698,6 +3714,34 @@ mod tests {
         assert!(app.error.contains("missing-master"));
         assert_eq!(app.rows[app.selected].key, selected);
         assert!(!app.rows.iter().any(|row| row.label == "missing-master"));
+    }
+
+    #[test]
+    fn focus_master_selects_the_master_agent_not_the_selected_terminal() {
+        // %0 is the project's selected terminal; the Master agent runs elsewhere.
+        for (agent, kind) in [(2, Kind::Window), (1, Kind::Pane)] {
+            let mut app = App::new(Config::default());
+            app.panes = panes();
+            app.config.messaging.master_project = "project".into();
+            app.panes[agent].agents.push(crate::codex::Agent {
+                question_pending: false,
+                provider: "claude".into(),
+                title: "Master".into(),
+                pid: 42,
+                session_id: "master".into(),
+                state: State::Input,
+                detail: String::new(),
+                updated_ms: 0,
+                source: "hook".into(),
+            });
+            app.rebuild();
+            app.focus_master();
+            let row = &app.rows[app.selected];
+            assert!(row.kind == kind, "{}", row.label);
+            assert!(row.members.contains(&agent));
+            assert!(!row.members.contains(&0));
+            assert!(app.error.is_empty());
+        }
     }
 
     #[test]
