@@ -939,9 +939,13 @@ impl Control {
                 if !belongs {
                     continue;
                 }
-                let command = fs::read(format!("/proc/{pid}/cmdline")).context(
-                    "A pane process changed or is unreadable during scheduling discovery",
-                )?;
+                // Agents constantly start short-lived children. One that exited
+                // since the process listing cannot be an untracked live agent.
+                let command = match fs::read(format!("/proc/{pid}/cmdline")) {
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                    result => result
+                        .context("A pane process is unreadable during scheduling discovery")?,
+                };
                 if let Some(provider) = codex::process_provider(name, &command) {
                     ensure!(
                         agents.iter().any(|agent| {

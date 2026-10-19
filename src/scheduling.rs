@@ -1423,37 +1423,86 @@ fn run(paths: &Paths, socket: &Path, startup_id: Option<String>) -> Result<()> {
     Ok(())
 }
 
+/// A tmux pane runs in its own systemd scope, which systemd tears down with the
+/// pane, including detached children. Run the worker as its own transient user
+/// unit when a user manager is available; otherwise detach a process group.
+fn user_manager() -> bool {
+    std::env::var_os("XDG_RUNTIME_DIR")
+        .is_some_and(|runtime| Path::new(&runtime).join("systemd/private").exists())
+        && std::env::var_os("PATH").is_some_and(|path| {
+            std::env::split_paths(&path).any(|directory| directory.join("systemd-run").is_file())
+        })
+}
+
 fn start(paths: &Paths, socket: &Path) -> Result<serde_json::Value> {
     let _launch = paths.lock("launch.lock")?;
     if acquire_worker(paths)?.is_none() {
         return Ok(serde_json::json!({"running": true}));
     }
     let id = nonce()?;
-    // No worker logs: dispatch diagnostics could contain private prompts.
-    let mut process = Process::new(std::env::current_exe()?);
-    process.arg("--socket").arg(socket);
+    let mut arguments: Vec<std::ffi::OsString> = vec!["--socket".into(), socket.into()];
     if let Some(path) = crate::master_start::config_path() {
-        process.arg("--config").arg(path);
+        arguments.extend(["--config".into(), path.into()]);
     }
+    arguments.extend(["schedule", "run", "--startup-id", &id].map(Into::into));
+    let unit = user_manager();
+    let mut process = if unit {
+        let mut process = Process::new("systemd-run");
+        // A tmux server first started by the worker lives in its unit;
+        // stopping the worker must never take that server or its agents down.
+        process.args([
+            "--user",
+            "--quiet",
+            "--collect",
+            "--property=KillMode=process",
+            "--unit",
+        ]);
+        process.arg(format!("muxscope-schedule-{id}"));
+        // Transient units start from the manager's environment; keep the
+        // caller's (provider PATH, XDG state), never its pane identity.
+        for (key, value) in std::env::vars_os() {
+            if key != "TMUX" && key != "TMUX_PANE" && !value.as_bytes().contains(&b'\n') {
+                let mut assignment = std::ffi::OsString::from("--setenv=");
+                assignment.push(&key);
+                assignment.push("=");
+                assignment.push(&value);
+                process.arg(assignment);
+            }
+        }
+        process.arg("--").arg(std::env::current_exe()?);
+        process
+    } else {
+        let mut process = Process::new(std::env::current_exe()?);
+        process.process_group(0);
+        process
+    };
+    // No worker logs: dispatch diagnostics could contain private prompts.
     let mut child = process
-        .args(["schedule", "run", "--startup-id", &id])
+        .args(&arguments)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .process_group(0)
         .spawn()
         .context("Start schedule worker")?;
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
-        ensure!(
-            child.try_wait()?.is_none(),
-            "Schedule worker exited before becoming ready"
-        );
+        // systemd-run exits once the unit has started; a direct worker never should.
+        match child.try_wait()? {
+            Some(status) if unit => ensure!(
+                status.success(),
+                "systemd-run could not start the schedule worker"
+            ),
+            Some(_) => bail!("Schedule worker exited before becoming ready"),
+            None => {}
+        }
         if paths.load::<Worker>("worker.json")?.is_some_and(|worker| {
-            worker.id == id && worker.pid == child.id() && worker_alive(&worker)
+            worker.id == id && (unit || worker.pid == child.id()) && worker_alive(&worker)
         }) && paths.try_lock("worker.lock")?.is_none()
         {
-            return Ok(serde_json::json!({"running": true, "pid": child.id()}));
+            let pid = paths
+                .load::<Worker>("worker.json")?
+                .map(|worker| worker.pid);
+            return Ok(serde_json::json!({"running": true, "pid": pid}));
         }
         if Instant::now() >= deadline {
             paths.save("stop.json", &id)?;

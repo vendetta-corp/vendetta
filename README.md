@@ -223,6 +223,14 @@ muxscope --socket /absolute/path/to/tmux/socket schedule remove --id daily-revie
 muxscope --socket /absolute/path/to/tmux/socket schedule stop
 ```
 
+`schedule start` detaches the worker. With a systemd user manager it runs as its
+own transient unit, so closing the tmux pane that started it (tmux places each
+pane in a systemd scope) does not stop it. For an always-on worker that also
+starts at login, install `integrations/muxscope-schedule.service` in
+`~/.config/systemd/user/`, set its `PATH` (agents are launched from it), and run
+`systemctl --user enable --now muxscope-schedule.service`. With `Restart=always`,
+`schedule stop` alone is restarted; use `systemctl --user stop` instead.
+
 `schedule run` runs in the foreground. `schedule tick` processes due one-time
 jobs and the current cron minute without keeping a worker alive.
 `schedule run-now --id NAME` explicitly requests an immediate occurrence; it is
