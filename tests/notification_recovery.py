@@ -65,6 +65,14 @@ def fixture():
     }
 
 
+def preserved(old, new):
+    """Original values survive; nested objects may gain serde default fields."""
+    if isinstance(old, dict):
+        return isinstance(new, dict) and all(key in new and preserved(value, new[key])
+                                             for key, value in old.items())
+    return old == new
+
+
 def assert_preserved(before, after, retired):
     """Compare original metadata, not newly emitted serde default fields."""
     for key, value in before.items():
@@ -75,7 +83,7 @@ def assert_preserved(before, after, retired):
         for key, value in old.items():
             if old['name'] == retired and key in ('pending', 'superseded', 'retired_operations'):
                 continue
-            assert new[key] == value, (old['name'], key, new[key], value)
+            assert preserved(value, new[key]), (old['name'], key, new[key], value)
         if old['name'] != retired:
             assert new.get('retired_operations', []) == old.get('retired_operations', [])
 
@@ -242,8 +250,9 @@ def main():
         assert final['update'] == original['update']
         assert final['notices'] == original['notices']
         assert final['topics'][0]['retired_input'] == original['topics'][0]['retired_input']
-        assert [item['pending'] for item in final['topics'][2:]] == [
-            item['pending'] for item in original['topics'][2:]]
+        assert len(final['topics']) == len(original['topics'])
+        assert all(preserved(old['pending'], new['pending'])
+                   for old, new in zip(original['topics'][2:], final['topics'][2:]))
         assert not (root / 'absent.sock').exists()
     print('PASS: offline list, consent, worker lock, stale revision, unsupported fences, '
           'exact Resume/Create retirement, append-only later Resume, preserved metadata, '

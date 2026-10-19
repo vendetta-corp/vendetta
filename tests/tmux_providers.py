@@ -35,17 +35,10 @@ with tempfile.TemporaryDirectory(prefix='muxscope-providers-') as temporary:
                       'large_openai_icon = false\nlarge_pi_icon = false\n'
                       '[preview]\nenabled = false\n[tabs]\nrefresh_ms = 250\n')
     fixture = temp / 'agent.py'
-    fixture.write_text('''import ctypes, os, pathlib, subprocess, sys, time
+    fixture.write_text('''import ctypes, sys, time
 ctypes.CDLL(None).prctl(15, sys.argv[1].encode(), 0, 0, 0)
 print("\\x1b]2;" + sys.argv[2] + "\\x07", flush=True)
 while True:
-    if sys.argv[1] == 'claude':
-        event = pathlib.Path(sys.argv[4])
-        if event.exists():
-            raw = event.read_text()
-            event.unlink()
-            result = subprocess.run([sys.argv[3], 'hook', '--provider', 'claude'], input=raw, text=True, capture_output=True, env={**os.environ, 'CODEX_THREAD_ID': 'unrelated-codex-session'})
-            event.with_suffix('.result').write_text(str(result.returncode) + ':' + result.stdout)
     time.sleep(.05)
 ''')
     providers = ('codex', 'omp', 'claude', 'opencode', 'gemini', 'aider')
@@ -82,43 +75,20 @@ while True:
             scratch.write_text(json.dumps(signal))
             scratch.replace(path)
 
-        record('claude', 'approval', claimed='omp')
-        assert agents()['claude']['state'] == 'unknown', 'cross-provider status leaked'
-        record('claude', 'approval', stale=True)
-        assert agents()['claude']['state'] == 'unknown', 'reused PID accepted'
+        record('gemini', 'approval', claimed='omp')
+        assert agents()['gemini']['state'] == 'unknown', 'cross-provider status leaked'
+        record('gemini', 'approval', stale=True)
+        assert agents()['gemini']['state'] == 'unknown', 'reused PID accepted'
+        record('gemini', 'approval')
+        # Claude status comes only from its native helper, never classic hook records.
         record('claude', 'approval')
         # Age alone must never turn a quiet running agent idle.
         record('opencode', 'running', updated_ms=1)
         current = agents()
-        assert current['claude']['state'] == 'approval' and current['claude']['source'] == 'hook'
+        assert current['gemini']['state'] == 'approval' and current['gemini']['source'] == 'hook'
+        assert current['claude']['state'] == 'unknown' and current['claude']['source'] == 'process'
         assert current['opencode']['state'] == 'running' and current['opencode']['source'] == 'plugin'
-        print('PASS provider/start-time isolation and hook/plugin status attribution')
-
-        def emit(event, **extra):
-            destination = temp / 'event.json'
-            result = destination.with_suffix('.result')
-            result.unlink(missing_ok=True)
-            raw = dict(session_id='fixture-claude', hook_event_name=event, **extra)
-            scratch = destination.with_suffix('.tmp')
-            scratch.write_text(json.dumps(raw))
-            scratch.replace(destination)
-            wait_for(result.exists, 'Claude hook did not exit')
-            assert result.read_text() == '0:', 'observer returned a decision or failed'
-
-        for event, extra, expected in [
-            ('UserPromptSubmit', {'prompt': 'PRIVATE PROMPT'}, 'running'),
-            ('PreToolUse', {'tool_name': 'AskUserQuestion', 'tool_input': {'question': 'PRIVATE QUESTION'}}, 'input'),
-            ('PostToolUse', {'tool_name': 'AskUserQuestion'}, 'running'),
-            ('PermissionRequest', {'tool_name': 'Bash', 'tool_input': {'command': 'PRIVATE COMMAND'}}, 'approval'),
-            ('Stop', {}, 'input'),
-        ]:
-            emit(event, **extra)
-            assert agents()['claude']['state'] == expected, (event, agents()['claude'])
-        emit('PreToolUse', agent_id='child', tool_name='Bash')
-        assert agents()['claude']['state'] == 'input', 'subagent overwrote root status'
-        for saved in hook_dir.rglob('*.json'):
-            assert 'PRIVATE' not in saved.read_text(), 'private hook content persisted'
-        print('PASS real Claude hook lifecycle, observer silence, child isolation, and privacy')
+        print('PASS provider/start-time isolation, hook/plugin attribution, native-only Claude status')
 
         # Real Node entry points: process names alone are insufficient.
         gemini = temp / 'node_modules/@google/gemini-cli/dist/index.js'
