@@ -1584,7 +1584,7 @@ Alt+s opens with your configured focus; Alt+d opens with history focused. Each b
 Alt+a selects the agent window at index 0 in the current tmux session, without
 switching projects or opening the chooser. The session must already have window 0.
 
-The configured `messaging.master_project` stays first among visible project headers under every sort mode, including reverse. The tree initially selects the originating client's project, or the current pane's project for a direct launch, when that project is visible. Refreshes preserve your subsequent selection.
+The configured `messaging.master_project` stays first among visible project headers under every sort mode, including reverse. The tree initially selects the originating client's current pane at its most specific visible row (agent, tab, then project), or the current pane's project for a direct launch. Refreshes preserve your subsequent selection.
 
 Alt+Shift+D highlights and expands the Master project inside an open chooser,
 clearing filters without opening a terminal or closing the chooser. Select an

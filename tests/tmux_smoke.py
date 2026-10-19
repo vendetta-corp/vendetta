@@ -64,7 +64,7 @@ def current():
 
 
 def start(expanded=True, width=160, confirm_jumps=None, relative_jumps=False, keys="",
-          origin_client=True, inherited_pane=None):
+          origin_client=True, inherited_pane=None, origin_pane=None):
     global chooser
     confirmation = "" if confirm_jumps is None else f"confirm_jumps = {str(confirm_jumps).lower()}\n"
     relative = "" if relative_jumps is None else f"relative_jumps = {str(relative_jumps).lower()}\n"
@@ -77,12 +77,13 @@ def start(expanded=True, width=160, confirm_jumps=None, relative_jumps=False, ke
         arguments = ["env", f"TMUX_PANE={inherited_pane}", *arguments]
     command = shlex.join(arguments)
     chooser = tmux("new-window", "-P", "-F", "#{pane_id}", "-t", "chooser-home:", "-n", "chooser", command)
-    tmux("switch-client", "-c", client_name, "-t", chooser)
+    # A popup leaves the client on its pane; a direct chooser is the client's pane.
+    tmux("switch-client", "-c", client_name, "-t", origin_pane or chooser)
     tmux("resize-window", "-t", chooser, "-x", str(width), "-y", "44")
     wait_for(lambda: "MUXSCOPE" in screen() and "alpha" in screen(), "chooser did not render")
-    wait_for(lambda: any(line.startswith("│›") and "chooser-home" in line
+    wait_for(lambda: any(line.startswith("│›") and (origin_pane or "chooser-home") in line
                          for line in screen().splitlines()),
-             "chooser did not initially select its originating project")
+             "chooser did not initially select its originating pane or project")
     # Navigation scenarios below start from an explicit, deterministic position.
     key("Home")
 
@@ -140,6 +141,9 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         start(inherited_pane=first)
         key("q")
         print("PASS initial project from direct pane and explicit client over conflicting inherited pane")
+        start(origin_pane=second)
+        key("q")
+        print("PASS initial selection of the popup client's exact pane")
 
 
         start()
