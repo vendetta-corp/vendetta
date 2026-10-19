@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Owned stdio upgrade smoke; build release first, then run with --binary PATH.
 
-No provider agents, prompts, profile edits, or HOME/CODEX_HOME overrides. The
-Rust MCP tests cover a blocked once-only mutation and buffered request fencing.
+An initialized server replaces itself with the upgraded binary on the same
+stdio connection, after finishing any partly received request. Clients such as
+Claude Code do not restart stdio servers. No provider agents, prompts, profile
+edits, or HOME/CODEX_HOME overrides.
 """
 import argparse
 import json
@@ -42,7 +44,7 @@ class Connection:
         assert select.select([self.process.stdout], [], [], remaining)[0], 'MCP did not respond/close'
         return os.read(self.process.stdout.fileno(), 65536)
 
-    def receive(self, request_id):
+    def receive(self, request_id, error=None):
         deadline = time.monotonic() + 5
         while b'\n' not in self.buffer:
             chunk = self.chunk(deadline)
@@ -53,8 +55,14 @@ class Connection:
         response = json.loads(line)
         assert response.get('jsonrpc') == '2.0', response
         assert response.get('id') == request_id, response
+        if error is not None:
+            assert response.get('error', {}).get('code') == error, response
+            return response['error']
         assert 'error' not in response, response
         return response['result']
+
+    def executable(self):
+        return os.stat(f'/proc/{self.process.pid}/exe')
 
     def request(self, method, params=None):
         return self.receive(self.send(method, params))
@@ -123,30 +131,47 @@ def main():
         try:
             subprocess.run(tmux + ['-f', '/dev/null', 'new-session', '-d', '-s', 'upgrade', 'sleep 600'],
                            env=env, check=True, capture_output=True, timeout=10)
-            for label, partial in [('idle', b''), ('partial', b'{"jsonrpc":'),
-                                   ('oversized', b' ' * (1024 * 1024 + 1))]:
-                old = Connection(binary, socket, config, env)
-                connections.append(old)
-                old.initialize()
-                agents = old.request('tools/call', {'name': 'list_agents', 'arguments': {}})
+            # Before initialization nothing can resume: the server exits cleanly.
+            early = Connection(binary, socket, config, env)
+            connections.append(early)
+            replace(binary, source)
+            early.expect_eof()
+            early.close()
+            print('PASS uninitialized connection exits on replacement')
+
+            for label, partial, rest, response_id, code in [
+                ('idle', b'', b'', None, None),
+                ('partial', b'{"jsonrpc":"2.0","id":50,', b'"method":"ping"}\n', 50, None),
+                ('oversized', b' ' * (1024 * 1024 + 1), b'\n', None, -32600),
+            ]:
+                live = Connection(binary, socket, config, env)
+                connections.append(live)
+                live.initialize()
+                agents = live.request('tools/call', {'name': 'list_agents', 'arguments': {}})
                 assert agents['structuredContent']['agents'] == [], agents
+                before = live.executable()
                 if partial:
-                    old.process.stdin.write(partial)
-                    old.process.stdin.flush()
+                    live.process.stdin.write(partial)
+                    live.process.stdin.flush()
                 replace(binary, source)
-                # Leave stdin open: only executable replacement can cause EOF.
-                old.expect_eof()
-                old.close()
-                fresh = Connection(binary, socket, config, env)
-                connections.append(fresh)
-                # A new connection must negotiate anew, not reuse old handles/state.
-                fresh.initialize()
-                agents = fresh.request('tools/call', {'name': 'list_agents', 'arguments': {}})
+                time.sleep(1.2)  # Cross a polling interval with the request still open.
+                if rest:
+                    live.process.stdin.write(rest)
+                    live.process.stdin.flush()
+                    live.receive(response_id, error=code)
+                # The same connection and process continue on the replacement.
+                deadline = time.monotonic() + 5
+                while (live.executable().st_dev, live.executable().st_ino) == (before.st_dev, before.st_ino):
+                    assert time.monotonic() < deadline, 'server did not exec the replacement'
+                    time.sleep(.05)
+                assert live.process.poll() is None
+                assert live.request('ping') == {}
+                agents = live.request('tools/call', {'name': 'list_agents', 'arguments': {}})
                 assert agents['structuredContent']['agents'] == [], agents
-                fresh.process.stdin.close()
-                fresh.expect_eof()
-                fresh.close()
-                print(f'PASS {label}: clean EOF and fresh initialization/list_agents')
+                live.process.stdin.close()
+                live.expect_eof()
+                live.close()
+                print(f'PASS {label}: open request answered, same connection resumes on the replacement')
 
             healthy = Connection(binary, socket, config, env)
             connections.append(healthy)
