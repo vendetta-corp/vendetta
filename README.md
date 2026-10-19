@@ -1223,8 +1223,8 @@ or replays the receipt.
 
 Send a photo or JPEG/PNG/WebP image document with an optional caption. Muxscope
 checks downloaded format headers and dimensions, with limits of **8 MiB per image**
-and **64 million pixels**. For non-native providers, the acknowledgement explicitly
-identifies file/path delivery rather than claiming a native attachment. Cached
+and **64 million pixels**. Non-native providers receive a private file path that
+the agent opens with its own image/file tool; Telegram shows no extra notice. Cached
 files have private permissions, random names, a 24-hour retention period, and a
 128 MiB/256-file limit; a full cache rejects new files rather than deleting fresh
 ones. Photo captions are never interpreted as messaging commands.
