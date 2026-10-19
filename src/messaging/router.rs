@@ -4099,7 +4099,6 @@ impl Router {
                 album_reply_transcripts.push((number + 1, result));
             }
         }
-        let mut file_delivery = false;
         let text = voice_transcript.as_deref().unwrap_or(text);
         let mut prompt = text.to_owned();
         if update.media_group_id.is_some() {
@@ -4291,7 +4290,6 @@ impl Router {
                     if prompt.is_empty() { "" } else { "\n\n" },
                     serde_json::to_string(&path)?
                 );
-                file_delivery = true;
             }
         }
         if let Some(transcript) = reply_transcript {
@@ -4378,9 +4376,6 @@ impl Router {
                 &update.destination,
                 &format!("Voice message sent to agent:\n\n{transcript}"),
             )?;
-        }
-        if file_delivery {
-            self.notice(&update.destination, "Photo and caption delivered as a private local file reference, not a native attachment. The agent must open it with its own image/file tool; the file expires after 24 hours.")?;
         }
         Ok(())
     }
