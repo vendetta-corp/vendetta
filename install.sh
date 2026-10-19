@@ -14,6 +14,30 @@ install_binary() (
     mv -fT -- "$temporary" "$destination"
 )
 
+# Keep the always-on schedule worker on the newly installed binary. An existing
+# unit (and its PATH) is preserved; a new one captures the installer's PATH.
+install_schedule_service() (
+    set -euo pipefail
+    local template="$1" unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+    local unit="$unit_dir/muxscope-schedule.service"
+    if ! command -v systemctl >/dev/null 2>&1 || ! systemctl --user show-environment >/dev/null 2>&1; then
+        printf 'No systemd user manager; start the scheduler with: muxscope schedule start\n'
+        return 0
+    fi
+    if [[ ! -e "$unit" ]]; then
+        mkdir -p -- "$unit_dir"
+        awk -v line="Environment=\"PATH=${PATH//%/%%}\"" \
+            '/^# Provider executables/ { print line; skip = 1; next } skip && /^#/ { next } { skip = 0; print }' \
+            "$template" >"$unit"
+    fi
+    systemctl --user daemon-reload
+    systemctl --user enable muxscope-schedule.service >/dev/null
+    # Stop a worker started outside the service so the unit can own the lock.
+    "$HOME/.local/bin/muxscope" --socket "/tmp/tmux-$(id -u)/default" schedule stop >/dev/null || true
+    systemctl --user restart muxscope-schedule.service
+    printf 'Restarted muxscope-schedule.service on the installed binary.\n'
+)
+
 main() {
     set -euo pipefail
     local project_dir config_path
@@ -24,6 +48,7 @@ main() {
     install_binary target/release/muxscope "$HOME/.local/bin/muxscope"
     install -m 755 integrations/muxscope-aider "$HOME/.local/bin/muxscope-aider"
     install -m 755 integrations/claude-master "$HOME/.local/bin/claude-master"
+    install_schedule_service integrations/muxscope-schedule.service
     config_path="${XDG_CONFIG_HOME:-$HOME/.config}/muxscope/config.toml"
     if [ ! -e "$config_path" ]; then
         install -m 644 config.example.toml "$config_path"
