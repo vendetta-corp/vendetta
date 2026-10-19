@@ -66,6 +66,22 @@ HEIC_CAPTIONS = [f'OWNED_HEIC_CAPTION_{index} literal #{{pane_id}}; "quoted"\nli
 VOICE_TRANSCRIPT = 'OWNED_FORWARDED_VOICE_TRANSCRIPT literal #{pane_id}'
 
 
+def wait_client(client, master, timeout=5):
+    """Drain the client's terminal so its detach output cannot block its exit."""
+    deadline = time.monotonic() + timeout
+    while client.poll() is None:
+        if time.monotonic() > deadline:
+            raise subprocess.TimeoutExpired(client.args, timeout)
+        if master is not None and select.select([master], [], [], .05)[0]:
+            try:
+                os.read(master, 65536)
+            except OSError:
+                time.sleep(.05)
+        else:
+            time.sleep(.05)
+    return client.returncode
+
+
 def tiny_png(index):
     """Distinct valid one-pixel RGB originals, with no imaging dependency."""
     def chunk(kind, body):
@@ -1367,7 +1383,7 @@ def main():
                     tmux + ['list-panes', '-a', '-F', '#{pane_id}'], env=env, text=True).splitlines(),
                     'Owned chooser did not exit')
                 subprocess.run(tmux + ['detach-client', '-t', client_name], env=env, check=True)
-                client.wait(timeout=5)
+                wait_client(client, master)
                 client = None
                 print('PASS actual chooser confirmation names exact topic; worker deletes only after exit; '
                       'history removed, provider files and unselected shell retained')
@@ -1643,6 +1659,7 @@ def main():
                                for row in project_menu['reply_markup']['inline_keyboard']
                                for button in row), 'Physical managed storage leaked into project choices'
                 click('wizard-project')
+                click('OMP')  # The reader profile is an OMP profile.
                 click('reader')
                 launch_menu = wait_for(lambda: menu('Start'), 'Launch confirmation missing')
                 inject(confirmation=launch_menu, choice='Start', owner=43)
@@ -1698,6 +1715,7 @@ def main():
                 thread_id = master_topic
                 inject('/session')
                 click('wizard-project')
+                click('OMP')  # The reader profile is an OMP profile.
                 click('reader')
                 click('Start')
                 sibling = wait_for(lambda: next((a for a in status().get('agents', [])
@@ -1716,6 +1734,7 @@ def main():
                 inject('/session')
                 click('Type project/path')
                 inject(str(root / 'free-project'))
+                click('OMP')  # The reader profile is an OMP profile.
                 click('reader')
                 click('Start')
                 free_agent = wait_for(lambda: wizard_agent('free-project'), 'Free-typed project did not launch')
@@ -1786,6 +1805,7 @@ def main():
                                             'Automatic timeout did not release new-message entry')
                 inject(confirmation=idle_menu, choice='Cancel')
                 inject(confirmation=replacement_menu, choice='wizard-project')
+                click('OMP')  # The reader profile is an OMP profile.
                 click('reader')
                 click('Cancel')
                 assert len(model_requests) == baseline + 2, 'Timed-out prompt was submitted'
@@ -1808,6 +1828,7 @@ def main():
                                           'New message stayed trapped in expired draft')
                     inject(confirmation=old_menu, choice='Cancel')
                     inject(confirmation=fresh_menu, choice='wizard-project')
+                    click('OMP')  # The reader profile is an OMP profile.
                     click('reader')
                     click('Cancel')
                     assert {a['process_key'] for a in status()['agents']} == recovery_agents
@@ -1839,6 +1860,7 @@ def main():
                     assert len(model_requests) == before_requests, 'Picker submitted first message'
                     assert menu('Yes', destination) is None, 'Asked about prompt before launch'
                     inject(confirmation=picker, choice='wizard-project')
+                    click('OMP')  # The reader profile is an OMP profile.
                     click('reader')
                     assert len(model_requests) == before_requests, 'Profile selection submitted prompt'
                     assert menu('Yes', destination) is None, 'Asked about prompt before Start'
@@ -2066,7 +2088,7 @@ def main():
                 subprocess.run(tmux + ['detach-client', '-s', 'chooser-home'], env=env,
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
                 client.terminate()
-                client.wait(timeout=5)
+                wait_client(client, master)
             for descriptor in (master, slave):
                 if descriptor is not None:
                     os.close(descriptor)
