@@ -163,8 +163,12 @@ pub(crate) fn verify_helper(helper: u32, root: u32, start: &str) -> Result<()> {
     );
     let ours = fs::metadata("/proc/self/exe")?;
     let theirs = fs::metadata(format!("/proc/{helper}/exe"))?;
+    // Reinstalling replaces the binary at the same path; long-lived workers and
+    // restarted helpers then run different inodes of the same installation.
     ensure!(
-        ours.dev() == theirs.dev() && ours.ino() == theirs.ino(),
+        (ours.dev() == theirs.dev() && ours.ino() == theirs.ino())
+            || installation(&fs::read_link("/proc/self/exe")?)
+                == installation(&fs::read_link(format!("/proc/{helper}/exe"))?),
         "Helper executable mismatch"
     );
     ensure!(
@@ -172,6 +176,13 @@ pub(crate) fn verify_helper(helper: u32, root: u32, start: &str) -> Result<()> {
         "Helper lifetime changed"
     );
     Ok(())
+}
+
+/// The installed path of a running executable, including one replaced since start.
+fn installation(link: &Path) -> &Path {
+    link.to_str()
+        .and_then(|link| link.strip_suffix(" (deleted)"))
+        .map_or(link, Path::new)
 }
 
 /// Native markers remain after helper death so classic Stop cannot resurrect Idle.
@@ -1170,6 +1181,20 @@ pub(crate) fn run() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn replaced_installation_keeps_its_path_identity() {
+        let installed = Path::new("/home/user/.local/bin/muxscope");
+        assert_eq!(installation(installed), installed);
+        assert_eq!(
+            installation(Path::new("/home/user/.local/bin/muxscope (deleted)")),
+            installed
+        );
+        assert_ne!(
+            installation(Path::new("/tmp/other/muxscope (deleted)")),
+            installed
+        );
+    }
+
     fn host() -> Host {
         Host {
             identity: Identity {
