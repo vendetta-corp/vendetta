@@ -1,0 +1,136 @@
+#!/usr/bin/env python3
+"""Run the native Claude Code master; Muxscope owns messaging.
+
+Usage: claude-master [--mcp-config PATH] [--prompt-file PATH] [CLAUDE ARGS...]
+
+The working directory is the Master workspace (Muxscope's master_start.cwd).
+Unrecognized arguments, such as --dangerously-skip-permissions or --model,
+are passed to claude literally. --resume PATH_OR_ID selects an exact
+conversation; otherwise the newest allowed conversation in the workspace resumes.
+"""
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import sys
+
+
+def conversation_key(socket, session_id):
+    parts = (socket, 'claude', session_id)
+    return 'muxscope:conversation:v1/' + '/'.join(
+        f'{len(part.encode())}:{part}' for part in parts)
+
+
+def transcript_session(path, workspace):
+    """Read only bounded leading records for the session ID and cwd."""
+    with path.open() as stream:
+        for _ in range(64):
+            line = stream.readline(65537)
+            if not line or len(line) > 65536:
+                return None
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                return None
+            if 'cwd' in entry:
+                if entry.get('cwd') != str(workspace) or entry.get('isSidechain'):
+                    return None
+                session = entry.get('sessionId')
+                return session if isinstance(session, str) and session == path.stem else None
+    return None
+
+
+def session_arguments(projects, workspace, state_dir, socket, explicit=None):
+    """Select an exact allowed conversation; never resume a tombstone."""
+    bound = set()
+    excluded = set()
+    for path in state_dir.glob('messaging-*.json'):
+        state = json.loads(path.read_text())
+        if state.get('version') != 1 or not isinstance(state.get('topics'), list):
+            raise ValueError('Unsupported messaging checkpoint')
+        for topic in state['topics']:
+            if topic.get('provider') != 'claude':
+                continue
+            key = topic['conversation_key']
+            if topic.get('deleted') or topic.get('superseded'):
+                excluded.add(key)
+            else:
+                bound.add(key)
+    # Claude stores a workspace's transcripts in a directory named after its
+    # path with separators escaped; each record's cwd is still verified.
+    def letters(value):
+        return re.sub(r'[^A-Za-z0-9]', '', value)
+    directories = [path for path in projects.glob('*') if letters(path.name) == letters(str(workspace))]
+    paths = [path for directory in directories for path in directory.glob('*.jsonl')]
+    if explicit is not None:
+        if explicit.endswith('.jsonl'):
+            paths = [Path(explicit)]
+            if not paths[0].is_absolute() or not paths[0].is_file():
+                raise ValueError('Explicit master resume requires an existing session')
+        else:
+            paths = [path for path in paths if path.stem == explicit]
+    candidates = []
+    for path in paths:
+        session = transcript_session(path, workspace)
+        if session is None:
+            continue
+        key = conversation_key(socket, session)
+        if key not in excluded:
+            candidates.append((key in bound, path.stat().st_mtime_ns, session))
+    if explicit is not None and not candidates:
+        raise ValueError('Explicit master resume does not identify an allowed conversation in this workspace')
+    return ['--resume', max(candidates)[2]] if candidates else []
+
+
+def option(arguments, name):
+    if name not in arguments:
+        return arguments, None
+    index = arguments.index(name)
+    if arguments.count(name) != 1 or index + 1 >= len(arguments):
+        raise ValueError(f'Expected exactly one {name} value')
+    return arguments[:index] + arguments[index + 2:], arguments[index + 1]
+
+
+def main():
+    os.umask(0o077)
+    home = Path.home()
+    data_dir = Path(os.environ.get('XDG_DATA_HOME', str(home / '.local/share'))) / 'muxscope'
+    config_dir = Path(os.environ.get('XDG_CONFIG_HOME', str(home / '.config'))) / 'muxscope'
+    state_dir = Path(os.environ.get('XDG_STATE_HOME', str(home / '.local/state')))
+    extra, mcp_config = option(sys.argv[1:], '--mcp-config')
+    extra, prompt_file = option(extra, '--prompt-file')
+    extra, explicit = option(extra, '--resume')
+    mcp_config = Path(mcp_config) if mcp_config else data_dir / 'claude-master/mcp.json'
+    prompt_file = Path(prompt_file) if prompt_file else config_dir / 'master-prompt.md'
+    workspace = Path.cwd()
+    if not mcp_config.is_absolute() or not mcp_config.is_file():
+        raise RuntimeError('Master MCP configuration is not installed')
+    if not prompt_file.is_file():
+        raise RuntimeError('Master prompt file is missing')
+    args = json.loads(mcp_config.read_text())['mcpServers']['muxscope']['args']
+    socket = str(Path(args[args.index('--socket') + 1]).resolve())
+    lock = (mcp_config.parent / 'master.lock').open('a')
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        print('The dedicated master is already running.', file=sys.stderr)
+        return 73
+    resume = session_arguments(
+        home / '.claude/projects', workspace, state_dir / 'muxscope/notifications', socket, explicit)
+    # --mcp-config is variadic: the following flag terminates its values.
+    # Rebuild the system prompt on resume so prompt edits take effect.
+    command = ['claude', '--mcp-config', str(mcp_config), '--strict-mcp-config',
+               '--append-system-prompt-file', str(prompt_file),
+               '--system-prompt-snapshot', 'off', *resume, *extra]
+    # Claude replaces this process and keeps the singleton lock for its lifetime.
+    os.set_inheritable(lock.fileno(), True)
+    os.execvp(command[0], command)
+
+
+if __name__ == '__main__':
+    try:
+        sys.exit(main())
+    except (RuntimeError, OSError, ValueError, KeyError, IndexError) as error:
+        print(f'Master startup failed: {error}', file=sys.stderr)
+        sys.exit(1)

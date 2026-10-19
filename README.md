@@ -1472,16 +1472,30 @@ muxscope --socket /absolute/tmux.sock install-master-mcp \
   --path "$HOME/.local/share/muxscope/claude-master/mcp.json"
 ```
 
-Use the printed argument vector as `[messaging.master_start].command` and set
-its `cwd` to an existing workspace. Configure `messaging.socket` to the same
-socket. The native `--strict-mcp-config --mcp-config` launch loads this Muxscope
-server without modifying Claude's global MCP settings.
+`install.sh` installs `~/.local/bin/claude-master` and, when absent,
+`~/.config/muxscope/master-prompt.md`. Configure the Master:
 
-The installer refuses existing files and unsafe paths. It preserves login,
-trust, and permission policy; it does not add approval-bypass flags. Start with
-`muxscope master-start` and inspect Claude's `/mcp` screen. Provider approvals
-remain local. Claude Master uses the same transcript delivery, native questions,
-navigation, and exact restore paths as Claude workers; reset stays local-only.
+```toml
+[messaging.master_start]
+cwd = "/home/you/.local/share/muxscope/master"
+command = ["/home/you/.local/bin/claude-master", "--dangerously-skip-permissions"]
+```
+
+The launcher runs native `claude` with only this Muxscope MCP server
+(`--strict-mcp-config`) and appends the prompt file to Claude's system prompt,
+rebuilt on every start so edits take effect. It resumes the newest conversation
+in `cwd`, preferring conversations bound to messaging on the MCP socket, and
+never resumes deleted or superseded ones. One Master runs at a time.
+`--mcp-config PATH` and `--prompt-file PATH` override the defaults above;
+`--resume ID` selects an exact conversation; other arguments, such as
+`--dangerously-skip-permissions` or `--model`, are passed to `claude` literally.
+
+Claude reads `AGENTS.md`/`CLAUDE.md` from `cwd` and its parents, and skills from
+`~/.claude/skills`. The installer refuses existing MCP files and unsafe paths and
+does not change login, trust, or permission policy. Start with
+`muxscope master-start` and inspect Claude's `/mcp` screen. Claude Master uses the
+same transcript delivery, native questions, navigation, and exact restore paths
+as Claude workers; reset stays local-only.
 
 #### Optional dedicated OMP Master
 
