@@ -547,6 +547,8 @@ struct App {
     offset: usize,
     height: usize,
     expanded: HashMap<String, bool>,
+    // Native Agents windows holding several panes expand by default with tabs.
+    agent_windows: HashSet<String>,
     tags: HashSet<String>,
     query: String,
     agent_filter: View,
@@ -713,6 +715,7 @@ impl App {
             offset: 0,
             height: 20,
             expanded: HashMap::new(),
+            agent_windows: HashSet::new(),
             tags: HashSet::new(),
             query: String::new(),
             agent_filter: config.view,
@@ -1238,13 +1241,14 @@ impl App {
         }
         *self.expanded.get(key).unwrap_or(&match self.config.expand {
             Expand::Sessions => false,
-            Expand::Tabs => session,
+            Expand::Tabs => session || self.agent_windows.contains(key),
             Expand::Panes => true,
         })
     }
 
     fn rebuild(&mut self) {
         let old = self.rows.get(self.selected).map(|r| r.key.clone());
+        self.agent_windows.clear();
         let mut project_keys: HashMap<&str, String> = self
             .panes
             .iter()
@@ -1559,13 +1563,13 @@ impl App {
                 };
                 let p = &self.panes[representative];
                 let key = format!("{}\x1f{:?}/{}", session, p.server, p.window);
-                if matches!(self.config.expand, Expand::Tabs)
-                    && !self.expanded.contains_key(&key)
+                // A single native agent is already exactly targeted by its tab row.
+                if window.len() > 1
                     && window
                         .iter()
                         .any(|i| self.panes[*i].managed_project.is_some())
                 {
-                    self.expanded.insert(key.clone(), true);
+                    self.agent_windows.insert(key.clone());
                 }
                 let title = titles(window.iter().flat_map(|i| &self.panes[*i].agents));
                 rows.push(Row {
@@ -2712,19 +2716,31 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                                     app.panes.iter().find(|pane| pane.location() == target)
                             {
                                 let project = project_key(pane.project(), &app.panes);
-                                app.expanded.insert(project.clone(), true);
-                                app.expanded.insert(
-                                    format!("{project}\x1f{:?}/{}", pane.server, pane.window),
-                                    true,
-                                );
-                                app.rebuild();
-                                app.selected = app
-                                    .rows
+                                let siblings = app
+                                    .panes
                                     .iter()
-                                    .position(|row| {
-                                        row.kind == Kind::Pane
+                                    .filter(|other| {
+                                        other.server == pane.server
+                                            && other.session == pane.session
+                                            && other.window == pane.window
+                                    })
+                                    .count();
+                                app.expanded.insert(project.clone(), true);
+                                if siblings > 1 {
+                                    app.expanded.insert(
+                                        format!("{project}\x1f{:?}/{}", pane.server, pane.window),
+                                        true,
+                                    );
+                                }
+                                app.rebuild();
+                                let exact = |kind| {
+                                    app.rows.iter().position(|row: &Row| {
+                                        row.kind == kind
                                             && row.target(&app.panes).as_ref() == Some(&target)
                                     })
+                                };
+                                app.selected = exact(Kind::Pane)
+                                    .or_else(|| exact(Kind::Window))
                                     .unwrap_or(app.selected);
                                 app.launched_target = None;
                                 app.keep_visible();
@@ -4795,6 +4811,42 @@ mod tests {
                 .iter()
                 .any(|row| row.kind == Kind::Pane && row.parent.as_ref() == Some(&window))
         );
+    }
+
+    #[test]
+    fn single_native_agent_is_targeted_by_its_collapsed_tab() {
+        let mut app = App::new(Config {
+            view: View::All,
+            expand: Expand::Tabs,
+            ..Config::default()
+        });
+        let mut agent = panes().remove(0);
+        agent.managed_project = Some("project".into());
+        agent.window = "@20".into();
+        agent.window_name = "Agents".into();
+        agent.window_index = 0;
+        app.panes = vec![agent];
+        app.rebuild();
+        assert!(!app.rows.iter().any(|row| row.kind == Kind::Pane));
+        let window = app
+            .rows
+            .iter()
+            .find(|row| row.kind == Kind::Window)
+            .unwrap();
+        assert!(!app.is_expanded(&window.key));
+        assert_eq!(window.target(&app.panes), Some(app.panes[0].location()));
+        let mut second = app.panes[0].clone();
+        second.id = "%21".into();
+        second.index = 1;
+        app.panes.push(second);
+        app.rebuild();
+        assert_eq!(
+            app.rows.iter().filter(|row| row.kind == Kind::Pane).count(),
+            2
+        );
+        app.panes.pop();
+        app.rebuild();
+        assert!(!app.rows.iter().any(|row| row.kind == Kind::Pane));
     }
 
     #[test]
