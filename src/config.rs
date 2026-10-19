@@ -425,8 +425,21 @@ mod tests {
     }
 
     #[test]
+    fn harness_default_provider_is_claude_and_configurable() {
+        let config: Config = toml::from_str("").unwrap();
+        assert_eq!(config.harnesses.default, "claude");
+        for provider in crate::harnesses::LAUNCHABLE {
+            let config: Config =
+                toml::from_str(&format!("[harnesses]\ndefault = \"{provider}\"")).unwrap();
+            assert_eq!(config.harnesses.default, provider);
+        }
+    }
+
+    #[test]
     fn harness_unknown_fields_and_invalid_types_are_rejected() {
         for source in [
+            "[harnesses]\ndefault = \"gemini\"",
+            "[harnesses]\ndefault = \"Claude\"",
             "[harnesses.unknown]\nargs = []",
             "[harnesses.gemini]\nargs = []",
             "[harnesses.aider]\nargs = []",

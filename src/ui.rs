@@ -944,7 +944,7 @@ impl App {
             cron: Some("0 9 * * *".into()),
             at: None,
             enabled: true,
-            provider: "codex".into(),
+            provider: crate::harnesses::default_provider().into(),
             session_id: None,
             session_file: None,
             cwd: String::new(),
@@ -3403,15 +3403,7 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                             std::env::current_dir()?.to_string_lossy().into_owned(),
                         )
                     };
-                    let provider = app
-                        .selected_entry()
-                        .map(|entry| entry.provider.as_str())
-                        .or_else(|| {
-                            app.selected_pane()
-                                .and_then(|pane| pane.agents.first())
-                                .map(|agent| agent.provider.as_str())
-                        })
-                        .unwrap_or("codex");
+                    let provider = crate::harnesses::default_provider();
                     let mut dialog = crate::launch_ui::Dialog::new(
                         project,
                         cwd,

@@ -498,6 +498,8 @@ capability-profile launches, history/Telegram restores, and scheduled launches/r
 Configure each launchable harness independently. These are the defaults:
 
 ```toml
+[harnesses]
+default = "claude"
 [harnesses.codex]
 args = ["--dangerously-bypass-approvals-and-sandbox"]
 [harnesses.omp]
@@ -508,6 +510,10 @@ args = ["--dangerously-skip-permissions"]
 args = []
 env = { OPENCODE_PERMISSION = '"allow"' }
 ```
+
+`default` is the provider preselected for new agents and schedules in the TUI,
+used by MCP `create_agent` when `provider` is omitted (a `session_profile`
+provider takes precedence), and listed first in the Telegram session chooser.
 
 `args` accepts arbitrary native argument tokens, forwarded literally without shell
 expansion or flag translation. For example:

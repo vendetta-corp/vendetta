@@ -123,7 +123,9 @@ def main():
             wait(lambda: 'New agent' in screen() and 'Project: alpha' in screen(), 'new agent did not seed project')
             key('Escape')
             assert not records(), 'cancel launched a provider'
-            key('n', 'Right')
+            key('n')
+            wait(lambda: 'Provider: claude' in screen(), 'configured default provider not preselected')
+            key('Left')
             wait(lambda: 'Provider: omp' in screen(), 'provider selection failed')
             key('Tab', 'Tab')
             replace(str(root), str(cwd))
