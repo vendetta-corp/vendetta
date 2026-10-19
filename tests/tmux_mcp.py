@@ -178,8 +178,38 @@ with open(received, 'ab', buffering=0) as log:
             break
         log.write(data)
 '''
+        # Claude status is accepted only from a native helper that is a direct
+        # child of the provider process, so the Claude fixture runs a real one.
+        native_claude = f'''
+if provider == 'claude':
+    import http.client, json, socket, subprocess, threading, time
+    bridge = subprocess.Popen([{str(BINARY)!r}, 'claude-bridge'], stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    bridge.stdin.write(json.dumps(dict(v=1, session_id='fixture-claude', cwd=os.getcwd())) + '\\n')
+    bridge.stdin.flush()
+    control = json.loads(bridge.stdout.readline())['control_socket']
+    def report():
+        sequence = 0
+        while True:
+            sequence += 1
+            body = json.dumps(dict(v=1, seq=sequence, session_id='fixture-claude', cwd=os.getcwd(), state='idle',
+                                   can_submit=True, question=None, todos=None, todos_supported=False)).encode()
+            try:
+                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+                    connection.settimeout(2)
+                    connection.connect(control)
+                    connection.sendall(('POST /state HTTP/1.1\\r\\nContent-Length: ' + str(len(body)) + '\\r\\n\\r\\n').encode() + body)
+                    response = http.client.HTTPResponse(connection)
+                    response.begin()
+                    response.read()
+            except OSError:
+                pass
+            time.sleep(.5)
+    threading.Thread(target=report, daemon=True).start()
+'''
         fixture.write_text('import ctypes, os, sys, tty\n'
-                           'provider, received = sys.argv[1:]\n' + raw_body)
+                           'provider, received = sys.argv[1:]\n'
+                           'ctypes.CDLL(None).prctl(15, provider.encode(), 0, 0, 0)\n' + native_claude + raw_body)
         # Each executable is a real harmless file, not a symlink whose basename
         # changes when provider resolution canonicalizes it.
         for provider in PROVIDERS[:4]:
@@ -529,7 +559,8 @@ while True:
                 print('PASS exact literal prompt/Enter, waiting input, guarded states, interrupt, unrelated panes')
 
                 native_directory = hooks / 'interactive'
-                native_directory.mkdir(mode=0o700)
+                native_directory.mkdir(mode=0o700, exist_ok=True)
+                assert native_directory.stat().st_mode & 0o777 == 0o700
                 native_socket = native_directory / (
                     f'omp-{records["omp"]["pid"]}-{records["omp"]["process_start"]}.sock'
                 )
@@ -631,7 +662,17 @@ while True:
                     assert Path(launch['received']).read_bytes() == b'', 'creation sent an unsolicited prompt'
                     public_input = {name: path.read_bytes() for name, path in logs.items()}
                     text = f'exact native input for {provider}'
-                    assert call('send_message', {'id': discovered['id'], 'text': text})['submitted']
+                    sent = call('send_message', {'id': discovered['id'], 'text': text})
+                    if provider == 'claude':
+                        # Claude input uses only its native Mod API; this fixture has no helper.
+                        assert not sent['submitted'] and sent['rejected'], sent
+                        time.sleep(.5)
+                        assert Path(launch['received']).read_bytes() == b'', 'Claude input fell back to the terminal'
+                        call('create_agent', {'provider': provider, 'cwd': str(workdir), 'project': project,
+                                              'new_session_name': project}, error=True)
+                        assert len(launches()) == count + 1, 'removed placement field launched another process'
+                        continue
+                    assert sent['submitted'], sent
                     expected_native = b'\x1b[200~' + text.encode() + b'\x1b[201~\r'
                     wait_for(lambda: Path(launch['received']).read_bytes() == expected_native,
                              'Input did not reach the exact native terminal')
@@ -740,7 +781,7 @@ while True:
                     if agent['session_id'] in {case['session_id'] for case in message_cases}
                 }
                 assert len(message_agents) == len(message_cases), message_agents
-                unsupported = call('read_agent_messages', {'id': by_provider['claude']['id']})
+                unsupported = call('read_agent_messages', {'id': by_provider['opencode']['id']})
                 assert unsupported['supported'] is False
                 assert unsupported['messages'] == [] and unsupported['untrusted'] is True, unsupported
 
@@ -871,22 +912,29 @@ while True:
 
                 transcript = workdir / 'omp session ; literal.jsonl'
                 transcript.write_text('owned transcript sentinel\n')
-                cases = [('codex', '', ['resume', 'archive-codex']),
+                # Claude resumes only UUID-shaped native session IDs.
+                archive_ids = dict(codex='archive-codex', omp='archive-omp', opencode='archive-opencode',
+                                   claude='a7c41e00-0000-4000-8000-00000000c1a0')
+                # An owned transcript outside provider roots, never ~/.claude.
+                claude_transcript = custom_sessions / f"{archive_ids['claude']}.jsonl"
+                claude_transcript.write_text(json.dumps(dict(
+                    type='user', isSidechain=False, sessionId=archive_ids['claude'], cwd=str(workdir))) + '\n')
+                cases = [('codex', '', ['resume', archive_ids['codex']]),
                          ('omp', str(transcript), ['--resume', str(transcript)]),
-                         ('claude', '', ['--resume', 'archive-claude']),
-                         ('opencode', '', ['--session', 'archive-opencode'])]
+                         ('claude', str(claude_transcript), ['--resume', str(claude_transcript)]),
+                         ('opencode', '', ['--session', archive_ids['opencode']])]
                 archives = []
                 for index, (provider, session_file, _) in enumerate(cases):
                     archives.append(dict(server=server, pane='%99999', tmux_session='$99999',
                                          provider=provider, pid=42424400 + index, process_start='0',
-                                         session_id=f'archive-{provider}', cwd=str(workdir), session_file=session_file,
+                                         session_id=archive_ids[provider], cwd=str(workdir), session_file=session_file,
                                          state='idle', detail='Fixture archive', updated_ms=int(time.time()*1000),
                                          title=f'Archived {provider}', project=f'resumed-{provider}', tab='0: archive'))
                 atomic_json(history / 'fixtures.json', archives)
                 entries = call('list_history')['entries']
                 preserved_windows = manual_windows()
                 for provider, _, argv in cases:
-                    archived = next(entry for entry in entries if entry['session_id'] == f'archive-{provider}')
+                    archived = next(entry for entry in entries if entry['session_id'] == archive_ids[provider])
                     assert archived['exited'], archived
                     count = len(launches())
                     result = call('resume_agent', {'id': archived['id']})
@@ -975,11 +1023,18 @@ while True:
                             assert Path(launch['received']).read_bytes() == b'', 'configured create replayed input'
 
                         identity = f'configured-resume-{selected}-{mode}'
-                        archived = dict(archives[index], session_id=identity, session_file='',
+                        session_id, session_file = identity, ''
+                        if selected == 'claude':
+                            session_id = f'c0f1a000-0000-4000-8000-{case_index:012x}'
+                            resume_transcript = custom_sessions / f'{session_id}.jsonl'
+                            resume_transcript.write_text(json.dumps(dict(
+                                type='user', isSidechain=False, sessionId=session_id, cwd=str(workdir))) + '\n')
+                            session_file = str(resume_transcript)
+                        archived = dict(archives[index], session_id=session_id, session_file=session_file,
                                         pid=42425000 + case_index, project=identity)
                         atomic_json(history / f'{identity}.json', [archived])
                         entry = next(entry for entry in call('list_history')['entries']
-                                     if entry['session_id'] == identity)
+                                     if entry['session_id'] == session_id)
                         assert entry['exited'], entry
                         count = len(launches())
                         restored = call('resume_agent', {'id': entry['id']})
@@ -987,7 +1042,8 @@ while True:
                                           'configured exact resume did not launch')
                         configured_panes.append(restored)
                         resume_args = ['resume' if selected == 'codex' else
-                                       '--session' if selected == 'opencode' else '--resume', identity]
+                                       '--session' if selected == 'opencode' else '--resume',
+                                       session_file or identity]
                         assert_native_launch(launch, selected, resume_args, native_args=native_args,
                                              native_env=native_env, inherited_permission=inherited_permission)
                         assert launch['fixture_env'] == expected_env, launch
