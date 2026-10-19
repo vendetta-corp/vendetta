@@ -670,7 +670,8 @@ impl Tmux {
     }
 
     pub fn focus_master(&self, client: Option<&str>, project: &str) -> Result<()> {
-        let panes = self.raw_panes()?;
+        let mut panes = self.panes()?;
+        crate::codex::Monitor::default().refresh(&mut panes);
         let target = master_target(&panes, project)?;
         self.open(client, &target)
     }
@@ -1330,16 +1331,23 @@ fn visible_in_clients(clients: &str, window: &str, pane: &str) -> Result<bool> {
 }
 
 /// Switch to the configured project's selected terminal without choosing an agent.
+/// The exact pane running the Master agent, never merely the project's
+/// selected terminal. A linked pane prefers its membership in the project session.
 fn master_target(panes: &[Pane], project: &str) -> Result<TerminalRef> {
-    let mut candidates = panes.iter().filter(|pane| {
-        !pane.dead && pane.project() == project && pane.window_active && pane.active
-    });
+    let candidates: Vec<_> = panes
+        .iter()
+        .filter(|pane| !pane.dead && pane.project() == project && !pane.agents.is_empty())
+        .collect();
     let first = candidates
-        .next()
-        .with_context(|| format!("Master project {project:?} is not available"))?;
+        .iter()
+        .find(|pane| pane.session_name == project)
+        .or_else(|| candidates.first())
+        .with_context(|| format!("The Master agent is not running in project {project:?}"))?;
     ensure!(
-        candidates.all(|pane| pane.server == first.server && pane.id == first.id),
-        "Master project {project:?} has multiple active terminals"
+        candidates
+            .iter()
+            .all(|pane| pane.server == first.server && pane.id == first.id),
+        "Master project {project:?} has multiple agent terminals"
     );
     Ok(first.location())
 }
@@ -2139,29 +2147,9 @@ mod tests {
     }
 
     #[test]
-    fn master_focus_preserves_selected_terminal_regardless_of_agents() {
-        let mut public = master_pane();
-        public.active = true;
-        public.window_active = true;
-        assert_eq!(
-            master_target(&[public.clone()], "configured-master").unwrap(),
-            public.location()
-        );
-        assert!(master_target(&[public.clone()], "other").is_err());
-        let mut managed = public.clone();
-        managed.id = "%9".into();
-        managed.managed_project = Some("configured-master".into());
-        managed.active = false;
-        assert_eq!(
-            master_target(&[public.clone(), managed.clone()], "configured-master").unwrap(),
-            public.location()
-        );
-        let mut duplicate = managed.clone();
-        duplicate.id = "%10".into();
-        duplicate.active = true;
-        assert!(master_target(&[public.clone(), duplicate], "configured-master").is_err());
-        public.agents.push(Agent {
-            provider: "omp".into(),
+    fn master_focus_targets_the_master_agent_not_the_selected_terminal() {
+        let agent = Agent {
+            provider: "claude".into(),
             title: "Existing Master".into(),
             pid: 100,
             session_id: "master-thread".into(),
@@ -2170,23 +2158,37 @@ mod tests {
             updated_ms: 1,
             source: "hook".into(),
             question_pending: false,
-        });
+        };
+        let mut shell = master_pane();
+        shell.active = true;
+        shell.window_active = true;
+        assert!(master_target(&[shell.clone()], "configured-master").is_err());
+        let mut master = shell.clone();
+        master.id = "%9".into();
+        master.window = "@9".into();
+        master.managed_project = Some("configured-master".into());
+        master.active = false;
+        master.window_active = false;
+        master.agents.push(agent);
+        let panes = [shell.clone(), master.clone()];
         assert_eq!(
-            master_target(&[public.clone(), managed.clone()], "configured-master").unwrap(),
-            public.location()
+            master_target(&panes, "configured-master").unwrap(),
+            master.location()
         );
-        managed.agents = public.agents.clone();
+        assert!(master_target(&panes, "other").is_err());
+        // A linked membership of the same pane is the same Master.
+        let mut linked = master.clone();
+        linked.session = "$2".into();
+        linked.session_name = "elsewhere".into();
         assert_eq!(
-            master_target(&[public.clone(), managed.clone()], "configured-master").unwrap(),
-            public.location()
+            master_target(&[linked.clone(), master.clone()], "configured-master").unwrap(),
+            master.location()
         );
-        managed.dead = true;
-        assert_eq!(
-            master_target(&[public.clone(), managed], "configured-master").unwrap(),
-            public.location()
-        );
-        public.dead = true;
-        assert!(master_target(&[public], "configured-master").is_err());
+        let mut second = master.clone();
+        second.id = "%10".into();
+        assert!(master_target(&[master.clone(), second], "configured-master").is_err());
+        master.dead = true;
+        assert!(master_target(&[shell, master], "configured-master").is_err());
     }
 
     #[test]

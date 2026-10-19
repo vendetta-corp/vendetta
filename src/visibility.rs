@@ -103,7 +103,7 @@ pub fn forward_master(tmux: &Tmux, client: &str) -> Result<bool> {
         active_pane(&current_clients, client)? == (pane, tty) && still_on_tty(record, tty),
         "Chooser or client changed before Master focus; press the shortcut again"
     );
-    tmux.call(&["send-keys", "-t", pane, "M-D"])?;
+    tmux.call(&["send-keys", "-t", pane, "M-A"])?;
     Ok(true)
 }
 
