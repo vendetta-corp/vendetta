@@ -265,7 +265,7 @@ struct AnswerQuestion {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Create {
-    provider: String,
+    provider: Option<String>,
     cwd: String,
     project: String,
     session_profile: Option<crate::session_profiles::Profile>,
@@ -1539,18 +1539,21 @@ impl Control {
                 self.close_agent(&args.id, args.guard_state)
             }
             "create_agent" => {
-                let args: Create = serde_json::from_value(arguments)?;
+                let mut args: Create = serde_json::from_value(arguments)?;
+                let provider = args.provider.take().unwrap_or_else(|| {
+                    args.session_profile.as_ref().map_or_else(
+                        || crate::harnesses::default_provider().to_owned(),
+                        |profile| profile.provider.as_str().to_owned(),
+                    )
+                });
                 ensure!(
-                    matches!(
-                        args.provider.as_str(),
-                        "codex" | "omp" | "claude" | "opencode"
-                    ),
+                    crate::harnesses::LAUNCHABLE.contains(&provider.as_str()),
                     "Unsupported provider"
                 );
                 ensure!(
                     args.session_profile
                         .as_ref()
-                        .is_none_or(|p| p.provider.as_str() == args.provider),
+                        .is_none_or(|p| p.provider.as_str() == provider),
                     "Session capability profile provider does not match launch provider"
                 );
                 if let Some(profile) = &args.session_profile {
@@ -1570,10 +1573,10 @@ impl Control {
                 };
                 let receipt = if let Some(profile) = &args.session_profile {
                     self.tmux
-                        .launch_profile(&args.provider, &args.cwd, destination, profile)?
+                        .launch_profile(&provider, &args.cwd, destination, profile)?
                 } else {
                     self.tmux
-                        .launch_agent(&args.provider, &args.cwd, destination, &[])?
+                        .launch_agent(&provider, &args.cwd, destination, &[])?
                 };
                 let target = receipt.target;
                 let (session, rest) = target.split_once(':').context("Invalid launch target")?;
@@ -1584,7 +1587,7 @@ impl Control {
                     "window":window,
                     "pane":pane,
                     "project":args.project,
-                    "provider":args.provider,
+                    "provider":provider,
                     "launch_token":receipt.launch_token,
                     "server_key":receipt.server_key,
                     "placement":"managed",

@@ -27,6 +27,14 @@ pub enum Provider {
 }
 
 impl Provider {
+    /// The configured launch default when it supports profiles, otherwise OMP.
+    pub fn preferred() -> Self {
+        match crate::harnesses::default_provider() {
+            "claude" => Self::Claude,
+            _ => Self::Omp,
+        }
+    }
+
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Omp => "omp",

@@ -28,6 +28,10 @@ sort = "activity"
 # Codex YOLO also disables its sandbox. Use only with trusted projects/access.
 # Native tokens are literal; omitted args/env use defaults, []/{} remove injections.
 # Restart notification/scheduler workers and reconnect MCP after changes.
+[harnesses]
+# codex, omp, claude or opencode. Preselected for TUI new agents and schedules,
+# used by MCP create_agent without a provider, and listed first in Telegram.
+default = "claude"
 [harnesses.codex]
 args = ["--dangerously-bypass-approvals-and-sandbox"]
 [harnesses.omp]

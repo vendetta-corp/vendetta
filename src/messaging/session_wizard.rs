@@ -183,7 +183,7 @@ impl Router {
             profiles: self.sessions.profiles.clone(),
             project: None,
             profile: None,
-            provider: crate::session_profiles::Provider::Omp,
+            provider: crate::session_profiles::Provider::preferred(),
             step: Step::Projects(0),
             auto_bind: false,
         });
@@ -211,8 +211,15 @@ impl Router {
             }
             Step::Text => "New agent session — reply to the project prompt with an existing project name or absolute directory path.".to_owned(),
             Step::Providers => {
-                rows.push(button("OMP".into(), "provider-omp".into()));
-                rows.push(button("Claude".into(), "provider-claude".into()));
+                let mut providers = [("OMP", "provider-omp"), ("Claude", "provider-claude")];
+                if crate::session_profiles::Provider::preferred()
+                    == crate::session_profiles::Provider::Claude
+                {
+                    providers.reverse();
+                }
+                for (label, action) in providers {
+                    rows.push(button(label.into(), action.into()));
+                }
                 "Choose the native provider. Authentication and permissions are unchanged.".to_owned()
             }
             Step::Profiles(page) => {

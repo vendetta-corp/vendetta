@@ -11,7 +11,7 @@ use ratatui::{
 use std::sync::mpsc;
 
 // Gemini and Aider remain discoverable, but have no shared launch policy.
-const PROVIDERS: [&str; 4] = ["codex", "omp", "claude", "opencode"];
+use crate::harnesses::LAUNCHABLE as PROVIDERS;
 
 pub struct Dialog {
     provider: usize,

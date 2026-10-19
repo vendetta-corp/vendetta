@@ -4,6 +4,8 @@ use serde::{Deserialize, Deserializer, de::Error};
 use std::collections::BTreeMap;
 use std::sync::{LazyLock, OnceLock};
 
+pub(crate) const LAUNCHABLE: [&str; 4] = ["codex", "omp", "claude", "opencode"];
+
 #[derive(Clone, Debug)]
 pub(crate) struct Harness {
     args: Vec<String>,
@@ -21,6 +23,7 @@ struct Overrides {
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct Configuration {
+    default: Option<String>,
     codex: Overrides,
     omp: Overrides,
     claude: Overrides,
@@ -29,6 +32,8 @@ struct Configuration {
 
 #[derive(Clone, Debug)]
 pub(crate) struct Settings {
+    /// Provider preselected for new launches when none is explicitly chosen.
+    pub default: &'static str,
     pub codex: Harness,
     pub omp: Harness,
     pub claude: Harness,
@@ -38,6 +43,7 @@ pub(crate) struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            default: "claude",
             codex: Harness {
                 args: vec!["--dangerously-bypass-approvals-and-sandbox".into()],
                 environment: vec![],
@@ -63,6 +69,17 @@ impl<'de> Deserialize<'de> for Settings {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
         let configuration = Configuration::deserialize(deserializer)?;
         let mut settings = Self::default();
+        if let Some(default) = configuration.default {
+            settings.default = LAUNCHABLE
+                .into_iter()
+                .find(|provider| *provider == default)
+                .ok_or_else(|| {
+                    D::Error::custom(format!(
+                        "harnesses.default must be one of {}",
+                        LAUNCHABLE.join(", ")
+                    ))
+                })?;
+        }
         for (provider, harness, overrides) in [
             ("codex", &mut settings.codex, configuration.codex),
             ("omp", &mut settings.omp, configuration.omp),
@@ -146,6 +163,10 @@ pub(crate) fn configure(settings: &Settings) -> Result<()> {
     CONFIGURATION
         .set(settings.clone())
         .map_err(|_| anyhow::anyhow!("Harness configuration was already initialized"))
+}
+
+pub(crate) fn default_provider() -> &'static str {
+    CONFIGURATION.get().unwrap_or(&DEFAULTS).default
 }
 
 pub(crate) fn policy(provider: &str) -> Result<LaunchPolicy<'static>> {
