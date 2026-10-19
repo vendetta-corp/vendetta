@@ -1511,17 +1511,9 @@ pub(crate) fn session_metadata_file(
             {
                 return None;
             }
+            // Claude adds metadata record types over time (for example
+            // last-prompt); only conversation messages establish identity.
             match record["type"].as_str()? {
-                "queue-operation"
-                | "summary"
-                | "custom-title"
-                | "agent-name"
-                | "mode"
-                | "permission-mode"
-                | "atis-latch"
-                | "system"
-                | "attachment"
-                | "file-history-snapshot" => continue,
                 "user" | "assistant" if record["isSidechain"] == false => {
                     let saved_id = record["sessionId"].as_str()?;
                     let cwd = record["cwd"].as_str()?;
@@ -1531,7 +1523,8 @@ pub(crate) fn session_metadata_file(
                         && !cwd.chars().any(char::is_control))
                     .then(|| (saved_id.into(), cwd.into()));
                 }
-                _ => return None,
+                "user" | "assistant" => return None,
+                _ => continue,
             }
         }
         return None;
@@ -1797,7 +1790,7 @@ mod tests {
         let root = claude_record(dir.path());
         let prefix = format!(
             "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n",
-            serde_json::json!({"type":"custom-title","sessionId":CLAUDE_ID,"customTitle":"Title"}),
+            serde_json::json!({"type":"last-prompt","sessionId":CLAUDE_ID,"lastPrompt":"not identity"}),
             serde_json::json!({"type":"agent-name","sessionId":CLAUDE_ID,"agentName":"Named fixture"}),
             serde_json::json!({"type":"queue-operation","sessionId":CLAUDE_ID}),
             serde_json::json!({"type":"summary","summary":"not identity"}),
