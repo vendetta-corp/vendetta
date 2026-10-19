@@ -106,6 +106,43 @@ struct Pending {
     stream: UnixStream,
     deadline: Instant,
     dispatched: bool,
+    queued: Option<Queued>,
+}
+/// A busy native session queues remote prompts; `$.prompt.submit` settles
+/// only at dequeue, and Claude hides a mod's own queue rows from its hooks.
+/// Claude's enqueue rows carry no text, so acceptance requires exactly one
+/// new enqueue row in the exact conversation while this prompt is in flight.
+struct Queued {
+    path: PathBuf,
+    offset: u64,
+}
+impl Queued {
+    fn new(session_id: &str) -> Option<Self> {
+        let path = crate::tmux::resolve_session_file("claude", session_id, None).ok()??;
+        let offset = fs::metadata(&path).ok()?.len();
+        Some(Self { path, offset })
+    }
+    fn recorded(&self, session_id: &str) -> bool {
+        use std::io::{BufRead, Seek, SeekFrom};
+        let Ok(mut file) = fs::File::open(&self.path) else {
+            return false;
+        };
+        if file.seek(SeekFrom::Start(self.offset)).is_err() {
+            return false;
+        }
+        let reader = std::io::BufReader::new(file.take(4 * 1024 * 1024));
+        reader
+            .split(b'\n')
+            .map_while(Result::ok)
+            .filter_map(|line| serde_json::from_slice::<Value>(&line).ok())
+            .filter(|record| {
+                record["type"] == "queue-operation"
+                    && record["operation"] == "enqueue"
+                    && record["sessionId"] == session_id
+            })
+            .count()
+            == 1
+    }
 }
 struct Host {
     identity: Identity,
@@ -720,6 +757,18 @@ impl Host {
             self.settled = Some((pending.id, pending.session_id, status));
         }
     }
+    fn expire(&mut self) {
+        let status = match &self.pending {
+            Some(p)
+                if p.dispatched && p.queued.as_ref().is_some_and(|q| q.recorded(&p.session_id)) =>
+            {
+                Settlement::Accepted
+            }
+            Some(p) if p.dispatched => Settlement::Uncertain,
+            _ => Settlement::Rejected,
+        };
+        self.finish(status);
+    }
     fn invalidate(&mut self) {
         let status = if self.pending.as_ref().is_some_and(|p| p.dispatched) {
             Settlement::Uncertain
@@ -828,16 +877,7 @@ impl Host {
                     .as_ref()
                     .is_some_and(|pending| Instant::now() >= pending.deadline)
                 {
-                    let status = if self
-                        .pending
-                        .as_ref()
-                        .is_some_and(|pending| pending.dispatched)
-                    {
-                        Settlement::Uncertain
-                    } else {
-                        Settlement::Rejected
-                    };
-                    self.finish(status);
+                    self.expire();
                 }
                 let command = self.pending.as_mut().and_then(|pending| {
                     let command = pending.command.take();
@@ -894,6 +934,13 @@ impl Host {
                 let mut command = command;
                 command["id"] = json!(id);
                 command["session_id"] = json!(self.identity.session_id);
+                let running = self
+                    .snapshot
+                    .as_ref()
+                    .is_some_and(|s| s.state == State::Running);
+                let queued = (command["op"] == "submit" && running)
+                    .then(|| Queued::new(&self.identity.session_id))
+                    .flatten();
                 self.pending = Some(Pending {
                     id,
                     session_id: self.identity.session_id.clone(),
@@ -901,6 +948,7 @@ impl Host {
                     stream,
                     deadline: Instant::now() + COMMAND_TIME,
                     dispatched: false,
+                    queued,
                 });
             }
             Ok(None) => respond_external(&mut stream, &response),
@@ -1143,12 +1191,7 @@ pub(crate) fn run() -> Result<()> {
             .as_ref()
             .is_some_and(|p| Instant::now() >= p.deadline)
         {
-            let status = if host.pending.as_ref().is_some_and(|p| p.dispatched) {
-                Settlement::Uncertain
-            } else {
-                Settlement::Rejected
-            };
-            host.finish(status);
+            host.expire();
         }
         match control.listener.accept() {
             Ok((mut stream, _)) => {
@@ -1286,6 +1329,7 @@ mod tests {
             stream,
             deadline: Instant::now() + COMMAND_TIME,
             dispatched: false,
+            queued: None,
         });
         let accepted = br#"{"v":1,"id":"0123456789abcdef0123456789abcdef","session_id":"session","status":"accepted"}"#;
         assert!(host.control("/settle", accepted).is_err());
@@ -1314,6 +1358,7 @@ mod tests {
             stream,
             deadline: Instant::now() - Duration::from_secs(1),
             dispatched: true,
+            queued: None,
         });
         assert!(host.control("/settle", br#"{"v":1,"id":"0123456789abcdef0123456789abcdef","session_id":"session","status":"accepted"}"#).is_err());
         host.finish(Settlement::Uncertain);
@@ -1461,6 +1506,7 @@ mod tests {
             stream,
             deadline: Instant::now() - Duration::from_millis(1),
             dispatched: false,
+            queued: None,
         });
         let response = host
             .control("/poll", br#"{"v":1,"session_id":"session"}"#)
@@ -1473,6 +1519,63 @@ mod tests {
             serde_json::from_slice(&read_line(&mut client, EXTERNAL_LIMIT).unwrap()).unwrap();
         assert_eq!(receipt["rejected"], true);
         assert_ne!(receipt["submitted"], true);
+    }
+    #[test]
+    fn expired_busy_submit_is_accepted_only_by_one_new_native_enqueue_row() {
+        let fixture = SocketFixture::new();
+        let path = fixture.directory.join("transcript.jsonl");
+        let row = |session: &str, operation: &str| {
+            format!(
+                "{}\n",
+                json!({"type":"queue-operation","operation":operation,"sessionId":session})
+            )
+        };
+        let before = row("session", "enqueue");
+        let cases = [
+            (row("session", "enqueue"), Settlement::Accepted),
+            (
+                format!("{}{}", row("session", "enqueue"), row("session", "dequeue")),
+                Settlement::Accepted,
+            ),
+            // A concurrent local prompt makes attribution ambiguous.
+            (
+                format!("{}{}", row("session", "enqueue"), row("session", "enqueue")),
+                Settlement::Uncertain,
+            ),
+            (row("session", "dequeue"), Settlement::Uncertain),
+            (row("foreign", "enqueue"), Settlement::Uncertain),
+            (String::new(), Settlement::Uncertain),
+        ];
+        for (appended, expected) in cases {
+            // An enqueue row that predates the dispatch never proves acceptance.
+            fs::write(&path, &before).unwrap();
+            let queued = Queued {
+                path: path.clone(),
+                offset: before.len() as u64,
+            };
+            fs::write(&path, format!("{before}{appended}")).unwrap();
+            let mut host = host();
+            let (stream, mut client) = UnixStream::pair().unwrap();
+            host.pending = Some(Pending {
+                id: "0123456789abcdef0123456789abcdef".into(),
+                session_id: "session".into(),
+                command: None,
+                stream,
+                deadline: Instant::now() - Duration::from_millis(1),
+                dispatched: true,
+                queued: Some(queued),
+            });
+            host.expire();
+            assert!(host.pending.is_none());
+            assert!(matches!(&host.settled, Some((_, _, status)) if *status == expected));
+            client.set_read_timeout(Some(IO_TIME)).unwrap();
+            let receipt: Value =
+                serde_json::from_slice(&read_line(&mut client, EXTERNAL_LIMIT).unwrap()).unwrap();
+            assert_eq!(
+                receipt["submitted"] == true,
+                expected == Settlement::Accepted
+            );
+        }
     }
     #[test]
     fn recovery_removes_proven_stale_orphan_and_allows_rebind() {
@@ -1556,6 +1659,7 @@ mod tests {
             stream,
             deadline: expiry,
             dispatched: true,
+            queued: None,
         });
         assert_eq!(wake_deadline(&host, health), expiry);
         let sooner = Instant::now();
@@ -1575,6 +1679,7 @@ mod tests {
                 stream,
                 deadline: Instant::now() + COMMAND_TIME,
                 dispatched,
+                queued: None,
             });
             host.invalidate();
             host.persist().unwrap();
