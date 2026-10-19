@@ -102,9 +102,11 @@ include_title = false # Opt in to sending conversation titles, which may be priv
 # command = ["/home/you/.local/bin/omp-master"] # argv, not a shell command.
 # Claude uses the same master_start command seam, with the official native UI.
 # Explicit setup (never changes the existing OMP Master or global Claude settings):
-# muxscope --socket /absolute/tmux.sock install-master-mcp --provider claude --path /private/dir/master-mcp.json
+# muxscope --socket /absolute/tmux.sock install-master-mcp --provider claude --path ~/.local/share/muxscope/claude-master/mcp.json
 # The parent directory must already exist, be owned/private (0700), without symlinks.
-# The destination must not exist. Setup prints the native argv for command above.
+# The destination must not exist. Then use the installed launcher, which resumes
+# the newest allowed conversation and appends ~/.config/muxscope/master-prompt.md:
+# command = ["/home/you/.local/bin/claude-master", "--dangerously-skip-permissions"]
 # --strict-mcp-config is exclusive, not additive; provider-managed MCP policy can
 # still override native CLI settings. No trust, permission or authentication is granted.
 # Reuses a live Master; waits up to 30s, without answering local approvals/questions.

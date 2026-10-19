@@ -23,9 +23,14 @@ main() {
     mkdir -p "$HOME/.local/bin" "${XDG_CONFIG_HOME:-$HOME/.config}/muxscope"
     install_binary target/release/muxscope "$HOME/.local/bin/muxscope"
     install -m 755 integrations/muxscope-aider "$HOME/.local/bin/muxscope-aider"
+    install -m 755 integrations/claude-master "$HOME/.local/bin/claude-master"
     config_path="${XDG_CONFIG_HOME:-$HOME/.config}/muxscope/config.toml"
     if [ ! -e "$config_path" ]; then
         install -m 644 config.example.toml "$config_path"
+    fi
+    prompt_path="${XDG_CONFIG_HOME:-$HOME/.config}/muxscope/master-prompt.md"
+    if [ ! -e "$prompt_path" ]; then
+        install -m 644 integrations/master-prompt.md "$prompt_path"
     fi
     "$HOME/.local/bin/muxscope" install-master-mcp
     "$HOME/.local/bin/muxscope" install-hooks
