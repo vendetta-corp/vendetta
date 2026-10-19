@@ -1778,6 +1778,28 @@ impl App {
         self.keep_visible();
     }
 
+    /// The most specific visible row containing the exact originating pane.
+    fn origin_row(&self, session: &str, pane: &str) -> Option<usize> {
+        let depth = |kind: Kind| match kind {
+            Kind::Session => 0,
+            Kind::Window => 1,
+            Kind::Pane => 2,
+        };
+        self.rows
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| {
+                row.archive.is_none()
+                    && row.members.iter().any(|i| {
+                        self.panes
+                            .get(*i)
+                            .is_some_and(|p| p.session == session && p.id == pane)
+                    })
+            })
+            .max_by_key(|(index, row)| (depth(row.kind), std::cmp::Reverse(*index)))
+            .map(|(index, _)| index)
+    }
+
     fn kill_mode(&mut self, tagged: bool) {
         let chosen: Vec<_> = self
             .rows
@@ -2545,13 +2567,43 @@ impl std::task::Wake for UiWake {
     }
 }
 
+fn chooser_ancestor(pid: u32) -> bool {
+    let mut current = std::process::id();
+    for _ in 0..128 {
+        if current == pid {
+            return true;
+        }
+        let Some(parent) = std::fs::read_to_string(format!("/proc/{current}/stat"))
+            .ok()
+            .and_then(|stat| {
+                stat.rsplit_once(')')?
+                    .1
+                    .split_whitespace()
+                    .nth(1)?
+                    .parse()
+                    .ok()
+            })
+        else {
+            return false;
+        };
+        if parent == 0 || parent == current {
+            return false;
+        }
+        current = parent;
+    }
+    false
+}
+
 pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
     // Capture the invoking context before asynchronous discovery or navigation.
     // An explicit popup client takes precedence over inherited pane variables.
+    // The origin is its session name plus the exact active pane, which selects
+    // the current agent when its row is visible.
+    const ORIGIN: &str = "#{session_name}\x1f#{session_id}\x1f#{pane_id}\x1f#{pane_pid}";
     let mut initial_project = (|| {
         if let Some(client) = client.as_deref() {
             return tmux
-                .call(&["display-message", "-p", "-c", client, "#{client_session}"])
+                .call(&["display-message", "-p", "-c", client, "-t", client, ORIGIN])
                 .ok();
         }
         let environment = std::env::var("TMUX").ok()?;
@@ -2565,14 +2617,20 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
         }
         let pane = std::env::var("TMUX_PANE").ok()?;
         origin
-            .call(&["display-message", "-p", "-t", &pane, "#{session_name}"])
+            .call(&["display-message", "-p", "-t", &pane, ORIGIN])
             .ok()
     })()
-    .map(|mut name| {
-        name.truncate(name.trim_end_matches('\n').len());
-        name
-    })
-    .filter(|name| !name.is_empty());
+    .and_then(|line| {
+        let mut fields = line.trim_end_matches('\n').split('\x1f');
+        let name = fields.next().filter(|name| !name.is_empty())?.to_owned();
+        let (session, pane) = fields.next().zip(fields.next())?;
+        // A direct launch's own pane is the chooser, not a useful selection.
+        let own = fields
+            .next()
+            .and_then(|pid| pid.parse().ok())
+            .is_none_or(chooser_ancestor);
+        Some((name, (!own).then(|| (session.to_owned(), pane.to_owned()))))
+    });
     let refresh = Duration::from_millis(config.refresh_ms);
     let preview_interval = Duration::from_secs_f64(1.0 / f64::from(config.preview.fps));
     let (sender, receiver) = mpsc::sync_channel(1);
@@ -2698,15 +2756,20 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                             app.server = server;
                             app.panes = panes;
                             app.update_history(history);
-                            if let Some(origin) = initial_project.take() {
+                            if let Some((origin, pane)) = initial_project.take() {
                                 let project = app
                                     .panes
                                     .iter()
                                     .find(|pane| pane.session_name == origin)
                                     .map_or(origin.as_str(), Pane::project);
-                                if let Some(index) = app.rows.iter().position(|row| {
-                                    row.kind == Kind::Session && row.label == project
-                                }) {
+                                if let Some(index) = pane
+                                    .and_then(|(session, pane)| app.origin_row(&session, &pane))
+                                    .or_else(|| {
+                                        app.rows.iter().position(|row| {
+                                            row.kind == Kind::Session && row.label == project
+                                        })
+                                    })
+                                {
                                     app.selected = index;
                                     app.keep_visible();
                                 }
@@ -4811,6 +4874,31 @@ mod tests {
                 .iter()
                 .any(|row| row.kind == Kind::Pane && row.parent.as_ref() == Some(&window))
         );
+    }
+
+    #[test]
+    fn origin_selects_the_most_specific_visible_row_of_its_exact_pane() {
+        for (expand, kind) in [
+            (Expand::Sessions, Kind::Session),
+            (Expand::Tabs, Kind::Window),
+            (Expand::Panes, Kind::Pane),
+        ] {
+            let mut app = App::new(Config {
+                view: View::All,
+                expand,
+                ..Config::default()
+            });
+            app.panes = panes();
+            app.rebuild();
+            let row = &app.rows[app.origin_row("$1", "%1").unwrap()];
+            assert!(row.kind == kind);
+            assert!(row.members.contains(&1));
+            if kind == Kind::Pane {
+                assert_eq!(row.target(&app.panes), Some(app.panes[1].location()));
+            }
+            assert_eq!(app.origin_row("$2", "%1"), None);
+            assert_eq!(app.origin_row("$1", "%9"), None);
+        }
     }
 
     #[test]
