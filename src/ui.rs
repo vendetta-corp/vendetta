@@ -1581,7 +1581,13 @@ impl App {
                 {
                     self.agent_windows.insert(key.clone());
                 }
-                let title = titles(window.iter().flat_map(|i| &self.panes[*i].agents));
+                // Listed children carry their own agent titles; the tab keeps its name.
+                let listed = window.len() > 1 && self.is_expanded(&key);
+                let title = if listed {
+                    String::new()
+                } else {
+                    titles(window.iter().flat_map(|i| &self.panes[*i].agents))
+                };
                 rows.push(Row {
                     key: key.clone(),
                     parent: Some(session.clone()),
@@ -1616,17 +1622,25 @@ impl App {
                         kind: Kind::Pane,
                         pane: Some(i),
                         archive: None,
-                        label: format!(
-                            "{} {}{}  {}",
-                            p.index,
-                            p.id,
-                            if p.active {
-                                format!(" {}", self.icons.get(Icon::Active))
-                            } else {
-                                String::new()
-                            },
-                            if title.is_empty() { &p.command } else { &title }
-                        ),
+                        // An agent pane is identified by its agent; other panes
+                        // by their tmux index, ID and command.
+                        label: if title.is_empty() {
+                            format!(
+                                "{} {}{}  {}",
+                                p.index,
+                                p.id,
+                                if p.active {
+                                    format!(" {}", self.icons.get(Icon::Active))
+                                } else {
+                                    String::new()
+                                },
+                                p.command
+                            )
+                        } else if p.active {
+                            format!("{title} {}", self.icons.get(Icon::Active))
+                        } else {
+                            title
+                        },
                         members: vec![i],
                     });
                 }
