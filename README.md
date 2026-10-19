@@ -202,7 +202,7 @@ muxscope --socket /absolute/path/to/tmux/socket schedule add \
 
 # Explicitly start a fresh conversation for every occurrence.
 muxscope --socket /absolute/path/to/tmux/socket schedule add \
-  --id fresh-review --cron '30 9 * * 1-5' --provider omp --new \
+  --id fresh-review --cron '30 9 * * 1-5' --new \
   --cwd /absolute/project --tmux-session reviews \
   --prompt 'Review this project without changing files.'
 
@@ -230,6 +230,10 @@ starts at login, install `integrations/muxscope-schedule.service` in
 `~/.config/systemd/user/`, set its `PATH` (agents are launched from it), and run
 `systemctl --user enable --now muxscope-schedule.service`. With `Restart=always`,
 `schedule stop` alone is restarted; use `systemctl --user stop` instead.
+
+`--provider` is required with `--session-id` (the conversation's provider). For
+`--new` schedules it defaults to `[harnesses].default`; MCP `create_schedule` and
+`update_schedule` follow the same rule.
 
 `schedule run` runs in the foreground. `schedule tick` processes due one-time
 jobs and the current cron minute without keeping a worker alive.

@@ -739,7 +739,8 @@ fn schedule_tools() -> Vec<Value> {
         "id": id,
         "cron": {"type": "string", "minLength": 1, "description": "UTC five-field numeric cron; no local timezone or seconds"},
         "at": {"type": "string", "minLength": 1, "description": "One-time RFC3339 timestamp with explicit Z or UTC offset and whole-second precision; fractional seconds rejected. Mutually exclusive with cron; normalized to UTC. Must be future on create or when changed on update. Resolve ambiguous user dates/zones first; host local_now does not establish user timezone"},
-        "provider": {"type": "string", "enum": ["codex", "omp", "claude", "opencode", "gemini", "aider"]},
+        "provider": {"type": "string", "enum": ["codex", "omp", "claude", "opencode", "gemini", "aider"],
+            "description": "Required with session_id (the conversation's provider). With new=true, omit to use the configured default provider"},
         "session_id": {"type": "string", "minLength": 1, "description": "Exact durable provider conversation session_id from agent/history metadata; never opaque id, process_key, conversation_key, title or tmux ID. Required unless new=true"},
         "new": {"type": "boolean", "default": false, "description": "Explicit new-conversation mode on EACH occurrence; mutually exclusive with session_id. Supported only for codex, omp, claude and opencode"},
         "session_file": {"type": "string", "minLength": 1, "description": "Optional exact transcript path for existing-session resume (requires session_id); never a selection handle"},
@@ -762,13 +763,13 @@ fn schedule_tools() -> Vec<Value> {
             name,
             &format!("{description}{safety}"),
             config.clone(),
-            &["id", "provider", "cwd", "tmux_session", "prompt"],
+            &["id", "cwd", "tmux_session", "prompt"],
             false,
             true,
             true,
         );
         definition["inputSchema"]["oneOf"] = json!([
-            {"required": ["session_id"], "properties": {"new": {"const": false}}},
+            {"required": ["session_id", "provider"], "properties": {"new": {"const": false}}},
             {"required": ["new"], "properties": {"new": {"const": true}, "provider": {"enum": ["codex", "omp", "claude", "opencode"]}}, "not": {"anyOf": [{"required": ["session_id"]}, {"required": ["session_file"]}]}}
         ]);
         definition["inputSchema"]["allOf"] = json!([{"oneOf": [

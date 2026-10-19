@@ -293,7 +293,7 @@ struct ScheduleConfig {
     id: String,
     cron: Option<String>,
     at: Option<String>,
-    provider: String,
+    provider: Option<String>,
     session_id: Option<String>,
     #[serde(default)]
     new: bool,

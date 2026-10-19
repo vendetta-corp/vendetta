@@ -34,8 +34,10 @@ pub enum Command {
         /// One-time RFC3339 timestamp with explicit offset and whole seconds.
         #[arg(long, required_unless_present = "cron", conflicts_with = "cron")]
         at: Option<String>,
-        #[arg(long, value_parser = ["codex", "omp", "claude", "opencode", "gemini", "aider"])]
-        provider: String,
+        /// Defaults to [harnesses].default for --new; required for --session-id.
+        #[arg(long, value_parser = ["codex", "omp", "claude", "opencode", "gemini", "aider"],
+              required_unless_present = "new")]
+        provider: Option<String>,
         #[arg(long, required_unless_present = "new", conflicts_with = "new")]
         session_id: Option<String>,
         #[arg(
@@ -63,8 +65,10 @@ pub enum Command {
         /// One-time RFC3339 timestamp with explicit offset and whole seconds.
         #[arg(long, required_unless_present = "cron", conflicts_with = "cron")]
         at: Option<String>,
-        #[arg(long, value_parser = ["codex", "omp", "claude", "opencode", "gemini", "aider"])]
-        provider: String,
+        /// Defaults to [harnesses].default for --new; required for --session-id.
+        #[arg(long, value_parser = ["codex", "omp", "claude", "opencode", "gemini", "aider"],
+              required_unless_present = "new")]
+        provider: Option<String>,
         #[arg(long, required_unless_present = "new", conflicts_with = "new")]
         session_id: Option<String>,
         #[arg(
@@ -666,6 +670,15 @@ fn request_at(
                         new != session_id.is_some(),
                         "Choose exactly one of --new and --session-id"
                     );
+                    // An existing conversation belongs to one provider; only a
+                    // fresh conversation may take the configured default.
+                    let provider = match provider {
+                        Some(provider) => provider,
+                        None => {
+                            ensure!(new, "Provider is required for an existing conversation");
+                            crate::harnesses::default_provider().to_owned()
+                        }
+                    };
                     let existing = state.records.iter().position(|r| r.schedule.id == id);
                     if update {
                         ensure!(existing.is_some(), "Schedule ID not found");
@@ -1832,6 +1845,38 @@ mod tests {
         (root, paths)
     }
     #[test]
+    fn omitted_provider_uses_the_default_only_for_new_conversations() {
+        let (_root, paths) = setup();
+        let socket = paths.dir.join("absent.sock");
+        let add = |id: &str, session_id: Option<&str>| Command::Add {
+            id: id.into(),
+            cron: Some("0 9 * * *".into()),
+            at: None,
+            provider: None,
+            session_id: session_id.map(str::to_owned),
+            new: session_id.is_none(),
+            session_file: None,
+            cwd: paths.dir.clone(),
+            tmux_session: "placement".into(),
+            prompt: "prompt".into(),
+        };
+        request_at(&paths, &socket, add("fresh", None), None).unwrap();
+        let saved = paths.state().unwrap();
+        let fresh = saved
+            .records
+            .iter()
+            .find(|r| r.schedule.id == "fresh")
+            .unwrap();
+        assert_eq!(
+            fresh.schedule.provider,
+            crate::harnesses::default_provider()
+        );
+        let before = fs::read(paths.dir.join("state.json")).unwrap();
+        assert!(request_at(&paths, &socket, add("resume", Some("conversation")), None).is_err());
+        assert_eq!(fs::read(paths.dir.join("state.json")).unwrap(), before);
+    }
+
+    #[test]
     fn add_rejects_invalid_timing_atomically_and_normalizes_explicit_offsets() {
         let (_root, paths) = setup();
         let socket = paths.dir.join("absent.sock");
@@ -1839,7 +1884,7 @@ mod tests {
             id: "one-off".into(),
             cron: cron.map(str::to_owned),
             at: at.map(str::to_owned),
-            provider: "omp".into(),
+            provider: Some("omp".into()),
             session_id: None,
             new: true,
             session_file: None,
@@ -2594,7 +2639,7 @@ mod tests {
             id: schedule.id.clone(),
             cron: schedule.cron.clone(),
             at: schedule.at.clone(),
-            provider: schedule.provider.clone(),
+            provider: Some(schedule.provider.clone()),
             session_id: schedule.session_id.clone(),
             new: schedule.session_id.is_none(),
             session_file: schedule.session_file.clone(),
