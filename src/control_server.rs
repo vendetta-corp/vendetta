@@ -29,7 +29,10 @@ use std::{
 
 const QUEUE: usize = 256;
 const HEALTH_STATES: [&str; 3] = ["starting", "running", "unavailable"];
-const SCAN_INTERVAL: Duration = Duration::from_millis(250);
+/// Scan cadence while an agent runs or something just changed, and when quiet.
+const ACTIVE_SCAN: Duration = Duration::from_millis(250);
+const QUIET_SCAN: Duration = Duration::from_secs(1);
+const SETTLE: Duration = Duration::from_secs(5);
 /// Transcript lookups walk provider directories; retry misses slowly.
 const RESOLVE_RETRY: Duration = Duration::from_secs(10);
 
@@ -546,11 +549,14 @@ struct Observed {
     transcripts: HashMap<String, Transcript>,
     history: Option<u64>,
     deletions: Option<u64>,
+    /// Some agent was running at the last scan.
+    running: bool,
 }
 
 fn publish_loop(tmux_socket: &Path, hub: &Mutex<Hub>, stop: &AtomicBool) {
     let mut control = None;
     let mut observed = Observed::default();
+    let mut changed_at = Instant::now();
     while !stop.load(Ordering::Acquire) {
         let started = Instant::now();
         if hub.lock().unwrap().active() {
@@ -561,6 +567,7 @@ fn publish_loop(tmux_socket: &Path, hub: &Mutex<Hub>, stop: &AtomicBool) {
             }
             if let Some((control, tmux)) = control.as_mut() {
                 for event in scan(control, tmux, &mut observed) {
+                    changed_at = Instant::now();
                     hub.lock().unwrap().publish(&event);
                 }
             }
@@ -568,7 +575,12 @@ fn publish_loop(tmux_socket: &Path, hub: &Mutex<Hub>, stop: &AtomicBool) {
             // Nobody listens: a later subscriber starts from a full read.
             observed = Observed::default();
         }
-        thread::sleep(SCAN_INTERVAL.saturating_sub(started.elapsed()));
+        let interval = if observed.running || changed_at.elapsed() < SETTLE {
+            ACTIVE_SCAN
+        } else {
+            QUIET_SCAN
+        };
+        thread::sleep(interval.saturating_sub(started.elapsed()));
     }
 }
 
@@ -631,6 +643,7 @@ fn scan(control: &mut Control, tmux: &Tmux, observed: &mut Observed) -> Vec<Even
         ) {
             events.push(Event::Agents);
         }
+        observed.running = agents.iter().any(|agent| agent["state"] == "running");
         let live: HashSet<_> = agents
             .iter()
             .filter_map(|agent| agent["process_key"].as_str())
