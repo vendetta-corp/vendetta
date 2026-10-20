@@ -100,6 +100,7 @@ pub struct Control {
     resumed: std::collections::HashSet<String>,
     next: u64,
     namespace: String,
+    supervised: bool,
 }
 
 #[derive(Deserialize)]
@@ -191,6 +192,48 @@ struct Wait {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct ReadFinal {
+    reference: muxscope_protocol::FinalReference,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProcessReplaced {
+    previous: String,
+    current: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DeletionTransition {
+    id: String,
+    expected: muxscope_protocol::DeletionState,
+    next: muxscope_protocol::DeletionState,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReminderStatus {
+    provider: String,
+    session_id: String,
+    key: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReminderKey {
+    key: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MarkReminders {
+    keys: Vec<String>,
+    status: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ScheduleConfig {
     id: String,
     cron: Option<String>,
@@ -239,7 +282,35 @@ impl Control {
             resumed: std::collections::HashSet::new(),
             next: 0,
             namespace,
+            supervised: false,
         }
+    }
+
+    /// Mark this connection as a plugin process supervised by this worker.
+    /// Only the control server grants it, from the kernel-verified peer.
+    pub(crate) fn supervised(mut self, supervised: bool) -> Self {
+        self.supervised = supervised;
+        self
+    }
+
+    fn require_supervised(&self, name: &str) -> Result<()> {
+        ensure!(
+            self.supervised,
+            "{name} is only available to plugins supervised by this worker"
+        );
+        Ok(())
+    }
+
+    /// The configured hub, scoped to this control's tmux server.
+    fn plugin_hub(&self, name: &str) -> Result<crate::config::Config> {
+        self.require_supervised(name)?;
+        let config = crate::personal_hub::load_config()?;
+        ensure!(
+            crate::personal_hub::configured(&config),
+            "Personal hub is disabled"
+        );
+        crate::personal_hub::ensure_socket(&config, &self.tmux.socket)?;
+        Ok(config)
     }
 
     fn snapshot(&mut self) -> Result<(String, Vec<Pane>)> {
@@ -988,8 +1059,84 @@ impl Control {
                 };
                 crate::personal_hub::call(&config, operation, &arguments)
             }
-            // Private router calls: deliberately absent from the public MCP
+            // Private plugin calls: deliberately absent from the public MCP
             // tool allowlist, particularly the arbitrary configured argv.
+            "read_final" => {
+                let args: ReadFinal = serde_json::from_value(arguments)?;
+                Ok(json!({"text":mcp_messages::read_final(&args.reference)?}))
+            }
+            "process_replaced" => {
+                let args: ProcessReplaced = serde_json::from_value(arguments)?;
+                Ok(json!({"replaced":replaced_process_exited(&args.previous, &args.current)}))
+            }
+            "deletions_list" => {
+                self.require_supervised(name)?;
+                empty(&arguments)?;
+                let requests = crate::lifecycle::list(&crate::lifecycle::directory())?
+                    .into_iter()
+                    .map(|request| muxscope_protocol::Deletion {
+                        process_exited: request.entry.process_exited(),
+                        provider: request.entry.provider,
+                        id: request.id,
+                        conversation_key: request.conversation_key,
+                        process_key: request.process_key,
+                        topics: request.topics,
+                        state: request.state,
+                    })
+                    .collect::<Vec<_>>();
+                Ok(json!({"requests":requests}))
+            }
+            "deletions_transition" => {
+                self.require_supervised(name)?;
+                let args: DeletionTransition = serde_json::from_value(arguments)?;
+                crate::lifecycle::transition(
+                    &crate::lifecycle::directory(),
+                    &args.id,
+                    args.expected,
+                    args.next,
+                )?;
+                Ok(json!({}))
+            }
+            // The request is looked up by ID in the core's own journal, never
+            // taken from the caller.
+            "deletions_recover_prepared" => {
+                self.require_supervised(name)?;
+                let args: Id = serde_json::from_value(arguments)?;
+                let directory = crate::lifecycle::directory();
+                let request = crate::lifecycle::list(&directory)?
+                    .into_iter()
+                    .find(|request| request.id == args.id)
+                    .context("Unknown deletion request")?;
+                Ok(json!({"recovered":crate::lifecycle::recover_prepared(&directory, &request)?}))
+            }
+            "hub_projection" => {
+                let config = self.plugin_hub(name)?;
+                empty(&arguments)?;
+                crate::personal_hub::snapshot(&config)
+            }
+            "hub_reminder_status" => {
+                let config = self.plugin_hub(name)?;
+                let args: ReminderStatus = serde_json::from_value(arguments)?;
+                let status = crate::personal_hub::reminder_status(
+                    &config,
+                    &self.tmux.socket,
+                    &args.provider,
+                    &args.session_id,
+                    &args.key,
+                )?;
+                Ok(json!({"status":status}))
+            }
+            "hub_validate_reminder_eligibility" => {
+                let config = self.plugin_hub(name)?;
+                let args: ReminderKey = serde_json::from_value(arguments)?;
+                crate::personal_hub::call(&config, "validate-reminder", &json!({"key":args.key}))
+            }
+            "hub_mark_reminders" => {
+                self.plugin_hub(name)?;
+                let args: MarkReminders = serde_json::from_value(arguments)?;
+                crate::personal_hub::mark_reminders(&self.tmux.socket, &args.keys, &args.status)?;
+                Ok(json!({}))
+            }
             "start_master" => {
                 let request: crate::master_start::Request = serde_json::from_value(arguments)?;
                 let (project, settings) = request.settings()?;
@@ -1800,6 +1947,103 @@ mod tests {
         assert_ne!(activity, idle_activity_key(&identity, &path).unwrap());
         assert!(idle_activity_key(&identity, dir.path()).is_err());
         assert!(idle_activity_key(&identity, &dir.path().join("missing")).is_err());
+    }
+
+    fn plugin_control(supervised: bool) -> (tempfile::TempDir, Control) {
+        let dir = tempfile::tempdir().unwrap();
+        let tmux = Tmux::new(Some(dir.path().join("no-tmux"))).unwrap();
+        (dir, Control::new(tmux).supervised(supervised))
+    }
+
+    #[test]
+    fn plugin_state_methods_require_a_supervised_caller() {
+        let (_dir, mut control) = plugin_control(false);
+        for (name, arguments) in [
+            ("deletions_list", json!({})),
+            (
+                "deletions_transition",
+                json!({"id":"1-2-3","expected":"prepared","next":"ready"}),
+            ),
+            ("deletions_recover_prepared", json!({"id":"1-2-3"})),
+            ("hub_projection", json!({})),
+            (
+                "hub_reminder_status",
+                json!({"provider":"omp","session_id":"s","key":"k"}),
+            ),
+            ("hub_validate_reminder_eligibility", json!({"key":"k"})),
+            (
+                "hub_mark_reminders",
+                json!({"keys":["k"],"status":"delivered"}),
+            ),
+        ] {
+            let error = control.call(name, arguments).unwrap_err().to_string();
+            assert!(error.contains("supervised"), "{name}: {error}");
+        }
+    }
+
+    #[test]
+    fn deletion_transitions_validate_before_touching_the_journal() {
+        let (_dir, mut control) = plugin_control(true);
+        for arguments in [
+            json!({"id":"../x","expected":"prepared","next":"ready"}),
+            json!({"id":"1-2-3","expected":"deleted","next":"ready"}),
+            json!({"id":"1-2-3","expected":"prepared","next":"deleted"}),
+            json!({"id":"1-2-3","expected":"prepared","next":"ready","directory":"/tmp"}),
+            json!({"id":"1-2-3","expected":"unknown","next":"ready"}),
+        ] {
+            assert!(
+                control.call("deletions_transition", arguments).is_err(),
+                "transition accepted"
+            );
+        }
+        assert!(control.call("deletions_list", json!({"x":1})).is_err());
+        assert!(
+            control
+                .call("deletions_recover_prepared", json!({"request":{}}))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn final_reads_and_replacement_checks_validate_their_arguments() {
+        let (dir, mut control) = plugin_control(false);
+        let reference = json!({
+            "provider":"omp","session_id":"s","conversation":"c",
+            "path":dir.path().join("missing.jsonl"),"record_id":"r",
+            "digest":"0".repeat(64),"offset":0,"device":0,"inode":0
+        });
+        let error = control
+            .call("read_final", json!({"reference":reference}))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("Exact final transcript is unavailable"),
+            "{error}"
+        );
+        let mut invalid = reference.clone();
+        invalid["provider"] = json!("gemini");
+        assert_eq!(
+            control
+                .call("read_final", json!({"reference":invalid}))
+                .unwrap_err()
+                .to_string(),
+            "Unsupported final provider"
+        );
+        assert!(control.call("read_final", json!({})).is_err());
+        assert_eq!(
+            control
+                .call(
+                    "process_replaced",
+                    json!({"previous":"not a key","current":"not a key"})
+                )
+                .unwrap(),
+            json!({"replaced":false})
+        );
+        assert!(
+            control
+                .call("process_replaced", json!({"previous":"only"}))
+                .is_err()
+        );
     }
 
     #[test]
