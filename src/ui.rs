@@ -2760,7 +2760,7 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
             }
         });
     }
-    let chooser = crate::visibility::Chooser::new(&tmux, client.as_deref()).ok();
+    let chooser = crate::visibility::advertise(&tmux, client.as_deref()).ok();
     let mut terminal = ratatui::init();
     let mut native = false;
     let result = (|| -> Result<Option<TerminalRef>> {

@@ -1,7 +1,7 @@
 use crate::providers::detect::{is_omp_service, is_runtime, process_provider};
 use crate::tmux::Pane;
 use muxscope_protocol::Provider;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::Value;
 use std::{
     collections::{HashMap, HashSet},
@@ -11,37 +11,8 @@ use std::{
     process::Command,
 };
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum State {
-    Running,
-    Input,
-    Approval,
-    Idle,
-    #[default]
-    Unknown,
-}
-
-impl State {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Running => "RUNNING",
-            Self::Input => "WAITING",
-            Self::Approval => "APPROVAL",
-            Self::Idle => "IDLE",
-            Self::Unknown => "DETECTED",
-        }
-    }
-    pub fn priority(self) -> u8 {
-        match self {
-            Self::Approval => 0,
-            Self::Input => 1,
-            Self::Running => 2,
-            Self::Idle => 3,
-            Self::Unknown => 4,
-        }
-    }
-}
+pub use muxscope_protocol::State;
+pub use muxscope_ui_common::process::process_start;
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Agent {
@@ -72,13 +43,15 @@ pub fn ranked_agents(panes: &[Pane], count: usize) -> Vec<RankedAgent<'_>> {
                 .map(move |agent| RankedAgent { pane, agent })
         })
         .collect();
-    items.sort_by(|a, b| {
-        (a.agent.state != State::Running)
-            .cmp(&(b.agent.state != State::Running))
-            .then_with(|| b.agent.updated_ms.cmp(&a.agent.updated_ms))
-            .then_with(|| a.agent.pid.cmp(&b.agent.pid))
-            .then_with(|| a.pane.session.cmp(&b.pane.session))
-    });
+    fn key<'a>(item: &'a RankedAgent<'_>) -> muxscope_ui_common::rank::Key<'a> {
+        muxscope_ui_common::rank::Key {
+            state: item.agent.state,
+            updated_ms: item.agent.updated_ms,
+            pid: item.agent.pid,
+            session: &item.pane.session,
+        }
+    }
+    items.sort_by(|a, b| muxscope_ui_common::rank::compare(&key(a), &key(b)));
     let mut seen = HashSet::new();
     items.retain(|item| seen.insert((item.agent.provider, item.agent.pid)));
     items.truncate(count);
@@ -423,20 +396,6 @@ impl Monitor {
         self.transcripts.retain(|path, _| used.contains(path));
         self.titles.retain(|path, _| used_indexes.contains(path));
     }
-}
-
-pub fn process_start(pid: u32) -> String {
-    fs::read_to_string(format!("/proc/{pid}/stat"))
-        .ok()
-        .and_then(|s| {
-            s.rsplit_once(')').map(|(_, tail)| {
-                tail.split_whitespace()
-                    .nth(19)
-                    .unwrap_or_default()
-                    .to_string()
-            })
-        })
-        .unwrap_or_default()
 }
 
 #[cfg(test)]
