@@ -8,7 +8,6 @@ use std::{
     fs::{self, File},
     io::{BufRead, BufReader, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
-    process::Command,
 };
 
 pub use muxscope_protocol::State;
@@ -201,24 +200,29 @@ pub struct Monitor {
     titles: HashMap<PathBuf, crate::titles::Titles>,
 }
 
-// ps provides parent links without reading thousands of process environments.
+/// Parent and command name of every process, read from /proc in-process:
+/// spawning `ps` for this dominated the worker's CPU.
 pub fn processes() -> HashMap<u32, (u32, String)> {
-    let Ok(output) = Command::new("ps")
-        .args(["-eo", "pid=,ppid=,comm="])
-        .output()
-    else {
+    let Ok(entries) = fs::read_dir("/proc") else {
         return HashMap::new();
     };
-    String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .filter_map(|line| {
-            let mut p = line.split_whitespace();
-            Some((
-                p.next()?.parse().ok()?,
-                (p.next()?.parse().ok()?, p.next()?.into()),
-            ))
+    entries
+        .flatten()
+        .filter_map(|entry| {
+            let pid = entry.file_name().to_str()?.parse().ok()?;
+            let stat = fs::read_to_string(entry.path().join("stat")).ok()?;
+            Some((pid, parse_stat(&stat)?))
         })
         .collect()
+}
+
+/// `pid (comm) state ppid ...`. Processes may retitle comm with spaces (such
+/// as `omp daemon broker`); the first word names the program.
+fn parse_stat(stat: &str) -> Option<(u32, String)> {
+    let (head, tail) = stat.rsplit_once(')')?;
+    let (_, comm) = head.split_once('(')?;
+    let parent = tail.split_whitespace().nth(1)?.parse().ok()?;
+    Some((parent, comm.split_whitespace().next()?.to_owned()))
 }
 
 pub fn ancestor(mut pid: u32, processes: &HashMap<u32, (u32, String)>, name: &str) -> Option<u32> {
@@ -402,6 +406,18 @@ impl Monitor {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn process_names_are_their_first_word() {
+        assert_eq!(
+            parse_stat("42 (omp daemon (x)) S 7 42 42 0 -1"),
+            Some((7, "omp".into()))
+        );
+        assert_eq!(parse_stat("42 (codex) S"), None);
+        let all = processes();
+        let me = all.get(&std::process::id()).unwrap();
+        assert_eq!(me.0, std::os::unix::process::parent_id());
+    }
     #[test]
     fn completed_turn_and_interrupt_do_not_stay_running() {
         let mut s = Signal::default();
