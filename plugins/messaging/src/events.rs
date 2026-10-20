@@ -1,0 +1,136 @@
+//! Core change events. A read is repeated only after the core reports a
+//! change that could alter its answer; without an inbox (scripted control)
+//! every read happens on every tick, as before.
+
+use super::{Agent, Router};
+use crate::inbox::Inbox;
+use anyhow::Result;
+use muxscope_protocol::Event;
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
+
+#[derive(Default)]
+pub(super) struct Observed {
+    inbox: Option<Arc<Inbox>>,
+    /// The last discovery, valid until an agents event.
+    agents: Option<Vec<Agent>>,
+    /// Process keys whose transcript, progress, todo, and question reads are
+    /// current. Any agents event clears all: state can change what they return.
+    current: HashSet<String>,
+    /// Reads that failed this tick; their keys never become current.
+    failed: HashSet<String>,
+    /// Inactivity inspections by conversation key, with the process they
+    /// describe. Activity is transcripts and typed input, both of which emit events.
+    idle: HashMap<String, (String, super::idle_timeout::IdleStatus)>,
+    /// No local deletion request needed work at the last check.
+    deletions_settled: bool,
+}
+
+impl Router {
+    pub(crate) fn set_inbox(&mut self, inbox: Arc<Inbox>) {
+        self.transport.set_inbox(inbox.clone());
+        self.observed = Observed {
+            inbox: Some(inbox),
+            ..Observed::default()
+        };
+    }
+
+    pub(super) fn apply_events(&mut self) {
+        let Some(inbox) = &self.observed.inbox else {
+            return;
+        };
+        for event in inbox.take() {
+            match event {
+                Event::Agents | Event::Resync => {
+                    let inbox = self.observed.inbox.take();
+                    self.observed = Observed {
+                        inbox,
+                        ..Observed::default()
+                    };
+                }
+                Event::Transcript { process_key } => {
+                    self.observed.current.remove(&process_key);
+                    self.observed
+                        .idle
+                        .retain(|_, (process, _)| *process != process_key);
+                }
+                Event::History | Event::Deletions => self.observed.deletions_settled = false,
+            }
+        }
+    }
+
+    /// Discovery for periodic work: reuses the last result until the core
+    /// reports a change. Guarded actions keep calling `discover` directly.
+    pub(super) fn discover_observed(&mut self) -> Result<Vec<Agent>> {
+        self.apply_events();
+        if self.observed.inbox.is_some()
+            && let Some(agents) = self.observed.agents.clone()
+        {
+            self.personal_master = self
+                .master(&agents)
+                .map(|master| (master.conversation_key.clone(), master.process_key.clone()));
+            return Ok(agents);
+        }
+        self.discover()
+    }
+
+    /// Remember a successful discovery; a later event invalidates it.
+    pub(super) fn observe_agents(&mut self, agents: &[Agent]) {
+        if self.observed.inbox.is_some() {
+            self.observed.agents = Some(agents.to_vec());
+        }
+    }
+
+    /// Whether this agent's reads must run: always without events.
+    pub(super) fn read_due(&self, process_key: &str) -> bool {
+        self.observed.inbox.is_none() || !self.observed.current.contains(process_key)
+    }
+
+    pub(super) fn read_failed(&mut self, process_key: &str) {
+        self.observed.failed.insert(process_key.to_owned());
+    }
+
+    /// Mark an agent's reads current after a complete, successful sync.
+    pub(super) fn reads_complete(&mut self, process_key: &str) {
+        if self.observed.inbox.is_some() && !self.observed.failed.remove(process_key) {
+            self.observed.current.insert(process_key.to_owned());
+        }
+    }
+
+    pub(super) fn begin_reads(&mut self, process_key: &str) {
+        self.observed.failed.remove(process_key);
+    }
+
+    pub(super) fn cached_idle(&self, agent: &Agent) -> Option<super::idle_timeout::IdleStatus> {
+        self.observed.inbox.as_ref()?;
+        self.observed
+            .idle
+            .get(&agent.conversation_key)
+            .filter(|(process, _)| *process == agent.process_key)
+            .map(|(_, status)| status.clone())
+    }
+
+    pub(super) fn remember_idle(
+        &mut self,
+        agent: &Agent,
+        status: &super::idle_timeout::IdleStatus,
+    ) {
+        if self.observed.inbox.is_some() {
+            self.observed.idle.insert(
+                agent.conversation_key.clone(),
+                (agent.process_key.clone(), status.clone()),
+            );
+        }
+    }
+
+    pub(super) fn deletions_due(&mut self) -> bool {
+        self.apply_events();
+        self.observed.inbox.is_none() || !self.observed.deletions_settled
+    }
+
+    pub(super) fn deletions_settled(&mut self, settled: bool) {
+        self.observed.deletions_settled = settled && self.observed.inbox.is_some();
+    }
+}

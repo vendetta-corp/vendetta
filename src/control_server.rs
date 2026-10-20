@@ -557,10 +557,10 @@ fn publish_loop(tmux_socket: &Path, hub: &Mutex<Hub>, stop: &AtomicBool) {
             if control.is_none() {
                 control = Tmux::new(Some(tmux_socket.to_path_buf()))
                     .ok()
-                    .map(Control::new);
+                    .map(|tmux| (Control::new(tmux.clone()), tmux));
             }
-            if let Some(control) = control.as_mut() {
-                for event in scan(control, &mut observed) {
+            if let Some((control, tmux)) = control.as_mut() {
+                for event in scan(control, tmux, &mut observed) {
                     hub.lock().unwrap().publish(&event);
                 }
             }
@@ -602,7 +602,7 @@ fn changed(previous: &mut Option<u64>, current: u64) -> bool {
     previous.replace(current) != Some(current)
 }
 
-fn scan(control: &mut Control, observed: &mut Observed) -> Vec<Event> {
+fn scan(control: &mut Control, tmux: &Tmux, observed: &mut Observed) -> Vec<Event> {
     let mut events = Vec::new();
     if let Ok(listing) = control.call("list_agents", json!({})) {
         let mut agents: Vec<Value> = listing["agents"].as_array().cloned().unwrap_or_default();
@@ -613,9 +613,21 @@ fn scan(control: &mut Control, observed: &mut Observed) -> Vec<Event> {
             }
         }
         agents.sort_by_key(|agent| agent["process_key"].as_str().unwrap_or("").to_owned());
+        // Typed terminal input resets inactivity without touching a transcript.
+        let revisions = tmux
+            .call(&[
+                "list-panes",
+                "-a",
+                "-F",
+                "#{pane_id} #{@muxscope_input_revision}",
+            ])
+            .unwrap_or_default();
         if changed(
             &mut observed.agents,
-            fingerprint(&serde_json::to_string(&agents).unwrap_or_default()),
+            fingerprint(&(
+                serde_json::to_string(&agents).unwrap_or_default(),
+                revisions,
+            )),
         ) {
             events.push(Event::Agents);
         }

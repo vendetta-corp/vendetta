@@ -5,6 +5,8 @@ mod backend;
 pub mod config;
 mod discord;
 mod discord_components;
+mod inbox;
+use inbox::Inbox;
 mod photo_cache;
 mod presentation;
 mod questions;
@@ -317,6 +319,9 @@ pub(crate) trait Transport: Send {
         destinations: &[Destination],
         history: &[HistoryCursor],
     ) -> Result<Vec<Incoming>>;
+    /// A transport whose poll blocks returns early, with no updates, once
+    /// core events are waiting in `inbox`.
+    fn set_inbox(&mut self, _inbox: Arc<inbox::Inbox>) {}
     /// Optional best-effort outcome display; callers must not replay on failure.
     fn acknowledge_input(
         &mut self,
@@ -410,6 +415,7 @@ pub(crate) trait Transport: Send {
 }
 
 use backend::Backend;
+use muxscope_protocol::Topic;
 use std::{
     sync::{
         Arc,
@@ -501,15 +507,19 @@ impl Runtime {
                 .name(format!("messaging-{name}"))
                 .spawn(move || {
                     while !shutdown.load(Ordering::Acquire) {
-                        let connected = (|| -> Result<(router::Router, Backend)> {
+                        let connected = (|| -> Result<(router::Router, Backend, Arc<muxscope_protocol::Client>)> {
                             let transport = platform.connect(shutdown.clone())?;
                             let path = directory.join(format!(
                                 "messaging-{}-{}-{}.json",
                                 transport.platform(), transport.account(), transport.owner()
                             ));
-                            let backend = Backend::Client(Arc::new(
+                            let client = Arc::new(
                                 muxscope_protocol::Client::connect(&control, "messaging")?
-                            ));
+                            );
+                            // Subscribe before the first full read so no change is missed.
+                            client.subscribe(&[Topic::Agents, Topic::Transcripts,
+                                Topic::History, Topic::Deletions])?;
+                            let backend = Backend::Client(client.clone());
                             let transcriber = transcription.as_ref()
                                 .map(crate::transcription::create).transpose()?;
                             let mut router = router::Router::open(path, backend.clone(), transport,
@@ -522,10 +532,18 @@ impl Runtime {
                             router.configure_master_start(master.start.clone());
                             router.configure_sessions(master.sessions.clone());
                             router.configure_idle_timeout(idle_timeout);
-                            Ok((router, backend))
+                            Ok((router, backend, client))
                         })();
                         match connected {
-                            Ok((mut router, backend)) => {
+                            Ok((mut router, backend, client)) => {
+                                let inbox = Arc::new(Inbox::default());
+                                // Without its pump the router would never see a change.
+                                let Ok(pump) = spawn_pump(client, inbox.clone(), shutdown.clone()) else {
+                                    status.store(2, Ordering::Release);
+                                    thread::park_timeout(Duration::from_secs(5));
+                                    continue;
+                                };
+                                router.set_inbox(inbox.clone());
                                 // A lost control connection cannot recover: reconnect with
                                 // a fresh router, which reloads its durable checkpoint.
                                 while !shutdown.load(Ordering::Acquire) && !backend.closed() {
@@ -533,8 +551,14 @@ impl Runtime {
                                     if status.swap(next, Ordering::Release) != next && next == 2 {
                                         eprintln!("{name} messaging unavailable or blocked; preserving delivery checkpoints");
                                     }
-                                    thread::park_timeout(Duration::from_millis(500));
+                                    // Core changes wake at once; local deadlines use the bound.
+                                    let seen = inbox.generation();
+                                    if !inbox.has_events() {
+                                        inbox.wait(seen, TICK);
+                                    }
                                 }
+                                drop(router);
+                                let _ = pump.join();
                                 if status.swap(2, Ordering::Release) != 2 {
                                     eprintln!("{name} messaging lost its control connection; preserving delivery checkpoints");
                                 }
@@ -583,6 +607,30 @@ impl Drop for Runtime {
             let _ = worker.thread.join();
         }
     }
+}
+
+/// The longest a router waits for core events before handling local deadlines.
+const TICK: Duration = Duration::from_millis(500);
+
+/// Move core events into the router's inbox until the connection or the
+/// runtime ends. A closed connection still wakes the router to notice it.
+fn spawn_pump(
+    client: Arc<muxscope_protocol::Client>,
+    inbox: Arc<Inbox>,
+    shutdown: Arc<AtomicBool>,
+) -> std::io::Result<thread::JoinHandle<()>> {
+    thread::Builder::new()
+        .name("messaging-events".into())
+        .spawn(move || {
+            while !shutdown.load(Ordering::Acquire) {
+                match client.next_event(Duration::from_millis(250)) {
+                    Ok(Some(event)) => inbox.push(event),
+                    Ok(None) => {}
+                    Err(_) => break,
+                }
+            }
+            inbox.notify();
+        })
 }
 
 #[cfg(test)]

@@ -52,8 +52,8 @@ impl std::fmt::Display for ResumeNotReady {
 }
 impl std::error::Error for ResumeNotReady {}
 
-#[derive(Deserialize)]
-struct IdleStatus {
+#[derive(Clone, Deserialize)]
+pub(super) struct IdleStatus {
     id: String,
     eligible: bool,
     reason: String,
@@ -259,6 +259,9 @@ impl Router {
     }
 
     fn idle_status(&mut self, agent: &Agent) -> Result<IdleStatus> {
+        if let Some(status) = self.cached_idle(agent) {
+            return Ok(status);
+        }
         let status: IdleStatus =
             serde_json::from_value(self.call("idle_agent_status", json!({"id":agent.id}))?)?;
         ensure!(
@@ -267,6 +270,7 @@ impl Router {
                 && (!status.eligible || bounded(&status.activity_key, 8192)),
             "Invalid inactivity eligibility inspection"
         );
+        self.remember_idle(agent, &status);
         Ok(status)
     }
 
@@ -278,7 +282,7 @@ impl Router {
             self.idle_observations.clear();
             return Ok(());
         }
-        let agents = match self.discover() {
+        let agents = match self.discover_observed() {
             Ok(agents) => agents,
             Err(error) => {
                 self.idle_observations.clear();
