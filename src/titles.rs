@@ -1,3 +1,4 @@
+use muxscope_protocol::Provider;
 use serde::Deserialize;
 use std::{
     collections::HashMap,
@@ -58,71 +59,21 @@ pub fn omp(terminal: &str) -> String {
 /// the same open file. A pane's OSC title is not conversation-owned metadata.
 pub(crate) fn conversation(
     path: &Path,
-    provider: &str,
+    provider: Provider,
     id: &str,
     indexes: &mut HashMap<std::path::PathBuf, Option<Titles>>,
 ) -> Option<String> {
-    if !crate::tmux::safe_session_id(id) {
+    if !crate::providers::safe_session_id(id) {
         return None;
     }
     let mut file = File::open(path).ok()?;
     if !file.metadata().ok()?.is_file() {
         return None;
     }
-    crate::tmux::session_metadata_file(&mut file, provider, id)?;
+    crate::providers::session_metadata_file(&mut file, provider, id)?;
     let title = match provider {
-        "omp" => {
-            file.seek(SeekFrom::Start(0)).ok()?;
-            let mut reader = BufReader::new(file.take(2 * 1024 * 1024));
-            let mut line = String::new();
-            reader.read_line(&mut line).ok()?;
-            if !line.ends_with('\n') {
-                return None;
-            }
-            let record: serde_json::Value = serde_json::from_str(&line).ok()?;
-            if record["type"] == "title" {
-                line.clear();
-                reader.read_line(&mut line).ok()?;
-                if !line.ends_with('\n') {
-                    return None;
-                }
-                let header: serde_json::Value = serde_json::from_str(&line).ok()?;
-                if header["type"] != "session" || header["id"].as_str() != Some(id) {
-                    return None;
-                }
-                record["title"]
-                    .as_str()
-                    .filter(|title| !title.trim().is_empty())
-                    .or_else(|| header["title"].as_str())?
-                    .trim()
-                    .to_owned()
-            } else if record["type"] == "session" && record["id"].as_str() == Some(id) {
-                record["title"].as_str()?.trim().to_owned()
-            } else {
-                return None;
-            }
-        }
-        "codex" => {
-            let root = path
-                .ancestors()
-                .find(|ancestor| {
-                    ancestor
-                        .file_name()
-                        .is_some_and(|name| name == "sessions" || name == "archived_sessions")
-                })?
-                .parent()?;
-            // This map belongs to one history refresh, never to a global or
-            // persistent cache. Failed reads are shared within that refresh too.
-            if !indexes.contains_key(root) {
-                let mut titles = Titles::default();
-                let loaded = titles
-                    .refresh(&root.join("session_index.jsonl"))
-                    .ok()
-                    .map(|()| titles);
-                indexes.insert(root.to_owned(), loaded);
-            }
-            indexes.get(root)?.as_ref()?.get(id)?.trim().to_owned()
-        }
+        Provider::Omp => crate::providers::omp::conversation_title(&mut file, id)?,
+        Provider::Codex => crate::providers::codex::conversation_title(path, id, indexes)?,
         _ => return None,
     };
     (!title.is_empty() && title.len() <= 4096 && !title.chars().any(char::is_control))
@@ -188,11 +139,17 @@ mod tests {
             "{\"id\":\"first\",\"thread_name\":\"Original name\"}\n{\"id\":\"other\",\"thread_name\":\"Other conversation\"}\n{\"id\":\"first\",\"thread_name\":\"Renamed conversation\"}\n").unwrap();
         let mut indexes = HashMap::new();
         assert_eq!(
-            conversation(&path, "codex", "first", &mut indexes).as_deref(),
+            conversation(&path, Provider::Codex, "first", &mut indexes).as_deref(),
             Some("Renamed conversation")
         );
-        assert_eq!(conversation(&path, "codex", "other", &mut indexes), None);
-        assert_eq!(conversation(&path, "omp", "first", &mut indexes), None);
+        assert_eq!(
+            conversation(&path, Provider::Codex, "other", &mut indexes),
+            None
+        );
+        assert_eq!(
+            conversation(&path, Provider::Omp, "first", &mut indexes),
+            None
+        );
         // A refresh has one consistent index snapshot, while each transcript
         // must still match its requested ID. The next refresh sees renames.
         std::fs::write(
@@ -201,7 +158,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            conversation(&path, "codex", "first", &mut indexes).as_deref(),
+            conversation(&path, Provider::Codex, "first", &mut indexes).as_deref(),
             Some("Renamed conversation")
         );
         let other_path = sessions.join("rollout-other.jsonl");
@@ -211,11 +168,11 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            conversation(&other_path, "codex", "other", &mut indexes).as_deref(),
+            conversation(&other_path, Provider::Codex, "other", &mut indexes).as_deref(),
             Some("Other conversation")
         );
         assert_eq!(
-            conversation(&path, "codex", "first", &mut HashMap::new()).as_deref(),
+            conversation(&path, Provider::Codex, "first", &mut HashMap::new()).as_deref(),
             Some("Next refresh name")
         );
         std::fs::write(
@@ -223,7 +180,10 @@ mod tests {
             "{\"type\":\"session_meta\",\"payload\":{\"id\":\"other\",\"cwd\":\"/work\"}}\n",
         )
         .unwrap();
-        assert_eq!(conversation(&path, "codex", "first", &mut indexes), None);
+        assert_eq!(
+            conversation(&path, Provider::Codex, "first", &mut indexes),
+            None
+        );
     }
 
     #[test]
@@ -240,7 +200,7 @@ mod tests {
                 ),
             )
             .unwrap();
-            let title = conversation(file.path(), "omp", "first", &mut HashMap::new());
+            let title = conversation(file.path(), Provider::Omp, "first", &mut HashMap::new());
             if size == 4096 {
                 assert_eq!(title, Some("x".repeat(size)));
             } else {
@@ -265,19 +225,19 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            conversation(file.path(), "omp", "first", &mut HashMap::new()).as_deref(),
+            conversation(file.path(), Provider::Omp, "first", &mut HashMap::new()).as_deref(),
             Some("Deploy profiles")
         );
         assert_eq!(
-            conversation(file.path(), "omp", "second", &mut HashMap::new()),
+            conversation(file.path(), Provider::Omp, "second", &mut HashMap::new()),
             None
         );
         assert_eq!(
-            conversation(file.path(), "codex", "first", &mut HashMap::new()),
+            conversation(file.path(), Provider::Codex, "first", &mut HashMap::new()),
             None
         );
         assert_eq!(
-            conversation(file.path(), "omp", "", &mut HashMap::new()),
+            conversation(file.path(), Provider::Omp, "", &mut HashMap::new()),
             None
         );
     }
@@ -314,19 +274,19 @@ mod tests {
         ] {
             std::fs::write(file.path(), contents).unwrap();
             assert_eq!(
-                conversation(file.path(), "omp", "first", &mut HashMap::new()).as_deref(),
+                conversation(file.path(), Provider::Omp, "first", &mut HashMap::new()).as_deref(),
                 expected
             );
         }
         std::fs::write(file.path(), format!("{{\"type\":\"title\",\"title\":\"{}\"}}\n{{\"type\":\"session\",\"id\":\"first\",\"cwd\":\"/work\"}}\n", "x".repeat(2 * 1024 * 1024))).unwrap();
         assert_eq!(
-            conversation(file.path(), "omp", "first", &mut HashMap::new()),
+            conversation(file.path(), Provider::Omp, "first", &mut HashMap::new()),
             None
         );
         assert_eq!(
             conversation(
                 &file.path().with_extension("missing"),
-                "omp",
+                Provider::Omp,
                 "first",
                 &mut HashMap::new()
             ),

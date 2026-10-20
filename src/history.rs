@@ -4,6 +4,7 @@ use crate::{
     tmux::Pane,
 };
 use anyhow::{Result, ensure};
+use muxscope_protocol::Provider;
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
@@ -190,27 +191,28 @@ impl Entry {
         &mut self,
         indexes: &mut std::collections::HashMap<PathBuf, Option<crate::titles::Titles>>,
     ) {
-        if !matches!(self.provider.as_str(), "omp" | "codex" | "claude")
-            || !crate::tmux::safe_session_id(&self.session_id)
-        {
-            return;
-        }
-        let hint = (!self.session_file.is_empty()).then(|| Path::new(&self.session_file));
-        let Ok(Some(path)) =
-            crate::tmux::resolve_session_file(&self.provider, &self.session_id, hint)
+        let Some(provider) =
+            Provider::parse(&self.provider).filter(|p| crate::providers::supports_transcripts(*p))
         else {
             return;
         };
-        if self.provider == "claude" {
+        if !crate::providers::safe_session_id(&self.session_id) {
+            return;
+        }
+        let hint = (!self.session_file.is_empty()).then(|| Path::new(&self.session_file));
+        let Ok(Some(path)) = crate::tmux::resolve_session_file(provider, &self.session_id, hint)
+        else {
+            return;
+        };
+        if provider == Provider::Claude {
             let Some((_, cwd)) = fs::File::open(&path).ok().and_then(|mut file| {
-                crate::tmux::session_metadata_file(&mut file, &self.provider, &self.session_id)
+                crate::providers::session_metadata_file(&mut file, provider, &self.session_id)
             }) else {
                 return;
             };
             self.cwd = cwd;
         }
-        if let Some(title) =
-            crate::titles::conversation(&path, &self.provider, &self.session_id, indexes)
+        if let Some(title) = crate::titles::conversation(&path, provider, &self.session_id, indexes)
         {
             self.title = title;
         }

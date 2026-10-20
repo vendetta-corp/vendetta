@@ -118,7 +118,12 @@ struct Queued {
 }
 impl Queued {
     fn new(session_id: &str) -> Option<Self> {
-        let path = crate::tmux::resolve_session_file("claude", session_id, None).ok()??;
+        let path = crate::tmux::resolve_session_file(
+            muxscope_protocol::Provider::Claude,
+            session_id,
+            None,
+        )
+        .ok()??;
         let offset = fs::metadata(&path).ok()?.len();
         Some(Self { path, offset })
     }

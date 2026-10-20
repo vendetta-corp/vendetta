@@ -9,6 +9,7 @@ credentials, or network is required. Optional messaging is explicitly configured
 - `src/ui.rs`: tree, selection, search, jump hints, commands, help, and rendering.
 - `src/tmux.rs`: discovery, terminal capture, popup launch, and exact target navigation.
 - `src/codex.rs`: process ancestry, agent detection, transcript fallback, and shared live ranking.
+- `src/providers/`: per-provider modules (`codex`, `omp`, `claude`, `opencode`) for session roots and headers, resume arguments, transcript records, and progress; `detect` identifies provider processes; `mod.rs` dispatches by `Provider` and exposes capabilities.
 - `src/hooks.rs` and `integrations/omp.ts`: observer integrations and status records.
 - `src/hud.rs`: rectangular agent panel rendering, running-first recency, and lifecycle.
 - `src/tabs.rs`: optional tmux tab labels using the shared agent monitor.

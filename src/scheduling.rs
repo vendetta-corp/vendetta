@@ -479,7 +479,7 @@ fn validate(schedule: &Schedule) -> Result<()> {
         schedule
             .session_id
             .as_deref()
-            .is_none_or(crate::tmux::safe_session_id),
+            .is_none_or(crate::providers::safe_session_id),
         "Session ID must be an exact nonempty provider conversation ID"
     );
     ensure!(

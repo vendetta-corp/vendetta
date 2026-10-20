@@ -694,12 +694,9 @@ impl Control {
             &identity.start,
             &identity.session_id,
         );
-        let file = crate::tmux::resolve_session_file(
-            agent.provider.as_str(),
-            &agent.session_id,
-            hint.as_deref(),
-        )?
-        .context("missing durable transcript")?;
+        let file =
+            crate::tmux::resolve_session_file(agent.provider, &agent.session_id, hint.as_deref())?
+                .context("missing durable transcript")?;
         entry.session_file = file.to_str().context("non-UTF8 transcript")?.into();
         self.tmux
             .validate_idle_restore(&entry, identity.pane_pid, &identity.pane_start, false)?;
@@ -1150,7 +1147,7 @@ impl Control {
                 );
                 let (_, agent) = self.resolve(&id)?;
                 ensure!(
-                    !mcp_messages::supports(agent.provider.as_str())
+                    !crate::providers::supports_transcripts(agent.provider)
                         || !agent.session_id.is_empty(),
                     "Master conversation is unknown"
                 );

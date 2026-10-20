@@ -6,6 +6,7 @@ use super::{
 use crate::{mcp_control::Control, media::Image};
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+use muxscope_protocol::Provider;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
@@ -1681,7 +1682,9 @@ impl Router {
                     ),
                     "Master needs local intervention; this prompt will not be replayed"
                 );
-                if (!crate::mcp_messages::supports(&agent.provider) || !agent.session_id.is_empty())
+                if (!Provider::parse(&agent.provider)
+                    .is_some_and(crate::providers::supports_transcripts)
+                    || !agent.session_id.is_empty())
                     && matches!(
                         agent.state,
                         AgentState::Idle | AgentState::Input | AgentState::Running
@@ -1777,7 +1780,7 @@ impl Router {
         topic.process_key.clone_from(&agent.process_key);
         topic.question_id = None;
         topic.question_pending = false;
-        if !crate::mcp_messages::supports(&agent.provider) {
+        if !Provider::parse(&agent.provider).is_some_and(crate::providers::supports_transcripts) {
             topic.state = None;
             topic.observed_ms = None;
         }
@@ -2073,7 +2076,9 @@ impl Router {
     }
 
     fn sync_running(&mut self, index: usize, agent: &Agent) -> Result<()> {
-        if !crate::mcp_messages::supports(&agent.provider) || agent.session_id.is_empty() {
+        if !Provider::parse(&agent.provider).is_some_and(crate::providers::supports_transcripts)
+            || agent.session_id.is_empty()
+        {
             return Ok(());
         }
         let key = &agent.conversation_key;
@@ -3622,7 +3627,8 @@ impl Router {
                     && !slash
                     && update.callback.is_none()
                     && update.reply_to.is_none()
-                    && (!crate::mcp_messages::supports(&master.provider)
+                    && (!Provider::parse(&master.provider)
+                        .is_some_and(crate::providers::supports_transcripts)
                         || !master.session_id.is_empty())
                     && !master.question_pending
                     && matches!(
@@ -3991,7 +3997,8 @@ impl Router {
         }
         let baseline = (|| -> Result<()> {
             // Establish a baseline before accepting a prompt, so its response cannot be mistaken for startup history.
-            if crate::mcp_messages::supports(&current.provider)
+            if Provider::parse(&current.provider)
+                .is_some_and(crate::providers::supports_transcripts)
                 && self.state.topics[index].cursor.is_none()
             {
                 if root && self.master_start.is_some() {
@@ -4350,7 +4357,7 @@ impl Router {
             receipt["id"] == current.id && receipt["submitted"] == true,
             "Invalid agent input receipt; outcome is uncertain"
         );
-        if crate::mcp_messages::supports(&current.provider) {
+        if Provider::parse(&current.provider).is_some_and(crate::providers::supports_transcripts) {
             match self.live_text.get_mut(&key) {
                 Some(live) if live.process_key == current.process_key => {
                     if live.cursor.is_none() {
@@ -5312,7 +5319,9 @@ impl Router {
         // Transcript-backed providers need a conversation identity before a topic
         // is useful. Startup/helper processes may never acquire one; a process
         // title alone must not create an orphan beside the real conversation.
-        if crate::mcp_messages::supports(&agent.provider) && agent.session_id.is_empty() {
+        if Provider::parse(&agent.provider).is_some_and(crate::providers::supports_transcripts)
+            && agent.session_id.is_empty()
+        {
             return Ok(());
         }
         ensure!(
@@ -5590,7 +5599,8 @@ impl Router {
         let event_changed = self.state.topics[index]
             .observed_ms
             .is_some_and(|previous| agent.updated_ms > previous);
-        let terminal_provider = !crate::mcp_messages::supports(&agent.provider);
+        let terminal_provider =
+            !Provider::parse(&agent.provider).is_some_and(crate::providers::supports_transcripts);
         let completed = terminal_provider
             && !question_pending
             && self.state.topics[index]
@@ -5636,7 +5646,7 @@ impl Router {
 
     /// Returns true only when every available final reply page has been drained.
     fn drain(&mut self, index: usize, agent: &Agent) -> Result<bool> {
-        if !crate::mcp_messages::supports(&agent.provider) {
+        if !Provider::parse(&agent.provider).is_some_and(crate::providers::supports_transcripts) {
             if self.state.topics[index].supported != Some(false) {
                 self.state.topics[index].supported = Some(false);
                 self.save()?;
