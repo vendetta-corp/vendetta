@@ -13,7 +13,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-pub(crate) const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
+pub const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_IMAGE_PIXELS: usize = 64_000_000;
 // Linux flags, matching the messaging worker's safe-file handling.
 const NOFOLLOW: i32 = 0x20000;
@@ -21,7 +21,7 @@ const NONBLOCK: i32 = 0x800;
 
 /// Extract attachments from the complete accepted final reply, never a text fragment.
 /// Markdown code and ordinary paths are not references; remote URLs are never fetched.
-pub(crate) fn image_references(text: &str) -> Result<Vec<String>> {
+pub fn image_references(text: &str) -> Result<Vec<String>> {
     let mut references = Vec::new();
     let mut seen = HashSet::new();
     for event in Parser::new(text) {
@@ -44,7 +44,7 @@ pub(crate) fn image_references(text: &str) -> Result<Vec<String>> {
 
 /// Decode a bounded explicit local URL without resolving it against a working directory.
 /// The boolean identifies a local:// path confined to the exact session artifact root.
-pub(crate) fn image_reference_path(target: &str) -> Result<Option<(bool, PathBuf)>> {
+pub fn image_reference_path(target: &str) -> Result<Option<(bool, PathBuf)>> {
     let scoped = target.starts_with("local://");
     let path = if let Some(local) = target.strip_prefix("local://") {
         local.strip_prefix('/').unwrap_or(local)
@@ -92,7 +92,7 @@ pub(crate) fn image_reference_path(target: &str) -> Result<Option<(bool, PathBuf
 
 /// Encoded image bytes with bounded, probed dimensions; decoding is explicit.
 /// Deliberately neither Debug nor serializable: attachments must not enter logs or state.
-pub(crate) struct Image {
+pub struct Image {
     bytes: Vec<u8>,
     kind: ImageType,
     width: usize,
@@ -121,7 +121,7 @@ impl Write for PngOutput {
 }
 
 impl Image {
-    pub(crate) fn from_bytes(bytes: Vec<u8>) -> Result<Self> {
+    pub fn from_bytes(bytes: Vec<u8>) -> Result<Self> {
         ensure!(
             !bytes.is_empty() && bytes.len() <= MAX_IMAGE_BYTES,
             "Image must contain between 1 byte and 8 MiB"
@@ -150,7 +150,7 @@ impl Image {
     }
 
     /// Reads a caller-authorized path without following its final symlink or blocking on a FIFO.
-    pub(crate) fn read(path: &Path) -> Result<Self> {
+    pub fn read(path: &Path) -> Result<Self> {
         let file = OpenOptions::new()
             .read(true)
             .custom_flags(NOFOLLOW | NONBLOCK)
@@ -160,7 +160,7 @@ impl Image {
     }
 
     /// Pins every directory component so a local:// reference cannot escape through symlinks.
-    pub(crate) fn read_scoped(root: &Path, relative: &Path) -> Result<Self> {
+    pub fn read_scoped(root: &Path, relative: &Path) -> Result<Self> {
         ensure!(
             root.is_absolute() && !relative.is_absolute(),
             "Invalid scoped image path"
@@ -242,11 +242,11 @@ impl Image {
         Self::from_bytes(bytes)
     }
 
-    pub(crate) fn bytes(&self) -> &[u8] {
+    pub fn bytes(&self) -> &[u8] {
         &self.bytes
     }
 
-    pub(crate) fn mime(&self) -> &'static str {
+    pub fn mime(&self) -> &'static str {
         match self.kind {
             ImageType::Jpeg => "image/jpeg",
             ImageType::Png => "image/png",
@@ -255,7 +255,7 @@ impl Image {
         }
     }
 
-    pub(crate) fn extension(&self) -> &'static str {
+    pub fn extension(&self) -> &'static str {
         match self.kind {
             ImageType::Jpeg => "jpg",
             ImageType::Png => "png",
@@ -265,7 +265,7 @@ impl Image {
     }
     /// Convert static WebP to a photo-viewer format without changing its pixels.
     /// Keep the original file when animation, dimensions, or PNG size require a document.
-    pub(crate) fn webp_photo(&self) -> Result<Option<Self>> {
+    pub fn webp_photo(&self) -> Result<Option<Self>> {
         if self.kind != ImageType::Webp || !self.photo_dimensions() {
             return Ok(None);
         }
@@ -321,7 +321,7 @@ impl Image {
             && self.width.max(self.height) <= self.width.min(self.height) * 20
     }
 
-    pub(crate) fn photo_compatible(&self) -> bool {
+    pub fn photo_compatible(&self) -> bool {
         matches!(self.kind, ImageType::Jpeg | ImageType::Png) && self.photo_dimensions()
     }
 }

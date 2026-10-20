@@ -1,0 +1,18 @@
+[package]
+name = "muxscope-media"
+version = "0.1.0"
+edition = "2024"
+description = "Validated image bytes shared by Muxscope and its plugins"
+license = "AGPL-3.0-only"
+
+[dependencies]
+anyhow.workspace = true
+base64.workspace = true
+image-webp.workspace = true
+imagesize.workspace = true
+percent-encoding.workspace = true
+png.workspace = true
+pulldown-cmark.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
