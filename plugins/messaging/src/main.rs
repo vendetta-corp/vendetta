@@ -106,6 +106,13 @@ fn serve(config: Option<PathBuf>) -> Result<()> {
         .with_context(|| {
             format!("{SOCKET_ENV} is not set; this plugin is started by the worker")
         })?;
+    // A panicked platform thread would stall messaging while reporting running;
+    // exit instead so the worker restarts the plugin from its durable checkpoints.
+    let report = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        report(info);
+        std::process::exit(101);
+    }));
     // SAFETY: the handler only stores to an atomic flag.
     unsafe {
         unsafe extern "C" {
