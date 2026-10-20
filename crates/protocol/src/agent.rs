@@ -2,7 +2,7 @@ use crate::Provider;
 use serde::{Deserialize, Serialize};
 
 /// What a live agent is doing, as the status icons and ranking use it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum State {
     Running,
