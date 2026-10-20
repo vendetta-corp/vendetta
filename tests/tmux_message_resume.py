@@ -13,10 +13,11 @@ import tempfile
 import threading
 import time
 
+import plugin_smoke
 import tmux_mcp
 
 ROOT = Path(__file__).resolve().parents[1]
-TEST = 'messaging::router::tests::router_resume_owned_control_smoke'
+TEST = 'router::tests::router_resume_owned_control_smoke'
 
 
 def wait_for(predicate, description, timeout=40):
@@ -29,20 +30,6 @@ def wait_for(predicate, description, timeout=40):
     raise AssertionError(description)
 
 
-def test_binary(explicit):
-    if explicit:
-        return explicit.resolve()
-    candidates = sorted((ROOT / 'target/debug/deps').glob('muxscope-*'),
-                        key=lambda path: path.stat().st_mtime_ns, reverse=True)
-    for candidate in candidates:
-        if candidate.suffix or not os.access(candidate, os.X_OK):
-            continue
-        listing = subprocess.run([str(candidate), '--list'], capture_output=True, text=True, timeout=15)
-        if listing.returncode == 0 and f'{TEST}: test' in listing.stdout:
-            return candidate
-    raise AssertionError('Run cargo test --locked first, or pass --test-binary')
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--binary', type=Path, default=tmux_mcp.BINARY)
@@ -52,7 +39,7 @@ def main():
     assert args.omp, 'OMP must be installed'
     real_tmux = shutil.which('tmux')
     assert real_tmux, 'tmux must be installed'
-    unit_binary = test_binary(args.test_binary)
+    unit_binary = plugin_smoke.test_binary(args.test_binary, TEST)
     tmux_mcp.BINARY = args.binary.resolve()
     requests = []
 
@@ -241,10 +228,28 @@ def main():
                              'MUXSCOPE_RESUME_SMOKE_TARGET_SESSION_ID': identities[0],
                              'MUXSCOPE_RESUME_SMOKE_REBOOT': '1',
                              'MUXSCOPE_MASTER_START_SMOKE': '1'}
-                smoke = subprocess.run([str(unit_binary), '--exact', TEST, '--ignored', '--nocapture'],
-                                       env=smoke_env, cwd=ROOT, capture_output=True, text=True, timeout=150)
-                print(smoke.stdout)
-                assert smoke.returncode == 0, smoke.stderr
+                # The test is the messaging plugin of an owned worker on this tmux socket. It
+                # has no tmux access, so the driver restarts the owned server when asked.
+                with (root / 'smoke.log').open('w+') as smoke_log:
+                    smoke = plugin_smoke.Smoke(binary=tmux_mcp.BINARY, root=root, env=smoke_env,
+                                               socket=socket, unit_binary=unit_binary, test=TEST,
+                                               log=smoke_log)
+                    try:
+                        deadline = time.monotonic() + 150
+                        while smoke.poll() is None:
+                            assert time.monotonic() < deadline, 'Resume smoke timed out'
+                            if (root / 'kill-tmux-server').exists() and not (root / 'tmux-server-killed').exists():
+                                subprocess.run(tmux + ['kill-server'], env=env, check=True)
+                                wait_for(lambda: subprocess.run(
+                                    tmux + ['list-sessions'], env=env, capture_output=True).returncode != 0,
+                                    'Owned tmux server did not shut down')
+                                (root / 'tmux-server-killed').write_text('now')
+                            time.sleep(.05)
+                        result = smoke.wait(timeout=10)
+                    finally:
+                        smoke.stop()
+                    print(smoke.output())
+                    assert result == 0, smoke.output()
                 wait_for(lambda: len(requests) >= 14, 'Master startup smoke did not finish')
                 assert len(requests) == 14, 'An owned prompt or tool turn was replayed'
                 user = next(m for m in reversed(requests[2]['messages']) if m['role'] == 'user')

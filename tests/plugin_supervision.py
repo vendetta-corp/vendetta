@@ -1,0 +1,117 @@
+#!/usr/bin/env python3
+"""Exercise worker supervision of the real muxscope-messaging plugin on owned state.
+
+After cargo build --release --locked:
+    python3 tests/plugin_supervision.py
+No credentials, network, or tmux server are used: the plugin has no platform
+configured, so it only connects, reports health, and waits.
+"""
+import argparse
+import os
+from pathlib import Path
+import signal
+import subprocess
+import tempfile
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def wait_for(predicate, description, timeout=20):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        value = predicate()
+        if value:
+            return value
+        time.sleep(.05)
+    raise AssertionError(description)
+
+
+def children(pid):
+    found = []
+    for task in Path(f'/proc/{pid}/task').glob('*/children'):
+        try:
+            found.extend(int(child) for child in task.read_text().split())
+        except OSError:
+            pass
+    return found
+
+
+def plugin_of(worker):
+    for child in children(worker):
+        try:
+            if b'muxscope-messaging' in Path(f'/proc/{child}/cmdline').read_bytes():
+                return child
+        except OSError:
+            pass
+    return None
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--binary', type=Path, default=ROOT / 'target/release/muxscope')
+    binary = parser.parse_args().binary.resolve(strict=True)
+    assert (binary.parent / 'muxscope-messaging').is_file(), 'Build muxscope-messaging beside muxscope'
+    with tempfile.TemporaryDirectory(prefix='muxscope-plugin-supervision-', dir='/tmp') as temporary:
+        root = Path(temporary)
+        env = dict(os.environ)
+        for variable in ('XDG_STATE_HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME',
+                         'XDG_DATA_HOME', 'XDG_RUNTIME_DIR'):
+            directory = root / variable.lower()
+            directory.mkdir(mode=0o700)
+            env[variable] = str(directory)
+        (Path(env['XDG_CONFIG_HOME']) / 'muxscope').mkdir()
+        socket = root / 'tmux.sock'
+        (Path(env['XDG_CONFIG_HOME']) / 'muxscope/config.toml').write_text(
+            f'[master]\nsocket = "{socket}"\n[plugins.messaging]\n')
+        command = [str(binary), '--socket', str(socket), 'notify']
+        log = (root / 'worker.log').open('w')
+
+        def status():
+            return subprocess.run(command + ['status'], env=env, capture_output=True,
+                                  text=True, timeout=20).stdout
+
+        def start():
+            return subprocess.Popen(command + ['run'], env=env, stdin=subprocess.DEVNULL,
+                                    stdout=log, stderr=subprocess.STDOUT)
+
+        worker = start()
+        try:
+            wait_for(lambda: 'plugins: messaging=running' in status(), 'Plugin did not report running')
+            first = wait_for(lambda: plugin_of(worker.pid), 'Plugin process not found')
+            print('PASS worker supervises muxscope-messaging and reports its health')
+
+            os.kill(first, signal.SIGKILL)
+            wait_for(lambda: 'messaging=unavailable' in status() or 'messaging=starting' in status(),
+                     'Killed plugin was not reported')
+            second = wait_for(lambda: (p := plugin_of(worker.pid)) and p != first and p,
+                              'Plugin was not restarted')
+            wait_for(lambda: 'plugins: messaging=running' in status(), 'Restarted plugin did not report running')
+            print('PASS an exited plugin is reported unavailable, restarted with backoff, and trusted again')
+
+            stopped = subprocess.run(command + ['stop'], env=env, capture_output=True,
+                                     text=True, timeout=45)
+            assert stopped.returncode == 0, stopped.stderr
+            assert worker.wait(timeout=10) == 0
+            wait_for(lambda: not Path(f'/proc/{second}').exists(), 'Plugin outlived a clean stop')
+            print('PASS clean worker stop ends the plugin')
+
+            worker = start()
+            wait_for(lambda: 'plugins: messaging=running' in status(), 'Plugin did not report running')
+            orphan = wait_for(lambda: plugin_of(worker.pid), 'Plugin process not found')
+            worker.kill()
+            worker.wait()
+            wait_for(lambda: not Path(f'/proc/{orphan}').exists(), 'Plugin outlived its crashed worker')
+            print('PASS plugin exits when the worker dies (stdin closes)')
+        finally:
+            if worker.poll() is None:
+                subprocess.run(command + ['stop'], env=env, capture_output=True, timeout=45, check=False)
+                try:
+                    worker.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    worker.kill()
+            log.close()
+
+
+if __name__ == '__main__':
+    main()

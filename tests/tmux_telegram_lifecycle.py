@@ -35,14 +35,15 @@ import time
 import zlib
 import wave
 
+import plugin_smoke
 import tmux_mcp
 from tmux_message_resume import wait_for
 from tmux_omp_submit import assert_model_image_batch
 
 ROOT = Path(__file__).resolve().parents[1]
-TEST = 'messaging::router::lifecycle_smoke::telegram_owned_lifecycle_smoke'
-MASTER_TEST = 'messaging::router::lifecycle_smoke::telegram_owned_master_reset_smoke'
-WIZARD_TEST = 'messaging::router::lifecycle_smoke::telegram_owned_session_wizard_smoke'
+TEST = 'router::lifecycle_smoke::telegram_owned_lifecycle_smoke'
+MASTER_TEST = 'router::lifecycle_smoke::telegram_owned_master_reset_smoke'
+WIZARD_TEST = 'router::lifecycle_smoke::telegram_owned_session_wizard_smoke'
 PROMPT = 'Resume this exact stopped conversation. Literal #{pane_id}; once.'
 TODO_PROMPT = 'OWNED_NATIVE_TODO_SEQUENCE'
 TODO_TASKS = ['OWNED_TODO_DONE', 'OWNED_TODO_ACTIVE', 'OWNED_TODO_BLOCKED', 'OWNED_TODO_PENDING']
@@ -94,20 +95,6 @@ def tiny_png(index):
             + chunk(b'IEND', b''))
 
 
-def test_binary(explicit):
-    if explicit:
-        return explicit.resolve()
-    candidates = sorted((ROOT / 'target/debug/deps').glob('muxscope-*'),
-                        key=lambda path: path.stat().st_mtime_ns, reverse=True)
-    for path in candidates:
-        if path.suffix or not os.access(path, os.X_OK):
-            continue
-        listing = subprocess.run([str(path), '--list'], capture_output=True, text=True, timeout=15)
-        if listing.returncode == 0 and f'{TEST}: test' in listing.stdout:
-            return path
-    raise AssertionError('Run cargo test --locked first, or pass --test-binary')
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--binary', type=Path, default=tmux_mcp.BINARY)
@@ -117,7 +104,7 @@ def main():
     assert args.omp, 'OMP must be installed'
     real_tmux = shutil.which('tmux')
     assert real_tmux, 'tmux must be installed'
-    unit_binary = test_binary(args.test_binary)
+    unit_binary = plugin_smoke.test_binary(args.test_binary, TEST)
     tmux_mcp.BINARY = args.binary.resolve()
     model_requests, api_requests, updates, errors = [], [], [], []
     messages = {}
@@ -588,8 +575,15 @@ def main():
                              'MUXSCOPE_LIFECYCLE_IDS': json.dumps(ids),
                              'MUXSCOPE_LIFECYCLE_API': f'http://127.0.0.1:{servers[1].server_port}',
                              'MUXSCOPE_LIFECYCLE_TRANSCRIPTION_TOKEN': transcription_token}
-                smoke = subprocess.Popen([str(unit_binary), '--exact', TEST, '--ignored', '--nocapture'],
-                                         env=smoke_env, cwd=ROOT, stdout=smoke_log, stderr=subprocess.STDOUT)
+
+                def run_smoke(test, extra_env=None):
+                    """The test is the messaging plugin of an owned worker serving this tmux socket."""
+                    (root / 'status.json').unlink(missing_ok=True)
+                    return plugin_smoke.Smoke(
+                        binary=tmux_mcp.BINARY, root=root, env=smoke_env, socket=socket,
+                        unit_binary=unit_binary, test=test, log=smoke_log, extra_env=extra_env)
+
+                smoke = run_smoke(TEST)
 
                 def status():
                     assert smoke.poll() is None, 'Rust driver exited; inspect captured smoke output'
@@ -1471,10 +1465,7 @@ def main():
                 assert len(original_files) == 1, original_files
 
                 def start_master_router(worker=False):
-                    return subprocess.Popen(
-                        [str(unit_binary), '--exact', MASTER_TEST, '--ignored', '--nocapture'],
-                        env={**smoke_env, 'MUXSCOPE_WORKER_RESET_SMOKE': '1' if worker else '0'},
-                        cwd=ROOT, stdout=smoke_log, stderr=subprocess.STDOUT)
+                    return run_smoke(MASTER_TEST, {'MUXSCOPE_WORKER_RESET_SMOKE': '1' if worker else '0'})
 
                 smoke = start_master_router()
 
@@ -1611,9 +1602,7 @@ def main():
                 print('PASS worker /new keeps exact PID/topic, fresh context, reply delivery and restart')
 
                 def start_wizard_router():
-                    return subprocess.Popen(
-                        [str(unit_binary), '--exact', WIZARD_TEST, '--ignored', '--nocapture'],
-                        env=smoke_env, cwd=ROOT, stdout=smoke_log, stderr=subprocess.STDOUT)
+                    return run_smoke(WIZARD_TEST)
 
                 def menu(label, destination=None):
                     with lock:
