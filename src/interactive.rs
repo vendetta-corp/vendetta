@@ -1,6 +1,7 @@
 use crate::{codex::Agent, media::Image};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use base64::Engine;
+use muxscope_protocol::Provider;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
@@ -386,7 +387,7 @@ pub(crate) fn inspect(agent: &Agent, start: &str) -> Result<Option<Inspection>> 
 }
 
 pub(crate) fn read_todos(agent: &Agent, start: &str) -> Result<(bool, Option<TodoSnapshot>)> {
-    if !matches!(agent.provider.as_str(), "omp" | "claude") {
+    if !matches!(agent.provider, Provider::Omp | Provider::Claude) {
         return Ok((false, None));
     }
     let client = Client::new(agent, start, directory()?)?;
@@ -434,7 +435,10 @@ pub(crate) fn send_text(
         .and_then(|directory| Client::new(agent, process_start, directory))
         .map_err(|_| rejection("Native text target is unavailable"))?;
     let preflight = || -> Result<()> {
-        ensure!(agent.provider == "claude", "Native text is unsupported");
+        ensure!(
+            agent.provider == Provider::Claude,
+            "Native text is unsupported"
+        );
         ensure!(
             !text.trim().is_empty() && text.len() <= MAX_QUESTION_BYTES,
             "Invalid native text"
@@ -850,8 +854,8 @@ fn verify_peer(stream: &UnixStream, identity: &Identity, owner: u32) -> Result<(
         result == 0
             && length as usize == std::mem::size_of::<Credentials>()
             && credentials.pid > 0
-            && (credentials.pid as u32 == identity.pid && identity.provider != "claude"
-                || identity.provider == "claude"
+            && (credentials.pid as u32 == identity.pid && identity.provider != Provider::Claude
+                || identity.provider == Provider::Claude
                     && crate::claude_bridge::verify_helper(
                         credentials.pid as u32,
                         identity.pid,

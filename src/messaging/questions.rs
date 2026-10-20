@@ -1,4 +1,5 @@
 use anyhow::{Result, bail, ensure};
+use muxscope_protocol::Provider;
 use serde_json::{Value, json};
 
 use crate::interactive::{Answer, Question};
@@ -50,10 +51,9 @@ pub(crate) struct Draft {
 impl Draft {
     pub(crate) fn new(question: Question, provider: &str) -> Result<Self> {
         question.validate()?;
-        ensure!(
-            matches!(provider, "omp" | "opencode"),
-            "Provider has no native question UI"
-        );
+        let provider =
+            Provider::parse(provider).filter(|p| matches!(p, Provider::Omp | Provider::OpenCode));
+        ensure!(provider.is_some(), "Provider has no native question UI");
         let selections = question
             .questions
             .iter()
@@ -65,7 +65,7 @@ impl Draft {
         Ok(Self {
             question,
             selections,
-            notes: provider == "omp",
+            notes: provider == Some(Provider::Omp),
             page: 0,
             generation: 0,
             reply: None,

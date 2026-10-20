@@ -130,7 +130,7 @@ impl Entry {
             && pane.session == self.tmux_session
             && pane.agents.iter().any(|agent| {
                 agent.pid == self.pid
-                    && agent.provider == self.provider.as_str()
+                    && agent.provider == self.provider
                     && (self.session_id.is_empty() || agent.session_id == self.session_id)
             })
     }
@@ -311,7 +311,8 @@ pub fn record_hook(signal: &HookState) -> Result<()> {
         pid: signal.pid,
         process_start: signal.process_start.clone(),
         session_id: signal.session_id.clone(),
-        session_profile_id: matches!(signal.provider.as_str(), "omp" | "claude")
+        session_profile_id: Provider::parse(&signal.provider)
+            .is_some_and(crate::providers::supports_session_profiles)
             .then(|| crate::session_profiles::process_marker(signal.pid, &signal.process_start))
             .flatten(),
         cwd: std::env::current_dir()
@@ -932,7 +933,7 @@ pub(crate) fn live_entries(_server: &str, panes: &[Pane]) -> Vec<Entry> {
             let pane = item.pane;
             let agent = item.agent;
             let process_start = crate::codex::process_start(agent.pid);
-            let session_profile_id = matches!(agent.provider.as_str(), "omp" | "claude")
+            let session_profile_id = crate::providers::supports_session_profiles(agent.provider)
                 .then(|| crate::session_profiles::process_marker(agent.pid, &process_start))
                 .flatten();
             Entry {
@@ -957,9 +958,9 @@ pub(crate) fn live_entries(_server: &str, panes: &[Pane]) -> Vec<Entry> {
                 updated_ms: agent.updated_ms,
                 // For supported transcripts, only exact conversation metadata
                 // or previously saved metadata may supply a history title.
-                title: if matches!(agent.provider.as_str(), "omp" | "codex") {
+                title: if matches!(agent.provider, Provider::Omp | Provider::Codex) {
                     String::new()
-                } else if agent.provider == "claude" {
+                } else if agent.provider == Provider::Claude {
                     pane.title.clone()
                 } else {
                     agent.title.clone()

@@ -1,10 +1,11 @@
 //! Process-local overrides for managed native launches, never running agents.
 use anyhow::{Result, bail};
+use muxscope_protocol::Provider;
 use serde::{Deserialize, Deserializer, de::Error};
 use std::collections::BTreeMap;
 use std::sync::{LazyLock, OnceLock};
 
-pub(crate) const LAUNCHABLE: [&str; 4] = ["codex", "omp", "claude", "opencode"];
+use crate::providers::LAUNCHABLE;
 
 #[derive(Clone, Debug)]
 pub(crate) struct Harness {
@@ -33,7 +34,7 @@ struct Configuration {
 #[derive(Clone, Debug)]
 pub(crate) struct Settings {
     /// Provider preselected for new launches when none is explicitly chosen.
-    pub default: &'static str,
+    pub default: Provider,
     pub codex: Harness,
     pub omp: Harness,
     pub claude: Harness,
@@ -43,7 +44,7 @@ pub(crate) struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            default: "claude",
+            default: Provider::Claude,
             codex: Harness {
                 args: vec!["--dangerously-bypass-approvals-and-sandbox".into()],
                 environment: vec![],
@@ -72,19 +73,23 @@ impl<'de> Deserialize<'de> for Settings {
         if let Some(default) = configuration.default {
             settings.default = LAUNCHABLE
                 .into_iter()
-                .find(|provider| *provider == default)
+                .find(|provider| *provider == default.as_str())
                 .ok_or_else(|| {
                     D::Error::custom(format!(
                         "harnesses.default must be one of {}",
-                        LAUNCHABLE.join(", ")
+                        LAUNCHABLE.map(Provider::as_str).join(", ")
                     ))
                 })?;
         }
         for (provider, harness, overrides) in [
-            ("codex", &mut settings.codex, configuration.codex),
-            ("omp", &mut settings.omp, configuration.omp),
-            ("claude", &mut settings.claude, configuration.claude),
-            ("opencode", &mut settings.opencode, configuration.opencode),
+            (Provider::Codex, &mut settings.codex, configuration.codex),
+            (Provider::Omp, &mut settings.omp, configuration.omp),
+            (Provider::Claude, &mut settings.claude, configuration.claude),
+            (
+                Provider::OpenCode,
+                &mut settings.opencode,
+                configuration.opencode,
+            ),
         ] {
             if let Some(args) = overrides.args {
                 if args.iter().any(|arg| arg.contains('\0')) {
@@ -119,12 +124,12 @@ pub(crate) struct LaunchPolicy<'a> {
 }
 
 impl Settings {
-    pub(crate) fn policy(&self, provider: &str) -> Result<LaunchPolicy<'_>> {
+    pub(crate) fn policy(&self, provider: Provider) -> Result<LaunchPolicy<'_>> {
         let harness = match provider {
-            "codex" => &self.codex,
-            "omp" => &self.omp,
-            "claude" => &self.claude,
-            "opencode" => &self.opencode,
+            Provider::Codex => &self.codex,
+            Provider::Omp => &self.omp,
+            Provider::Claude => &self.claude,
+            Provider::OpenCode => &self.opencode,
             _ => bail!("Unsupported launch provider: {provider}"),
         };
         Ok(LaunchPolicy {
@@ -165,11 +170,11 @@ pub(crate) fn configure(settings: &Settings) -> Result<()> {
         .map_err(|_| anyhow::anyhow!("Harness configuration was already initialized"))
 }
 
-pub(crate) fn default_provider() -> &'static str {
+pub(crate) fn default_provider() -> Provider {
     CONFIGURATION.get().unwrap_or(&DEFAULTS).default
 }
 
-pub(crate) fn policy(provider: &str) -> Result<LaunchPolicy<'static>> {
+pub(crate) fn policy(provider: Provider) -> Result<LaunchPolicy<'static>> {
     CONFIGURATION.get().unwrap_or(&DEFAULTS).policy(provider)
 }
 
@@ -179,7 +184,7 @@ mod tests {
 
     #[test]
     fn unsupported_provider_fails_instead_of_getting_an_empty_policy() {
-        for provider in ["", "unknown", "gemini", "aider", "OMP"] {
+        for provider in [Provider::Gemini, Provider::Aider] {
             assert!(Settings::default().policy(provider).is_err(), "{provider}");
         }
     }

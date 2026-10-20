@@ -3,6 +3,7 @@ use crate::{
     history::{self, Activity, Entry},
 };
 use anyhow::{Context, Result, bail, ensure};
+use muxscope_protocol::Provider;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
@@ -708,10 +709,9 @@ impl Scanner {
         {
             return None;
         }
-        if !matches!(
-            entry.provider.as_str(),
-            "codex" | "claude" | "omp" | "opencode"
-        ) {
+        if !Provider::parse(&entry.provider)
+            .is_some_and(|provider| crate::providers::LAUNCHABLE.contains(&provider))
+        {
             return None;
         }
         let bytes = [
@@ -845,11 +845,11 @@ struct Message {
 
 impl Message {
     fn from_entry(entry: &Entry, settings: &Settings) -> Option<Self> {
-        let provider = match entry.provider.as_str() {
-            "codex" => "Codex",
-            "claude" => "Claude Code",
-            "omp" => "omp",
-            "opencode" => "OpenCode",
+        let provider = match Provider::parse(&entry.provider)? {
+            Provider::Codex => "Codex",
+            Provider::Claude => "Claude Code",
+            Provider::Omp => "omp",
+            Provider::OpenCode => "OpenCode",
             _ => return None,
         };
         let event = match entry.activity? {

@@ -41,11 +41,11 @@ pub enum Provider {
 }
 
 impl Provider {
-    fn id(self) -> &'static str {
+    fn kind(self) -> muxscope_protocol::Provider {
         match self {
-            Self::Codex => "codex",
-            Self::Gemini => "gemini",
-            Self::Aider => "aider",
+            Self::Codex => muxscope_protocol::Provider::Codex,
+            Self::Gemini => muxscope_protocol::Provider::Gemini,
+            Self::Aider => muxscope_protocol::Provider::Aider,
         }
     }
 }
@@ -112,7 +112,7 @@ fn load_from(dir: &std::path::Path) -> HashMap<u32, Vec<HookState>> {
             }
             continue;
         }
-        if hook.provider == "claude" {
+        if hook.provider == muxscope_protocol::Provider::Claude {
             continue;
         }
         hooks.entry(hook.pid).or_default().push(hook);
@@ -236,7 +236,7 @@ fn aider_transition(event: &str, value: &Value) -> Option<(State, String, Activi
 }
 
 fn hook_process_matches(provider: Provider, name: &str, command_line: &[u8]) -> bool {
-    if process_provider(name, command_line).map(|found| found.as_str()) != Some(provider.id()) {
+    if process_provider(name, command_line) != Some(provider.kind()) {
         return false;
     }
     // Only the opt-in launcher has the version-gated Aider observer contract.
@@ -253,7 +253,7 @@ fn hook_ancestor(
     provider: Provider,
 ) -> Option<u32> {
     if provider == Provider::Codex {
-        return ancestor(pid, tree, "codex");
+        return ancestor(pid, tree, provider.kind().as_str());
     }
     for _ in 0..128 {
         let (parent, name) = tree.get(&pid)?;
@@ -314,7 +314,7 @@ pub fn record(provider: Provider) -> Result<()> {
     let start = process_start(pid);
     ensure!(!start.is_empty(), "Missing process start time");
     let record = HookState {
-        provider: provider.id().into(),
+        provider: provider.kind().to_string(),
         pid,
         process_start: start,
         session_id: session_id.into(),

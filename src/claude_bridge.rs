@@ -5,6 +5,7 @@ use crate::{
     interactive::{Answer, Question, TodoSnapshot},
 };
 use anyhow::{Context, Result, bail, ensure};
+use muxscope_protocol::Provider;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -235,7 +236,7 @@ pub(crate) fn record_fresh(path: &Path, hook: &HookState) -> Option<bool> {
         return None;
     }
     let valid = || -> Result<()> {
-        ensure!(hook.provider == "claude", "Invalid native provider");
+        ensure!(hook.provider == Provider::Claude, "Invalid native provider");
         let prefix = format!("claude-native-{}-{}-", hook.pid, hook.process_start);
         let suffix = name
             .strip_prefix(&prefix)
@@ -748,7 +749,7 @@ impl Host {
     }
     fn finish(&mut self, status: Settlement) {
         if let Some(mut pending) = self.pending.take() {
-            let mut response = json!({"v":1,"identity":{"provider":"claude","pid":self.identity.pid,"process_start":self.identity.process_start,"session_id":pending.session_id},"ok":status == Settlement::Accepted,"images_supported":false,"can_submit":false});
+            let mut response = json!({"v":1,"identity":{"provider":Provider::Claude,"pid":self.identity.pid,"process_start":self.identity.process_start,"session_id":pending.session_id},"ok":status == Settlement::Accepted,"images_supported":false,"can_submit":false});
             if status == Settlement::Accepted {
                 response["submitted"] = json!(true);
             } else {
@@ -801,7 +802,7 @@ impl Host {
             _ => "claude-native-unknown",
         };
         let record = HookState {
-            provider: "claude".into(),
+            provider: Provider::Claude.to_string(),
             pid: self.identity.pid,
             process_start: self.identity.process_start.clone(),
             session_id: self.identity.session_id.clone(),
@@ -1155,7 +1156,7 @@ pub(crate) fn run() -> Result<()> {
     )?;
     let mut host = Host {
         identity: Identity {
-            provider: "claude".into(),
+            provider: Provider::Claude.to_string(),
             pid: root,
             process_start: start.clone(),
             session_id: bootstrap.session_id,
@@ -1247,7 +1248,7 @@ mod tests {
     fn host() -> Host {
         Host {
             identity: Identity {
-                provider: "claude".into(),
+                provider: Provider::Claude.to_string(),
                 pid: 1,
                 process_start: "1".into(),
                 session_id: "session".into(),

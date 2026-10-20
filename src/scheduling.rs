@@ -4,6 +4,7 @@
 //! History retains the latest 1000 occurrences across configuration removal.
 use anyhow::{Context, Result, bail, ensure};
 use chrono::{Datelike, Local, SecondsFormat, TimeZone, Timelike, Utc};
+use muxscope_protocol::Provider;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions, TryLockError};
@@ -468,13 +469,8 @@ fn validate(schedule: &Schedule) -> Result<()> {
         }
         _ => bail!("Choose exactly one nonempty timing choice: cron or at"),
     }
-    ensure!(
-        matches!(
-            schedule.provider.as_str(),
-            "omp" | "codex" | "claude" | "opencode" | "gemini" | "aider"
-        ),
-        "Unsupported provider"
-    );
+    let provider = Provider::parse(&schedule.provider);
+    ensure!(provider.is_some(), "Unsupported provider");
     ensure!(
         schedule
             .session_id
@@ -492,10 +488,7 @@ fn validate(schedule: &Schedule) -> Result<()> {
     );
     ensure!(
         schedule.session_id.is_some()
-            || matches!(
-                schedule.provider.as_str(),
-                "omp" | "codex" | "claude" | "opencode"
-            ),
+            || provider.is_some_and(|provider| crate::providers::LAUNCHABLE.contains(&provider)),
         "This provider supports scheduling only against an exact live conversation"
     );
     ensure!(
@@ -676,7 +669,7 @@ fn request_at(
                         Some(provider) => provider,
                         None => {
                             ensure!(new, "Provider is required for an existing conversation");
-                            crate::harnesses::default_provider().to_owned()
+                            crate::harnesses::default_provider().to_string()
                         }
                     };
                     let existing = state.records.iter().position(|r| r.schedule.id == id);
@@ -1869,7 +1862,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             fresh.schedule.provider,
-            crate::harnesses::default_provider()
+            crate::harnesses::default_provider().as_str()
         );
         let before = fs::read(paths.dir.join("state.json")).unwrap();
         assert!(request_at(&paths, &socket, add("resume", Some("conversation")), None).is_err());

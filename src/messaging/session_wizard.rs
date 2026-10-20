@@ -1017,7 +1017,7 @@ impl Launch {
                 .as_ref()
                 .and_then(|p| p.get("provider"))
                 .and_then(Value::as_str)
-                .unwrap_or("omp")
+                .unwrap_or(Provider::Omp.as_str())
             && agent.tmux_session_id == placement[0]
             && agent.window == placement[1]
             && agent.pane == placement[2]

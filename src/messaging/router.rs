@@ -88,6 +88,12 @@ struct Agent {
     server_key: Option<String>,
 }
 
+impl Agent {
+    fn provider(&self) -> Option<Provider> {
+        Provider::parse(&self.provider)
+    }
+}
+
 #[derive(Deserialize)]
 struct Message {
     id: String,
@@ -947,7 +953,7 @@ impl State {
                     candidate,
                 }) => ensure!(
                     self.platform == "telegram"
-                        && topic.provider == "omp"
+                        && topic.provider == Provider::Omp
                         && topic.session_known
                         && !topic.closed
                         && !topic.closing
@@ -960,7 +966,7 @@ impl State {
                         && bounded(window, 256)
                         && bounded(pane, 256)
                         && crate::mcp_control::process_identity(&topic.process_key)
-                            .is_some_and(|(_, provider, _, _)| provider == "omp")
+                            .is_some_and(|(_, provider, _, _)| provider == Provider::Omp)
                         && candidate.as_deref().is_none_or(|key| {
                             bounded(key, 8192)
                                 && key != topic.conversation_key
@@ -1682,7 +1688,8 @@ impl Router {
                     ),
                     "Master needs local intervention; this prompt will not be replayed"
                 );
-                if (!Provider::parse(&agent.provider)
+                if (!agent
+                    .provider()
                     .is_some_and(crate::providers::supports_transcripts)
                     || !agent.session_id.is_empty())
                     && matches!(
@@ -1780,7 +1787,10 @@ impl Router {
         topic.process_key.clone_from(&agent.process_key);
         topic.question_id = None;
         topic.question_pending = false;
-        if !Provider::parse(&agent.provider).is_some_and(crate::providers::supports_transcripts) {
+        if !agent
+            .provider()
+            .is_some_and(crate::providers::supports_transcripts)
+        {
             topic.state = None;
             topic.observed_ms = None;
         }
@@ -2076,7 +2086,9 @@ impl Router {
     }
 
     fn sync_running(&mut self, index: usize, agent: &Agent) -> Result<()> {
-        if !Provider::parse(&agent.provider).is_some_and(crate::providers::supports_transcripts)
+        if !agent
+            .provider()
+            .is_some_and(crate::providers::supports_transcripts)
             || agent.session_id.is_empty()
         {
             return Ok(());
@@ -2359,7 +2371,9 @@ impl Router {
     }
 
     fn question_state(&mut self, agent: &Agent) -> Result<QuestionState> {
-        if !matches!(agent.provider.as_str(), "omp" | "opencode" | "claude")
+        if !agent
+            .provider()
+            .is_some_and(crate::providers::supports_native_interaction)
             || !matches!(
                 agent.state,
                 AgentState::Idle | AgentState::Input | AgentState::Running
@@ -3523,7 +3537,7 @@ impl Router {
             }
             return self.notice(
                 &update.destination,
-                if agent.provider == "claude" {
+                if agent.provider == Provider::Claude {
                     "No verified Claude task snapshot is available."
                 } else {
                     "No current plan."
@@ -3627,7 +3641,8 @@ impl Router {
                     && !slash
                     && update.callback.is_none()
                     && update.reply_to.is_none()
-                    && (!Provider::parse(&master.provider)
+                    && (!master
+                        .provider()
                         .is_some_and(crate::providers::supports_transcripts)
                         || !master.session_id.is_empty())
                     && !master.question_pending
@@ -3746,7 +3761,7 @@ impl Router {
         {
             return self.rejected_input(update, "This agent topic is blocked by an uncertain operation or superseded identity. Nothing was sent. Inspect its terminal and messaging state before recovery.");
         }
-        if self.state.topics[index].provider == "claude"
+        if self.state.topics[index].provider == Provider::Claude
             && matches!(text.split_whitespace().next(), Some("/new" | "/clear"))
         {
             return self.rejected_input(
@@ -3770,7 +3785,7 @@ impl Router {
                     agent.conversation_key == key && agent.project == self.master_project
                 }) || (!self.master_project.is_empty()
                     && self.state.topics[index].project == self.master_project);
-            if targets_master || self.state.topics[index].provider == "omp" {
+            if targets_master || self.state.topics[index].provider == Provider::Omp {
                 if text.trim() != "/new" {
                     self.input_outcome(update, InputOutcome::Rejected)?;
                     bail!("Conversation reset requires /new without arguments");
@@ -3849,7 +3864,7 @@ impl Router {
                 "Initial prompt agent was replaced"
             );
         }
-        if queue && agent.provider != "omp" {
+        if queue && agent.provider != Provider::Omp {
             return self.rejected_input(
                 update,
                 "/queue is an OMP command. Use it inside a live OMP agent topic; nothing was sent.",
@@ -3997,7 +4012,8 @@ impl Router {
         }
         let baseline = (|| -> Result<()> {
             // Establish a baseline before accepting a prompt, so its response cannot be mistaken for startup history.
-            if Provider::parse(&current.provider)
+            if current
+                .provider()
                 .is_some_and(crate::providers::supports_transcripts)
                 && self.state.topics[index].cursor.is_none()
             {
@@ -4230,7 +4246,9 @@ impl Router {
         }
         if update.media_group_id.is_some()
             && photo_count > 0
-            && !matches!(current.provider.as_str(), "omp" | "opencode")
+            && !current
+                .provider()
+                .is_some_and(crate::providers::supports_native_images)
         {
             return self.rejected_input(update, "Native album images are unsupported by this agent. Nothing was submitted; no file fallback was used.");
         }
@@ -4282,7 +4300,10 @@ impl Router {
             {
                 return self.rejected_input(update, "The agent changed or input became blocked while downloading photos. Nothing was submitted.");
             }
-            if matches!(current.provider.as_str(), "omp" | "opencode") {
+            if current
+                .provider()
+                .is_some_and(crate::providers::supports_native_images)
+            {
                 let inspection = self.question_state(&fresh);
                 let inspection = self.input_preflight(update, inspection)?;
                 if !inspection.images_supported || inspection.question.is_some() {
@@ -4357,7 +4378,10 @@ impl Router {
             receipt["id"] == current.id && receipt["submitted"] == true,
             "Invalid agent input receipt; outcome is uncertain"
         );
-        if Provider::parse(&current.provider).is_some_and(crate::providers::supports_transcripts) {
+        if current
+            .provider()
+            .is_some_and(crate::providers::supports_transcripts)
+        {
             match self.live_text.get_mut(&key) {
                 Some(live) if live.process_key == current.process_key => {
                     if live.cursor.is_none() {
@@ -4521,8 +4545,8 @@ impl Router {
                     && !topic.deleted
                     && !topic.superseded
                     && topic.destination.is_some()
-                    && topic.provider == "omp"
-                    && agent.provider == "omp"
+                    && topic.provider == Provider::Omp
+                    && agent.provider == Provider::Omp
                     && topic.process_key == agent.process_key
                     && topic.conversation_key == agent.conversation_key
                     && !agent.session_id.is_empty()
@@ -4533,7 +4557,7 @@ impl Router {
                     && bounded(&agent.window, 256)
                     && bounded(&agent.pane, 256)
                     && crate::mcp_control::process_identity(&agent.process_key)
-                        .is_some_and(|(_, provider, _, _)| provider == "omp")
+                        .is_some_and(|(_, provider, _, _)| provider == Provider::Omp)
                     && self
                         .state
                         .offset
@@ -5319,7 +5343,9 @@ impl Router {
         // Transcript-backed providers need a conversation identity before a topic
         // is useful. Startup/helper processes may never acquire one; a process
         // title alone must not create an orphan beside the real conversation.
-        if Provider::parse(&agent.provider).is_some_and(crate::providers::supports_transcripts)
+        if agent
+            .provider()
+            .is_some_and(crate::providers::supports_transcripts)
             && agent.session_id.is_empty()
         {
             return Ok(());
@@ -5599,8 +5625,9 @@ impl Router {
         let event_changed = self.state.topics[index]
             .observed_ms
             .is_some_and(|previous| agent.updated_ms > previous);
-        let terminal_provider =
-            !Provider::parse(&agent.provider).is_some_and(crate::providers::supports_transcripts);
+        let terminal_provider = !agent
+            .provider()
+            .is_some_and(crate::providers::supports_transcripts);
         let completed = terminal_provider
             && !question_pending
             && self.state.topics[index]
@@ -5646,7 +5673,10 @@ impl Router {
 
     /// Returns true only when every available final reply page has been drained.
     fn drain(&mut self, index: usize, agent: &Agent) -> Result<bool> {
-        if !Provider::parse(&agent.provider).is_some_and(crate::providers::supports_transcripts) {
+        if !agent
+            .provider()
+            .is_some_and(crate::providers::supports_transcripts)
+        {
             if self.state.topics[index].supported != Some(false) {
                 self.state.topics[index].supported = Some(false);
                 self.save()?;
@@ -6305,7 +6335,7 @@ fn inactive_topic_name(topic: &Topic, symbol: &str) -> String {
         .split_once(' ')
         .filter(|(prefix, _)| matches!(*prefix, "▶" | "✓" | "?" | "⚠" | "○" | "■"))
         .map_or(topic.name.as_str(), |(_, body)| body);
-    let name = if topic.provider == "omp"
+    let name = if topic.provider == Provider::Omp
         && let Some((project, title)) = body.split_once(" / ")
     {
         format!("{symbol} {project} / {}", crate::titles::omp(title))

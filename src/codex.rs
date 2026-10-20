@@ -320,7 +320,7 @@ impl Monitor {
                     hook.pid == pid
                         && hook.process_start == start
                         && Provider::parse(&hook.provider).is_some()
-                        && detected.is_none_or(|provider| hook.provider == provider.as_str())
+                        && detected.is_none_or(|provider| hook.provider == provider)
                 })
                 .max_by_key(|hook| hook.updated_ms);
             let Some(provider) =
@@ -374,7 +374,7 @@ impl Monitor {
                 "process"
             };
             if let Some(hook) = hook.filter(|hook| {
-                hook.provider == provider.as_str()
+                hook.provider == provider
                     && (session_id.is_empty() || session_id == hook.session_id)
             }) && hook.updated_ms > signal.updated_ms
             {

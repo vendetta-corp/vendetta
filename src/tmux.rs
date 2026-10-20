@@ -431,7 +431,7 @@ impl Tmux {
             safe_session_id(&entry.session_id),
             "missing durable session identity"
         );
-        if entry.provider == "claude" {
+        if entry.provider == Provider::Claude {
             let (_, cwd) = session_metadata(
                 Path::new(&entry.session_file),
                 Provider::Claude,
@@ -855,7 +855,9 @@ impl Tmux {
             return Ok(receipt);
         }
         let resume = resume_arguments(&entry)?;
-        let policy = crate::harnesses::policy(&entry.provider)?;
+        let provider = Provider::parse(&entry.provider)
+            .with_context(|| format!("Cannot restore unknown provider: {}", entry.provider))?;
+        let policy = crate::harnesses::policy(provider)?;
         let profile = crate::session_profiles::restore(&entry)?;
         let profile_arguments = profile
             .as_ref()
@@ -865,7 +867,7 @@ impl Tmux {
         let profile_environment = profile
             .as_ref()
             .map(|(token, _)| format!("{}={token}", crate::session_profiles::MARKER));
-        let executable = provider_executable(&entry.provider, Path::new(&entry.cwd))?;
+        let executable = provider_executable(provider, Path::new(&entry.cwd))?;
         let mut command = Vec::new();
         policy.append_command(
             &mut command,
@@ -893,14 +895,14 @@ impl Tmux {
     /// The configured session names the real project session.
     pub(crate) fn schedule_launch(
         &self,
-        provider: &str,
+        provider: Provider,
         cwd: &str,
         session: &str,
         arguments: &[&str],
         session_id: Option<&str>,
     ) -> Result<LaunchReceipt> {
         let guard = session_id
-            .map(|id| ResumeGuard::acquire(self, provider, id))
+            .map(|id| ResumeGuard::acquire(self, provider.as_str(), id))
             .transpose()?;
         let destination = LaunchDestination::New { name: session };
         if let Some(id) = session_id {
@@ -912,17 +914,22 @@ impl Tmux {
             } else {
                 self.socket.to_str().context("Non-UTF8 socket")?.to_owned()
             };
-            if let Some(saved) =
-                read_private_json::<SavedLaunch>(&conversation_launch_path(&server, provider, id)?)?
-            {
+            if let Some(saved) = read_private_json::<SavedLaunch>(&conversation_launch_path(
+                &server,
+                provider.as_str(),
+                id,
+            )?)? {
                 ensure!(
-                    saved.provider == provider
+                    provider == saved.provider
                         && saved.session.as_deref() == Some(id)
                         && saved.cwd == cwd,
                     "Scheduled resume differs from original launch"
                 );
                 saved.validate_profile(crate::session_profiles::lookup(
-                    &server, provider, id, None,
+                    &server,
+                    provider.as_str(),
+                    id,
+                    None,
                 )?)?;
                 let mut command: Vec<_> = saved.command.iter().map(String::as_str).collect();
                 let base_len = command.len();
@@ -930,7 +937,7 @@ impl Tmux {
                 validate_launch(cwd, &command)?;
                 let guard = guard.as_ref().context("Missing resume guard")?;
                 let receipt = self.remember_launch(
-                    provider,
+                    provider.as_str(),
                     cwd,
                     destination,
                     &command,
@@ -945,7 +952,7 @@ impl Tmux {
             .map(|id| {
                 crate::session_profiles::lookup(
                     self.socket.to_str().context("Non-UTF8 tmux socket")?,
-                    provider,
+                    provider.as_str(),
                     id,
                     None,
                 )
@@ -978,7 +985,7 @@ impl Tmux {
         command.extend_from_slice(arguments);
         validate_launch(cwd, &command)?;
         let receipt = self.remember_launch(
-            provider,
+            provider.as_str(),
             cwd,
             destination,
             &command,
@@ -995,7 +1002,7 @@ impl Tmux {
     /// directly. A stale exact selection never falls back to another project.
     pub(crate) fn launch_agent(
         &self,
-        provider: &str,
+        provider: Provider,
         cwd: &str,
         destination: LaunchDestination<'_>,
         arguments: &[&str],
@@ -1012,18 +1019,25 @@ impl Tmux {
         );
         let base_len = command.len();
         command.extend_from_slice(arguments);
-        self.remember_launch(provider, cwd, destination, &command, base_len, None)
+        self.remember_launch(
+            provider.as_str(),
+            cwd,
+            destination,
+            &command,
+            base_len,
+            None,
+        )
     }
 
     pub(crate) fn launch_profile(
         &self,
-        provider: &str,
+        provider: Provider,
         cwd: &str,
         destination: LaunchDestination<'_>,
         profile: &crate::session_profiles::Profile,
     ) -> Result<LaunchReceipt> {
         ensure!(
-            provider == profile.provider.as_str(),
+            provider.as_str() == profile.provider.as_str(),
             "Session capability profile provider does not match launch provider"
         );
         let arguments = profile.arguments()?;
@@ -1042,8 +1056,14 @@ impl Tmux {
             Some(&environment),
         );
         command.extend(arguments.iter().map(String::as_str));
-        let mut receipt =
-            self.remember_launch(provider, cwd, destination, &command, command.len(), None)?;
+        let mut receipt = self.remember_launch(
+            provider.as_str(),
+            cwd,
+            destination,
+            &command,
+            command.len(),
+            None,
+        )?;
         receipt.launch_token = Some(token);
         Ok(receipt)
     }
@@ -1495,10 +1515,10 @@ pub(crate) fn find_session_metadata(
     Ok(found)
 }
 
-fn provider_executable(provider: &str, cwd: &Path) -> Result<PathBuf> {
+fn provider_executable(provider: Provider, cwd: &Path) -> Result<PathBuf> {
     if let Some(path) = std::env::var_os("PATH") {
         for directory in std::env::split_paths(&path) {
-            let candidate = cwd.join(directory).join(provider);
+            let candidate = cwd.join(directory).join(provider.as_str());
             if candidate.metadata().is_ok_and(|metadata| {
                 metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
             }) {
