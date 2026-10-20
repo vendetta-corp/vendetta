@@ -24,11 +24,12 @@ import time
 
 import tmux_mcp
 from tmux_message_resume import wait_for
-from tmux_telegram_lifecycle import test_binary, tiny_png
+import plugin_smoke
+from tmux_telegram_lifecycle import tiny_png
 from tmux_omp_submit import assert_model_image_batch
 
 ROOT = Path(__file__).resolve().parents[1]
-TEST = 'messaging::router::lifecycle_smoke::telegram_owned_idle_timeout_smoke'
+TEST = 'router::lifecycle_smoke::telegram_owned_idle_timeout_smoke'
 
 
 def main():
@@ -37,7 +38,7 @@ def main():
     parser.add_argument('--test-binary', type=Path)
     args = parser.parse_args()
     tmux_mcp.BINARY = args.binary.resolve()
-    unit = test_binary(args.test_binary)
+    unit = plugin_smoke.test_binary(args.test_binary, TEST)
     omp, real_tmux = shutil.which('omp'), shutil.which('tmux')
     assert omp and real_tmux
     requests, updates, calls, errors = [], [], [], []
@@ -222,8 +223,10 @@ def main():
                              'MUXSCOPE_LIFECYCLE_API': f'http://127.0.0.1:{servers[1].server_port}',
                              'MUXSCOPE_LIFECYCLE_TRANSCRIPTION_TOKEN': 'owned-unused-token'}
                 def start():
-                    return subprocess.Popen([str(unit), '--exact', TEST, '--ignored', '--nocapture'],
-                        env=smoke_env, cwd=ROOT, stdout=smoke_log, stderr=subprocess.STDOUT)
+                    # The test is the messaging plugin of an owned worker on this tmux socket.
+                    (root / 'status.json').unlink(missing_ok=True)
+                    return plugin_smoke.Smoke(binary=tmux_mcp.BINARY, root=root, env=smoke_env,
+                                              socket=socket, unit_binary=unit, test=TEST, log=smoke_log)
                 smoke = start()
                 def status():
                     drain()

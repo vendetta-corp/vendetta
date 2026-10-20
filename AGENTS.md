@@ -282,6 +282,8 @@ owned OMP processes and synthetic loopback model/Bot API endpoints to exercise
 Telegram confirmation, stop/resume, and chooser-to-worker topic deletion. Its
 messaging smokes run the plugin crate's ignored tests as the supervised plugin of an
 owned worker, so build the test binary first with `cargo test --workspace --locked --no-run`.
+Plugin or control-socket changes also run `python3 tests/plugin_supervision.py`, which
+supervises the real `muxscope-messaging` binary on owned state without credentials.
 The native image smoke checks require ImageMagick's `magick` to verify image
 contents and ordering after the provider's own resizing or re-encoding.
 Keyboard protocol or terminal setup changes also run `python3 tests/kitty_input.py

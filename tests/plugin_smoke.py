@@ -1,0 +1,127 @@
+"""Run an ignored muxscope-messaging test as the supervised plugin of an owned worker.
+
+The plugin can only act through the worker's control socket, so these smokes
+start a real `muxscope notify run` whose messaging plugin command is the test
+binary. Everything stays on the caller's owned tmux socket and state directories.
+"""
+import json
+import os
+from pathlib import Path
+import re
+import signal
+import subprocess
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+MARK = '# --- owned plugin smoke ---'
+END = '# --- end owned plugin smoke ---'
+
+
+def test_binary(explicit, test):
+    """The muxscope-messaging unit-test executable that lists `test`."""
+    if explicit:
+        return explicit.resolve()
+    candidates = sorted((ROOT / 'target/debug/deps').glob('muxscope_messaging-*'),
+                        key=lambda path: path.stat().st_mtime_ns, reverse=True)
+    for path in candidates:
+        if path.suffix or not os.access(path, os.X_OK):
+            continue
+        listing = subprocess.run([str(path), '--list'], capture_output=True, text=True, timeout=15)
+        if listing.returncode == 0 and f'{test}: test' in listing.stdout:
+            return path
+    raise AssertionError('Run cargo test --workspace --locked --no-run first, or pass --test-binary')
+
+
+def children(pid):
+    found = []
+    for task in Path(f'/proc/{pid}/task').glob('*/children'):
+        try:
+            found.extend(int(child) for child in task.read_text().split())
+        except OSError:
+            pass
+    return found
+
+
+class Smoke:
+    """A worker supervising one smoke test; quacks like the Popen it replaces."""
+
+    def __init__(self, *, binary, root, env, socket, unit_binary, test, log, extra_env=None):
+        config = root / 'config/muxscope/config.toml'
+        config.parent.mkdir(parents=True, exist_ok=True)
+        base = re.sub(re.escape(MARK) + r'.*?' + re.escape(END) + r'\n', '',
+                      config.read_text() if config.exists() else '', flags=re.S)
+        if not re.search(r'^\[master\]', base, re.M):
+            base += f'\n[master]\nsocket = {json.dumps(socket)}\n'
+        command = [str(unit_binary), '--exact', test, '--ignored', '--nocapture']
+        config.write_text(base + f'{MARK}\n[plugins.messaging]\ncommand = {json.dumps(command)}\n{END}\n')
+        runtime = root / 'runtime'
+        runtime.mkdir(mode=0o700, exist_ok=True)
+        self.binary = str(binary)
+        self.env = {**env, **(extra_env or {}), 'XDG_RUNTIME_DIR': str(runtime)}
+        log.flush()
+        self.path = log.name
+        self.offset = log.tell()
+        self.test = test
+        self.plugin = None
+        self.finished = None
+        self.worker = subprocess.Popen(
+            [self.binary, '--socket', socket, 'notify', 'run'], env=self.env, cwd=ROOT,
+            stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
+        self.returncode = None
+
+    @property
+    def pid(self):
+        """The supervised plugin: the worker's child that runs this test."""
+        if self.plugin is None:
+            for child in children(self.worker.pid):
+                try:
+                    arguments = Path(f'/proc/{child}/cmdline').read_bytes().split(b'\0')
+                except OSError:
+                    continue
+                if self.test.encode() in arguments:
+                    self.plugin = child
+        return self.plugin
+
+    def output(self):
+        with open(self.path) as log:
+            log.seek(self.offset)
+            return log.read()
+
+    def poll(self):
+        """None while the worker and its test run; the test's verdict afterwards."""
+        if self.finished is None:
+            code = self.worker.poll()
+            output = self.output()
+            if code is not None:
+                self.finished = code or 1
+            elif 'test result: ok. 1 passed' in output:
+                self.finished = 0
+            elif 'test result: FAILED' in output or "panicked at" in output:
+                self.finished = 1
+        if self.finished is not None:
+            self.returncode = self.finished
+        return self.finished
+
+    def stop(self):
+        if self.worker.poll() is None:
+            stopped = subprocess.run([self.binary, 'notify', 'stop'], env=self.env, cwd=ROOT,
+                                     capture_output=True, text=True, timeout=45)
+            if stopped.returncode != 0:
+                for child in children(self.worker.pid):
+                    os.kill(child, signal.SIGKILL)
+                self.worker.send_signal(signal.SIGTERM)
+        self.worker.wait(timeout=45)
+
+    def terminate(self):
+        self.stop()
+
+    def wait(self, timeout=None):
+        deadline = None if timeout is None else time.monotonic() + timeout
+        while self.poll() is None:
+            if deadline is not None and time.monotonic() > deadline:
+                raise subprocess.TimeoutExpired(self.binary, timeout)
+            time.sleep(0.05)
+        code = self.finished
+        self.stop()
+        self.returncode = code
+        return code
