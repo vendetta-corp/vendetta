@@ -390,10 +390,13 @@ mod tests {
     #[test]
     fn harness_defaults_and_independent_overrides() {
         let providers = [
-            ("codex", "--dangerously-bypass-approvals-and-sandbox"),
-            ("omp", "--approval-mode=yolo"),
-            ("claude", "--dangerously-skip-permissions"),
-            ("opencode", ""),
+            (
+                Provider::Codex,
+                "--dangerously-bypass-approvals-and-sandbox",
+            ),
+            (Provider::Omp, "--approval-mode=yolo"),
+            (Provider::Claude, "--dangerously-skip-permissions"),
+            (Provider::OpenCode, ""),
         ];
         for source in ["", "[harnesses]", "[harnesses.omp]"] {
             let config: Config = toml::from_str(source).unwrap();
@@ -431,7 +434,7 @@ mod tests {
     fn harness_default_provider_is_claude_and_configurable() {
         let config: Config = toml::from_str("").unwrap();
         assert_eq!(config.harnesses.default, "claude");
-        for provider in crate::harnesses::LAUNCHABLE {
+        for provider in crate::providers::LAUNCHABLE {
             let config: Config =
                 toml::from_str(&format!("[harnesses]\ndefault = \"{provider}\"")).unwrap();
             assert_eq!(config.harnesses.default, provider);
@@ -474,7 +477,7 @@ mod tests {
             "#,
         )
         .unwrap();
-        let codex = config.harnesses.policy("codex").unwrap();
+        let codex = config.harnesses.policy(Provider::Codex).unwrap();
         assert_eq!(
             codex.arguments,
             ["--dangerously-bypass-approvals-and-sandbox"]
@@ -483,7 +486,7 @@ mod tests {
             codex.environment,
             ["-odd=literal", "EMPTY=", "TOKEN=a=b $HOME \"quoted\""]
         );
-        let omp = config.harnesses.policy("omp").unwrap();
+        let omp = config.harnesses.policy(Provider::Omp).unwrap();
         assert_eq!(
             omp.arguments,
             [
@@ -496,10 +499,10 @@ mod tests {
             ]
         );
         assert!(omp.environment.is_empty());
-        let claude = config.harnesses.policy("claude").unwrap();
+        let claude = config.harnesses.policy(Provider::Claude).unwrap();
         assert_eq!(claude.arguments, ["--dangerously-skip-permissions"]);
         assert!(claude.environment.is_empty());
-        let opencode = config.harnesses.policy("opencode").unwrap();
+        let opencode = config.harnesses.policy(Provider::OpenCode).unwrap();
         assert_eq!(opencode.arguments, ["--port", "1234"]);
         assert_eq!(opencode.environment, ["OPENCODE_PERMISSION=\"allow\""]);
 
@@ -508,13 +511,13 @@ mod tests {
              [harnesses.opencode]\nenv = {}",
         )
         .unwrap();
-        let codex = cleared.harnesses.policy("codex").unwrap();
+        let codex = cleared.harnesses.policy(Provider::Codex).unwrap();
         assert!(codex.arguments.is_empty());
         assert_eq!(codex.environment, ["KEY=value"]);
         assert!(
             cleared
                 .harnesses
-                .policy("opencode")
+                .policy(Provider::OpenCode)
                 .unwrap()
                 .environment
                 .is_empty()

@@ -170,7 +170,10 @@ fn launch_hub_master(tmux: &Tmux, schedule: &Schedule, saved: &Path) -> Result<L
     let settings = config.messaging.master_start.as_ref()
         .context("Managed hub resume requires configured messaging.master_start.command to preserve the master profile")?;
     ensure!(
-        matches!(schedule.provider.as_str(), "omp" | "claude"),
+        matches!(
+            Provider::parse(&schedule.provider),
+            Some(Provider::Omp | Provider::Claude)
+        ),
         "Managed master resume requires an OMP or Claude launcher with exact transcript resume"
     );
     ensure!(
@@ -292,14 +295,9 @@ pub(crate) fn dispatch(tmux: &Tmux, schedule: &Schedule) -> Result<Value> {
         return Ok(json!({"submitted":false,"suppressed":true,"completed":false}));
     }
     validate_prompt(&schedule.prompt)?;
-    ensure!(
-        matches!(
-            schedule.provider.as_str(),
-            "codex" | "omp" | "claude" | "opencode" | "gemini" | "aider"
-        ),
-        "Unknown schedule provider: {}",
-        schedule.provider
-    );
+    let Some(provider) = Provider::parse(&schedule.provider) else {
+        bail!("Unknown schedule provider: {}", schedule.provider);
+    };
     if let Some(id) = &schedule.session_id {
         ensure!(
             crate::providers::safe_session_id(id),
@@ -343,10 +341,7 @@ pub(crate) fn dispatch(tmux: &Tmux, schedule: &Schedule) -> Result<Value> {
         schedule.provider
     );
     ensure!(
-        matches!(
-            schedule.provider.as_str(),
-            "codex" | "omp" | "claude" | "opencode"
-        ),
+        crate::providers::LAUNCHABLE.contains(&provider),
         "Provider {} is supported only for an exact live session, not scheduled startup",
         schedule.provider
     );
@@ -368,8 +363,8 @@ pub(crate) fn dispatch(tmux: &Tmux, schedule: &Schedule) -> Result<Value> {
     // No provider's fuzzy picker, last-session default, or new-session fallback
     // is allowed in existing mode. OMP and Claude resume the exact validated file.
     let saved = saved_session(schedule)?;
-    let arguments = match (schedule.provider.as_str(), schedule.session_id.as_deref()) {
-        ("omp" | "claude", Some(_)) => vec![
+    let arguments = match (provider, schedule.session_id.as_deref()) {
+        (Provider::Omp | Provider::Claude, Some(_)) => vec![
             "--resume",
             saved
                 .as_ref()
@@ -377,7 +372,7 @@ pub(crate) fn dispatch(tmux: &Tmux, schedule: &Schedule) -> Result<Value> {
                 .to_str()
                 .context("Non-UTF8 session file")?,
         ],
-        ("codex", Some(id)) => vec!["resume", id],
+        (Provider::Codex, Some(id)) => vec!["resume", id],
         (_, None) => Vec::new(),
         _ => bail!("Unsupported scheduled resume provider"),
     };
@@ -394,7 +389,7 @@ pub(crate) fn dispatch(tmux: &Tmux, schedule: &Schedule) -> Result<Value> {
         )
     } else {
         tmux.schedule_launch(
-            &schedule.provider,
+            provider,
             &schedule.cwd,
             &schedule.tmux_session,
             &arguments,

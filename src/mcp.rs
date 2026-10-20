@@ -1,4 +1,5 @@
 use anyhow::{Context, Result};
+use muxscope_protocol::Provider;
 use serde_json::{Value, json};
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -651,7 +652,7 @@ fn tools() -> Vec<Value> {
             "create_agent",
             "Start a provider without an initial prompt in a native pane of the pinned Agents window in the named real project session on this socket. Background launch preserves the selected window and pane; exact target and server_key are returned. Manual and existing live agents are not moved. Use literal [harnesses.<provider>] args/env and optional immutable OMP or Claude session_profile with matching provider; omitted fields retain configured launch defaults. Never answers approval dialogs. The configured Master project is a singleton: live, starting, or uncertain launches block a new launch.",
             json!({
-                "provider": {"type": "string", "enum": crate::harnesses::LAUNCHABLE, "default": crate::harnesses::default_provider(),
+                "provider": {"type": "string", "enum": crate::providers::LAUNCHABLE, "default": crate::harnesses::default_provider(),
                     "description": "Omitted: the session_profile provider, otherwise the configured [harnesses].default"},
                 "cwd": {"type": "string", "pattern": "^/", "description": "Absolute existing working directory"},
                 "project": {"type": "string", "minLength": 1, "description": "Real project session name; its owned Agents window receives the native agent pane"},
@@ -784,7 +785,7 @@ fn schedule_tools() -> Vec<Value> {
         "id": id,
         "cron": {"type": "string", "minLength": 1, "description": "UTC five-field numeric cron; no local timezone or seconds"},
         "at": {"type": "string", "minLength": 1, "description": "One-time RFC3339 timestamp with explicit Z or UTC offset and whole-second precision; fractional seconds rejected. Mutually exclusive with cron; normalized to UTC. Must be future on create or when changed on update. Resolve ambiguous user dates/zones first; host local_now does not establish user timezone"},
-        "provider": {"type": "string", "enum": ["codex", "omp", "claude", "opencode", "gemini", "aider"],
+        "provider": {"type": "string", "enum": Provider::ALL,
             "description": "Required with session_id (the conversation's provider). With new=true, omit to use the configured default provider"},
         "session_id": {"type": "string", "minLength": 1, "description": "Exact durable provider conversation session_id from agent/history metadata; never opaque id, process_key, conversation_key, title or tmux ID. Required unless new=true"},
         "new": {"type": "boolean", "default": false, "description": "Explicit new-conversation mode on EACH occurrence; mutually exclusive with session_id. Supported only for codex, omp, claude and opencode"},
@@ -815,7 +816,7 @@ fn schedule_tools() -> Vec<Value> {
         );
         definition["inputSchema"]["oneOf"] = json!([
             {"required": ["session_id", "provider"], "properties": {"new": {"const": false}}},
-            {"required": ["new"], "properties": {"new": {"const": true}, "provider": {"enum": ["codex", "omp", "claude", "opencode"]}}, "not": {"anyOf": [{"required": ["session_id"]}, {"required": ["session_file"]}]}}
+            {"required": ["new"], "properties": {"new": {"const": true}, "provider": {"enum": crate::providers::LAUNCHABLE}}, "not": {"anyOf": [{"required": ["session_id"]}, {"required": ["session_file"]}]}}
         ]);
         definition["inputSchema"]["allOf"] = json!([{"oneOf": [
             {"required": ["cron"], "not": {"required": ["at"]}},

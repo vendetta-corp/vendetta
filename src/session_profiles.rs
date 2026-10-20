@@ -30,7 +30,7 @@ impl Provider {
     /// The configured launch default when it supports profiles, otherwise OMP.
     pub fn preferred() -> Self {
         match crate::harnesses::default_provider() {
-            "claude" => Self::Claude,
+            muxscope_protocol::Provider::Claude => Self::Claude,
             _ => Self::Omp,
         }
     }
@@ -373,7 +373,8 @@ impl Store {
         expected: Option<&Profile>,
     ) -> Result<Profile> {
         ensure!(
-            matches!(provider, "omp" | "claude")
+            muxscope_protocol::Provider::parse(provider)
+                .is_some_and(crate::providers::supports_session_profiles)
                 && token_valid(token)
                 && crate::providers::safe_session_id(session),
             "Invalid session profile binding identity"

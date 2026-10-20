@@ -340,7 +340,7 @@ pub(crate) fn read(
     if let Some(cursor) = &supplied {
         ensure!(
             cursor.conversation == conversation
-                && cursor.provider == provider.as_str()
+                && cursor.provider == provider
                 && cursor.session_id == session_id,
             "Cursor belongs to another conversation"
         );
@@ -579,7 +579,7 @@ pub(crate) fn read_progress(
     let previous = match previous {
         Some(mut cursor)
             if cursor.conversation == conversation
-                && cursor.provider == provider.as_str()
+                && cursor.provider == provider
                 && cursor.session_id == session_id
                 && cursor.path_hash == path_hash
                 && cursor.device == metadata.dev() =>

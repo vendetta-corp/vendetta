@@ -23,6 +23,24 @@ pub(crate) fn supports_transcripts(provider: Provider) -> bool {
     matches!(provider, Provider::Omp | Provider::Codex | Provider::Claude)
 }
 
+/// Providers Muxscope starts itself; Gemini and Aider are only observed.
+pub(crate) const LAUNCHABLE: [Provider; 4] = [
+    Provider::Codex,
+    Provider::Omp,
+    Provider::Claude,
+    Provider::OpenCode,
+];
+
+/// Providers that launch with and resume under a session capability profile.
+pub(crate) fn supports_session_profiles(provider: Provider) -> bool {
+    matches!(provider, Provider::Omp | Provider::Claude)
+}
+
+/// Providers whose guarded native bridge accepts image input.
+pub(crate) fn supports_native_images(provider: Provider) -> bool {
+    matches!(provider, Provider::Omp | Provider::OpenCode)
+}
+
 /// Providers whose native extension or Mod answers questions and delivers images.
 pub(crate) fn supports_native_interaction(provider: Provider) -> bool {
     matches!(
@@ -247,6 +265,13 @@ pub(crate) fn recover_offset(
 pub(crate) fn blob_root(provider: Provider, session: &Path, cwd: &str) -> Option<PathBuf> {
     (provider == Provider::Omp)
         .then(|| omp::blob_root(session, cwd))
+        .flatten()
+}
+
+/// Where the agent's local files live beside its transcript, when the provider has them.
+pub(crate) fn local_root(provider: Provider, transcript: &Path) -> Option<PathBuf> {
+    (provider == Provider::Omp)
+        .then(|| omp::local_root(transcript))
         .flatten()
 }
 

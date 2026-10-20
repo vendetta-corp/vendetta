@@ -68,6 +68,30 @@ impl PartialEq<&str> for Provider {
     }
 }
 
+impl PartialEq<String> for Provider {
+    fn eq(&self, other: &String) -> bool {
+        self.as_str() == other
+    }
+}
+
+impl PartialEq<Provider> for str {
+    fn eq(&self, other: &Provider) -> bool {
+        self == other.as_str()
+    }
+}
+
+impl PartialEq<Provider> for &str {
+    fn eq(&self, other: &Provider) -> bool {
+        *self == other.as_str()
+    }
+}
+
+impl PartialEq<Provider> for String {
+    fn eq(&self, other: &Provider) -> bool {
+        self == other.as_str()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -4,6 +4,7 @@ use crate::{
     tmux::{LaunchReceipt, Tmux},
 };
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use muxscope_protocol::Provider;
 use ratatui::{
     prelude::*,
     widgets::{Block, Borders, Paragraph, Wrap},
@@ -11,7 +12,7 @@ use ratatui::{
 use std::sync::mpsc;
 
 // Gemini and Aider remain discoverable, but have no shared launch policy.
-use crate::harnesses::LAUNCHABLE as PROVIDERS;
+use crate::providers::LAUNCHABLE as PROVIDERS;
 
 pub struct Dialog {
     provider: usize,
@@ -42,7 +43,7 @@ impl Dialog {
         }
     }
 
-    pub fn seed_provider(&mut self, provider: &str) {
+    pub fn seed_provider(&mut self, provider: Provider) {
         self.provider = PROVIDERS
             .iter()
             .position(|candidate| *candidate == provider)
@@ -53,7 +54,7 @@ impl Dialog {
     fn profiles(&self) -> impl Iterator<Item = &Profile> {
         self.profiles
             .iter()
-            .filter(|p| p.provider.as_str() == PROVIDERS[self.provider])
+            .filter(|p| p.provider.as_str() == PROVIDERS[self.provider].as_str())
     }
 
     fn arguments(&self) -> anyhow::Result<serde_json::Value> {
@@ -222,7 +223,7 @@ impl Dialog {
             .and_then(|index| self.profiles().nth(index))
             .map_or("Existing environment", |profile| profile.name.as_str());
         let fields = [
-            ("Provider", PROVIDERS[self.provider]),
+            ("Provider", PROVIDERS[self.provider].as_str()),
             ("Project", self.project.as_str()),
             ("Cwd", self.cwd.as_str()),
             ("Profile", profile),
@@ -306,7 +307,7 @@ mod tests {
             ..Default::default()
         };
         let mut dialog = Dialog::new("project".into(), "/tmp".into(), vec![omp, claude]);
-        dialog.seed_provider("claude");
+        dialog.seed_provider(Provider::Claude);
         assert_eq!(dialog.profiles().count(), 1);
         assert!(dialog.arguments().unwrap().get("session_profile").is_none());
         dialog.profile = 1;
@@ -314,7 +315,7 @@ mod tests {
         assert_eq!(args["provider"], "claude");
         assert_eq!(args["session_profile"]["name"], "claude-reader");
         assert_eq!(args["session_profile"]["provider"], "claude");
-        dialog.seed_provider("omp");
+        dialog.seed_provider(Provider::Omp);
         assert_eq!(dialog.profile, 0);
         assert!(dialog.arguments().unwrap().get("session_profile").is_none());
         dialog.profile = 1;
@@ -322,7 +323,7 @@ mod tests {
             dialog.arguments().unwrap()["session_profile"]["name"],
             "omp-reader"
         );
-        dialog.seed_provider("codex");
+        dialog.seed_provider(Provider::Codex);
         assert_eq!(dialog.profiles().count(), 0);
         dialog.profile = 1;
         assert!(dialog.arguments().is_err());

@@ -953,7 +953,7 @@ impl App {
             cron: Some("0 9 * * *".into()),
             at: None,
             enabled: true,
-            provider: crate::harnesses::default_provider().into(),
+            provider: crate::harnesses::default_provider().to_string(),
             session_id: None,
             session_file: None,
             cwd: String::new(),
@@ -994,7 +994,7 @@ impl App {
                         .history
                         .iter()
                         .find(|entry| {
-                            agent.provider == entry.provider.as_str()
+                            agent.provider == entry.provider
                                 && entry.pid == agent.pid
                                 && row
                                     .members

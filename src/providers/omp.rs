@@ -402,6 +402,13 @@ pub(super) fn recover_offset(file: &mut File, len: u64, expected: u64) -> Result
     Ok(found)
 }
 
+pub(super) fn local_root(transcript: &Path) -> Option<PathBuf> {
+    transcript
+        .extension()
+        .is_some_and(|extension| extension == "jsonl")
+        .then(|| transcript.with_extension("").join("local"))
+}
+
 pub(super) fn user(value: &Value) -> bool {
     value["type"] == "message"
         && value["message"]["role"] == "user"

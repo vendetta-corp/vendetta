@@ -1379,18 +1379,9 @@ impl Control {
                         value
                     })
                     .collect();
-                let local_root = (provider == "omp")
-                    .then(|| {
-                        result
-                            .path
-                            .as_ref()
-                            .filter(|path| {
-                                path.extension()
-                                    .is_some_and(|extension| extension == "jsonl")
-                            })
-                            .map(|path| path.with_extension("").join("local"))
-                    })
-                    .flatten();
+                let local_root = Provider::parse(&provider)
+                    .zip(result.path.as_deref())
+                    .and_then(|(provider, path)| crate::providers::local_root(provider, path));
                 Ok(json!({
                     "id": args.id,
                     "cursor": result.cursor,
@@ -1552,18 +1543,19 @@ impl Control {
                 let mut args: Create = serde_json::from_value(arguments)?;
                 let provider = args.provider.take().unwrap_or_else(|| {
                     args.session_profile.as_ref().map_or_else(
-                        || crate::harnesses::default_provider().to_owned(),
+                        || crate::harnesses::default_provider().to_string(),
                         |profile| profile.provider.as_str().to_owned(),
                     )
                 });
-                ensure!(
-                    crate::harnesses::LAUNCHABLE.contains(&provider.as_str()),
-                    "Unsupported provider"
-                );
+                let Some(provider) =
+                    Provider::parse(&provider).filter(|p| crate::providers::LAUNCHABLE.contains(p))
+                else {
+                    bail!("Unsupported provider");
+                };
                 ensure!(
                     args.session_profile
                         .as_ref()
-                        .is_none_or(|p| p.provider.as_str() == provider),
+                        .is_none_or(|p| provider == p.provider.as_str()),
                     "Session capability profile provider does not match launch provider"
                 );
                 if let Some(profile) = &args.session_profile {
@@ -1583,10 +1575,10 @@ impl Control {
                 };
                 let receipt = if let Some(profile) = &args.session_profile {
                     self.tmux
-                        .launch_profile(&provider, &args.cwd, destination, profile)?
+                        .launch_profile(provider, &args.cwd, destination, profile)?
                 } else {
                     self.tmux
-                        .launch_agent(&provider, &args.cwd, destination, &[])?
+                        .launch_agent(provider, &args.cwd, destination, &[])?
                 };
                 let target = receipt.target;
                 let (session, rest) = target.split_once(':').context("Invalid launch target")?;
@@ -1698,7 +1690,7 @@ impl Control {
                     !panes
                         .iter()
                         .flat_map(|p| &p.agents)
-                        .any(|agent| agent.provider == current.provider.as_str()
+                        .any(|agent| agent.provider == current.provider
                             && !current.session_id.is_empty()
                             && agent.session_id == current.session_id),
                     "Conversation is already running"
