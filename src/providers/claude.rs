@@ -8,9 +8,90 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use muxscope_protocol::Provider;
 use serde_json::Value;
 use std::{
+    fs,
     io::BufRead,
+    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
+    time::{Duration, Instant},
 };
+
+/// Whether an argument vector launches Claude Code, past any `env` prefix.
+pub(crate) fn launches(command: &[&str]) -> bool {
+    command
+        .iter()
+        .find(|arg| {
+            !arg.contains('=') && Path::new(arg).file_name().is_none_or(|name| name != "env")
+        })
+        .and_then(|program| Path::new(program).file_name())
+        .is_some_and(|name| name == "claude")
+}
+
+/// The folder Claude keys workspace trust on: the git root, else the folder.
+fn trust_root(cwd: &Path) -> PathBuf {
+    std::process::Command::new("git")
+        .arg("-C")
+        .arg(cwd)
+        .args(["rev-parse", "--show-toplevel"])
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .and_then(|output| String::from_utf8(output.stdout).ok())
+        .map(|root| PathBuf::from(root.trim_end_matches('\n')))
+        .unwrap_or_else(|| cwd.to_path_buf())
+}
+
+/// Accept Claude Code's workspace trust dialog for a Muxscope launch, the
+/// documented `projects[root].hasTrustDialogAccepted` entry in `~/.claude.json`.
+/// Writes under Claude's own `<file>.lock` directory; any failure leaves the
+/// dialog to Claude.
+pub(crate) fn trust_workspace(cwd: &Path) -> Result<()> {
+    let config = std::env::var_os("CLAUDE_CONFIG_DIR")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
+        .context("Missing home directory")?
+        .join(".claude.json");
+    trust(&config, &trust_root(cwd))
+}
+
+fn trust(config: &Path, root: &Path) -> Result<()> {
+    let root = root.to_str().context("Non-UTF8 project path")?;
+    let lock = config.with_extension("json.lock");
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while let Err(error) = fs::create_dir(&lock) {
+        ensure!(
+            error.kind() == std::io::ErrorKind::AlreadyExists && Instant::now() < deadline,
+            "Claude configuration is locked"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let result = (|| -> Result<()> {
+        let mut value: Value = serde_json::from_slice(&fs::read(config)?)?;
+        let projects = value
+            .as_object_mut()
+            .context("Invalid Claude configuration")?
+            .entry("projects")
+            .or_insert_with(|| Value::Object(Default::default()))
+            .as_object_mut()
+            .context("Invalid Claude projects")?;
+        let project = projects
+            .entry(root)
+            .or_insert_with(|| Value::Object(Default::default()))
+            .as_object_mut()
+            .context("Invalid Claude project entry")?;
+        if project.get("hasTrustDialogAccepted") == Some(&Value::Bool(true)) {
+            return Ok(());
+        }
+        project.insert("hasTrustDialogAccepted".into(), Value::Bool(true));
+        let mode = fs::metadata(config)?.permissions().mode();
+        let temporary = config.with_extension("json.muxscope");
+        fs::write(&temporary, serde_json::to_vec_pretty(&value)?)?;
+        fs::set_permissions(&temporary, fs::Permissions::from_mode(mode))?;
+        fs::rename(&temporary, config)?;
+        Ok(())
+    })();
+    let _ = fs::remove_dir(&lock);
+    result
+}
 
 pub(super) fn session_roots(home: Option<&Path>) -> Vec<PathBuf> {
     std::env::var_os("CLAUDE_CONFIG_DIR")
@@ -324,4 +405,44 @@ pub(super) fn progress_blocks(value: &Value) -> Option<ProgressBlocks<'_>> {
         thinking_field: "thinking",
         commentary,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn launches_detects_claude_past_env_prefixes() {
+        assert!(launches(&["claude", "--resume", "x"]));
+        assert!(launches(&[
+            "/usr/bin/env",
+            "A=1",
+            "/home/u/.local/bin/claude"
+        ]));
+        assert!(!launches(&["omp", "--provider", "claude"]));
+        assert!(!launches(&["env", "A=1"]));
+    }
+
+    #[test]
+    fn trust_marks_only_the_root_and_keeps_everything_else() {
+        let directory = tempfile::tempdir().unwrap();
+        let config = directory.path().join(".claude.json");
+        fs::write(&config, r#"{"other":1,"projects":{"/a":{"x":2}}}"#).unwrap();
+        fs::set_permissions(&config, fs::Permissions::from_mode(0o600)).unwrap();
+        trust(&config, Path::new("/a")).unwrap();
+        trust(&config, Path::new("/b")).unwrap();
+        let value: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
+        assert_eq!(value["other"], 1);
+        assert_eq!(value["projects"]["/a"]["x"], 2);
+        assert_eq!(value["projects"]["/a"]["hasTrustDialogAccepted"], true);
+        assert_eq!(value["projects"]["/b"]["hasTrustDialogAccepted"], true);
+        assert_eq!(
+            fs::metadata(&config).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert!(!config.with_extension("json.lock").exists());
+        // While Claude holds its lock, the dialog is left to Claude.
+        fs::create_dir(config.with_extension("json.lock")).unwrap();
+        assert!(trust(&config, Path::new("/c")).is_err());
+    }
 }

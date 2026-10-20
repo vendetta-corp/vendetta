@@ -165,6 +165,8 @@ def main():
         custom_sessions.mkdir()
         env.update(
             XDG_STATE_HOME=str(state),
+            # Launch-time Claude workspace trust stays in the test's own config.
+            CLAUDE_CONFIG_DIR=str(temp / 'claude-config'),
             PATH=str(fake_bin) + os.pathsep + env['PATH'],
         )
         # Never override HOME/CODEX_HOME or touch actual provider session files.

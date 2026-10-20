@@ -76,6 +76,8 @@ fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 44, 160, 0, 0))
 client = None
 client_name = None
 with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
+    # Launch-time Claude workspace trust stays in the test's own config.
+    ENV["CLAUDE_CONFIG_DIR"] = str(Path(temp) / "claude-config")
     config = Path(temp) / "config.toml"
     # Native resume commands are observed locally; never contact real providers.
     fake_bin = Path(temp) / "bin"
