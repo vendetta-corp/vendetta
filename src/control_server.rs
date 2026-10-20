@@ -1,0 +1,724 @@
+//! The worker's control socket: every `Control` tool for local plugins, plus
+//! change events. Each connection owns a `Control`, so handles and guards
+//! behave exactly as they do for an in-process caller.
+
+use crate::{mcp_control::Control, media::Image, tmux::Tmux};
+use anyhow::{Context, Result, bail, ensure};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use muxscope_protocol::{Event, Frame, Hello, PROTOCOL, Subscribe, Topic, Welcome};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{
+    collections::{HashMap, HashSet},
+    fs::{self, File},
+    hash::{DefaultHasher, Hash, Hasher},
+    io::{BufReader, ErrorKind},
+    os::unix::{
+        fs::{DirBuilderExt, MetadataExt, PermissionsExt},
+        net::{UnixListener, UnixStream},
+    },
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, Receiver, SyncSender, TrySendError},
+    },
+    thread::{self, JoinHandle},
+    time::{Duration, Instant},
+};
+
+const QUEUE: usize = 256;
+const SCAN_INTERVAL: Duration = Duration::from_millis(250);
+/// Transcript lookups walk provider directories; retry misses slowly.
+const RESOLVE_RETRY: Duration = Duration::from_secs(10);
+
+struct Subscriber {
+    topics: HashSet<Topic>,
+    queue: SyncSender<Event>,
+    overflowed: Arc<AtomicBool>,
+}
+
+#[derive(Default)]
+struct Hub {
+    next: u64,
+    subscribers: HashMap<u64, Subscriber>,
+}
+
+impl Hub {
+    fn publish(&mut self, event: &Event) {
+        let topic = event.topic();
+        self.subscribers.retain(|_, subscriber| {
+            if !subscriber.topics.contains(&topic) {
+                return true;
+            }
+            match subscriber.queue.try_send(event.clone()) {
+                Ok(()) => true,
+                Err(TrySendError::Full(_)) => {
+                    subscriber.overflowed.store(true, Ordering::Release);
+                    true
+                }
+                Err(TrySendError::Disconnected(_)) => false,
+            }
+        });
+    }
+
+    fn active(&self) -> bool {
+        !self.subscribers.is_empty()
+    }
+}
+
+pub(crate) struct Server {
+    path: PathBuf,
+    stop: Arc<AtomicBool>,
+    connections: Connections,
+    threads: Vec<JoinHandle<()>>,
+    _lock: File,
+}
+
+impl Server {
+    pub(crate) fn start(tmux_socket: PathBuf) -> Result<Self> {
+        Self::bind(muxscope_protocol::socket_path(&tmux_socket)?, tmux_socket)
+    }
+
+    fn bind(path: PathBuf, tmux_socket: PathBuf) -> Result<Self> {
+        let directory = path.parent().context("Control socket has no directory")?;
+        private_directory(directory)?;
+        let lock = File::options()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(path.with_extension("lock"))?;
+        lock.try_lock()
+            .map_err(|_| anyhow::anyhow!("Another worker already serves this control socket"))?;
+        // The lock proves any existing socket file is stale.
+        match fs::remove_file(&path) {
+            Err(error) if error.kind() != ErrorKind::NotFound => return Err(error.into()),
+            _ => {}
+        }
+        let listener = UnixListener::bind(&path)?;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+        let stop = Arc::new(AtomicBool::new(false));
+        let hub = Arc::new(Mutex::new(Hub::default()));
+        let connections = Connections::default();
+        let publisher = {
+            let (stop, hub, tmux_socket) = (stop.clone(), hub.clone(), tmux_socket.clone());
+            thread::Builder::new()
+                .name("control-events".into())
+                .spawn(move || publish_loop(&tmux_socket, &hub, &stop))?
+        };
+        let acceptor = {
+            let (stop, connections) = (stop.clone(), connections.clone());
+            thread::Builder::new()
+                .name("control-accept".into())
+                .spawn(move || accept_loop(&listener, &tmux_socket, &hub, &connections, &stop))?
+        };
+        Ok(Self {
+            path,
+            stop,
+            connections,
+            threads: vec![publisher, acceptor],
+            _lock: lock,
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        // Wake the blocking accept, then every connection's reader.
+        let _ = UnixStream::connect(&self.path);
+        for (_, stream) in self.connections.lock().unwrap().drain() {
+            let _ = stream.shutdown(std::net::Shutdown::Both);
+        }
+        for thread in self.threads.drain(..) {
+            let _ = thread.join();
+        }
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
+fn private_directory(path: &Path) -> Result<()> {
+    match fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(path)
+    {
+        Ok(()) => {}
+        Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+        Err(error) => return Err(error.into()),
+    }
+    let metadata = fs::symlink_metadata(path)?;
+    ensure!(
+        metadata.is_dir() && metadata.uid() == current_uid() && metadata.mode() & 0o077 == 0,
+        "Control socket directory must be a private directory owned by you"
+    );
+    Ok(())
+}
+
+fn current_uid() -> u32 {
+    unsafe extern "C" {
+        fn geteuid() -> u32;
+    }
+    // geteuid has no failure mode and reads no memory.
+    unsafe { geteuid() }
+}
+
+/// The connected peer's pid and uid, as recorded by the kernel.
+fn peer(stream: &UnixStream) -> Result<(u32, u32)> {
+    use std::os::fd::AsRawFd;
+    #[repr(C)]
+    struct Credentials {
+        pid: i32,
+        uid: u32,
+        gid: u32,
+    }
+    unsafe extern "C" {
+        fn getsockopt(
+            fd: i32,
+            level: i32,
+            option: i32,
+            value: *mut std::ffi::c_void,
+            length: *mut u32,
+        ) -> i32;
+    }
+    let mut credentials = Credentials {
+        pid: 0,
+        uid: 0,
+        gid: 0,
+    };
+    let mut length = std::mem::size_of::<Credentials>() as u32;
+    // SO_PEERCRED on a connected AF_UNIX stream; the kernel writes at most
+    // the supplied length into our own buffer.
+    let result = unsafe {
+        getsockopt(
+            stream.as_raw_fd(),
+            1,
+            17,
+            (&mut credentials as *mut Credentials).cast(),
+            &mut length,
+        )
+    };
+    ensure!(
+        result == 0 && length as usize == std::mem::size_of::<Credentials>() && credentials.pid > 0,
+        "Control socket peer credentials are unavailable"
+    );
+    Ok((credentials.pid as u32, credentials.uid))
+}
+
+type Connections = Arc<Mutex<HashMap<u64, UnixStream>>>;
+
+fn accept_loop(
+    listener: &UnixListener,
+    tmux_socket: &Path,
+    hub: &Arc<Mutex<Hub>>,
+    connections: &Connections,
+    stop: &Arc<AtomicBool>,
+) {
+    let mut threads: Vec<JoinHandle<()>> = Vec::new();
+    for (key, stream) in (0u64..).zip(listener.incoming()) {
+        if stop.load(Ordering::Acquire) {
+            break;
+        }
+        threads.retain(|thread| !thread.is_finished());
+        let Ok(stream) = stream else { continue };
+        if !peer(&stream).is_ok_and(|(_, uid)| uid == current_uid()) {
+            continue;
+        }
+        let Ok(handle) = stream.try_clone() else {
+            continue;
+        };
+        connections.lock().unwrap().insert(key, handle);
+        let (tmux_socket, hub, connections) =
+            (tmux_socket.to_path_buf(), hub.clone(), connections.clone());
+        if let Ok(thread) = thread::Builder::new()
+            .name("control-connection".into())
+            .spawn(move || {
+                let _ = serve(stream, &tmux_socket, &hub);
+                // Close every clone so the peer sees the end of the stream.
+                if let Some(stream) = connections.lock().unwrap().remove(&key) {
+                    let _ = stream.shutdown(std::net::Shutdown::Both);
+                }
+            })
+        {
+            threads.push(thread);
+        }
+    }
+    for (_, stream) in connections.lock().unwrap().drain() {
+        let _ = stream.shutdown(std::net::Shutdown::Both);
+    }
+    for thread in threads {
+        let _ = thread.join();
+    }
+}
+
+type Writer = Arc<Mutex<UnixStream>>;
+
+fn respond(writer: &Writer, id: u64, result: Result<Value>) -> Result<()> {
+    let frame = match result {
+        Ok(result) => Frame::Response {
+            id,
+            result: Some(result),
+            error: None,
+        },
+        Err(error) => Frame::Response {
+            id,
+            result: None,
+            error: Some(format!("{error:#}")),
+        },
+    };
+    muxscope_protocol::write_frame(&mut *writer.lock().unwrap(), &frame)
+}
+
+fn serve(stream: UnixStream, tmux_socket: &Path, hub: &Arc<Mutex<Hub>>) -> Result<()> {
+    let writer: Writer = Arc::new(Mutex::new(stream.try_clone()?));
+    let mut reader = BufReader::new(stream);
+    let Some(Frame::Request { id, method, params }) = muxscope_protocol::read_frame(&mut reader)?
+    else {
+        bail!("Control connection must start with a request");
+    };
+    if method != "hello" {
+        return respond(&writer, id, Err(anyhow::anyhow!("hello must come first")));
+    }
+    let hello: Hello = serde_json::from_value(params)?;
+    if hello.protocol != PROTOCOL {
+        return respond(
+            &writer,
+            id,
+            Err(anyhow::anyhow!(
+                "Unsupported control protocol {}; this core speaks {PROTOCOL}",
+                hello.protocol
+            )),
+        );
+    }
+    respond(
+        &writer,
+        id,
+        Ok(serde_json::to_value(Welcome {
+            protocol: PROTOCOL,
+            tmux_socket: tmux_socket.to_path_buf(),
+        })?),
+    )?;
+    let mut control = Control::new(Tmux::new(Some(tmux_socket.to_path_buf()))?);
+    let mut subscription: Option<(u64, JoinHandle<()>)> = None;
+    let result = (|| -> Result<()> {
+        while let Some(frame) = muxscope_protocol::read_frame(&mut reader)? {
+            let Frame::Request { id, method, params } = frame else {
+                bail!("Control clients may only send requests");
+            };
+            let result = match method.as_str() {
+                "hello" => Err(anyhow::anyhow!("hello was already sent")),
+                "subscribe" if subscription.is_none() => {
+                    let subscribe: Subscribe = serde_json::from_value(params)?;
+                    subscription = Some(subscribe_events(hub, &writer, subscribe)?);
+                    Ok(json!({}))
+                }
+                "subscribe" => Err(anyhow::anyhow!("Already subscribed")),
+                "send_image" => send_image(&mut control, params),
+                _ => control.call(&method, params),
+            };
+            respond(&writer, id, result)?;
+        }
+        Ok(())
+    })();
+    if let Some((key, thread)) = subscription {
+        // Dropping the queue sender ends the event writer.
+        hub.lock().unwrap().subscribers.remove(&key);
+        let _ = thread.join();
+    }
+    result
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SendImage {
+    id: String,
+    #[serde(default)]
+    text: String,
+    images: Vec<EncodedImage>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EncodedImage {
+    mime_type: String,
+    data: String,
+}
+
+/// Validate the whole batch before anything reaches the agent.
+fn send_image(control: &mut Control, params: Value) -> Result<Value> {
+    let request: SendImage = serde_json::from_value(params)?;
+    ensure!(
+        (1..=10).contains(&request.images.len()),
+        "Image batches hold one to ten images"
+    );
+    let images = request
+        .images
+        .iter()
+        .map(|image| {
+            let image = Image::from_bytes(STANDARD.decode(&image.data)?).and_then(|decoded| {
+                ensure!(
+                    decoded.mime() == image.mime_type,
+                    "Image type does not match its bytes"
+                );
+                Ok(decoded)
+            })?;
+            Ok(image)
+        })
+        .collect::<Result<Vec<_>>>()?;
+    control.send_image(&request.id, &images, &request.text)
+}
+
+fn subscribe_events(
+    hub: &Arc<Mutex<Hub>>,
+    writer: &Writer,
+    subscribe: Subscribe,
+) -> Result<(u64, JoinHandle<()>)> {
+    let (queue, events) = mpsc::sync_channel(QUEUE);
+    let overflowed = Arc::new(AtomicBool::new(false));
+    let key = {
+        let mut hub = hub.lock().unwrap();
+        hub.next += 1;
+        let key = hub.next;
+        hub.subscribers.insert(
+            key,
+            Subscriber {
+                topics: subscribe
+                    .topics
+                    .into_iter()
+                    .chain([Topic::Resync])
+                    .collect(),
+                queue,
+                overflowed: overflowed.clone(),
+            },
+        );
+        key
+    };
+    let writer = writer.clone();
+    let thread = thread::Builder::new()
+        .name("control-subscriber".into())
+        .spawn(move || write_events(&events, &writer, &overflowed))?;
+    Ok((key, thread))
+}
+
+fn write_events(events: &Receiver<Event>, writer: &Writer, overflowed: &AtomicBool) {
+    let mut seq = 0;
+    while let Ok(mut event) = events.recv() {
+        if overflowed.swap(false, Ordering::AcqRel) {
+            while events.try_recv().is_ok() {}
+            event = Event::Resync;
+        }
+        seq += 1;
+        let frame = Frame::Event { seq, event };
+        if muxscope_protocol::write_frame(&mut *writer.lock().unwrap(), &frame).is_err() {
+            break;
+        }
+    }
+}
+
+/// What the publisher last observed for one agent's transcript.
+struct Transcript {
+    session_id: String,
+    path: Option<PathBuf>,
+    resolved: Instant,
+    stamp: Option<(u64, u64, i64, i64)>,
+}
+
+#[derive(Default)]
+struct Observed {
+    agents: Option<u64>,
+    transcripts: HashMap<String, Transcript>,
+    history: Option<u64>,
+    deletions: Option<u64>,
+}
+
+fn publish_loop(tmux_socket: &Path, hub: &Mutex<Hub>, stop: &AtomicBool) {
+    let mut control = None;
+    let mut observed = Observed::default();
+    while !stop.load(Ordering::Acquire) {
+        let started = Instant::now();
+        if hub.lock().unwrap().active() {
+            if control.is_none() {
+                control = Tmux::new(Some(tmux_socket.to_path_buf()))
+                    .ok()
+                    .map(Control::new);
+            }
+            if let Some(control) = control.as_mut() {
+                for event in scan(control, &mut observed) {
+                    hub.lock().unwrap().publish(&event);
+                }
+            }
+        } else {
+            // Nobody listens: a later subscriber starts from a full read.
+            observed = Observed::default();
+        }
+        thread::sleep(SCAN_INTERVAL.saturating_sub(started.elapsed()));
+    }
+}
+
+fn fingerprint(value: &impl Hash) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    value.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// Hash names, sizes, and modification times of a directory's entries.
+fn directory_stamp(path: &Path) -> u64 {
+    let mut entries: Vec<_> = fs::read_dir(path)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            let metadata = entry.metadata().ok()?;
+            Some((
+                entry.file_name(),
+                metadata.len(),
+                metadata.mtime(),
+                metadata.mtime_nsec(),
+            ))
+        })
+        .collect();
+    entries.sort();
+    fingerprint(&entries)
+}
+
+fn changed(previous: &mut Option<u64>, current: u64) -> bool {
+    previous.replace(current) != Some(current)
+}
+
+fn scan(control: &mut Control, observed: &mut Observed) -> Vec<Event> {
+    let mut events = Vec::new();
+    if let Ok(listing) = control.call("list_agents", json!({})) {
+        let mut agents: Vec<Value> = listing["agents"].as_array().cloned().unwrap_or_default();
+        // Handles are per connection; everything else is observable state.
+        for agent in &mut agents {
+            if let Some(agent) = agent.as_object_mut() {
+                agent.remove("id");
+            }
+        }
+        agents.sort_by_key(|agent| agent["process_key"].as_str().unwrap_or("").to_owned());
+        if changed(
+            &mut observed.agents,
+            fingerprint(&serde_json::to_string(&agents).unwrap_or_default()),
+        ) {
+            events.push(Event::Agents);
+        }
+        let live: HashSet<_> = agents
+            .iter()
+            .filter_map(|agent| agent["process_key"].as_str())
+            .collect();
+        observed
+            .transcripts
+            .retain(|key, _| live.contains(key.as_str()));
+        for agent in &agents {
+            let (Some(key), Some(provider), Some(session_id)) = (
+                agent["process_key"].as_str(),
+                agent["provider"].as_str(),
+                agent["session_id"].as_str(),
+            ) else {
+                continue;
+            };
+            if session_id.is_empty() || !crate::mcp_messages::supports(provider) {
+                continue;
+            }
+            let transcript = observed
+                .transcripts
+                .entry(key.to_owned())
+                .or_insert_with(|| Transcript {
+                    session_id: String::new(),
+                    path: None,
+                    resolved: Instant::now(),
+                    stamp: None,
+                });
+            if transcript.session_id != session_id
+                || transcript.path.is_none() && transcript.resolved.elapsed() >= RESOLVE_RETRY
+            {
+                transcript.session_id = session_id.to_owned();
+                transcript.resolved = Instant::now();
+                transcript.path = transcript_path(key, provider, session_id);
+            }
+            let Some(stamp) = transcript.path.as_ref().and_then(|path| {
+                let metadata = fs::metadata(path).ok()?;
+                Some((
+                    metadata.ino(),
+                    metadata.len(),
+                    metadata.mtime(),
+                    metadata.mtime_nsec(),
+                ))
+            }) else {
+                continue;
+            };
+            if transcript.stamp.replace(stamp) != Some(stamp) {
+                events.push(Event::Transcript {
+                    process_key: key.to_owned(),
+                });
+            }
+        }
+    }
+    if changed(
+        &mut observed.history,
+        directory_stamp(&crate::history::directory()),
+    ) {
+        events.push(Event::History);
+    }
+    if changed(
+        &mut observed.deletions,
+        directory_stamp(&crate::lifecycle::directory().join("lifecycle")),
+    ) {
+        events.push(Event::Deletions);
+    }
+    events
+}
+
+fn transcript_path(process_key: &str, provider: &str, session_id: &str) -> Option<PathBuf> {
+    let (server, _, pid, start) = crate::mcp_control::process_identity(process_key)?;
+    crate::history::session_file(server, provider, pid, start, session_id).or_else(|| {
+        crate::tmux::resolve_session_file(provider, session_id, None)
+            .ok()
+            .flatten()
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use muxscope_protocol::Client;
+
+    fn server() -> (tempfile::TempDir, Server) {
+        let directory = tempfile::tempdir().unwrap();
+        let control = directory.path().join("control");
+        let server =
+            Server::bind(control.join("test.sock"), directory.path().join("no-tmux")).unwrap();
+        (directory, server)
+    }
+
+    #[test]
+    fn socket_is_private_singleton_and_removed_on_drop() {
+        let (directory, server) = server();
+        let path = server.path().to_path_buf();
+        assert_eq!(fs::metadata(&path).unwrap().mode() & 0o777, 0o600);
+        assert_eq!(
+            fs::metadata(path.parent().unwrap()).unwrap().mode() & 0o777,
+            0o700
+        );
+        assert!(Server::bind(path.clone(), directory.path().join("no-tmux")).is_err());
+        drop(server);
+        assert!(!path.exists());
+        // A stale socket file from a crashed worker is replaced.
+        UnixListener::bind(&path).unwrap();
+        let server = Server::bind(path.clone(), directory.path().join("no-tmux")).unwrap();
+        Client::connect(server.path(), "test").unwrap();
+    }
+
+    #[test]
+    fn calls_reach_a_per_connection_control_and_errors_stay_certain() {
+        let (directory, server) = server();
+        let client = Client::connect(server.path(), "test").unwrap();
+        assert_eq!(
+            client.welcome().tmux_socket,
+            directory.path().join("no-tmux")
+        );
+        let error = client
+            .call("read_agent", json!({"id":"missing"}))
+            .unwrap_err();
+        assert!(!muxscope_protocol::uncertain(&error));
+        assert!(client.call("hello", json!({})).is_err());
+        assert!(client.call("no_such_tool", json!({})).is_err());
+        client.subscribe(&[Topic::Agents]).unwrap();
+        assert!(client.subscribe(&[Topic::Agents]).is_err());
+        // The connection keeps serving after errors.
+        assert!(client.call("read_agent", json!({"id":"missing"})).is_err());
+    }
+
+    #[test]
+    fn protocol_mismatch_and_missing_hello_are_rejected() {
+        let (_directory, server) = server();
+        for first in [
+            Frame::Request {
+                id: 1,
+                method: "hello".into(),
+                params: json!({"plugin":"x","protocol":PROTOCOL + 1}),
+            },
+            Frame::Request {
+                id: 1,
+                method: "list_agents".into(),
+                params: json!({}),
+            },
+        ] {
+            let stream = UnixStream::connect(server.path()).unwrap();
+            let mut writer = stream.try_clone().unwrap();
+            muxscope_protocol::write_frame(&mut writer, &first).unwrap();
+            let mut reader = BufReader::new(stream);
+            let Some(Frame::Response {
+                error: Some(_),
+                result: None,
+                ..
+            }) = muxscope_protocol::read_frame(&mut reader).unwrap()
+            else {
+                panic!("expected an error response");
+            };
+            assert_eq!(muxscope_protocol::read_frame(&mut reader).unwrap(), None);
+        }
+    }
+
+    #[test]
+    fn subscribers_get_their_topics_in_order_and_resync_after_overflow() {
+        let mut hub = Hub::default();
+        let (queue, events) = mpsc::sync_channel(2);
+        let overflowed = Arc::new(AtomicBool::new(false));
+        hub.subscribers.insert(
+            1,
+            Subscriber {
+                topics: [Topic::History, Topic::Resync].into(),
+                queue,
+                overflowed: overflowed.clone(),
+            },
+        );
+        hub.publish(&Event::Agents);
+        hub.publish(&Event::History);
+        hub.publish(&Event::History);
+        assert!(!overflowed.load(Ordering::Acquire));
+        hub.publish(&Event::History);
+        assert!(overflowed.load(Ordering::Acquire));
+        let (left, right) = UnixStream::pair().unwrap();
+        let writer = Arc::new(Mutex::new(left));
+        drop(hub);
+        write_events(&events, &writer, &overflowed);
+        drop(writer);
+        let mut reader = BufReader::new(right);
+        let mut frames = Vec::new();
+        while let Some(frame) = muxscope_protocol::read_frame(&mut reader).unwrap() {
+            frames.push(frame);
+        }
+        assert_eq!(
+            frames,
+            [Frame::Event {
+                seq: 1,
+                event: Event::Resync
+            }]
+        );
+    }
+
+    #[test]
+    fn image_batches_are_validated_before_dispatch() {
+        let (_directory, server) = server();
+        let client = Client::connect(server.path(), "test").unwrap();
+        for images in [
+            json!([]),
+            json!([{"mime_type":"image/png","data":"not base64!"}]),
+            json!([{"mime_type":"image/png","data":STANDARD.encode(b"not an image")}]),
+        ] {
+            let error = client
+                .call(
+                    "send_image",
+                    json!({"id":"missing","text":"","images":images}),
+                )
+                .unwrap_err();
+            assert!(!muxscope_protocol::uncertain(&error));
+        }
+    }
+}

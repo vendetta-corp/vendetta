@@ -2,6 +2,7 @@ mod claude_bridge;
 mod claude_install;
 mod codex;
 mod config;
+mod control_server;
 use muxscope_credentials as credentials;
 mod desktop;
 mod graphics;
