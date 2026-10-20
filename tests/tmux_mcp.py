@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import pty
 import select
+import signal
 import struct
 import subprocess
 import sys
@@ -1340,6 +1341,9 @@ while True:
                         }
                     assert process_start(agent['pid']), f'{mode} rejection killed the agent'
                     assert not signals.exists() and not survived.exists(), f'{mode} rejection signaled the target'
+                    if mode == 'background':
+                        # Its own process group escapes the owned server's hangup.
+                        os.kill(agent['pid'], signal.SIGKILL)
                 print('PASS ambiguous, background, shell, own-ancestor and replaced-session closes reject without signaling')
 
                 agent, pane, ready, signals, survived = close_case('ignore')
