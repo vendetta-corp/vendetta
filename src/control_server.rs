@@ -29,10 +29,10 @@ use std::{
 
 const QUEUE: usize = 256;
 const HEALTH_STATES: [&str; 3] = ["starting", "running", "unavailable"];
-/// Scan cadence while an agent runs or something just changed, and when quiet.
-const ACTIVE_SCAN: Duration = Duration::from_millis(250);
-const QUIET_SCAN: Duration = Duration::from_secs(1);
-const SETTLE: Duration = Duration::from_secs(5);
+/// Files are stat'ed every tick. Agent discovery queries tmux and walks /proc,
+/// so it runs on a slower cadence, or at once when a status record changes.
+const FILE_TICK: Duration = Duration::from_millis(250);
+const AGENT_SCAN: Duration = Duration::from_secs(1);
 /// Transcript lookups walk provider directories; retry misses slowly.
 const RESOLVE_RETRY: Duration = Duration::from_secs(10);
 
@@ -549,14 +549,13 @@ struct Observed {
     transcripts: HashMap<String, Transcript>,
     history: Option<u64>,
     deletions: Option<u64>,
-    /// Some agent was running at the last scan.
-    running: bool,
+    statuses: Option<u64>,
+    scanned: Option<Instant>,
 }
 
 fn publish_loop(tmux_socket: &Path, hub: &Mutex<Hub>, stop: &AtomicBool) {
     let mut control = None;
     let mut observed = Observed::default();
-    let mut changed_at = Instant::now();
     while !stop.load(Ordering::Acquire) {
         let started = Instant::now();
         if hub.lock().unwrap().active() {
@@ -567,7 +566,6 @@ fn publish_loop(tmux_socket: &Path, hub: &Mutex<Hub>, stop: &AtomicBool) {
             }
             if let Some((control, tmux)) = control.as_mut() {
                 for event in scan(control, tmux, &mut observed) {
-                    changed_at = Instant::now();
                     hub.lock().unwrap().publish(&event);
                 }
             }
@@ -575,12 +573,7 @@ fn publish_loop(tmux_socket: &Path, hub: &Mutex<Hub>, stop: &AtomicBool) {
             // Nobody listens: a later subscriber starts from a full read.
             observed = Observed::default();
         }
-        let interval = if observed.running || changed_at.elapsed() < SETTLE {
-            ACTIVE_SCAN
-        } else {
-            QUIET_SCAN
-        };
-        thread::sleep(interval.saturating_sub(started.elapsed()));
+        thread::sleep(FILE_TICK.saturating_sub(started.elapsed()));
     }
 }
 
@@ -614,91 +607,57 @@ fn changed(previous: &mut Option<u64>, current: u64) -> bool {
     previous.replace(current) != Some(current)
 }
 
+/// Status records without their liveness heartbeats: a change here is an
+/// observed agent transition and warrants discovery before the next cadence.
+fn status_stamp(path: &Path) -> u64 {
+    let mut entries: Vec<_> = fs::read_dir(path)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| entry.path().extension().is_some_and(|s| s == "json"))
+        .filter_map(|entry| {
+            let record: crate::hooks::HookState =
+                serde_json::from_slice(&fs::read(entry.path()).ok()?).ok()?;
+            Some((
+                entry.file_name(),
+                record.state,
+                record.question_pending,
+                record.session_id,
+                record.detail,
+                record.updated_ms,
+            ))
+        })
+        .collect();
+    entries.sort_by(|a, b| a.0.cmp(&b.0));
+    fingerprint(&entries)
+}
+
 fn scan(control: &mut Control, tmux: &Tmux, observed: &mut Observed) -> Vec<Event> {
     let mut events = Vec::new();
-    if let Ok(listing) = control.call("list_agents", json!({})) {
-        let mut agents: Vec<Value> = listing["agents"].as_array().cloned().unwrap_or_default();
-        // Handles are per connection; everything else is observable state.
-        for agent in &mut agents {
-            if let Some(agent) = agent.as_object_mut() {
-                agent.remove("id");
-            }
-        }
-        agents.sort_by_key(|agent| agent["process_key"].as_str().unwrap_or("").to_owned());
-        // Typed terminal input resets inactivity without touching a transcript.
-        let revisions = tmux
-            .call(&[
-                "list-panes",
-                "-a",
-                "-F",
-                "#{pane_id} #{@muxscope_input_revision}",
-            ])
-            .unwrap_or_default();
-        if changed(
-            &mut observed.agents,
-            fingerprint(&(
-                serde_json::to_string(&agents).unwrap_or_default(),
-                revisions,
-            )),
-        ) {
-            events.push(Event::Agents);
-        }
-        observed.running = agents.iter().any(|agent| agent["state"] == "running");
-        let live: HashSet<_> = agents
-            .iter()
-            .filter_map(|agent| agent["process_key"].as_str())
-            .collect();
-        observed
-            .transcripts
-            .retain(|key, _| live.contains(key.as_str()));
-        for agent in &agents {
-            let (Some(key), Some(provider), Some(session_id)) = (
-                agent["process_key"].as_str(),
-                agent["provider"].as_str(),
-                agent["session_id"].as_str(),
-            ) else {
-                continue;
-            };
-            let Some(provider) = muxscope_protocol::Provider::parse(provider)
-                .filter(|provider| crate::providers::supports_transcripts(*provider))
-            else {
-                continue;
-            };
-            if session_id.is_empty() {
-                continue;
-            }
-            let transcript = observed
-                .transcripts
-                .entry(key.to_owned())
-                .or_insert_with(|| Transcript {
-                    session_id: String::new(),
-                    path: None,
-                    resolved: Instant::now(),
-                    stamp: None,
-                });
-            if transcript.session_id != session_id
-                || transcript.path.is_none() && transcript.resolved.elapsed() >= RESOLVE_RETRY
-            {
-                transcript.session_id = session_id.to_owned();
-                transcript.resolved = Instant::now();
-                transcript.path = transcript_path(key, provider, session_id);
-            }
-            let Some(stamp) = transcript.path.as_ref().and_then(|path| {
-                let metadata = fs::metadata(path).ok()?;
-                Some((
-                    metadata.ino(),
-                    metadata.len(),
-                    metadata.mtime(),
-                    metadata.mtime_nsec(),
-                ))
-            }) else {
-                continue;
-            };
-            if transcript.stamp.replace(stamp) != Some(stamp) {
-                events.push(Event::Transcript {
-                    process_key: key.to_owned(),
-                });
-            }
+    let statuses = changed(
+        &mut observed.statuses,
+        status_stamp(&crate::hooks::directory()),
+    );
+    if statuses || observed.scanned.is_none_or(|at| at.elapsed() >= AGENT_SCAN) {
+        observed.scanned = Some(Instant::now());
+        scan_agents(control, tmux, observed, &mut events);
+    }
+    for (key, transcript) in &mut observed.transcripts {
+        let Some(stamp) = transcript.path.as_ref().and_then(|path| {
+            let metadata = fs::metadata(path).ok()?;
+            Some((
+                metadata.ino(),
+                metadata.len(),
+                metadata.mtime(),
+                metadata.mtime_nsec(),
+            ))
+        }) else {
+            continue;
+        };
+        if transcript.stamp.replace(stamp) != Some(stamp) {
+            events.push(Event::Transcript {
+                process_key: key.clone(),
+            });
         }
     }
     if changed(
@@ -714,6 +673,83 @@ fn scan(control: &mut Control, tmux: &Tmux, observed: &mut Observed) -> Vec<Even
         events.push(Event::Deletions);
     }
     events
+}
+
+fn scan_agents(
+    control: &mut Control,
+    tmux: &Tmux,
+    observed: &mut Observed,
+    events: &mut Vec<Event>,
+) {
+    let Ok(listing) = control.call("list_agents", json!({})) else {
+        return;
+    };
+    let mut agents: Vec<Value> = listing["agents"].as_array().cloned().unwrap_or_default();
+    // Handles are per connection; everything else is observable state.
+    for agent in &mut agents {
+        if let Some(agent) = agent.as_object_mut() {
+            agent.remove("id");
+        }
+    }
+    agents.sort_by_key(|agent| agent["process_key"].as_str().unwrap_or("").to_owned());
+    // Typed terminal input resets inactivity without touching a transcript.
+    let revisions = tmux
+        .call(&[
+            "list-panes",
+            "-a",
+            "-F",
+            "#{pane_id} #{@muxscope_input_revision}",
+        ])
+        .unwrap_or_default();
+    if changed(
+        &mut observed.agents,
+        fingerprint(&(
+            serde_json::to_string(&agents).unwrap_or_default(),
+            revisions,
+        )),
+    ) {
+        events.push(Event::Agents);
+    }
+    let live: HashSet<_> = agents
+        .iter()
+        .filter_map(|agent| agent["process_key"].as_str())
+        .collect();
+    observed
+        .transcripts
+        .retain(|key, _| live.contains(key.as_str()));
+    for agent in &agents {
+        let (Some(key), Some(provider), Some(session_id)) = (
+            agent["process_key"].as_str(),
+            agent["provider"].as_str(),
+            agent["session_id"].as_str(),
+        ) else {
+            continue;
+        };
+        let Some(provider) = muxscope_protocol::Provider::parse(provider)
+            .filter(|provider| crate::providers::supports_transcripts(*provider))
+        else {
+            continue;
+        };
+        if session_id.is_empty() {
+            continue;
+        }
+        let transcript = observed
+            .transcripts
+            .entry(key.to_owned())
+            .or_insert_with(|| Transcript {
+                session_id: String::new(),
+                path: None,
+                resolved: Instant::now(),
+                stamp: None,
+            });
+        if transcript.session_id != session_id
+            || transcript.path.is_none() && transcript.resolved.elapsed() >= RESOLVE_RETRY
+        {
+            transcript.session_id = session_id.to_owned();
+            transcript.resolved = Instant::now();
+            transcript.path = transcript_path(key, provider, session_id);
+        }
+    }
 }
 
 fn transcript_path(
@@ -744,6 +780,27 @@ mod tests {
         )
         .unwrap();
         (directory, server)
+    }
+
+    #[test]
+    fn heartbeats_do_not_count_as_status_changes() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("claude-native-1-1-2-2.json");
+        let write = |state: &str, heartbeat: i64| {
+            fs::write(
+                &path,
+                json!({"provider":"claude","pid":1,"process_start":"1","session_id":"s",
+                       "state":state,"detail":"d","updated_ms":5,"heartbeat_ms":heartbeat})
+                .to_string(),
+            )
+            .unwrap();
+        };
+        write("idle", 10);
+        let idle = status_stamp(directory.path());
+        write("idle", 20);
+        assert_eq!(status_stamp(directory.path()), idle);
+        write("running", 30);
+        assert_ne!(status_stamp(directory.path()), idle);
     }
 
     #[test]
