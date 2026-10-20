@@ -1,0 +1,206 @@
+use anyhow::{Context, Result, ensure};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::{
+    env,
+    io::{BufRead, Read, Write},
+    path::{Path, PathBuf},
+};
+
+/// Bumped on incompatible wire changes; `hello` rejects any other version.
+pub const PROTOCOL: u32 = 1;
+/// Native image batches are at most 16 MiB before base64 encoding.
+pub const MAX_FRAME: usize = 32 * 1024 * 1024;
+/// Plugins launched by the worker receive the exact socket through this variable.
+pub const SOCKET_ENV: &str = "MUXSCOPE_CONTROL_SOCKET";
+
+/// One line on the control socket.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase", deny_unknown_fields)]
+pub enum Frame {
+    Request {
+        id: u64,
+        method: String,
+        #[serde(default)]
+        params: Value,
+    },
+    Response {
+        id: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        result: Option<Value>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
+    Event {
+        seq: u64,
+        event: Event,
+    },
+}
+
+/// Change hints. They carry identity, never content: subscribers reread
+/// through the guarded methods, so every read keeps the core's checks.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Event {
+    /// The live agent set or an agent's observable fields changed.
+    Agents,
+    /// An agent's transcript grew or was replaced.
+    Transcript { process_key: String },
+    /// The lifecycle history journal changed.
+    History,
+    /// Local deletion requests changed.
+    Deletions,
+    /// Events were dropped for this subscriber; reread everything.
+    Resync,
+}
+
+impl Event {
+    pub fn topic(&self) -> Topic {
+        match self {
+            Self::Agents => Topic::Agents,
+            Self::Transcript { .. } => Topic::Transcripts,
+            Self::History => Topic::History,
+            Self::Deletions => Topic::Deletions,
+            Self::Resync => Topic::Resync,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Topic {
+    Agents,
+    Transcripts,
+    History,
+    Deletions,
+    Resync,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Hello {
+    pub plugin: String,
+    pub protocol: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Welcome {
+    pub protocol: u32,
+    /// The tmux server this socket controls.
+    pub tmux_socket: PathBuf,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Subscribe {
+    pub topics: Vec<Topic>,
+}
+
+/// Write one frame followed by a newline.
+pub fn write_frame(writer: &mut impl Write, frame: &Frame) -> Result<()> {
+    let mut line = serde_json::to_vec(frame)?;
+    ensure!(line.len() < MAX_FRAME, "Control frame is too large");
+    line.push(b'\n');
+    writer.write_all(&line)?;
+    writer.flush()?;
+    Ok(())
+}
+
+/// Read one frame. `Ok(None)` is a clean end of stream between frames.
+pub fn read_frame<R: BufRead>(reader: &mut R) -> Result<Option<Frame>> {
+    let mut line = Vec::new();
+    let read = reader
+        .by_ref()
+        .take(MAX_FRAME as u64 + 1)
+        .read_until(b'\n', &mut line)?;
+    if read == 0 {
+        return Ok(None);
+    }
+    ensure!(line.len() <= MAX_FRAME, "Control frame is too large");
+    ensure!(line.ends_with(b"\n"), "Control stream ended inside a frame");
+    Ok(Some(
+        serde_json::from_slice(&line).context("Invalid control frame")?,
+    ))
+}
+
+/// The control socket for one tmux server, private to the current user.
+pub fn socket_path(tmux_socket: &Path) -> Result<PathBuf> {
+    let runtime = env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .context("XDG_RUNTIME_DIR is required for the control socket")?;
+    // FNV-1a keeps the path short enough for sockaddr_un.
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+    for byte in tmux_socket.as_os_str().as_encoded_bytes() {
+        hash = (hash ^ u64::from(*byte)).wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    Ok(runtime
+        .join("muxscope/control")
+        .join(format!("{hash:016x}.sock")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::io::Cursor;
+
+    #[test]
+    fn frames_round_trip_as_single_lines() {
+        let frames = [
+            Frame::Request {
+                id: 1,
+                method: "send_message".into(),
+                params: json!({"id":"a1","text":"line\nbreak"}),
+            },
+            Frame::Response {
+                id: 1,
+                result: Some(json!({"submitted":true})),
+                error: None,
+            },
+            Frame::Response {
+                id: 2,
+                result: None,
+                error: Some("Unknown agent".into()),
+            },
+            Frame::Event {
+                seq: 7,
+                event: Event::Transcript {
+                    process_key: "k".into(),
+                },
+            },
+        ];
+        let mut bytes = Vec::new();
+        for frame in &frames {
+            write_frame(&mut bytes, frame).unwrap();
+        }
+        assert_eq!(bytes.iter().filter(|byte| **byte == b'\n').count(), 4);
+        let mut reader = Cursor::new(bytes);
+        for frame in &frames {
+            assert_eq!(read_frame(&mut reader).unwrap().as_ref(), Some(frame));
+        }
+        assert_eq!(read_frame(&mut reader).unwrap(), None);
+    }
+
+    #[test]
+    fn truncated_unknown_and_oversized_frames_fail() {
+        assert!(read_frame(&mut Cursor::new(b"{\"type\":\"event\"".to_vec())).is_err());
+        assert!(read_frame(&mut Cursor::new(b"{\"type\":\"other\"}\n".to_vec())).is_err());
+        let mut huge = vec![b' '; MAX_FRAME + 2];
+        *huge.last_mut().unwrap() = b'\n';
+        assert!(read_frame(&mut Cursor::new(huge)).is_err());
+    }
+
+    #[test]
+    fn event_json_is_tagged_by_kind() {
+        let frame = Frame::Event {
+            seq: 3,
+            event: Event::Agents,
+        };
+        assert_eq!(
+            serde_json::to_value(&frame).unwrap(),
+            json!({"type":"event","seq":3,"event":{"kind":"agents"}})
+        );
+    }
+}
