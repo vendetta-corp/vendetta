@@ -1,0 +1,95 @@
+# Control protocol
+
+Plugins reach Muxscope only through the notification worker's control socket.
+The core performs every check; a plugin can ask, never decide.
+
+Rust plugins use `muxscope-protocol` (`crates/protocol`): `Client`, the wire
+types, `Provider`, and shared data such as questions and session profiles.
+
+## Running a plugin
+
+```toml
+[master]
+socket = "/tmp/tmux-1000/default"
+
+[plugins.example]
+command = ["/path/to/plugin", "--flag"]
+# Every other key in this table belongs to the plugin.
+```
+
+The worker starts each enabled plugin with:
+
+- `MUXSCOPE_CONTROL_SOCKET`: the socket to connect to.
+- `MUXSCOPE_CONFIG`: the config file the worker loaded.
+- stdin: a pipe the worker holds. Exit when it reaches end of file.
+
+The worker restarts a plugin that exits (1 s backoff, doubling to 60 s) and
+sends SIGTERM on shutdown. A connection from a process the worker started is
+*supervised*; that identity is the peer's pid and start time from
+`SO_PEERCRED`, never a request field.
+
+## Wire format
+
+One JSON object per line on a Unix stream socket, at most `MAX_FRAME` bytes.
+The socket is `$XDG_RUNTIME_DIR/muxscope/control/<hash>.sock`, mode 0600;
+peers must share the worker's uid.
+
+```json
+{"type":"request","id":1,"method":"list_agents","params":{}}
+{"type":"response","id":1,"result":{"agents":[]}}
+{"type":"response","id":2,"error":"Unknown agent"}
+{"type":"event","seq":4,"event":{"kind":"transcript","process_key":"..."}}
+```
+
+The first request must be `hello {"plugin":"name","protocol":1}`. Each
+connection owns its agent handles: an `id` from `list_agents` is valid only on
+the connection that listed it.
+
+An error response means the core reports the outcome. A connection that ends,
+or a timeout, after a request was written is **uncertain**: the core may have
+acted. `Client` returns `Uncertain` for that case. Never repeat an uncertain
+mutation.
+
+## Events
+
+`subscribe {"topics":["agents","transcripts","history","deletions"]}` once per
+connection. Events say what changed, never the new data; reread it through the
+methods below.
+
+| Event | Meaning |
+|---|---|
+| `agents` | An agent appeared, exited, or changed state, title, question, or typed input. |
+| `transcript {process_key}` | That agent's transcript grew or was replaced. |
+| `history` | The lifecycle history changed. |
+| `deletions` | A local deletion request changed. |
+| `resync` | Events were lost; reread everything. |
+
+Subscribe before the first full read. `seq` counts from 1 per connection; the
+client turns a gap into `resync`.
+
+## Methods
+
+Agent tools, with the same arguments and results as the MCP server (`muxscope
+mcp` lists their schemas): `list_tmux_sessions`, `list_agents`, `read_agent`,
+`read_agent_messages`, `send_message`, `interrupt_agent`, `close_agent`,
+`create_agent`, `bind_session_profile`, `list_history`, `resume_agent`,
+`wait_for_agent`, and the schedule tools.
+
+Additional methods for plugins:
+
+| Method | Notes |
+|---|---|
+| `send_image {id, text, images:[{mime_type, data}]}` | One to ten base64 images, validated before any reaches the agent. |
+| `read_agent_progress`, `read_agent_todos`, `read_agent_question`, `answer_agent_question`, `prepare_agent_messages` | Live progress and native questions. |
+| `read_final {reference}` | The exact final reply a `FinalReference` names. |
+| `process_replaced {previous, current}` | Whether the core proves `previous` exited and `current` replaced it. |
+| `idle_agent_status`, `close_idle_agent` | Inactivity checks and the guarded stop. |
+| `start_master`, `confirm_master_start` | The configured Master's guarded launch. |
+
+Supervised plugins only:
+
+| Method | Notes |
+|---|---|
+| `report_health {state}` | `starting`, `running`, or `unavailable`; shown by `muxscope notify status`. |
+| `deletions_list`, `deletions_transition`, `deletions_recover_prepared` | Local topic-deletion requests from the chooser. |
+| `hub_projection`, `hub_reminder_status`, `hub_validate_reminder_eligibility`, `hub_mark_reminders` | Personal Hub reminders for the Master conversation. |
