@@ -71,9 +71,9 @@ fn utf16_tail(text: &str, limit: usize) -> std::borrow::Cow<'_, str> {
     let tail = &text[cut..];
     let skip = if text[..cut].ends_with('\n') {
         0
-    } else if let Some(line) = tail[..tail.len().min(1024)].find('\n') {
+    } else if let Some(line) = tail[..tail.floor_char_boundary(1024)].find('\n') {
         line + 1
-    } else if let Some((space, ch)) = tail[..tail.len().min(128)]
+    } else if let Some((space, ch)) = tail[..tail.floor_char_boundary(128)]
         .char_indices()
         .find(|(_, ch)| ch.is_whitespace())
     {
@@ -693,6 +693,12 @@ mod tests {
         let tail = utf16_tail(&emoji, 4000);
         assert!(tail.encode_utf16().count() <= 4000);
         assert!(tail.trim_start_matches("…\n").chars().all(|ch| ch == '😀'));
+
+        // Multi-byte text across the line and word search windows.
+        let dashes = "—".repeat(3000);
+        let tail = utf16_tail(&dashes, 2000);
+        assert!(tail.encode_utf16().count() <= 2000);
+        assert!(tail.trim_start_matches("…\n").chars().all(|ch| ch == '—'));
     }
 
     fn discord_settings() -> (Settings, muxscope_protocol::Master) {
