@@ -331,7 +331,7 @@ fn accept_loop(
 type Writer = Arc<Mutex<UnixStream>>;
 
 fn respond(writer: &Writer, id: u64, result: Result<Value>) -> Result<()> {
-    let frame = match result {
+    let mut frame = match result {
         Ok(result) => Frame::Response {
             id,
             result: Some(result),
@@ -343,6 +343,15 @@ fn respond(writer: &Writer, id: u64, result: Result<Value>) -> Result<()> {
             error: Some(format!("{error:#}")),
         },
     };
+    // An oversized reply is an ordinary error; dropping the connection would
+    // make a read the caller can never complete look like a lost mutation.
+    if serde_json::to_vec(&frame).map_or(true, |line| line.len() >= muxscope_protocol::MAX_FRAME) {
+        frame = Frame::Response {
+            id,
+            result: None,
+            error: Some("Control response exceeds the frame limit".into()),
+        };
+    }
     muxscope_protocol::write_frame(&mut *writer.lock().unwrap(), &frame)
 }
 
@@ -877,6 +886,33 @@ mod tests {
         );
         supervision.forget_health("messaging");
         assert_eq!(supervision.health("messaging"), None);
+    }
+
+    #[test]
+    fn an_oversized_reply_becomes_an_error_instead_of_closing_the_connection() {
+        let (left, right) = UnixStream::pair().unwrap();
+        let writer: Writer = Arc::new(Mutex::new(left));
+        let huge = json!({"data": "a".repeat(muxscope_protocol::MAX_FRAME)});
+        respond(&writer, 7, Ok(huge)).unwrap();
+        respond(&writer, 8, Ok(json!({"small": true}))).unwrap();
+        drop(writer);
+        let mut reader = BufReader::new(right);
+        assert_eq!(
+            muxscope_protocol::read_frame(&mut reader).unwrap(),
+            Some(Frame::Response {
+                id: 7,
+                result: None,
+                error: Some("Control response exceeds the frame limit".into()),
+            })
+        );
+        assert_eq!(
+            muxscope_protocol::read_frame(&mut reader).unwrap(),
+            Some(Frame::Response {
+                id: 8,
+                result: Some(json!({"small": true})),
+                error: None,
+            })
+        );
     }
 
     #[test]
