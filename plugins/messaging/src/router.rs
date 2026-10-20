@@ -1620,10 +1620,22 @@ impl Router {
                     },
                     agent.id.clone(),
                 ));
-                let checked = self.call(
+                // A starting wrapper can still exec the provider, which renews its
+                // handle under the same process key. This check only reads.
+                let checked = match self.call(
                     "read_agent",
                     json!({"id":agent.id,"lines":1,"check_input":true}),
-                )?;
+                ) {
+                    Ok(checked) => checked,
+                    Err(_) if Instant::now() < deadline => {
+                        std::thread::sleep(
+                            Duration::from_millis(200)
+                                .min(deadline.saturating_duration_since(Instant::now())),
+                        );
+                        continue;
+                    }
+                    Err(error) => return Err(error),
+                };
                 ensure!(
                     checked["id"] == agent.id && checked["untrusted"] == true,
                     "Invalid Master readiness inspection"
