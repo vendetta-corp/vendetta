@@ -129,7 +129,7 @@ impl Entry {
             && pane.session == self.tmux_session
             && pane.agents.iter().any(|agent| {
                 agent.pid == self.pid
-                    && agent.provider == self.provider
+                    && agent.provider == self.provider.as_str()
                     && (self.session_id.is_empty() || agent.session_id == self.session_id)
             })
     }
@@ -939,7 +939,7 @@ pub(crate) fn live_entries(_server: &str, panes: &[Pane]) -> Vec<Entry> {
                 managed: pane.managed_project.is_some(),
                 pane: pane.id.clone(),
                 tmux_session: pane.session.clone(),
-                provider: agent.provider.clone(),
+                provider: agent.provider.to_string(),
                 pid: agent.pid,
                 process_start,
                 session_id: agent.session_id.clone(),
@@ -972,6 +972,7 @@ pub(crate) fn live_entries(_server: &str, panes: &[Pane]) -> Vec<Entry> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use muxscope_protocol::Provider;
 
     #[test]
     fn history_lock_release_does_not_wait_for_inherited_descriptors() {
@@ -1271,7 +1272,7 @@ mod tests {
             cwd: dir.path().to_string_lossy().into_owned(),
             dead: false,
             agents: vec![crate::codex::Agent {
-                provider: "omp".into(),
+                provider: Provider::Omp,
                 title: "New conversation".into(),
                 pid: std::process::id(),
                 session_id: old.session_id.clone(),
@@ -1288,7 +1289,7 @@ mod tests {
                 .is_empty()
         );
         let mut claude = pane.clone();
-        claude.agents[0].provider = "claude".into();
+        claude.agents[0].provider = Provider::Claude;
         claude.agents[0].title = "Generic agent label".into();
         claude.title = "Observed native Claude title".into();
         assert_eq!(
@@ -1640,7 +1641,7 @@ mod tests {
             cwd: dir.path().to_string_lossy().into_owned(),
             dead: false,
             agents: vec![crate::codex::Agent {
-                provider: archived.provider.clone(),
+                provider: Provider::parse(&archived.provider).unwrap(),
                 title: "Restored conversation".into(),
                 pid: archived.pid,
                 session_id: archived.session_id.clone(),

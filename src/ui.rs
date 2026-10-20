@@ -2,7 +2,7 @@ use crate::{
     codex::{Monitor, State},
     config::{Config, Expand, Focus, Sort, View},
     graphics::{IconRenderer, LargeIcon},
-    icons::{Icon, IconSet, PROVIDERS},
+    icons::{Icon, IconSet},
     keys::Action,
     preview::{Preview, Scroll},
     tmux::{Pane, TerminalRef, Tmux},
@@ -12,6 +12,7 @@ use crossterm::{
     event::{self, Event, KeyCode, KeyEventKind, KeyModifiers, MouseEventKind},
     execute,
 };
+use muxscope_protocol::Provider;
 use ratatui::{
     prelude::*,
     widgets::{Block, Borders, Clear, Paragraph, Wrap},
@@ -587,10 +588,14 @@ fn color(state: State) -> Color {
     }
 }
 
-fn provider_span(provider: &str, icons: &IconSet, large: &[Option<LargeIcon>; 2]) -> Span<'static> {
+fn provider_span(
+    provider: Provider,
+    icons: &IconSet,
+    large: &[Option<LargeIcon>; 2],
+) -> Span<'static> {
     let large_icon = match provider {
-        "codex" => large[0].as_ref(),
-        "omp" => large[1].as_ref(),
+        Provider::Codex => large[0].as_ref(),
+        Provider::Omp => large[1].as_ref(),
         _ => None,
     };
     large_icon.map(LargeIcon::span).unwrap_or_else(|| {
@@ -619,18 +624,12 @@ fn summary(
         return Line::from(spans);
     }
     let mut spans = Vec::new();
-    for provider in PROVIDERS.into_iter().chain([""]) {
+    for provider in Provider::ALL {
         let agents: Vec<_> = row
             .members
             .iter()
             .flat_map(|i| &panes[*i].agents)
-            .filter(|a| {
-                if provider.is_empty() {
-                    !PROVIDERS.contains(&a.provider.as_str())
-                } else {
-                    a.provider == provider
-                }
-            })
+            .filter(|a| a.provider == provider)
             .collect();
         if agents.is_empty() {
             continue;
@@ -982,7 +981,7 @@ impl App {
                     .flat_map(|i| &self.panes[*i].agents)
                     .collect();
                 if let [agent] = agents.as_slice() {
-                    seed.provider.clone_from(&agent.provider);
+                    seed.provider = agent.provider.to_string();
                     seed.session_id = Some(agent.session_id.clone());
                     if let Some(source) = row.members.iter().map(|i| &self.panes[*i]).find(|p| {
                         p.agents
@@ -995,7 +994,7 @@ impl App {
                         .history
                         .iter()
                         .find(|entry| {
-                            entry.provider == agent.provider
+                            agent.provider == entry.provider.as_str()
                                 && entry.pid == agent.pid
                                 && row
                                     .members
@@ -1093,7 +1092,10 @@ impl App {
                 {
                     return false;
                 }
-                if !self.agent_filter.matches_provider(&entry.provider) {
+                if !self
+                    .agent_filter
+                    .matches_provider(Provider::parse(&entry.provider))
+                {
                     return false;
                 }
                 let text = format!(
@@ -1320,7 +1322,9 @@ impl App {
             let Some((session, index)) = archive_location(entry, &self.panes, &self.server) else {
                 continue;
             };
-            if !self.agent_filter.matches_provider(&entry.provider)
+            if !self
+                .agent_filter
+                .matches_provider(Provider::parse(&entry.provider))
                 || (self.attention_only && !entry.activity().attention())
             {
                 continue;
@@ -1361,7 +1365,7 @@ impl App {
                 && !p
                     .agents
                     .iter()
-                    .any(|a| self.agent_filter.matches_provider(&a.provider))
+                    .any(|a| self.agent_filter.matches_provider(a.provider))
             {
                 continue;
             }
@@ -1418,7 +1422,9 @@ impl App {
                 schedule.prompt
             )
             .to_lowercase();
-            if !self.agent_filter.matches_provider(&schedule.provider)
+            if !self
+                .agent_filter
+                .matches_provider(Provider::parse(&schedule.provider))
                 || (self.attention_only && !record.recovery_needed)
                 || !words.iter().all(|word| searchable.contains(word))
             {
@@ -2053,20 +2059,14 @@ impl App {
                 YELLOW,
             ),
         ];
-        for provider in PROVIDERS.into_iter().chain([""]) {
+        for provider in Provider::ALL {
             let count = agents
                 .iter()
-                .filter(|agent| {
-                    if provider.is_empty() {
-                        !PROVIDERS.contains(&agent.provider.as_str())
-                    } else {
-                        agent.provider == provider
-                    }
-                })
+                .filter(|agent| agent.provider == provider)
                 .count();
             // Keep the original counters; additional providers occupy space only
             // while present so ordinary two-provider layouts remain compact.
-            if count == 0 && provider != "codex" && provider != "omp" {
+            if count == 0 && !matches!(provider, Provider::Codex | Provider::Omp) {
                 continue;
             }
             header.push(provider_span(provider, &self.icons, &self.large_icons));
@@ -2320,7 +2320,9 @@ impl App {
                 continue;
             }
             if let Some(archive) = row.archive {
-                let (provider, _) = self.icons.provider(&self.history[archive].provider);
+                let (provider, _) = self
+                    .icons
+                    .provider(Provider::parse(&self.history[archive].provider));
                 frame.render_widget(
                     Paragraph::new(format!("{provider} {} (exited)", clean(label)))
                         .style(style.fg(MUTED)),
@@ -2557,7 +2559,7 @@ impl App {
         match &self.mode {
             Mode::Help => self.overlay(frame, "Keys", &format!("{}\n\nDisplayed hints {hint_action} a row; {} opens it.\n{hint_origin}.\nPreview terminal input inspects agents without leaving the project.\nOpening an agent switches to its exact tmux target; return with tmux switch-client -l.\nMouse: click selects; wheel scrolls the list or preview.\n\n{} green: running   {} yellow: waiting   {} red: approval\n{} blue: idle       {} gray: unknown\n{} purple: Codex    {} teal: pi (omp)\n{} peach: Claude    {} white: OpenCode\n{} blue: Gemini     {} green: Aider\n\n{} or {} returns.",
                 self.config.keys.help(compact), self.config.keys.label(Action::Confirm),
-                self.icons.get(Icon::Running), self.icons.get(Icon::Input), self.icons.get(Icon::Approval), self.icons.get(Icon::Idle), self.icons.get(Icon::Unknown), self.icons.provider("codex").0, self.icons.provider("omp").0, self.icons.provider("claude").0, self.icons.provider("opencode").0, self.icons.provider("gemini").0, self.icons.provider("aider").0, self.config.keys.label(Action::Help), self.config.keys.label(Action::Cancel))),
+                self.icons.get(Icon::Running), self.icons.get(Icon::Input), self.icons.get(Icon::Approval), self.icons.get(Icon::Idle), self.icons.get(Icon::Unknown), self.icons.provider(Provider::Codex).0, self.icons.provider(Provider::Omp).0, self.icons.provider(Provider::Claude).0, self.icons.provider(Provider::OpenCode).0, self.icons.provider(Provider::Gemini).0, self.icons.provider(Provider::Aider).0, self.config.keys.label(Action::Help), self.config.keys.label(Action::Cancel))),
             Mode::Jump { input, .. } => self.overlay(frame, "Jump", &format!("Type the hint beside a visible row: {input}█\n{hint_origin}\n{hint_result} · {} opens · {} cancels", self.config.keys.label(Action::Confirm), self.config.keys.label(Action::Cancel))),
             Mode::Rename(input) => self.overlay(frame, "Rename", &format!("{input}█\n{} saves · {} cancels", self.config.keys.label(Action::Confirm), self.config.keys.label(Action::Cancel))),
             Mode::Kill { deletion, typed } => self.overlay(frame, "Delete selection · PgUp/PgDn scroll", &format!("{}Type yes and press {}: {typed}█\n{} cancels", deletion.description(), self.config.keys.label(Action::Confirm), self.config.keys.label(Action::Cancel))),
@@ -3739,7 +3741,7 @@ mod tests {
             app.config.messaging.master_project = "project".into();
             app.panes[agent].agents.push(crate::codex::Agent {
                 question_pending: false,
-                provider: "claude".into(),
+                provider: Provider::Claude,
                 title: "Master".into(),
                 pid: 42,
                 session_id: "master".into(),
@@ -3849,7 +3851,7 @@ mod tests {
             .map(|mut pane| {
                 pane.agents.push(crate::codex::Agent {
                     question_pending: false,
-                    provider: "codex".into(),
+                    provider: Provider::Codex,
                     title: "Agent task".into(),
                     pid: pane.pid,
                     session_id: "thread".into(),
@@ -4284,7 +4286,7 @@ mod tests {
                 .collect();
             let start = text.find("0: Agent task (exited)").unwrap();
             assert_eq!(buffer[(app.tree_area.x + start as u16, row)].fg, MUTED);
-            let provider = text.find(app.icons.provider("codex").0).unwrap();
+            let provider = text.find(app.icons.provider(Provider::Codex).0).unwrap();
             assert!(provider < start);
             assert_eq!(buffer[(app.tree_area.x + provider as u16, row)].fg, MUTED);
             let text: String = buffer.content().iter().map(|cell| cell.symbol()).collect();
@@ -4315,24 +4317,24 @@ mod tests {
             ..Config::default()
         });
         let base = panes().remove(0);
-        for (index, provider) in PROVIDERS.into_iter().enumerate() {
+        for (index, provider) in Provider::ALL.into_iter().enumerate() {
             let mut pane = base.clone();
             pane.id = format!("%{index}");
             pane.index = index as u32;
             pane.pid = 100 + index as u32;
             pane.agents.push(crate::codex::Agent {
                 question_pending: false,
-                provider: provider.into(),
+                provider,
                 title: format!("{provider} task"),
                 pid: pane.pid,
-                session_id: provider.into(),
+                session_id: provider.to_string(),
                 state: State::Input,
                 detail: String::new(),
                 updated_ms: 1,
                 source: "hook".into(),
             });
             let mut entry = activity(&pane, State::Input, 1);
-            entry.provider = provider.into();
+            entry.provider = provider.to_string();
             app.history.push(entry);
             app.panes.push(pane);
         }
@@ -4775,7 +4777,7 @@ mod tests {
         app.panes = panes();
         app.panes[0].agents.push(crate::codex::Agent {
             question_pending: false,
-            provider: "codex".into(),
+            provider: Provider::Codex,
             title: "Build the dashboard".into(),
             pid: 42,
             session_id: "thread".into(),
@@ -4809,7 +4811,7 @@ mod tests {
         ] {
             app.panes[pane].agents.push(crate::codex::Agent {
                 question_pending: false,
-                provider: provider.into(),
+                provider: Provider::parse(provider).unwrap(),
                 title: "Task".into(),
                 pid,
                 session_id: pid.to_string(),

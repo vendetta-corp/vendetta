@@ -1,4 +1,6 @@
+use crate::providers::detect::{is_omp_service, is_runtime, process_provider};
 use crate::tmux::Pane;
+use muxscope_protocol::Provider;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -43,7 +45,7 @@ impl State {
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Agent {
-    pub provider: String,
+    pub provider: Provider,
     pub title: String,
     pub pid: u32,
     pub session_id: String,
@@ -78,7 +80,7 @@ pub fn ranked_agents(panes: &[Pane], count: usize) -> Vec<RankedAgent<'_>> {
             .then_with(|| a.pane.session.cmp(&b.pane.session))
     });
     let mut seen = HashSet::new();
-    items.retain(|item| seen.insert((item.agent.provider.as_str(), item.agent.pid)));
+    items.retain(|item| seen.insert((item.agent.provider, item.agent.pid)));
     items.truncate(count);
     items
 }
@@ -260,170 +262,6 @@ pub fn ancestor(mut pid: u32, processes: &HashMap<u32, (u32, String)>, name: &st
     None
 }
 
-fn is_omp_service(command_line: &[u8]) -> bool {
-    let mut args = command_line.split(|byte| *byte == 0).skip(1).peekable();
-    if args
-        .peek()
-        .is_some_and(|arg| arg.starts_with(b"__omp_worker_"))
-    {
-        return true;
-    }
-    while let Some(argument) = args.next() {
-        let Ok(argument) = std::str::from_utf8(argument) else {
-            return false;
-        };
-        if matches!(argument, "--" | "--help" | "-h" | "--version" | "-v") {
-            return false;
-        }
-        if !argument.starts_with('-') {
-            return matches!(argument, "browser-relay" | "auth-broker" | "auth-gateway");
-        }
-        // OMP routes the first positional argument, skipping flag values. Never
-        // search later prompts, explicit `launch` arguments, or values for modes.
-        if argument.starts_with("--") && argument.contains('=') {
-            continue;
-        }
-        if matches!(
-            argument,
-            "--cwd"
-                | "--config"
-                | "--add-dir"
-                | "--mode"
-                | "--fork"
-                | "--provider"
-                | "--model"
-                | "--smol"
-                | "--slow"
-                | "--plan"
-                | "--prewalk-into"
-                | "--plan-yolo-into"
-                | "--max-time"
-                | "--service-tier"
-                | "--api-key"
-                | "--system-prompt"
-                | "--system-prompt-template"
-                | "--append-system-prompt"
-                | "--provider-session-id"
-                | "--prompt-cache-key"
-                | "--session-dir"
-                | "--models"
-                | "--tools"
-                | "--thinking"
-                | "--export"
-                | "--hook"
-                | "--extension"
-                | "-e"
-                | "--trusted-extension"
-                | "--plugin-dir"
-                | "--skills"
-                | "--approval-mode"
-                | "--profile"
-                | "--alias"
-        ) {
-            args.next();
-        } else if !matches!(
-            argument,
-            "--allow-home"
-                | "--continue"
-                | "--from-claude"
-                | "--from-codex"
-                | "--no-session"
-                | "--no-tools"
-                | "--no-lsp"
-                | "--no-pty"
-                | "--hide-thinking"
-                | "--advisor"
-                | "--external-thinking"
-                | "--prewalk"
-                | "--no-prewalk"
-                | "--plan-yolo"
-                | "--print"
-                | "--print-thoughts"
-                | "--no-extensions"
-                | "--no-skills"
-                | "--no-rules"
-                | "--no-title"
-                | "--auto-approve"
-                | "--yolo"
-        ) && (argument.starts_with("--") || argument == "-r")
-            && args.peek().is_some_and(|value| !value.starts_with(b"-"))
-        {
-            // Optional values and unknown long options consume a non-flag
-            // value in OMP's CLI dispatcher too.
-            args.next();
-        }
-    }
-    false
-}
-
-pub(crate) fn named_provider(name: &str) -> Option<&'static str> {
-    match name {
-        "codex" => Some("codex"),
-        "omp" => Some("omp"),
-        "claude" => Some("claude"),
-        "opencode" => Some("opencode"),
-        "gemini" => Some("gemini"),
-        "aider" => Some("aider"),
-        _ => None,
-    }
-}
-
-fn is_runtime(name: &str) -> bool {
-    matches!(name, "node" | "nodejs" | "bun" | "MainThread")
-        || name == "python"
-        || name.strip_prefix("python").is_some_and(|version| {
-            !version.is_empty() && version.chars().all(|c| c.is_ascii_digit() || c == '.')
-        })
-}
-
-pub(crate) fn python_entrypoint(command_line: &[u8]) -> Option<&str> {
-    let mut args = command_line.split(|byte| *byte == 0).skip(1);
-    let entry = loop {
-        let arg = std::str::from_utf8(args.next()?).ok()?;
-        if !matches!(arg, "-B" | "-E" | "-I" | "-O" | "-OO" | "-s" | "-S" | "-u") {
-            break arg;
-        }
-    };
-    if entry == "-m" {
-        return (args.next()? == b"aider").then_some("aider");
-    }
-    (!entry.starts_with('-') && !entry.is_empty()).then_some(entry)
-}
-
-/// Match executable identities, never agent names buried in prompts or shell arguments.
-pub fn process_provider(name: &str, command_line: &[u8]) -> Option<&'static str> {
-    if name == "omp" && is_omp_service(command_line) {
-        return None;
-    }
-    if let Some(provider) = named_provider(name) {
-        return Some(provider);
-    }
-    if !is_runtime(name) {
-        return None;
-    }
-    if name.starts_with("python") {
-        return if Path::new(python_entrypoint(command_line)?)
-            .file_name()
-            .is_some_and(|s| s == "aider" || s == "muxscope-aider")
-        {
-            Some("aider")
-        } else {
-            None
-        };
-    }
-    let mut args = command_line.split(|byte| *byte == 0);
-    args.next()?;
-    let script = std::str::from_utf8(args.next()?).ok()?;
-    let path = Path::new(script);
-    match path.file_name()?.to_str()? {
-        "claude" => Some("claude"),
-        "gemini" => Some("gemini"),
-        "cli.js" if script.ends_with("/@anthropic-ai/claude-code/cli.js") => Some("claude"),
-        "index.js" if script.ends_with("/@google/gemini-cli/dist/index.js") => Some("gemini"),
-        _ => None,
-    }
-}
-
 impl Monitor {
     pub fn refresh(&mut self, panes: &mut [Pane]) {
         let processes = processes();
@@ -438,7 +276,7 @@ impl Monitor {
         let mut used = Vec::new();
         let mut used_indexes = HashSet::new();
         for (&pid, (_, name)) in &processes {
-            if named_provider(name).is_none() && !is_runtime(name) && !hooks.contains_key(&pid) {
+            if Provider::parse(name).is_none() && !is_runtime(name) && !hooks.contains_key(&pid) {
                 continue;
             }
             let mut parent = pid;
@@ -481,21 +319,21 @@ impl Monitor {
                 .filter(|hook| {
                     hook.pid == pid
                         && hook.process_start == start
-                        && named_provider(&hook.provider).is_some()
-                        && detected.is_none_or(|provider| hook.provider == provider)
+                        && Provider::parse(&hook.provider).is_some()
+                        && detected.is_none_or(|provider| hook.provider == provider.as_str())
                 })
                 .max_by_key(|hook| hook.updated_ms);
             let Some(provider) =
-                detected.or_else(|| hook.and_then(|hook| named_provider(&hook.provider)))
+                detected.or_else(|| hook.and_then(|hook| Provider::parse(&hook.provider)))
             else {
                 continue;
             };
-            if name != "omp" && provider == "omp" && is_omp_service(&command_line) {
+            if name != "omp" && provider == Provider::Omp && is_omp_service(&command_line) {
                 continue;
             }
             let mut best: Option<(String, Signal)> = None;
             let mut index_path = default_index.clone();
-            if provider == "codex"
+            if provider == Provider::Codex
                 && let Ok(fds) = fs::read_dir(format!("/proc/{pid}/fd"))
             {
                 for fd in fds.flatten() {
@@ -536,7 +374,7 @@ impl Monitor {
                 "process"
             };
             if let Some(hook) = hook.filter(|hook| {
-                hook.provider == provider
+                hook.provider == provider.as_str()
                     && (session_id.is_empty() || session_id == hook.session_id)
             }) && hook.updated_ms > signal.updated_ms
             {
@@ -549,12 +387,12 @@ impl Monitor {
                 signal.detail = hook.detail.clone();
                 signal.updated_ms = hook.updated_ms;
                 source = match provider {
-                    "omp" => "extension",
-                    "opencode" => "plugin",
+                    Provider::Omp => "extension",
+                    Provider::OpenCode => "plugin",
                     _ => "hook",
                 };
             }
-            let title = if provider == "codex" {
+            let title = if provider == Provider::Codex {
                 let titles = self.titles.entry(index_path.clone()).or_default();
                 if used_indexes.insert(index_path.clone()) {
                     let _ = titles.refresh(&index_path);
@@ -565,13 +403,13 @@ impl Monitor {
                     panes[index].project(),
                     &panes[index].cwd,
                 )
-            } else if provider == "omp" {
+            } else if provider == Provider::Omp {
                 crate::titles::omp(&panes[index].title)
             } else {
                 panes[index].title.trim().to_owned()
             };
             panes[index].agents.push(Agent {
-                provider: provider.into(),
+                provider,
                 title,
                 pid,
                 session_id,
@@ -605,98 +443,6 @@ pub fn process_start(pid: u32) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
-    #[test]
-    fn omp_service_entrypoints_are_not_conversational_agents() {
-        for args in [
-            b"/home/me/.local/bin/omp\0browser-relay\0--port\09224\0".as_slice(),
-            b"omp\0auth-broker\0serve\0",
-            b"omp\0auth-gateway\0serve\0",
-            b"omp\0__omp_worker_mnemopi_embed\0",
-            b"omp\0--profile\0master\0browser-relay\0--port\09224\0",
-            b"omp\0--cwd=/tmp\0--no-session\0auth-broker\0serve\0",
-        ] {
-            assert_eq!(process_provider("omp", args), None, "{args:?}");
-        }
-    }
-    #[test]
-    fn omp_service_words_in_prompts_and_flag_values_remain_agents() {
-        for args in [
-            b"omp\0".as_slice(),
-            b"omp\0--continue\0",
-            b"omp\0--model\0openai-codex/gpt-6-astra\0",
-            b"omp\0launch\0browser-relay\0",
-            b"omp\0--\0browser-relay\0",
-            b"omp\0Explain browser-relay\0",
-            b"omp\0Explain\0auth-broker\0",
-            b"omp\0--prompt\0auth-gateway\0",
-            b"omp\0--model\0browser-relay\0",
-            b"omp\0--system-prompt\0--no-session\0Explain\0auth-gateway\0",
-            b"omp\0--resume\0auth-broker\0",
-            b"omp\0--prompt\0Explain __omp_worker_embed\0",
-            b"/tmp/__omp_worker_test/omp\0",
-        ] {
-            assert_eq!(process_provider("omp", args), Some("omp"), "{args:?}");
-        }
-        for provider in ["codex", "claude", "opencode", "gemini", "aider"] {
-            assert_eq!(
-                process_provider(provider, b"agent\0browser-relay\0"),
-                Some(provider)
-            );
-        }
-    }
-    #[test]
-    fn runtime_detection_uses_entry_points_not_prompt_contents() {
-        assert_eq!(
-            process_provider(
-                "node",
-                b"node\0/usr/lib/node_modules/@anthropic-ai/claude-code/cli.js\0"
-            ),
-            Some("claude")
-        );
-        assert_eq!(
-            process_provider(
-                "node",
-                b"node\0/usr/lib/node_modules/@google/gemini-cli/dist/index.js\0"
-            ),
-            Some("gemini")
-        );
-        assert_eq!(
-            process_provider("python3.13", b"python3\0-m\0aider\0"),
-            Some("aider")
-        );
-        assert_eq!(
-            process_provider("python3", b"python3\0/home/me/.local/bin/aider\0"),
-            Some("aider")
-        );
-        assert_eq!(
-            process_provider("python3", b"python3\0/home/me/.local/bin/muxscope-aider\0"),
-            Some("aider")
-        );
-        assert_eq!(
-            process_provider(
-                "python3",
-                b"python3\0-I\0-B\0/home/me/.local/bin/muxscope-aider\0"
-            ),
-            Some("aider")
-        );
-        for (name, args) in [
-            ("node", b"node\0/tmp/tool.js\0claude\0".as_slice()),
-            ("node", b"node\0-e\0require('gemini')\0".as_slice()),
-            ("bash", b"bash\0-c\0claude\0".as_slice()),
-            ("python3", b"python3\0-c\0aider\0".as_slice()),
-            ("python3", b"python3\0-c\0muxscope-aider\0".as_slice()),
-            (
-                "python3",
-                b"python3\0/tmp/tool.py\0muxscope-aider\0".as_slice(),
-            ),
-            ("python3", b"python3\0/tmp/muxscope-aider.py\0".as_slice()),
-            ("python3", b"python3\0-I\0-c\0muxscope-aider\0".as_slice()),
-            ("python3", b"python3\0-B\0-m\0muxscope-aider\0".as_slice()),
-            ("node", b"node\0/tmp/claude-code/cli.js\0".as_slice()),
-        ] {
-            assert_eq!(process_provider(name, args), None);
-        }
-    }
     #[test]
     fn completed_turn_and_interrupt_do_not_stay_running() {
         let mut s = Signal::default();

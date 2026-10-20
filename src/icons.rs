@@ -1,4 +1,5 @@
 use crate::{codex::State, config::Icons};
+use muxscope_protocol::Provider;
 use ratatui::style::Color;
 use std::{collections::HashSet, process::Command};
 
@@ -49,8 +50,6 @@ const GLYPHS: [(&str, &str); 19] = [
     ("\u{f069}", "*"),        // nf-fa-asterisk
 ];
 
-pub const PROVIDERS: [&str; 6] = ["codex", "omp", "claude", "opencode", "gemini", "aider"];
-
 pub struct IconSet {
     labels: [&'static str; GLYPHS.len()],
 }
@@ -90,15 +89,15 @@ impl IconSet {
         self.labels[icon as usize]
     }
 
-    pub fn provider(&self, provider: &str) -> (&'static str, Color) {
-        let (icon, color) = match provider {
-            "codex" => (Icon::Codex, Color::Rgb(203, 166, 247)),
-            "omp" => (Icon::Pi, Color::Rgb(148, 226, 213)),
-            "claude" => (Icon::Claude, Color::Rgb(250, 179, 135)),
-            "opencode" => (Icon::OpenCode, Color::Rgb(205, 214, 244)),
-            "gemini" => (Icon::Gemini, Color::Rgb(137, 180, 250)),
-            "aider" => (Icon::Aider, Color::Rgb(166, 227, 161)),
-            _ => return ("Agent", Color::Rgb(127, 132, 156)),
+    pub fn provider(&self, provider: impl Into<Option<Provider>>) -> (&'static str, Color) {
+        let (icon, color) = match provider.into() {
+            Some(Provider::Codex) => (Icon::Codex, Color::Rgb(203, 166, 247)),
+            Some(Provider::Omp) => (Icon::Pi, Color::Rgb(148, 226, 213)),
+            Some(Provider::Claude) => (Icon::Claude, Color::Rgb(250, 179, 135)),
+            Some(Provider::OpenCode) => (Icon::OpenCode, Color::Rgb(205, 214, 244)),
+            Some(Provider::Gemini) => (Icon::Gemini, Color::Rgb(137, 180, 250)),
+            Some(Provider::Aider) => (Icon::Aider, Color::Rgb(166, 227, 161)),
+            None => return ("Agent", Color::Rgb(127, 132, 156)),
         };
         (self.get(icon), color)
     }
@@ -171,15 +170,15 @@ mod tests {
         assert_eq!(icons.get(Icon::Codex), "Codex");
         assert_eq!(icons.get(Icon::Pi), "\u{e22c}");
         assert_eq!(icons.state(State::Running), "▶");
-        assert_eq!(icons.provider("claude").0, "Claude");
-        assert_eq!(icons.provider("opencode").0, "\u{f121}");
-        assert_eq!(icons.provider("gemini").0, "Gemini");
-        assert_eq!(icons.provider("aider").0, "Aider");
+        assert_eq!(icons.provider(Provider::Claude).0, "Claude");
+        assert_eq!(icons.provider(Provider::OpenCode).0, "\u{f121}");
+        assert_eq!(icons.provider(Provider::Gemini).0, "Gemini");
+        assert_eq!(icons.provider(Provider::Aider).0, "Aider");
         let icons = IconSet::resolve(Icons::Auto, |_| false);
         assert_eq!(icons.get(Icon::Pi), "pi");
         assert_eq!(icons.get(Icon::Collapsed), "▸");
-        assert_eq!(icons.provider("opencode").0, "OpenCode");
-        assert_eq!(icons.provider("unrecognized").0, "Agent");
+        assert_eq!(icons.provider(Provider::OpenCode).0, "OpenCode");
+        assert_eq!(icons.provider(Provider::parse("unrecognized")).0, "Agent");
     }
 
     #[test]

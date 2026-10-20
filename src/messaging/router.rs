@@ -813,7 +813,7 @@ impl State {
         }
         for topic in &self.topics {
             ensure!(
-                crate::codex::named_provider(&topic.provider).is_some()
+                muxscope_protocol::Provider::parse(&topic.provider).is_some()
                     && bounded(&topic.conversation_key, 8192)
                     && bounded(&topic.process_key, 8192)
                     && (topic.session_known || topic.conversation_key == topic.process_key)
@@ -1555,7 +1555,7 @@ impl Router {
             // Unknown providers cannot affect routing, even if their schema differs.
             if !value["provider"]
                 .as_str()
-                .is_some_and(|provider| crate::codex::named_provider(provider).is_some())
+                .is_some_and(|provider| muxscope_protocol::Provider::parse(provider).is_some())
             {
                 continue;
             }
@@ -1565,7 +1565,7 @@ impl Router {
                 bounded(&agent.id, 512)
                     && bounded(&agent.conversation_key, 8192)
                     && bounded(&agent.process_key, 8192)
-                    && crate::codex::named_provider(&agent.provider).is_some()
+                    && muxscope_protocol::Provider::parse(&agent.provider).is_some()
                     && (agent.session_id.is_empty()
                         == (agent.conversation_key == agent.process_key)),
                 "Invalid agent identity"

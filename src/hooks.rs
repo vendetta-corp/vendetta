@@ -1,7 +1,6 @@
-use crate::codex::{
-    State, ancestor, process_provider, process_start, processes, python_entrypoint,
-};
+use crate::codex::{State, ancestor, process_start, processes};
 use crate::history::Activity;
+use crate::providers::detect::{process_provider, python_entrypoint};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -237,7 +236,7 @@ fn aider_transition(event: &str, value: &Value) -> Option<(State, String, Activi
 }
 
 fn hook_process_matches(provider: Provider, name: &str, command_line: &[u8]) -> bool {
-    if process_provider(name, command_line) != Some(provider.id()) {
+    if process_provider(name, command_line).map(|found| found.as_str()) != Some(provider.id()) {
         return false;
     }
     // Only the opt-in launcher has the version-gated Aider observer contract.
