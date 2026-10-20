@@ -9,10 +9,16 @@ use muxscope_ui_common::{
 };
 use std::{
     fs,
+    io::{ErrorKind, Read},
+    os::unix::{fs::MetadataExt, net::UnixStream},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     time::{Duration, Instant},
 };
+
+/// Placement is rechecked on desktop events, row and chooser changes, and at
+/// this cadence for what has no event (terminal resizes, tmux window switches).
+const REFRESH: Duration = Duration::from_secs(1);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Geometry {
@@ -149,6 +155,76 @@ pub struct Panel {
     socket: PathBuf,
     attempted: Instant,
     monitors: Option<(Instant, Vec<Monitor>)>,
+    events: Events,
+    checked: Option<(Instant, usize, Records)>,
+}
+
+/// Hyprland's event socket. Without it, every tick counts as an event.
+struct Events {
+    stream: Option<UnixStream>,
+    instance: String,
+    connected: Instant,
+}
+
+impl Events {
+    /// Whether the desktop reported anything since the last call.
+    fn pending(&mut self, connection: &Connection) -> bool {
+        if self.instance != connection.instance {
+            self.instance = connection.instance.clone();
+            self.stream = None;
+            self.connected = Instant::now() - REFRESH;
+        }
+        if self.stream.is_none() && self.connected.elapsed() >= REFRESH {
+            self.connected = Instant::now();
+            self.stream = std::env::var_os("XDG_RUNTIME_DIR")
+                .map(|runtime| {
+                    Path::new(&runtime)
+                        .join("hypr")
+                        .join(&connection.instance)
+                        .join(".socket2.sock")
+                })
+                .and_then(|path| UnixStream::connect(path).ok())
+                .filter(|stream| stream.set_nonblocking(true).is_ok());
+            return true;
+        }
+        let Some(stream) = self.stream.as_mut() else {
+            return true;
+        };
+        let mut buffer = [0; 8192];
+        let mut any = false;
+        loop {
+            match stream.read(&mut buffer) {
+                Ok(0) => break,
+                Ok(_) => any = true,
+                Err(error) if error.kind() == ErrorKind::WouldBlock => return any,
+                Err(error) if error.kind() == ErrorKind::Interrupted => {}
+                Err(_) => break,
+            }
+        }
+        self.stream = None;
+        true
+    }
+}
+
+/// Chooser records by name and modification time.
+type Records = Vec<(String, i64, i64)>;
+
+fn records(directory: &Path) -> Records {
+    let mut records: Vec<_> = fs::read_dir(directory)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            let metadata = entry.metadata().ok()?;
+            Some((
+                entry.file_name().to_string_lossy().into_owned(),
+                metadata.mtime(),
+                metadata.mtime_nsec(),
+            ))
+        })
+        .collect();
+    records.sort();
+    records
 }
 
 impl Panel {
@@ -160,6 +236,12 @@ impl Panel {
             socket: data.with_extension("kitty.sock"),
             attempted: Instant::now() - Duration::from_secs(60),
             monitors: None,
+            events: Events {
+                stream: None,
+                instance: String::new(),
+                connected: Instant::now() - REFRESH,
+            },
+            checked: None,
         }
     }
 
@@ -179,6 +261,16 @@ impl Panel {
         config: &Hud,
         rows: usize,
     ) -> Result<bool> {
+        let choosers = records(&self.data.with_extension("choosers"));
+        let event = self.events.pending(connection);
+        if !event
+            && self.checked.as_ref().is_some_and(|(at, shown, seen)| {
+                at.elapsed() < REFRESH && *shown == rows && *seen == choosers
+            })
+        {
+            return Ok(self.child.is_some());
+        }
+        self.checked = Some((Instant::now(), rows, choosers));
         let desired = match desired(
             tmux,
             connection,

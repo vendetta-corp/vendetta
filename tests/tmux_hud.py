@@ -11,8 +11,10 @@ import shutil
 import signal
 import struct
 import subprocess
+import socket
 import tempfile
 import termios
+import threading
 import time
 
 BINARY = Path(__file__).resolve().parents[1] / 'target/release/muxscope'
@@ -89,6 +91,23 @@ if sys.argv[1] == 'panel':
     (temp / 'activewindow.json').write_text(json.dumps(window))
     (temp / 'monitors.json').write_text(json.dumps([dict(id=1, name='TEST-1', x=0, y=0, width=1920, height=1080, scale=1, transform=0)]))
     (temp / 'instances.json').write_text(json.dumps([dict(instance='test-only', wl_socket='test-only')]))
+    # Hyprland's event socket: the HUD rechecks placement when it reports a change.
+    events_path = temp / 'runtime/hypr/test-only/.socket2.sock'
+    events_path.parent.mkdir(parents=True)
+    events_server = socket.socket(socket.AF_UNIX)
+    events_server.bind(str(events_path))
+    events_server.listen()
+    subscribers = []
+    threading.Thread(target=lambda: [subscribers.append(events_server.accept()[0]) for _ in iter(int, 1)],
+                     daemon=True).start()
+
+    def set_window():
+        (temp / 'activewindow.json').write_text(json.dumps(window))
+        for subscriber in list(subscribers):
+            try:
+                subscriber.sendall(b'activewindow>>kitty,test\n')
+            except OSError:
+                subscribers.remove(subscriber)
     config = temp / 'config.toml'
     config.write_text('')
 
@@ -213,10 +232,10 @@ while True:
         replacement.replace(plugin_binary)
         assert os.readlink(f'/proc/{plugin}/exe').endswith(' (deleted)')
         window['pid'] = 0
-        (temp / 'activewindow.json').write_text(json.dumps(window))
+        set_window()
         wait_for(lambda: not panels(), 'panel did not hide before executable replacement check')
         window['pid'] = os.getpid()
-        (temp / 'activewindow.json').write_text(json.dumps(window))
+        set_window()
         wait_for(panels, 'panel did not return after executable replacement')
         panel_args = panels()[0]['args']
         renderer = panel_args[panel_args.index('view') - 1]
@@ -316,18 +335,25 @@ while True:
         write_config('max_agents = 2\nwidth_px = 400\n')
         wait_for(lambda: len(summary()) == 2 and commands('@'), 'config did not reload/reposition')
         window['at'] = [100, 100]
-        (temp / 'activewindow.json').write_text(json.dumps(window))
+        set_window()
         wait_for(lambda: 'margin-left=1288' in commands('@')[-1]['args'], 'rectangle did not follow terminal')
         write_config('max_agents = 2\nwidth_px = 400\nfont_size = 16\nfont_family = "DejaVu Sans Mono"\n')
         wait_for(lambda: any('font_size=16' in panel['args'] and 'font_family=DejaVu Sans Mono' in panel['args'] for panel in panels()), 'font overrides did not reload')
         write_config('max_agents = 2\nwidth_px = 400\n')
         wait_for(lambda: any(not any(arg.startswith(('font_size=', 'font_family=')) for arg in panel['args']) for panel in panels()), 'Kitty font inheritance did not return')
-        window['pid'] = 0
-        (temp / 'activewindow.json').write_text(json.dumps(window))
-        wait_for(lambda: not panels(), 'rectangle remained over another app')
-        window['pid'] = os.getpid()
-        (temp / 'activewindow.json').write_text(json.dumps(window))
-        wait_for(panels, 'rectangle did not return to terminal')
+        # Without an event, placement is rechecked only once a second; three
+        # prompt transitions in a row show that events drive it.
+        wait_for(lambda: subscribers, 'HUD did not subscribe to desktop events')
+        for _ in range(3):
+            window['pid'] = 0
+            changed = time.monotonic()
+            set_window()
+            wait_for(lambda: not panels(), 'rectangle remained over another app')
+            assert time.monotonic() - changed < 0.5, 'desktop event did not prompt a recheck'
+            window['pid'] = os.getpid()
+            set_window()
+            wait_for(panels, 'rectangle did not return to terminal')
+            time.sleep(1.1)
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 23, 53, 0, 0))
         os.kill(client.pid, signal.SIGWINCH)
         wait_for(lambda: not panels(), 'rectangle did not hide on phone')
