@@ -46,6 +46,8 @@ use delivery_diagnostics::{Event as DeliveryEvent, emit as delivery_event};
 mod delivery_timeout;
 #[path = "events.rs"]
 mod events;
+#[path = "fence_expiry.rs"]
+mod fence_expiry;
 #[path = "idle_timeout.rs"]
 mod idle_timeout;
 #[path = "recovery.rs"]
@@ -1113,6 +1115,8 @@ pub(crate) struct Router {
     idle_observations: HashMap<String, idle_timeout::Observation>,
     held_prompts: HashMap<String, idle_timeout::HeldPrompt>,
     observed: events::Observed,
+    /// When each uncertain fence or notice intent was first seen.
+    fence_seen: HashMap<String, Instant>,
 }
 
 impl Router {
@@ -1187,6 +1191,7 @@ impl Router {
             idle_timeout: super::IdleTimeoutSettings::default(),
             idle_observations: HashMap::new(),
             observed: events::Observed::default(),
+            fence_seen: HashMap::new(),
             held_prompts: HashMap::new(),
         })
     }
@@ -2631,6 +2636,7 @@ impl Router {
         self.active()?;
         self.apply_events();
         self.expire_pending_deliveries(chrono::Utc::now().timestamp_millis())?;
+        self.expire_fences()?;
         let session_cleanup_failed = match self.expire_session_menu() {
             Ok(Some(destination)) if !self.notice_pending(&destination) => self
                 .notice(&destination, "Session selection timed out and was cancelled. Nothing was launched or submitted. Send a new message to start again.")
@@ -6819,7 +6825,10 @@ mod tests {
                             "sequence":11, "destination":state["topics"][0]["destination"],
                         })
                     }
-                    "unsupported" => state["topics"][0]["pending"] = json!({"kind":"blocked"}),
+                    "unsupported" => {
+                        state["topics"][0]["pending"] =
+                            json!({"kind":"reply","message_id":"m","chunk":0})
+                    }
                     _ => state["topics"][0]["unexpected"] = json!(true),
                 }
                 let raw = serde_json::to_vec(&state).unwrap();
@@ -6850,7 +6859,10 @@ mod tests {
             for (field, value) in [
                 ("disposition", json!("replay")),
                 ("consumed_offset", json!(100)),
-                ("pending", json!({"kind":"input", "sequence":11})),
+                (
+                    "pending",
+                    json!({"kind":"reply", "message_id":"m", "chunk":0}),
+                ),
                 (
                     "pending",
                     json!({"kind":"resume", "sequence":12, "previous_process":"process-a"}),
@@ -18366,6 +18378,105 @@ mod tests {
         let names = call_names(&harness);
         assert!(names.contains(&"list_agents".to_owned()));
         assert!(names.contains(&"read_agent_messages".to_owned()));
+    }
+
+    fn backdate_fences(router: &mut Router) {
+        let past = Instant::now()
+            .checked_sub(fence_expiry::FENCE_TIMEOUT)
+            .unwrap();
+        for first in router.fence_seen.values_mut() {
+            *first = past;
+        }
+    }
+
+    fn sent_text(harness: &Arc<Mutex<Harness>>) -> Vec<String> {
+        harness
+            .lock()
+            .sent
+            .iter()
+            .filter_map(|value| value["text"].as_str().map(str::to_owned))
+            .collect()
+    }
+
+    #[test]
+    fn uncertain_topic_deletion_expires_as_deleted_without_another_request() {
+        let (directory, harness, mut router) = platform_fixture("idle", true);
+        router.tick().unwrap();
+        router.state.topics[0].pending = Some(Pending::DeleteTopic { sequence: 0 });
+        router.save().unwrap();
+        assert!(router.tick().is_err());
+        assert!(router.state.topics[0].pending.is_some());
+        backdate_fences(&mut router);
+        router.tick().unwrap();
+        let topic = &router.state.topics[0];
+        assert!(topic.deleted && topic.closed && topic.pending.is_none());
+        assert_eq!(topic.retired_operations.len(), 1);
+        assert!(harness.lock().deleted_topics.is_empty());
+        assert!(
+            !sent_text(&harness)
+                .iter()
+                .any(|text| text.contains("could not be confirmed"))
+        );
+        let persisted: Value =
+            serde_json::from_slice(&fs::read(directory.path().join("state.json")).unwrap())
+                .unwrap();
+        assert_eq!(
+            persisted["topics"][0]["retired_operations"][0]["disposition"],
+            "expired"
+        );
+        // The checkpoint stays valid for the next process.
+        drop(router);
+        open(
+            directory.path().join("state.json"),
+            harness.clone(),
+            "",
+            Arc::new(AtomicBool::new(false)),
+        );
+    }
+
+    #[test]
+    fn uncertain_input_expires_once_with_a_notice_and_is_never_resent() {
+        let (_directory, harness, mut router) = platform_fixture("idle", true);
+        router.tick().unwrap();
+        router.state.topics[0].pending = Some(Pending::Input { sequence: 0 });
+        router.save().unwrap();
+        assert!(router.tick().is_err());
+        assert!(router.tick().is_err());
+        assert!(router.state.topics[0].pending.is_some());
+        assert!(
+            !sent_text(&harness)
+                .iter()
+                .any(|text| text.contains("could not be confirmed"))
+        );
+        backdate_fences(&mut router);
+        router.tick().unwrap();
+        router.tick().unwrap();
+        assert!(router.state.topics[0].pending.is_none());
+        let notices: Vec<_> = sent_text(&harness)
+            .into_iter()
+            .filter(|text| text.contains("prompt delivery here could not be confirmed"))
+            .collect();
+        assert_eq!(notices.len(), 1, "{notices:?}");
+        assert!(mutations(&harness).is_empty());
+    }
+
+    #[test]
+    fn uncertain_notice_intents_expire_without_resending() {
+        let (_directory, harness, mut router) = platform_fixture("idle", true);
+        router.tick().unwrap();
+        let destination = router.state.topics[0].destination.clone().unwrap();
+        router.state.notices.push(NoticeIntent {
+            destination: destination.clone(),
+            chunk: 0,
+        });
+        router.save().unwrap();
+        router.tick().ok();
+        assert!(router.notice_pending(&destination));
+        let sent = harness.lock().sent.len();
+        backdate_fences(&mut router);
+        router.tick().unwrap();
+        assert!(router.state.notices.is_empty());
+        assert_eq!(harness.lock().sent.len(), sent);
     }
 
     include!("router_speech_tests.rs");
