@@ -1758,8 +1758,9 @@ mod tests {
         let entries = refresh_from(dir.path(), &latest.server, &[], 10, latest.updated_ms);
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].pid, latest.pid);
-        // The tombstone records its own wall-clock time, after the fixture's.
-        let next_week = chrono::Utc::now().timestamp_millis() + MAX_AGE_MS + 1;
+        // Past both the fixture's bumped times and the tombstone's own clock.
+        let next_week =
+            chrono::Utc::now().timestamp_millis().max(latest.updated_ms) + MAX_AGE_MS + 1;
         assert!(load(dir.path(), &latest.server, next_week).is_empty());
         assert!(deleted(dir.path()).unwrap().is_empty());
     }
