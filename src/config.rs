@@ -288,17 +288,28 @@ impl Default for Config {
     }
 }
 
+fn default_path() -> PathBuf {
+    std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config")
+        })
+        .join("muxscope/config.toml")
+}
+
+/// The absolute config file a worker passes to its plugins: the explicit
+/// path, else the default location when it exists, else none.
+pub(crate) fn path(explicit: Option<PathBuf>) -> Result<Option<PathBuf>> {
+    let Some(path) = explicit.or_else(|| Some(default_path()).filter(|path| path.exists())) else {
+        return Ok(None);
+    };
+    Ok(Some(std::path::absolute(path)?))
+}
+
 impl Config {
     pub fn load(path: Option<PathBuf>) -> Result<Self> {
         let explicit = path.is_some();
-        let path = path.unwrap_or_else(|| {
-            std::env::var_os("XDG_CONFIG_HOME")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| {
-                    PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config")
-                })
-                .join("muxscope/config.toml")
-        });
+        let path = path.unwrap_or_else(default_path);
         if !explicit && !path.exists() {
             return Ok(Self::default());
         }

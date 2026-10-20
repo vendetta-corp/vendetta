@@ -13,14 +13,17 @@ credentials, or network is required. Optional messaging is explicitly configured
 - `src/hooks.rs` and `integrations/omp.ts`: observer integrations and status records.
 - `src/hud.rs`: rectangular agent panel rendering, running-first recency, and lifecycle.
 - `src/tabs.rs`: optional tmux tab labels using the shared agent monitor.
-- `src/notifications.rs`: existing resident worker, desktop/ntfy delivery, messaging lifetime.
-- `src/messaging/`: platform-neutral routing/checkpoints and the Telegram HTTP adapter.
+- `src/notifications.rs`: existing resident worker, desktop/ntfy delivery, plugin lifetime and status.
+- `src/control_server.rs`: the worker's private control socket, change events, and supervised-plugin authorization.
+- `src/plugins.rs`: `[plugins.*]` configuration and supervision (spawn, trust by pid and start time, restart backoff, shutdown).
+- `crates/protocol`: wire types, blocking client, and data shared by the core and plugins (providers, questions, keys, state directory).
+- `plugins/messaging`: the `muxscope-messaging` plugin: platform-neutral routing/checkpoints, the Telegram and Discord adapters, and the offline `recovery` command.
 - `src/mcp_control.rs` and `src/mcp_messages.rs`: exact agent control and completed transcript replies.
 - `src/interactive.rs` and `integrations/.muxscope/interactive.ts`: exact-process native question/image IPC.
 - `src/claude_bridge.rs`, `src/claude_install.rs`, and `integrations/claude/`: native Claude Mod, exact-root helper, installation, and guarded prompt/question/task APIs.
-- `crates/media` and `src/messaging/photo_cache.rs`: validated image bytes and private bounded input files.
+- `crates/media` and `plugins/messaging/src/photo_cache.rs`: validated image bytes and private bounded input files.
 - `crates/credentials`: command/env token sources.
-- `src/transcription.rs`: transport-independent bounded audio decoding and subscription-backed transcription.
+- `plugins/messaging/src/transcription.rs` and `speech.rs`: transport-independent bounded audio decoding, subscription-backed transcription, and speech.
 - `src/desktop.rs`: owned Kitty layer panel, active Hyprland terminal matching, and geometry.
 - `src/visibility.rs`: chooser lifetime records and visibility per client/window.
 - `src/history.rs`: bounded lifecycle journals, deduplication, server identity, and observed fallback.
@@ -33,8 +36,9 @@ credentials, or network is required. Optional messaging is explicitly configured
 
 ## Behavior to preserve
 
-- Messaging runs inside the existing notification worker, never a new daemon or
-  an OMP Telegram plugin. Route all six recognized providers with exact identity.
+- Messaging is a plugin process supervised by the existing notification worker,
+  never a separate daemon or an OMP Telegram plugin; it reaches agents only through
+  the control socket. Route all six recognized providers with exact identity.
   Master is an optional agent role, not the owner of the transport. Preserve topic
   IDs, cursors, owner pinning, private metadata, and uncertain-delivery checkpoints.
   Private-chat topic archive/resume is local routing state: preserve the topic
@@ -275,7 +279,9 @@ Agent prompt submission changes also run `python3 tests/tmux_omp_submit.py`, usi
 real OMP with an isolated model configuration and synthetic loopback model traffic.
 Lifecycle changes also run `python3 tests/tmux_telegram_lifecycle.py`, which uses
 owned OMP processes and synthetic loopback model/Bot API endpoints to exercise
-Telegram confirmation, stop/resume, and chooser-to-worker topic deletion.
+Telegram confirmation, stop/resume, and chooser-to-worker topic deletion. Its
+messaging smokes run the plugin crate's ignored tests as the supervised plugin of an
+owned worker, so build the test binary first with `cargo test --workspace --locked --no-run`.
 The native image smoke checks require ImageMagick's `magick` to verify image
 contents and ordering after the provider's own resizing or re-encoding.
 Keyboard protocol or terminal setup changes also run `python3 tests/kitty_input.py
