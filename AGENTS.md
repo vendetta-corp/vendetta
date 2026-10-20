@@ -17,7 +17,8 @@ credentials, or network is required. Optional messaging is explicitly configured
 - `src/mcp_control.rs` and `src/mcp_messages.rs`: exact agent control and completed transcript replies.
 - `src/interactive.rs` and `integrations/.muxscope/interactive.ts`: exact-process native question/image IPC.
 - `src/claude_bridge.rs`, `src/claude_install.rs`, and `integrations/claude/`: native Claude Mod, exact-root helper, installation, and guarded prompt/question/task APIs.
-- `src/media.rs` and `src/messaging/photo_cache.rs`: validated image bytes and private bounded input files.
+- `crates/media` and `src/messaging/photo_cache.rs`: validated image bytes and private bounded input files.
+- `crates/credentials`: command/env token sources.
 - `src/transcription.rs`: transport-independent bounded audio decoding and subscription-backed transcription.
 - `src/desktop.rs`: owned Kitty layer panel, active Hyprland terminal matching, and geometry.
 - `src/visibility.rs`: chooser lifetime records and visibility per client/window.
@@ -255,8 +256,9 @@ credentials, or network is required. Optional messaging is explicitly configured
 
 ## Validation
 
-Run checks relevant to the change. Rust changes use `cargo fmt --check`,
-`cargo test --locked`, and `cargo clippy --all-targets --locked -- -D warnings`.
+Run checks relevant to the change. Rust changes use `cargo fmt --all --check`,
+`cargo test --workspace --locked`, and
+`cargo clippy --workspace --all-targets --locked -- -D warnings`.
 Extension changes use `bun install --frozen-lockfile --ignore-scripts` followed by
 `bun test tests/omp.test.ts tests/opencode.test.ts`.
 Aider launcher changes use `python3 tests/aider_launcher.py` and an owned real

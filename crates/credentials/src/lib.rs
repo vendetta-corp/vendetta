@@ -22,7 +22,7 @@ pub enum TokenSource {
 }
 
 impl TokenSource {
-    pub(crate) fn validate(&self) -> Result<()> {
+    pub fn validate(&self) -> Result<()> {
         match self {
             Self::Env { env } => {
                 let mut bytes = env.bytes();
@@ -45,11 +45,11 @@ impl TokenSource {
         Ok(())
     }
 
-    pub(crate) fn load(&self, stop: &AtomicBool) -> Result<String> {
+    pub fn load(&self, stop: &AtomicBool) -> Result<String> {
         self.load_with_limits(stop, Instant::now() + CREDENTIAL_TIMEOUT, MAX_CREDENTIAL)
     }
 
-    pub(crate) fn load_with_limits(
+    pub fn load_with_limits(
         &self,
         stop: &AtomicBool,
         deadline: Instant,
