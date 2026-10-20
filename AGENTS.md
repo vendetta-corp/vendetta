@@ -143,7 +143,10 @@ credentials, or network is required. Optional messaging is explicitly configured
   and tool settlement. Persist only lifetime/ownership metadata, never question,
   task, or prompt contents. Task snapshots require successful complete native
   results; unknown is not empty. Installation never changes authentication,
-  permission policy, trust, or unrelated plugins.
+  permission policy, trust, or unrelated plugins. Managed Claude launches pre-accept
+  workspace trust for the launch's git root (or directory) through Claude's
+  documented `hasTrustDialogAccepted` entry, under Claude's config lock; on any
+  failure Claude asks as usual. Never answer trust or approval dialogs.
   Claude conversation reset stays local: reject remote /new and /clear before
   input or durable reset intent; never forward them as model text. Preserve
   normal observation of local /clear. Provider-tagged OMP/Claude profiles retain

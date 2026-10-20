@@ -141,8 +141,15 @@ Claude Code **2.1.296 or newer**: `muxscope install-claude` installs the native
 Muxscope Mod into `$CLAUDE_CONFIG_DIR/skills/muxscope` (default
 `~/.claude/skills/muxscope`). Restart Claude and resume the conversation to load
 an update reliably; native automatic module reload may load changes in an open
-session. Review any native plugin/trust prompts locally. Installation preserves
+session. Review any native plugin prompts locally. Installation preserves
 authentication, permissions, plugin enablement, and unrelated settings.
+
+Claude Code agents that Muxscope launches (chooser, MCP, Telegram, schedules,
+Master) start without the workspace trust dialog: before launch, Muxscope sets
+the documented `projects[<root>].hasTrustDialogAccepted` entry in
+`~/.claude.json` (or `$CLAUDE_CONFIG_DIR/.claude.json`) for the git root of the
+launch directory, or the directory itself outside a repository. Claude started
+by hand still asks.
 
 The Mod retains Claude's official terminal UI. It reports root-session activity,
 submits text through the native prompt API, and bridges visible `AskUserQuestion`
@@ -318,7 +325,7 @@ task; configured prompts and generated replies are not copied into run history.
 Schedules contain their configured prompts and are stored privately in Muxscope
 state, separately from `config.toml`. Run the worker with the provider executable,
 configuration/profile environment, observer integration, and credentials it
-needs. It does not install providers, approve trust prompts, or manage login.
+needs. It does not install providers or manage login.
 
 ### Scheduling in the chooser
 
@@ -550,7 +557,7 @@ executable or mismatched profile blocks restoration rather than silently substit
 
 OpenCode uses its [documented permission environment override](https://opencode.ai/docs/cli/#environment-variables).
 [OMP's explicit tool policies and provider safety checks](https://github.com/can1357/oh-my-pi/blob/main/docs/approval-mode.md)
-remain authoritative. Muxscope never answers approval/trust dialogs.
+remain authoritative. Muxscope never answers approval dialogs.
 Existing agents and explicit custom Master command arguments are unchanged.
 Restart notification/scheduler workers and reconnect MCP after configuration changes.
 Managed launch/restore supports these four harnesses; Gemini and Aider remain observable.

@@ -413,6 +413,10 @@ pub(crate) fn launch(
         );
     }
     ensure!(!command.is_empty(), "Missing agent command");
+    // Muxscope launches are explicit; don't stop new projects at Claude's trust dialog.
+    if crate::providers::claude::launches(command) {
+        let _ = crate::providers::claude::trust_workspace(Path::new(cwd));
+    }
     let environment = launch_environment(tmux, destination)?;
     let current = if tmux.server_running()? {
         Some(tmux.server_key()?)

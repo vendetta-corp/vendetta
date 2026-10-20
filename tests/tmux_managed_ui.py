@@ -31,7 +31,8 @@ def main():
         cwd.mkdir()
         env = dict(os.environ, TERM='xterm-256color', PATH=str(fake_bin) + os.pathsep + os.environ['PATH'],
                    XDG_STATE_HOME=str(root / 'state'), XDG_CONFIG_HOME=str(root / 'config'),
-                   XDG_DATA_HOME=str(root / 'data'), XDG_CACHE_HOME=str(root / 'cache'))
+                   XDG_DATA_HOME=str(root / 'data'), XDG_CACHE_HOME=str(root / 'cache'),
+                   CLAUDE_CONFIG_DIR=str(root / 'claude-config'))
         for name in ('TMUX', 'TMUX_PANE', 'MUXSCOPE_SESSION_PROFILE'):
             env.pop(name, None)
         for provider in ('codex', 'omp', 'claude', 'opencode'):
