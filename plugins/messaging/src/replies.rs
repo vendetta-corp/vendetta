@@ -14,12 +14,12 @@ pub(crate) fn load(
     references: &[String],
     cwd: &Path,
     local_root: Option<&Path>,
-) -> Result<Vec<crate::media::Image>> {
+) -> Result<Vec<muxscope_media::Image>> {
     image_paths(references, cwd)?
         .into_iter()
         .map(|reference| match reference {
-            Reference::File(path) => crate::media::Image::read(&path),
-            Reference::Local(path) => crate::media::Image::read_scoped(
+            Reference::File(path) => muxscope_media::Image::read(&path),
+            Reference::Local(path) => muxscope_media::Image::read_scoped(
                 local_root
                     .ok_or_else(|| anyhow::anyhow!("Exact session artifact root is unavailable"))?,
                 &path,
@@ -37,7 +37,7 @@ fn image_paths(references: &[String], cwd: &Path) -> Result<Vec<Reference>> {
     let mut paths = Vec::new();
     let mut seen = HashSet::new();
     for target in references {
-        let Some((scoped, path)) = crate::media::image_reference_path(target)? else {
+        let Some((scoped, path)) = muxscope_media::image_reference_path(target)? else {
             continue;
         };
         let reference = if scoped {
@@ -64,7 +64,7 @@ mod tests {
 
     #[test]
     fn resolves_extracted_references_without_reparsing_markdown() {
-        let references = crate::media::image_references(
+        let references = muxscope_media::image_references(
             "![plot](out/plot%20one.PNG) [same](/work/project/out/plot%20one.PNG)\n\
              ![absolute](file:///tmp/photo.webp) ![artifact](local://images/plot.png)",
         )

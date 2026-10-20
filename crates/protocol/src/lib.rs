@@ -7,6 +7,8 @@ mod messages;
 mod provider;
 mod questions;
 mod session;
+mod state;
+mod titles;
 mod wire;
 
 pub use client::{Client, Uncertain, uncertain};
@@ -22,6 +24,11 @@ pub use questions::{
     QuestionOption, SizeLimit, valid_nonce,
 };
 pub use session::{Profile, SessionProvider, SessionSettings};
+pub use state::{
+    launch_lock, lock_state_file, notifications_directory, open_state_file,
+    private_state_directory, state_directory,
+};
+pub use titles::omp_title;
 pub use wire::{
     Event, Frame, Hello, MAX_FRAME, PROTOCOL, SOCKET_ENV, Subscribe, Topic, Welcome, read_frame,
     socket_path, write_frame,

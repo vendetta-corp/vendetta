@@ -513,8 +513,8 @@ def main():
         socket = str(root / 'tmux.sock')
         (root / 'config/muxscope').mkdir()
         (root / 'config/muxscope/config.toml').write_text(
-            '[messaging]\nmaster_project = "owned-master"\nsocket = ' + json.dumps(socket) + '\n'
-            '[[messaging.sessions.profiles]]\nname = "reader"\ndescription = "Owned read-only tools"\n'
+            '[master]\nproject = "owned-master"\nsocket = ' + json.dumps(socket) + '\n'
+            '[[master.sessions.profiles]]\nname = "reader"\ndescription = "Owned read-only tools"\n'
             'skills = []\ntools = ["read"]\nmodel = "openai/fixture"\n')
         tmux = [str(root / 'bin/tmux'), '-S', socket]
         rpc = smoke = None

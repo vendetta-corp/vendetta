@@ -1,0 +1,78 @@
+//! The router's only way to reach agents: the core's control socket. Every
+//! safety rule (identity, guards, uncertainty) is enforced by the core; an
+//! error after a mutation was written is uncertain and never replayed.
+use anyhow::Result;
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use muxscope_media::Image;
+use muxscope_protocol::{Client, FinalReference};
+use serde_json::{Value, json};
+use std::sync::Arc;
+#[cfg(test)]
+use std::sync::Mutex;
+
+#[cfg(test)]
+pub(crate) type ControlScript = dyn FnMut(&str, Value) -> Result<Value> + Send;
+
+#[derive(Clone)]
+pub(crate) enum Backend {
+    Client(Arc<Client>),
+    #[cfg(test)]
+    Script(Arc<Mutex<Box<ControlScript>>>),
+}
+
+impl Backend {
+    #[cfg(test)]
+    pub(crate) fn script(
+        script: impl FnMut(&str, Value) -> Result<Value> + Send + 'static,
+    ) -> Self {
+        Self::Script(Arc::new(Mutex::new(Box::new(script))))
+    }
+
+    pub(crate) fn call(&self, name: &str, args: Value) -> Result<Value> {
+        match self {
+            Self::Client(client) => client.call(name, args),
+            #[cfg(test)]
+            Self::Script(script) => (script.lock().unwrap())(name, args),
+        }
+    }
+
+    pub(crate) fn send_image(&self, id: &str, images: &[Image], text: &str) -> Result<Value> {
+        self.call(
+            "send_image",
+            json!({
+                "id":id,"text":text,"images":images.iter().map(|image|
+                    json!({"mime_type":image.mime(),"data":STANDARD.encode(image.bytes())})
+                ).collect::<Vec<_>>(),
+            }),
+        )
+    }
+
+    /// The control connection is gone; nothing more can be sent on it.
+    pub(crate) fn closed(&self) -> bool {
+        match self {
+            Self::Client(client) => client.closed(),
+            #[cfg(test)]
+            Self::Script(_) => false,
+        }
+    }
+
+    pub(crate) fn read_final(&self, reference: &FinalReference) -> Result<String> {
+        let reply = self.call("read_final", json!({"reference":reference}))?;
+        reply["text"]
+            .as_str()
+            .map(str::to_owned)
+            .ok_or_else(|| anyhow::anyhow!("Invalid final text response"))
+    }
+
+    /// Whether the core proves the earlier process exited and the later one is
+    /// its live replacement. Any failure is "no proof".
+    pub(crate) fn process_replaced(&self, previous: &str, current: &str) -> bool {
+        self.call(
+            "process_replaced",
+            json!({"previous":previous,"current":current}),
+        )
+        .ok()
+        .and_then(|reply| reply["replaced"].as_bool())
+        .unwrap_or(false)
+    }
+}

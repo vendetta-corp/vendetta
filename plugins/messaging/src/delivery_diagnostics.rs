@@ -50,6 +50,9 @@ impl Cause {
             if source.is::<serde_json::Error>() {
                 return Self::Json;
             }
+            if source.is::<muxscope_protocol::Uncertain>() {
+                return Self::Connection;
+            }
         }
         Self::Unclassified
     }
@@ -146,7 +149,7 @@ pub(super) fn emit(event: Event, update: &Incoming, error: Option<&anyhow::Error
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::messaging::Destination;
+    use crate::Destination;
 
     fn incoming() -> Incoming {
         Incoming {
@@ -206,6 +209,18 @@ mod tests {
         assert_eq!(record["thread"], "789");
         assert_eq!(record["control_file"], file!());
         assert_eq!(record["control_line"], control_line);
+    }
+
+    #[test]
+    fn a_lost_control_connection_is_a_connection_cause() {
+        let lost = anyhow::Error::new(muxscope_protocol::Uncertain(
+            "Control request send_message lost its connection".into(),
+        ));
+        assert!(matches!(Cause::from_error(&lost), Cause::Connection));
+        assert!(matches!(
+            Cause::from_error(&anyhow::anyhow!("Unknown agent")),
+            Cause::Unclassified
+        ));
     }
 
     #[test]

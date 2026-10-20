@@ -23,7 +23,8 @@ pub struct Config {
     pub hud: Hud,
     pub tabs: Tabs,
     pub notifications: crate::notifications::Settings,
-    pub messaging: crate::messaging::Settings,
+    pub master: muxscope_protocol::Master,
+    pub plugins: std::collections::BTreeMap<String, crate::plugins::Plugin>,
     pub personal_hub: crate::personal_hub::Settings,
     pub(crate) harnesses: crate::harnesses::Settings,
 }
@@ -279,7 +280,8 @@ impl Default for Config {
             hud: Hud::default(),
             tabs: Tabs::default(),
             notifications: crate::notifications::Settings::default(),
-            messaging: crate::messaging::Settings::default(),
+            master: muxscope_protocol::Master::default(),
+            plugins: std::collections::BTreeMap::new(),
             personal_hub: crate::personal_hub::Settings::default(),
             harnesses: crate::harnesses::Settings::default(),
         }
@@ -377,7 +379,8 @@ impl Config {
             "tabs.title_width must be 8..200"
         );
         crate::notifications::validate(&config.notifications)?;
-        crate::messaging::validate(&config.messaging)?;
+        config.master.validate()?;
+        crate::plugins::validate(&config)?;
         crate::personal_hub::validate(&config)?;
         Ok(config)
     }
@@ -538,39 +541,6 @@ mod tests {
             assert!(toml::from_str::<Config>(&source).is_err(), "{source}");
             std::fs::write(file.path(), source).unwrap();
             assert!(Config::load(Some(file.path().into())).is_err(), "{field}");
-        }
-    }
-
-    #[test]
-    fn messaging_progress_defaults_and_category_overrides() {
-        for (source, commentary, reasoning) in [
-            ("", true, true),
-            ("[messaging]", true, true),
-            ("[messaging.progress]", true, true),
-            ("[messaging.progress]\ncommentary = false", false, true),
-            ("[messaging.progress]\nreasoning = false", true, false),
-            (
-                "[messaging.progress]\ncommentary = true\nreasoning = true",
-                true,
-                true,
-            ),
-            (
-                "[messaging.progress]\ncommentary = false\nreasoning = false",
-                false,
-                false,
-            ),
-        ] {
-            let config: Config = toml::from_str(source).unwrap();
-            assert_eq!(config.messaging.progress.commentary, commentary, "{source}");
-            assert_eq!(config.messaging.progress.reasoning, reasoning, "{source}");
-        }
-        for source in [
-            "[messaging.progress]\nreasonning = false",
-            "[messaging.progress]\ncommentary = 'false'",
-            "[messaging.progress]\nreasoning = 0",
-            "[messaging]\nprogress_typo = {}",
-        ] {
-            assert!(toml::from_str::<Config>(source).is_err(), "{source}");
         }
     }
 

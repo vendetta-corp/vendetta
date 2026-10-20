@@ -43,7 +43,7 @@ fn idle_timeout_settings_validate_partial_defaults_and_reject_invalid_values() {
     ] {
         let decoded =
             serde_json::from_value::<super::super::Settings>(json!({"idle_timeout":value}));
-        assert!(decoded.is_err() || super::super::validate(&decoded.unwrap()).is_err());
+        assert!(decoded.is_err() || super::super::validate(&decoded.unwrap(), &Default::default()).is_err());
     }
     let settings: super::super::Settings = serde_json::from_value(json!({})).unwrap();
     assert!(settings.idle_timeout.enabled);

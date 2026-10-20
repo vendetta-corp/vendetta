@@ -51,10 +51,10 @@ pub(super) struct Wizard {
     text_receipt: Option<String>,
     pub(super) expires: Instant,
     projects: Vec<Project>,
-    profiles: Vec<crate::session_profiles::Profile>,
+    profiles: Vec<muxscope_protocol::Profile>,
     project: Option<Project>,
     profile: Option<usize>,
-    provider: crate::session_profiles::Provider,
+    provider: muxscope_protocol::SessionProvider,
     step: Step,
     auto_bind: bool,
 }
@@ -107,7 +107,7 @@ fn label(path: &Path) -> String {
 }
 
 impl Router {
-    pub(crate) fn configure_sessions(&mut self, settings: crate::session_profiles::Settings) {
+    pub(crate) fn configure_sessions(&mut self, settings: muxscope_protocol::SessionSettings) {
         self.sessions = settings;
     }
 
@@ -183,9 +183,7 @@ impl Router {
             profiles: self.sessions.profiles.clone(),
             project: None,
             profile: None,
-            provider: crate::session_profiles::Provider::preferred(
-                crate::harnesses::default_provider(),
-            ),
+            provider: muxscope_protocol::SessionProvider::preferred(self.default_provider),
             step: Step::Projects(0),
             auto_bind: false,
         });
@@ -214,8 +212,8 @@ impl Router {
             Step::Text => "New agent session — reply to the project prompt with an existing project name or absolute directory path.".to_owned(),
             Step::Providers => {
                 let mut providers = [("OMP", "provider-omp"), ("Claude", "provider-claude")];
-                if crate::session_profiles::Provider::preferred(crate::harnesses::default_provider())
-                    == crate::session_profiles::Provider::Claude
+                if muxscope_protocol::SessionProvider::preferred(self.default_provider)
+                    == muxscope_protocol::SessionProvider::Claude
                 {
                     providers.reverse();
                 }
@@ -531,9 +529,9 @@ impl Router {
                         if matches!(wizard.step, Step::Providers) =>
                     {
                         wizard.provider = if action == "provider-claude" {
-                            crate::session_profiles::Provider::Claude
+                            muxscope_protocol::SessionProvider::Claude
                         } else {
-                            crate::session_profiles::Provider::Omp
+                            muxscope_protocol::SessionProvider::Omp
                         };
                         wizard.profile = None;
                         wizard.step = Step::Profiles(0);
@@ -718,7 +716,7 @@ impl Router {
                 .profile
                 .and_then(|i| wizard.profiles.get(i))
                 .cloned()
-                .unwrap_or_else(|| crate::session_profiles::Profile {
+                .unwrap_or_else(|| muxscope_protocol::Profile {
                     name: "default".into(),
                     description: "Existing environment".into(),
                     provider: wizard.provider,
@@ -1078,8 +1076,7 @@ impl State {
                 "Invalid session launch identity"
             );
             if let Some(profile) = &launch.profile {
-                let profile: crate::session_profiles::Profile =
-                    serde_json::from_value(profile.clone())?;
+                let profile: muxscope_protocol::Profile = serde_json::from_value(profile.clone())?;
                 profile.validate()?;
             }
         }

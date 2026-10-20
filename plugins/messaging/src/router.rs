@@ -3,10 +3,11 @@ use super::{
     photo_cache::Cache,
     questions::{Action, Draft},
 };
-use crate::{mcp_control::Control, media::Image};
+use crate::backend::Backend;
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use muxscope_protocol::Provider;
+use muxscope_media::Image;
+use muxscope_protocol::{Deletion, DeletionState, Provider};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
@@ -46,7 +47,7 @@ mod delivery_timeout;
 #[path = "idle_timeout.rs"]
 mod idle_timeout;
 #[path = "recovery.rs"]
-pub(crate) mod recovery;
+pub mod recovery;
 #[path = "session_wizard.rs"]
 mod session_wizard;
 
@@ -99,11 +100,11 @@ struct Message {
     id: String,
     text: String,
     #[serde(default)]
-    images: Vec<crate::mcp_messages::MessageImage>,
+    images: Vec<muxscope_protocol::MessageImage>,
     #[serde(default)]
     image_refs: Vec<String>,
     #[serde(default)]
-    final_reference: Option<crate::mcp_messages::FinalReference>,
+    final_reference: Option<muxscope_protocol::FinalReference>,
     #[serde(default)]
     reminder_key: Option<String>,
 }
@@ -362,7 +363,7 @@ struct Topic {
     #[serde(default)]
     latest_reply: Option<String>,
     #[serde(default)]
-    final_reference: Option<crate::mcp_messages::FinalReference>,
+    final_reference: Option<muxscope_protocol::FinalReference>,
     // Separate from prompt/final delivery: an uncertain upload never blocks either.
     #[serde(default)]
     speech_intent: Option<SpeechBinding>,
@@ -965,7 +966,7 @@ impl State {
                         && bounded(session, 256)
                         && bounded(window, 256)
                         && bounded(pane, 256)
-                        && crate::mcp_control::process_identity(&topic.process_key)
+                        && muxscope_protocol::process_identity(&topic.process_key)
                             .is_some_and(|(_, provider, _, _)| provider == Provider::Omp)
                         && candidate.as_deref().is_none_or(|key| {
                             bounded(key, 8192)
@@ -1035,44 +1036,6 @@ impl State {
     }
 }
 
-// The production path is an in-process Control, never another MCP process/client.
-// Tests replace only this single call boundary to model snapshot races precisely.
-#[cfg(not(test))]
-type Backend = Control;
-
-#[cfg(test)]
-type ControlScript = dyn FnMut(&str, Value) -> Result<Value> + Send;
-
-#[cfg(test)]
-enum Backend {
-    Direct(Box<Control>),
-    Script(Box<ControlScript>),
-}
-
-#[cfg(test)]
-impl Backend {
-    fn call(&mut self, name: &str, args: Value) -> Result<Value> {
-        match self {
-            Self::Direct(control) => control.call(name, args),
-            Self::Script(script) => script(name, args),
-        }
-    }
-
-    fn send_image(&mut self, id: &str, images: &[Image], text: &str) -> Result<Value> {
-        match self {
-            Self::Direct(control) => control.send_image(id, images, text),
-            Self::Script(script) => script(
-                "send_image",
-                json!({
-                    "id":id,"text":text,"images":images.iter().map(|image|
-                        json!({"mime_type":image.mime(),"data":STANDARD.encode(image.bytes())})
-                    ).collect::<Vec<_>>(),
-                }),
-            ),
-        }
-    }
-}
-
 struct DeleteConfirmation {
     conversation_key: String,
     process_key: String,
@@ -1087,7 +1050,7 @@ struct DeleteConfirmation {
 struct SpeechBinding {
     conversation_key: String,
     destination: Destination,
-    reference: crate::mcp_messages::FinalReference,
+    reference: muxscope_protocol::FinalReference,
 }
 
 type SynthesisResult = (
@@ -1117,7 +1080,7 @@ pub(crate) struct Router {
     speech_job: Option<SpeechJob>,
     speech_stop: Arc<AtomicBool>,
     master_project: String,
-    master_start: Option<crate::master_start::Settings>,
+    master_start: Option<muxscope_protocol::MasterStart>,
     master_start_timeout: Duration,
     stop: Arc<AtomicBool>,
     handles: HashMap<String, Agent>,
@@ -1125,7 +1088,7 @@ pub(crate) struct Router {
     next_agent: usize,
     questions: HashMap<String, Draft>,
     live_text: HashMap<String, LiveText>,
-    progress_content: crate::mcp_messages::ProgressContent,
+    progress_content: muxscope_protocol::ProgressContent,
     media: Cache,
     next_media_cleanup: Instant,
     status_cache: HashMap<String, StatusCache>,
@@ -1134,13 +1097,13 @@ pub(crate) struct Router {
     last_status_observed_ms: i64,
     delete_confirmations: HashMap<String, DeleteConfirmation>,
     local_deletions: HashSet<String>,
-    sessions: crate::session_profiles::Settings,
+    sessions: muxscope_protocol::SessionSettings,
+    default_provider: Provider,
     session_wizard: Option<session_wizard::Wizard>,
     initial_sessions: Vec<session_wizard::Initial>,
     albums: Vec<album::Collection>,
     deferred_inputs: Vec<album::Deferred>,
-    personal_hub: Option<crate::config::Config>,
-    personal_socket: Option<PathBuf>,
+    personal_hub: bool,
     personal_master: Option<(String, String)>,
     // Immutable per-final projection across drain budgets; never persisted as task text.
     personal_finals: HashMap<(String, String), super::StyledText>,
@@ -1150,20 +1113,7 @@ pub(crate) struct Router {
 }
 
 impl Router {
-    pub(crate) fn new(
-        path: PathBuf,
-        control: Control,
-        transport: Box<dyn Transport>,
-        master_project: String,
-        stop: Arc<AtomicBool>,
-        transcriber: Option<Box<dyn crate::transcription::Transcriber>>,
-    ) -> Result<Self> {
-        #[cfg(test)]
-        let control = Backend::Direct(Box::new(control));
-        Self::open(path, control, transport, master_project, stop, transcriber)
-    }
-
-    fn open(
+    pub(crate) fn open(
         path: PathBuf,
         control: Backend,
         transport: Box<dyn Transport>,
@@ -1213,7 +1163,7 @@ impl Router {
             next_agent: 0,
             questions: HashMap::new(),
             live_text: HashMap::new(),
-            progress_content: crate::mcp_messages::ProgressContent::default(),
+            progress_content: muxscope_protocol::ProgressContent::default(),
             media,
             next_media_cleanup: Instant::now() + Duration::from_secs(60),
             status_cache: HashMap::new(),
@@ -1222,13 +1172,13 @@ impl Router {
             last_status_observed_ms: 0,
             delete_confirmations: HashMap::new(),
             local_deletions: HashSet::new(),
-            sessions: crate::session_profiles::Settings::default(),
+            sessions: muxscope_protocol::SessionSettings::default(),
+            default_provider: Provider::Claude,
             session_wizard: None,
             initial_sessions: Vec::new(),
             albums: Vec::new(),
             deferred_inputs: Vec::new(),
-            personal_hub: None,
-            personal_socket: None,
+            personal_hub: false,
             personal_master: None,
             personal_finals: HashMap::new(),
             idle_timeout: super::IdleTimeoutSettings::default(),
@@ -1239,27 +1189,26 @@ impl Router {
 
     pub(crate) fn configure_master_start(
         &mut self,
-        settings: Option<crate::master_start::Settings>,
+        settings: Option<muxscope_protocol::MasterStart>,
     ) {
         self.master_start = settings;
     }
 
-    pub(crate) fn configure_progress(&mut self, content: crate::mcp_messages::ProgressContent) {
+    pub(crate) fn configure_default_provider(&mut self, provider: Provider) {
+        self.default_provider = provider;
+    }
+
+    pub(crate) fn configure_progress(&mut self, content: muxscope_protocol::ProgressContent) {
         self.progress_content = content;
     }
 
-    pub(crate) fn configure_personal_hub(
-        &mut self,
-        config: crate::config::Config,
-        socket: PathBuf,
-    ) {
-        self.personal_hub = crate::personal_hub::configured(&config).then_some(config);
-        self.personal_socket = Some(socket);
+    pub(crate) fn configure_personal_hub(&mut self, enabled: bool) {
+        self.personal_hub = enabled;
     }
 
     fn personal_destination(&self, destination: &Destination) -> bool {
         if self.transport.platform() != "telegram"
-            || self.personal_hub.is_none()
+            || !self.personal_hub
             || self.master_project.is_empty()
         {
             return false;
@@ -1280,60 +1229,47 @@ impl Router {
     }
 
     fn personal_footer(&self) -> super::StyledText {
-        let snapshot =
-            crate::personal_hub::snapshot(self.personal_hub.as_ref().expect("configured hub"));
-        personal_projection(snapshot)
+        assert!(self.personal_hub, "configured hub");
+        personal_projection(self.control.call("hub_projection", json!({})))
     }
 
     fn reminder_eligible(&self, key: &str, agent: &Agent) -> Result<bool> {
-        let config = self
-            .personal_hub
-            .as_ref()
-            .context("Personal hub is not configured")?;
-        let socket = self
-            .personal_socket
-            .as_deref()
-            .context("Personal hub socket is unavailable")?;
-        let status = crate::personal_hub::reminder_status(
-            config,
-            socket,
-            &agent.provider,
-            &agent.session_id,
-            key,
-        )?
-        .context("Reminder output has no matching owned intent")?;
+        ensure!(self.personal_hub, "Personal hub is not configured");
+        let status = self
+            .reminder_status(key, agent)?
+            .context("Reminder output has no matching owned intent")?;
         if matches!(status.as_str(), "delivered" | "suppressed" | "uncertain") {
             return Ok(false);
         }
         ensure!(status == "submitted", "Reminder intent is not submitted");
-        let value = crate::personal_hub::call(config, "validate-reminder", &json!({"key":key}))?;
+        let value = self
+            .control
+            .call("hub_validate_reminder_eligibility", json!({"key":key}))?;
         value["eligible"]
             .as_bool()
             .context("Invalid reminder eligibility response")
     }
 
+    fn reminder_status(&self, key: &str, agent: &Agent) -> Result<Option<String>> {
+        let reply = self.control.call(
+            "hub_reminder_status",
+            json!({"provider":agent.provider,"session_id":agent.session_id,"key":key}),
+        )?;
+        Ok(reply["status"].as_str().map(str::to_owned))
+    }
+
     fn reminder_receipt(&self, key: &str, status: &str, agent: &Agent) -> Result<()> {
-        let config = self
-            .personal_hub
-            .as_ref()
-            .context("Personal hub is not configured")?;
-        let socket = self
-            .personal_socket
-            .as_deref()
-            .context("Personal hub socket is unavailable")?;
-        let current = crate::personal_hub::reminder_status(
-            config,
-            socket,
-            &agent.provider,
-            &agent.session_id,
-            key,
-        )?
-        .context("Reminder receipt has no matching owned intent")?;
+        ensure!(self.personal_hub, "Personal hub is not configured");
+        let current = self
+            .reminder_status(key, agent)?
+            .context("Reminder receipt has no matching owned intent")?;
         if matches!(current.as_str(), "delivered" | "suppressed" | "uncertain") {
             return Ok(());
         }
         ensure!(current == "submitted", "Reminder intent is not submitted");
-        crate::personal_hub::mark_reminders(socket, &[key.to_owned()], status)
+        self.control
+            .call("hub_mark_reminders", json!({"keys":[key],"status":status}))?;
+        Ok(())
     }
 
     pub(crate) fn configure_speech(
@@ -1393,10 +1329,11 @@ impl Router {
         let mut synthesizer = self.synthesizer.take().expect("checked speech provider");
         let reference = binding.reference.clone();
         let stop = Arc::clone(&self.speech_stop);
+        let backend = self.control.clone();
         let worker = std::thread::spawn(move || {
             let result = (|| {
                 ensure!(!stop.load(Ordering::Acquire), "Speech cancelled");
-                let text = crate::mcp_messages::read_final(&reference)?;
+                let text = backend.read_final(&reference)?;
                 ensure!(
                     !text.trim().is_empty() && text.len() <= 32768,
                     "The complete final exceeds the speech text bound or is empty"
@@ -1688,9 +1625,7 @@ impl Router {
                     ),
                     "Master needs local intervention; this prompt will not be replayed"
                 );
-                if (!agent
-                    .provider()
-                    .is_some_and(crate::providers::supports_transcripts)
+                if (!agent.provider().is_some_and(Provider::has_transcripts)
                     || !agent.session_id.is_empty())
                     && matches!(
                         agent.state,
@@ -1787,10 +1722,7 @@ impl Router {
         topic.process_key.clone_from(&agent.process_key);
         topic.question_id = None;
         topic.question_pending = false;
-        if !agent
-            .provider()
-            .is_some_and(crate::providers::supports_transcripts)
-        {
+        if !agent.provider().is_some_and(Provider::has_transcripts) {
             topic.state = None;
             topic.observed_ms = None;
         }
@@ -2086,11 +2018,7 @@ impl Router {
     }
 
     fn sync_running(&mut self, index: usize, agent: &Agent) -> Result<()> {
-        if !agent
-            .provider()
-            .is_some_and(crate::providers::supports_transcripts)
-            || agent.session_id.is_empty()
-        {
+        if !agent.provider().is_some_and(Provider::has_transcripts) || agent.session_id.is_empty() {
             return Ok(());
         }
         let key = &agent.conversation_key;
@@ -2170,7 +2098,7 @@ impl Router {
                     &batch.text
                 });
                 // Enough UTF-8 bytes for any 4000-unit Telegram tail, without retaining a turn.
-                crate::mcp_messages::trim_progress(&mut live.text);
+                muxscope_protocol::trim_progress(&mut live.text);
             }
         }
         if self.state.topics[index]
@@ -2373,7 +2301,7 @@ impl Router {
     fn question_state(&mut self, agent: &Agent) -> Result<QuestionState> {
         if !agent
             .provider()
-            .is_some_and(crate::providers::supports_native_interaction)
+            .is_some_and(Provider::has_native_interaction)
             || !matches!(
                 agent.state,
                 AgentState::Idle | AgentState::Input | AgentState::Running
@@ -3641,9 +3569,7 @@ impl Router {
                     && !slash
                     && update.callback.is_none()
                     && update.reply_to.is_none()
-                    && (!master
-                        .provider()
-                        .is_some_and(crate::providers::supports_transcripts)
+                    && (!master.provider().is_some_and(Provider::has_transcripts)
                         || !master.session_id.is_empty())
                     && !master.question_pending
                     && matches!(
@@ -3882,12 +3808,12 @@ impl Router {
             let ready = checked["input_ready"]
                 .as_bool()
                 .context("Invalid agent input readiness")?;
-            let reason = serde_json::from_value::<crate::mcp_control::InputBlockReason>(
+            let reason = serde_json::from_value::<muxscope_protocol::InputBlockReason>(
                 checked["input_blocked_reason"].clone(),
             )
-            .unwrap_or(crate::mcp_control::InputBlockReason::Unavailable);
+            .unwrap_or(muxscope_protocol::InputBlockReason::Unavailable);
             if !ready
-                && reason == crate::mcp_control::InputBlockReason::QuestionPending
+                && reason == muxscope_protocol::InputBlockReason::QuestionPending
                 && self.sync_question(index, &agent, false)?
             {
                 return if self.questions.contains_key(&key) {
@@ -4012,9 +3938,7 @@ impl Router {
         }
         let baseline = (|| -> Result<()> {
             // Establish a baseline before accepting a prompt, so its response cannot be mistaken for startup history.
-            if current
-                .provider()
-                .is_some_and(crate::providers::supports_transcripts)
+            if current.provider().is_some_and(Provider::has_transcripts)
                 && self.state.topics[index].cursor.is_none()
             {
                 if root && self.master_start.is_some() {
@@ -4246,9 +4170,7 @@ impl Router {
         }
         if update.media_group_id.is_some()
             && photo_count > 0
-            && !current
-                .provider()
-                .is_some_and(crate::providers::supports_native_images)
+            && !current.provider().is_some_and(Provider::has_native_images)
         {
             return self.rejected_input(update, "Native album images are unsupported by this agent. Nothing was submitted; no file fallback was used.");
         }
@@ -4265,7 +4187,7 @@ impl Router {
         {
             if photo
                 .size
-                .is_some_and(|size| size > crate::media::MAX_IMAGE_BYTES as u64)
+                .is_some_and(|size| size > muxscope_media::MAX_IMAGE_BYTES as u64)
             {
                 return self.rejected_input(update, "A photo exceeds the 8 MiB per-image limit. Nothing was submitted; no file fallback was used.");
             }
@@ -4300,10 +4222,7 @@ impl Router {
             {
                 return self.rejected_input(update, "The agent changed or input became blocked while downloading photos. Nothing was submitted.");
             }
-            if current
-                .provider()
-                .is_some_and(crate::providers::supports_native_images)
-            {
+            if current.provider().is_some_and(Provider::has_native_images) {
                 let inspection = self.question_state(&fresh);
                 let inspection = self.input_preflight(update, inspection)?;
                 if !inspection.images_supported || inspection.question.is_some() {
@@ -4365,10 +4284,10 @@ impl Router {
         {
             self.state.topics[index].pending = None;
             self.input_outcome(update, InputOutcome::Rejected)?;
-            let reason = serde_json::from_value::<crate::mcp_control::InputBlockReason>(
+            let reason = serde_json::from_value::<muxscope_protocol::InputBlockReason>(
                 receipt["reason"].clone(),
             )
-            .unwrap_or(crate::mcp_control::InputBlockReason::Unavailable);
+            .unwrap_or(muxscope_protocol::InputBlockReason::Unavailable);
             return self.notice(
                 &update.destination,
                 &format!("Nothing was submitted. {}", reason.message()),
@@ -4378,10 +4297,7 @@ impl Router {
             receipt["id"] == current.id && receipt["submitted"] == true,
             "Invalid agent input receipt; outcome is uncertain"
         );
-        if current
-            .provider()
-            .is_some_and(crate::providers::supports_transcripts)
-        {
+        if current.provider().is_some_and(Provider::has_transcripts) {
             match self.live_text.get_mut(&key) {
                 Some(live) if live.process_key == current.process_key => {
                     if live.cursor.is_none() {
@@ -4556,7 +4472,7 @@ impl Router {
                     && bounded(&agent.tmux_session_id, 256)
                     && bounded(&agent.window, 256)
                     && bounded(&agent.pane, 256)
-                    && crate::mcp_control::process_identity(&agent.process_key)
+                    && muxscope_protocol::process_identity(&agent.process_key)
                         .is_some_and(|(_, provider, _, _)| provider == Provider::Omp)
                     && self
                         .state
@@ -4591,7 +4507,7 @@ impl Router {
             let lock = File::open(directory)?;
             lock.lock()?;
             ensure!(
-                !crate::lifecycle::list(directory)?.iter().any(|request| {
+                !self.deletions()?.iter().any(|request| {
                     request.conversation_key == agent.conversation_key
                         || request.process_key == agent.process_key
                 }),
@@ -4757,7 +4673,8 @@ impl Router {
                 .context("Missing messaging directory")?;
             let lock = File::open(directory)?;
             lock.lock()?;
-            self.local_deletions = crate::lifecycle::list(directory)?
+            self.local_deletions = self
+                .deletions()?
                 .into_iter()
                 .map(|request| request.conversation_key)
                 .collect();
@@ -4845,18 +4762,30 @@ impl Router {
         Ok(())
     }
 
+    /// The core's own deletion journal, never a caller-chosen directory.
+    fn deletions(&self) -> Result<Vec<Deletion>> {
+        let reply = self.control.call("deletions_list", json!({}))?;
+        Ok(serde_json::from_value(reply["requests"].clone())?)
+    }
+
+    fn transition_deletion(
+        &self,
+        id: &str,
+        expected: DeletionState,
+        next: DeletionState,
+    ) -> Result<()> {
+        self.control.call(
+            "deletions_transition",
+            json!({"id":id,"expected":expected,"next":next}),
+        )?;
+        Ok(())
+    }
+
     fn consume_local_deletions(&mut self) -> Result<()> {
         if self.transport.platform() != "telegram" {
             return Ok(());
         }
-        use crate::lifecycle::{State as DeletionState, list, transition};
-        let directory = self
-            .store
-            .path
-            .parent()
-            .context("Missing messaging directory")?
-            .to_path_buf();
-        let requests = list(&directory)?;
+        let requests = self.deletions()?;
         self.local_deletions = requests
             .iter()
             .map(|request| request.conversation_key.clone())
@@ -4878,11 +4807,18 @@ impl Router {
                 if agents.iter().any(|agent| {
                     agent.conversation_key == request.conversation_key
                         || agent.process_key == request.process_key
-                }) || !crate::lifecycle::recover_prepared(&directory, &request)?
-                {
+                }) {
+                    continue;
+                }
+                let recovered = self
+                    .control
+                    .call("deletions_recover_prepared", json!({"id":request.id}))?;
+                if recovered["recovered"].as_bool() != Some(true) {
                     continue;
                 }
                 request.state = DeletionState::Ready;
+                // Recovery only succeeds for a process the core proved exited.
+                request.process_exited = true;
             }
             let indices: Option<Vec<_>> = request
                 .topics
@@ -4891,20 +4827,26 @@ impl Router {
                     self.state.topics.iter().position(|topic| {
                         topic.conversation_key == request.conversation_key
                             && topic.process_key == request.process_key
-                            && topic.provider == request.entry.provider
+                            && topic.provider == request.provider
                             && topic.destination.as_ref() == Some(&reference.destination)
                             && topic.pending.is_none()
                     })
                 })
                 .collect();
-            let safe = request.entry.process_exited()
+            // Re-ask the core when the listing saw a live process: the check
+            // belongs after discovery, as it did when the journal was local.
+            let exited = request.process_exited
+                || self
+                    .deletions()?
+                    .iter()
+                    .any(|current| current.id == request.id && current.process_exited);
+            let safe = exited
                 && !agents.iter().any(|agent| {
                     agent.conversation_key == request.conversation_key
                         || agent.process_key == request.process_key
                 });
             let Some(indices) = indices.filter(|_| safe) else {
-                transition(
-                    &directory,
+                self.transition_deletion(
                     &request.id,
                     DeletionState::Ready,
                     DeletionState::Blocked,
@@ -4913,12 +4855,7 @@ impl Router {
             };
             // Claim before HTTP. A crash after dispatch stays uncertain even when
             // the platform succeeded; neither termination nor deletion is replayed.
-            transition(
-                &directory,
-                &request.id,
-                DeletionState::Ready,
-                DeletionState::Uncertain,
-            )?;
+            self.transition_deletion(&request.id, DeletionState::Ready, DeletionState::Uncertain)?;
             for index in indices {
                 if !self.state.topics[index].deleted {
                     self.delete_bound_topic(index, 0)?;
@@ -4928,8 +4865,7 @@ impl Router {
                     );
                 }
             }
-            transition(
-                &directory,
+            self.transition_deletion(
                 &request.id,
                 DeletionState::Uncertain,
                 DeletionState::Deleted,
@@ -5232,8 +5168,8 @@ impl Router {
                 if (project == &self.master_project && agent.project == *project)
                     || agent.process_key == topic.process_key
                     || (agent.tmux_session_id == *session && agent.window == *window && agent.pane == *pane
-                        && crate::mcp_control::process_identity(&topic.process_key)
-                            .zip(crate::mcp_control::process_identity(&agent.process_key))
+                        && muxscope_protocol::process_identity(&topic.process_key)
+                            .zip(muxscope_protocol::process_identity(&agent.process_key))
                             .is_some_and(|(old, current)| old.0 == current.0)))
         }) {
             // A reset with a lost, replaced or ambiguous identity cannot mint a
@@ -5300,10 +5236,9 @@ impl Router {
                 && !topic.superseded
                 && !topic.closing
                 && self.state.offset.is_some_and(|offset| sequence < offset)
-                && crate::mcp_control::replaced_process_exited(
-                    &topic.process_key,
-                    &agent.process_key,
-                )
+                && self
+                    .control
+                    .process_replaced(&topic.process_key, &agent.process_key)
             {
                 // The old request stays consumed and its outcome stays unknown.
                 // Only future owner input may reach the exact resumed conversation.
@@ -5331,7 +5266,9 @@ impl Router {
                     agent.state,
                     AgentState::Idle | AgentState::Input | AgentState::Running
                 )
-                && crate::mcp_control::replaced_process_exited(previous_process, &agent.process_key)
+                && self
+                    .control
+                    .process_replaced(previous_process, &agent.process_key)
             {
                 // Observing the exact live replacement settles only the launch.
                 // The consumed owner prompt is never resubmitted.
@@ -5343,11 +5280,7 @@ impl Router {
         // Transcript-backed providers need a conversation identity before a topic
         // is useful. Startup/helper processes may never acquire one; a process
         // title alone must not create an orphan beside the real conversation.
-        if agent
-            .provider()
-            .is_some_and(crate::providers::supports_transcripts)
-            && agent.session_id.is_empty()
-        {
+        if agent.provider().is_some_and(Provider::has_transcripts) && agent.session_id.is_empty() {
             return Ok(());
         }
         ensure!(
@@ -5625,9 +5558,7 @@ impl Router {
         let event_changed = self.state.topics[index]
             .observed_ms
             .is_some_and(|previous| agent.updated_ms > previous);
-        let terminal_provider = !agent
-            .provider()
-            .is_some_and(crate::providers::supports_transcripts);
+        let terminal_provider = !agent.provider().is_some_and(Provider::has_transcripts);
         let completed = terminal_provider
             && !question_pending
             && self.state.topics[index]
@@ -5673,10 +5604,7 @@ impl Router {
 
     /// Returns true only when every available final reply page has been drained.
     fn drain(&mut self, index: usize, agent: &Agent) -> Result<bool> {
-        if !agent
-            .provider()
-            .is_some_and(crate::providers::supports_transcripts)
-        {
+        if !agent.provider().is_some_and(Provider::has_transcripts) {
             if self.state.topics[index].supported != Some(false) {
                 self.state.topics[index].supported = Some(false);
                 self.save()?;
@@ -6338,7 +6266,10 @@ fn inactive_topic_name(topic: &Topic, symbol: &str) -> String {
     let name = if topic.provider == Provider::Omp
         && let Some((project, title)) = body.split_once(" / ")
     {
-        format!("{symbol} {project} / {}", crate::titles::omp(title))
+        format!(
+            "{symbol} {project} / {}",
+            muxscope_protocol::omp_title(title)
+        )
     } else {
         format!("{symbol} {body}")
     };
@@ -6385,7 +6316,7 @@ fn reply_images(message: &Message, cwd: &Path, local_root: Option<&Path>) -> Res
     let mut images = Vec::new();
     for image in &message.images {
         ensure!(
-            image.data.len() <= crate::media::MAX_IMAGE_BYTES.div_ceil(3) * 4,
+            image.data.len() <= muxscope_media::MAX_IMAGE_BYTES.div_ceil(3) * 4,
             "Native image exceeds bounds"
         );
         let decoded = Image::from_bytes(STANDARD.decode(&image.data)?)?;
@@ -6897,22 +6828,10 @@ mod tests {
                 "status":"pending","priority":"normal","project_ids":[]})).collect::<Vec<_>>()})
     }
 
-    fn enable_hub(directory: &TempDir, router: &mut Router) {
-        let executable = directory.path().join("hub-adapter");
-        fs::write(
-            &executable,
-            "#!/bin/sh\ncat >/dev/null\ncat \"$2/snapshot.json\"\n",
-        )
-        .unwrap();
-        fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
-        let mut config = crate::config::Config::default();
-        config.personal_hub.enabled = true;
-        config.personal_hub.executable = executable;
-        config.personal_hub.vault = directory.path().to_owned();
-        config.messaging.master_project = "project".into();
-        config.messaging.socket = Some(directory.path().join("socket"));
+    fn enable_hub(directory: &TempDir, harness: &Arc<Mutex<Harness>>, router: &mut Router) {
+        harness.lock().hub_snapshot_path = Some(directory.path().join("snapshot.json"));
         router.master_project = "project".into();
-        router.configure_personal_hub(config, directory.path().join("socket"));
+        router.configure_personal_hub(true);
         router.discover().unwrap();
     }
 
@@ -6926,7 +6845,7 @@ mod tests {
         let projection = personal_projection(Ok(snapshot));
         let settings = super::super::TelegramSettings {
             owner_id: 42,
-            token: crate::credentials::TokenSource::Env {
+            token: muxscope_credentials::TokenSource::Env {
                 env: "UNUSED_SYNTHETIC_HUB_TOKEN".into(),
             },
         };
@@ -7161,7 +7080,7 @@ mod tests {
     fn personal_final_pagination_keeps_one_generation_across_drain_ticks() {
         let (directory, harness, mut router) = platform_fixture("idle", true);
         router.tick().unwrap();
-        enable_hub(&directory, &mut router);
+        enable_hub(&directory, &harness, &mut router);
         fs::write(
             directory.path().join("snapshot.json"),
             hub_snapshot("original", 600).to_string(),
@@ -7203,7 +7122,7 @@ mod tests {
         for telegram in [false, true] {
             let (directory, harness, mut router) = platform_fixture("idle", telegram);
             router.tick().unwrap();
-            enable_hub(&directory, &mut router);
+            enable_hub(&directory, &harness, &mut router);
             fs::write(
                 directory.path().join("snapshot.json"),
                 hub_snapshot("notice", 2).to_string(),
@@ -7261,7 +7180,7 @@ mod tests {
     fn personal_projection_requires_the_current_unique_master_not_a_topic_name() {
         let (directory, harness, mut router) = platform_fixture("idle", true);
         router.tick().unwrap();
-        enable_hub(&directory, &mut router);
+        enable_hub(&directory, &harness, &mut router);
         fs::write(
             directory.path().join("snapshot.json"),
             hub_snapshot("scope", 1).to_string(),
@@ -7318,7 +7237,7 @@ mod tests {
     fn personal_assistant_marker_without_input_association_does_not_suppress_output() {
         let (directory, harness, mut router) = platform_fixture("idle", true);
         router.tick().unwrap();
-        enable_hub(&directory, &mut router);
+        enable_hub(&directory, &harness, &mut router);
         fs::write(
             directory.path().join("snapshot.json"),
             hub_snapshot("echo", 1).to_string(),
@@ -7338,7 +7257,7 @@ mod tests {
     fn personal_progress_is_not_capped_and_errors_replace_the_old_projection() {
         let (directory, harness, mut router) = platform_fixture("idle", true);
         router.tick().unwrap();
-        enable_hub(&directory, &mut router);
+        enable_hub(&directory, &harness, &mut router);
         let mut snapshot = hub_snapshot("progress", 600);
         for task in snapshot["tasks"].as_array_mut().unwrap() {
             task["title"] = json!(format!(
@@ -7378,7 +7297,7 @@ mod tests {
     fn personal_final_uncertainty_preserves_receipts_and_never_replays() {
         let (directory, harness, mut router) = platform_fixture("idle", true);
         router.tick().unwrap();
-        enable_hub(&directory, &mut router);
+        enable_hub(&directory, &harness, &mut router);
         fs::write(
             directory.path().join("snapshot.json"),
             hub_snapshot("failure", 600).to_string(),
@@ -7463,7 +7382,6 @@ mod tests {
         commentary: std::collections::VecDeque<Value>,
         todos: Option<Value>,
         after_todos: Option<Vec<Value>>,
-        progress_path: Option<PathBuf>,
         tracked: Vec<(Destination, String)>,
         edits: Vec<(Destination, String, Value)>,
         fail_edit: bool,
@@ -7513,6 +7431,10 @@ mod tests {
         fail_close: bool,
         reject_close: bool,
         lifecycle: Vec<&'static str>,
+        deletions: Vec<Deletion>,
+        replaced: Vec<(String, String)>,
+        finals: HashMap<String, String>,
+        hub_snapshot_path: Option<PathBuf>,
     }
 
     struct FakeTransport(Arc<Mutex<Harness>>);
@@ -7903,7 +7825,7 @@ mod tests {
                 .cloned()
                 .context("Missing document")
         }
-        fn download(&mut self, photo: &super::super::RemotePhoto) -> Result<crate::media::Image> {
+        fn download(&mut self, photo: &super::super::RemotePhoto) -> Result<muxscope_media::Image> {
             self.0.lock().photo_downloads += 1;
             let bytes = self
                 .0
@@ -7912,7 +7834,7 @@ mod tests {
                 .get(&photo.id)
                 .cloned()
                 .context("Unknown fixture photo")?;
-            crate::media::Image::from_bytes(bytes)
+            muxscope_media::Image::from_bytes(bytes)
         }
         fn download_voice(
             &mut self,
@@ -7930,7 +7852,7 @@ mod tests {
         fn send_image(
             &mut self,
             destination: &Destination,
-            image: &crate::media::Image,
+            image: &muxscope_media::Image,
             caption: Option<&str>,
         ) -> Result<()> {
             let mut harness = self.0.lock();
@@ -8609,27 +8531,21 @@ mod tests {
                 Arc::new(AtomicBool::new(false)),
             );
             router.tick().unwrap();
-            local_request(
-                &notifications,
-                &mut router,
-                &harness,
-                crate::lifecycle::State::Prepared,
-            );
+            local_request(&mut router, &harness, DeletionState::Prepared);
             if exited {
                 harness.lock().agents.clear();
             }
             router.tick().unwrap();
-            let state = crate::lifecycle::list(&notifications).unwrap()[0].state;
+            let state = harness.lock().deletions[0].state;
             assert_eq!(
                 state,
                 if exited {
-                    crate::lifecycle::State::Deleted
+                    DeletionState::Deleted
                 } else {
-                    crate::lifecycle::State::Prepared
+                    DeletionState::Prepared
                 }
             );
             assert_eq!(harness.lock().deleted_topics.len(), usize::from(exited));
-            assert_eq!(directory.path().join("history").exists(), exited);
             assert!(
                 harness
                     .lock()
@@ -8641,52 +8557,25 @@ mod tests {
     }
 
     fn local_request(
-        directory: &Path,
         router: &mut Router,
         harness: &Arc<Mutex<Harness>>,
-        state: crate::lifecycle::State,
-    ) -> crate::lifecycle::Request {
+        state: DeletionState,
+    ) -> Deletion {
         let topic = &router.state.topics[0];
-        let mut request = crate::lifecycle::Request {
+        let request = Deletion {
             id: "1-1-1".into(),
-            entry: serde_json::from_value(json!({
-                "server":"owned-test-server", "pane":"%1", "tmux_session":"$1",
-                "provider":topic.provider, "pid":u32::MAX, "process_start":"1",
-                "session_id":"session-a", "state":"idle", "detail":"", "updated_ms":0,
-                "title":"Test", "project":"project", "tab":"@1"
-            }))
-            .unwrap(),
+            provider: topic.provider.to_string(),
             conversation_key: topic.conversation_key.clone(),
             process_key: topic.process_key.clone(),
-            topics: vec![crate::lifecycle::TopicRef {
+            topics: vec![muxscope_protocol::TopicRef {
                 account: router.transport.account().into(),
                 owner: router.transport.owner().into(),
                 destination: topic.destination.clone().unwrap(),
             }],
             state,
+            process_exited: true,
         };
-        request.conversation_key = crate::lifecycle::conversation(&request.entry);
-        request.process_key = crate::mcp_control::process_key(
-            &request.entry.server,
-            &request.entry.provider,
-            request.entry.pid,
-            &request.entry.process_start,
-        );
-        for agent in &mut harness.lock().agents {
-            if agent["conversation_key"] == router.state.topics[0].conversation_key {
-                agent["conversation_key"] = json!(request.conversation_key);
-                agent["process_key"] = json!(request.process_key);
-            }
-        }
-        router.state.topics[0].conversation_key = request.conversation_key.clone();
-        router.state.topics[0].process_key = request.process_key.clone();
-        router.save().unwrap();
-        let journal = directory.join("lifecycle");
-        fs::create_dir(&journal).unwrap();
-        fs::set_permissions(&journal, fs::Permissions::from_mode(0o700)).unwrap();
-        let path = journal.join("1-1-1.json");
-        fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        harness.lock().deletions.push(request.clone());
         request
     }
 
@@ -8701,12 +8590,7 @@ mod tests {
         harness.lock().agents.push(other.clone());
         router.tick().unwrap();
         let selected = router.state.topics[0].destination.clone().unwrap();
-        let request = local_request(
-            directory.path(),
-            &mut router,
-            &harness,
-            crate::lifecycle::State::Ready,
-        );
+        let request = local_request(&mut router, &harness, DeletionState::Ready);
         harness.lock().agents = vec![other];
         drop(router);
         let mut router = open(
@@ -8719,10 +8603,7 @@ mod tests {
         assert_eq!(harness.lock().deleted_topics, [selected]);
         assert!(router.state.topics[0].deleted);
         assert!(!router.state.topics[1].deleted);
-        assert_eq!(
-            crate::lifecycle::list(directory.path()).unwrap()[0].state,
-            crate::lifecycle::State::Deleted
-        );
+        assert_eq!(harness.lock().deletions[0].state, DeletionState::Deleted);
         assert!(
             harness
                 .lock()
@@ -8743,19 +8624,11 @@ mod tests {
     fn local_uncertain_topic_deletion_never_replays_after_restart() {
         let (directory, harness, mut router) = platform_fixture("idle", true);
         router.tick().unwrap();
-        local_request(
-            directory.path(),
-            &mut router,
-            &harness,
-            crate::lifecycle::State::Ready,
-        );
+        local_request(&mut router, &harness, DeletionState::Ready);
         harness.lock().agents.clear();
         harness.lock().fail_delete = true;
         assert!(router.tick().is_err());
-        assert_eq!(
-            crate::lifecycle::list(directory.path()).unwrap()[0].state,
-            crate::lifecycle::State::Uncertain
-        );
+        assert_eq!(harness.lock().deletions[0].state, DeletionState::Uncertain);
         drop(router);
         harness.lock().fail_delete = false;
         let mut router = open(
@@ -8778,14 +8651,9 @@ mod tests {
     #[test]
     fn local_delete_rejects_replacement_or_changed_destination_without_dispatch() {
         for replacement in [true, false] {
-            let (directory, harness, mut router) = platform_fixture("idle", true);
+            let (_directory, harness, mut router) = platform_fixture("idle", true);
             router.tick().unwrap();
-            local_request(
-                directory.path(),
-                &mut router,
-                &harness,
-                crate::lifecycle::State::Ready,
-            );
+            local_request(&mut router, &harness, DeletionState::Ready);
             if replacement {
                 harness.lock().agents[0]["process_key"] = json!("replacement");
             } else {
@@ -8803,10 +8671,7 @@ mod tests {
                     .iter()
                     .all(|(name, _)| name != "close_agent")
             );
-            assert_eq!(
-                crate::lifecycle::list(directory.path()).unwrap()[0].state,
-                crate::lifecycle::State::Blocked
-            );
+            assert_eq!(harness.lock().deletions[0].state, DeletionState::Blocked);
         }
     }
 
@@ -9583,7 +9448,7 @@ mod tests {
         stop: Arc<AtomicBool>,
     ) -> Router {
         let control_harness = harness.clone();
-        let backend = Backend::Script(Box::new(move |name, args| {
+        let backend = Backend::script(move |name, args| {
             let mut harness = control_harness.lock();
             harness.calls.push((name.into(), args.clone()));
             match name {
@@ -9603,6 +9468,72 @@ mod tests {
                     )
                 }
                 "confirm_master_start" => Ok(json!({"confirmed":true})),
+                "deletions_list" => Ok(json!({"requests":harness.deletions})),
+                "deletions_transition" => {
+                    let expected: DeletionState = serde_json::from_value(args["expected"].clone())?;
+                    let next: DeletionState = serde_json::from_value(args["next"].clone())?;
+                    ensure!(
+                        matches!(
+                            (expected, next),
+                            (
+                                DeletionState::Prepared,
+                                DeletionState::Ready | DeletionState::Blocked
+                            ) | (
+                                DeletionState::Ready,
+                                DeletionState::Uncertain
+                                    | DeletionState::Blocked
+                                    | DeletionState::Deleted
+                            ) | (
+                                DeletionState::Uncertain,
+                                DeletionState::Deleted | DeletionState::Blocked
+                            )
+                        ),
+                        "Invalid deletion receipt transition"
+                    );
+                    let request = harness
+                        .deletions
+                        .iter_mut()
+                        .find(|request| request.id == args["id"])
+                        .context("Unknown deletion request")?;
+                    ensure!(
+                        request.state == expected,
+                        "Deletion receipt changed; operation not replayed"
+                    );
+                    request.state = next;
+                    Ok(json!({}))
+                }
+                "deletions_recover_prepared" => {
+                    let request = harness
+                        .deletions
+                        .iter_mut()
+                        .find(|request| request.id == args["id"])
+                        .context("Unknown deletion request")?;
+                    let recovered =
+                        request.state == DeletionState::Prepared && request.process_exited;
+                    if recovered {
+                        request.state = DeletionState::Ready;
+                    }
+                    Ok(json!({"recovered":recovered}))
+                }
+                "process_replaced" => Ok(json!({"replaced":harness.replaced.contains(&(
+                    args["previous"].as_str().unwrap().to_owned(),
+                    args["current"].as_str().unwrap().to_owned(),
+                ))})),
+                "read_final" => Ok(json!({"text":harness.finals
+                    .get(args["reference"]["record_id"].as_str().unwrap())
+                    .context("Exact final record is unavailable")?})),
+                "hub_projection" => {
+                    let path = harness
+                        .hub_snapshot_path
+                        .clone()
+                        .context("Personal hub is disabled")?;
+                    let value: Value = serde_json::from_slice(&fs::read(path)?)?;
+                    ensure!(
+                        value.is_object() && value.get("error").is_none(),
+                        "Personal hub error"
+                    );
+                    Ok(value)
+                }
                 "list_agents" => {
                     ensure!(!harness.fail_discovery, "discovery unavailable");
                     Ok(json!({"agents":harness.agents}))
@@ -9662,27 +9593,6 @@ mod tests {
                     Ok(result)
                 }
                 "read_agent_progress" => {
-                    if let Some(path) = &harness.progress_path {
-                        let agent = harness
-                            .agents
-                            .iter()
-                            .find(|agent| agent["id"] == args["id"])
-                            .context("Missing progress agent")?;
-                        let result = crate::mcp_messages::read_progress(
-                            agent["provider"].as_str().unwrap(),
-                            agent["session_id"].as_str().unwrap(),
-                            agent["conversation_key"].as_str().unwrap(),
-                            Some(path),
-                            args["cursor"].as_str(),
-                            args["from_turn_start"].as_bool().unwrap_or(false),
-                            serde_json::from_value(args["content"].clone())?,
-                        )?;
-                        return Ok(json!({
-                            "id":args["id"],"supported":result.supported,
-                            "cursor":result.cursor,"text":result.text,
-                            "turn_id":result.turn_id,"reset":result.reset,
-                        }));
-                    }
                     let mut result = harness.commentary.pop_front().unwrap_or_else(|| {
                         json!({
                             "supported":false,"cursor":"","text":"","turn_id":null,"reset":false
@@ -9808,7 +9718,7 @@ mod tests {
                 }
                 _ => bail!("Unexpected control operation"),
             }
-        }));
+        });
         Router::open(
             path,
             backend,
@@ -10339,7 +10249,7 @@ mod tests {
         router.master_project = "project".into();
         {
             let mut h = harness.lock();
-            h.agents[0]["process_key"] = json!(crate::mcp_control::process_key(
+            h.agents[0]["process_key"] = json!(muxscope_protocol::process_key(
                 "owned-socket",
                 "omp",
                 123,
@@ -10654,7 +10564,7 @@ mod tests {
                     harness.lock().agents = vec![next];
                 }
                 "replacement" => {
-                    next["process_key"] = json!(crate::mcp_control::process_key(
+                    next["process_key"] = json!(muxscope_protocol::process_key(
                         "owned-socket",
                         "omp",
                         124,
@@ -11513,6 +11423,7 @@ mod tests {
         value["messages"][0]["images"] =
             json!([{"mime_type":"image/png","data":STANDARD.encode(image_bytes())}]);
         value["messages"][0]["final_reference"] = json!(speech_reference(
+            &harness,
             directory.path(),
             "image-final",
             "Image final"
@@ -12068,33 +11979,10 @@ mod tests {
 
     #[test]
     fn exited_input_process_recovers_without_replay_or_manual_checkpoint_cleanup() {
-        struct OwnedProcess(std::process::Child);
-        impl Drop for OwnedProcess {
-            fn drop(&mut self) {
-                let _ = self.0.kill();
-                let _ = self.0.wait();
-            }
-        }
-        let mut old = OwnedProcess(
-            std::process::Command::new("sleep")
-                .arg("30")
-                .spawn()
-                .unwrap(),
-        );
         let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap();
         let server = format!("/tmp/recovery.sock,1,1,{}", boot.trim());
-        let old_key = crate::mcp_control::process_key(
-            &server,
-            "omp",
-            old.0.id(),
-            &crate::codex::process_start(old.0.id()),
-        );
-        let new_key = crate::mcp_control::process_key(
-            &server,
-            "omp",
-            std::process::id(),
-            &crate::codex::process_start(std::process::id()),
-        );
+        let old_key = muxscope_protocol::process_key(&server, "omp", 41, "1");
+        let new_key = muxscope_protocol::process_key(&server, "omp", 42, "2");
         let (directory, harness, mut router) = fixture("idle");
         harness.lock().agents[0]["process_key"] = json!(old_key);
         router.tick().unwrap();
@@ -12116,8 +12004,11 @@ mod tests {
             Some(Pending::Input { sequence: 1 })
         ));
         assert!(router.state.topics[0].retired_input.is_none());
-        old.0.kill().unwrap();
-        old.0.wait().unwrap();
+        // The core proves the old process exited and the replacement is live.
+        harness
+            .lock()
+            .replaced
+            .push((old_key.clone(), new_key.clone()));
         let _ = router.tick();
         assert!(router.state.topics[0].pending.is_none());
         router.tick().unwrap();
@@ -12155,9 +12046,8 @@ mod tests {
         let pid = std::process::id();
         let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap();
         let server = format!("/tmp/recovery.sock,1,1,{}", boot.trim());
-        let previous = crate::mcp_control::process_key(&server, "omp", pid, "1");
-        let current =
-            crate::mcp_control::process_key(&server, "omp", pid, &crate::codex::process_start(pid));
+        let previous = muxscope_protocol::process_key(&server, "omp", pid, "1");
+        let current = muxscope_protocol::process_key(&server, "omp", pid, "2");
         for pending in [
             Pending::Interrupt { sequence: 1 },
             Pending::Terminate { sequence: 1 },
@@ -12170,6 +12060,10 @@ mod tests {
             Pending::Notice,
         ] {
             let (_directory, harness, mut router) = fixture("idle");
+            harness
+                .lock()
+                .replaced
+                .push((previous.clone(), current.clone()));
             harness.lock().agents[0]["process_key"] = json!(previous);
             router.tick().unwrap();
             router.state.offset = Some(2);
@@ -12925,7 +12819,7 @@ mod tests {
             fs::write(&path, &content).unwrap();
             let result = Router::open(
                 path.clone(),
-                Backend::Script(Box::new(|_, _| unreachable!())),
+                Backend::script(|_, _| unreachable!()),
                 Box::new(FakeTransport(harness.clone())),
                 "".into(),
                 Arc::new(AtomicBool::new(false)),
@@ -13062,49 +12956,42 @@ mod tests {
         }));
 
         let (directory, _harness, mut fixture_router) = fixture("idle");
-        let path = directory.path().join("session.jsonl");
-        fs::write(
-            &path,
-            format!(
-                "{}\n",
-                json!({
-                    "type":"session","id":"session-a","cwd":directory.path()
-                })
-            ),
-        )
-        .unwrap();
-        let mut fallback = std::mem::replace(
+        let fallback = std::mem::replace(
             &mut fixture_router.control,
-            Backend::Script(Box::new(|_, _| bail!("Unused fixture backend"))),
+            Backend::script(|_, _| bail!("Unused fixture backend")),
         );
-        let transcript = path.clone();
-        let backend =
-            Backend::Script(Box::new(move |name, args| {
-                if name != "read_agent_messages" {
-                    return fallback.call(name, args);
-                }
-                let result = crate::mcp_messages::read(
-                    "omp",
-                    "session-a",
-                    "conversation-a",
-                    Some(&transcript),
-                    args["cursor"].as_str(),
-                )?;
-                let messages: Vec<_> = result.messages.iter().map(|message| json!({
-                "id":message.id,"text":message.text,"images":message.images,
-                "image_refs":message.image_refs,"final_reference":message.final_reference,
-            })).collect();
-                Ok(
-                    json!({"id":args["id"],"messages":messages,"cursor":result.cursor,
-                "supported":result.supported,"has_more":result.has_more,"reset":result.reset,
-                "untrusted":true}),
-                )
-            }));
+        // The core exports the tool-result image only: the user's image and
+        // every tool text stay out of the reply it returns.
+        let armed = Arc::new(AtomicBool::new(false));
+        let transcript_grew = armed.clone();
+        let backend = Backend::script(move |name, args| {
+            if name != "read_agent_messages" {
+                return fallback.call(name, args);
+            }
+            let messages = if transcript_grew.load(Ordering::Acquire)
+                && args["cursor"].as_str() == Some("before")
+            {
+                vec![json!({
+                    "id":"tool-image","text":"",
+                    "images":[{"mime_type":"image/png","data":STANDARD.encode(image_bytes())}],
+                    "image_refs":[],"final_reference":null,
+                })]
+            } else {
+                Vec::new()
+            };
+            let cursor = if transcript_grew.load(Ordering::Acquire) {
+                "after"
+            } else {
+                "before"
+            };
+            Ok(json!({"id":args["id"],"messages":messages,"cursor":cursor,
+                "supported":true,"has_more":false,"reset":false,"untrusted":true}))
+        });
         let stop = Arc::new(AtomicBool::new(false));
         let transport = super::super::telegram::Telegram::connect_for_test(
             &super::super::TelegramSettings {
                 owner_id: 42,
-                token: crate::credentials::TokenSource::Env {
+                token: muxscope_credentials::TokenSource::Env {
                     env: "UNUSED_IMAGE_SMOKE_TOKEN".into(),
                 },
             },
@@ -13123,31 +13010,12 @@ mod tests {
         )
         .unwrap();
         router.tick().unwrap();
-        let prior = speech_reference(directory.path(), "previous-final", "Prior final answer");
+        let prior = final_reference(directory.path(), "previous-final");
         router.state.topics[0].final_reference = Some(prior.clone());
         router.state.topics[0].latest_reply = Some("88".into());
         router.save().unwrap();
         let user_image = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC";
-        let mut file = OpenOptions::new().append(true).open(&path).unwrap();
-        for (id, role, data, text) in [
-            (
-                "user-image",
-                "user",
-                user_image.to_owned(),
-                "USER_TEXT_MUST_NOT_LEAK",
-            ),
-            (
-                "tool-image",
-                "toolResult",
-                STANDARD.encode(image_bytes()),
-                "TOOL_TEXT_MUST_NOT_LEAK",
-            ),
-        ] {
-            writeln!(file, "{}", json!({"type":"message","id":id,"message":{
-                "role":role,"toolCallId":"capture-1","toolName":"read",
-                "content":[{"type":"text","text":text},{"type":"image","mimeType":"image/png","data":data}]
-            }})).unwrap();
-        }
+        armed.store(true, Ordering::Release);
         router.tick().unwrap();
         router.tick().unwrap();
         assert_eq!(router.state.topics[0].latest_reply.as_deref(), Some("88"));
@@ -13683,13 +13551,13 @@ mod tests {
                 let mut member = photo_album_member(sequence, destination.clone());
                 let mut bytes = image_bytes();
                 if matches!(boundary, "exact-total" | "total") && sequence <= 2 {
-                    bytes.resize(crate::media::MAX_IMAGE_BYTES, 0);
+                    bytes.resize(muxscope_media::MAX_IMAGE_BYTES, 0);
                 } else if boundary == "actual-image" && sequence == 2 {
-                    bytes.resize(crate::media::MAX_IMAGE_BYTES + 1, 0);
+                    bytes.resize(muxscope_media::MAX_IMAGE_BYTES + 1, 0);
                 }
                 if boundary == "reported-image" && sequence == 2 {
                     member.photo.as_mut().unwrap().size =
-                        Some(crate::media::MAX_IMAGE_BYTES as u64 + 1);
+                        Some(muxscope_media::MAX_IMAGE_BYTES as u64 + 1);
                 }
                 if boundary != "download" || sequence != 2 {
                     harness
@@ -15470,7 +15338,7 @@ mod tests {
     #[test]
     fn todo_command_reads_full_plan_when_progress_disabled_without_provider_input() {
         let (_directory, harness, mut router) = fixture("idle");
-        router.configure_progress(crate::mcp_messages::ProgressContent {
+        router.configure_progress(muxscope_protocol::ProgressContent {
             commentary: false,
             reasoning: false,
         });
@@ -15561,57 +15429,30 @@ mod tests {
     }
     #[test]
     fn selected_transcript_progress_edits_once_and_keeps_finals_separate() {
-        use std::io::Write;
-
         for commentary in [false, true] {
             for reasoning in [false, true] {
-                let (directory, harness, mut router) = fixture("idle");
-                let path = directory.path().join("session.jsonl");
-                let mut transcript = fs::File::create(&path).unwrap();
-                writeln!(
-                    transcript,
-                    "{}",
-                    json!({
-                        "type":"session","id":"session-a","cwd":directory.path(),
-                    })
-                )
-                .unwrap();
-                harness.lock().progress_path = Some(path);
-                router.configure_progress(crate::mcp_messages::ProgressContent {
+                let (_directory, harness, mut router) = fixture("idle");
+                router.configure_progress(muxscope_protocol::ProgressContent {
                     commentary,
                     reasoning,
                 });
                 router.tick().unwrap();
                 harness.lock().agents[0]["state"] = json!("running");
-                writeln!(
-                    transcript,
-                    "{}",
-                    json!({
-                        "type":"message","id":"user","message":{"role":"user","content":"Prompt"},
-                    })
-                )
-                .unwrap();
                 let mut expected = String::new();
                 for number in 1..=2 {
-                    writeln!(
-                        transcript,
-                        "{}",
-                        json!({
-                            "type":"message","id":format!("progress-{number}"),
-                            "message":{"role":"assistant","stopReason":"toolUse","content":[
-                                {"type":"thinking","thinking":format!("Reason {number}")},
-                                {"type":"text","text":format!("Comment {number}")},
-                                {"type":"toolCall","arguments":{"text":"Excluded arguments"}}
-                            ]},
-                        })
-                    )
-                    .unwrap();
+                    // What the core derives from the transcript for the selected categories.
+                    let mut delta = String::new();
                     if reasoning {
-                        expected.push_str(&format!("\n\n> Reason {number}"));
+                        delta.push_str(&format!("\n\n> Reason {number}"));
                     }
                     if commentary {
-                        expected.push_str(&format!("\n\nComment {number}"));
+                        delta.push_str(&format!("\n\nComment {number}"));
                     }
+                    expected.push_str(&delta);
+                    harness.lock().commentary.push_back(json!({
+                        "supported":true,"cursor":format!("progress-{number}"),
+                        "turn_id":"user","text":delta,"reset":false,
+                    }));
                     allow_progress_edit(&mut router);
                     router.tick().unwrap();
                     let h = harness.lock();
@@ -15631,6 +15472,9 @@ mod tests {
                 }
                 let before = harness.lock().edits.len();
                 let cursor = router.live_text["conversation-a"].cursor.clone();
+                harness.lock().commentary.push_back(json!({
+                    "supported":true,"cursor":"progress-2","turn_id":"user","text":"","reset":false,
+                }));
                 allow_progress_edit(&mut router);
                 router.tick().unwrap();
                 assert_eq!(router.live_text["conversation-a"].cursor, cursor);
@@ -16102,10 +15946,9 @@ mod tests {
     #[test]
     fn observed_exact_resume_recovers_after_restart_without_replaying_input() {
         let pid = std::process::id();
-        let start = crate::codex::process_start(pid);
         let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap();
         let server = format!("/tmp/resume-recovery.sock,1,1,{}", boot.trim());
-        let current = crate::mcp_control::process_key(&server, "omp", pid, &start);
+        let current = muxscope_protocol::process_key(&server, "omp", pid, "2");
         for guard in [
             "none",
             "live",
@@ -16118,7 +15961,7 @@ mod tests {
             let previous = if guard == "live" {
                 current.clone()
             } else {
-                crate::mcp_control::process_key(
+                muxscope_protocol::process_key(
                     &if guard == "socket" {
                         format!("/tmp/other.sock,1,1,{}", boot.trim())
                     } else {
@@ -16130,6 +15973,14 @@ mod tests {
                 )
             };
             let (directory, harness, mut router) = fixture("idle");
+            // The core proves replacement only for a different, exited process
+            // of the same provider and socket whose successor is live.
+            if !matches!(guard, "live" | "socket") {
+                harness
+                    .lock()
+                    .replaced
+                    .push((previous.clone(), current.clone()));
+            }
             harness.lock().agents[0]["process_key"] = json!(previous);
             router.tick().unwrap();
             let destination = router.state.topics[0].destination.clone().unwrap();
@@ -16472,12 +16323,12 @@ mod tests {
             !state_path.exists(),
             "Smoke needs a fresh owned router checkpoint"
         );
-        let tmux = crate::tmux::Tmux::new(Some(socket)).unwrap();
+        let backend = lifecycle_smoke::owned_backend();
         let harness = Arc::new(Mutex::new(Harness::default()));
         let make_router = || {
             Router::open(
                 state_path.clone(),
-                Backend::Direct(Box::new(Control::new(tmux.clone()))),
+                backend.clone(),
                 Box::new(FakeTransport(harness.clone())),
                 String::new(),
                 Arc::new(AtomicBool::new(false)),
@@ -16543,9 +16394,10 @@ mod tests {
         assert!(router.discover().unwrap().is_empty());
         router.call("list_history", json!({})).unwrap();
         if get("MUXSCOPE_RESUME_SMOKE_REBOOT") == "1" {
-            tmux.call(&["kill-server"]).unwrap();
-            let deadline = Instant::now() + Duration::from_secs(10);
-            while tmux.server_running().unwrap() {
+            // The plugin has no tmux access; the driver restarts the owned server.
+            fs::write(owned.join("kill-tmux-server"), "now").unwrap();
+            let deadline = Instant::now() + Duration::from_secs(15);
+            while !owned.join("tmux-server-killed").exists() {
                 assert!(
                     Instant::now() < deadline,
                     "Owned tmux server did not shut down"
@@ -16807,7 +16659,7 @@ mod tests {
         println!("STEERING_SMOKE_NEW_RECEIPT_EDIT_AND_SEPARATE_FINAL");
         if std::env::var("MUXSCOPE_MASTER_START_SMOKE").as_deref() == Ok("1") {
             router.master_project = "muxscope-owned-master".into();
-            router.configure_master_start(Some(crate::master_start::Settings {
+            router.configure_master_start(Some(muxscope_protocol::MasterStart {
                 cwd: owned.join("master-project"),
                 command: vec![owned.join("bin/omp").to_str().unwrap().into()],
             }));
@@ -16936,7 +16788,7 @@ mod tests {
             h.master_start_state = Some(directory.path().join("state.json"));
         }
         router.master_project = "project".into();
-        router.configure_master_start(Some(crate::master_start::Settings {
+        router.configure_master_start(Some(muxscope_protocol::MasterStart {
             cwd: directory.path().into(),
             command: vec!["omp".into()],
         }));
@@ -17233,14 +17085,14 @@ mod tests {
 
     fn session_fixture() -> (TempDir, Arc<Mutex<Harness>>, Router) {
         let (directory, harness, mut router) = platform_fixture("idle", true);
-        let mut backend = std::mem::replace(
+        let backend = std::mem::replace(
             &mut router.control,
-            Backend::Script(Box::new(|_, _| bail!("backend replaced"))),
+            Backend::script(|_, _| bail!("backend replaced")),
         );
         let shared = harness.clone();
         let cwd = directory.path().to_owned();
         let state_path = cwd.join("state.json");
-        router.control = Backend::Script(Box::new(move |name, args| match name {
+        router.control = Backend::script(move |name, args| match name {
             "list_tmux_sessions" => Ok(json!({"sessions":[{
                 "id":"exact-local-handle","tmux_session_name":"existing","cwd":cwd,
                 "tmux_session_id":"$7","attached_clients":0
@@ -17268,7 +17120,7 @@ mod tests {
                 Ok(json!({"bound":true,"id":args["id"]}))
             }
             _ => backend.call(name, args),
-        }));
+        });
         (directory, harness, router)
     }
 
@@ -18045,7 +17897,7 @@ mod tests {
         let reply = harness.lock().send_attempts.to_string();
         let control = std::mem::replace(
             &mut router.control,
-            Backend::Script(Box::new(|_, _| bail!("replaced"))),
+            Backend::script(|_, _| bail!("replaced")),
         );
         drop(router);
         let mut router = open(
@@ -18078,12 +17930,12 @@ mod tests {
         router.configure_sessions(serde_json::from_value(json!({
             "profiles": [{"name":"pinned","description":"Original capabilities","tools":["read"],"skills":[]}]
         })).unwrap());
-        let mut backend = std::mem::replace(
+        let backend = std::mem::replace(
             &mut router.control,
-            Backend::Script(Box::new(|_, _| bail!("backend replaced"))),
+            Backend::script(|_, _| bail!("backend replaced")),
         );
         let cwd = directory.path().to_owned();
-        router.control = Backend::Script(Box::new(move |name, args| {
+        router.control = Backend::script(move |name, args| {
             if name == "list_tmux_sessions" {
                 Ok(json!({"sessions": (0..8).map(|i| json!({
                     "id":format!("running-handle-{i}"),"tmux_session_name":format!("project-{i}"),"cwd":cwd
@@ -18091,7 +17943,7 @@ mod tests {
             } else {
                 backend.call(name, args)
             }
-        }));
+        });
         let dest = destination(None);
         wizard_begin(&mut router, dest.clone());
         router
@@ -18106,7 +17958,7 @@ mod tests {
         router
             .handle(&wizard_click(&harness, dest.clone(), "pinned"))
             .unwrap();
-        router.configure_sessions(crate::session_profiles::Settings::default());
+        router.configure_sessions(muxscope_protocol::SessionSettings::default());
         router
             .handle(&wizard_click(&harness, dest, "Start"))
             .unwrap();
@@ -18118,11 +17970,11 @@ mod tests {
             Arc::new(AtomicBool::new(false)),
         );
         let shared = harness.clone();
-        let mut backend = std::mem::replace(
+        let backend = std::mem::replace(
             &mut router.control,
-            Backend::Script(Box::new(|_, _| bail!("backend replaced"))),
+            Backend::script(|_, _| bail!("backend replaced")),
         );
-        router.control = Backend::Script(Box::new(move |name, args| {
+        router.control = Backend::script(move |name, args| {
             if name != "bind_session_profile" {
                 return backend.call(name, args);
             }
@@ -18130,7 +17982,7 @@ mod tests {
             assert_eq!(args["session_profile"]["tools"], json!(["read"]));
             shared.lock().calls.push((name.into(), args.clone()));
             Ok(json!({"bound":true,"id":args["id"]}))
-        }));
+        });
         let mut observed = agent("idle");
         observed["id"] = json!("exact-new-handle");
         observed["process_key"] = json!("exact-new-process");
@@ -18257,11 +18109,11 @@ mod tests {
             unrelated["pane"] = json!("%20");
             harness.lock().agents.extend([replacement, unrelated]);
             if matches!(mismatch, "bind-race" | "bad-receipt") {
-                let mut backend = std::mem::replace(
+                let backend = std::mem::replace(
                     &mut router.control,
-                    Backend::Script(Box::new(|_, _| bail!("backend replaced"))),
+                    Backend::script(|_, _| bail!("backend replaced")),
                 );
-                router.control = Backend::Script(Box::new(move |name, args| {
+                router.control = Backend::script(move |name, args| {
                     if name == "bind_session_profile" {
                         if mismatch == "bind-race" {
                             bail!("launch replaced after discovery");
@@ -18269,7 +18121,7 @@ mod tests {
                         return Ok(json!({"bound":true,"id":"different-process"}));
                     }
                     backend.call(name, args)
-                }));
+                });
             }
             router.tick().unwrap();
             assert!(

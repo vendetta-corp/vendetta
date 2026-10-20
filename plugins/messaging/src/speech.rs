@@ -1,6 +1,6 @@
-use crate::credentials::TokenSource;
 use anyhow::{Result, anyhow, bail, ensure};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use muxscope_credentials::TokenSource;
 use serde::Deserialize;
 use std::{
     io::{ErrorKind, Read, Write},

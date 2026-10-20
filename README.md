@@ -52,7 +52,7 @@ The existing Telegram notification worker reclaims eligible managed agents after
 **six hours of inactivity**, enabled by default:
 
 ```toml
-[messaging.idle_timeout]
+[plugins.messaging.idle_timeout]
 enabled = true
 timeout_secs = 21600
 ```
@@ -127,11 +127,11 @@ cd muxscope
 bash install.sh
 ```
 
-This builds `~/.local/bin/muxscope`, creates the TOML config if absent, merges Codex and Gemini CLI hooks, installs the omp extension, Claude Code Mod and OpenCode plugin, and copies the opt-in `muxscope-aider` launcher. Existing integrations and settings are preserved; replaced integration files are backed up. Aider itself is not installed or upgraded.
+This builds `~/.local/bin/muxscope` and the `~/.local/bin/muxscope-messaging` plugin, creates the TOML config if absent, merges Codex and Gemini CLI hooks, installs the omp extension, Claude Code Mod and OpenCode plugin, and copies the opt-in `muxscope-aider` launcher. Existing integrations and settings are preserved; replaced integration files are backed up. Aider itself is not installed or upgraded.
 
 Follow the [tmux setup](#tmux-setup) below to bind Alt+S. `muxscope` also works directly, attaching your terminal if launched outside tmux. Put `~/.local/bin` on your shell's `PATH` to run it by name. Use `--socket /path/to/socket` for another server.
 
-For a binary-only installation, use `cargo build --release --locked` and copy `target/release/muxscope` into your `PATH`. The app uses built-in defaults when no config exists. Install observers separately with `muxscope install-hooks`, `muxscope install-omp`, `muxscope install-claude`, `muxscope install-opencode`, and `muxscope install-gemini`.
+For a binary-only installation, use `cargo build --release --locked` and copy `target/release/muxscope` (and `target/release/muxscope-messaging` for messaging) into your `PATH`. The app uses built-in defaults when no config exists. Install observers separately with `muxscope install-hooks`, `muxscope install-omp`, `muxscope install-claude`, `muxscope install-opencode`, and `muxscope install-gemini`.
 
 Open **`/hooks` in Codex** to review and trust the new Muxscope hooks. Codex skips new hook definitions until they are trusted. Existing running Codex sessions appear immediately through process and transcript discovery.
 
@@ -365,8 +365,8 @@ vault = "/absolute/path/to/personal-hub/vault"
 poll_seconds = 3
 ```
 
-Configure `messaging.socket`, `messaging.master_project`, and the dedicated
-`messaging.master_start` launcher first. Install the hub's Python package/runtime.
+Configure `master.socket`, `master.project`, and the dedicated
+`master.start` launcher first. Install the hub's Python package/runtime.
 Set its `Hub.yaml` timezone explicitly and enable `reminders_enabled` when ready.
 The existing scheduler worker scans the vault, including incoming Obsidian Sync
 edits; there is no second cron daemon. Start it with the same socket using
@@ -632,24 +632,34 @@ model running automatically; its normal client turn/tool loop provides supervisi
 
 ### Telegram and Discord messaging
 
-Muxscope owns both transports inside the **existing notification worker process**.
-Start it with `muxscope notify start`; there is no additional daemon, OMP plugin,
-or MCP subprocess. Closing the chooser or stopping Master does not stop messaging.
-Telegram, Discord, and desktop/ntfy delivery run independently; either messaging
-transport can be configured alone or both together. `muxscope notify status`
-reports aggregate messaging health; a failed transport does not stop the other.
-`muxscope notify stop` stops the shared worker cleanly.
+Messaging is the `muxscope-messaging` plugin process, supervised by the
+**existing notification worker**. Start the worker with `muxscope notify start`; there
+is no separate daemon, OMP plugin, or MCP subprocess to manage. The plugin talks to
+the worker only over its private control socket; the worker still enforces every
+identity, guard, and uncertainty rule. Closing the chooser or stopping Master does not
+stop messaging. Telegram, Discord, and desktop/ntfy delivery run independently; either
+messaging transport can be configured alone or both together. `muxscope notify status`
+reports each plugin's health (`plugins: messaging=running`); a failed transport does
+not stop the other. The worker restarts an exited plugin with backoff and ends it
+when the worker stops; `muxscope notify stop` stops both cleanly.
+
+Master settings live in the core `[master]` table (`socket`, `project`, `start`,
+`sessions`). Plugin settings live in `[plugins.messaging]` (`telegram`, `discord`,
+`transcription`, `speech`, `progress`, `idle_timeout`), plus the worker-read `command`
+(argv, default `muxscope-messaging` beside `muxscope`) and `enabled` (default true
+when the table exists). Any enabled plugin requires an absolute `[master] socket`.
+Install the plugin with the core: `install.sh` installs both executables.
 
 #### Telegram setup
 
 Enable **Topics** for your bot in **@BotFather**, then configure Muxscope:
 
 ```toml
-[messaging]
+[master]
 socket = "/tmp/tmux-1000/default" # Your exact, absolute tmux socket.
-master_project = "muxscope-master" # Optional; omit to have no Master.
+project = "muxscope-master" # Optional; omit to have no Master.
 
-[messaging.telegram]
+[plugins.messaging.telegram]
 owner_id = 123456789 # Your positive numeric Telegram user ID.
 token = { env = "MUXSCOPE_TELEGRAM_TOKEN" }
 # Or use a credential command; select the exact item and field explicitly:
@@ -709,14 +719,14 @@ idle timer. Cancel also removes the buttons and posts a confirmation in the chat
 Configure optional launch profiles:
 
 ```toml
-[[messaging.sessions.profiles]]
+[[master.sessions.profiles]]
 name = "reader"
 description = "Read and search without editing tools"
 skills = []
 tools = ["read", "grep", "glob", "web_search"]
 # model = "provider/model" # Optional configured OMP model.
 
-[[messaging.sessions.profiles]]
+[[master.sessions.profiles]]
 provider = "claude"
 name = "claude-reader"
 description = "Claude read/search tools"
@@ -772,11 +782,11 @@ Enable Discord's Developer Mode to copy your user, server, category, and control
 channel IDs. IDs must be quoted decimal strings:
 
 ```toml
-[messaging]
+[master]
 socket = "/tmp/tmux-1000/default"
-# master_project = "muxscope-master"
+# project = "muxscope-master"
 
-[messaging.discord]
+[plugins.messaging.discord]
 owner_id = "123456789012345678"
 guild_id = "234567890123456789"
 category_id = "456789012345678901" # Setup/privacy template category, containing #control.
@@ -864,7 +874,7 @@ Discord's **Reply** action on the new bot prompt or the question menu you select
 Resolved menus lose their controls.
 
 Attach JPEG/PNG/WebP images with optional text, or send a Discord **voice message**
-after enabling `[messaging.transcription]` below. Replying to your voice messages
+after enabling `[plugins.messaging.transcription]` below. Replying to your voice messages
 includes their transcription as quoted context; replying to your or this bot's
 images includes the referenced image and caption. The same download limits,
 target revalidation, ordered two-image submission, and confirmed transcription
@@ -893,7 +903,7 @@ prompts. Gateway sessions and message/attachment contents are not persisted.
 
 #### Shared conversation behavior
 
-**OMP, Codex, Claude Code, OpenCode, Gemini CLI, and Aider** on `messaging.socket`
+**OMP, Codex, Claude Code, OpenCode, Gemini CLI, and Aider** on `master.socket`
 are routed on both platforms. They share the same commands, exact-identity
 guards, transcript delivery, native question handling, image paths, and transcription.
 
@@ -929,10 +939,10 @@ close/reopen methods support supergroups, not private-chat topics. A provider's
 stable conversation ID reactivates its existing topic on resume; process-only identities upgrade when an
 exact session ID becomes available. Aider retains process-only identity, so a
 restart creates a new topic. Duplicate identities block routing rather than
-guessing. A uniquely matching `master_project` assigns the **Master** role and
+guessing. A uniquely matching `master.project` assigns the **Master** role and
 topic name to that agent, regardless of provider; it does not own Telegram.
 
-The configured Master project is a singleton on `messaging.socket`. Muxscope's
+The configured Master project is a singleton on `master.socket`. Muxscope's
 MCP creation, chooser/history restoration, scheduling, and automatic startup
 refuse a second live or starting Master. Unknown occupied panes and unsettled
 launches block creation rather than guessing. Ordinary worker projects are
@@ -952,7 +962,7 @@ and `/clear` are rejected without sending model text or retaining a reset intent
 To start a missing Master when a prompt arrives in General/root chat, configure:
 
 ```toml
-[messaging.master_start]
+[master.start]
 cwd = "/home/you/.local/share/muxscope/master"
 command = ["/home/you/.local/bin/omp-master"]
 ```
@@ -964,7 +974,7 @@ this directory. Other configured commands also start in it and receive
 
 New text, photo, and enabled voice prompts start the configured command only
 when no Master is live. Commands and question replies do not start it. Muxscope
-uses a native pane in the `master_project` Agents tab, without replacing ordinary
+uses a native pane in the `master.project` Agents tab, without replacing ordinary
 panes or changing focus. It waits up
 to 30 seconds for the exact agent to become ready, then submits the original
 prompt once. A live Master is reused; ambiguous matches remain blocked.
@@ -973,7 +983,7 @@ Replies continue in the Master topic.
 `muxscope --socket /path/to/socket master-start` starts the configured Master
 through the same singleton and uncertainty guards, without submitting a prompt.
 The optional `omp-master-start` tmux hook wrapper uses this command and requires
-`[messaging.master_start]`; it does not create tmux windows itself.
+`[master.start]`; it does not create tmux windows itself.
 
 Trust/approval dialogs and native questions require local intervention. Failed
 or timed-out prompts are not replayed; send a new prompt once the Master is ready.
@@ -1106,7 +1116,7 @@ create and update one editable progress message from the exact conversation
 transcript. Both categories default on:
 
 ```toml
-[messaging.progress]
+[plugins.messaging.progress]
 commentary = true
 reasoning = true
 ```
@@ -1177,7 +1187,8 @@ Retirement is supported only for uncertain resumes and unbound topic creations.
 It accepts possible lost input or an untracked Telegram topic; it does not claim
 success or send, resume, terminate, or delete anything.
 
-Stop the notification worker first (`systemctl --user stop muxscope-notify.service`
+`muxscope notify recovery` runs `muxscope-messaging recovery`, which accepts the
+same arguments. Stop the notification worker first (`systemctl --user stop muxscope-notify.service`
 for a service installation), then select one exact operation from a fresh listing:
 
 ```sh
@@ -1316,14 +1327,14 @@ Install the optional WebRTC runtime in a dedicated environment:
 
 ```sh
 python3 -m venv "$HOME/.local/share/muxscope/speech-venv"
-"$HOME/.local/share/muxscope/speech-venv/bin/pip" install -r src/speech/requirements.txt
+"$HOME/.local/share/muxscope/speech-venv/bin/pip" install -r plugins/messaging/src/speech/requirements.txt
 ```
 
 Python 3.11 or newer is required. Then configure an **absolute executable path**
 for that environment and an explicit subscription credential source:
 
 ```toml
-[messaging.speech]
+[plugins.messaging.speech]
 python = "/home/YOU/.local/share/muxscope/speech-venv/bin/python"
 token = { command = ["omp", "token", "openai-codex", "--account", "1"] }
 # Another refresh-capable token helper or { env = "SPEECH_ACCESS_TOKEN" } also works.
@@ -1368,7 +1379,7 @@ Telegram voice notes and Discord voice messages can become ordinary text prompts
 for any supported agent. Enable transcription separately from either adapter:
 
 ```toml
-[messaging.transcription]
+[plugins.messaging.transcription]
 provider = "openai"
 token = { command = ["omp", "token", "openai-codex", "--account", "1"] }
 # Or use any helper that prints a current ChatGPT subscription access token:
@@ -1488,7 +1499,7 @@ muxscope --socket /absolute/tmux.sock install-master-mcp \
 `~/.config/muxscope/master-prompt.md`. Configure the Master:
 
 ```toml
-[messaging.master_start]
+[master.start]
 cwd = "/home/you/.local/share/muxscope/master"
 command = ["/home/you/.local/bin/claude-master", "--dangerously-skip-permissions"]
 ```
@@ -1557,7 +1568,7 @@ tmux new-session -s muxscope-master omp-master
 tmux attach-session -t muxscope-master
 ```
 
-Relevant verification: `cargo test --locked`, `bun test tests/omp.test.ts`, and
+Relevant verification: `cargo test --workspace --locked`, `bun test tests/omp.test.ts`, and
 `python3 tests/tmux_mcp.py`. Rust messaging tests cover all-provider routing,
 owner authorization, bounded HTTP failures/retries, rich text, identity races,
 topic lifecycle, checkpoint integrity, partial delivery, and restart deduplication.
@@ -1568,7 +1579,7 @@ and rejects worker callers and duplicate Masters on an isolated tmux server.
 
 #### Start the master with tmux
 
-Configure the optional Master profile and `[messaging.master_start]` on its
+Configure the optional Master profile and `[master.start]` on its
 messaging socket, then install the startup integration:
 
 ```sh
@@ -1616,7 +1627,7 @@ Alt+s opens with your configured focus; Alt+d opens with history focused. Each b
 Alt+a selects the agent window at index 0 in the current tmux session, without
 switching projects or opening the chooser. The session must already have window 0.
 
-The configured `messaging.master_project` stays first among visible project headers under every sort mode, including reverse. The tree initially selects the originating client's current pane at its most specific visible row (agent, tab, then project), or the current pane's project for a direct launch. Refreshes preserve your subsequent selection.
+The configured `master.project` stays first among visible project headers under every sort mode, including reverse. The tree initially selects the originating client's current pane at its most specific visible row (agent, tab, then project), or the current pane's project for a direct launch. Refreshes preserve your subsequent selection.
 
 Alt+Shift+A selects the running Master agent inside an open chooser, expanding
 its project and clearing filters without opening a terminal or closing the
@@ -2131,9 +2142,9 @@ If a process has an unknown status, check that its Codex/Claude Code/Gemini hook
 Rust builds the application. Python 3 and tmux run the terminal integration tests; Node runs the provider entry-point fixture, and Bun runs the omp extension and OpenCode plugin tests. See [AGENTS.md](AGENTS.md) for the source map and change guidelines.
 
 ```sh
-cargo fmt --check
-cargo test --locked
-cargo clippy --all-targets --locked -- -D warnings
+cargo fmt --all --check
+cargo test --workspace --locked
+cargo clippy --workspace --all-targets --locked -- -D warnings
 bun install --frozen-lockfile --ignore-scripts
 bun test tests/omp.test.ts tests/opencode.test.ts
 python3 tests/aider_launcher.py

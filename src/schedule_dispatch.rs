@@ -103,12 +103,10 @@ fn field<'a>(value: &'a Value, key: &str) -> Result<&'a str> {
 pub(crate) fn hub_target(tmux: &Tmux, config: &crate::config::Config) -> Result<Option<Schedule>> {
     crate::personal_hub::ensure_socket(config, &tmux.socket)?;
     let listed = agents(&mut Control::new(tmux.clone()))?;
-    let Some(master) =
-        crate::personal_hub::unique_master(&listed, &config.messaging.master_project)?
-    else {
+    let Some(master) = crate::personal_hub::unique_master(&listed, &config.master.project)? else {
         return Ok(None);
     };
-    hub_schedule(master, &config.messaging.master_project).map(Some)
+    hub_schedule(master, &config.master.project).map(Some)
 }
 
 fn hub_schedule(master: &Value, project: &str) -> Result<Schedule> {
@@ -167,8 +165,8 @@ fn hub_guard(tmux: &Tmux, schedule: &Schedule) -> Result<bool> {
 
 fn launch_hub_master(tmux: &Tmux, schedule: &Schedule, saved: &Path) -> Result<LaunchReceipt> {
     let config = crate::personal_hub::load_config()?;
-    let settings = config.messaging.master_start.as_ref()
-        .context("Managed hub resume requires configured messaging.master_start.command to preserve the master profile")?;
+    let settings = config.master.start.as_ref()
+        .context("Managed hub resume requires configured master.start.command to preserve the master profile")?;
     ensure!(
         matches!(
             Provider::parse(&schedule.provider),
@@ -215,9 +213,8 @@ fn submit(control: &mut Control, schedule: &Schedule, agent: &Value, mode: &str)
     if schedule.hub.is_some() {
         let config = crate::personal_hub::load_config()?;
         let current = agents(control)?;
-        let master =
-            crate::personal_hub::unique_master(&current, &config.messaging.master_project)?
-                .context("Configured master disappeared before hub submission")?;
+        let master = crate::personal_hub::unique_master(&current, &config.master.project)?
+            .context("Configured master disappeared before hub submission")?;
         ensure!(
             master["process_key"] == agent["process_key"]
                 && master["pane"] == agent["pane"]
@@ -313,9 +310,7 @@ pub(crate) fn dispatch(tmux: &Tmux, schedule: &Schedule) -> Result<Value> {
     let before = agents(&mut control)?;
     if schedule.hub.is_some() {
         let config = crate::personal_hub::load_config()?;
-        if let Some(master) =
-            crate::personal_hub::unique_master(&before, &config.messaging.master_project)?
-        {
+        if let Some(master) = crate::personal_hub::unique_master(&before, &config.master.project)? {
             ensure!(
                 master["provider"].as_str() == Some(schedule.provider.as_str())
                     && master["session_id"].as_str() == schedule.session_id.as_deref(),

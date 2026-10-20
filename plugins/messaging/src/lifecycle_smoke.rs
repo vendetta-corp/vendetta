@@ -1,5 +1,13 @@
-//! Driven only by tests/tmux_telegram_lifecycle.py on its private owned socket.
+//! Driven only by tests/tmux_telegram_lifecycle.py on its private owned socket. The
+//! test process is the supervised plugin of an owned worker serving that socket.
 use super::*;
+
+/// The owned worker passes its control socket to the plugin it supervises.
+pub(super) fn owned_backend() -> Backend {
+    Backend::Client(Arc::new(
+        muxscope_protocol::Client::from_env("messaging").unwrap(),
+    ))
+}
 
 fn owned_router(master_project: &str) -> (PathBuf, Router) {
     let get = |name| std::env::var(name).expect(name);
@@ -30,7 +38,7 @@ fn owned_router(master_project: &str) -> (PathBuf, Router) {
     let stop = Arc::new(AtomicBool::new(false));
     let settings = super::super::TelegramSettings {
         owner_id: 42,
-        token: crate::credentials::TokenSource::Env {
+        token: muxscope_credentials::TokenSource::Env {
             env: "UNUSED_SYNTHETIC_LIFECYCLE_TOKEN".into(),
         },
     };
@@ -41,13 +49,11 @@ fn owned_router(master_project: &str) -> (PathBuf, Router) {
         &format!("123:{}", "x".repeat(35)),
     )
     .unwrap();
-    let config = crate::config::Config::load(None).unwrap();
-    crate::master_start::configure(&config.messaging, None).unwrap();
-    crate::harnesses::configure(&config.harnesses).unwrap();
-    let tmux = crate::tmux::Tmux::new(Some(socket)).unwrap();
+    let loaded = crate::config::load(None).unwrap();
+    let backend = owned_backend();
     let transcription = crate::transcription::create_for_test(
         &crate::transcription::Settings {
-            token: Some(crate::credentials::TokenSource::Env {
+            token: Some(muxscope_credentials::TokenSource::Env {
                 env: "MUXSCOPE_LIFECYCLE_TRANSCRIPTION_TOKEN".into(),
             }),
             ..Default::default()
@@ -61,14 +67,15 @@ fn owned_router(master_project: &str) -> (PathBuf, Router) {
     .unwrap();
     let mut router = Router::open(
         state_path,
-        Backend::Direct(Box::new(Control::new(tmux))),
+        backend,
         Box::new(transport),
         master_project.to_owned(),
         stop,
         Some(transcription),
     )
     .unwrap();
-    router.configure_sessions(config.messaging.sessions.clone());
+    router.configure_sessions(loaded.master.sessions.clone());
+    router.configure_default_provider(loaded.default_provider);
     (owned, router)
 }
 

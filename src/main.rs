@@ -3,7 +3,6 @@ mod claude_install;
 mod codex;
 mod config;
 mod control_server;
-use muxscope_credentials as credentials;
 mod desktop;
 mod graphics;
 mod harnesses;
@@ -23,9 +22,9 @@ mod mcp;
 mod mcp_control;
 mod mcp_messages;
 use muxscope_media as media;
-mod messaging;
 mod notifications;
 mod personal_hub;
+mod plugins;
 mod preview;
 mod providers;
 mod schedule_dispatch;
@@ -33,11 +32,9 @@ mod scheduling;
 mod scheduling_ui;
 mod session_profiles;
 mod session_ui;
-mod speech;
 mod tabs;
 mod titles;
 mod tmux;
-mod transcription;
 mod ui;
 mod visibility;
 
@@ -162,7 +159,7 @@ fn main() -> Result<()> {
         return notifications::command(cli.socket, cli.config, command);
     }
     let config = config::Config::load(cli.config.clone())?;
-    master_start::configure(&config.messaging, cli.config.clone())?;
+    master_start::configure(&config.master, cli.config.clone())?;
     harnesses::configure(&config.harnesses)?;
     if let Some(Action::Schedule { command }) = cli.command {
         return scheduling::command(cli.socket, command);
@@ -192,23 +189,22 @@ fn main() -> Result<()> {
             {
                 return Ok(());
             }
-            tmux.focus_master(client.as_deref(), &config.messaging.master_project)
+            tmux.focus_master(client.as_deref(), &config.master.project)
         }
         Some(Action::MasterStart) => {
             anyhow::ensure!(
-                master_start::project(&tmux.socket)?
-                    == Some(config.messaging.master_project.as_str()),
-                "Master startup requires the configured messaging socket"
+                master_start::project(&tmux.socket)? == Some(config.master.project.as_str()),
+                "Master startup requires the configured master socket"
             );
             let start = config
-                .messaging
-                .master_start
+                .master
+                .start
                 .as_ref()
-                .context("Configure messaging.master_start before starting the Master")?;
+                .context("Configure master.start before starting the Master")?;
             let receipt = mcp_control::Control::new(tmux).call(
                 "start_master",
                 serde_json::json!({
-                    "project":config.messaging.master_project,
+                    "project":config.master.project,
                     "cwd":start.cwd,
                     "command":start.command,
                 }),

@@ -12,7 +12,7 @@ pub(crate) const MARKER: &str = "MUXSCOPE_SESSION_PROFILE";
 const LIMIT: usize = 4096;
 const MAX_BYTES: u64 = 16 * 1024 * 1024;
 
-pub use muxscope_protocol::{Profile, SessionProvider as Provider, SessionSettings as Settings};
+pub use muxscope_protocol::{Profile, SessionProvider as Provider};
 
 pub(crate) fn arguments(profile: &Profile) -> Result<Vec<String>> {
     profile.validate()?;
@@ -372,6 +372,7 @@ pub(crate) fn lookup(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use muxscope_protocol::SessionSettings as Settings;
 
     fn profile() -> Profile {
         Profile {

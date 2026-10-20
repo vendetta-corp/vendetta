@@ -81,7 +81,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-master-focus-") as temporary:
     ENV["XDG_RUNTIME_DIR"] = str(temp / "runtime")
     (temp / "runtime").mkdir(mode=0o700)
     config = temp / "config.toml"
-    config.write_text('view = "all"\nicons = "text"\nexpand = "sessions"\nsort = "name"\nrefresh_ms = 250\nfocus = "tree"\n[compact]\nmode = "never"\n[messaging]\nmaster_project = "z-custom-master"\n')
+    config.write_text('view = "all"\nicons = "text"\nexpand = "sessions"\nsort = "name"\nrefresh_ms = 250\nfocus = "tree"\n[compact]\nmode = "never"\n[master]\nproject = "z-custom-master"\n')
     try:
         for session in ["alpha", "other-client", "z-custom-master"]:
             tmux("-f", "/dev/null", "new-session", "-d", "-s", session, "sleep 300")

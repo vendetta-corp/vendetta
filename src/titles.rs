@@ -41,19 +41,7 @@ pub fn choose(terminal: &str, conversation: Option<&str>, project: &str, cwd: &s
     }
 }
 
-// omp prefixes its OSC title with branding, a live spinner, or an input marker.
-// Consumers already supply provider and lifecycle state beside the title.
-pub fn omp(terminal: &str) -> String {
-    let title = terminal.trim();
-    let title = title
-        .strip_prefix("π ")
-        .or_else(|| title.strip_prefix("\u{e22c} "))
-        .unwrap_or(title);
-    let title = title
-        .trim_start_matches(|c: char| c.is_whitespace() || ('\u{2800}'..='\u{28ff}').contains(&c))
-        .trim();
-    title.strip_prefix("> ").unwrap_or(title).trim().to_owned()
-}
+pub use muxscope_protocol::omp_title as omp;
 
 /// Read only title/header metadata, after verifying the exact conversation on
 /// the same open file. A pane's OSC title is not conversation-owned metadata.

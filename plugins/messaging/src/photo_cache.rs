@@ -10,7 +10,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use crate::media::Image;
+use muxscope_media::Image;
 
 const RETENTION: Duration = Duration::from_secs(24 * 60 * 60);
 const MAX_BYTES: u64 = 128 * 1024 * 1024;

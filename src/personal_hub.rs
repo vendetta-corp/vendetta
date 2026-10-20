@@ -42,7 +42,7 @@ pub(crate) fn load_config() -> Result<Config> {
 
 pub(crate) fn ensure_socket(config: &Config, socket: &std::path::Path) -> Result<()> {
     let configured = config
-        .messaging
+        .master
         .socket
         .as_deref()
         .context("Missing configured hub socket")?;
@@ -50,7 +50,7 @@ pub(crate) fn ensure_socket(config: &Config, socket: &std::path::Path) -> Result
         |path: &std::path::Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
     ensure!(
         resolve(configured) == resolve(socket),
-        "Personal hub is scoped to its configured messaging socket"
+        "Personal hub is scoped to its configured master socket"
     );
     Ok(())
 }
@@ -133,12 +133,12 @@ pub(crate) fn validate(config: &Config) -> Result<()> {
             "personal_hub.executable is empty"
         );
         ensure!(
-            !config.messaging.master_project.trim().is_empty(),
-            "personal_hub requires messaging.master_project"
+            !config.master.project.trim().is_empty(),
+            "personal_hub requires master.project"
         );
         ensure!(
-            config.messaging.socket.is_some(),
-            "personal_hub requires messaging.socket"
+            config.master.socket.is_some(),
+            "personal_hub requires master.socket"
         );
     }
     Ok(())
@@ -294,8 +294,8 @@ mod tests {
         config.personal_hub.enabled = true;
         config.personal_hub.executable = executable;
         config.personal_hub.vault = directory.path().join("vault with spaces;literal");
-        config.messaging.master_project = "exact-master".into();
-        config.messaging.socket = Some(directory.path().join("owned.sock"));
+        config.master.project = "exact-master".into();
+        config.master.socket = Some(directory.path().join("owned.sock"));
         (directory, config)
     }
 
@@ -352,8 +352,8 @@ mod tests {
         config.personal_hub.enabled = true;
         config.personal_hub.vault = "/vault".into();
         assert!(validate(&config).is_err());
-        config.messaging.master_project = "master".into();
-        config.messaging.socket = Some("/tmp/owned-test-socket".into());
+        config.master.project = "master".into();
+        config.master.socket = Some("/tmp/owned-test-socket".into());
         assert!(validate(&config).is_ok());
         config.personal_hub.poll_seconds = 0;
         assert!(validate(&config).is_err());

@@ -767,7 +767,7 @@ impl App {
         self.agent_filter = View::All;
         self.attention_only = false;
         self.rebuild();
-        let master = &self.config.messaging.master_project;
+        let master = &self.config.master.project;
         let agent = self
             .panes
             .iter()
@@ -777,9 +777,11 @@ impl App {
         {
             self.focus = Focus::Tree;
             self.error.clear();
-        } else if let Some(index) = self.rows.iter().position(|row| {
-            row.kind == Kind::Session && row.label == self.config.messaging.master_project
-        }) {
+        } else if let Some(index) = self
+            .rows
+            .iter()
+            .position(|row| row.kind == Kind::Session && row.label == self.config.master.project)
+        {
             self.expanded.insert(self.rows[index].key.clone(), true);
             self.rebuild();
             self.focus = Focus::Tree;
@@ -789,7 +791,7 @@ impl App {
         } else {
             self.error = format!(
                 "Master project {:?} is not available.",
-                self.config.messaging.master_project
+                self.config.master.project
             );
         }
     }
@@ -1454,8 +1456,8 @@ impl App {
         sessions.sort_by(|(sa, a), (sb, b)| {
             let name_a = session_name(sa, a);
             let name_b = session_name(sb, b);
-            let master_order = (name_b == self.config.messaging.master_project)
-                .cmp(&(name_a == self.config.messaging.master_project));
+            let master_order =
+                (name_b == self.config.master.project).cmp(&(name_a == self.config.master.project));
             if !master_order.is_eq() {
                 return master_order;
             }
@@ -3437,7 +3439,7 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                     let mut dialog = crate::launch_ui::Dialog::new(
                         project,
                         cwd,
-                        app.config.messaging.sessions.profiles.clone(),
+                        app.config.master.sessions.profiles.clone(),
                     );
                     dialog.seed_provider(provider);
                     app.launch_dialog = Some(dialog);
@@ -3665,7 +3667,7 @@ mod tests {
                 app.panes[0].agents[0].state = State::Running;
                 app.panes[1].agents[0].state = State::Input;
                 app.reverse = reverse;
-                app.config.messaging.master_project = "absent".into();
+                app.config.master.project = "absent".into();
                 app.rebuild();
                 let ordinary: Vec<_> = app
                     .rows
@@ -3674,7 +3676,7 @@ mod tests {
                     .map(|row| row.label.clone())
                     .collect();
                 app.selected = app.rows.iter().position(|row| row.label == "beta").unwrap();
-                app.config.messaging.master_project = "z-master".into();
+                app.config.master.project = "z-master".into();
                 app.rebuild();
                 assert_eq!(app.rows[0].label, "z-master");
                 assert_eq!(app.rows[app.selected].label, "beta");
@@ -3701,7 +3703,7 @@ mod tests {
     fn focus_master_cancels_modes_clears_filters_and_reports_absence() {
         let mut app = App::new(Config::default());
         app.panes = panes();
-        app.config.messaging.master_project = "project".into();
+        app.config.master.project = "project".into();
         for mode in [
             Mode::Normal,
             Mode::Search,
@@ -3724,7 +3726,7 @@ mod tests {
         app.begin_jump("a".into());
         app.focus_master();
         assert!(matches!(app.mode, Mode::Normal));
-        app.config.messaging.master_project = "missing-master".into();
+        app.config.master.project = "missing-master".into();
         let selected = app.rows[app.selected].key.clone();
         app.focus_master();
         assert!(app.error.contains("missing-master"));
@@ -3738,7 +3740,7 @@ mod tests {
         for (agent, kind) in [(2, Kind::Window), (1, Kind::Pane)] {
             let mut app = App::new(Config::default());
             app.panes = panes();
-            app.config.messaging.master_project = "project".into();
+            app.config.master.project = "project".into();
             app.panes[agent].agents.push(crate::codex::Agent {
                 question_pending: false,
                 provider: Provider::Claude,
@@ -3770,7 +3772,7 @@ mod tests {
                 view: View::All,
                 ..Config::default()
             });
-            app.config.messaging.master_project = "project".into();
+            app.config.master.project = "project".into();
             app.panes = panes();
             app.query = "project".into();
             app.focus = Focus::History;

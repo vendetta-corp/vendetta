@@ -7,11 +7,11 @@ use muxscope_protocol::Provider;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
-    fs::{self, File, OpenOptions, TryLockError},
+    fs::{self, File, OpenOptions},
     io::{Read, Write},
     net::{Ipv4Addr, Ipv6Addr},
     os::unix::{
-        fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
+        fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
         process::CommandExt,
     },
     path::{Path, PathBuf},
@@ -68,27 +68,13 @@ pub enum Command {
     },
     /// Send an explicit desktop/ntfy test; fail if any notification backend fails.
     Test,
-    /// Inspect or retire exact messaging fences offline, without replay.
+    /// Inspect or retire exact messaging fences offline (`list`, or `retire
+    /// --checkpoint C --revision R --operation O --without-replay`); runs
+    /// `muxscope-messaging recovery`.
+    #[command(disable_help_flag = true)]
     Recovery {
-        #[command(subcommand)]
-        command: RecoveryCommand,
-    },
-}
-
-#[derive(clap::Subcommand)]
-pub enum RecoveryCommand {
-    /// List checkpoint revisions and exact operation handles as JSON.
-    List,
-    /// Retire one supported fence, accepting lost input or an untracked topic.
-    Retire {
-        #[arg(long)]
-        checkpoint: String,
-        #[arg(long)]
-        revision: String,
-        #[arg(long)]
-        operation: String,
-        #[arg(long, required = true)]
-        without_replay: bool,
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        arguments: Vec<String>,
     },
 }
 
@@ -207,7 +193,7 @@ pub fn command(socket: Option<PathBuf>, config: Option<PathBuf>, command: Comman
     match command {
         Command::Stop => stop(&paths),
         Command::Status => status(&paths),
-        Command::Recovery { command } => recovery(&paths, command),
+        Command::Recovery { arguments } => recovery(&arguments),
         Command::Start => {
             let settings = Config::load(config.clone())?;
             ensure_worker_enabled(&settings)?;
@@ -220,7 +206,7 @@ pub fn command(socket: Option<PathBuf>, config: Option<PathBuf>, command: Comman
                 &paths,
                 socket,
                 settings.notifications,
-                settings.messaging,
+                settings.master.socket,
                 startup_id,
             )
         }
@@ -238,32 +224,11 @@ pub fn command(socket: Option<PathBuf>, config: Option<PathBuf>, command: Comman
     }
 }
 
-fn recovery(paths: &Paths, command: RecoveryCommand) -> Result<()> {
-    use crate::messaging::router::recovery;
-
-    match command {
-        RecoveryCommand::List => {
-            println!(
-                "{}",
-                serde_json::to_string(&recovery::inspect(&paths.dir)?)?
-            );
-        }
-        RecoveryCommand::Retire {
-            checkpoint,
-            revision,
-            operation,
-            without_replay,
-        } => {
-            ensure!(without_replay, "Retirement requires --without-replay");
-            let _launch = paths.launch_lock()?;
-            let _worker = paths.lock("worker.lock")?.context(
-                "Notification worker is active; stop it before retiring a messaging operation",
-            )?;
-            let inspection = recovery::retire(&paths.dir, &checkpoint, &revision, &operation)?;
-            println!("{}", serde_json::to_string(&inspection)?);
-        }
-    }
-    Ok(())
+/// Replace this process with the messaging plugin's own offline recovery command.
+fn recovery(arguments: &[String]) -> Result<()> {
+    let plugin = crate::plugins::sibling("muxscope-messaging")?;
+    let error = Process::new(&plugin).arg("recovery").args(arguments).exec();
+    Err(error).with_context(|| format!("Run {}", plugin.display()))
 }
 
 fn ensure_enabled(settings: &Settings) -> Result<()> {
@@ -276,7 +241,7 @@ fn ensure_enabled(settings: &Settings) -> Result<()> {
 }
 
 fn ensure_worker_enabled(config: &Config) -> Result<()> {
-    if !config.messaging.enabled() {
+    if crate::plugins::enabled_plugins(config).next().is_none() {
         ensure_enabled(&config.notifications)?;
     }
     Ok(())
@@ -288,65 +253,24 @@ struct Paths {
 
 impl Paths {
     fn new() -> Result<Self> {
-        Self::at(crate::hooks::directory().join("notifications"))
+        Self::at(muxscope_protocol::notifications_directory())
     }
 
     fn at(dir: PathBuf) -> Result<Self> {
-        fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(&dir)
-            .context("Create notification state directory")?;
-        let meta = fs::symlink_metadata(&dir)?;
-        ensure!(
-            meta.is_dir()
-                && meta.uid() == fs::metadata("/proc/self")?.uid()
-                && meta.mode() & 0o077 == 0,
-            "Notification state directory must be owned by you, not a symlink, and private (mode 0700)"
-        );
+        muxscope_protocol::private_state_directory(&dir)?;
         Ok(Self { dir })
     }
 
     fn open(&self, name: &str, create: bool) -> Result<File> {
-        let file = OpenOptions::new()
-            .read(true)
-            .write(create)
-            .create(create)
-            .truncate(false)
-            .mode(0o600)
-            .custom_flags(NOFOLLOW)
-            .open(self.dir.join(name))?;
-        let meta = file.metadata()?;
-        ensure!(
-            meta.is_file()
-                && meta.uid() == fs::metadata(&self.dir)?.uid()
-                && meta.mode() & 0o077 == 0,
-            "Notification state files must be private regular files owned by you"
-        );
-        Ok(file)
+        muxscope_protocol::open_state_file(&self.dir, name, create)
     }
 
     fn lock(&self, name: &str) -> Result<Option<File>> {
-        let file = self.open(name, true)?;
-        match file.try_lock() {
-            Ok(()) => Ok(Some(file)),
-            Err(TryLockError::WouldBlock) => Ok(None),
-            Err(error) => Err(error.into()),
-        }
+        muxscope_protocol::lock_state_file(&self.dir, name)
     }
 
     fn launch_lock(&self) -> Result<File> {
-        let deadline = Instant::now() + Duration::from_secs(12);
-        loop {
-            if let Some(lock) = self.lock("launch.lock")? {
-                return Ok(lock);
-            }
-            ensure!(
-                Instant::now() < deadline,
-                "Another notification start/stop command is still in progress"
-            );
-            thread::sleep(Duration::from_millis(50));
-        }
+        muxscope_protocol::launch_lock(&self.dir)
     }
 
     fn save(&self, name: &str, value: &impl Serialize) -> Result<()> {
@@ -414,7 +338,6 @@ struct WorkerState {
     ready: bool,
     desktop: bool,
     ntfy: bool,
-    messaging: Option<String>,
 }
 
 struct WorkerGuard<'a> {
@@ -519,11 +442,6 @@ fn stop(paths: &Paths) -> Result<()> {
         thread::sleep(Duration::from_millis(50));
     };
     paths.save("stop.json", &state.id)?;
-    let deadline = if state.messaging.is_some() {
-        Instant::now() + Duration::from_secs(25)
-    } else {
-        deadline
-    };
     loop {
         if paths.lock("worker.lock")?.is_some() {
             println!("Notification worker stopped");
@@ -542,12 +460,11 @@ fn status(paths: &Paths) -> Result<()> {
         println!("Notification worker is stopped");
     } else if let Some(state) = paths.load::<WorkerState>("status.json")? {
         println!(
-            "Notification worker {} (PID {}; desktop: {}; ntfy: {}; messaging: {})",
+            "Notification worker {} (PID {}; desktop: {}; ntfy: {})",
             if state.ready { "running" } else { "starting" },
             state.pid,
             state.desktop,
-            state.ntfy,
-            state.messaging.as_deref().unwrap_or("off")
+            state.ntfy
         );
     } else {
         println!("Notification worker starting (process lock held)");
@@ -559,7 +476,7 @@ fn run(
     paths: &Paths,
     socket: Option<PathBuf>,
     settings: Settings,
-    messaging: crate::messaging::Settings,
+    master_socket: Option<PathBuf>,
     startup_id: Option<String>,
 ) -> Result<()> {
     // Detached startup already holds this gate in its parent. Foreground startup
@@ -589,12 +506,10 @@ fn run(
         ready: false,
         desktop: settings.desktop,
         ntfy: settings.ntfy.is_some(),
-        messaging: messaging.enabled().then(|| "starting".into()),
     };
     paths.save("status.json", &state)?;
     let dispatcher = Dispatcher::new(&settings)?;
-    let control = messaging
-        .socket
+    let control = master_socket
         .clone()
         .or_else(|| socket.clone())
         .and_then(|socket| {
@@ -606,7 +521,6 @@ fn run(
                 }
             }
         });
-    let messaging = crate::messaging::Runtime::start(messaging, paths.dir.clone())?;
     let mut scanner = Scanner::new(state.started_ms, socket);
     let directory = history::directory();
     loop {
@@ -625,9 +539,7 @@ fn run(
                 }
             },
         )?;
-        let messaging_status = messaging.as_ref().map(|runtime| runtime.status());
-        if !state.ready || state.messaging.as_deref() != messaging_status {
-            state.messaging = messaging_status.map(str::to_owned);
+        if !state.ready {
             state.ready = true;
             paths.save("status.json", &state)?;
             drop(launch.take());
@@ -635,7 +547,6 @@ fn run(
         thread::sleep(POLL);
     }
     drop(dispatcher);
-    drop(messaging);
     drop(control);
     drop(guard);
     Ok(())

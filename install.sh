@@ -46,6 +46,7 @@ main() {
     cargo build --release --locked
     mkdir -p "$HOME/.local/bin" "${XDG_CONFIG_HOME:-$HOME/.config}/muxscope"
     install_binary target/release/muxscope "$HOME/.local/bin/muxscope"
+    install_binary target/release/muxscope-messaging "$HOME/.local/bin/muxscope-messaging"
     install -m 755 integrations/muxscope-aider "$HOME/.local/bin/muxscope-aider"
     install -m 755 integrations/claude-master "$HOME/.local/bin/claude-master"
     install_schedule_service integrations/muxscope-schedule.service

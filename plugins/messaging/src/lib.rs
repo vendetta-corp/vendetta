@@ -1,13 +1,20 @@
+//! Telegram and Discord messaging for Muxscope agents. The plugin reaches the
+//! core only through its control socket.
+
+mod backend;
+pub mod config;
 mod discord;
 mod discord_components;
 mod photo_cache;
 mod presentation;
 mod questions;
 mod replies;
-pub(crate) mod router;
-pub(crate) mod telegram;
+pub mod router;
+mod speech;
+mod telegram;
+mod transcription;
 
-use crate::credentials::TokenSource;
+use muxscope_credentials::TokenSource;
 
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -55,19 +62,19 @@ fn utf16_tail(text: &str, limit: usize) -> &str {
 
 pub(crate) const MAX_DOCUMENT_BYTES: usize = 20 * 1024 * 1024;
 
+/// The plugin-owned `[plugins.messaging]` table. `command` and `enabled` are
+/// recognized by the core's supervisor.
 #[derive(Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
-    pub socket: Option<PathBuf>,
-    pub master_project: String,
-    pub(crate) master_start: Option<crate::master_start::Settings>,
-    pub sessions: crate::session_profiles::Settings,
     pub telegram: Option<TelegramSettings>,
     pub discord: Option<DiscordSettings>,
     pub(crate) transcription: Option<crate::transcription::Settings>,
     pub(crate) speech: Option<crate::speech::Settings>,
-    pub(crate) progress: crate::mcp_messages::ProgressContent,
+    pub(crate) progress: muxscope_protocol::ProgressContent,
     pub idle_timeout: IdleTimeoutSettings,
+    command: serde::de::IgnoredAny,
+    enabled: serde::de::IgnoredAny,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize)]
@@ -90,7 +97,7 @@ impl IdleTimeoutSettings {
     fn validate(&self) -> Result<()> {
         ensure!(
             self.timeout_secs > 0 && self.timeout_secs <= (i64::MAX as u64) / 1000,
-            "messaging.idle_timeout.timeout_secs must be positive and fit a millisecond timestamp"
+            "plugins.messaging.idle_timeout.timeout_secs must be positive and fit a millisecond timestamp"
         );
         Ok(())
     }
@@ -119,16 +126,9 @@ impl Settings {
     }
 }
 
-pub fn validate(settings: &Settings) -> Result<()> {
-    settings.sessions.validate()?;
+pub fn validate(settings: &Settings, master: &muxscope_protocol::Master) -> Result<()> {
+    master.validate()?;
     settings.idle_timeout.validate()?;
-    if let Some(start) = &settings.master_start {
-        start.validate()?;
-        ensure!(
-            !settings.master_project.trim().is_empty(),
-            "messaging.master_start requires messaging.master_project"
-        );
-    }
     if let Some(transcription) = &settings.transcription {
         crate::transcription::validate(transcription)?;
     }
@@ -137,17 +137,17 @@ pub fn validate(settings: &Settings) -> Result<()> {
     }
     if settings.enabled() {
         ensure!(
-            settings
+            master
                 .socket
                 .as_ref()
                 .is_some_and(|path| path.is_absolute()),
-            "messaging.socket must be an absolute tmux socket path"
+            "master.socket must be an absolute tmux socket path"
         );
     }
     if let Some(telegram) = &settings.telegram {
         ensure!(
             telegram.owner_id > 0,
-            "messaging.telegram.owner_id must be positive"
+            "plugins.messaging.telegram.owner_id must be positive"
         );
         telegram.token.validate()?;
     }
@@ -162,12 +162,12 @@ pub fn validate(settings: &Settings) -> Result<()> {
                 value
                     .parse::<u64>()
                     .is_ok_and(|id| id > 0 && id.to_string() == *value),
-                "messaging.discord.{field} must be a canonical positive Discord ID string"
+                "plugins.messaging.discord.{field} must be a canonical positive Discord ID string"
             );
         }
         ensure!(
             discord.category_id != discord.channel_id,
-            "messaging.discord.category_id and channel_id must be distinct"
+            "plugins.messaging.discord.category_id and channel_id must be distinct"
         );
         discord.token.validate()?;
     }
@@ -384,7 +384,7 @@ pub(crate) trait Transport: Send {
         message: &Rendered,
     ) -> Result<()>;
     fn clear_keyboard(&mut self, destination: &Destination, message_id: &str) -> Result<()>;
-    fn download(&mut self, photo: &RemotePhoto) -> Result<crate::media::Image>;
+    fn download(&mut self, photo: &RemotePhoto) -> Result<muxscope_media::Image>;
     /// Return original bytes only; metadata is untrusted and errors must be sanitized.
     fn download_document(&mut self, _document: &RemoteDocument) -> Result<Vec<u8>> {
         anyhow::bail!("Document downloads are not supported by this transport")
@@ -395,7 +395,7 @@ pub(crate) trait Transport: Send {
     fn send_image(
         &mut self,
         destination: &Destination,
-        image: &crate::media::Image,
+        image: &muxscope_media::Image,
         caption: Option<&str>,
     ) -> Result<()>;
     fn answer_callback(&mut self, id: &str, text: &str) -> Result<()>;
@@ -409,6 +409,7 @@ pub(crate) trait Transport: Send {
     fn request_reply(&mut self, destination: &Destination, text: &str) -> Result<String>;
 }
 
+use backend::Backend;
 use std::{
     sync::{
         Arc,
@@ -418,7 +419,7 @@ use std::{
     time::Duration,
 };
 
-pub(crate) struct Runtime {
+pub struct Runtime {
     stop: Arc<AtomicBool>,
     workers: Vec<Worker>,
 }
@@ -428,12 +429,12 @@ struct Worker {
     thread: JoinHandle<()>,
 }
 
-enum Backend {
+enum Platform {
     Telegram(TelegramSettings),
     Discord(DiscordSettings),
 }
 
-impl Backend {
+impl Platform {
     fn name(&self) -> &'static str {
         match self {
             Self::Telegram(_) => "telegram",
@@ -449,71 +450,95 @@ impl Backend {
     }
 }
 
+/// Everything one running plugin needs besides its own settings table.
+pub struct Options {
+    pub settings: Settings,
+    pub master: muxscope_protocol::Master,
+    pub personal_hub: bool,
+    pub default_provider: muxscope_protocol::Provider,
+    /// The notification state directory holding router checkpoints.
+    pub directory: PathBuf,
+    /// The core's control socket.
+    pub control: PathBuf,
+}
+
 impl Runtime {
-    pub(crate) fn start(settings: Settings, directory: PathBuf) -> Result<Option<Self>> {
-        validate(&settings)?;
+    pub fn start(options: Options) -> Result<Option<Self>> {
+        let Options {
+            settings,
+            master,
+            personal_hub,
+            default_provider,
+            directory,
+            control,
+        } = options;
+        validate(&settings, &master)?;
         if !settings.enabled() {
             return Ok(None);
         }
-        let socket = settings.socket.expect("validated messaging socket");
         let mut runtime = Self {
             stop: Arc::new(AtomicBool::new(false)),
             workers: Vec::new(),
         };
-        let backends = settings
+        let platforms = settings
             .telegram
-            .map(Backend::Telegram)
+            .map(Platform::Telegram)
             .into_iter()
-            .chain(settings.discord.map(Backend::Discord));
-        for backend in backends {
+            .chain(settings.discord.map(Platform::Discord));
+        for platform in platforms {
             let health = Arc::new(AtomicU8::new(0));
             let shutdown = runtime.stop.clone();
             let status = health.clone();
             let directory = directory.clone();
-            let socket = socket.clone();
+            let control = control.clone();
             let transcription = settings.transcription.clone();
             let speech = settings.speech.clone();
             let progress = settings.progress;
-            let master_project = settings.master_project.clone();
-            let master_start = settings.master_start.clone();
-            let sessions = settings.sessions.clone();
+            let master = master.clone();
             let idle_timeout = settings.idle_timeout;
-            let name = backend.name();
+            let name = platform.name();
             let thread = thread::Builder::new()
                 .name(format!("messaging-{name}"))
                 .spawn(move || {
                     while !shutdown.load(Ordering::Acquire) {
-                        let connected = (|| -> Result<router::Router> {
-                            let transport = backend.connect(shutdown.clone())?;
+                        let connected = (|| -> Result<(router::Router, Backend)> {
+                            let transport = platform.connect(shutdown.clone())?;
                             let path = directory.join(format!(
                                 "messaging-{}-{}-{}.json",
                                 transport.platform(), transport.account(), transport.owner()
                             ));
-                            let control = crate::mcp_control::Control::new(
-                                crate::tmux::Tmux::new(Some(socket.clone()))?
-                            );
+                            let backend = Backend::Client(Arc::new(
+                                muxscope_protocol::Client::connect(&control, "messaging")?
+                            ));
                             let transcriber = transcription.as_ref()
                                 .map(crate::transcription::create).transpose()?;
-                            let mut router = router::Router::new(path, control, transport,
-                                master_project.clone(), shutdown.clone(), transcriber)?;
-                            router.configure_personal_hub(crate::personal_hub::load_config()?, socket.clone());
+                            let mut router = router::Router::open(path, backend.clone(), transport,
+                                master.project.clone(), shutdown.clone(), transcriber)?;
+                            router.configure_personal_hub(personal_hub);
+                            router.configure_default_provider(default_provider);
                             router.configure_speech(speech.as_ref()
                                 .map(crate::speech::create).transpose()?);
                             router.configure_progress(progress);
-                            router.configure_master_start(master_start.clone());
-                            router.configure_sessions(sessions.clone());
+                            router.configure_master_start(master.start.clone());
+                            router.configure_sessions(master.sessions.clone());
                             router.configure_idle_timeout(idle_timeout);
-                            Ok(router)
+                            Ok((router, backend))
                         })();
                         match connected {
-                            Ok(mut router) => {
-                                while !shutdown.load(Ordering::Acquire) {
+                            Ok((mut router, backend)) => {
+                                // A lost control connection cannot recover: reconnect with
+                                // a fresh router, which reloads its durable checkpoint.
+                                while !shutdown.load(Ordering::Acquire) && !backend.closed() {
                                     let next = if router.tick().is_ok() { 1 } else { 2 };
                                     if status.swap(next, Ordering::Release) != next && next == 2 {
                                         eprintln!("{name} messaging unavailable or blocked; preserving delivery checkpoints");
                                     }
                                     thread::park_timeout(Duration::from_millis(500));
                                 }
+                                if status.swap(2, Ordering::Release) != 2 {
+                                    eprintln!("{name} messaging lost its control connection; preserving delivery checkpoints");
+                                }
+                                thread::park_timeout(Duration::from_secs(5));
                             }
                             Err(_) => {
                                 if status.swap(2, Ordering::Release) != 2 {
@@ -529,13 +554,13 @@ impl Runtime {
         Ok(Some(runtime))
     }
 
-    pub(crate) fn status(&self) -> &str {
+    pub fn status(&self) -> &'static str {
         if self
             .workers
             .iter()
             .any(|worker| worker.health.load(Ordering::Acquire) == 2)
         {
-            "unavailable or blocked"
+            "unavailable"
         } else if self
             .workers
             .iter()
@@ -564,47 +589,52 @@ impl Drop for Runtime {
 mod tests {
     use super::*;
 
-    fn discord_settings() -> Settings {
-        Settings {
-            socket: Some("/tmp/muxscope-discord-test.sock".into()),
-            discord: Some(DiscordSettings {
-                owner_id: "123456789012345678".into(),
-                guild_id: "234567890123456789".into(),
-                category_id: "456789012345678901".into(),
-                channel_id: "345678901234567890".into(),
-                token: TokenSource::Env {
-                    env: "MUXSCOPE_DISCORD_TEST_TOKEN".into(),
-                },
-            }),
-            ..Settings::default()
-        }
+    fn discord_settings() -> (Settings, muxscope_protocol::Master) {
+        (
+            Settings {
+                discord: Some(DiscordSettings {
+                    owner_id: "123456789012345678".into(),
+                    guild_id: "234567890123456789".into(),
+                    category_id: "456789012345678901".into(),
+                    channel_id: "345678901234567890".into(),
+                    token: TokenSource::Env {
+                        env: "MUXSCOPE_DISCORD_TEST_TOKEN".into(),
+                    },
+                }),
+                ..Settings::default()
+            },
+            muxscope_protocol::Master {
+                socket: Some("/tmp/muxscope-discord-test.sock".into()),
+                ..Default::default()
+            },
+        )
     }
 
     #[test]
     fn discord_configuration_requires_exact_scope_and_valid_token_source() {
-        let mut settings = discord_settings();
-        validate(&settings).unwrap();
-        settings.socket = None;
-        assert!(validate(&settings).is_err());
-        settings.socket = Some("relative.sock".into());
-        assert!(validate(&settings).is_err());
-        settings = discord_settings();
+        let (mut settings, mut master) = discord_settings();
+        validate(&settings, &master).unwrap();
+        master.socket = None;
+        assert!(validate(&settings, &master).is_err());
+        master.socket = Some("relative.sock".into());
+        assert!(validate(&settings, &master).is_err());
+        (settings, master) = discord_settings();
         for id in ["0", "-1", "01", "../123", "18446744073709551616"] {
             settings.discord.as_mut().unwrap().channel_id = id.into();
-            assert!(validate(&settings).is_err(), "{id}");
+            assert!(validate(&settings, &master).is_err(), "{id}");
         }
-        settings = discord_settings();
+        (settings, master) = discord_settings();
         settings.discord.as_mut().unwrap().category_id = "0".into();
-        assert!(validate(&settings).is_err());
-        settings = discord_settings();
+        assert!(validate(&settings, &master).is_err());
+        (settings, master) = discord_settings();
         settings.discord.as_mut().unwrap().category_id =
             settings.discord.as_ref().unwrap().channel_id.clone();
-        assert!(validate(&settings).is_err());
-        settings = discord_settings();
+        assert!(validate(&settings, &master).is_err());
+        (settings, master) = discord_settings();
         settings.discord.as_mut().unwrap().token = TokenSource::Env {
             env: "INVALID-NAME".into(),
         };
-        assert!(validate(&settings).is_err());
+        assert!(validate(&settings, &master).is_err());
         settings.discord.as_mut().unwrap().token = TokenSource::Command {
             command: vec![
                 "pass-cli".into(),
@@ -613,37 +643,10 @@ mod tests {
                 "pass://share/item/password".into(),
             ],
         };
-        validate(&settings).unwrap();
+        validate(&settings, &master).unwrap();
         settings.discord.as_mut().unwrap().token = TokenSource::Command {
             command: Vec::new(),
         };
-        assert!(validate(&settings).is_err());
-    }
-    #[test]
-    fn master_start_is_opt_in_and_requires_explicit_directory_command_and_project() {
-        let mut settings: Settings = serde_json::from_value(serde_json::json!({})).unwrap();
-        assert!(settings.master_start.is_none());
-        let directory = tempfile::tempdir().unwrap();
-        settings.master_start = Some(crate::master_start::Settings {
-            cwd: directory.path().into(),
-            command: vec!["omp-master".into()],
-        });
-        assert!(validate(&settings).is_err());
-        settings.master_project = "master".into();
-        validate(&settings).unwrap();
-        settings.master_start.as_mut().unwrap().command.clear();
-        assert!(validate(&settings).is_err());
-        for value in [
-            serde_json::json!({"command":["omp-master"]}),
-            serde_json::json!({"cwd":directory.path()}),
-            serde_json::json!({"cwd":directory.path(),"command":["omp-master"],"prompt":"not allowed"}),
-        ] {
-            assert!(
-                serde_json::from_value::<Settings>(
-                    serde_json::json!({"master_project":"master","master_start":value})
-                )
-                .is_err()
-            );
-        }
+        assert!(validate(&settings, &master).is_err());
     }
 }

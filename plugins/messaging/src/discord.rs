@@ -3,9 +3,9 @@ use super::{
     RemoteVoice, RenameOutcome, Rendered, ReplyPhoto, StatusCreateOutcome, Transport,
 };
 use super::{discord_components as components, presentation};
-use crate::media::{Image, MAX_IMAGE_BYTES};
 use crate::transcription::{Audio, MAX_AUDIO_BYTES, MAX_AUDIO_SECONDS};
 use anyhow::{Result, anyhow, bail, ensure};
+use muxscope_media::{Image, MAX_IMAGE_BYTES};
 use serde_json::{Value, json};
 use std::{
     cell::Cell,
@@ -3267,7 +3267,7 @@ mod tests {
             guild_id: "100".into(),
             category_id: "150".into(),
             channel_id: "200".into(),
-            token: crate::credentials::TokenSource::Env {
+            token: muxscope_credentials::TokenSource::Env {
                 env: "MUXSCOPE_DISCORD_TEST_TOKEN".into(),
             },
         }

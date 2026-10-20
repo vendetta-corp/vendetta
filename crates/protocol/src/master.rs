@@ -97,3 +97,40 @@ pub struct Deletion {
     /// The recorded process is confirmed gone.
     pub process_exited: bool,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn master_start_is_opt_in_and_requires_explicit_directory_command_and_project() {
+        let mut master: Master = serde_json::from_value(serde_json::json!({})).unwrap();
+        assert!(master.start.is_none());
+        master.validate().unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        master.start = Some(MasterStart {
+            cwd: directory.path().into(),
+            command: vec!["omp-master".into()],
+        });
+        assert!(master.validate().is_err());
+        master.project = "master".into();
+        master.validate().unwrap();
+        master.start.as_mut().unwrap().command.clear();
+        assert!(master.validate().is_err());
+        for value in [
+            serde_json::json!({"command":["omp-master"]}),
+            serde_json::json!({"cwd":directory.path()}),
+            serde_json::json!({"cwd":directory.path(),"command":["omp-master"],"prompt":"not allowed"}),
+        ] {
+            assert!(
+                serde_json::from_value::<Master>(
+                    serde_json::json!({"project":"master","start":value})
+                )
+                .is_err()
+            );
+        }
+        assert!(
+            serde_json::from_value::<Master>(serde_json::json!({"master_project":"x"})).is_err()
+        );
+    }
+}
