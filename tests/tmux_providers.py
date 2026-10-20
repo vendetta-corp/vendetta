@@ -33,7 +33,7 @@ with tempfile.TemporaryDirectory(prefix='muxscope-providers-') as temporary:
     config = temp / 'config.toml'
     config.write_text('icons = "text"\nview = "agents"\nrefresh_ms = 250\n'
                       'large_openai_icon = false\nlarge_pi_icon = false\n'
-                      '[preview]\nenabled = false\n[tabs]\nrefresh_ms = 250\n')
+                      '[preview]\nenabled = false\n')
     fixture = temp / 'agent.py'
     fixture.write_text('''import ctypes, sys, time
 ctypes.CDLL(None).prctl(15, sys.argv[1].encode(), 0, 0, 0)
@@ -43,7 +43,7 @@ while True:
 ''')
     providers = ('codex', 'omp', 'claude', 'opencode', 'gemini', 'aider')
     panes = {}
-    tab_command = None
+    tab_command = worker = None
     try:
         for provider in providers:
             args = ('-f', '/dev/null', 'new-session', '-d', '-s', 'providers', '-x', '160', '-y', '45') if not panes else ('new-window', '-d', '-t', 'providers:')
@@ -119,6 +119,12 @@ while True:
         tmux('send-keys', '-t', chooser, 'q')
         wait_for(lambda: chooser not in tmux('list-panes', '-a', '-F', '#{pane_id}').splitlines(), 'chooser did not close')
 
+        with config.open('a') as handle:
+            handle.write(f'[master]\nsocket = "{socket}"\n[plugins.tabs]\n')
+        notify = [*base, 'notify']
+        with (temp / 'worker.log').open('w') as log:
+            worker = subprocess.Popen([*notify, 'run'], env=ENV, stdout=log, stderr=log)
+        wait_for(lambda: 'plugins: tabs=running' in subprocess.run([*notify, 'status'], env=ENV, capture_output=True, text=True).stdout, 'tabs plugin did not start')
         tab_command = [*base, 'tabs']
         subprocess.check_call([*tab_command, 'start'], env=ENV)
         for provider, badge in (('claude', 'Claude'), ('opencode', 'OpenCode'), ('gemini', 'Gemini'), ('aider', 'Aider')):
@@ -130,5 +136,8 @@ while True:
     finally:
         if tab_command:
             subprocess.run([*tab_command, 'stop'], env=ENV, capture_output=True, timeout=5)
+        if worker:
+            subprocess.run([*base, 'notify', 'stop'], env=ENV, capture_output=True, timeout=45)
+            worker.wait(timeout=10)
         subprocess.run(['tmux', '-L', SERVER, 'detach-client', '-a'], env=ENV, capture_output=True, timeout=5)
         subprocess.run(['tmux', '-L', SERVER, 'kill-server'], env=ENV, capture_output=True, timeout=5)

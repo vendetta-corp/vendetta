@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Exercise worker supervision of the real muxscope-messaging plugin on owned state.
+"""Exercise worker supervision of the real messaging, HUD, and tab plugins on owned state.
 
 After cargo build --release --locked:
     python3 tests/plugin_supervision.py
-No credentials, network, or tmux server are used: the plugin has no platform
-configured, so it only connects, reports health, and waits.
+No credentials, network, or tmux server are used: the messaging plugin has no
+platform configured and the HUD and tab plugins stay disabled, so they only
+connect, report health, and wait.
 """
 import argparse
 import os
@@ -37,10 +38,10 @@ def children(pid):
     return found
 
 
-def plugin_of(worker):
+def plugin_of(worker, name='messaging'):
     for child in children(worker):
         try:
-            if b'muxscope-messaging' in Path(f'/proc/{child}/cmdline').read_bytes():
+            if f'muxscope-{name}'.encode() in Path(f'/proc/{child}/cmdline').read_bytes():
                 return child
         except OSError:
             pass
@@ -51,7 +52,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--binary', type=Path, default=ROOT / 'target/release/muxscope')
     binary = parser.parse_args().binary.resolve(strict=True)
-    assert (binary.parent / 'muxscope-messaging').is_file(), 'Build muxscope-messaging beside muxscope'
+    for name in ('messaging', 'hud', 'tabs'):
+        assert (binary.parent / f'muxscope-{name}').is_file(), f'Build muxscope-{name} beside muxscope'
     with tempfile.TemporaryDirectory(prefix='muxscope-plugin-supervision-', dir='/tmp') as temporary:
         root = Path(temporary)
         env = dict(os.environ)
@@ -63,7 +65,7 @@ def main():
         (Path(env['XDG_CONFIG_HOME']) / 'muxscope').mkdir()
         socket = root / 'tmux.sock'
         (Path(env['XDG_CONFIG_HOME']) / 'muxscope/config.toml').write_text(
-            f'[master]\nsocket = "{socket}"\n[plugins.messaging]\n')
+            f'[master]\nsocket = "{socket}"\n[plugins.messaging]\n[plugins.hud]\n[plugins.tabs]\n')
         command = [str(binary), '--socket', str(socket), 'notify']
         log = (root / 'worker.log').open('w')
 
@@ -77,16 +79,24 @@ def main():
 
         worker = start()
         try:
-            wait_for(lambda: 'plugins: messaging=running' in status(), 'Plugin did not report running')
+            wait_for(lambda: all(f'{name}=running' in status() for name in ('hud', 'messaging', 'tabs')), 'Plugin did not report running')
             first = wait_for(lambda: plugin_of(worker.pid), 'Plugin process not found')
-            print('PASS worker supervises muxscope-messaging and reports its health')
+            print('PASS worker supervises muxscope-messaging, muxscope-hud, and muxscope-tabs and reports their health')
+
+            presenter = wait_for(lambda: plugin_of(worker.pid, 'hud'), 'HUD plugin process not found')
+            os.kill(presenter, signal.SIGKILL)
+            wait_for(lambda: (p := plugin_of(worker.pid, 'hud')) and p != presenter,
+                     'HUD plugin was not restarted')
+            wait_for(lambda: all(f'{name}=running' in status() for name in ('hud', 'messaging', 'tabs')),
+                     'Restarted HUD plugin did not report running')
+            print('PASS a killed presentation plugin is restarted without disturbing the others')
 
             os.kill(first, signal.SIGKILL)
             wait_for(lambda: 'messaging=unavailable' in status() or 'messaging=starting' in status(),
                      'Killed plugin was not reported')
             second = wait_for(lambda: (p := plugin_of(worker.pid)) and p != first and p,
                               'Plugin was not restarted')
-            wait_for(lambda: 'plugins: messaging=running' in status(), 'Restarted plugin did not report running')
+            wait_for(lambda: all(f'{name}=running' in status() for name in ('hud', 'messaging', 'tabs')), 'Restarted plugin did not report running')
             print('PASS an exited plugin is reported unavailable, restarted with backoff, and trusted again')
 
             stopped = subprocess.run(command + ['stop'], env=env, capture_output=True,
@@ -97,7 +107,7 @@ def main():
             print('PASS clean worker stop ends the plugin')
 
             worker = start()
-            wait_for(lambda: 'plugins: messaging=running' in status(), 'Plugin did not report running')
+            wait_for(lambda: all(f'{name}=running' in status() for name in ('hud', 'messaging', 'tabs')), 'Plugin did not report running')
             orphan = wait_for(lambda: plugin_of(worker.pid), 'Plugin process not found')
             worker.kill()
             worker.wait()

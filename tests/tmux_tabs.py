@@ -9,6 +9,7 @@ import tempfile
 import time
 
 BINARY = Path(__file__).resolve().parents[1] / 'target/release/muxscope'
+PLUGIN = BINARY.with_name('muxscope-tabs')
 SERVER = f'muxscope-tabs-{os.getpid()}'
 OUTER = SERVER + '-capture'
 ENV = {**os.environ, 'TERM': 'xterm-256color'}
@@ -60,7 +61,9 @@ with tempfile.TemporaryDirectory(prefix='muxscope-tabs-') as temporary:
     temp = Path(temporary)
     ENV.update(XDG_STATE_HOME=str(temp / 'state'), XDG_RUNTIME_DIR=str(temp / 'runtime'))
     config = temp / 'config.toml'
-    config.write_text('icons = "text"\n[tabs]\nrefresh_ms = 250\ntitle_width = 100\n')
+
+    def write_config(icons='text', width=100):
+        config.write_text(f'icons = "{icons}"\n[master]\nsocket = "{socket}"\n[plugins.tabs]\ntitle_width = {width}\n')
     fixture = temp / 'agent.py'
     fixture.write_text('''import ctypes, pathlib, sys, time
 ctypes.CDLL(None).prctl(15, sys.argv[1].encode(), 0, 0, 0)
@@ -74,7 +77,7 @@ while True:
             last = title
     time.sleep(.05)
 ''')
-    command = None
+    command = worker = notify = None
     try:
         first = tmux('-f', '/dev/null', 'new-session', '-d', '-s', 'alpha', '-x', '200', '-y', '35',
                      '-n', 'Original', '-P', '-F', '#{pane_id}', 'python3', str(fixture), 'codex', 'First task', str(temp / 'title.txt'))
@@ -115,7 +118,12 @@ while True:
             return tmux('display-message', '-p', '-t', target, '#{@muxscope-tab-label}')
 
         socket = tmux('display-message', '-p', '#{socket_path}')
+        write_config()
         command = [str(BINARY), '--socket', socket, '--config', str(config), 'tabs']
+        notify = [str(BINARY), '--socket', socket, '--config', str(config), 'notify']
+        with (temp / 'worker.log').open('w') as log:
+            worker = subprocess.Popen([*notify, 'run'], env=ENV, stdout=log, stderr=log)
+        wait_for(lambda: 'plugins: tabs=running' in subprocess.run([*notify, 'status'], env=ENV, capture_output=True, text=True).stdout, 'tabs plugin did not start')
         wait_for(lambda: 'Original' in screen() and 'Shell tab' in screen(), 'status bar did not attach')
         before = tmux('list-windows', '-a', '-F', '#{window_id}:#{window_name}:#{automatic-rename}:#{window_layout}')
         subprocess.check_call([*command, 'start'], env=ENV)
@@ -166,7 +174,7 @@ while True:
         wait_for(lambda: 'Another task' not in label(second), 'closed pane left stale agent')
         tmux('respawn-pane', '-k', '-t', second, 'sleep', '300')
         wait_for(lambda: label(second) == '', 'exited agent did not restore ordinary label')
-        config.write_text('icons = "nerd"\n[tabs]\nrefresh_ms = 250\ntitle_width = 8\n')
+        write_config('nerd', 8)
         wait_for(lambda: '\uec81' in label(first) and 'Literal…' in label(first), 'config width/icons did not reload')
         print('PASS multiple agents, pane closure/respawn, configurable truncation and Nerd Font icons')
 
@@ -177,7 +185,12 @@ while True:
         wait_for(lambda: '\uec81' in label(first), 'restart failed')
         subprocess.check_call([*command, 'stop'], env=ENV)
         wait_for(lambda: label(first) == '', 'restarted monitor did not stop')
-        print('PASS repeated start, stop cleanup, restart, preserved status formats')
+        subprocess.check_call([*command, 'start'], env=ENV)
+        wait_for(lambda: '\uec81' in label(first), 'restart before worker stop failed')
+        subprocess.check_call([*notify, 'stop'], env=ENV, timeout=45)
+        worker.wait(timeout=10)
+        wait_for(lambda: label(first) == '', 'worker stop did not clear labels')
+        print('PASS repeated start, stop cleanup, restart, worker-stop cleanup, preserved status formats')
     except Exception:
         print('Rendered status:', screen().splitlines()[-1])
         print('Published label:', label(first))
@@ -185,6 +198,9 @@ while True:
     finally:
         if command:
             subprocess.run([*command, 'stop'], env=ENV, capture_output=True, timeout=5)
+        if worker:
+            subprocess.run([*notify, 'stop'], env=ENV, capture_output=True, timeout=45)
+            worker.wait(timeout=10)
         subprocess.run(['tmux', '-L', SERVER, 'detach-client', '-a'], env=ENV, capture_output=True, timeout=5)
         for server in (OUTER, SERVER):
             subprocess.run(['tmux', '-L', server, 'kill-server'], env=ENV, capture_output=True, timeout=5)
