@@ -28,9 +28,64 @@ use std::{
 };
 
 const QUEUE: usize = 256;
+const HEALTH_STATES: [&str; 3] = ["starting", "running", "unavailable"];
 const SCAN_INTERVAL: Duration = Duration::from_millis(250);
 /// Transcript lookups walk provider directories; retry misses slowly.
 const RESOLVE_RETRY: Duration = Duration::from_secs(10);
+
+/// Plugin processes the worker spawned, by pid and Linux process start time,
+/// and the health each reported. A pid alone is never trusted.
+#[derive(Clone, Default)]
+pub(crate) struct Supervision {
+    trusted: Arc<Mutex<HashMap<(u32, String), String>>>,
+    health: Arc<Mutex<HashMap<String, String>>>,
+}
+
+#[allow(dead_code)]
+impl Supervision {
+    pub(crate) fn trust(&self, plugin: &str, pid: u32, start: String) {
+        self.trusted
+            .lock()
+            .unwrap()
+            .insert((pid, start), plugin.to_owned());
+    }
+
+    pub(crate) fn revoke(&self, pid: u32, start: &str) {
+        self.trusted
+            .lock()
+            .unwrap()
+            .remove(&(pid, start.to_owned()));
+    }
+
+    /// The plugin name for a live peer, or none for any other process.
+    fn plugin(&self, pid: u32) -> Option<String> {
+        let start = crate::codex::process_start(pid);
+        if start.is_empty() {
+            return None;
+        }
+        self.trusted.lock().unwrap().get(&(pid, start)).cloned()
+    }
+
+    pub(crate) fn report(&self, plugin: &str, state: &str) -> Result<()> {
+        ensure!(
+            HEALTH_STATES.contains(&state),
+            "Health must be starting, running, or unavailable"
+        );
+        self.health
+            .lock()
+            .unwrap()
+            .insert(plugin.to_owned(), state.to_owned());
+        Ok(())
+    }
+
+    pub(crate) fn health(&self, plugin: &str) -> Option<String> {
+        self.health.lock().unwrap().get(plugin).cloned()
+    }
+
+    pub(crate) fn forget_health(&self, plugin: &str) {
+        self.health.lock().unwrap().remove(plugin);
+    }
+}
 
 struct Subscriber {
     topics: HashSet<Topic>,
@@ -76,11 +131,20 @@ pub(crate) struct Server {
 }
 
 impl Server {
-    pub(crate) fn start(tmux_socket: PathBuf) -> Result<Self> {
-        Self::bind(muxscope_protocol::socket_path(&tmux_socket)?, tmux_socket)
+    pub(crate) fn start(tmux_socket: PathBuf, supervision: Supervision) -> Result<Self> {
+        Self::bind(
+            muxscope_protocol::socket_path(&tmux_socket)?,
+            tmux_socket,
+            supervision,
+        )
     }
 
-    fn bind(path: PathBuf, tmux_socket: PathBuf) -> Result<Self> {
+    #[cfg(test)]
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
+    }
+
+    fn bind(path: PathBuf, tmux_socket: PathBuf, supervision: Supervision) -> Result<Self> {
         let directory = path.parent().context("Control socket has no directory")?;
         private_directory(directory)?;
         let lock = File::options()
@@ -110,7 +174,16 @@ impl Server {
             let (stop, connections) = (stop.clone(), connections.clone());
             thread::Builder::new()
                 .name("control-accept".into())
-                .spawn(move || accept_loop(&listener, &tmux_socket, &hub, &connections, &stop))?
+                .spawn(move || {
+                    accept_loop(
+                        &listener,
+                        &tmux_socket,
+                        &hub,
+                        &connections,
+                        &stop,
+                        &supervision,
+                    );
+                })?
         };
         Ok(Self {
             path,
@@ -119,11 +192,6 @@ impl Server {
             threads: vec![publisher, acceptor],
             _lock: lock,
         })
-    }
-
-    #[cfg(test)]
-    pub(crate) fn path(&self) -> &Path {
-        &self.path
     }
 }
 
@@ -218,6 +286,7 @@ fn accept_loop(
     hub: &Arc<Mutex<Hub>>,
     connections: &Connections,
     stop: &Arc<AtomicBool>,
+    supervision: &Supervision,
 ) {
     let mut threads: Vec<JoinHandle<()>> = Vec::new();
     for (key, stream) in (0u64..).zip(listener.incoming()) {
@@ -226,19 +295,25 @@ fn accept_loop(
         }
         threads.retain(|thread| !thread.is_finished());
         let Ok(stream) = stream else { continue };
-        if !peer(&stream).is_ok_and(|(_, uid)| uid == current_uid()) {
+        let Some((pid, _)) = peer(&stream).ok().filter(|(_, uid)| *uid == current_uid()) else {
             continue;
-        }
+        };
+        // Decided here, from the kernel-recorded peer, before any request.
+        let plugin = supervision.plugin(pid);
         let Ok(handle) = stream.try_clone() else {
             continue;
         };
         connections.lock().unwrap().insert(key, handle);
-        let (tmux_socket, hub, connections) =
-            (tmux_socket.to_path_buf(), hub.clone(), connections.clone());
+        let (tmux_socket, hub, connections, supervision) = (
+            tmux_socket.to_path_buf(),
+            hub.clone(),
+            connections.clone(),
+            supervision.clone(),
+        );
         if let Ok(thread) = thread::Builder::new()
             .name("control-connection".into())
             .spawn(move || {
-                let _ = serve(stream, &tmux_socket, &hub);
+                let _ = serve(stream, &tmux_socket, &hub, plugin.as_deref(), &supervision);
                 // Close every clone so the peer sees the end of the stream.
                 if let Some(stream) = connections.lock().unwrap().remove(&key) {
                     let _ = stream.shutdown(std::net::Shutdown::Both);
@@ -274,7 +349,13 @@ fn respond(writer: &Writer, id: u64, result: Result<Value>) -> Result<()> {
     muxscope_protocol::write_frame(&mut *writer.lock().unwrap(), &frame)
 }
 
-fn serve(stream: UnixStream, tmux_socket: &Path, hub: &Arc<Mutex<Hub>>) -> Result<()> {
+fn serve(
+    stream: UnixStream,
+    tmux_socket: &Path,
+    hub: &Arc<Mutex<Hub>>,
+    plugin: Option<&str>,
+    supervision: &Supervision,
+) -> Result<()> {
     let writer: Writer = Arc::new(Mutex::new(stream.try_clone()?));
     let mut reader = BufReader::new(stream);
     let Some(Frame::Request { id, method, params }) = muxscope_protocol::read_frame(&mut reader)?
@@ -303,7 +384,8 @@ fn serve(stream: UnixStream, tmux_socket: &Path, hub: &Arc<Mutex<Hub>>) -> Resul
             tmux_socket: tmux_socket.to_path_buf(),
         })?),
     )?;
-    let mut control = Control::new(Tmux::new(Some(tmux_socket.to_path_buf()))?);
+    let mut control =
+        Control::new(Tmux::new(Some(tmux_socket.to_path_buf()))?).supervised(plugin.is_some());
     let mut subscription: Option<(u64, JoinHandle<()>)> = None;
     let result = (|| -> Result<()> {
         while let Some(frame) = muxscope_protocol::read_frame(&mut reader)? {
@@ -319,6 +401,7 @@ fn serve(stream: UnixStream, tmux_socket: &Path, hub: &Arc<Mutex<Hub>>) -> Resul
                 }
                 "subscribe" => Err(anyhow::anyhow!("Already subscribed")),
                 "send_image" => send_image(&mut control, params),
+                "report_health" => report_health(plugin, supervision, params),
                 _ => control.call(&method, params),
             };
             respond(&writer, id, result)?;
@@ -331,6 +414,21 @@ fn serve(stream: UnixStream, tmux_socket: &Path, hub: &Arc<Mutex<Hub>>) -> Resul
         let _ = thread.join();
     }
     result
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Health {
+    state: String,
+}
+
+/// Only the supervised process itself can describe its health; the name comes
+/// from the worker's own registration, never from the request.
+fn report_health(plugin: Option<&str>, supervision: &Supervision, params: Value) -> Result<Value> {
+    let plugin = plugin.context("report_health is only available to supervised plugins")?;
+    let health: Health = serde_json::from_value(params)?;
+    supervision.report(plugin, &health.state)?;
+    Ok(json!({}))
 }
 
 #[derive(Deserialize)]
@@ -600,8 +698,12 @@ mod tests {
     fn server() -> (tempfile::TempDir, Server) {
         let directory = tempfile::tempdir().unwrap();
         let control = directory.path().join("control");
-        let server =
-            Server::bind(control.join("test.sock"), directory.path().join("no-tmux")).unwrap();
+        let server = Server::bind(
+            control.join("test.sock"),
+            directory.path().join("no-tmux"),
+            Supervision::default(),
+        )
+        .unwrap();
         (directory, server)
     }
 
@@ -614,12 +716,24 @@ mod tests {
             fs::metadata(path.parent().unwrap()).unwrap().mode() & 0o777,
             0o700
         );
-        assert!(Server::bind(path.clone(), directory.path().join("no-tmux")).is_err());
+        assert!(
+            Server::bind(
+                path.clone(),
+                directory.path().join("no-tmux"),
+                Supervision::default()
+            )
+            .is_err()
+        );
         drop(server);
         assert!(!path.exists());
         // A stale socket file from a crashed worker is replaced.
         UnixListener::bind(&path).unwrap();
-        let server = Server::bind(path.clone(), directory.path().join("no-tmux")).unwrap();
+        let server = Server::bind(
+            path.clone(),
+            directory.path().join("no-tmux"),
+            Supervision::default(),
+        )
+        .unwrap();
         Client::connect(server.path(), "test").unwrap();
     }
 
@@ -710,6 +824,54 @@ mod tests {
                 event: Event::Resync
             }]
         );
+    }
+
+    #[test]
+    fn only_registered_live_processes_are_supervised_and_report_health() {
+        let directory = tempfile::tempdir().unwrap();
+        let supervision = Supervision::default();
+        let server = Server::bind(
+            directory.path().join("control/test.sock"),
+            directory.path().join("no-tmux"),
+            supervision.clone(),
+        )
+        .unwrap();
+        let pid = std::process::id();
+        let start = crate::codex::process_start(pid);
+        let connect = || Client::connect(server.path(), "messaging").unwrap();
+        let denied = connect()
+            .call("report_health", json!({"state":"running"}))
+            .unwrap_err();
+        assert!(denied.to_string().contains("supervised"), "{denied}");
+        assert!(connect().call("deletions_list", json!({})).is_err());
+        // A pid with the wrong start time is a different process.
+        supervision.trust("messaging", pid, format!("{start}0"));
+        assert!(
+            connect()
+                .call("report_health", json!({"state":"running"}))
+                .is_err()
+        );
+        supervision.trust("messaging", pid, start.clone());
+        let client = connect();
+        client
+            .call("report_health", json!({"state":"running"}))
+            .unwrap();
+        assert_eq!(supervision.health("messaging").as_deref(), Some("running"));
+        for bad in [
+            json!({"state":"healthy"}),
+            json!({"state":"running","plugin":"x"}),
+        ] {
+            assert!(client.call("report_health", bad).is_err());
+        }
+        assert_eq!(supervision.health("messaging").as_deref(), Some("running"));
+        supervision.revoke(pid, &start);
+        assert!(
+            connect()
+                .call("report_health", json!({"state":"unavailable"}))
+                .is_err()
+        );
+        supervision.forget_health("messaging");
+        assert_eq!(supervision.health("messaging"), None);
     }
 
     #[test]
