@@ -1,6 +1,6 @@
 [workspace]
 members = ["crates/*", "plugins/*"]
-default-members = [".", "plugins/messaging"]
+default-members = [".", "plugins/messaging", "plugins/hud", "plugins/tabs"]
 
 [workspace.dependencies]
 ab_glyph = "0.2"

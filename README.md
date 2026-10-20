@@ -44,7 +44,7 @@ blindly replayed.
 Installing an upgrade does not move or restart existing agents. Relocating them
 requires a separately approved stop/resume of verified saved conversations.
 When activating an upgrade, reload MCP connections and enabled notification,
-scheduler, HUD, and tab workers; already-running processes retain their old code.
+scheduler workers, and the plugins they supervise; already-running processes retain their old code.
 
 ### Idle process timeout
 
@@ -1807,7 +1807,7 @@ not automatically forwarded through SSH.
 
 `~/.config/muxscope/config.toml` (respects `XDG_CONFIG_HOME`), read when the chooser opens. The installer creates it only if absent; existing config is preserved. Omitted fields use defaults. See [config.example.toml](config.example.toml) for every setting and shortcut, or copy it to a new config file and open it with `muxscope --config /path/to/config.toml`.
 
-TOML settings belong under the table that precedes them. Put the top-level settings first, followed by tables such as `[hud]`, `[compact]`, `[preview]`, `[history]`, and `[keys]`:
+TOML settings belong under the table that precedes them. Put the top-level settings first, followed by tables such as `[plugins.hud]`, `[compact]`, `[preview]`, `[history]`, and `[keys]`:
 
 ```toml
 view = "agents"   # all, agents, codex, omp, claude, opencode, gemini, aider
@@ -1899,7 +1899,7 @@ muxscope hud toggle
 
 The panel requires a **local Hyprland desktop and Kitty's `kitten panel`** with `--edge=none` and remote panel resizing. It follows the active terminal connected to your tmux server and hides when you switch to another application. It cannot take keyboard focus or reserve desktop space. Your tmux bar, pane layout, and zoom stay unchanged. The panel covers a small portion of terminal output; `hud stop` closes it. Alt+S opens the full chooser as usual.
 
-The panel loads your configured Kitty font and size, including settings from included files, when it opens. Omit `hud.font_family` and `hud.font_size` to inherit them, or set either for a panel-specific override.
+The panel loads your configured Kitty font and size, including settings from included files, when it opens. Omit `plugins.hud.font_family` and `plugins.hud.font_size` to inherit them, or set either for a panel-specific override.
 
 The panel hides automatically while the full Muxscope chooser is visible, including the Alt+S popup, and returns when you close it or switch away. Opening the chooser on another client, such as your phone, does not hide the local panel.
 
@@ -1921,10 +1921,15 @@ hook entries intact and avoids duplicates on config reload; use another unused
 slot if your config already assigns it. After adding the hooks to a running server,
 reload your config and run `muxscope hud start` once, or reconnect your terminal.
 
-Repeated starts share one monitor per tmux server. The monitor exits with the server. Settings reload while it runs:
+The panel is the `muxscope-hud` plugin, supervised by the `muxscope notify start`
+worker for the tmux server in `[master] socket`. Add `[plugins.hud]` to your config,
+restart the worker, and `hud start|stop|toggle` switch the panel on and off. The
+plugin learns about agents from the worker's control socket rather than scanning
+them itself, and `hud start` records the desktop it resolved for the plugin. Settings
+reload while it runs:
 
 ```toml
-[hud]
+[plugins.hud]
 enabled = true
 max_agents = 5     # 1–20, across all projects
 width_px = 640    # logical desktop pixels, 160–1600
@@ -1934,16 +1939,15 @@ width_px = 640    # logical desktop pixels, 160–1600
 margin_px = 12    # inset from the terminal corner, 0–200
 min_width = 100   # hide below this terminal width in columns
 min_height = 24   # hide below this terminal height in rows
-refresh_ms = 1000  # 250–60000
 ```
 
-The rectangle grows vertically with the number of agents, up to `max_agents`. It hides below either size threshold, when it cannot fit, or when there are no agents. It uses Nerd Font icons with text fallbacks and no activity descriptions. Settings reload while it runs. Set `enabled = false` to stop it; change it back and run `hud start` to enable it again. Remote terminals and phones can use the full Alt+S chooser; the floating panel appears only on the local desktop.
+The rectangle grows vertically with the number of agents, up to `max_agents`. It hides below either size threshold, when it cannot fit, or when there are no agents. It uses Nerd Font icons with text fallbacks and no activity descriptions. Settings reload while it runs. Set `enabled = false` to stop it; change it back and run `hud start` to enable it again (restart the worker to add or remove the plugin). Remote terminals and phones can use the full Alt+S chooser; the floating panel appears only on the local desktop.
 
-The HUD checks visibility every 200 ms, caches monitor geometry for one second, and reloads configuration once per second. Hidden panels scan agents no more often than every five seconds and request a fresh scan when visible again. Unchanged rows are not republished or redrawn. HUD and tab-monitor stop requests are checked once per second.
+The HUD checks visibility every 200 ms, caches monitor geometry for one second, and reloads configuration once per second. The panel rereads agents when the worker reports a change. Unchanged rows are not republished or redrawn. HUD and tab-monitor stop requests are checked once per second.
 
 ## Agent titles in tmux tabs
 
-`muxscope tabs start` supplies tmux tab labels using the same provider detection, titles, and colored status icons as Muxscope. It runs independently of the desktop HUD, including over SSH. Each agent contributes its provider icon, status icon, and title; multiple agents in a tab appear in pane order. Nerd Font icons follow the global `icons` setting. Titles update while the chooser is closed.
+`muxscope tabs start` supplies tmux tab labels using the same provider detection, titles, and colored status icons as Muxscope. It is the `muxscope-tabs` plugin, supervised by the same worker (`[plugins.tabs]`), and runs independently of the desktop HUD, including over SSH. Each agent contributes its provider icon, status icon, and title; multiple agents in a tab appear in pane order. Nerd Font icons follow the global `icons` setting. Titles update while the chooser is closed.
 
 Add this to `tmux.conf` for a basic tab bar, or source [integrations/tmux-tabs.conf](integrations/tmux-tabs.conf):
 
@@ -1961,12 +1965,11 @@ set -g @catppuccin_window_current_text ' #{?@muxscope-tab-label,#{@muxscope-tab-
 run-shell -b '"$HOME/.local/bin/muxscope" tabs start'
 ```
 
-Tabs without agents use the fallback after the last comma. Window names and automatic renaming remain available as usual. Use `#{@muxscope-tab-label}` directly, without `E:` re-expansion, so title text stays literal. `muxscope tabs stop` clears the labels; repeated starts keep one monitor per tmux server.
+Tabs without agents use the fallback after the last comma. Window names and automatic renaming remain available as usual. Use `#{@muxscope-tab-label}` directly, without `E:` re-expansion, so title text stays literal. `muxscope tabs stop` clears the labels; repeated starts are harmless. Labels are also cleared when the worker stops.
 
 ```toml
-[tabs]
-refresh_ms = 1000 # 250–60000; reloads while running
-title_width = 42  # 8–200 columns per title, excluding icons
+[plugins.tabs]
+title_width = 42  # 8–200 columns per title, excluding icons; reloads while running
 ```
 
 ## Compact layout

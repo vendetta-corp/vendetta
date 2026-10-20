@@ -20,8 +20,6 @@ pub struct Config {
     pub keys: crate::keys::Keys,
     pub history: History,
     pub compact: Compact,
-    pub hud: Hud,
-    pub tabs: Tabs,
     pub notifications: crate::notifications::Settings,
     pub master: muxscope_protocol::Master,
     pub plugins: std::collections::BTreeMap<String, crate::plugins::Plugin>,
@@ -208,52 +206,6 @@ impl Compact {
     }
 }
 
-#[derive(Clone, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct Hud {
-    pub enabled: bool,
-    pub max_agents: usize,
-    pub width_px: u16,
-    pub font_size: Option<f32>,
-    pub font_family: Option<String>,
-    pub margin_px: u16,
-    pub min_width: u16,
-    pub min_height: u16,
-    pub refresh_ms: u64,
-}
-
-impl Default for Hud {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            max_agents: 5,
-            width_px: 640,
-            font_size: None,
-            font_family: None,
-            margin_px: 12,
-            min_width: 100,
-            min_height: 24,
-            refresh_ms: 1000,
-        }
-    }
-}
-
-#[derive(Clone, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct Tabs {
-    pub refresh_ms: u64,
-    pub title_width: u16,
-}
-
-impl Default for Tabs {
-    fn default() -> Self {
-        Self {
-            refresh_ms: 1000,
-            title_width: 42,
-        }
-    }
-}
-
 impl Default for Config {
     fn default() -> Self {
         Self {
@@ -271,8 +223,6 @@ impl Default for Config {
             keys: crate::keys::Keys::default(),
             history: History::default(),
             compact: Compact::default(),
-            hud: Hud::default(),
-            tabs: Tabs::default(),
             notifications: crate::notifications::Settings::default(),
             master: muxscope_protocol::Master::default(),
             plugins: std::collections::BTreeMap::new(),
@@ -342,46 +292,6 @@ impl Config {
         ensure!(
             config.compact.height_threshold >= 8,
             "compact.height_threshold must be at least 8"
-        );
-        ensure!(
-            (1..=20).contains(&config.hud.max_agents),
-            "hud.max_agents must be 1..20"
-        );
-        ensure!(
-            (160..=1600).contains(&config.hud.width_px),
-            "hud.width_px must be 160..1600"
-        );
-        ensure!(
-            config
-                .hud
-                .font_size
-                .is_none_or(|size| size.is_finite() && (6.0..=36.0).contains(&size)),
-            "hud.font_size must be 6..36"
-        );
-        ensure!(
-            config
-                .hud
-                .font_family
-                .as_ref()
-                .is_none_or(|font| !font.trim().is_empty()),
-            "hud.font_family must not be empty"
-        );
-        ensure!(config.hud.margin_px <= 200, "hud.margin_px must be 0..200");
-        ensure!(
-            config.hud.min_width >= 24 && config.hud.min_height >= 8,
-            "hud.min_width must be at least 24 and hud.min_height at least 8"
-        );
-        ensure!(
-            (250..=60_000).contains(&config.hud.refresh_ms),
-            "hud.refresh_ms must be 250..60000"
-        );
-        ensure!(
-            (250..=60_000).contains(&config.tabs.refresh_ms),
-            "tabs.refresh_ms must be 250..60000"
-        );
-        ensure!(
-            (8..=200).contains(&config.tabs.title_width),
-            "tabs.title_width must be 8..200"
         );
         crate::notifications::validate(&config.notifications)?;
         config.master.validate()?;

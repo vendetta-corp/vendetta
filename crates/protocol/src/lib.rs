@@ -2,6 +2,7 @@
 
 mod agent;
 mod client;
+mod config;
 mod keys;
 mod master;
 mod messages;
@@ -14,6 +15,7 @@ mod wire;
 
 pub use agent::{AgentInfo, Placement, State};
 pub use client::{Client, Uncertain, uncertain};
+pub use config::{CONFIG_ENV, config_path};
 pub use keys::{conversation_key, process_identity, process_key, serialized_key};
 pub use master::{Deletion, DeletionState, Destination, Master, MasterStart, TopicRef};
 pub use messages::{

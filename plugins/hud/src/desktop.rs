@@ -1,126 +1,18 @@
-use crate::{config::Hud, tmux::Tmux};
-use anyhow::{Context, Result, ensure};
-use serde::Deserialize;
+//! The owned Kitty layer panel: placement over the active local terminal and
+//! its lifecycle.
+use crate::config::Hud;
+use anyhow::{Context, Result};
+use muxscope_ui_common::{
+    desktop::{Connection, Monitor, Window, descendant, query},
+    process::process_start,
+    tmux::Tmux,
+};
 use std::{
     fs,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     time::{Duration, Instant},
 };
-
-#[derive(Clone, Debug, Deserialize)]
-pub struct Connection {
-    instance: String,
-    wl_socket: String,
-}
-
-impl Connection {
-    pub fn apply(&self, command: &mut Command) {
-        command
-            .env("HYPRLAND_INSTANCE_SIGNATURE", &self.instance)
-            .env("WAYLAND_DISPLAY", &self.wl_socket);
-    }
-}
-
-fn connection(
-    instances: &[Connection],
-    signature: Option<&str>,
-    display: &str,
-) -> Result<Connection> {
-    let instances: Vec<_> = instances
-        .iter()
-        .filter(|instance| !instance.instance.is_empty() && !instance.wl_socket.is_empty())
-        .collect();
-    ensure!(!instances.is_empty(), "No running Hyprland desktop found");
-    if let Some(instance) = instances
-        .iter()
-        .find(|instance| Some(instance.instance.as_str()) == signature)
-    {
-        return Ok((*instance).clone());
-    }
-    let matching: Vec<_> = instances
-        .iter()
-        .filter(|instance| instance.wl_socket == display)
-        .collect();
-    if matching.len() == 1 {
-        return Ok((**matching[0]).clone());
-    }
-    ensure!(
-        instances.len() == 1,
-        "Multiple Hyprland desktops are running; set HYPRLAND_INSTANCE_SIGNATURE to the intended instance"
-    );
-    Ok(instances[0].clone())
-}
-
-pub fn check() -> Result<Connection> {
-    let display = std::env::var("WAYLAND_DISPLAY").unwrap_or_default();
-    ensure!(
-        !display.is_empty(),
-        "The rectangular HUD requires a local Hyprland desktop and Kitty's panel kitten"
-    );
-    // Long-lived tmux shells retain the old signature after a compositor restart.
-    // Resolve a live instance and pass its environment only to HUD subprocesses.
-    let instances = json::<Vec<Connection>>(&["-j", "instances"])?;
-    let connection = connection(
-        &instances,
-        std::env::var("HYPRLAND_INSTANCE_SIGNATURE").ok().as_deref(),
-        &display,
-    )?;
-    let mut query = Command::new("hyprctl");
-    connection.apply(&mut query);
-    json_command::<Vec<Monitor>>(query.args(["-j", "monitors"]))?;
-    ensure!(
-        Command::new("kitten")
-            .args(["panel", "--help"])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()?
-            .success(),
-        "Kitty's panel kitten is unavailable"
-    );
-    Ok(connection)
-}
-
-fn json<T: serde::de::DeserializeOwned>(args: &[&str]) -> Result<T> {
-    json_command(Command::new("hyprctl").args(args))
-}
-
-fn json_command<T: serde::de::DeserializeOwned>(command: &mut Command) -> Result<T> {
-    let output = command.output().context("Query Hyprland")?;
-    ensure!(
-        output.status.success(),
-        "Hyprland query failed: {}",
-        String::from_utf8_lossy(if output.stderr.is_empty() {
-            &output.stdout
-        } else {
-            &output.stderr
-        })
-        .trim()
-    );
-    Ok(serde_json::from_slice(&output.stdout)?)
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Window {
-    pid: u32,
-    at: [i32; 2],
-    size: [i32; 2],
-    monitor: i32,
-    hidden: bool,
-}
-
-#[derive(Deserialize)]
-struct Monitor {
-    id: i32,
-    name: String,
-    x: i32,
-    y: i32,
-    width: i32,
-    height: i32,
-    scale: f64,
-    transform: u8,
-}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Geometry {
@@ -194,31 +86,9 @@ fn geometry(
     })
 }
 
-fn descendant(mut pid: u32, ancestor: u32) -> bool {
-    if ancestor == 0 {
-        return false;
-    }
-    for _ in 0..64 {
-        if pid == ancestor {
-            return true;
-        }
-        let Ok(stat) = fs::read_to_string(format!("/proc/{pid}/stat")) else {
-            return false;
-        };
-        let parent = stat
-            .rsplit_once(')')
-            .and_then(|(_, tail)| tail.split_whitespace().nth(1))
-            .and_then(|s| s.parse::<u32>().ok());
-        let Some(parent) = parent.filter(|parent| *parent > 0 && *parent != pid) else {
-            return false;
-        };
-        pid = parent;
-    }
-    false
-}
-
 fn desired(
     tmux: &Tmux,
+    connection: &Connection,
     config: &Hud,
     rows: usize,
     choosers: &Path,
@@ -227,7 +97,7 @@ fn desired(
     if rows == 0 {
         return Ok(None);
     }
-    let window: Window = json(&["-j", "activewindow"])?;
+    let window: Window = query(Some(connection), &["-j", "activewindow"])?;
     if window.pid == 0 || window.hidden {
         return Ok(None);
     }
@@ -252,11 +122,7 @@ fn desired(
         .map(|(name, window, _)| (*name, *window))
         .collect();
     if local_clients.is_empty()
-        || muxscope_ui_common::visibility::visible(
-            &muxscope_ui_common::tmux::Tmux::new(tmux.socket.clone()),
-            choosers,
-            &visible_clients,
-        )?
+        || muxscope_ui_common::visibility::visible(tmux, choosers, &visible_clients)?
     {
         return Ok(None);
     }
@@ -264,7 +130,10 @@ fn desired(
         .as_ref()
         .is_none_or(|(updated, _)| updated.elapsed() >= Duration::from_secs(1))
     {
-        *monitors = Some((Instant::now(), json(&["-j", "monitors"])?));
+        *monitors = Some((
+            Instant::now(),
+            query(Some(connection), &["-j", "monitors"])?,
+        ));
     }
     let monitors = &monitors.as_ref().expect("monitor cache initialized").1;
     Ok(monitors
@@ -303,9 +172,16 @@ impl Panel {
         let _ = fs::remove_file(&self.socket);
     }
 
-    pub fn update(&mut self, tmux: &Tmux, config: &Hud, rows: usize) -> Result<bool> {
+    pub fn update(
+        &mut self,
+        tmux: &Tmux,
+        connection: &Connection,
+        config: &Hud,
+        rows: usize,
+    ) -> Result<bool> {
         let desired = match desired(
             tmux,
+            connection,
             config,
             rows,
             &self.data.with_extension("choosers"),
@@ -341,6 +217,7 @@ impl Panel {
             }
             self.attempted = Instant::now();
             let mut command = Command::new("kitten");
+            connection.apply(&mut command);
             // The owned desktop terminal uses colors for agent states. A CLI
             // launcher's output preferences must not disable that visual UI.
             command.env_remove("NO_COLOR");
@@ -381,18 +258,18 @@ impl Panel {
             // path; the PID-qualified proc link remains valid for its lifetime.
             command
                 .arg(format!("/proc/{}/exe", std::process::id()))
-                .arg("--socket")
-                .arg(&tmux.socket)
-                .args(["hud", "view"])
+                .arg("view")
                 .arg(&self.data)
                 .arg(std::process::id().to_string())
-                .arg(crate::codex::process_start(std::process::id()))
+                .arg(process_start(std::process::id()))
                 .stdin(Stdio::null())
                 .stdout(Stdio::null());
             self.child = Some(command.spawn().context("Open rectangular Kitty panel")?);
             self.geometry = Some(geometry);
         } else if self.geometry.as_ref() != Some(&geometry) {
-            let output = Command::new("kitten")
+            let mut resize = Command::new("kitten");
+            connection.apply(&mut resize);
+            let output = resize
                 .arg("@")
                 .arg("--to")
                 .arg(format!("unix:{}", self.socket.display()))
@@ -419,38 +296,6 @@ impl Drop for Panel {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn resolves_restarted_desktops_without_guessing_between_multiple_instances() {
-        let first = Connection {
-            instance: "current".into(),
-            wl_socket: "wayland-1".into(),
-        };
-        let second = Connection {
-            instance: "other".into(),
-            wl_socket: "wayland-2".into(),
-        };
-        let instances = [first.clone(), second];
-        assert_eq!(
-            connection(&instances, Some("current"), "old")
-                .unwrap()
-                .instance,
-            "current"
-        );
-        assert_eq!(
-            connection(&instances, Some("stale"), "wayland-2")
-                .unwrap()
-                .instance,
-            "other"
-        );
-        assert_eq!(
-            connection(&[first], Some("stale"), "old")
-                .unwrap()
-                .wl_socket,
-            "wayland-1"
-        );
-        assert!(connection(&instances, Some("stale"), "old").is_err());
-        assert!(connection(&[], None, "wayland-1").is_err());
-    }
 
     #[test]
     fn rectangle_is_inside_the_terminal_on_scaled_and_offset_monitors() {

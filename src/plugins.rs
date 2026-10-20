@@ -28,8 +28,12 @@ const POLL: Duration = Duration::from_millis(100);
 /// Time for a plugin to finish in-flight work after stdin closes and SIGTERM.
 const SHUTDOWN: Duration = Duration::from_secs(20);
 
-/// The one plugin the core knows how to find without a configured command.
+/// The plugins that ship with Muxscope, found beside the core executable
+/// without a configured command.
 pub(crate) const MESSAGING: &str = "messaging";
+pub(crate) const HUD: &str = "hud";
+pub(crate) const TABS: &str = "tabs";
+const BUILTIN: [&str; 3] = [MESSAGING, HUD, TABS];
 
 #[derive(Clone, Deserialize)]
 pub struct Plugin {
@@ -55,7 +59,7 @@ impl Plugin {
             return Ok(command.clone());
         }
         ensure!(
-            name == MESSAGING,
+            BUILTIN.contains(&name),
             "plugins.{name}.command is required for a plugin Muxscope does not ship"
         );
         Ok(vec![
@@ -79,6 +83,30 @@ pub(crate) fn enabled_plugins(config: &Config) -> impl Iterator<Item = (&String,
     config.plugins.iter().filter(|(_, plugin)| plugin.enabled)
 }
 
+/// Why `name` cannot run for the tmux server at `socket`, if it cannot: the
+/// worker supervises it only when it is enabled and the worker serves that
+/// server.
+pub(crate) fn require(config: &Config, name: &str, socket: &Path) -> Result<()> {
+    let plugin = config.plugins.get(name).with_context(|| {
+        format!("Add [plugins.{name}] to your config and restart the notification worker")
+    })?;
+    ensure!(
+        plugin.enabled,
+        "The {name} plugin is disabled by plugins.{name}.enabled in your config"
+    );
+    let served = config
+        .master
+        .socket
+        .as_deref()
+        .map(crate::managed::canonical_socket)
+        .transpose()?;
+    ensure!(
+        served.as_deref() == Some(socket),
+        "The notification worker serves plugins only for master.socket; run this against that tmux server"
+    );
+    Ok(())
+}
+
 pub fn validate(config: &Config) -> Result<()> {
     for (name, plugin) in &config.plugins {
         ensure!(
@@ -100,7 +128,7 @@ pub fn validate(config: &Config) -> Result<()> {
         }
         if plugin.enabled {
             ensure!(
-                plugin.command.is_some() || name == MESSAGING,
+                plugin.command.is_some() || BUILTIN.contains(&name.as_str()),
                 "plugins.{name}.command is required for a plugin Muxscope does not ship"
             );
         }
