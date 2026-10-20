@@ -11,8 +11,10 @@ credentials, or network is required. Optional messaging is explicitly configured
 - `src/codex.rs`: process ancestry, agent detection, transcript fallback, and shared live ranking.
 - `src/providers/`: per-provider modules (`codex`, `omp`, `claude`, `opencode`) for session roots and headers, resume arguments, transcript records, and progress; `detect` identifies provider processes; `mod.rs` dispatches by `Provider` and exposes capabilities.
 - `src/hooks.rs` and `integrations/omp.ts`: observer integrations and status records.
-- `src/hud.rs`: rectangular agent panel rendering, running-first recency, and lifecycle.
-- `src/tabs.rs`: optional tmux tab labels using the shared agent monitor.
+- `src/hud.rs` and `src/tabs.rs`: the `hud`/`tabs` start, stop, and toggle commands; they set the tmux option the plugins watch.
+- `plugins/hud`: the `muxscope-hud` plugin: panel rows, running-first recency, Kitty panel lifecycle and geometry, and the `view` renderer.
+- `plugins/tabs`: the `muxscope-tabs` plugin: optional tmux tab labels from the core's agent list.
+- `crates/ui-common`: glyphs and icon fallbacks, agent ranking, chooser visibility records, Hyprland access, runtime files, and the plugin feed shared by the chooser and presentation plugins.
 - `src/notifications.rs`: existing resident worker, desktop/ntfy delivery, plugin lifetime and status.
 - `src/control_server.rs`: the worker's private control socket, change events, and supervised-plugin authorization.
 - `src/plugins.rs`: `[plugins.*]` configuration and supervision (spawn, trust by pid and start time, restart backoff, shutdown).
@@ -25,11 +27,10 @@ credentials, or network is required. Optional messaging is explicitly configured
 - `crates/media` and `plugins/messaging/src/photo_cache.rs`: validated image bytes and private bounded input files.
 - `crates/credentials`: command/env token sources.
 - `plugins/messaging/src/transcription.rs` and `speech.rs`: transport-independent bounded audio decoding, subscription-backed transcription, and speech.
-- `src/desktop.rs`: owned Kitty layer panel, active Hyprland terminal matching, and geometry.
-- `src/visibility.rs`: chooser lifetime records and visibility per client/window.
+- `src/visibility.rs`: chooser registration and Master-key forwarding over the shared visibility records.
 - `src/history.rs`: bounded lifecycle journals, deduplication, server identity, and observed fallback.
 - `src/titles.rs`: terminal titles and Codex conversation names.
-- `src/icons.rs` and `src/graphics.rs`: glyph fallbacks and optional Kitty graphics.
+- `src/graphics.rs`: optional Kitty graphics (glyph fallbacks live in `crates/ui-common`).
 - `src/preview.rs`: terminal emulator and viewport scrolling.
 - `src/input.rs`: explicitly entered terminal input, pinned targets, and paste cleanup.
 - `src/config.rs`, `src/keys.rs`, and `config.example.toml`: configuration, shortcuts, and defaults.
@@ -224,7 +225,7 @@ credentials, or network is required. Optional messaging is explicitly configured
   not hide the panel. Ignore stale chooser records after crashes. Running agents sort
   first, then recency. Control only the owned panel through its private socket and
   close it on shutdown. Test desktop panels without changing the user's focus.
-  Inherit Kitty's configured font and size unless overridden in `[hud]`. Keep
+  Inherit Kitty's configured font and size unless overridden in `[plugins.hud]`. Keep
   the panel's own tab bar hidden and its remote-control socket private.
   Keep status colors in the owned panel; do not inherit the launcher's `NO_COLOR`.
   Panel relaunches must survive replacing the installed binary while the HUD
