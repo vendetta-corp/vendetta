@@ -682,6 +682,22 @@ impl Tmux {
         self.open(client, &target)
     }
 
+    /// Open the most recently focused live agent other than the client's pane.
+    pub fn focus_previous_agent(&self, client: Option<&str>) -> Result<()> {
+        let client = self.navigation_client(client)?;
+        let mut args = vec!["display-message", "-p"];
+        if let Some(client) = client.as_deref() {
+            args.extend(["-c", client]);
+        }
+        args.push("#{pane_id}");
+        let current = self.call(&args)?;
+        let recent = self.call(&["show-options", "-gqv", FOCUS_OPTION])?;
+        let mut panes = self.panes()?;
+        crate::codex::Monitor::default().refresh(&mut panes);
+        let target = previous_agent(&panes, &recent, current.trim())?;
+        self.open(client.as_deref(), &target)
+    }
+
     pub fn open(&self, client: Option<&str>, location: &TerminalRef) -> Result<()> {
         let client = self.navigation_client(client)?;
         let client = client.as_deref();
@@ -1359,6 +1375,22 @@ fn visible_in_clients(clients: &str, window: &str, pane: &str) -> Result<bool> {
 /// Switch to the configured project's selected terminal without choosing an agent.
 /// The exact pane running the Master agent, never merely the project's
 /// selected terminal. A linked pane prefers its membership in the project session.
+/// Pane IDs, newest first, recorded by the focus hooks in `integrations/tmux.conf`.
+const FOCUS_OPTION: &str = "@muxscope-focus";
+
+fn previous_agent(panes: &[Pane], recent: &str, current: &str) -> Result<TerminalRef> {
+    recent
+        .split_whitespace()
+        .filter(|id| *id != current)
+        .find_map(|id| {
+            panes
+                .iter()
+                .find(|pane| pane.id == id && !pane.dead && !pane.agents.is_empty())
+        })
+        .map(Pane::location)
+        .context("No previously focused agent is still running")
+}
+
 fn master_target(panes: &[Pane], project: &str) -> Result<TerminalRef> {
     let candidates: Vec<_> = panes
         .iter()
@@ -1983,6 +2015,46 @@ mod tests {
         assert!(master_target(&[master.clone(), second], "configured-master").is_err());
         master.dead = true;
         assert!(master_target(&[shell, master], "configured-master").is_err());
+    }
+
+    #[test]
+    fn previous_agent_skips_the_current_pane_shells_and_exited_agents() {
+        let agent = Agent {
+            provider: Provider::Codex,
+            title: "agent".into(),
+            pid: 100,
+            session_id: "thread".into(),
+            state: crate::codex::State::Idle,
+            detail: String::new(),
+            updated_ms: 1,
+            source: "hook".into(),
+            question_pending: false,
+        };
+        let pane = |id: &str, agent: Option<&Agent>| {
+            let mut pane = master_pane();
+            pane.id = id.into();
+            pane.agents.extend(agent.cloned());
+            pane
+        };
+        let current = pane("%1", Some(&agent));
+        let shell = pane("%2", None);
+        let mut gone = pane("%3", Some(&agent));
+        gone.dead = true;
+        let previous = pane("%4", Some(&agent));
+        let older = pane("%5", Some(&agent));
+        let panes = [current, shell, gone, previous.clone(), older];
+        let recent = "%1 %2 %1 %3 %9 %4 %5 %4";
+        assert_eq!(
+            previous_agent(&panes, recent, "%1").unwrap(),
+            previous.location()
+        );
+        // From a shell, the most recent agent is the current one's pane.
+        assert_eq!(
+            previous_agent(&panes, recent, "%2").unwrap(),
+            panes[0].location()
+        );
+        assert!(previous_agent(&panes, "%1 %2", "%1").is_err());
+        assert!(previous_agent(&panes, "", "%1").is_err());
     }
 
     #[test]

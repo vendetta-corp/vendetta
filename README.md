@@ -1626,10 +1626,19 @@ Install Muxscope on the machine running your tmux server and agents. The popup r
 bind-key -n M-s run-shell -C 'display-popup -c #{q:client_name} -E -w 95% -h 95% -T " Muxscope " -- "$HOME/.local/bin/muxscope" --socket #{q:socket_path} --client #{q:client_name}'
 bind-key -n M-d run-shell -C 'display-popup -c #{q:client_name} -E -w 95% -h 95% -T " Muxscope " -- "$HOME/.local/bin/muxscope" --socket #{q:socket_path} --client #{q:client_name} --focus history'
 bind-key -n M-A run-shell -b '"$HOME/.local/bin/muxscope" --socket #{q:socket_path} --client #{q:client_name} master-focus'
+bind-key -n M-D run-shell -b '"$HOME/.local/bin/muxscope" --socket #{q:socket_path} --client #{q:client_name} last-agent'
+set-hook -g window-pane-changed[110] 'set -gF @muxscope-focus "#{pane_id} #{=400:@muxscope-focus}"'
+set-hook -g session-window-changed[110] 'set -gF @muxscope-focus "#{pane_id} #{=400:@muxscope-focus}"'
+set-hook -g client-session-changed[110] 'set -gF @muxscope-focus "#{pane_id} #{=400:@muxscope-focus}"'
 bind-key -n M-a select-window -t :0
 ```
 
 Alt+s opens with your configured focus; Alt+d opens with history focused. Each binding passes the socket and client that pressed the key, so opening a target switches the correct terminal when several clients are attached. tmux launches the chooser directly, without a shell or intermediate launcher process. Change `M-s`, `M-d`, or `M-A` to remap a launcher; `[keys]` in Muxscope controls shortcuts inside the app.
+
+Alt+Shift+D switches between the current and previously focused live agent,
+zooming its pane like opening it from the chooser. The three hooks keep a short
+list of recently focused panes in the global `@muxscope-focus` option; panes that
+no longer host an agent are skipped.
 
 Alt+a selects the agent window at index 0 in the current tmux session, without
 switching projects or opening the chooser. The session must already have window 0.

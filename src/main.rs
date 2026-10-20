@@ -72,6 +72,8 @@ enum Action {
     MasterStart,
     /// Open the existing configured Master terminal without launching an agent.
     MasterFocus,
+    /// Open the previously focused live agent on this exact client.
+    LastAgent,
     /// Manage native UTC cron and one-time schedules and their Muxscope worker.
     Schedule {
         #[command(subcommand)]
@@ -190,6 +192,7 @@ fn main() -> Result<()> {
             }
             tmux.focus_master(client.as_deref(), &config.master.project)
         }
+        Some(Action::LastAgent) => tmux.focus_previous_agent(cli.client.as_deref()),
         Some(Action::MasterStart) => {
             anyhow::ensure!(
                 master_start::project(&tmux.socket)? == Some(config.master.project.as_str()),
