@@ -1635,7 +1635,8 @@ bind-key -n M-a select-window -t :0
 
 Alt+s opens with your configured focus; Alt+d opens with history focused. Each binding passes the socket and client that pressed the key, so opening a target switches the correct terminal when several clients are attached. tmux launches the chooser directly, without a shell or intermediate launcher process. Change `M-s`, `M-d`, or `M-A` to remap a launcher; `[keys]` in Muxscope controls shortcuts inside the app.
 
-Alt+Shift+D switches between the current and previously focused live agent,
+Alt+Shift+D switches between the current and previously focused live agent
+(the most recent other agent in HUD order before any is recorded),
 zooming its pane like opening it from the chooser. The three hooks keep a short
 list of recently focused panes in the global `@muxscope-focus` option; panes that
 no longer host an agent are skipped.
