@@ -1260,6 +1260,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "muxscope-hud"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "clap",
+ "crossterm",
+ "muxscope-protocol",
+ "muxscope-ui-common",
+ "ratatui",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml",
+]
+
+[[package]]
 name = "muxscope-media"
 version = "0.1.0"
 dependencies = [
@@ -1310,6 +1327,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "muxscope-tabs"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "muxscope-protocol",
+ "muxscope-ui-common",
+ "ratatui",
+ "serde",
+ "toml",
+]
+
+[[package]]
 name = "muxscope-ui-common"
 version = "0.1.0"
 dependencies = [
@@ -1319,6 +1349,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "toml",
 ]
 
 [[package]]

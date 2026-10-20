@@ -16,6 +16,7 @@ import termios
 import time
 
 BINARY = Path(__file__).resolve().parents[1] / 'target/release/muxscope'
+PLUGIN = BINARY.with_name('muxscope-hud')
 SERVER = f'codex-tui-muxscope-hud-{os.getpid()}'
 ENV = {**os.environ, 'TERM': 'xterm-256color'}
 ENV.pop('TMUX', None)
@@ -89,7 +90,10 @@ if sys.argv[1] == 'panel':
     (temp / 'monitors.json').write_text(json.dumps([dict(id=1, name='TEST-1', x=0, y=0, width=1920, height=1080, scale=1, transform=0)]))
     (temp / 'instances.json').write_text(json.dumps([dict(instance='test-only', wl_socket='test-only')]))
     config = temp / 'config.toml'
-    config.write_text('icons = "text"\n[hud]\nrefresh_ms = 250\n')
+    config.write_text('')
+
+    def write_config(hud=''):
+        config.write_text(f'icons = "text"\n[master]\nsocket = "{socket}"\n[plugins.hud]\n{hud}')
     fixture = temp / 'agent.py'
     fixture.write_text('''import ctypes, select, sys
 ctypes.CDLL(None).prctl(15, b"codex", 0, 0, 0)
@@ -143,6 +147,8 @@ while True:
         client_name = wait_for(lambda: tmux('list-clients', '-F', '#{client_name}'), 'no client')
         socket = tmux('display-message', '-p', '#{socket_path}')
         command = [str(BINARY), '--socket', socket, '--config', str(config), 'hud']
+        notify = [str(BINARY), '--socket', socket, '--config', str(config), 'notify']
+        write_config()
         tmux('set-option', '-g', 'status-right', 'KEEP #{session_name} ')
         tmux('set-option', '-g', 'status-right-length', '100')
         tmux('set-option', '-g', 'status-position', 'bottom')
@@ -150,9 +156,27 @@ while True:
         before = tmux('display-message', '-p', '-t', first, '#{pane_width}x#{pane_height}:#{pane_active}')
         tmux('set-option', '-g', '@muxscope-hud-enabled', '1')
         worker_binary = temp / 'muxscope'
+        plugin_binary = temp / 'muxscope-hud'
         shutil.copy2(BINARY, worker_binary)
-        with (temp / 'worker.log').open('w') as log:
-            worker = subprocess.Popen([str(worker_binary), *command[1:], 'run'], env={**ENV, 'NO_COLOR': '1'}, stdout=log, stderr=log)
+        shutil.copy2(PLUGIN, plugin_binary)
+        worker_command = [str(worker_binary), *notify[1:]]
+
+        def start_worker():
+            with (temp / 'worker.log').open('a') as log:
+                return subprocess.Popen([*worker_command, 'run'], env={**ENV, 'NO_COLOR': '1'}, stdout=log, stderr=log)
+
+        def stop_worker(process):
+            subprocess.check_call([*notify, 'stop'], env=ENV, timeout=45)
+            process.wait(timeout=10)
+
+        def plugin_pid():
+            for task in Path(f'/proc/{worker.pid}/task').glob('*/children'):
+                for child in task.read_text().split():
+                    if b'muxscope-hud' in Path(f'/proc/{child}/cmdline').read_bytes():
+                        return int(child)
+
+        worker = start_worker()
+        wait_for(lambda: 'plugins: hud=running' in subprocess.run([*notify, 'status'], env=ENV, capture_output=True, text=True).stdout, 'HUD plugin did not start')
         wait_for(lambda: len(summary()) == 3 and panels(), 'rectangle missing')
         assert [r['label'].split(' ', 1)[1] for r in summary()] == ['Recent running', 'Older running', 'Newest waiting'], summary()
         assert all(r['provider'] == 'codex' for r in summary())
@@ -183,10 +207,11 @@ while True:
 
         # Replacing the installed binary must not break a long-lived worker's
         # next panel launch. Exercise the exact executable passed to Kitty.
-        replacement = temp / 'muxscope.new'
-        shutil.copy2(BINARY, replacement)
-        replacement.replace(worker_binary)
-        assert os.readlink(f'/proc/{worker.pid}/exe').endswith(' (deleted)')
+        plugin = plugin_pid()
+        replacement = temp / 'muxscope-hud.new'
+        shutil.copy2(PLUGIN, replacement)
+        replacement.replace(plugin_binary)
+        assert os.readlink(f'/proc/{plugin}/exe').endswith(' (deleted)')
         window['pid'] = 0
         (temp / 'activewindow.json').write_text(json.dumps(window))
         wait_for(lambda: not panels(), 'panel did not hide before executable replacement check')
@@ -194,7 +219,8 @@ while True:
         (temp / 'activewindow.json').write_text(json.dumps(window))
         wait_for(panels, 'panel did not return after executable replacement')
         panel_args = panels()[0]['args']
-        renderer = panel_args[panel_args.index('--socket') - 1]
+        renderer = panel_args[panel_args.index('view') - 1]
+        assert renderer == f'/proc/{plugin}/exe', renderer
         subprocess.check_output([renderer, '--version'], env=ENV, text=True, timeout=5)
         assert worker.poll() is None
         print('PASS panel relaunch after atomic executable replacement')
@@ -202,7 +228,7 @@ while True:
         # Exercise the real renderer in an owned ordinary pane, independent of desktop availability.
         data = next((temp / 'runtime/muxscope/hud').glob('*.display.json'))
         view = tmux('new-window', '-d', '-t', 'alpha:', '-n', 'hud-render-test', '-P', '-F', '#{pane_id}',
-                    renderer, '--socket', socket, 'hud', 'view', str(data), str(os.getpid()), process_start(os.getpid()))
+                    renderer, 'view', str(data), str(os.getpid()), process_start(os.getpid()))
         tmux('set-window-option', '-t', view, 'remain-on-exit', 'on')
         tmux('resize-window', '-t', view, '-x', '60', '-y', '6')
         wait_for(lambda: 'Newest waiting' in tmux('capture-pane', '-p', '-t', view), 'renderer did not show all rows')
@@ -287,14 +313,14 @@ while True:
         records[0].update(state='approval', updated_ms=now + 1000)
         (hook_dir / f'{records[0]["pid"]}.json').write_text(json.dumps(records[0]))
         wait_for(lambda: any(r['state'] == 'approval' for r in summary()), 'hook status did not refresh')
-        config.write_text('icons = "text"\n[hud]\nmax_agents = 2\nwidth_px = 400\nrefresh_ms = 250\n')
+        write_config('max_agents = 2\nwidth_px = 400\n')
         wait_for(lambda: len(summary()) == 2 and commands('@'), 'config did not reload/reposition')
         window['at'] = [100, 100]
         (temp / 'activewindow.json').write_text(json.dumps(window))
         wait_for(lambda: 'margin-left=1288' in commands('@')[-1]['args'], 'rectangle did not follow terminal')
-        config.write_text('icons = "text"\n[hud]\nmax_agents = 2\nwidth_px = 400\nfont_size = 16\nfont_family = "DejaVu Sans Mono"\nrefresh_ms = 250\n')
+        write_config('max_agents = 2\nwidth_px = 400\nfont_size = 16\nfont_family = "DejaVu Sans Mono"\n')
         wait_for(lambda: any('font_size=16' in panel['args'] and 'font_family=DejaVu Sans Mono' in panel['args'] for panel in panels()), 'font overrides did not reload')
-        config.write_text('icons = "text"\n[hud]\nmax_agents = 2\nwidth_px = 400\nrefresh_ms = 250\n')
+        write_config('max_agents = 2\nwidth_px = 400\n')
         wait_for(lambda: any(not any(arg.startswith(('font_size=', 'font_family=')) for arg in panel['args']) for panel in panels()), 'Kitty font inheritance did not return')
         window['pid'] = 0
         (temp / 'activewindow.json').write_text(json.dumps(window))
@@ -314,9 +340,8 @@ while True:
         wait_for(lambda: len(summary()) == 2, 'rectangle did not update during zoom')
         assert tmux('display-message', '-p', '-t', first, '#{window_zoomed_flag}:#{pane_width}x#{pane_height}') == '1:160x39'
         subprocess.check_call([*command, 'stop'], env=ENV)
-        worker.wait(timeout=5)
-        assert worker.returncode == 0, (temp / 'worker.log').read_text()
-        assert not panels() and not data.exists()
+        wait_for(lambda: not panels() and not data.exists(), 'stop did not close the panel and remove its data')
+        assert worker.poll() is None, (temp / 'worker.log').read_text()
         wait_for(lambda: tmux('display-message', '-p', '-t', view, '#{pane_dead}') == '1', 'renderer did not exit after cache removal')
         assert options() == original_options
         assert tmux('display-message', '-p', '-t', first, '#{window_zoomed_flag}') == '1'
@@ -324,10 +349,12 @@ while True:
         assert before == tmux('display-message', '-p', '-t', first, '#{pane_width}x#{pane_height}:#{pane_active}')
         print('PASS zoom preservation, unchanged status options, panel/renderer cleanup')
         # An enabled flag or leftover lock file is not a running monitor.
+        stop_worker(worker)
         tmux('set-option', '-g', '@muxscope-hud-enabled', '1')
         stopped = subprocess.run([*command, 'start'], env=remote, capture_output=True, text=True)
         assert stopped.returncode != 0, 'stopped HUD incorrectly accepted headless startup'
         assert not panels() and not data.exists()
+        worker = start_worker()
         subprocess.check_call([*command, 'start'], env=stale)
         wait_for(panels, 'stale shell environment did not start a panel')
         assert all(panel['instance'] == panel['display'] == 'test-only' for panel in panels())
@@ -343,7 +370,8 @@ while True:
     finally:
         subprocess.run(['tmux', '-L', SERVER, 'set-option', '-g', '@muxscope-hud-enabled', '0'], env=ENV, capture_output=True, timeout=5)
         if worker:
-            worker.wait(timeout=5)
+            subprocess.run([*notify, 'stop'], env=ENV, capture_output=True, timeout=45)
+            worker.wait(timeout=10)
         if client:
             subprocess.run(['tmux', '-L', SERVER, 'detach-client', '-t', os.ttyname(slave)], env=ENV, capture_output=True, timeout=5)
             client.wait(timeout=5)

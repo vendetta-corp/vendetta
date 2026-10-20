@@ -2,7 +2,9 @@
 //! glyphs and colors, agent ranking, chooser visibility records, and the
 //! per-server runtime files they share.
 
+pub mod desktop;
 pub mod icons;
+pub mod plugin;
 pub mod process;
 pub mod rank;
 pub mod runtime;

@@ -1,0 +1,207 @@
+mod config;
+mod desktop;
+mod view;
+
+use anyhow::{Result, ensure};
+use clap::{Parser, Subcommand};
+use config::Loaded;
+use muxscope_protocol::AgentInfo;
+use muxscope_ui_common::{
+    desktop::{self as hyprland, Connection},
+    plugin::{Feed, terminating, watch_termination},
+    runtime::runtime_file,
+    tmux::Tmux,
+};
+use std::{
+    fs::{self, File},
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
+use view::{Display, Row};
+
+/// Toggled by `muxscope hud start|stop|toggle`.
+const ENABLED: &str = "@muxscope-hud-enabled";
+const TICK: Duration = Duration::from_millis(200);
+const CONTROL: Duration = Duration::from_secs(1);
+
+#[derive(Parser)]
+#[command(
+    name = "muxscope-hud",
+    version,
+    about = "Desktop agent panel for Muxscope; started by the notification worker"
+)]
+struct Cli {
+    /// Config file; defaults to $MUXSCOPE_CONFIG, then the Muxscope config path.
+    #[arg(long, global = true)]
+    config: Option<PathBuf>,
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Draw the contents of an owned desktop panel.
+    #[command(hide = true)]
+    View {
+        data: PathBuf,
+        parent: u32,
+        parent_start: String,
+    },
+}
+
+fn main() {
+    if let Err(error) = run() {
+        eprintln!("Error: {error:#}");
+        std::process::exit(1);
+    }
+}
+
+fn run() -> Result<()> {
+    let cli = Cli::parse();
+    match cli.command {
+        Some(Command::View {
+            data,
+            parent,
+            parent_start,
+        }) => view::view(&data, parent, &parent_start),
+        None => serve(cli.config.as_deref()),
+    }
+}
+
+fn enabled(tmux: &Tmux) -> bool {
+    tmux.call(&["show-options", "-gqv", ENABLED])
+        .is_ok_and(|value| value.trim() == "1")
+}
+
+/// A running panel for one tmux server lifetime. Dropping it closes the panel
+/// and removes its data, so the renderer exits.
+struct Active {
+    _lock: File,
+    panel: desktop::Panel,
+    data: PathBuf,
+    record: PathBuf,
+    connection: Option<Connection>,
+    connection_read: Instant,
+    agents: Vec<AgentInfo>,
+    published: Option<(Vec<Row>, String)>,
+    displayed: usize,
+    last_error: String,
+}
+
+impl Active {
+    /// `None` while another monitor holds the server's lock or tmux is away.
+    fn open(tmux: &Tmux) -> Option<Self> {
+        let lock = File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(runtime_file(tmux, "lock").ok()?)
+            .ok()?;
+        lock.try_lock().ok()?;
+        let data = runtime_file(tmux, "display.json").ok()?;
+        Some(Self {
+            _lock: lock,
+            panel: desktop::Panel::new(&data),
+            record: hyprland::record_path(tmux).ok()?,
+            data,
+            connection: None,
+            connection_read: Instant::now() - CONTROL,
+            agents: Vec::new(),
+            published: None,
+            displayed: 0,
+            last_error: String::new(),
+        })
+    }
+
+    /// The desktop that `muxscope hud start` recorded from a local terminal;
+    /// otherwise the one this process's own environment resolves.
+    fn connection(&mut self) -> Result<Connection> {
+        if self.connection_read.elapsed() >= CONTROL {
+            self.connection_read = Instant::now();
+            if let Some(recorded) = hyprland::load(&self.record) {
+                self.connection = Some(recorded);
+            }
+        }
+        if let Some(connection) = &self.connection {
+            return Ok(connection.clone());
+        }
+        let connection = hyprland::check()?;
+        self.connection = Some(connection.clone());
+        Ok(connection)
+    }
+
+    fn tick(&mut self, tmux: &Tmux, loaded: &Loaded, feed: &mut Feed) -> Result<()> {
+        if feed.dirty() {
+            match feed.agents() {
+                Ok(agents) => self.agents = agents,
+                Err(error) => eprintln!("muxscope HUD: {error:#}"),
+            }
+        }
+        let rows = view::rows(&self.agents, loaded.hud.max_agents);
+        self.displayed = rows.len();
+        let display = Display {
+            rows,
+            icons: view::icon_name(loaded.icons).into(),
+            updated_ms: chrono::Utc::now().timestamp_millis(),
+        };
+        if self
+            .published
+            .as_ref()
+            .is_none_or(|(rows, icons)| rows != &display.rows || icons != &display.icons)
+        {
+            let temporary = self.data.with_extension("tmp");
+            fs::write(&temporary, serde_json::to_vec(&display)?)?;
+            fs::rename(temporary, &self.data)?;
+            self.published = Some((display.rows, display.icons));
+        }
+        let outcome = self.connection().and_then(|connection| {
+            self.panel
+                .update(tmux, &connection, &loaded.hud, self.displayed)
+        });
+        match outcome {
+            Ok(_) => self.last_error.clear(),
+            Err(error) => {
+                let message = format!("{error:#}");
+                if message != self.last_error {
+                    eprintln!("muxscope HUD: {message}");
+                }
+                self.last_error = message;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn serve(explicit: Option<&Path>) -> Result<()> {
+    watch_termination()?;
+    let mut loaded = config::load(explicit)?;
+    let tmux = Tmux::new(&loaded.socket);
+    let mut feed = Feed::connect("hud")?;
+    let mut active: Option<Active> = None;
+    let mut checked = Instant::now() - CONTROL;
+    while !terminating() {
+        if checked.elapsed() >= CONTROL {
+            checked = Instant::now();
+            if let Ok(next) = config::load(explicit) {
+                ensure!(
+                    next.socket == loaded.socket,
+                    "master.socket changed; restart the worker"
+                );
+                loaded = next;
+            }
+            let wanted = loaded.hud.enabled && enabled(&tmux);
+            match (wanted, active.is_some()) {
+                (true, false) => active = Active::open(&tmux),
+                (false, true) => active = None,
+                _ => {}
+            }
+        }
+        feed.wait(TICK)?;
+        ensure!(!feed.closed(), "Control connection closed");
+        if let Some(current) = active.as_mut() {
+            current.tick(&tmux, &loaded, &mut feed)?;
+        }
+    }
+    Ok(())
+}

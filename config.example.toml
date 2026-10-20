@@ -238,24 +238,24 @@ poll_seconds = 3 # 1–3600, scan/debounce and reconcile in `muxscope schedule r
 # is not an OS security boundary; context/change tools expose project knowledge only.
 # Adapter uses literal argv, a 15-second deadline and 8 MiB request/response bounds.
 
-[tabs]
-# Optional tmux tab labels: muxscope tabs start (see integrations/tmux-tabs.conf).
-refresh_ms = 1000
-title_width = 42 # maximum columns per agent title, 8–200; icons stay visible
-
-[hud]
-# Optional top-right rectangle on Kitty/Hyprland: muxscope hud start.
-enabled = true
-max_agents = 5
-width_px = 640
+# Optional presentation plugins, supervised by the same `muxscope notify start` worker
+# and shown with `muxscope tabs start` / `muxscope hud start`. They read agents from the
+# worker's control socket, so each needs the [plugins.<name>] table and an absolute
+# [master] socket for the tmux server; restart notify after enabling one.
+# [plugins.tabs]
+# Optional tmux tab labels (see integrations/tmux-tabs.conf).
+# title_width = 42 # maximum columns per agent title, 8–200; icons stay visible
+#
+# [plugins.hud]
+# Optional top-right rectangle on Kitty/Hyprland.
+# max_agents = 5
+# width_px = 640
 # Omit font settings to inherit Kitty's configured font and size.
 # font_family = "Source Code Pro SemiBold"
 # font_size = 14.0
-margin_px = 12
-min_width = 100
-min_height = 24
-# Visible scan interval; hidden panels scan at most once every five seconds.
-refresh_ms = 1000
+# margin_px = 12
+# min_width = 100
+# min_height = 24
 
 [compact]
 # auto: compact below either threshold; always or never overrides size detection.
