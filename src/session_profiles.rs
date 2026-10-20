@@ -299,7 +299,7 @@ impl Store {
             snapshot.profile.validate()?;
             for session in &snapshot.sessions {
                 ensure!(
-                    crate::tmux::safe_session_id(session)
+                    crate::providers::safe_session_id(session)
                         && sessions.insert((&snapshot.socket, &snapshot.provider, session)),
                     "Invalid session profile binding"
                 );
@@ -375,7 +375,7 @@ impl Store {
         ensure!(
             matches!(provider, "omp" | "claude")
                 && token_valid(token)
-                && crate::tmux::safe_session_id(session),
+                && crate::providers::safe_session_id(session),
             "Invalid session profile binding identity"
         );
         let index = self

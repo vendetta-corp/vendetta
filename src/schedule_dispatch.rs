@@ -8,6 +8,7 @@ use crate::{
     tmux::{self, LaunchReceipt, TerminalRef, Tmux},
 };
 use anyhow::{Context, Result, bail, ensure};
+use muxscope_protocol::Provider;
 use serde_json::{Value, json};
 use std::{
     collections::HashSet,
@@ -113,10 +114,12 @@ pub(crate) fn hub_target(tmux: &Tmux, config: &crate::config::Config) -> Result<
 fn hub_schedule(master: &Value, project: &str) -> Result<Schedule> {
     let provider = field(master, "provider")?;
     let session_id = field(master, "session_id")?;
-    let session_file = if matches!(provider, "omp" | "codex" | "claude") {
+    let transcript =
+        Provider::parse(provider).filter(|p| crate::providers::supports_transcripts(*p));
+    let session_file = if let Some(kind) = transcript {
         Some(
             tmux::resolve_session_file(
-                provider,
+                kind,
                 session_id,
                 master["session_file"].as_str().map(Path::new),
             )?
@@ -130,9 +133,9 @@ fn hub_schedule(master: &Value, project: &str) -> Result<Schedule> {
     } else {
         None
     };
-    let cwd = if let Some(path) = &session_file {
+    let cwd = if let (Some(kind), Some(path)) = (transcript, &session_file) {
         let mut file = std::fs::File::open(path).context("Open exact master transcript")?;
-        tmux::session_metadata_file(&mut file, provider, session_id)
+        crate::providers::session_metadata_file(&mut file, kind, session_id)
             .context("Master transcript header changed before binding")?
             .1
     } else {
@@ -258,20 +261,23 @@ fn saved_session(schedule: &Schedule) -> Result<Option<std::path::PathBuf>> {
     let Some(id) = &schedule.session_id else {
         return Ok(None);
     };
-    ensure!(
-        matches!(schedule.provider.as_str(), "omp" | "codex" | "claude"),
-        "Cannot safely validate saved {} metadata; only exact live dispatch is supported for existing sessions",
-        schedule.provider
-    );
+    let provider =
+        Provider::parse(&schedule.provider).filter(|p| crate::providers::supports_transcripts(*p));
+    let Some(provider) = provider else {
+        bail!(
+            "Cannot safely validate saved {} metadata; only exact live dispatch is supported for existing sessions",
+            schedule.provider
+        );
+    };
     let path = tmux::resolve_session_file(
-        &schedule.provider,
+        provider,
         id,
         schedule.session_file.as_deref().map(Path::new),
     )?
     .context("The exact saved conversation is unavailable; refusing to create a replacement")?;
-    if schedule.provider == "claude" {
+    if provider == Provider::Claude {
         let mut file = std::fs::File::open(&path).context("Open exact Claude transcript")?;
-        let (_, cwd) = tmux::session_metadata_file(&mut file, "claude", id)
+        let (_, cwd) = crate::providers::session_metadata_file(&mut file, provider, id)
             .context("Claude transcript changed before scheduled resume")?;
         ensure!(
             cwd == schedule.cwd,
@@ -296,7 +302,7 @@ pub(crate) fn dispatch(tmux: &Tmux, schedule: &Schedule) -> Result<Value> {
     );
     if let Some(id) = &schedule.session_id {
         ensure!(
-            tmux::safe_session_id(id),
+            crate::providers::safe_session_id(id),
             "Existing mode requires a safe, nonempty exact session ID"
         );
     } else {

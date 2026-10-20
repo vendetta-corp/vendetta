@@ -1,40 +1,35 @@
 use anyhow::{Context, Result, ensure};
-use base64::{
-    Engine,
-    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
-};
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File, OpenOptions},
     io::{BufRead, BufReader, Read, Seek, SeekFrom},
-    os::{
-        fd::AsRawFd,
-        unix::{
-            ffi::OsStrExt,
-            fs::{MetadataExt, OpenOptionsExt},
-        },
+    os::unix::{
+        ffi::OsStrExt,
+        fs::{MetadataExt, OpenOptionsExt},
     },
     path::{Path, PathBuf},
 };
 
-use crate::tmux;
+use crate::{providers, tmux};
+use muxscope_protocol::Provider;
 
 const MAX_CURSOR_BYTES: usize = 8 * 1024;
-const MAX_SCAN_BYTES: u64 = 8 * 1024 * 1024;
+pub(crate) const MAX_SCAN_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_LINE_BYTES: usize = 16 * 1024 * 1024;
 const MAX_MESSAGES: usize = 64;
 const MAX_TEXT_BYTES: usize = 256 * 1024;
-const MAX_MESSAGE_ID_BYTES: usize = 256;
-const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
-const MAX_IMAGE_BASE64_BYTES: usize = MAX_IMAGE_BYTES.div_ceil(3) * 4;
-const MAX_IMAGES: usize = 10;
+pub(crate) const MAX_MESSAGE_ID_BYTES: usize = 256;
+pub(crate) const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
+pub(crate) const MAX_IMAGE_BASE64_BYTES: usize = MAX_IMAGE_BYTES.div_ceil(3) * 4;
+pub(crate) const MAX_IMAGES: usize = 10;
 // A full ten-image record must fit, but 64 records must not accumulate 5 GiB.
 const MAX_BATCH_IMAGE_BYTES: usize = MAX_IMAGE_BASE64_BYTES * MAX_IMAGES;
-const NOFOLLOW: i32 = 0x20000;
-const NONBLOCK: i32 = 0x800;
-const DIRECTORY: i32 = 0x10000;
+pub(crate) const NOFOLLOW: i32 = 0x20000;
+pub(crate) const NONBLOCK: i32 = 0x800;
+pub(crate) const DIRECTORY: i32 = 0x10000;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Message {
@@ -112,7 +107,10 @@ pub(crate) struct FinalReference {
 
 impl FinalReference {
     pub fn validate(&self) -> Result<()> {
-        ensure!(supports(&self.provider), "Unsupported final provider");
+        ensure!(
+            Provider::parse(&self.provider).is_some_and(providers::supports_transcripts),
+            "Unsupported final provider"
+        );
         ensure!(
             !self.session_id.is_empty()
                 && self.session_id.len() <= MAX_CURSOR_BYTES
@@ -150,6 +148,7 @@ impl FinalReference {
 /// OMP may relocate the record during an atomic rewrite, but never replace it.
 pub(crate) fn read_final(reference: &FinalReference) -> Result<String> {
     reference.validate()?;
+    let provider = Provider::parse(&reference.provider).context("Unsupported final provider")?;
     let mut file = OpenOptions::new()
         .read(true)
         .custom_flags(NOFOLLOW | NONBLOCK)
@@ -159,12 +158,11 @@ pub(crate) fn read_final(reference: &FinalReference) -> Result<String> {
     ensure!(
         metadata.is_file()
             && metadata.dev() == reference.device
-            && (reference.provider == "omp" || metadata.ino() == reference.inode),
+            && (providers::rewrites_transcripts(provider) || metadata.ino() == reference.inode),
         "Final transcript identity changed"
     );
     ensure!(
-        tmux::session_metadata_file(&mut file, &reference.provider, &reference.session_id)
-            .is_some(),
+        providers::session_metadata_file(&mut file, provider, &reference.session_id).is_some(),
         "Final transcript header does not match"
     );
     let anchored = metadata.ino() == reference.inode;
@@ -199,34 +197,19 @@ pub(crate) fn read_final(reference: &FinalReference) -> Result<String> {
         }
         let value: Value =
             serde_json::from_slice(&line).context("Invalid final transcript record")?;
-        if reference.provider == "claude" {
-            validate_claude_record(&value, &reference.session_id)?;
-        }
-        let id = if reference.provider == "codex" {
-            value["payload"]["id"]
-                .as_str()
-                .or_else(|| value["id"].as_str())
-        } else if reference.provider == "claude" {
-            value["uuid"].as_str()
-        } else {
-            value["id"].as_str()
-        };
-        let id = id
+        providers::validate_record(provider, Some(&value), &reference.session_id)?;
+        let id = providers::record_id(provider, &value)
             .filter(|id| !id.is_empty() && id.len() <= MAX_MESSAGE_ID_BYTES)
             .map(str::to_owned)
-            .unwrap_or_else(|| fallback_id(&reference.provider, offset, hash_bytes(&line)));
+            .unwrap_or_else(|| providers::fallback_id(provider, offset, hash_bytes(&line)));
         if id == reference.record_id {
             ensure!(found.is_none(), "Final record is ambiguous");
             ensure!(
-                (reference.provider == "omp" || offset == reference.offset)
+                (providers::rewrites_transcripts(provider) || offset == reference.offset)
                     && reference.record_digest(&line) == reference.digest,
                 "Final record changed"
             );
-            let (content, text_type) = if matches!(reference.provider.as_str(), "omp" | "claude") {
-                (&value["message"]["content"], "text")
-            } else {
-                (&value["payload"]["content"], "output_text")
-            };
+            let (content, text_type) = providers::final_text_blocks(provider, &value);
             let text_bytes: usize = content
                 .as_array()
                 .into_iter()
@@ -241,12 +224,16 @@ pub(crate) fn read_final(reference: &FinalReference) -> Result<String> {
             );
             // A zero text end suppresses image/blob resolution. Only the
             // existing final-only parsers can supply speech text.
-            let message = match reference.provider.as_str() {
-                "omp" => parse_omp(&value, offset, hash_bytes(&line), None, 0)?,
-                "codex" => parse_codex(&value, offset, hash_bytes(&line)),
-                "claude" => parse_claude(&value, 0)?,
-                _ => None,
-            }
+            let message = providers::parse_final(
+                provider,
+                &value,
+                &providers::ParseContext {
+                    line_start: offset,
+                    line_hash: hash_bytes(&line),
+                    blob_root: None,
+                    text_end: 0,
+                },
+            )?
             .context("Referenced record is not a final answer")?;
             ensure!(
                 !message.text.trim().is_empty() && message.text.len() <= MAX_FINAL_TEXT_BYTES,
@@ -263,15 +250,11 @@ pub(crate) fn read_final(reference: &FinalReference) -> Result<String> {
     let after = file.metadata()?;
     ensure!(
         same_blob_metadata(&metadata, &after)
-            && tmux::session_metadata_file(&mut file, &reference.provider, &reference.session_id)
+            && providers::session_metadata_file(&mut file, provider, &reference.session_id)
                 .is_some(),
         "Final transcript changed while reading"
     );
     found.context("Exact final record is unavailable")
-}
-
-pub(crate) fn supports(provider: &str) -> bool {
-    matches!(provider, "omp" | "codex" | "claude")
 }
 
 /// Reserve a reply baseline before input when OMP/Claude has no transcript yet.
@@ -285,15 +268,18 @@ pub(crate) fn prepare_input(
     let since = chrono::Utc::now().timestamp_millis();
     match read(provider, session_id, conversation, hint, None) {
         Ok(result) => Ok(result.cursor),
-        Err(error) if matches!(provider, "omp" | "claude") && missing_file(&error) => {
-            deferred_cursor(provider, session_id, conversation, since)
-        }
+        Err(error) if missing_file(&error) => match Provider::parse(provider) {
+            Some(provider) if providers::defers_baseline(provider) => {
+                deferred_cursor(provider, session_id, conversation, since)
+            }
+            _ => Err(error),
+        },
         Err(error) => Err(error),
     }
 }
 
 fn deferred_cursor(
-    provider: &str,
+    provider: Provider,
     session_id: &str,
     conversation: &str,
     since: i64,
@@ -301,7 +287,7 @@ fn deferred_cursor(
     encode_cursor(&Cursor {
         v: 2,
         conversation: conversation.into(),
-        provider: provider.into(),
+        provider: provider.to_string(),
         session_id: session_id.into(),
         path_hash: 0,
         device: 0,
@@ -331,7 +317,8 @@ pub(crate) fn read(
     hint: Option<&Path>,
     supplied_cursor: Option<&str>,
 ) -> Result<ReadResult> {
-    if !supports(provider) {
+    let Some(provider) = Provider::parse(provider).filter(|p| providers::supports_transcripts(*p))
+    else {
         return Ok(ReadResult {
             cursor: String::new(),
             messages: Vec::new(),
@@ -340,7 +327,7 @@ pub(crate) fn read(
             reset: false,
             path: None,
         });
-    }
+    };
     ensure!(
         !session_id.is_empty(),
         "Transcript requires an exact session ID"
@@ -353,13 +340,13 @@ pub(crate) fn read(
     if let Some(cursor) = &supplied {
         ensure!(
             cursor.conversation == conversation
-                && cursor.provider == provider
+                && cursor.provider == provider.as_str()
                 && cursor.session_id == session_id,
             "Cursor belongs to another conversation"
         );
     }
-    let initial_claude_baseline =
-        (provider == "claude" && supplied.is_none()).then(|| chrono::Utc::now().timestamp_millis());
+    let initial_claude_baseline = (provider == Provider::Claude && supplied.is_none())
+        .then(|| chrono::Utc::now().timestamp_millis());
     let source = (|| -> Result<_> {
         let path = tmux::resolve_session_file(provider, session_id, hint)?.ok_or_else(|| {
             std::io::Error::new(
@@ -404,7 +391,7 @@ pub(crate) fn read(
         }
         Err(error) => return Err(error),
     };
-    let header = tmux::session_metadata_file(&mut file, provider, session_id)
+    let header = providers::session_metadata_file(&mut file, provider, session_id)
         .context("Transcript header does not match this conversation")?;
     ensure!(
         header.0 == session_id,
@@ -417,9 +404,7 @@ pub(crate) fn read(
         inode: metadata.ino(),
     };
     let current_len = metadata.len();
-    let blob_root = (provider == "omp")
-        .then(|| omp_blob_root(&path, &header.1))
-        .flatten();
+    let blob_root = providers::blob_root(provider, &path, &header.1);
     let mut reset = false;
     let scan = if let Some(mut previous) = supplied {
         if previous.awaiting_user_since_ms.is_some()
@@ -440,12 +425,12 @@ pub(crate) fn read(
             && !(previous.line_hash.is_some() && previous.offset == current_len)
             && anchor(&mut file, previous.offset)? == Some(previous.anchor);
         if !positioned
-            && provider == "omp"
             && previous.path_hash == identity.path_hash
             && previous.device == identity.device
             && previous.line_hash.is_none()
             && previous.text_offset == 0
-            && let Some(offset) = recover_omp_offset(&mut file, current_len, previous.anchor)?
+            && let Some(offset) =
+                providers::recover_offset(provider, &mut file, current_len, previous.anchor)?
         {
             previous.offset = offset;
             positioned = true;
@@ -472,13 +457,13 @@ pub(crate) fn read(
         baseline(&mut file, current_len, provider)?
     };
     ensure!(
-        tmux::session_metadata_file(&mut file, provider, session_id).is_some(),
+        providers::session_metadata_file(&mut file, provider, session_id).is_some(),
         "Transcript header changed while reading"
     );
     let cursor = encode_cursor(&Cursor {
         v: 2,
         conversation: conversation.into(),
-        provider: provider.into(),
+        provider: provider.to_string(),
         session_id: session_id.into(),
         path_hash: identity.path_hash,
         device: identity.device,
@@ -558,7 +543,8 @@ pub(crate) fn read_progress(
     from_turn_start: bool,
     content: ProgressContent,
 ) -> Result<ProgressResult> {
-    if !supports(provider) {
+    let Some(provider) = Provider::parse(provider).filter(|p| providers::supports_transcripts(*p))
+    else {
         return Ok(ProgressResult {
             cursor: String::new(),
             text: String::new(),
@@ -568,7 +554,7 @@ pub(crate) fn read_progress(
             reset: false,
             path: None,
         });
-    }
+    };
     ensure!(
         !session_id.is_empty() && !conversation.is_empty(),
         "Exact progress identity required"
@@ -584,7 +570,7 @@ pub(crate) fn read_progress(
     let metadata = file.metadata()?;
     ensure!(metadata.is_file(), "Transcript is not a regular file");
     ensure!(
-        tmux::session_metadata_file(&mut file, provider, session_id).is_some(),
+        providers::session_metadata_file(&mut file, provider, session_id).is_some(),
         "Transcript header does not match this conversation"
     );
     let len = metadata.len();
@@ -593,7 +579,7 @@ pub(crate) fn read_progress(
     let previous = match previous {
         Some(mut cursor)
             if cursor.conversation == conversation
-                && cursor.provider == provider
+                && cursor.provider == provider.as_str()
                 && cursor.session_id == session_id
                 && cursor.path_hash == path_hash
                 && cursor.device == metadata.dev() =>
@@ -605,9 +591,9 @@ pub(crate) fn read_progress(
                 && anchor(&mut file, cursor.offset)? == Some(cursor.anchor)
             {
                 Some(cursor)
-            } else if provider == "omp"
-                && cursor.offset >= cursor.baseline_end
-                && let Some(offset) = recover_omp_offset(&mut file, len, cursor.anchor)?
+            } else if cursor.offset >= cursor.baseline_end
+                && let Some(offset) =
+                    providers::recover_offset(provider, &mut file, len, cursor.anchor)?
             {
                 cursor.inode = metadata.ino();
                 cursor.offset = offset;
@@ -626,7 +612,7 @@ pub(crate) fn read_progress(
             let mut cursor = ProgressCursor {
                 v: 1,
                 conversation: conversation.into(),
-                provider: provider.into(),
+                provider: provider.to_string(),
                 session_id: session_id.into(),
                 path_hash,
                 device: metadata.dev(),
@@ -665,7 +651,7 @@ pub(crate) fn read_progress(
         content,
     )?;
     ensure!(
-        tmux::session_metadata_file(&mut file, provider, session_id).is_some(),
+        providers::session_metadata_file(&mut file, provider, session_id).is_some(),
         "Transcript header changed while reading"
     );
     cursor.anchor =
@@ -710,7 +696,7 @@ fn decode_progress_cursor(value: &str) -> Result<ProgressCursor> {
 fn baseline_progress(
     file: &mut File,
     len: u64,
-    provider: &str,
+    provider: Provider,
     cursor: &mut ProgressCursor,
 ) -> Result<Option<u64>> {
     // Only baseline/recovery scans the tail. Polls read solely new bytes. If the
@@ -737,9 +723,7 @@ fn baseline_progress(
     let mut turn_start = None;
     for line in bytes[first..=last].split_inclusive(|byte| *byte == b'\n') {
         if let Ok(value) = serde_json::from_slice::<Value>(line) {
-            if provider == "claude" {
-                validate_claude_record(&value, &cursor.session_id)?;
-            }
+            providers::validate_record(provider, Some(&value), &cursor.session_id)?;
             if progress_turn(provider, &value, offset, cursor) {
                 turn_start = Some(offset);
             }
@@ -758,7 +742,7 @@ fn baseline_progress(
 fn scan_progress(
     file: &mut File,
     len: u64,
-    provider: &str,
+    provider: Provider,
     cursor: &mut ProgressCursor,
     text: &mut String,
     reset: &mut bool,
@@ -780,9 +764,7 @@ fn scan_progress(
             break;
         }
         if let Ok(value) = serde_json::from_slice::<Value>(&line) {
-            if provider == "claude" {
-                validate_claude_record(&value, &cursor.session_id)?;
-            }
+            providers::validate_record(provider, Some(&value), &cursor.session_id)?;
             // Append before applying a closing boundary: a completed OMP
             // assistant record may contain reasoning as well as its final.
             // Previously closed turns must never admit stray later records.
@@ -808,28 +790,8 @@ fn scan_progress(
 
 // Association comes from the persisted input record, never an assistant echo.
 // The scheduler still verifies ownership of the key before suppressing output.
-fn reminder_boundary(provider: &str, value: &Value) -> Option<Option<String>> {
-    let content = match provider {
-        "claude" if claude_user(value) => &value["message"]["content"],
-        "omp"
-            if value["type"] == "message"
-                && value["message"]["role"] == "user"
-                && value["message"]["synthetic"] != true =>
-        {
-            &value["message"]["content"]
-        }
-        "codex"
-            if value["type"] == "response_item"
-                && value["payload"]["type"] == "message"
-                && value["payload"]["role"] == "user" =>
-        {
-            &value["payload"]["content"]
-        }
-        "codex" if value["type"] == "event_msg" && value["payload"]["type"] == "user_message" => {
-            &value["payload"]["message"]
-        }
-        _ => return None,
-    };
+fn reminder_boundary(provider: Provider, value: &Value) -> Option<Option<String>> {
+    let content = providers::reminder_content(provider, value)?;
     let text = content.as_str().or_else(|| {
         content.as_array()?.iter().find_map(|block| {
             matches!(block["type"].as_str(), Some("text" | "input_text"))
@@ -850,7 +812,7 @@ fn reminder_boundary(provider: &str, value: &Value) -> Option<Option<String>> {
     }))
 }
 
-fn baseline_reminder(file: &mut File, len: u64, provider: &str) -> Result<Option<String>> {
+fn baseline_reminder(file: &mut File, len: u64, provider: Provider) -> Result<Option<String>> {
     let start = len.saturating_sub(MAX_SCAN_BYTES);
     file.seek(SeekFrom::Start(start))?;
     let mut reader = BufReader::new(file.take(len - start));
@@ -876,18 +838,7 @@ fn baseline_reminder(file: &mut File, len: u64, provider: &str) -> Result<Option
                 if let Some(next) = reminder_boundary(provider, &value) {
                     key = next;
                 }
-                let final_record = if provider == "omp" {
-                    value["message"]["role"] == "assistant"
-                        && matches!(
-                            value["message"]["stopReason"].as_str(),
-                            Some("stop" | "length")
-                        )
-                } else if provider == "claude" {
-                    claude_final(&value)
-                } else {
-                    value["payload"]["role"] == "assistant"
-                        && value["payload"]["phase"] == "final_answer"
-                };
+                let final_record = providers::is_final_record(provider, &value);
                 if final_record {
                     key = None;
                 }
@@ -898,132 +849,50 @@ fn baseline_reminder(file: &mut File, len: u64, provider: &str) -> Result<Option
     Ok(key)
 }
 
-fn progress_turn(provider: &str, value: &Value, offset: u64, cursor: &mut ProgressCursor) -> bool {
+fn progress_turn(
+    provider: Provider,
+    value: &Value,
+    offset: u64,
+    cursor: &mut ProgressCursor,
+) -> bool {
     if let Some(key) = reminder_boundary(provider, value) {
         cursor.reminder_key = key;
     }
-    let mut next = None;
-    match provider {
-        "claude" if claude_root(value) => {
-            if claude_user(value) {
-                next = value["uuid"].as_str().map(str::to_owned);
-            } else if claude_final(value) {
-                cursor.closed = true;
-            }
-        }
-        "omp" if value["type"] == "message" => {
-            let message = &value["message"];
-            if message["role"] == "user" && message["synthetic"] != true {
-                next = Some(format!("omp-user-{offset:016x}"));
-            } else if message["role"] == "assistant"
-                && matches!(message["stopReason"].as_str(), Some("stop" | "length"))
-            {
-                cursor.closed = true;
-            }
-        }
-        "codex" => {
-            let payload = &value["payload"];
-            if value["type"] == "turn_context"
-                || (value["type"] == "event_msg"
-                    && matches!(
-                        payload["type"].as_str(),
-                        Some("task_started" | "turn_started")
-                    ))
-            {
-                next = payload["turn_id"]
-                    .as_str()
-                    .filter(|id| !id.is_empty() && id.len() <= MAX_MESSAGE_ID_BYTES)
-                    .map(str::to_owned);
-            } else if (value["type"] == "event_msg"
-                && matches!(
-                    payload["type"].as_str(),
-                    Some("task_complete" | "task_completed" | "turn_completed" | "turn_aborted")
-                ))
-                || (value["type"] == "response_item"
-                    && payload["type"] == "message"
-                    && payload["role"] == "assistant"
-                    && payload["phase"] == "final_answer")
-            {
-                cursor.closed = true;
-            }
+    match providers::turn_event(provider, value, offset) {
+        providers::TurnEvent::Closed => cursor.closed = true,
+        providers::TurnEvent::Opened(next) if cursor.turn_id.as_ref() != Some(&next) => {
+            cursor.turn_id = Some(next);
+            cursor.closed = false;
+            return true;
         }
         _ => {}
-    }
-    if let Some(next) = next
-        && cursor.turn_id.as_ref() != Some(&next)
-    {
-        cursor.turn_id = Some(next);
-        cursor.closed = false;
-        return true;
     }
     false
 }
 
-fn append_progress(provider: &str, value: &Value, text: &mut String, selected: ProgressContent) {
-    let (blocks, text_type, thinking_type, commentary) = match provider {
-        "claude"
-            if claude_root(value)
-                && value["type"] == "assistant"
-                && value["message"]["role"] == "assistant" =>
-        {
-            let Some(blocks) = value["message"]["content"].as_array() else {
-                return;
-            };
-            let commentary = value["message"]["stop_reason"] == "tool_use";
-            if !claude_final(value) && !commentary {
-                return;
-            }
-            (blocks, "text", "thinking", commentary)
-        }
-        "omp" if value["type"] == "message" => {
-            let message = &value["message"];
-            let Some(blocks) = message["content"].as_array() else {
-                return;
-            };
-            if message["role"] != "assistant"
-                || matches!(message["stopReason"].as_str(), Some("error" | "aborted"))
-            {
-                return;
-            }
-            let completed = matches!(message["stopReason"].as_str(), Some("stop" | "length"));
-            let commentary = !completed
-                && (message["stopReason"] == "toolUse"
-                    || blocks.iter().any(|block| block["type"] == "toolCall"));
-            if !completed && !commentary {
-                return;
-            }
-            (blocks, "text", "thinking", commentary)
-        }
-        "codex" if value["type"] == "response_item" => {
-            let message = &value["payload"];
-            if message["type"] == "reasoning" {
-                let Some(blocks) = message["summary"].as_array() else {
-                    return;
-                };
-                (blocks, "", "summary_text", false)
-            } else if message["type"] == "message"
-                && message["role"] == "assistant"
-                && message["phase"] == "commentary"
-            {
-                let Some(blocks) = message["content"].as_array() else {
-                    return;
-                };
-                (blocks, "output_text", "", true)
-            } else {
-                return;
-            }
-        }
-        _ => return,
+fn append_progress(
+    provider: Provider,
+    value: &Value,
+    text: &mut String,
+    selected: ProgressContent,
+) {
+    let Some(providers::ProgressBlocks {
+        blocks,
+        text_type,
+        thinking_type,
+        thinking_field,
+        commentary,
+    }) = providers::progress_blocks(provider, value)
+    else {
+        return;
     };
     let mut commentary_started = false;
     for block in blocks {
         if selected.reasoning && !thinking_type.is_empty() && block["type"] == thinking_type {
-            let field = if matches!(provider, "omp" | "claude") {
-                "thinking"
-            } else {
-                "text"
-            };
-            if let Some(part) = block[field].as_str().filter(|part| !part.is_empty()) {
+            if let Some(part) = block[thinking_field]
+                .as_str()
+                .filter(|part| !part.is_empty())
+            {
                 append_progress_reasoning(text, part);
                 commentary_started = false;
             }
@@ -1125,7 +994,7 @@ struct Scan {
     claude_final: Option<(String, u64)>,
 }
 
-fn baseline(file: &mut File, len: u64, provider: &str) -> Result<Scan> {
+fn baseline(file: &mut File, len: u64, provider: Provider) -> Result<Scan> {
     Ok(Scan {
         messages: Vec::new(),
         offset: complete_end(file, len)?,
@@ -1141,7 +1010,7 @@ fn baseline(file: &mut File, len: u64, provider: &str) -> Result<Scan> {
 fn scan(
     file: &mut File,
     cursor: &Cursor,
-    provider: &str,
+    provider: Provider,
     len: u64,
     blob_root: Option<&Path>,
     path: &Path,
@@ -1196,20 +1065,18 @@ fn scan(
             return Ok(None);
         }
         let value = serde_json::from_slice::<Value>(&line).ok();
-        if provider == "claude" {
-            let value = value.as_ref().context("Invalid Claude transcript record")?;
-            validate_claude_record(value, &cursor.session_id)?;
-            if claude_final(value)
-                && let Some((id, digest)) = &result.claude_final
-                && value["uuid"] == id.as_str()
-            {
-                ensure!(
-                    *digest == line_hash,
-                    "Claude final UUID was reused with different content"
-                );
-                result.offset += count as u64;
-                continue;
-            }
+        providers::validate_record(provider, value.as_ref(), &cursor.session_id)?;
+        if let Some(value) = &value
+            && let Some(uuid) = providers::final_uuid(provider, value)
+            && let Some((id, digest)) = &result.claude_final
+            && uuid == id
+        {
+            ensure!(
+                *digest == line_hash,
+                "Claude final UUID was reused with different content"
+            );
+            result.offset += count as u64;
+            continue;
         }
         match value.as_ref() {
             Some(value) => {
@@ -1221,11 +1088,7 @@ fn scan(
         }
         if let Some(since) = result.awaiting_user_since_ms {
             let user = value.as_ref().is_some_and(|value| {
-                ((provider == "omp"
-                    && value["type"] == "message"
-                    && value["message"]["role"] == "user"
-                    && value["message"]["synthetic"] != true)
-                    || (provider == "claude" && claude_user(value)))
+                providers::is_user_input(provider, value)
                     && value["timestamp"]
                         .as_str()
                         .and_then(|timestamp| chrono::DateTime::parse_from_rfc3339(timestamp).ok())
@@ -1276,7 +1139,7 @@ fn scan(
             }
             let final_reference = if is_final && end == message_len {
                 let mut reference = FinalReference {
-                    provider: provider.into(),
+                    provider: provider.to_string(),
                     session_id: cursor.session_id.clone(),
                     conversation: cursor.conversation.clone(),
                     path: path.to_owned(),
@@ -1324,11 +1187,11 @@ fn scan(
             }
             if is_final {
                 result.reminder_key = None;
-                if provider == "claude" {
-                    result.claude_final = Some((
-                        value.as_ref().unwrap()["uuid"].as_str().unwrap().to_owned(),
-                        line_hash,
-                    ));
+                if let Some(uuid) = value
+                    .as_ref()
+                    .and_then(|value| providers::final_uuid(provider, value))
+                {
+                    result.claude_final = Some((uuid.to_owned(), line_hash));
                 }
             }
         } else {
@@ -1351,7 +1214,7 @@ struct ParsedMessage {
 }
 
 fn parse_message(
-    provider: &str,
+    provider: Provider,
     value: Option<&Value>,
     line_start: u64,
     line_hash: u64,
@@ -1361,19 +1224,17 @@ fn parse_message(
     let Some(value) = value else {
         return Ok(None);
     };
-    let is_tool_image = (provider == "omp"
-        && value["type"] == "message"
-        && value["message"]["role"] == "toolResult")
-        || (provider == "claude" && claude_tool_result(value));
-    let mut message = match provider {
-        "omp" if is_tool_image => {
-            parse_omp_content(value, line_start, line_hash, blob_root, text_end, false)?
-        }
-        "omp" => parse_omp(value, line_start, line_hash, blob_root, text_end)?,
-        "codex" => parse_codex(value, line_start, line_hash),
-        "claude" if is_tool_image => parse_claude_tool_images(value, text_end)?,
-        "claude" => parse_claude(value, text_end)?,
-        _ => None,
+    let context = providers::ParseContext {
+        line_start,
+        line_hash,
+        blob_root,
+        text_end,
+    };
+    let is_tool_image = providers::is_tool_result(provider, value);
+    let mut message = if is_tool_image {
+        providers::parse_tool_images(provider, value, &context)?
+    } else {
+        providers::parse_final(provider, value, &context)?
     };
     if let Some(message) = &mut message
         && !is_tool_image
@@ -1389,374 +1250,7 @@ fn parse_message(
     }))
 }
 
-// Claude's queue records are not input boundaries. Tool results are persisted
-// as user messages too; only real root text/image input opens a turn.
-fn claude_root(value: &Value) -> bool {
-    value["isSidechain"] == false
-        && value["sessionId"].as_str().is_some_and(|id| !id.is_empty())
-        && value["uuid"]
-            .as_str()
-            .is_some_and(|id| !id.is_empty() && id.len() <= MAX_MESSAGE_ID_BYTES)
-}
-
-fn claude_user(value: &Value) -> bool {
-    claude_root(value)
-        && value["type"] == "user"
-        && value["message"]["role"] == "user"
-        && value["isMeta"] != true
-        && value["isCompactSummary"] != true
-        && (value["message"]["content"].is_string()
-            || value["message"]["content"]
-                .as_array()
-                .is_some_and(|blocks| {
-                    !blocks.is_empty()
-                        && blocks
-                            .iter()
-                            .all(|block| matches!(block["type"].as_str(), Some("text" | "image")))
-                }))
-}
-
-fn claude_tool_result(value: &Value) -> bool {
-    claude_root(value)
-        && value["type"] == "user"
-        && value["message"]["role"] == "user"
-        && value["isMeta"] != true
-        && value["isCompactSummary"] != true
-        && value["message"]["content"]
-            .as_array()
-            .is_some_and(|blocks| blocks.iter().any(claude_tool_block))
-}
-
-fn claude_tool_block(block: &Value) -> bool {
-    block["type"] == "tool_result"
-        && block["tool_use_id"]
-            .as_str()
-            .is_some_and(|id| !id.is_empty() && id.len() <= MAX_MESSAGE_ID_BYTES)
-}
-
-fn parse_claude_tool_images(value: &Value, text_end: usize) -> Result<Option<Message>> {
-    let blocks = value["message"]["content"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|block| claude_tool_block(block))
-        .filter_map(|block| block["content"].as_array())
-        .flatten();
-    parse_claude_content(value, blocks, text_end, false)
-}
-
-fn claude_final(value: &Value) -> bool {
-    claude_root(value)
-        && value["type"] == "assistant"
-        && value["message"]["role"] == "assistant"
-        && matches!(
-            value["message"]["stop_reason"].as_str(),
-            Some("end_turn" | "stop_sequence" | "max_tokens")
-        )
-        && value["message"]["content"]
-            .as_array()
-            .is_some_and(|blocks| !blocks.iter().any(|block| block["type"] == "tool_use"))
-}
-
-// Validate each newly consumed record; never rescan an unbounded history or
-// infer ownership from the filename alone.
-fn validate_claude_record(value: &Value, session_id: &str) -> Result<()> {
-    ensure!(
-        value["sessionId"]
-            .as_str()
-            .is_none_or(|id| id == session_id),
-        "Claude record belongs to another session"
-    );
-    if matches!(value["type"].as_str(), Some("user" | "assistant")) && value["isSidechain"] != true
-    {
-        ensure!(
-            claude_root(value) && value["sessionId"] == session_id,
-            "Claude root record has no exact identity"
-        );
-    }
-    Ok(())
-}
-
-fn parse_claude(value: &Value, text_end: usize) -> Result<Option<Message>> {
-    if !claude_final(value) {
-        return Ok(None);
-    }
-    parse_claude_content(
-        value,
-        value["message"]["content"].as_array().unwrap().iter(),
-        text_end,
-        true,
-    )
-}
-
-fn parse_claude_content<'a>(
-    value: &Value,
-    content: impl Iterator<Item = &'a Value> + Clone,
-    text_end: usize,
-    include_text: bool,
-) -> Result<Option<Message>> {
-    let text = if include_text {
-        content
-            .clone()
-            .filter(|block| block["type"] == "text")
-            .filter_map(|block| block["text"].as_str())
-            .collect::<String>()
-    } else {
-        String::new()
-    };
-    let image_count = content
-        .clone()
-        .filter(|block| block["type"] == "image")
-        .count();
-    ensure!(
-        image_count <= MAX_IMAGES,
-        "Claude message exceeds the ten-image limit"
-    );
-    if text.trim().is_empty() && image_count == 0 {
-        return Ok(None);
-    }
-    let mut images = Vec::new();
-    if text_end != 0 && text.len() <= text_end {
-        for block in content.filter(|block| block["type"] == "image") {
-            let source = &block["source"];
-            ensure!(
-                source["type"] == "base64",
-                "Unsupported Claude image source"
-            );
-            let mime = source["media_type"]
-                .as_str()
-                .context("Claude image has no media type")?;
-            ensure!(
-                matches!(mime, "image/png" | "image/jpeg" | "image/webp"),
-                "Claude image must be JPEG, PNG, or WebP"
-            );
-            let data = source["data"]
-                .as_str()
-                .context("Claude image has no data")?;
-            ensure!(
-                !data.is_empty() && data.len() <= MAX_IMAGE_BASE64_BYTES,
-                "Claude image exceeds the 8 MiB limit or is empty"
-            );
-            let bytes = STANDARD
-                .decode(data)
-                .context("Invalid Claude image base64")?;
-            ensure!(
-                !bytes.is_empty() && bytes.len() <= MAX_IMAGE_BYTES,
-                "Claude image exceeds the 8 MiB limit or is empty"
-            );
-            images.push(MessageImage {
-                mime_type: mime.to_owned(),
-                data: data.to_owned(),
-            });
-        }
-    }
-    Ok(Some(Message {
-        id: value["uuid"].as_str().unwrap().to_owned(),
-        text,
-        images,
-        image_refs: Vec::new(),
-        final_reference: None,
-        reminder_key: None,
-    }))
-}
-
-fn parse_omp(
-    value: &Value,
-    line_start: u64,
-    line_hash: u64,
-    blob_root: Option<&Path>,
-    text_end: usize,
-) -> Result<Option<Message>> {
-    if value["type"] != "message" {
-        return Ok(None);
-    }
-    let message = &value["message"];
-    if message["role"] != "assistant"
-        || !matches!(message["stopReason"].as_str(), Some("stop" | "length"))
-    {
-        return Ok(None);
-    }
-    parse_omp_content(value, line_start, line_hash, blob_root, text_end, true)
-}
-
-fn parse_omp_content(
-    value: &Value,
-    line_start: u64,
-    line_hash: u64,
-    blob_root: Option<&Path>,
-    text_end: usize,
-    is_final: bool,
-) -> Result<Option<Message>> {
-    let Some(content) = value["message"]["content"].as_array() else {
-        return Ok(None);
-    };
-    let text = if is_final {
-        content
-            .iter()
-            .filter(|block| block["type"] == "text")
-            .filter_map(|block| block["text"].as_str())
-            .collect::<String>()
-    } else {
-        // Tool text, arguments, paths and nested results are private. Only
-        // explicit top-level image blocks are eligible for delivery.
-        String::new()
-    };
-    let image_count = content
-        .iter()
-        .filter(|block| block["type"] == "image")
-        .count();
-    if text.trim().is_empty() && image_count == 0 {
-        return Ok(None);
-    }
-    ensure!(
-        image_count <= MAX_IMAGES,
-        "OMP message exceeds the ten-image limit; cursor was not advanced"
-    );
-    // Resolve only on the final text fragment. Earlier continuations neither
-    // read blobs nor emit images; v2 text-only cursors remain compatible.
-    let images = if text_end != 0 && text.len() <= text_end {
-        content
-            .iter()
-            .filter(|block| block["type"] == "image")
-            .map(|block| read_omp_image(block, blob_root))
-            .collect::<Result<Vec<_>>>()?
-    } else {
-        Vec::new()
-    };
-    let id = value["id"]
-        .as_str()
-        .filter(|id| !id.is_empty() && id.len() <= MAX_MESSAGE_ID_BYTES)
-        .map(str::to_owned)
-        .unwrap_or_else(|| fallback_id("omp", line_start, line_hash));
-    Ok(Some(Message {
-        id,
-        text,
-        images,
-        image_refs: Vec::new(),
-        final_reference: None,
-        reminder_key: None,
-    }))
-}
-
-fn read_omp_image(block: &Value, blob_root: Option<&Path>) -> Result<MessageImage> {
-    let mime = block["mimeType"]
-        .as_str()
-        .context("Final OMP image has no MIME type")?;
-    let extension = match mime {
-        "image/png" => "png",
-        "image/jpeg" => "jpg",
-        "image/webp" => "webp",
-        _ => anyhow::bail!("Final OMP image must be JPEG, PNG, or WebP; cursor was not advanced"),
-    };
-    let data = block["data"]
-        .as_str()
-        .context("Final OMP image has no data")?;
-    let data = if let Some(hash) = data.strip_prefix("blob:sha256:") {
-        ensure!(
-            hash.len() == 64
-                && hash
-                    .bytes()
-                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)),
-            "Invalid OMP image blob reference; cursor was not advanced"
-        );
-        let root = blob_root.context("Cannot identify the exact OMP blob store for this session layout; cursor was not advanced")?;
-        STANDARD.encode(read_omp_blob(root, hash, extension)?)
-    } else {
-        ensure!(
-            !data.is_empty() && data.len() <= MAX_IMAGE_BASE64_BYTES,
-            "Final OMP image exceeds the 8 MiB safety limit or is empty; cursor was not advanced"
-        );
-        let bytes = STANDARD.decode(data).map_err(|_| {
-            anyhow::anyhow!("Invalid final OMP image base64; cursor was not advanced")
-        })?;
-        ensure!(
-            !bytes.is_empty() && bytes.len() <= MAX_IMAGE_BYTES,
-            "Final OMP image exceeds the 8 MiB safety limit or is empty; cursor was not advanced"
-        );
-        data.to_owned()
-    };
-    Ok(MessageImage {
-        mime_type: mime.to_owned(),
-        data,
-    })
-}
-
-// OMP 18.1.14 dirs.ts puts sessions/ and blobs/ under the same data root,
-// including profiles and XDG. Its header does not record a blob root. Accept
-// only the managed top-level layout verified against session-paths.ts and cwd;
-// never guess the caller's config for a custom --session-dir or imported file.
-fn omp_blob_root(session: &Path, cwd: &str) -> Option<PathBuf> {
-    let project = session.parent()?;
-    let sessions = project.parent()?;
-    if sessions.file_name()? != "sessions" {
-        return None;
-    }
-    let encode = |value: &str| value.replace(['/', '\\', ':'], "-");
-    let legacy = format!("--{}--", encode(cwd.trim_start_matches(['/', '\\'])));
-    let canonical = fs::canonicalize(cwd).ok()?;
-    let home = std::env::var_os("HOME").and_then(|home| fs::canonicalize(home).ok());
-    let temp = fs::canonicalize(std::env::temp_dir()).ok();
-    let current = if let Some(relative) = home
-        .as_ref()
-        .and_then(|home| canonical.strip_prefix(home).ok())
-    {
-        format!("-{}", encode(relative.to_str()?))
-    } else if let Some(relative) = temp
-        .as_ref()
-        .and_then(|temp| canonical.strip_prefix(temp).ok())
-    {
-        let relative = encode(relative.to_str()?);
-        if relative.is_empty() {
-            "-tmp".to_owned()
-        } else {
-            format!("-tmp-{relative}")
-        }
-    } else {
-        format!(
-            "--{}--",
-            encode(canonical.to_str()?.trim_start_matches(['/', '\\']))
-        )
-    };
-    let name = project.file_name()?.to_str()?;
-    (name == current || name == legacy).then(|| sessions.parent().unwrap().join("blobs"))
-}
-
-fn open_blob_directory(root: &Path, owner: u32) -> Result<File> {
-    ensure!(root.is_absolute(), "OMP blob store must be absolute");
-    let mut directory = File::open("/")?;
-    for component in root.components() {
-        let std::path::Component::Normal(name) = component else {
-            ensure!(
-                matches!(component, std::path::Component::RootDir),
-                "Invalid OMP blob store path"
-            );
-            continue;
-        };
-        // Each traversal is anchored to the already-open parent. The sole
-        // intentional symlink is our own procfs fd, never a filesystem component.
-        let path = PathBuf::from(format!("/proc/self/fd/{}", directory.as_raw_fd())).join(name);
-        directory = OpenOptions::new()
-            .read(true)
-            .custom_flags(NOFOLLOW | NONBLOCK | DIRECTORY)
-            .open(path)
-            .context("Cannot safely open OMP blob store directory")?;
-        let metadata = directory.metadata()?;
-        let root_sticky = metadata.uid() == 0 && metadata.mode() & 0o1000 != 0;
-        ensure!(
-            metadata.is_dir()
-                && (metadata.uid() == owner || metadata.uid() == 0)
-                && (metadata.mode() & 0o022 == 0 || root_sticky),
-            "OMP blob store has an unsafe directory ancestor"
-        );
-    }
-    ensure!(
-        directory.metadata()?.uid() == owner,
-        "OMP blob store must be owned by the current user"
-    );
-    Ok(directory)
-}
-
-fn same_blob_metadata(before: &fs::Metadata, after: &fs::Metadata) -> bool {
+pub(crate) fn same_blob_metadata(before: &fs::Metadata, after: &fs::Metadata) -> bool {
     after.is_file()
         && before.dev() == after.dev()
         && before.ino() == after.ino()
@@ -1768,106 +1262,6 @@ fn same_blob_metadata(before: &fs::Metadata, after: &fs::Metadata) -> bool {
         && before.mtime_nsec() == after.mtime_nsec()
         && before.ctime() == after.ctime()
         && before.ctime_nsec() == after.ctime_nsec()
-}
-
-fn read_omp_blob(root: &Path, hash: &str, extension: &str) -> Result<Vec<u8>> {
-    let owner = fs::metadata("/proc/self")?.uid();
-    let directory = open_blob_directory(root, owner)?;
-    let prefix = PathBuf::from(format!("/proc/self/fd/{}", directory.as_raw_fd()));
-    let open = |name: &str| {
-        OpenOptions::new()
-            .read(true)
-            .custom_flags(NOFOLLOW | NONBLOCK)
-            .open(prefix.join(name))
-    };
-    let mut file = open(hash).context("Cannot safely open final OMP image blob")?;
-    let before = file.metadata()?;
-    ensure!(
-        before.is_file()
-            && before.uid() == owner
-            && before.mode() & 0o022 == 0
-            && matches!(before.nlink(), 1 | 2),
-        "OMP image blob must be an owned regular file with only its optional SDK display hardlink"
-    );
-    ensure!(
-        before.len() > 0 && before.len() <= MAX_IMAGE_BYTES as u64,
-        "Final OMP image blob exceeds the 8 MiB safety limit or is empty"
-    );
-    // OMP's putSync creates exactly this typed display hardlink. Requiring a
-    // single link would reject ordinary SDK-persisted images.
-    let sidecar = if before.nlink() == 2 {
-        let file = open(&format!("{hash}.{extension}"))
-            .context("Cannot verify OMP image blob display hardlink")?;
-        ensure!(
-            same_blob_metadata(&before, &file.metadata()?),
-            "OMP image blob display hardlink does not match its canonical blob"
-        );
-        Some(file)
-    } else {
-        None
-    };
-    let mut bytes = Vec::with_capacity(before.len() as usize + 1);
-    file.by_ref()
-        .take(MAX_IMAGE_BYTES as u64 + 1)
-        .read_to_end(&mut bytes)?;
-    ensure!(
-        bytes.len() as u64 == before.len()
-            && same_blob_metadata(&before, &file.metadata()?)
-            && same_blob_metadata(&before, &open(hash)?.metadata()?),
-        "OMP image blob changed while being read"
-    );
-    if let Some(sidecar) = sidecar {
-        ensure!(
-            same_blob_metadata(&before, &sidecar.metadata()?)
-                && same_blob_metadata(&before, &open(&format!("{hash}.{extension}"))?.metadata()?),
-            "OMP image blob display hardlink changed while being read"
-        );
-    }
-    ensure!(
-        format!("{:x}", Sha256::digest(&bytes)) == hash,
-        "OMP image blob SHA-256 mismatch; cursor was not advanced"
-    );
-    Ok(bytes)
-}
-
-fn parse_codex(value: &Value, line_start: u64, line_hash: u64) -> Option<Message> {
-    if value["type"] != "response_item" {
-        return None;
-    }
-    let payload = &value["payload"];
-    if payload["type"] != "message"
-        || payload["role"] != "assistant"
-        || payload["phase"] != "final_answer"
-    {
-        return None;
-    }
-    let text = payload["content"]
-        .as_array()?
-        .iter()
-        .filter(|block| block["type"] == "output_text")
-        .filter_map(|block| block["text"].as_str())
-        .collect::<String>();
-    if text.trim().is_empty() {
-        return None;
-    }
-    let id = payload["id"]
-        .as_str()
-        .or_else(|| value["id"].as_str())
-        .filter(|id| !id.is_empty() && id.len() <= MAX_MESSAGE_ID_BYTES)
-        .map(str::to_owned)
-        .unwrap_or_else(|| fallback_id("codex", line_start, line_hash));
-    Some(Message {
-        id,
-        text,
-        images: Vec::new(),
-        image_refs: Vec::new(),
-        final_reference: None,
-        reminder_key: None,
-    })
-}
-
-fn fallback_id(provider: &str, line_start: u64, line_hash: u64) -> String {
-    format!("{provider}-line-{line_start:016x}-{line_hash:016x}")
 }
 
 fn complete_end(file: &mut File, len: u64) -> Result<u64> {
@@ -1891,49 +1285,6 @@ fn complete_end(file: &mut File, len: u64) -> Result<u64> {
     Ok(0)
 }
 
-// OMP atomically rewrites earlier records during a live turn. Resume only after
-// one unchanged, identified record already consumed in this exact conversation.
-// Unknown replacements, duplicate records and out-of-budget history stay closed.
-fn recover_omp_offset(file: &mut File, len: u64, expected: u64) -> Result<Option<u64>> {
-    let start = len.saturating_sub(MAX_SCAN_BYTES);
-    file.seek(SeekFrom::Start(start))?;
-    let mut bytes = Vec::new();
-    file.take(len - start).read_to_end(&mut bytes)?;
-    ensure!(
-        bytes.len() as u64 == len - start,
-        "Transcript changed during cursor recovery"
-    );
-    let first = if start == 0 {
-        0
-    } else {
-        bytes
-            .iter()
-            .position(|byte| *byte == b'\n')
-            .map_or(bytes.len(), |index| index + 1)
-    };
-    let mut offset = start + first as u64;
-    let mut found = None;
-    for line in bytes[first..].split_inclusive(|byte| *byte == b'\n') {
-        offset += line.len() as u64;
-        if !line.ends_with(b"\n") {
-            break;
-        }
-        if hash_bytes(line) == expected
-            && let Ok(value) = serde_json::from_slice::<Value>(line)
-            && value["type"].as_str().is_some_and(|kind| kind != "session")
-            && value["id"]
-                .as_str()
-                .is_some_and(|id| !id.is_empty() && id.len() <= MAX_MESSAGE_ID_BYTES)
-        {
-            if found.is_some() {
-                return Ok(None);
-            }
-            found = Some(offset);
-        }
-    }
-    Ok(found)
-}
-
 fn anchor(file: &mut File, offset: u64) -> Result<Option<u64>> {
     if offset == 0 {
         return Ok(Some(hash_bytes(&[])));
@@ -1949,7 +1300,7 @@ fn anchor(file: &mut File, offset: u64) -> Result<Option<u64>> {
     Ok(Some(hash_bytes(&line)))
 }
 
-fn hash_bytes(bytes: &[u8]) -> u64 {
+pub(crate) fn hash_bytes(bytes: &[u8]) -> u64 {
     let mut hash = 0xcbf29ce484222325u64;
     for byte in bytes {
         hash ^= u64::from(*byte);
@@ -1984,7 +1335,7 @@ fn decode_cursor(value: &str) -> Result<Cursor> {
     );
     ensure!(
         cursor.awaiting_user_since_ms.is_none()
-            || (matches!(cursor.provider.as_str(), "omp" | "claude")
+            || (Provider::parse(&cursor.provider).is_some_and(providers::defers_baseline)
                 && cursor.text_offset == 0
                 && cursor.awaiting_user_since_ms.is_some_and(|since| since > 0)),
         "Invalid deferred transcript baseline"
@@ -1993,7 +1344,7 @@ fn decode_cursor(value: &str) -> Result<Cursor> {
         cursor
             .claude_final
             .as_ref()
-            .is_none_or(|(id, _)| cursor.provider == "claude"
+            .is_none_or(|(id, _)| cursor.provider == Provider::Claude.as_str()
                 && !id.is_empty()
                 && id.len() <= MAX_MESSAGE_ID_BYTES),
         "Invalid Claude final cursor identity"
@@ -2004,6 +1355,11 @@ fn decode_cursor(value: &str) -> Result<Cursor> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::providers::{
+        claude::parse_final as parse_claude,
+        omp::{read_blob as read_omp_blob, read_image as read_omp_image},
+    };
+    use base64::engine::general_purpose::STANDARD;
     use serde_json::json;
     use std::io::Write;
 
