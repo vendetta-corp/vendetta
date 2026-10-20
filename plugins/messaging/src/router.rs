@@ -44,6 +44,8 @@ mod delivery_diagnostics;
 use delivery_diagnostics::{Event as DeliveryEvent, emit as delivery_event};
 #[path = "delivery_timeout.rs"]
 mod delivery_timeout;
+#[path = "events.rs"]
+mod events;
 #[path = "idle_timeout.rs"]
 mod idle_timeout;
 #[path = "recovery.rs"]
@@ -1110,6 +1112,7 @@ pub(crate) struct Router {
     idle_timeout: super::IdleTimeoutSettings,
     idle_observations: HashMap<String, idle_timeout::Observation>,
     held_prompts: HashMap<String, idle_timeout::HeldPrompt>,
+    observed: events::Observed,
 }
 
 impl Router {
@@ -1183,6 +1186,7 @@ impl Router {
             personal_finals: HashMap::new(),
             idle_timeout: super::IdleTimeoutSettings::default(),
             idle_observations: HashMap::new(),
+            observed: events::Observed::default(),
             held_prompts: HashMap::new(),
         })
     }
@@ -1519,6 +1523,7 @@ impl Router {
         self.personal_master = self
             .master(&agents)
             .map(|master| (master.conversation_key.clone(), master.process_key.clone()));
+        self.observe_agents(&agents);
         Ok(agents)
     }
 
@@ -2017,7 +2022,7 @@ impl Router {
         Ok(())
     }
 
-    fn sync_running(&mut self, index: usize, agent: &Agent) -> Result<()> {
+    fn sync_running(&mut self, index: usize, agent: &Agent, due: bool) -> Result<()> {
         if !agent.provider().is_some_and(Provider::has_transcripts) || agent.session_id.is_empty() {
             return Ok(());
         }
@@ -2029,12 +2034,19 @@ impl Router {
                 ..LiveText::default()
             };
         }
-        let result = self.update_running(index, agent, &mut live);
+        let result = self.update_running(index, agent, &mut live, due);
         self.live_text.insert(key.clone(), live);
         result
     }
 
-    fn update_running(&mut self, index: usize, agent: &Agent, live: &mut LiveText) -> Result<()> {
+    /// `due` reads new progress and todos; otherwise only pending edits publish.
+    fn update_running(
+        &mut self,
+        index: usize,
+        agent: &Agent,
+        live: &mut LiveText,
+        due: bool,
+    ) -> Result<()> {
         if !self.progress_content.commentary && !self.progress_content.reasoning {
             return Ok(());
         }
@@ -2051,19 +2063,24 @@ impl Router {
             .destination
             .as_ref()
             .is_some_and(|destination| self.personal_destination(destination));
-        if !personal && let Ok(snapshot) = self.read_todos(agent) {
-            let todos = if snapshot.supported {
-                snapshot.todos
-            } else {
-                None
-            };
-            if live.todos_baselined {
-                live.todo_dirty |= live.todos != todos;
-            } else {
-                live.todo_dirty = live.fresh_start && todos.is_some();
-                live.todos_baselined = true;
+        if due && !personal {
+            match self.read_todos(agent) {
+                Ok(snapshot) => {
+                    let todos = if snapshot.supported {
+                        snapshot.todos
+                    } else {
+                        None
+                    };
+                    if live.todos_baselined {
+                        live.todo_dirty |= live.todos != todos;
+                    } else {
+                        live.todo_dirty = live.fresh_start && todos.is_some();
+                        live.todos_baselined = true;
+                    }
+                    live.todos = todos;
+                }
+                Err(_) => self.read_failed(&agent.process_key),
             }
-            live.todos = todos;
         }
         let mut args = json!({"id": agent.id, "content": self.progress_content});
         if let Some(cursor) = &live.cursor {
@@ -2072,15 +2089,27 @@ impl Router {
             args["from_turn_start"] = json!(true);
         }
         let awaiting_turn = live.turn_id.is_none();
-        // Progress is optional. An unreadable live source must not block final replies.
-        if let Ok(value) = self.call("read_agent_progress", args)
-            && let Ok(batch) = serde_json::from_value::<Commentary>(value)
-            && batch.id == agent.id
-            && batch.supported
-            && batch.cursor.len() <= 16 * 1024
-            && batch.text.len() <= 64 * 1024
-            && batch.turn_id.as_deref().is_none_or(|id| bounded(id, 256))
-        {
+        // Progress is optional. An unreadable live source must not block final
+        // replies; it is retried on the next tick instead of waiting for an event.
+        let batch = if due {
+            let batch = self
+                .call("read_agent_progress", args)
+                .ok()
+                .and_then(|value| serde_json::from_value::<Commentary>(value).ok())
+                .filter(|batch| {
+                    batch.id == agent.id
+                        && batch.cursor.len() <= 16 * 1024
+                        && batch.text.len() <= 64 * 1024
+                        && batch.turn_id.as_deref().is_none_or(|id| bounded(id, 256))
+                });
+            if batch.is_none() {
+                self.read_failed(&agent.process_key);
+            }
+            batch.filter(|batch| batch.supported)
+        } else {
+            None
+        };
+        if let Some(batch) = batch {
             if batch.reset || live.turn_id != batch.turn_id {
                 live.text.clear();
                 live.sent = None;
@@ -2599,6 +2628,7 @@ impl Router {
     /// Polling and draining are bounded. Failed discovery never authorizes closing topics.
     pub(crate) fn tick(&mut self) -> Result<()> {
         self.active()?;
+        self.apply_events();
         self.expire_pending_deliveries(chrono::Utc::now().timestamp_millis())?;
         let session_cleanup_failed = match self.expire_session_menu() {
             Ok(Some(destination)) if !self.notice_pending(&destination) => self
@@ -2614,7 +2644,7 @@ impl Router {
         } else {
             false
         };
-        let discovery = self.discover();
+        let discovery = self.discover_observed();
         let mut failed = media_failed
             || session_cleanup_failed
             || discovery.is_err()
@@ -2752,7 +2782,7 @@ impl Router {
         // Display operations never preempt input or final delivery, and their
         // uncertainty is independent of agent mutation checkpoints.
         if self.transport.status_root().is_some() {
-            let observed = self.discover();
+            let observed = self.discover_observed();
             let _ = self.sync_status(observed.as_deref().ok());
             self.active()?;
         }
@@ -4782,10 +4812,12 @@ impl Router {
     }
 
     fn consume_local_deletions(&mut self) -> Result<()> {
-        if self.transport.platform() != "telegram" {
+        if self.transport.platform() != "telegram" || !self.deletions_due() {
             return Ok(());
         }
         let requests = self.deletions()?;
+        // Requests that only wait for an exit or exit proof resume on events.
+        let mut settled = true;
         self.local_deletions = requests
             .iter()
             .map(|request| request.conversation_key.clone())
@@ -4820,6 +4852,7 @@ impl Router {
                 // Recovery only succeeds for a process the core proved exited.
                 request.process_exited = true;
             }
+            settled = false;
             let indices: Option<Vec<_>> = request
                 .topics
                 .iter()
@@ -4871,6 +4904,7 @@ impl Router {
                 DeletionState::Deleted,
             )?;
         }
+        self.deletions_settled(settled);
         Ok(())
     }
 
@@ -5548,12 +5582,25 @@ impl Router {
             self.bind_process(index, agent);
             self.save()?;
         }
-        let streaming = self.sync_running(index, agent);
-        let drained = self.drain(index, agent);
+        // Unresolved topics keep reading so their failures stay visible.
+        let due = self.read_due(&agent.process_key) || self.state.topics[index].pending.is_some();
+        if due {
+            self.begin_reads(&agent.process_key);
+        }
+        let streaming = self.sync_running(index, agent, due);
+        let drained = if due {
+            self.drain(index, agent)
+        } else {
+            Ok(true)
+        };
         if self.state.topics[index].pending.is_some() {
             return drained.map(|_| ());
         }
-        let question_pending = self.sync_question(index, agent, true)?;
+        let question_pending = if due {
+            self.sync_question(index, agent, true)?
+        } else {
+            self.state.topics[index].question_pending
+        };
         let state_changed = self.state.topics[index].state != Some(agent.state);
         let event_changed = self.state.topics[index]
             .observed_ms
@@ -5598,6 +5645,17 @@ impl Router {
             {
                 self.notice(&destination, status(agent.state))?;
             }
+        }
+        // A throttled progress edit still needs later ticks to publish.
+        if due
+            && streaming.is_ok()
+            && matches!(drained, Ok(true))
+            && !self
+                .live_text
+                .get(&agent.conversation_key)
+                .is_some_and(|live| live.next_edit.is_some_and(|at| Instant::now() < at))
+        {
+            self.reads_complete(&agent.process_key);
         }
         streaming.and(drained.map(|_| ()))
     }
@@ -7271,7 +7329,7 @@ mod tests {
         harness.lock().sent.clear();
         commentary(&harness, "personal-turn", "Commentary");
         let agent: Agent = serde_json::from_value(agent("running")).unwrap();
-        router.sync_running(0, &agent).unwrap();
+        router.sync_running(0, &agent, true).unwrap();
         let running = router.state.topics[0].running.as_ref().unwrap();
         assert!(running.additional_message_ids.len() > 256);
         let text: String = harness
@@ -7283,7 +7341,7 @@ mod tests {
         assert_eq!(text.matches("Private task ").count(), 600);
         fs::write(directory.path().join("snapshot.json"), "broken").unwrap();
         allow_progress_edit(&mut router);
-        router.sync_running(0, &agent).unwrap();
+        router.sync_running(0, &agent, true).unwrap();
         let edits = &harness.lock().edits;
         assert!(edits[0].2["text"].as_str().unwrap().contains("unavailable"));
         assert!(
@@ -18225,6 +18283,88 @@ mod tests {
                 "create_agent" | "send_message" | "start_master"
             ))
         );
+    }
+
+    fn call_names(harness: &Arc<Mutex<Harness>>) -> Vec<String> {
+        harness
+            .lock()
+            .calls
+            .iter()
+            .map(|(name, _)| name.clone())
+            .collect()
+    }
+
+    #[test]
+    fn events_skip_unchanged_core_reads_and_resume_exactly_on_change() {
+        let (_directory, harness, mut router) = fixture("idle");
+        let inbox = Arc::new(crate::inbox::Inbox::default());
+        router.set_inbox(inbox.clone());
+        router.tick().unwrap();
+        router.tick().unwrap();
+        harness.lock().calls.clear();
+        router.tick().unwrap();
+        router.tick().unwrap();
+        assert!(
+            call_names(&harness).is_empty(),
+            "{:?}",
+            call_names(&harness)
+        );
+
+        harness.lock().batches.insert(
+            Some("baseline".into()),
+            batch("next", &[("reply", "hello")], false),
+        );
+        router.tick().unwrap();
+        assert!(replies(&harness).is_empty());
+        inbox.push(muxscope_protocol::Event::Transcript {
+            process_key: "other-process".into(),
+        });
+        router.tick().unwrap();
+        assert!(replies(&harness).is_empty());
+        inbox.push(muxscope_protocol::Event::Transcript {
+            process_key: "process-a".into(),
+        });
+        router.tick().unwrap();
+        assert_eq!(replies(&harness), ["hello"]);
+        // Delivery revalidates its exact target; that read is never cached.
+        assert!(call_names(&harness).contains(&"read_agent_messages".to_owned()));
+        harness.lock().calls.clear();
+        router.tick().unwrap();
+        assert!(
+            call_names(&harness).is_empty(),
+            "{:?}",
+            call_names(&harness)
+        );
+
+        harness.lock().calls.clear();
+        harness.lock().agents[0]["title"] = json!("Renamed");
+        router.tick().unwrap();
+        assert!(call_names(&harness).is_empty());
+        inbox.push(muxscope_protocol::Event::Agents);
+        router.tick().unwrap();
+        let names = call_names(&harness);
+        assert!(names.contains(&"list_agents".to_owned()), "{names:?}");
+        assert!(
+            names.contains(&"read_agent_messages".to_owned()),
+            "{names:?}"
+        );
+        assert_eq!(replies(&harness), ["hello"]);
+
+        harness.lock().calls.clear();
+        inbox.push(muxscope_protocol::Event::Resync);
+        router.tick().unwrap();
+        assert!(call_names(&harness).contains(&"list_agents".to_owned()));
+    }
+
+    #[test]
+    fn failed_or_unchanged_reads_without_events_keep_today_s_per_tick_behavior() {
+        let (_directory, harness, mut router) = fixture("idle");
+        router.tick().unwrap();
+        harness.lock().calls.clear();
+        router.tick().unwrap();
+        let names = call_names(&harness);
+        assert!(names.contains(&"list_agents".to_owned()));
+        assert!(names.contains(&"read_agent_messages".to_owned()));
     }
 
     include!("router_speech_tests.rs");

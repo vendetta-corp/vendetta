@@ -1,7 +1,7 @@
 use super::{
     Callback, Destination, Format, Incoming, InputOutcome, MAX_DOCUMENT_BYTES, RemoteDocument,
     RemotePhoto, RemoteVoice, RenameOutcome, Rendered, ReplyDocument, ReplyPhoto, TelegramSettings,
-    Transport,
+    Transport, inbox::Inbox,
 };
 use crate::transcription::{Audio, MAX_AUDIO_BYTES, MAX_AUDIO_SECONDS};
 use anyhow::{Context, Result, anyhow, bail, ensure};
@@ -14,6 +14,7 @@ use std::{
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
+        mpsc,
     },
     thread,
     time::{Duration, Instant},
@@ -59,6 +60,11 @@ pub(crate) struct Telegram {
     username: Option<String>,
     owner_id: i64,
     stop: Arc<AtomicBool>,
+    inbox: Option<Arc<Inbox>>,
+    /// A long poll left running when core events cut the wait short. Telegram
+    /// confirms updates only by a later offset, so its reply stays valid for
+    /// the same offset and is never re-requested concurrently.
+    inflight: Option<(Option<i64>, mpsc::Receiver<Result<Value>>)>,
     #[cfg(test)]
     endpoint: Option<String>,
     #[cfg(test)]
@@ -102,6 +108,8 @@ impl Telegram {
             owner_id,
             username: None,
             stop,
+            inbox: None,
+            inflight: None,
             #[cfg(test)]
             endpoint: None,
             #[cfg(test)]
@@ -406,6 +414,33 @@ impl Telegram {
         );
         Ok(bytes)
     }
+    fn decode_updates(&self, result: &Value) -> Result<Vec<Incoming>> {
+        let updates = result
+            .as_array()
+            .ok_or_else(|| anyhow!("Telegram returned an invalid update batch"))?;
+        ensure!(
+            updates.len() <= 100,
+            "Telegram returned an oversized update batch"
+        );
+        let mut incoming = updates
+            .iter()
+            .map(|update| decode_update(update, self.owner_id, &self.account))
+            .collect::<Result<Vec<_>>>()?;
+        incoming.sort_by_key(|update| update.sequence);
+        Ok(incoming)
+    }
+
+    /// An independent client for one background request with the same identity.
+    fn clone_client(&self) -> Result<Self> {
+        let mut poller = Self::new(self.token.clone(), self.owner_id, self.stop.clone())?;
+        poller.username = self.username.clone();
+        #[cfg(test)]
+        {
+            poller.endpoint = self.endpoint.clone();
+            poller.request_timeout = self.request_timeout;
+        }
+        Ok(poller)
+    }
 }
 
 impl Transport for Telegram {
@@ -414,14 +449,7 @@ impl Transport for Telegram {
     }
 
     fn audio_sender(&self) -> Result<Box<dyn super::AudioSender>> {
-        let mut sender = Self::new(self.token.clone(), self.owner_id, self.stop.clone())?;
-        sender.username = self.username.clone();
-        #[cfg(test)]
-        {
-            sender.endpoint = self.endpoint.clone();
-            sender.request_timeout = self.request_timeout;
-        }
-        Ok(Box::new(sender))
+        Ok(Box::new(self.clone_client()?))
     }
 
     fn platform(&self) -> &str {
@@ -449,20 +477,45 @@ impl Transport for Telegram {
             );
             payload["offset"] = json!(offset);
         }
-        let result = self.request("getUpdates", &payload)?;
-        let updates = result
-            .as_array()
-            .ok_or_else(|| anyhow!("Telegram returned an invalid update batch"))?;
-        ensure!(
-            updates.len() <= 100,
-            "Telegram returned an oversized update batch"
-        );
-        let mut incoming = updates
-            .iter()
-            .map(|update| decode_update(update, self.owner_id, &self.account))
-            .collect::<Result<Vec<_>>>()?;
-        incoming.sort_by_key(|update| update.sequence);
-        Ok(incoming)
+        let Some(inbox) = self.inbox.clone() else {
+            let result = self.request("getUpdates", &payload)?;
+            return self.decode_updates(&result);
+        };
+        let receiver = match self.inflight.take() {
+            Some((pending, receiver)) if pending == offset => receiver,
+            _ => {
+                let poller = self.clone_client()?;
+                let (sender, receiver) = mpsc::channel();
+                let notify = inbox.clone();
+                thread::Builder::new()
+                    .name("telegram-poll".into())
+                    .spawn(move || {
+                        let _ = sender.send(poller.request("getUpdates", &payload));
+                        notify.notify();
+                    })?;
+                receiver
+            }
+        };
+        let mut seen = inbox.generation();
+        loop {
+            match receiver.try_recv() {
+                Ok(result) => return self.decode_updates(&result?),
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    bail!("Telegram update poll ended without a reply")
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+            if inbox.has_events() {
+                self.inflight = Some((offset, receiver));
+                return Ok(Vec::new());
+            }
+            check_stop(&self.stop)?;
+            seen = inbox.wait(seen, STOP_INTERVAL);
+        }
+    }
+
+    fn set_inbox(&mut self, inbox: Arc<Inbox>) {
+        self.inbox = Some(inbox);
     }
 
     fn created_cursor(&self, _destination: &Destination) -> Option<super::HistoryCursor> {
@@ -1852,6 +1905,46 @@ mod tests {
 
     fn message() -> Value {
         json!({"message_id": 8, "message_thread_id": 7, "date": 1, "chat": {"id": 42, "type": "private"}, "from": {"id": 42, "is_bot": false}, "text": "owner request"})
+    }
+
+    #[test]
+    fn core_events_cut_a_long_poll_short_and_its_reply_is_used_once() {
+        let mut slow = Reply::json(
+            200,
+            json!({"ok": true, "result": [{"update_id": 10, "message": message()}]}),
+        );
+        slow.delay = Duration::from_millis(400);
+        let server = Server::new(vec![identity(), slow]);
+        let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
+        let inbox = Arc::new(Inbox::default());
+        bot.set_inbox(inbox.clone());
+        let pusher = {
+            let inbox = inbox.clone();
+            thread::spawn(move || {
+                thread::sleep(Duration::from_millis(50));
+                inbox.push(muxscope_protocol::Event::Agents);
+            })
+        };
+        let started = Instant::now();
+        assert!(bot.poll(Some(10), &[], &[]).unwrap().is_empty());
+        assert!(started.elapsed() < Duration::from_millis(350));
+        pusher.join().unwrap();
+        inbox.take();
+        // The same offset reuses the request already in flight.
+        let updates = bot.poll(Some(10), &[], &[]).unwrap();
+        assert_eq!(
+            updates
+                .iter()
+                .map(|update| update.sequence)
+                .collect::<Vec<_>>(),
+            [10]
+        );
+        let polls = server
+            .requests()
+            .into_iter()
+            .filter(|(method, _)| method == "getUpdates")
+            .count();
+        assert_eq!(polls, 1);
     }
 
     #[test]
