@@ -20,7 +20,7 @@ use std::{
 
 /// Providers whose transcripts Muxscope can read, resolve, and resume exactly.
 pub(crate) fn supports_transcripts(provider: Provider) -> bool {
-    matches!(provider, Provider::Omp | Provider::Codex | Provider::Claude)
+    provider.has_transcripts()
 }
 
 /// Providers Muxscope starts itself; Gemini and Aider are only observed.
@@ -33,20 +33,17 @@ pub(crate) const LAUNCHABLE: [Provider; 4] = [
 
 /// Providers that launch with and resume under a session capability profile.
 pub(crate) fn supports_session_profiles(provider: Provider) -> bool {
-    matches!(provider, Provider::Omp | Provider::Claude)
+    provider.has_session_profiles()
 }
 
 /// Providers whose guarded native bridge accepts image input.
 pub(crate) fn supports_native_images(provider: Provider) -> bool {
-    matches!(provider, Provider::Omp | Provider::OpenCode)
+    provider.has_native_images()
 }
 
 /// Providers whose native extension or Mod answers questions and delivers images.
 pub(crate) fn supports_native_interaction(provider: Provider) -> bool {
-    matches!(
-        provider,
-        Provider::Omp | Provider::OpenCode | Provider::Claude
-    )
+    provider.has_native_interaction()
 }
 
 pub(crate) fn safe_session_id(id: &str) -> bool {

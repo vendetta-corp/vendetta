@@ -174,16 +174,7 @@ pub fn validate(settings: &Settings) -> Result<()> {
     Ok(())
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Destination {
-    pub channel: String,
-    /// Bound conversation destination: Telegram topic or Discord text channel.
-    pub thread: Option<String>,
-    /// Exact owning project category for a grouped conversation destination.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub group: Option<String>,
-}
+pub(crate) use muxscope_protocol::Destination;
 
 /// A consumed platform message ID, never message contents or a transient callback.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

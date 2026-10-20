@@ -111,7 +111,7 @@ struct Message {
 #[derive(Deserialize)]
 struct QuestionState {
     id: String,
-    question: Option<crate::interactive::Question>,
+    question: Option<muxscope_protocol::Question>,
     images_supported: bool,
 }
 

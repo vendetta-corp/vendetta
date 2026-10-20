@@ -12,7 +12,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
-    fmt::Write as _,
     fs, io,
     os::fd::{AsRawFd, FromRawFd, OwnedFd},
     path::{Path, PathBuf},
@@ -20,58 +19,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum InputBlockReason {
-    Unavailable,
-    AmbiguousPane,
-    OwnTerminal,
-    NotForeground,
-    Approval,
-    UnknownState,
-    QuestionPending,
-    NativeInspection,
-}
-
-impl InputBlockReason {
-    pub(crate) fn message(self) -> &'static str {
-        match self {
-            Self::Unavailable => {
-                "Input is unavailable; refresh the agent status before trying again."
-            }
-            Self::AmbiguousPane => {
-                "Multiple agents share this pane, so input cannot be safely directed."
-            }
-            Self::OwnTerminal => "This agent shares the control process's own terminal.",
-            Self::NotForeground => "This agent does not own the foreground terminal.",
-            Self::Approval => {
-                "A provider approval requires human interaction in the agent terminal."
-            }
-            Self::UnknownState => {
-                "The agent state does not allow this input; inspect its terminal."
-            }
-            Self::QuestionPending => {
-                "A pending question must be answered through its native dialog."
-            }
-            Self::NativeInspection => "The native question state could not be safely inspected.",
-        }
-    }
-
-    fn from_error(error: anyhow::Error) -> Self {
-        error
-            .downcast_ref::<Self>()
-            .copied()
-            .unwrap_or(Self::Unavailable)
-    }
-}
-
-impl std::fmt::Display for InputBlockReason {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str(self.message())
-    }
-}
-
-impl std::error::Error for InputBlockReason {}
+pub(crate) use muxscope_protocol::{
+    InputBlockReason, conversation_key, process_identity, process_key, serialized_key,
+};
 
 #[derive(Clone, PartialEq, Eq)]
 struct Identity {
@@ -85,40 +35,6 @@ struct Identity {
     provider: Provider,
     session_id: String,
     executable: std::path::PathBuf,
-}
-
-fn serialized_key(kind: &str, values: &[&str]) -> String {
-    let mut key = format!("muxscope:{kind}:v1");
-    for value in values {
-        let _ = write!(&mut key, "/{}:{}", value.len(), value);
-    }
-    key
-}
-
-pub(crate) fn process_key(server: &str, provider: &str, pid: u32, start: &str) -> String {
-    let pid = pid.to_string();
-    serialized_key("process", &[server, provider, &pid, start])
-}
-
-pub(crate) fn process_identity(key: &str) -> Option<(&str, &str, u32, &str)> {
-    let mut rest = key.strip_prefix("muxscope:process:v1")?;
-    let mut parts = [""; 4];
-    for part in &mut parts {
-        let (length, value) = rest.strip_prefix('/')?.split_once(':')?;
-        let (value, remaining) = value.split_at_checked(length.parse().ok()?)?;
-        *part = value;
-        rest = remaining;
-    }
-    let pid = parts[2].parse::<u32>().ok()?;
-    let start = parts[3].parse::<u64>().ok()?;
-    (rest.is_empty()
-        && !parts[1].is_empty()
-        && pid > 0
-        && start > 0
-        && parts[2..]
-            .iter()
-            .all(|part| !part.starts_with('0') && part.bytes().all(|byte| byte.is_ascii_digit())))
-    .then_some((parts[0], parts[1], pid, parts[3]))
 }
 
 /// A new handle or disappearing discovery result is not proof of process exit.
@@ -153,21 +69,6 @@ pub(crate) fn replaced_process_exited(previous: &str, current: &str) -> bool {
         && valid_boot(boot)
         && codex::process_start(pid) == start
         && (old_boot != boot || history::process_exited(old_pid, old_start))
-}
-
-pub(crate) fn conversation_key(
-    server: &str,
-    namespace: &str,
-    provider: &str,
-    pid: u32,
-    start: &str,
-    session_id: &str,
-) -> String {
-    if session_id.is_empty() {
-        process_key(server, provider, pid, start)
-    } else {
-        serialized_key("conversation", &[namespace, provider, session_id])
-    }
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -259,7 +160,7 @@ struct AnswerQuestion {
     id: String,
     question_id: String,
     #[serde(default)]
-    answers: Vec<crate::interactive::Answer>,
+    answers: Vec<muxscope_protocol::Answer>,
     #[serde(default)]
     cancel: bool,
 }

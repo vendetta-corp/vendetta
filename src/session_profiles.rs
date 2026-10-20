@@ -12,185 +12,36 @@ pub(crate) const MARKER: &str = "MUXSCOPE_SESSION_PROFILE";
 const LIMIT: usize = 4096;
 const MAX_BYTES: u64 = 16 * 1024 * 1024;
 
-#[derive(Clone, Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct Settings {
-    pub profiles: Vec<Profile>,
-}
+pub use muxscope_protocol::{Profile, SessionProvider as Provider, SessionSettings as Settings};
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize, clap::ValueEnum)]
-#[serde(rename_all = "lowercase")]
-pub enum Provider {
-    #[default]
-    Omp,
-    Claude,
-}
-
-impl Provider {
-    /// The configured launch default when it supports profiles, otherwise OMP.
-    pub fn preferred() -> Self {
-        match crate::harnesses::default_provider() {
-            muxscope_protocol::Provider::Claude => Self::Claude,
-            _ => Self::Omp,
+pub(crate) fn arguments(profile: &Profile) -> Result<Vec<String>> {
+    profile.validate()?;
+    let mut args = Vec::new();
+    if profile.provider == Provider::Claude {
+        if profile.skills.is_some() {
+            args.push("--disable-slash-commands".into());
         }
-    }
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Omp => "omp",
-            Self::Claude => "claude",
+        if let Some(tools) = &profile.tools {
+            args.push(format!("--tools={}", tools.join(",")));
         }
-    }
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct Profile {
-    pub name: String,
-    pub description: String,
-    pub provider: Provider,
-    pub skills: Option<Vec<String>>,
-    pub tools: Option<Vec<String>>,
-    pub model: Option<String>,
-}
-
-fn text(value: &str, max: usize) -> bool {
-    !value.trim().is_empty() && value.len() <= max && !value.chars().any(char::is_control)
-}
-
-impl Settings {
-    pub fn validate(&self) -> Result<()> {
-        ensure!(self.profiles.len() <= 100, "Too many session profiles");
-        let mut names = HashSet::new();
-        for profile in &self.profiles {
-            profile.validate()?;
-            ensure!(
-                names.insert(&profile.name),
-                "Duplicate session profile name"
-            );
-        }
-        Ok(())
-    }
-}
-
-impl Profile {
-    pub fn validate(&self) -> Result<()> {
-        ensure!(text(&self.name, 128), "Invalid session profile name");
-        if self.provider == Provider::Claude {
-            ensure!(
-                self.skills.as_ref().is_none_or(Vec::is_empty),
-                "Claude skills support inheritance or [] (disable all skills and commands), not an allowlist"
-            );
-            if let Some(tools) = &self.tools {
-                ensure!(
-                    tools.iter().all(|tool| matches!(
-                        tool.as_str(),
-                        "Agent"
-                            | "Artifact"
-                            | "AskUserQuestion"
-                            | "Bash"
-                            | "CronCreate"
-                            | "CronDelete"
-                            | "CronList"
-                            | "Edit"
-                            | "EndConversation"
-                            | "EnterPlanMode"
-                            | "EnterWorktree"
-                            | "ExitPlanMode"
-                            | "ExitWorktree"
-                            | "Glob"
-                            | "Grep"
-                            | "ListAgents"
-                            | "ListMcpResourcesTool"
-                            | "LSP"
-                            | "Monitor"
-                            | "NotebookEdit"
-                            | "PowerShell"
-                            | "PushNotification"
-                            | "Read"
-                            | "ReadMcpResourceTool"
-                            | "RemoteTrigger"
-                            | "ReportFindings"
-                            | "ScheduleWakeup"
-                            | "SendFeedback"
-                            | "SendMessage"
-                            | "SendUserFile"
-                            | "ShareOnboardingGuide"
-                            | "Skill"
-                            | "SubagentHandback"
-                            | "TaskCreate"
-                            | "TaskGet"
-                            | "TaskList"
-                            | "TaskOutput"
-                            | "TaskStop"
-                            | "TaskUpdate"
-                            | "TodoWrite"
-                            | "ToolSearch"
-                            | "WaitForMcpServers"
-                            | "WebFetch"
-                            | "WebSearch"
-                            | "Workflow"
-                            | "Write"
-                    )),
-                    "Claude tools must be documented native built-in names, not unknown tools, permission rules, patterns or MCP tools"
-                );
-            }
-        }
-        ensure!(
-            self.description.len() <= 1024 && !self.description.chars().any(char::is_control),
-            "Invalid session profile description"
-        );
-        for values in [&self.skills, &self.tools].into_iter().flatten() {
-            ensure!(values.len() <= 128, "Too many profile capabilities");
-            let mut seen = HashSet::new();
-            for value in values {
-                ensure!(
-                    text(value, 256)
-                        && !value.contains(',')
-                        && !value.starts_with('-')
-                        && seen.insert(value),
-                    "Invalid or duplicate profile capability"
-                );
-            }
-        }
-        if let Some(model) = &self.model {
-            ensure!(
-                text(model, 256) && !model.starts_with('-'),
-                "Invalid profile model"
-            );
-        }
-        Ok(())
-    }
-
-    pub(crate) fn arguments(&self) -> Result<Vec<String>> {
-        self.validate()?;
-        let mut args = Vec::new();
-        if self.provider == Provider::Claude {
-            if self.skills.is_some() {
-                args.push("--disable-slash-commands".into());
-            }
-            if let Some(tools) = &self.tools {
-                args.push(format!("--tools={}", tools.join(",")));
-            }
-        } else {
-            for (values, flag, disabled) in [
-                (&self.skills, "--skills", "--no-skills"),
-                (&self.tools, "--tools", "--no-tools"),
-            ] {
-                if let Some(values) = values {
-                    if values.is_empty() {
-                        args.push(disabled.into());
-                    } else {
-                        args.push(format!("{flag}={}", values.join(",")));
-                    }
+    } else {
+        for (values, flag, disabled) in [
+            (&profile.skills, "--skills", "--no-skills"),
+            (&profile.tools, "--tools", "--no-tools"),
+        ] {
+            if let Some(values) = values {
+                if values.is_empty() {
+                    args.push(disabled.into());
+                } else {
+                    args.push(format!("{flag}={}", values.join(",")));
                 }
             }
         }
-        if let Some(model) = &self.model {
-            args.push(format!("--model={model}"));
-        }
-        Ok(args)
     }
+    if let Some(model) = &profile.model {
+        args.push(format!("--model={model}"));
+    }
+    Ok(args)
 }
 
 #[derive(Deserialize, Serialize)]
@@ -535,18 +386,18 @@ mod tests {
             provider: Provider::Claude,
             ..profile()
         };
-        assert!(p.arguments().unwrap().is_empty());
+        assert!(arguments(&p).unwrap().is_empty());
         p.skills = Some(vec![]);
         p.tools = Some(vec![]);
         p.model = Some("sonnet".into());
         assert_eq!(
-            p.arguments().unwrap(),
+            arguments(&p).unwrap(),
             ["--disable-slash-commands", "--tools=", "--model=sonnet"]
         );
         p.tools = Some(vec!["Read".into(), "Bash".into()]);
-        assert_eq!(p.arguments().unwrap()[1], "--tools=Read,Bash");
+        assert_eq!(arguments(&p).unwrap()[1], "--tools=Read,Bash");
         p.skills = Some(vec!["git-*".into()]);
-        assert!(p.arguments().is_err());
+        assert!(arguments(&p).is_err());
         p.skills = None;
         for tool in [
             "read",
@@ -557,7 +408,7 @@ mod tests {
             "default",
         ] {
             p.tools = Some(vec![tool.into()]);
-            assert!(p.arguments().is_err(), "{tool}");
+            assert!(arguments(&p).is_err(), "{tool}");
         }
         for field in ["plugins", "mcp_config", "allowedTools", "permission_mode"] {
             let mut value = serde_json::json!({"name":"native","provider":"claude"});
@@ -604,27 +455,28 @@ mod tests {
         };
         let mut store = Store::open(&root).unwrap();
         assert_eq!(
-            store
-                .bind("/tmp/socket", "claude", "session", &token, None)
-                .unwrap()
-                .arguments()
-                .unwrap(),
-            p.arguments().unwrap()
+            arguments(
+                &store
+                    .bind("/tmp/socket", "claude", "session", &token, None)
+                    .unwrap()
+            )
+            .unwrap(),
+            arguments(&p).unwrap()
         );
     }
 
     #[test]
     fn inheritance_empty_and_explicit_capabilities_are_distinct() {
         let mut p = profile();
-        assert_eq!(p.arguments().unwrap(), Vec::<String>::new());
+        assert_eq!(arguments(&p).unwrap(), Vec::<String>::new());
         p.skills = Some(vec![]);
         p.tools = Some(vec![]);
-        assert_eq!(p.arguments().unwrap(), ["--no-skills", "--no-tools"]);
+        assert_eq!(arguments(&p).unwrap(), ["--no-skills", "--no-tools"]);
         p.skills = Some(vec!["git-*".into(), "rust".into()]);
         p.tools = Some(vec!["read".into(), "bash".into()]);
         p.model = Some("openai/model".into());
         assert_eq!(
-            p.arguments().unwrap(),
+            arguments(&p).unwrap(),
             [
                 "--skills=git-*,rust",
                 "--tools=read,bash",
@@ -632,7 +484,7 @@ mod tests {
             ]
         );
         p.tools = Some(vec!["read,bash".into()]);
-        assert!(p.arguments().is_err());
+        assert!(arguments(&p).is_err());
         assert!(
             serde_json::from_str::<Profile>(r#"{"name":"x","args":["--auto-approve"]}"#).is_err()
         );

@@ -63,31 +63,7 @@ pub(crate) fn project(socket: &Path) -> Result<Option<&'static str>> {
     config.project_for(socket)
 }
 
-#[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Settings {
-    pub(crate) cwd: PathBuf,
-    pub(crate) command: Vec<String>,
-}
-
-impl Settings {
-    pub(crate) fn validate(&self) -> Result<()> {
-        let cwd = self.cwd.to_str().context("Master cwd must be UTF-8")?;
-        ensure!(
-            self.cwd.is_absolute() && self.cwd.is_dir() && !cwd.chars().any(char::is_control),
-            "Master cwd must be an existing absolute directory"
-        );
-        ensure!(
-            !self.command.is_empty()
-                && !self.command[0].is_empty()
-                && !self.command[0].starts_with('-')
-                && !self.command[0].contains('=')
-                && self.command.iter().all(|arg| !arg.contains('\0')),
-            "Master command must be nonempty argv with a valid executable and no NUL bytes"
-        );
-        Ok(())
-    }
-}
+pub(crate) use muxscope_protocol::MasterStart as Settings;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

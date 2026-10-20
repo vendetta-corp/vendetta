@@ -1,11 +1,7 @@
 //! Private Claude Mod transport. Sensitive snapshots and commands never leave memory.
-use crate::{
-    codex::State,
-    hooks::HookState,
-    interactive::{Answer, Question, TodoSnapshot},
-};
+use crate::{codex::State, hooks::HookState, interactive::TodoSnapshot};
 use anyhow::{Context, Result, bail, ensure};
-use muxscope_protocol::Provider;
+use muxscope_protocol::{Answer, Provider, Question};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{

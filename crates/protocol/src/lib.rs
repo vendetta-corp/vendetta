@@ -1,11 +1,27 @@
 //! Shared vocabulary between the Muxscope core and its plugins.
 
 mod client;
+mod keys;
+mod master;
+mod messages;
 mod provider;
+mod questions;
+mod session;
 mod wire;
 
 pub use client::{Client, Uncertain, uncertain};
+pub use keys::{conversation_key, process_identity, process_key, serialized_key};
+pub use master::{Deletion, DeletionState, Destination, Master, MasterStart, TopicRef};
+pub use messages::{
+    FinalReference, InputBlockReason, MAX_CURSOR_BYTES, MAX_MESSAGE_ID_BYTES,
+    MAX_PROGRESS_TEXT_BYTES, MessageImage, ProgressContent, trim_progress,
+};
 pub use provider::Provider;
+pub use questions::{
+    Answer, MAX_ANSWER_TEXT, MAX_ID_BYTES, MAX_QUESTION_BYTES, Question, QuestionItem,
+    QuestionOption, SizeLimit, valid_nonce,
+};
+pub use session::{Profile, SessionProvider, SessionSettings};
 pub use wire::{
     Event, Frame, Hello, MAX_FRAME, PROTOCOL, SOCKET_ENV, Subscribe, Topic, Welcome, read_frame,
     socket_path, write_frame,

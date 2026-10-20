@@ -930,8 +930,8 @@ mod tests {
 
     #[test]
     fn maximum_native_question_keeps_choices_and_every_action() {
-        use crate::interactive::{Question, QuestionItem, QuestionOption};
         use crate::messaging::questions::Draft;
+        use muxscope_protocol::{Question, QuestionItem, QuestionOption};
 
         let question = Question {
             id: "0123456789abcdef0123456789abcdef".into(),
