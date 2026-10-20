@@ -199,6 +199,27 @@ with tempfile.TemporaryDirectory(prefix="muxscope-master-focus-") as temporary:
         assert current(second_client) == other_before
         print("PASS ambiguous implicit client fails without switching anyone")
 
+        # M-D toggles between the two most recently focused live agents on the
+        # pressing client, starting from a shell and skipping exited agents.
+        tmux("new-session", "-d", "-s", "worker", "-n", "shell", "sleep 300")
+        worker = tmux("new-window", "-d", "-t", "=worker:", "-n", "Worker agent",
+                      "-P", "-F", "#{pane_id}", f"python3 {shlex.quote(str(agent))}")
+        tmux("switch-client", "-c", first_client, "-t", worker)
+        tmux("switch-client", "-c", first_client, "-t", target)
+        tmux("switch-client", "-c", first_client, "-t", "=alpha")
+        send(first_fd, b"\x1bD")
+        wait_for(lambda: current(first_client) == f"z-custom-master:{target}", "M-D from a shell did not open the latest agent")
+        send(first_fd, b"\x1bD")
+        wait_for(lambda: current(first_client) == f"worker:{worker}", "M-D did not open the previous agent")
+        send(first_fd, b"\x1bD")
+        wait_for(lambda: current(first_client) == f"z-custom-master:{target}", "M-D did not toggle back")
+        assert current(second_client) == other_before, "M-D moved the unrelated client"
+        tmux("kill-pane", "-t", worker)
+        send(first_fd, b"\x1bD")
+        time.sleep(0.5)
+        assert current(first_client) == f"z-custom-master:{target}", "M-D left for a pane without an agent"
+        print("PASS M-D toggles the exact client between recent live agents")
+
         # An absent configured Master fails without creating sessions or moving clients.
         config.write_text(config.read_text().replace("z-custom-master", "missing-master"))
         before_sessions = tmux("list-sessions", "-F", "#{session_id}")
