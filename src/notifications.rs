@@ -592,6 +592,19 @@ fn run(
     };
     paths.save("status.json", &state)?;
     let dispatcher = Dispatcher::new(&settings)?;
+    let control = messaging
+        .socket
+        .clone()
+        .or_else(|| socket.clone())
+        .and_then(
+            |socket| match crate::control_server::Server::start(socket) {
+                Ok(server) => Some(server),
+                Err(error) => {
+                    eprintln!("Control socket unavailable: {error:#}");
+                    None
+                }
+            },
+        );
     let messaging = crate::messaging::Runtime::start(messaging, paths.dir.clone())?;
     let mut scanner = Scanner::new(state.started_ms, socket);
     let directory = history::directory();
@@ -622,6 +635,7 @@ fn run(
     }
     drop(dispatcher);
     drop(messaging);
+    drop(control);
     drop(guard);
     Ok(())
 }
