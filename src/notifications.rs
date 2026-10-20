@@ -1,12 +1,14 @@
 use crate::{
     config::Config,
+    control_server::{Server, Supervision},
     history::{self, Activity, Entry},
+    plugins::Supervisor,
 };
 use anyhow::{Context, Result, bail, ensure};
 use muxscope_protocol::Provider;
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     fs::{self, File, OpenOptions},
     io::{Read, Write},
     net::{Ipv4Addr, Ipv6Addr},
@@ -200,13 +202,13 @@ pub fn command(socket: Option<PathBuf>, config: Option<PathBuf>, command: Comman
             start(&paths, socket, config)
         }
         Command::Run { startup_id } => {
-            let settings = Config::load(config)?;
+            let settings = Config::load(config.clone())?;
             ensure_worker_enabled(&settings)?;
             run(
                 &paths,
                 socket,
-                settings.notifications,
-                settings.master.socket,
+                settings,
+                crate::config::path(config)?,
                 startup_id,
             )
         }
@@ -338,6 +340,8 @@ struct WorkerState {
     ready: bool,
     desktop: bool,
     ntfy: bool,
+    #[serde(default)]
+    plugins: BTreeMap<String, String>,
 }
 
 struct WorkerGuard<'a> {
@@ -442,6 +446,11 @@ fn stop(paths: &Paths) -> Result<()> {
         thread::sleep(Duration::from_millis(50));
     };
     paths.save("stop.json", &state.id)?;
+    let deadline = if state.plugins.is_empty() {
+        deadline
+    } else {
+        Instant::now() + Duration::from_secs(25)
+    };
     loop {
         if paths.lock("worker.lock")?.is_some() {
             println!("Notification worker stopped");
@@ -460,11 +469,21 @@ fn status(paths: &Paths) -> Result<()> {
         println!("Notification worker is stopped");
     } else if let Some(state) = paths.load::<WorkerState>("status.json")? {
         println!(
-            "Notification worker {} (PID {}; desktop: {}; ntfy: {})",
+            "Notification worker {} (PID {}; desktop: {}; ntfy: {}; plugins: {})",
             if state.ready { "running" } else { "starting" },
             state.pid,
             state.desktop,
-            state.ntfy
+            state.ntfy,
+            if state.plugins.is_empty() {
+                "off".to_owned()
+            } else {
+                state
+                    .plugins
+                    .iter()
+                    .map(|(name, health)| format!("{name}={health}"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            }
         );
     } else {
         println!("Notification worker starting (process lock held)");
@@ -475,10 +494,11 @@ fn status(paths: &Paths) -> Result<()> {
 fn run(
     paths: &Paths,
     socket: Option<PathBuf>,
-    settings: Settings,
-    master_socket: Option<PathBuf>,
+    config: Config,
+    config_path: Option<PathBuf>,
     startup_id: Option<String>,
 ) -> Result<()> {
+    let settings = config.notifications.clone();
     // Detached startup already holds this gate in its parent. Foreground startup
     // takes it itself, so start/stop cannot observe stale state during initialization.
     let mut launch = if startup_id.is_none() {
@@ -506,21 +526,38 @@ fn run(
         ready: false,
         desktop: settings.desktop,
         ntfy: settings.ntfy.is_some(),
+        plugins: BTreeMap::new(),
     };
     paths.save("status.json", &state)?;
     let dispatcher = Dispatcher::new(&settings)?;
-    let control = master_socket
-        .clone()
-        .or_else(|| socket.clone())
-        .and_then(|socket| {
-            match crate::control_server::Server::start(socket, Default::default()) {
-                Ok(server) => Some(server),
-                Err(error) => {
-                    eprintln!("Control socket unavailable: {error:#}");
-                    None
-                }
+    let supervision = Supervision::default();
+    let plugins_enabled = crate::plugins::enabled_plugins(&config).next().is_some();
+    let control_socket = config.master.socket.clone().or_else(|| socket.clone());
+    let control = if plugins_enabled {
+        // Validation guarantees an absolute master.socket whenever a plugin is enabled.
+        let socket = control_socket.context("Plugins require master.socket")?;
+        Some(
+            Server::start(socket, supervision.clone())
+                .context("Start the control socket that plugins need")?,
+        )
+    } else {
+        control_socket.and_then(|socket| match Server::start(socket, supervision.clone()) {
+            Ok(server) => Some(server),
+            Err(error) => {
+                eprintln!("Control socket unavailable: {error:#}");
+                None
             }
-        });
+        })
+    };
+    let supervisor = match control.as_ref().filter(|_| plugins_enabled) {
+        Some(server) => Some(Supervisor::start(
+            &config,
+            server.path(),
+            config_path.as_deref(),
+            &supervision,
+        )?),
+        None => None,
+    };
     let mut scanner = Scanner::new(state.started_ms, socket);
     let directory = history::directory();
     loop {
@@ -539,7 +576,12 @@ fn run(
                 }
             },
         )?;
-        if !state.ready {
+        let plugins = supervisor
+            .as_ref()
+            .map(Supervisor::states)
+            .unwrap_or_default();
+        if !state.ready || state.plugins != plugins {
+            state.plugins = plugins;
             state.ready = true;
             paths.save("status.json", &state)?;
             drop(launch.take());
@@ -547,6 +589,7 @@ fn run(
         thread::sleep(POLL);
     }
     drop(dispatcher);
+    drop(supervisor);
     drop(control);
     drop(guard);
     Ok(())

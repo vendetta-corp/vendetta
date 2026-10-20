@@ -100,7 +100,7 @@ pub struct Control {
     resumed: std::collections::HashSet<String>,
     next: u64,
     namespace: String,
-    supervised: bool,
+    supervised: Option<std::sync::Arc<dyn Fn() -> bool + std::marker::Send + Sync>>,
 }
 
 #[derive(Deserialize)]
@@ -282,20 +282,24 @@ impl Control {
             resumed: std::collections::HashSet::new(),
             next: 0,
             namespace,
-            supervised: false,
+            supervised: None,
         }
     }
 
-    /// Mark this connection as a plugin process supervised by this worker.
-    /// Only the control server grants it, from the kernel-verified peer.
-    pub(crate) fn supervised(mut self, supervised: bool) -> Self {
-        self.supervised = supervised;
+    /// Let plugin processes supervised by this worker use the plugin-only
+    /// methods. The control server supplies a check of the kernel-verified peer
+    /// that runs on every call, so a recycled pid is never trusted.
+    pub(crate) fn supervised(
+        mut self,
+        check: impl Fn() -> bool + std::marker::Send + Sync + 'static,
+    ) -> Self {
+        self.supervised = Some(std::sync::Arc::new(check));
         self
     }
 
     fn require_supervised(&self, name: &str) -> Result<()> {
         ensure!(
-            self.supervised,
+            self.supervised.as_ref().is_some_and(|check| check()),
             "{name} is only available to plugins supervised by this worker"
         );
         Ok(())
@@ -1952,7 +1956,7 @@ mod tests {
     fn plugin_control(supervised: bool) -> (tempfile::TempDir, Control) {
         let dir = tempfile::tempdir().unwrap();
         let tmux = Tmux::new(Some(dir.path().join("no-tmux"))).unwrap();
-        (dir, Control::new(tmux).supervised(supervised))
+        (dir, Control::new(tmux).supervised(move || supervised))
     }
 
     #[test]

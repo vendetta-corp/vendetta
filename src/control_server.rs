@@ -41,7 +41,6 @@ pub(crate) struct Supervision {
     health: Arc<Mutex<HashMap<String, String>>>,
 }
 
-#[allow(dead_code)]
 impl Supervision {
     pub(crate) fn trust(&self, plugin: &str, pid: u32, start: String) {
         self.trusted
@@ -57,8 +56,9 @@ impl Supervision {
             .remove(&(pid, start.to_owned()));
     }
 
-    /// The plugin name for a live peer, or none for any other process.
-    fn plugin(&self, pid: u32) -> Option<String> {
+    /// The plugin name for a live peer, or none for any other process. The
+    /// start time is read now, so a recycled pid is never trusted.
+    pub(crate) fn plugin(&self, pid: u32) -> Option<String> {
         let start = crate::codex::process_start(pid);
         if start.is_empty() {
             return None;
@@ -139,7 +139,6 @@ impl Server {
         )
     }
 
-    #[cfg(test)]
     pub(crate) fn path(&self) -> &Path {
         &self.path
     }
@@ -298,8 +297,6 @@ fn accept_loop(
         let Some((pid, _)) = peer(&stream).ok().filter(|(_, uid)| *uid == current_uid()) else {
             continue;
         };
-        // Decided here, from the kernel-recorded peer, before any request.
-        let plugin = supervision.plugin(pid);
         let Ok(handle) = stream.try_clone() else {
             continue;
         };
@@ -313,7 +310,7 @@ fn accept_loop(
         if let Ok(thread) = thread::Builder::new()
             .name("control-connection".into())
             .spawn(move || {
-                let _ = serve(stream, &tmux_socket, &hub, plugin.as_deref(), &supervision);
+                let _ = serve(stream, &tmux_socket, &hub, pid, &supervision);
                 // Close every clone so the peer sees the end of the stream.
                 if let Some(stream) = connections.lock().unwrap().remove(&key) {
                     let _ = stream.shutdown(std::net::Shutdown::Both);
@@ -353,7 +350,7 @@ fn serve(
     stream: UnixStream,
     tmux_socket: &Path,
     hub: &Arc<Mutex<Hub>>,
-    plugin: Option<&str>,
+    peer_pid: u32,
     supervision: &Supervision,
 ) -> Result<()> {
     let writer: Writer = Arc::new(Mutex::new(stream.try_clone()?));
@@ -384,8 +381,12 @@ fn serve(
             tmux_socket: tmux_socket.to_path_buf(),
         })?),
     )?;
-    let mut control =
-        Control::new(Tmux::new(Some(tmux_socket.to_path_buf()))?).supervised(plugin.is_some());
+    // The kernel-recorded peer is checked on every privileged call, against the
+    // worker's own registrations.
+    let mut control = Control::new(Tmux::new(Some(tmux_socket.to_path_buf()))?).supervised({
+        let supervision = supervision.clone();
+        move || supervision.plugin(peer_pid).is_some()
+    });
     let mut subscription: Option<(u64, JoinHandle<()>)> = None;
     let result = (|| -> Result<()> {
         while let Some(frame) = muxscope_protocol::read_frame(&mut reader)? {
@@ -401,7 +402,7 @@ fn serve(
                 }
                 "subscribe" => Err(anyhow::anyhow!("Already subscribed")),
                 "send_image" => send_image(&mut control, params),
-                "report_health" => report_health(plugin, supervision, params),
+                "report_health" => report_health(supervision.plugin(peer_pid), supervision, params),
                 _ => control.call(&method, params),
             };
             respond(&writer, id, result)?;
@@ -424,10 +425,14 @@ struct Health {
 
 /// Only the supervised process itself can describe its health; the name comes
 /// from the worker's own registration, never from the request.
-fn report_health(plugin: Option<&str>, supervision: &Supervision, params: Value) -> Result<Value> {
+fn report_health(
+    plugin: Option<String>,
+    supervision: &Supervision,
+    params: Value,
+) -> Result<Value> {
     let plugin = plugin.context("report_health is only available to supervised plugins")?;
     let health: Health = serde_json::from_value(params)?;
-    supervision.report(plugin, &health.state)?;
+    supervision.report(&plugin, &health.state)?;
     Ok(json!({}))
 }
 
