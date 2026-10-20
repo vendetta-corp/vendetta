@@ -218,6 +218,9 @@ with tempfile.TemporaryDirectory(prefix="muxscope-master-focus-") as temporary:
         send(first_fd, b"\x1bD")
         time.sleep(0.5)
         assert current(first_client) == f"z-custom-master:{target}", "M-D left for a pane without an agent"
+        result = subprocess.run([str(BINARY), "--socket", socket, "last-agent", "--client", first_client],
+                                env=ENV, text=True, capture_output=True, timeout=10)
+        assert result.returncode == 0 and not result.stderr, result.stderr
         print("PASS M-D toggles the exact client between recent live agents")
 
         # An absent configured Master fails without creating sessions or moving clients.

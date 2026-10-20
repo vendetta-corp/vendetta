@@ -694,8 +694,10 @@ impl Tmux {
         let recent = self.call(&["show-options", "-gqv", FOCUS_OPTION])?;
         let mut panes = self.panes()?;
         crate::codex::Monitor::default().refresh(&mut panes);
-        let target = previous_agent(&panes, &recent, current.trim())?;
-        self.open(client.as_deref(), &target)
+        match previous_agent(&panes, &recent, current.trim()) {
+            Some(target) => self.open(client.as_deref(), &target),
+            None => Ok(()),
+        }
     }
 
     pub fn open(&self, client: Option<&str>, location: &TerminalRef) -> Result<()> {
@@ -1378,7 +1380,9 @@ fn visible_in_clients(clients: &str, window: &str, pane: &str) -> Result<bool> {
 /// Pane IDs, newest first, recorded by the focus hooks in `integrations/tmux.conf`.
 const FOCUS_OPTION: &str = "@muxscope-focus";
 
-fn previous_agent(panes: &[Pane], recent: &str, current: &str) -> Result<TerminalRef> {
+/// The most recently focused other live agent, else the first other agent in
+/// HUD order; `None` when no other agent is running.
+fn previous_agent(panes: &[Pane], recent: &str, current: &str) -> Option<TerminalRef> {
     recent
         .split_whitespace()
         .filter(|id| *id != current)
@@ -1387,8 +1391,13 @@ fn previous_agent(panes: &[Pane], recent: &str, current: &str) -> Result<Termina
                 .iter()
                 .find(|pane| pane.id == id && !pane.dead && !pane.agents.is_empty())
         })
+        .or_else(|| {
+            crate::codex::ranked_agents(panes, usize::MAX)
+                .into_iter()
+                .map(|item| item.pane)
+                .find(|pane| pane.id != current)
+        })
         .map(Pane::location)
-        .context("No previously focused agent is still running")
 }
 
 fn master_target(panes: &[Pane], project: &str) -> Result<TerminalRef> {
@@ -2018,7 +2027,7 @@ mod tests {
     }
 
     #[test]
-    fn previous_agent_skips_the_current_pane_shells_and_exited_agents() {
+    fn previous_agent_prefers_recent_focus_then_hud_order() {
         let agent = Agent {
             provider: Provider::Codex,
             title: "agent".into(),
@@ -2033,7 +2042,10 @@ mod tests {
         let pane = |id: &str, agent: Option<&Agent>| {
             let mut pane = master_pane();
             pane.id = id.into();
-            pane.agents.extend(agent.cloned());
+            pane.agents.extend(agent.cloned().map(|mut agent| {
+                agent.pid = id[1..].parse().unwrap();
+                agent
+            }));
             pane
         };
         let current = pane("%1", Some(&agent));
@@ -2045,16 +2057,20 @@ mod tests {
         let panes = [current, shell, gone, previous.clone(), older];
         let recent = "%1 %2 %1 %3 %9 %4 %5 %4";
         assert_eq!(
-            previous_agent(&panes, recent, "%1").unwrap(),
-            previous.location()
+            previous_agent(&panes, recent, "%1"),
+            Some(previous.location())
         );
         // From a shell, the most recent agent is the current one's pane.
         assert_eq!(
-            previous_agent(&panes, recent, "%2").unwrap(),
-            panes[0].location()
+            previous_agent(&panes, recent, "%2"),
+            Some(panes[0].location())
         );
-        assert!(previous_agent(&panes, "%1 %2", "%1").is_err());
-        assert!(previous_agent(&panes, "", "%1").is_err());
+        // Without a recorded one, the first other agent in HUD order.
+        assert!(
+            previous_agent(&panes, "%1 %2", "%1")
+                .is_some_and(|target| target != panes[0].location())
+        );
+        assert_eq!(previous_agent(&panes[..1], "", "%1"), None);
     }
 
     #[test]
