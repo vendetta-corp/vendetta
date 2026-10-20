@@ -1179,13 +1179,20 @@ the uncertain request. Other providers retain their labelled terminal snapshots;
 automatic running notices are suppressed for all providers. Explicit `/status`
 requests still report the current state. Transcript-only progress does not require an extension reload.
 
-#### Retiring uncertain operations locally
+#### Retiring uncertain operations
 
+An operation or notice whose outcome stays uncertain for 15 minutes is retired
+automatically: nothing is repeated, a receipt is recorded, and the topic gets a
+notice telling you to check the agent terminal. An uncertain topic deletion is
+treated as done, so the topic is never recreated or deleted again; delete it in
+Telegram if it still exists. Replies keep their own 15-minute delivery timeout.
+
+To retire one sooner, use the offline tool.
 `muxscope notify recovery list` prints private checkpoint revisions and operation
 handles without loading configuration, credentials, or contacting Telegram.
-Retirement is supported only for uncertain resumes and unbound topic creations.
-It accepts possible lost input or an untracked Telegram topic; it does not claim
-success or send, resume, terminate, or delete anything.
+Every fence except an in-flight reply can be retired. Retirement accepts possible
+lost input or an untracked Telegram topic; it does not claim success or send,
+resume, terminate, or delete anything.
 
 `muxscope notify recovery` runs `muxscope-messaging recovery`, which accepts the
 same arguments. Stop the notification worker first (`systemctl --user stop muxscope-notify.service`
@@ -1201,8 +1208,8 @@ The worker lock, checkpoint revision, and exact operation must still match.
 List again before retiring another operation. Original uncertainty receipts and
 consumed-message watermarks remain recorded across restarts. Resume retirement
 allows fresh owner input, never the old prompt; creation retirement quarantines
-that conversation so discovery cannot create a duplicate topic. Other fences
-remain blocked. Restart the notification service after recovery.
+that conversation so discovery cannot create a duplicate topic. Restart the
+notification service after recovery.
 
 #### Questions and photos
 

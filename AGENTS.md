@@ -77,7 +77,9 @@ credentials, or network is required. Optional messaging is explicitly configured
   Never infer termination or topic-deletion authority from Telegram errors,
   native topic deletion, or process disappearance. Keep deletion tombstones and
   uncertain shutdown/delete intents across restarts; never recreate deleted
-  topics or replay uncertain operations.
+  topics or replay uncertain operations. Fences and notice intents still
+  uncertain after 15 minutes retire without replay, with an audit receipt and
+  an owner notice; an uncertain deletion settles as deleted.
   Never replay uncertain mutations or approve provider dialogs. Test with owned
   agents and synthetic Bot API credentials; never send test inputs to user agents.
   Voice transcription is transport-independent and opt-in. Download only for an

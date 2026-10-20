@@ -83,9 +83,16 @@ def assert_preserved(before, after, retired):
         for key, value in old.items():
             if old['name'] == retired and key in ('pending', 'superseded', 'retired_operations'):
                 continue
+            # An uncertain deletion retires as deleted and closed.
+            if old['name'] == retired == 'delete_topic' and key in ('deleted', 'closed'):
+                continue
             assert preserved(value, new[key]), (old['name'], key, new[key], value)
         if old['name'] != retired:
             assert new.get('retired_operations', []) == old.get('retired_operations', [])
+
+
+def handle_topic(state, name):
+    return next(item for item in state['topics'] if item['name'] == name)
 
 
 def assert_retired(before, after, name):
@@ -94,7 +101,8 @@ def assert_retired(before, after, name):
     new = next(item for item in after['topics'] if item['name'] == name)
     assert new['pending'] is None
     assert new['superseded'] is (name == 'create')
-    assert new['deleted'] is False
+    assert new['deleted'] is (name == 'delete_topic')
+    assert new['closed'] is (name == 'delete_topic' or old['closed'])
     receipts = new['retired_operations']
     previous = old.get('retired_operations', [])
     assert len(receipts) == len(previous) + 1
@@ -178,7 +186,7 @@ def main():
         for item in original['topics']:
             operation = handle(row, item['name'])
             assert operation['kind'] == item['pending']['kind'], operation
-            assert operation['retire_supported'] is (item['name'] in ('create', 'resume'))
+            assert operation['retire_supported'] is (item['name'] != 'reply')
         # CLI consent is mandatory even when all exact handles are supplied.
         refused(retire_arguments(row, 'resume'), '--without-replay')
         worker = state_dir / 'worker.lock'
@@ -194,11 +202,20 @@ def main():
         private_write(checkpoint, json.dumps(changed))
         refused((*retire_arguments(row, 'resume'), '--without-replay'))
         row = inspect()
-        for name in ('input', 'reply', 'interrupt', 'terminate', 'delete_topic',
-                     'close', 'reopen', 'notice', 'blocked', 'conversation_reset'):
-            refused((*retire_arguments(row, name), '--without-replay'))
+        # Replies expire through their own delivery timeout.
+        refused((*retire_arguments(row, 'reply'), '--without-replay'))
+        for name in ('input', 'interrupt', 'terminate', 'close', 'reopen', 'notice',
+                     'blocked', 'conversation_reset'):
+            assert handle(row, name)['retire_supported'] is True, name
+        # The owner update claim still fences its own destination.
+        claimed = copy.deepcopy(json.loads(checkpoint.read_text()))
+        claimed['update']['destination'] = handle_topic(claimed, 'input')['destination']
+        private_write(checkpoint, json.dumps(claimed))
+        assert handle(inspect(), 'input')['retire_supported'] is False
+        private_write(checkpoint, json.dumps(changed))
+        row = inspect()
 
-        for name in ('resume', 'create'):
+        for name in ('resume', 'create', 'delete_topic'):
             row = inspect()
             old_arguments = retire_arguments(row, name)
             before = json.loads(checkpoint.read_text())
@@ -252,10 +269,11 @@ def main():
         assert final['topics'][0]['retired_input'] == original['topics'][0]['retired_input']
         assert len(final['topics']) == len(original['topics'])
         assert all(preserved(old['pending'], new['pending'])
-                   for old, new in zip(original['topics'][2:], final['topics'][2:]))
+                   for old, new in zip(original['topics'][2:], final['topics'][2:])
+                   if old['name'] != 'delete_topic')
         assert not (root / 'absent.sock').exists()
-    print('PASS: offline list, consent, worker lock, stale revision, unsupported fences, '
-          'exact Resume/Create retirement, append-only later Resume, preserved metadata, '
+    print('PASS: offline list, consent, worker lock, stale revision, supported and refused fences, '
+          'exact Resume/Create/topic-deletion retirement, append-only later Resume, preserved metadata, '
           'and repeat refusal')
 
 

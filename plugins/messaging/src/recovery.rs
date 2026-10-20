@@ -1,4 +1,6 @@
-//! Offline, revision-bound retirement. No transport or Control is constructed here.
+//! Retirement of uncertain operations without replay: offline and revision-bound
+//! here, or by the router once a fence outlives its timeout. No transport or
+//! Control is constructed here.
 use super::*;
 use sha2::{Digest, Sha256};
 
@@ -6,8 +8,10 @@ const MAX_RETIRED_OPERATIONS: usize = 64;
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
-enum Disposition {
+pub(super) enum Disposition {
     WithoutReplay,
+    /// The router retired the fence after its timeout.
+    Expired,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -119,14 +123,29 @@ pub(super) fn validate_receipt(state: &State, topic: &Topic) -> Result<()> {
                     && receipt.destination.as_ref().is_some_and(valid_destination),
                 "Invalid retired resume receipt"
             ),
-            _ => bail!("Unsupported retired operation receipt"),
+            Pending::DeleteTopic { sequence } => ensure!(
+                *sequence >= 0 && topic.deleted && receipt.destination == topic.destination,
+                "Invalid retired topic deletion receipt"
+            ),
+            Pending::Input { sequence }
+            | Pending::Interrupt { sequence }
+            | Pending::Terminate { sequence }
+            | Pending::ConversationReset { sequence, .. } => ensure!(
+                *sequence >= 0 && receipt.destination == topic.destination,
+                "Invalid retired operation receipt"
+            ),
+            Pending::Close | Pending::Reopen | Pending::Notice | Pending::Blocked => ensure!(
+                receipt.destination == topic.destination,
+                "Invalid retired operation receipt"
+            ),
+            Pending::Reply { .. } => bail!("Unsupported retired operation receipt"),
         }
         previous_offset = receipt.consumed_offset;
     }
     Ok(())
 }
 
-fn supported(state: &State, topic: &Topic) -> bool {
+pub(super) fn supported(state: &State, topic: &Topic) -> bool {
     if topic.retired_operations.len() >= MAX_RETIRED_OPERATIONS || topic.deleted || topic.superseded
     {
         // Capacity is explicit: never evict or overwrite earlier audit evidence.
@@ -157,11 +176,30 @@ fn supported(state: &State, topic: &Topic) -> bool {
                     album.collecting && topic.destination.as_ref() == Some(&album.destination)
                 })
         }
-        _ => false,
+        // Replies expire through their own durable delivery timeout.
+        Some(Pending::Reply { .. }) | None => false,
+        Some(
+            Pending::Input { sequence }
+            | Pending::Interrupt { sequence }
+            | Pending::Terminate { sequence }
+            | Pending::DeleteTopic { sequence }
+            | Pending::ConversationReset { sequence, .. },
+        ) => *sequence >= 0 && unclaimed(state, topic),
+        Some(Pending::Close | Pending::Reopen | Pending::Notice | Pending::Blocked) => {
+            unclaimed(state, topic)
+        }
     }
 }
 
-fn kind(pending: &Pending) -> &'static str {
+/// No owner update for this topic is being handled right now.
+fn unclaimed(state: &State, topic: &Topic) -> bool {
+    state
+        .update
+        .as_ref()
+        .is_none_or(|claim| topic.destination.as_ref() != Some(&claim.destination))
+}
+
+pub(super) fn kind(pending: &Pending) -> &'static str {
     match pending {
         Pending::Create => "create",
         Pending::Resume { .. } => "resume",
@@ -296,25 +334,7 @@ pub fn retire(
                 && self::operation(checkpoint, revision, topic).is_ok_and(|key| key == operation)
         })
         .context("Recovery operation is missing")?;
-    let topic = &mut state.topics[index];
-    let pending = topic.pending.take().context("Recovery fence is missing")?;
-    if matches!(pending, Pending::Create) {
-        topic.superseded = true;
-    }
-    topic.retired_operations.push(RetiredOperation {
-        pending,
-        provider: topic.provider.clone(),
-        conversation_key: topic.conversation_key.clone(),
-        process_key: topic.process_key.clone(),
-        destination: topic.destination.clone(),
-        consumed_offset: state.offset,
-        retired_at_ms: std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)?
-            .as_millis()
-            .try_into()
-            .context("Recovery timestamp overflow")?,
-        disposition: Disposition::WithoutReplay,
-    });
+    retire_fence(&mut state, index, Disposition::WithoutReplay)?;
     state.validate_scope("telegram", &state.account, &state.owner, false, None)?;
     // Complete fallible presentation before the only persistent mutation.
     let result = inspection(
@@ -324,4 +344,49 @@ pub fn retire(
     )?;
     store.save(&state)?;
     Ok(result)
+}
+
+/// Settle one supported fence without replay and keep its audit receipt. An
+/// uncertain topic deletion is treated as done: never retried or recreated.
+pub(super) fn retire_fence(
+    state: &mut State,
+    index: usize,
+    disposition: Disposition,
+) -> Result<()> {
+    ensure!(
+        supported(state, &state.topics[index]),
+        "Recovery operation cannot be retired"
+    );
+    let offset = state.offset;
+    let topic = &mut state.topics[index];
+    let pending = topic.pending.take().context("Recovery fence is missing")?;
+    match pending {
+        Pending::Create => topic.superseded = true,
+        Pending::DeleteTopic { .. } => {
+            topic.deleted = true;
+            topic.closed = true;
+            topic.closing = false;
+            topic.progress.clear();
+            topic.running = None;
+            topic.question_id = None;
+            topic.question_pending = false;
+            topic.question_menus.clear();
+        }
+        _ => {}
+    }
+    topic.retired_operations.push(RetiredOperation {
+        pending,
+        provider: topic.provider.clone(),
+        conversation_key: topic.conversation_key.clone(),
+        process_key: topic.process_key.clone(),
+        destination: topic.destination.clone(),
+        consumed_offset: offset,
+        retired_at_ms: std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_millis()
+            .try_into()
+            .context("Recovery timestamp overflow")?,
+        disposition,
+    });
+    Ok(())
 }
