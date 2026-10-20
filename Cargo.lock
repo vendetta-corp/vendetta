@@ -1239,6 +1239,7 @@ dependencies = [
  "image-webp",
  "muxscope-credentials",
  "muxscope-media",
+ "muxscope-protocol",
  "parking_lot",
  "png",
  "pulldown-cmark",
@@ -1275,6 +1276,16 @@ dependencies = [
  "percent-encoding",
  "png",
  "pulldown-cmark",
+ "tempfile",
+]
+
+[[package]]
+name = "muxscope-protocol"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde",
+ "serde_json",
  "tempfile",
 ]
 
