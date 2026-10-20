@@ -1237,6 +1237,7 @@ dependencies = [
  "futures-core",
  "muxscope-media",
  "muxscope-protocol",
+ "muxscope-ui-common",
  "png",
  "ratatui",
  "serde",
@@ -1303,6 +1304,18 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "muxscope-ui-common"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "muxscope-protocol",
+ "ratatui",
  "serde",
  "serde_json",
  "tempfile",

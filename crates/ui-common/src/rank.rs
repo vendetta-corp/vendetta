@@ -1,0 +1,107 @@
+//! The one live-agent ordering: running first, then recency, with a stable
+//! tie-break, and one entry per process even when windows are linked.
+use muxscope_protocol::{AgentInfo, Placement, State};
+use std::{cmp::Ordering, collections::HashSet};
+
+/// The ordering inputs of one displayed agent.
+pub struct Key<'a> {
+    pub state: State,
+    pub updated_ms: i64,
+    pub pid: u32,
+    pub session: &'a str,
+}
+
+pub fn compare(a: &Key, b: &Key) -> Ordering {
+    (a.state != State::Running)
+        .cmp(&(b.state != State::Running))
+        .then_with(|| b.updated_ms.cmp(&a.updated_ms))
+        .then_with(|| a.pid.cmp(&b.pid))
+        .then_with(|| a.session.cmp(b.session))
+}
+
+pub struct Ranked<'a> {
+    pub agent: &'a AgentInfo,
+    pub placement: Placement,
+}
+
+/// The first `count` agents in display order. A pane linked into several
+/// sessions is shown once, under its lowest session ID.
+pub fn ranked(agents: &[AgentInfo], count: usize) -> Vec<Ranked<'_>> {
+    let mut items: Vec<_> = agents
+        .iter()
+        .flat_map(|agent| {
+            agent
+                .placements()
+                .into_iter()
+                .map(move |placement| Ranked { agent, placement })
+        })
+        .collect();
+    fn key<'a>(item: &'a Ranked) -> Key<'a> {
+        Key {
+            state: item.agent.state,
+            updated_ms: item.agent.updated_ms,
+            pid: item.agent.pid,
+            session: &item.placement.tmux_session_id,
+        }
+    }
+    items.sort_by(|a, b| compare(&key(a), &key(b)));
+    let mut seen = HashSet::new();
+    items.retain(|item| seen.insert((item.agent.provider, item.agent.pid)));
+    items.truncate(count);
+    items
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use muxscope_protocol::Provider;
+
+    fn agent(pid: u32, state: State, updated_ms: i64) -> AgentInfo {
+        AgentInfo {
+            provider: Provider::Codex,
+            title: String::new(),
+            state,
+            pid,
+            process_key: String::new(),
+            project: "project".into(),
+            pane: format!("%{pid}"),
+            window: format!("@{pid}"),
+            updated_ms,
+            tmux_session_id: "$1".into(),
+            managed: false,
+            pane_index: 0,
+            window_index: pid,
+            window_name: "tab".into(),
+            sessions: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn running_first_then_recency_and_linked_panes_use_the_lowest_session() {
+        let mut agents = vec![
+            agent(1, State::Input, 400),
+            agent(2, State::Running, 100),
+            agent(3, State::Running, 300),
+            agent(4, State::Approval, 200),
+        ];
+        agents[2].sessions = vec![
+            Placement {
+                tmux_session_id: "$2".into(),
+                project: "later".into(),
+                ..Placement::default()
+            },
+            Placement {
+                tmux_session_id: "$1".into(),
+                project: "first".into(),
+                ..Placement::default()
+            },
+        ];
+        let order: Vec<_> = ranked(&agents, 3)
+            .iter()
+            .map(|item| item.agent.pid)
+            .collect();
+        assert_eq!(order, [3, 2, 1]);
+        assert_eq!(ranked(&agents, 3)[0].placement.project, "first");
+        assert_eq!(ranked(&agents, 20).len(), 4);
+    }
+}

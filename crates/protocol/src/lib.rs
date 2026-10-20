@@ -1,5 +1,6 @@
 //! Shared vocabulary between the Muxscope core and its plugins.
 
+mod agent;
 mod client;
 mod keys;
 mod master;
@@ -11,6 +12,7 @@ mod state;
 mod titles;
 mod wire;
 
+pub use agent::{AgentInfo, Placement, State};
 pub use client::{Client, Uncertain, uncertain};
 pub use keys::{conversation_key, process_identity, process_key, serialized_key};
 pub use master::{Deletion, DeletionState, Destination, Master, MasterStart, TopicRef};

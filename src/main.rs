@@ -9,7 +9,7 @@ mod harnesses;
 mod history;
 mod hooks;
 mod hud;
-mod icons;
+pub(crate) use muxscope_ui_common::icons;
 mod input;
 mod interactive;
 mod keys;

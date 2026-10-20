@@ -1,7 +1,16 @@
-use crate::{codex::State, config::Icons};
-use muxscope_protocol::Provider;
+use muxscope_protocol::{Provider, State};
 use ratatui::style::Color;
+use serde::Deserialize;
 use std::{collections::HashSet, process::Command};
+
+/// How glyphs are chosen: by local Nerd Font coverage, always Nerd, or text.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Icons {
+    Auto,
+    Nerd,
+    Text,
+}
 
 #[derive(Clone, Copy)]
 #[repr(usize)]

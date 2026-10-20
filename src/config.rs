@@ -119,13 +119,7 @@ pub enum Expand {
     Panes,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub enum Icons {
-    Auto,
-    Nerd,
-    Text,
-}
+pub use muxscope_ui_common::icons::Icons;
 
 #[derive(Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]

@@ -251,7 +251,13 @@ fn desired(
         .iter()
         .map(|(name, window, _)| (*name, *window))
         .collect();
-    if local_clients.is_empty() || crate::visibility::visible(tmux, choosers, &visible_clients)? {
+    if local_clients.is_empty()
+        || muxscope_ui_common::visibility::visible(
+            &muxscope_ui_common::tmux::Tmux::new(tmux.socket.clone()),
+            choosers,
+            &visible_clients,
+        )?
+    {
         return Ok(None);
     }
     if monitors

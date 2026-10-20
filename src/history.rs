@@ -239,15 +239,7 @@ pub(crate) fn process_exited(pid: u32, start: &str) -> bool {
     }
 }
 
-fn boot_id() -> &'static str {
-    static BOOT: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
-        fs::read_to_string("/proc/sys/kernel/random/boot_id")
-            .unwrap_or_default()
-            .trim()
-            .to_owned()
-    });
-    &BOOT
-}
+use muxscope_ui_common::process::boot_id;
 
 pub(crate) fn server_parts(server: &str) -> Option<(&str, u32, &str, Option<&str>)> {
     let (prefix, last) = server.rsplit_once(',')?;
@@ -275,20 +267,7 @@ pub fn directory() -> PathBuf {
     crate::hooks::directory().join("history")
 }
 
-pub fn server_identity(server: &str) -> String {
-    let Some(pid) = server
-        .rsplit_once(',')
-        .and_then(|(_, pid)| pid.parse::<u32>().ok())
-    else {
-        return String::new();
-    };
-    let start = crate::codex::process_start(pid);
-    if start.is_empty() || boot_id().is_empty() {
-        String::new()
-    } else {
-        format!("{server},{start},{}", boot_id())
-    }
-}
+pub use muxscope_ui_common::process::server_identity;
 
 pub fn record_hook(signal: &HookState) -> Result<()> {
     let (Ok(tmux), Ok(pane)) = (std::env::var("TMUX"), std::env::var("TMUX_PANE")) else {
