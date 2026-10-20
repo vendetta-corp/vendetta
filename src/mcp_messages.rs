@@ -15,13 +15,15 @@ use std::{
 
 use crate::{providers, tmux};
 use muxscope_protocol::Provider;
+pub(crate) use muxscope_protocol::{
+    FinalReference, MAX_CURSOR_BYTES, MAX_MESSAGE_ID_BYTES, MAX_PROGRESS_TEXT_BYTES, MessageImage,
+    ProgressContent, trim_progress,
+};
 
-const MAX_CURSOR_BYTES: usize = 8 * 1024;
 pub(crate) const MAX_SCAN_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_LINE_BYTES: usize = 16 * 1024 * 1024;
 const MAX_MESSAGES: usize = 64;
 const MAX_TEXT_BYTES: usize = 256 * 1024;
-pub(crate) const MAX_MESSAGE_ID_BYTES: usize = 256;
 pub(crate) const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
 pub(crate) const MAX_IMAGE_BASE64_BYTES: usize = MAX_IMAGE_BYTES.div_ceil(3) * 4;
 pub(crate) const MAX_IMAGES: usize = 10;
@@ -39,21 +41,6 @@ pub(crate) struct Message {
     pub image_refs: Vec<String>,
     pub final_reference: Option<FinalReference>,
     pub reminder_key: Option<String>,
-}
-
-#[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
-pub(crate) struct MessageImage {
-    pub mime_type: String,
-    pub data: String,
-}
-
-impl std::fmt::Debug for MessageImage {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("MessageImage")
-            .field("mime_type", &self.mime_type)
-            .field("encoded_bytes", &self.data.len())
-            .finish()
-    }
 }
 
 #[derive(Clone, Debug)]
@@ -90,58 +77,20 @@ struct Cursor {
 
 const MAX_FINAL_TEXT_BYTES: usize = 1024 * 1024;
 
-/// Durable identity only: never contains assistant text or image data.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct FinalReference {
-    pub provider: String,
-    pub session_id: String,
-    pub conversation: String,
-    pub path: PathBuf,
-    pub record_id: String,
-    pub digest: String,
-    pub offset: u64,
-    pub device: u64,
-    pub inode: u64,
-}
-
-impl FinalReference {
-    pub fn validate(&self) -> Result<()> {
-        ensure!(
-            Provider::parse(&self.provider).is_some_and(providers::supports_transcripts),
-            "Unsupported final provider"
-        );
-        ensure!(
-            !self.session_id.is_empty()
-                && self.session_id.len() <= MAX_CURSOR_BYTES
-                && !self.conversation.is_empty()
-                && self.conversation.len() <= MAX_CURSOR_BYTES
-                && !self.record_id.is_empty()
-                && self.record_id.len() <= MAX_MESSAGE_ID_BYTES
-                && self.path.is_absolute()
-                && self.path.as_os_str().len() <= MAX_CURSOR_BYTES
-                && self.digest.len() == 64
-                && self.digest.bytes().all(|byte| byte.is_ascii_hexdigit()),
-            "Invalid final reference"
-        );
-        Ok(())
+fn record_digest(reference: &FinalReference, line: &[u8]) -> String {
+    let mut digest = Sha256::new();
+    for part in [
+        reference.provider.as_bytes(),
+        reference.session_id.as_bytes(),
+        reference.conversation.as_bytes(),
+        reference.path.as_os_str().as_bytes(),
+        reference.record_id.as_bytes(),
+    ] {
+        digest.update((part.len() as u64).to_le_bytes());
+        digest.update(part);
     }
-
-    fn record_digest(&self, line: &[u8]) -> String {
-        let mut digest = Sha256::new();
-        for part in [
-            self.provider.as_bytes(),
-            self.session_id.as_bytes(),
-            self.conversation.as_bytes(),
-            self.path.as_os_str().as_bytes(),
-            self.record_id.as_bytes(),
-        ] {
-            digest.update((part.len() as u64).to_le_bytes());
-            digest.update(part);
-        }
-        digest.update(line);
-        format!("{:x}", digest.finalize())
-    }
+    digest.update(line);
+    format!("{:x}", digest.finalize())
 }
 
 /// Reopen only this transcript and require one unchanged final record.
@@ -206,7 +155,7 @@ pub(crate) fn read_final(reference: &FinalReference) -> Result<String> {
             ensure!(found.is_none(), "Final record is ambiguous");
             ensure!(
                 (providers::rewrites_transcripts(provider) || offset == reference.offset)
-                    && reference.record_digest(&line) == reference.digest,
+                    && record_digest(reference, &line) == reference.digest,
                 "Final record changed"
             );
             let (content, text_type) = providers::final_text_blocks(provider, &value);
@@ -484,24 +433,6 @@ pub(crate) fn read(
         reset,
         path: Some(path),
     })
-}
-
-const MAX_PROGRESS_TEXT_BYTES: usize = 16 * 1024;
-
-#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
-#[serde(default, deny_unknown_fields)]
-pub(crate) struct ProgressContent {
-    pub commentary: bool,
-    pub reasoning: bool,
-}
-
-impl Default for ProgressContent {
-    fn default() -> Self {
-        Self {
-            commentary: true,
-            reasoning: true,
-        }
-    }
 }
 
 pub(crate) struct ProgressResult {
@@ -936,33 +867,6 @@ fn append_progress_reasoning(text: &mut String, part: &str) {
     trim_progress(text);
 }
 
-pub(crate) fn trim_progress(text: &mut String) {
-    if text.len() <= MAX_PROGRESS_TEXT_BYTES {
-        return;
-    }
-    let mut start = text.len() - MAX_PROGRESS_TEXT_BYTES;
-    while !text.is_char_boundary(start) {
-        start += 1;
-    }
-    let inside_quote = |start: usize| {
-        let line_start = text[..start].rfind('\n').map_or(0, |index| index + 1);
-        start > line_start && text[line_start..].starts_with("> ")
-    };
-    let mut quoted = inside_quote(start);
-    if quoted {
-        // Reserve the marker, then recheck in case this crosses a line boundary.
-        start += 2;
-        while !text.is_char_boundary(start) {
-            start += 1;
-        }
-        quoted = inside_quote(start);
-    }
-    text.drain(..start);
-    if quoted {
-        text.insert_str(0, "> ");
-    }
-}
-
 fn append_progress_suffix(text: &mut String, part: &str) {
     let mut start = part.len().saturating_sub(MAX_PROGRESS_TEXT_BYTES);
     while !part.is_char_boundary(start) {
@@ -1149,7 +1053,7 @@ fn scan(
                     device: cursor.device,
                     inode: cursor.inode,
                 };
-                reference.digest = reference.record_digest(&line);
+                reference.digest = record_digest(&reference, &line);
                 Some(reference)
             } else {
                 None
@@ -2411,7 +2315,7 @@ mod tests {
                 {"type":"image","mimeType":"image/png","data":"blob:missing"}
             ]),
         );
-        reference.digest = reference.record_digest(with_image.as_bytes());
+        reference.digest = record_digest(&reference, with_image.as_bytes());
         fs::write(&path, format!("{header}{with_image}")).unwrap();
         assert_eq!(read_final(&reference).unwrap(), "Full final");
         fs::write(
@@ -4241,7 +4145,7 @@ mod tests {
                 device: metadata.dev(),
                 inode: metadata.ino(),
             };
-            reference.digest = reference.record_digest(record.as_bytes());
+            reference.digest = record_digest(&reference, record.as_bytes());
             assert!(read_final(&reference).is_err());
         }
     }

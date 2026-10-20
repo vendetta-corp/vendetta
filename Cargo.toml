@@ -58,7 +58,7 @@ tungstenite.workspace = true
 ureq.workspace = true
 muxscope-credentials = { path = "crates/credentials" }
 muxscope-media = { path = "crates/media" }
-muxscope-protocol = { path = "crates/protocol" }
+muxscope-protocol = { path = "crates/protocol", features = ["clap"] }
 
 [dev-dependencies]
 parking_lot.workspace = true

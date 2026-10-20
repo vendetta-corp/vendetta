@@ -1,0 +1,231 @@
+use crate::Provider;
+use anyhow::{Result, ensure};
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+pub const MAX_CURSOR_BYTES: usize = 8 * 1024;
+pub const MAX_MESSAGE_ID_BYTES: usize = 256;
+
+#[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub struct MessageImage {
+    pub mime_type: String,
+    pub data: String,
+}
+
+impl std::fmt::Debug for MessageImage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MessageImage")
+            .field("mime_type", &self.mime_type)
+            .field("encoded_bytes", &self.data.len())
+            .finish()
+    }
+}
+
+/// Durable identity only: never contains assistant text or image data.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct FinalReference {
+    pub provider: String,
+    pub session_id: String,
+    pub conversation: String,
+    pub path: PathBuf,
+    pub record_id: String,
+    pub digest: String,
+    pub offset: u64,
+    pub device: u64,
+    pub inode: u64,
+}
+
+impl FinalReference {
+    pub fn validate(&self) -> Result<()> {
+        ensure!(
+            Provider::parse(&self.provider).is_some_and(Provider::has_transcripts),
+            "Unsupported final provider"
+        );
+        ensure!(
+            !self.session_id.is_empty()
+                && self.session_id.len() <= MAX_CURSOR_BYTES
+                && !self.conversation.is_empty()
+                && self.conversation.len() <= MAX_CURSOR_BYTES
+                && !self.record_id.is_empty()
+                && self.record_id.len() <= MAX_MESSAGE_ID_BYTES
+                && self.path.is_absolute()
+                && self.path.as_os_str().len() <= MAX_CURSOR_BYTES
+                && self.digest.len() == 64
+                && self.digest.bytes().all(|byte| byte.is_ascii_hexdigit()),
+            "Invalid final reference"
+        );
+        Ok(())
+    }
+}
+
+pub const MAX_PROGRESS_TEXT_BYTES: usize = 16 * 1024;
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ProgressContent {
+    pub commentary: bool,
+    pub reasoning: bool,
+}
+
+impl Default for ProgressContent {
+    fn default() -> Self {
+        Self {
+            commentary: true,
+            reasoning: true,
+        }
+    }
+}
+
+pub fn trim_progress(text: &mut String) {
+    if text.len() <= MAX_PROGRESS_TEXT_BYTES {
+        return;
+    }
+    let mut start = text.len() - MAX_PROGRESS_TEXT_BYTES;
+    while !text.is_char_boundary(start) {
+        start += 1;
+    }
+    let inside_quote = |start: usize| {
+        let line_start = text[..start].rfind('\n').map_or(0, |index| index + 1);
+        start > line_start && text[line_start..].starts_with("> ")
+    };
+    let mut quoted = inside_quote(start);
+    if quoted {
+        // Reserve the marker, then recheck in case this crosses a line boundary.
+        start += 2;
+        while !text.is_char_boundary(start) {
+            start += 1;
+        }
+        quoted = inside_quote(start);
+    }
+    text.drain(..start);
+    if quoted {
+        text.insert_str(0, "> ");
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InputBlockReason {
+    Unavailable,
+    AmbiguousPane,
+    OwnTerminal,
+    NotForeground,
+    Approval,
+    UnknownState,
+    QuestionPending,
+    NativeInspection,
+}
+
+impl InputBlockReason {
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::Unavailable => {
+                "Input is unavailable; refresh the agent status before trying again."
+            }
+            Self::AmbiguousPane => {
+                "Multiple agents share this pane, so input cannot be safely directed."
+            }
+            Self::OwnTerminal => "This agent shares the control process's own terminal.",
+            Self::NotForeground => "This agent does not own the foreground terminal.",
+            Self::Approval => {
+                "A provider approval requires human interaction in the agent terminal."
+            }
+            Self::UnknownState => {
+                "The agent state does not allow this input; inspect its terminal."
+            }
+            Self::QuestionPending => {
+                "A pending question must be answered through its native dialog."
+            }
+            Self::NativeInspection => "The native question state could not be safely inspected.",
+        }
+    }
+
+    pub fn from_error(error: anyhow::Error) -> Self {
+        error
+            .downcast_ref::<Self>()
+            .copied()
+            .unwrap_or(Self::Unavailable)
+    }
+}
+
+impl std::fmt::Display for InputBlockReason {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.message())
+    }
+}
+
+impl std::error::Error for InputBlockReason {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn reference() -> FinalReference {
+        FinalReference {
+            provider: "omp".into(),
+            session_id: "s".into(),
+            conversation: "c".into(),
+            path: "/tmp/transcript.jsonl".into(),
+            record_id: "r".into(),
+            digest: "0".repeat(64),
+            offset: 1,
+            device: 2,
+            inode: 3,
+        }
+    }
+
+    #[test]
+    fn final_reference_keeps_its_persisted_shape_and_validates() {
+        let value = serde_json::to_value(reference()).unwrap();
+        assert_eq!(
+            value,
+            serde_json::json!({
+                "provider":"omp","session_id":"s","conversation":"c",
+                "path":"/tmp/transcript.jsonl","record_id":"r","digest":"0".repeat(64),
+                "offset":1,"device":2,"inode":3
+            })
+        );
+        reference().validate().unwrap();
+        for bad in [
+            FinalReference {
+                provider: "gemini".into(),
+                ..reference()
+            },
+            FinalReference {
+                path: "relative".into(),
+                ..reference()
+            },
+            FinalReference {
+                digest: "zz".into(),
+                ..reference()
+            },
+        ] {
+            assert!(bad.validate().is_err());
+        }
+    }
+
+    #[test]
+    fn progress_trimming_keeps_the_tail_and_quote_markers() {
+        let mut short = "short".to_owned();
+        trim_progress(&mut short);
+        assert_eq!(short, "short");
+        let mut long = format!("> {}", "é".repeat(MAX_PROGRESS_TEXT_BYTES));
+        trim_progress(&mut long);
+        assert!(long.len() <= MAX_PROGRESS_TEXT_BYTES + 2);
+        assert!(long.starts_with("> "));
+    }
+
+    #[test]
+    fn block_reasons_round_trip_through_errors() {
+        let error = anyhow::Error::new(InputBlockReason::Approval);
+        assert_eq!(
+            InputBlockReason::from_error(error),
+            InputBlockReason::Approval
+        );
+        assert_eq!(
+            InputBlockReason::from_error(anyhow::anyhow!("other")),
+            InputBlockReason::Unavailable
+        );
+    }
+}

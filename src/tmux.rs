@@ -212,7 +212,9 @@ impl SavedLaunch {
             Some((token, profile)) => {
                 ensure!(
                     recorded == Some(token.as_str())
-                        && self.command.ends_with(&profile.arguments()?),
+                        && self
+                            .command
+                            .ends_with(&crate::session_profiles::arguments(&profile)?),
                     "Original session capability profile changed"
                 );
             }
@@ -861,7 +863,7 @@ impl Tmux {
         let profile = crate::session_profiles::restore(&entry)?;
         let profile_arguments = profile
             .as_ref()
-            .map(|(_, profile)| profile.arguments())
+            .map(|(_, profile)| crate::session_profiles::arguments(profile))
             .transpose()?
             .unwrap_or_default();
         let profile_environment = profile
@@ -966,7 +968,7 @@ impl Tmux {
             .map(|(token, _)| format!("{}={token}", crate::session_profiles::MARKER));
         let profile_arguments = profile
             .as_ref()
-            .map(|(_, profile)| profile.arguments())
+            .map(|(_, profile)| crate::session_profiles::arguments(profile))
             .transpose()?
             .unwrap_or_default();
         let mut command = Vec::with_capacity(
@@ -1040,7 +1042,7 @@ impl Tmux {
             provider.as_str() == profile.provider.as_str(),
             "Session capability profile provider does not match launch provider"
         );
-        let arguments = profile.arguments()?;
+        let arguments = crate::session_profiles::arguments(profile)?;
         let policy = crate::harnesses::policy(provider)?;
         let executable = provider_executable(provider, Path::new(cwd))?;
         // Persist before any launch side effect. A lost receipt must never erase

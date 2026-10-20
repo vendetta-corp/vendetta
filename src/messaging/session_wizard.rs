@@ -183,7 +183,9 @@ impl Router {
             profiles: self.sessions.profiles.clone(),
             project: None,
             profile: None,
-            provider: crate::session_profiles::Provider::preferred(),
+            provider: crate::session_profiles::Provider::preferred(
+                crate::harnesses::default_provider(),
+            ),
             step: Step::Projects(0),
             auto_bind: false,
         });
@@ -212,7 +214,7 @@ impl Router {
             Step::Text => "New agent session — reply to the project prompt with an existing project name or absolute directory path.".to_owned(),
             Step::Providers => {
                 let mut providers = [("OMP", "provider-omp"), ("Claude", "provider-claude")];
-                if crate::session_profiles::Provider::preferred()
+                if crate::session_profiles::Provider::preferred(crate::harnesses::default_provider())
                     == crate::session_profiles::Provider::Claude
                 {
                     providers.reverse();

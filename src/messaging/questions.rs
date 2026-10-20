@@ -2,7 +2,7 @@ use anyhow::{Result, bail, ensure};
 use muxscope_protocol::Provider;
 use serde_json::{Value, json};
 
-use crate::interactive::{Answer, Question};
+use muxscope_protocol::{Answer, Question};
 
 const MAX_TEXT_BYTES: usize = 16 * 1024;
 
@@ -410,7 +410,7 @@ impl Draft {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::interactive::{QuestionItem, QuestionOption};
+    use muxscope_protocol::{QuestionItem, QuestionOption};
 
     fn question(multi: bool, count: usize) -> Question {
         Question {

@@ -35,6 +35,26 @@ impl Provider {
         }
     }
 
+    /// Transcripts Muxscope can read, resolve, and resume exactly.
+    pub const fn has_transcripts(self) -> bool {
+        matches!(self, Self::Omp | Self::Codex | Self::Claude)
+    }
+
+    /// The guarded native bridge accepts image input.
+    pub const fn has_native_images(self) -> bool {
+        matches!(self, Self::Omp | Self::OpenCode)
+    }
+
+    /// A native extension or Mod answers questions and delivers images.
+    pub const fn has_native_interaction(self) -> bool {
+        matches!(self, Self::Omp | Self::OpenCode | Self::Claude)
+    }
+
+    /// Launches with and resumes under a session capability profile.
+    pub const fn has_session_profiles(self) -> bool {
+        matches!(self, Self::Omp | Self::Claude)
+    }
+
     pub fn parse(name: &str) -> Option<Self> {
         Self::ALL
             .into_iter()

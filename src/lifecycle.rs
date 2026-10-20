@@ -1,6 +1,7 @@
 //! Explicit local deletion authority. Ordinary process exits never write this journal.
-use crate::{history::Entry, messaging::Destination};
+use crate::history::Entry;
 use anyhow::{Result, ensure};
+use muxscope_protocol::Destination;
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File, OpenOptions},
@@ -9,22 +10,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum State {
-    Prepared,
-    Ready,
-    Uncertain,
-    Deleted,
-    Blocked,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct TopicRef {
-    pub account: String,
-    pub owner: String,
-    pub destination: Destination,
-}
+pub(crate) use muxscope_protocol::{DeletionState as State, TopicRef};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct Request {
