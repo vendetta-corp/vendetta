@@ -155,6 +155,8 @@ struct Host {
     settled: Option<(String, String, Settlement)>,
     hook: PathBuf,
     hook_inode: Option<(u64, u64)>,
+    /// The persisted observation and when it last changed.
+    observed: Option<(State, bool, String, i64)>,
 }
 
 fn uid() -> u32 {
@@ -266,7 +268,7 @@ pub(crate) fn record_fresh(path: &Path, hook: &HookState) -> Option<bool> {
         );
         let age = chrono::Utc::now()
             .timestamp_millis()
-            .checked_sub(hook.updated_ms)
+            .checked_sub(hook.heartbeat_ms)
             .context("Invalid native timestamp")?;
         ensure!(
             (0..=FRESH.as_millis() as i64).contains(&age),
@@ -797,6 +799,17 @@ impl Host {
             State::Input => "claude-native-input",
             _ => "claude-native-unknown",
         };
+        let question = self.fresh() && self.snapshot.as_ref().is_some_and(|s| s.question.is_some());
+        let now = chrono::Utc::now().timestamp_millis();
+        // Heartbeats prove liveness only; activity time moves on observed changes.
+        let updated_ms = match &self.observed {
+            Some((was, asked, session, at))
+                if *was == state && *asked == question && *session == self.identity.session_id =>
+            {
+                *at
+            }
+            _ => now,
+        };
         let record = HookState {
             provider: Provider::Claude.to_string(),
             pid: self.identity.pid,
@@ -804,11 +817,10 @@ impl Host {
             session_id: self.identity.session_id.clone(),
             state,
             activity: None,
-            question_pending: Some(
-                self.fresh() && self.snapshot.as_ref().is_some_and(|s| s.question.is_some()),
-            ),
+            question_pending: Some(question),
             detail: detail.into(),
-            updated_ms: chrono::Utc::now().timestamp_millis(),
+            updated_ms,
+            heartbeat_ms: now,
         };
         match (self.hook_inode, fs::symlink_metadata(&self.hook)) {
             (None, Err(e)) if e.kind() == std::io::ErrorKind::NotFound => (),
@@ -829,6 +841,12 @@ impl Host {
         let meta = file.metadata()?;
         fs::rename(temporary, &self.hook)?;
         self.hook_inode = Some((meta.dev(), meta.ino()));
+        self.observed = Some((
+            state,
+            question,
+            self.identity.session_id.clone(),
+            updated_ms,
+        ));
         Ok(())
     }
     fn control(&mut self, path: &str, bytes: &[u8]) -> Result<Value> {
@@ -1167,6 +1185,7 @@ pub(crate) fn run() -> Result<()> {
             std::process::id()
         )),
         hook_inode: None,
+        observed: None,
     };
     host.persist()?;
     println!(
@@ -1266,7 +1285,30 @@ mod tests {
             settled: None,
             hook: PathBuf::from("/unusable"),
             hook_inode: None,
+            observed: None,
         }
+    }
+    #[test]
+    fn heartbeats_keep_the_activity_time_until_the_state_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut host = host();
+        host.hook = dir.path().join("claude-native.json");
+        let read = |host: &Host| -> HookState {
+            serde_json::from_slice(&fs::read(&host.hook).unwrap()).unwrap()
+        };
+        host.persist().unwrap();
+        let first = read(&host);
+        std::thread::sleep(Duration::from_millis(5));
+        host.persist().unwrap();
+        let beat = read(&host);
+        assert_eq!(beat.updated_ms, first.updated_ms);
+        assert!(beat.heartbeat_ms > first.heartbeat_ms);
+        std::thread::sleep(Duration::from_millis(5));
+        host.snapshot.as_mut().unwrap().state = State::Running;
+        host.persist().unwrap();
+        let changed = read(&host);
+        assert_eq!(changed.state, State::Running);
+        assert!(changed.updated_ms > first.updated_ms);
     }
     #[test]
     fn stale_state_never_allows_submission() {

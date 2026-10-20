@@ -62,7 +62,11 @@ pub struct HookState {
     #[serde(default)]
     pub question_pending: Option<bool>,
     pub detail: String,
+    /// When the observed state last changed.
     pub updated_ms: i64,
+    /// Native marker liveness; never an activity time.
+    #[serde(default)]
+    pub heartbeat_ms: i64,
 }
 
 pub fn directory() -> PathBuf {
@@ -101,7 +105,7 @@ fn load_from(dir: &std::path::Path) -> HashMap<u32, Vec<HookState>> {
         if let Some(fresh) = crate::claude_bridge::record_fresh(&path, &hook) {
             let key = (hook.pid, hook.process_start.clone());
             if native.get(&key).is_none_or(|(previous, was_fresh)| {
-                (fresh, hook.updated_ms) > (*was_fresh, previous.updated_ms)
+                (fresh, hook.heartbeat_ms) > (*was_fresh, previous.heartbeat_ms)
             }) {
                 native.insert(key, (hook, fresh));
             }
@@ -318,6 +322,7 @@ pub fn record(provider: Provider) -> Result<()> {
         question_pending: Some(activity == Activity::Input),
         detail,
         updated_ms: chrono::Utc::now().timestamp_millis(),
+        heartbeat_ms: 0,
     };
     let dir = directory();
     fs::DirBuilder::new()
@@ -535,6 +540,7 @@ mod tests {
             question_pending: Some(false),
             detail: "claude-native-idle".into(),
             updated_ms: chrono::Utc::now().timestamp_millis(),
+            heartbeat_ms: chrono::Utc::now().timestamp_millis(),
         };
         let native = dir.path().join(format!(
             "claude-native-{}-{}-{}-0.json",
@@ -572,6 +578,7 @@ mod tests {
             question_pending: None,
             detail: String::new(),
             updated_ms: 0,
+            heartbeat_ms: 0,
         };
         let live_path = dir.path().join("live.json");
         fs::write(&live_path, serde_json::to_vec(&live).unwrap()).unwrap();
@@ -723,6 +730,7 @@ mod tests {
                 question_pending: Some(activity == Activity::Input),
                 detail,
                 updated_ms: 0,
+                heartbeat_ms: 0,
             };
             assert!(
                 !serde_json::to_string(&record)
