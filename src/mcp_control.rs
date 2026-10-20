@@ -1020,7 +1020,7 @@ impl Control {
                     // of every pane. Terminal-control guards reject our own
                     // Master ancestor and therefore do not apply to Hub access.
                     let id = self
-                        .master_handle(&config.messaging.master_project)?
+                        .master_handle(&config.master.project)?
                         .context("No exact configured master is running")?;
                     let (_, master) = self.resolve(&id)?;
                     ensure!(

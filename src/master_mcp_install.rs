@@ -47,7 +47,7 @@ pub fn install_provider(
     create_claude_config(path, &serde_json::to_vec_pretty(&value)?)?;
     println!("Private Claude MCP configuration: {}", path.display());
     println!(
-        "Set [messaging.master_start].command to this native argv (preserve any chosen permission flags):"
+        "Set [master.start].command to this native argv (preserve any chosen permission flags):"
     );
     println!(
         "{}",

@@ -35,16 +35,13 @@ impl Configuration {
 
 static CONFIGURATION: std::sync::OnceLock<Configuration> = std::sync::OnceLock::new();
 
-pub(crate) fn configure(
-    settings: &crate::messaging::Settings,
-    path: Option<PathBuf>,
-) -> Result<()> {
+pub(crate) fn configure(settings: &muxscope_protocol::Master, path: Option<PathBuf>) -> Result<()> {
     let socket = settings.socket.as_deref().map(absolute).transpose()?;
     let path = path.as_deref().map(absolute).transpose()?;
     CONFIGURATION
         .set(Configuration {
             socket,
-            project: settings.master_project.clone(),
+            project: settings.project.clone(),
             path,
         })
         .map_err(|_| anyhow::anyhow!("Master configuration was already initialized"))

@@ -105,6 +105,11 @@ impl Client {
         &self.welcome
     }
 
+    /// The connection ended; every later call fails without being written.
+    pub fn closed(&self) -> bool {
+        self.shared.pending.lock().unwrap().is_none()
+    }
+
     /// Call a core method. Server errors are ordinary errors; a lost
     /// connection after the request was written is [`Uncertain`].
     pub fn call(&self, method: &str, params: Value) -> Result<Value> {
@@ -373,6 +378,7 @@ mod tests {
             .unwrap_err();
         server.join().unwrap();
         assert!(uncertain(&error), "{error}");
+        assert!(client.closed());
         let error = client.call("list_agents", json!({})).unwrap_err();
         assert!(
             !uncertain(&error),

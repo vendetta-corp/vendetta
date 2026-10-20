@@ -80,8 +80,8 @@ def main():
         )
         backend.chmod(0o700)
         (root / 'config.toml').write_text(
-            '[messaging]\n'
-            f'socket = {json.dumps(socket)}\nmaster_project = "hub-master"\n'
+            '[master]\n'
+            f'socket = {json.dumps(socket)}\nproject = "hub-master"\n'
             '[personal_hub]\nenabled = true\n'
             f'executable = {json.dumps(str(backend))}\nvault = {json.dumps(str(vault))}\n'
         )

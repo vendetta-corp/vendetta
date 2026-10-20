@@ -930,7 +930,7 @@ mod tests {
 
     #[test]
     fn maximum_native_question_keeps_choices_and_every_action() {
-        use crate::messaging::questions::Draft;
+        use crate::questions::Draft;
         use muxscope_protocol::{Question, QuestionItem, QuestionOption};
 
         let question = Question {

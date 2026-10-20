@@ -1231,18 +1231,13 @@ dependencies = [
  "anyhow",
  "base64 0.23.1",
  "chrono",
- "chrono-tz",
  "clap",
  "crossterm",
  "flate2",
  "futures-core",
- "image-webp",
- "muxscope-credentials",
  "muxscope-media",
  "muxscope-protocol",
- "parking_lot",
  "png",
- "pulldown-cmark",
  "ratatui",
  "serde",
  "serde_json",
@@ -1250,8 +1245,6 @@ dependencies = [
  "tempfile",
  "toml",
  "tui-term",
- "tungstenite",
- "ureq",
 ]
 
 [[package]]
@@ -1277,6 +1270,31 @@ dependencies = [
  "png",
  "pulldown-cmark",
  "tempfile",
+]
+
+[[package]]
+name = "muxscope-messaging"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.23.1",
+ "chrono",
+ "chrono-tz",
+ "clap",
+ "image-webp",
+ "muxscope-credentials",
+ "muxscope-media",
+ "muxscope-protocol",
+ "parking_lot",
+ "png",
+ "pulldown-cmark",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "toml",
+ "tungstenite",
+ "ureq",
 ]
 
 [[package]]

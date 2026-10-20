@@ -27,13 +27,29 @@ impl crate::speech::Synthesizer for TestSynthesizer {
     }
 }
 
-fn speech_reference(directory: &Path, name: &str, text: &str) -> crate::mcp_messages::FinalReference {
-    let path = directory.join(format!("{name}.jsonl"));
-    fs::write(&path, format!("{}\n", json!({"type":"session","id":"session-a","cwd":directory}))).unwrap();
-    let baseline = crate::mcp_messages::read("omp", "session-a", "conversation-a", Some(&path), None).unwrap();
-    let mut file = OpenOptions::new().append(true).open(&path).unwrap();
-    writeln!(file, "{}", json!({"type":"message","id":name,"message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":text}]}})).unwrap();
-    crate::mcp_messages::read("omp", "session-a", "conversation-a", Some(&path), Some(&baseline.cursor)).unwrap().messages.pop().unwrap().final_reference.unwrap()
+/// A reference the core could have issued; its text is what `read_final` returns.
+fn final_reference(directory: &Path, name: &str) -> muxscope_protocol::FinalReference {
+    muxscope_protocol::FinalReference {
+        provider: "omp".into(),
+        session_id: "session-a".into(),
+        conversation: "conversation-a".into(),
+        path: directory.join(format!("{name}.jsonl")),
+        record_id: name.into(),
+        digest: "0".repeat(64),
+        offset: 0,
+        device: 0,
+        inode: 0,
+    }
+}
+
+fn speech_reference(
+    harness: &Arc<Mutex<Harness>>,
+    directory: &Path,
+    name: &str,
+    text: &str,
+) -> muxscope_protocol::FinalReference {
+    harness.lock().finals.insert(name.into(), text.into());
+    final_reference(directory, name)
 }
 
 fn await_speech(router: &mut Router) {
@@ -86,7 +102,7 @@ fn slash_invalid_other_bot_and_native_guards_never_submit_or_answer() {
 fn speech_upload_is_durable_and_uncertainty_does_not_block_input_or_replay() {
     let (directory, harness, mut router) = platform_fixture("idle", true);
     router.tick().unwrap();
-    let reference = speech_reference(directory.path(), "final", "Exact complete final\nwith formatting.");
+    let reference = speech_reference(&harness, directory.path(), "final", "Exact complete final\nwith formatting.");
     router.state.topics[0].final_reference = Some(reference.clone());
     router.save().unwrap();
     let destination = router.state.topics[0].destination.clone().unwrap();
@@ -117,7 +133,7 @@ fn speech_busy_and_stale_results_never_upload_or_switch_input() {
     for stale in ["new-final", "deleted", "superseded", "unbound"] {
         let (directory, harness, mut router) = platform_fixture("idle", true);
         router.tick().unwrap();
-        router.state.topics[0].final_reference = Some(speech_reference(directory.path(), "old", "Captured exact final"));
+        router.state.topics[0].final_reference = Some(speech_reference(&harness, directory.path(), "old", "Captured exact final"));
         let destination = router.state.topics[0].destination.clone().unwrap();
         let inputs = Arc::new(Mutex::new(Vec::new()));
         let release = Arc::new(AtomicBool::new(false));
@@ -130,7 +146,7 @@ fn speech_busy_and_stale_results_never_upload_or_switch_input() {
             std::thread::sleep(Duration::from_millis(1));
         }
         match stale {
-            "new-final" => router.state.topics[0].final_reference = Some(speech_reference(directory.path(), "new", "Newer final")),
+            "new-final" => router.state.topics[0].final_reference = Some(speech_reference(&harness, directory.path(), "new", "Newer final")),
             "deleted" => router.state.topics[0].deleted = true,
             "superseded" => router.state.topics[0].superseded = true,
             _ => router.state.topics[0].destination = None,
@@ -148,7 +164,7 @@ fn speech_busy_and_stale_results_never_upload_or_switch_input() {
 fn speech_archived_conversation_reads_without_restoring_and_drop_cancels() {
     let (directory, harness, mut router) = platform_fixture("idle", true);
     router.tick().unwrap();
-    router.state.topics[0].final_reference = Some(speech_reference(directory.path(), "archived", "Archived final"));
+    router.state.topics[0].final_reference = Some(speech_reference(&harness, directory.path(), "archived", "Archived final"));
     router.state.topics[0].closed = true;
     harness.lock().agents.clear();
     let destination = router.state.topics[0].destination.clone().unwrap();
@@ -171,8 +187,8 @@ fn delivered_final_reference_waits_for_every_chunk_and_survives_restart() {
     for fail in [false, true] {
         let (directory, harness, mut router) = fixture("idle");
         router.tick().unwrap();
-        let previous = speech_reference(directory.path(), "previous", "Earlier delivered final");
-        let reference = speech_reference(directory.path(), "multipart", "one|two|three");
+        let previous = speech_reference(&harness, directory.path(), "previous", "Earlier delivered final");
+        let reference = speech_reference(&harness, directory.path(), "multipart", "one|two|three");
         router.state.topics[0].final_reference = Some(previous.clone());
         router.save().unwrap();
         let mut value = batch("complete", &[("multipart", "one|two|three")], false);
@@ -199,7 +215,7 @@ fn delivered_final_reference_waits_for_every_chunk_and_survives_restart() {
 fn speech_success_clears_only_its_upload_intent_and_preserves_binding() {
     let (directory, harness, mut router) = platform_fixture("idle", true);
     router.tick().unwrap();
-    let reference = speech_reference(directory.path(), "successful", "Exact successful final");
+    let reference = speech_reference(&harness, directory.path(), "successful", "Exact successful final");
     router.state.topics[0].final_reference = Some(reference.clone());
     let destination = router.state.topics[0].destination.clone().unwrap();
     router.configure_speech(Some(Box::new(TestSynthesizer {
@@ -219,8 +235,8 @@ fn speech_missing_or_oversized_full_final_never_synthesizes_a_fragment() {
     for missing in [false, true] {
         let (directory, harness, mut router) = platform_fixture("idle", true);
         router.tick().unwrap();
-        let reference = speech_reference(directory.path(), "oversized", &"x".repeat(32769));
-        if missing { fs::remove_file(&reference.path).unwrap(); }
+        let reference = speech_reference(&harness, directory.path(), "oversized", &"x".repeat(32769));
+        if missing { harness.lock().finals.remove("oversized"); }
         router.state.topics[0].final_reference = Some(reference);
         let destination = router.state.topics[0].destination.clone().unwrap();
         let inputs = Arc::new(Mutex::new(Vec::new()));
@@ -273,7 +289,7 @@ fn slash_captions_and_replies_are_rejected_without_download_or_prose_wrapping() 
 fn speech_checkpoint_failure_never_starts_upload() {
     let (directory, harness, mut router) = platform_fixture("idle", true);
     router.tick().unwrap();
-    router.state.topics[0].final_reference = Some(speech_reference(directory.path(), "atomic", "Checkpoint before upload"));
+    router.state.topics[0].final_reference = Some(speech_reference(&harness, directory.path(), "atomic", "Checkpoint before upload"));
     let destination = router.state.topics[0].destination.clone().unwrap();
     router.configure_speech(Some(Box::new(TestSynthesizer {
         inputs: Arc::new(Mutex::new(Vec::new())), release: Arc::new(AtomicBool::new(true)),

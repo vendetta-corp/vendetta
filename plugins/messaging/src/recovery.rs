@@ -24,18 +24,18 @@ pub(super) struct RetiredOperation {
 }
 
 #[derive(Serialize)]
-pub(crate) struct Inspection {
-    pub(crate) checkpoint: String,
-    pub(crate) revision: String,
-    pub(crate) operations: Vec<Operation>,
+pub struct Inspection {
+    pub checkpoint: String,
+    pub revision: String,
+    pub operations: Vec<Operation>,
 }
 
 #[derive(Serialize)]
-pub(crate) struct Operation {
-    pub(crate) operation: String,
-    pub(crate) kind: &'static str,
-    pub(crate) name: String,
-    pub(crate) retire_supported: bool,
+pub struct Operation {
+    pub operation: String,
+    pub kind: &'static str,
+    pub name: String,
+    pub retire_supported: bool,
 }
 
 pub(super) fn revision(raw: &[u8]) -> String {
@@ -238,7 +238,7 @@ fn load(directory: &Path, checkpoint: &str) -> Result<(StateFile, State, String)
     Ok((store, state, revision))
 }
 
-pub(crate) fn inspect(directory: &Path) -> Result<Vec<Inspection>> {
+pub fn inspect(directory: &Path) -> Result<Vec<Inspection>> {
     ensure!(
         directory.is_absolute(),
         "Recovery directory must be absolute"
@@ -270,7 +270,7 @@ pub(crate) fn inspect(directory: &Path) -> Result<Vec<Inspection>> {
         .collect()
 }
 
-pub(crate) fn retire(
+pub fn retire(
     directory: &Path,
     checkpoint: &str,
     revision: &str,

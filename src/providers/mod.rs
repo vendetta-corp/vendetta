@@ -36,11 +36,6 @@ pub(crate) fn supports_session_profiles(provider: Provider) -> bool {
     provider.has_session_profiles()
 }
 
-/// Providers whose guarded native bridge accepts image input.
-pub(crate) fn supports_native_images(provider: Provider) -> bool {
-    provider.has_native_images()
-}
-
 /// Providers whose native extension or Mod answers questions and delivers images.
 pub(crate) fn supports_native_interaction(provider: Provider) -> bool {
     provider.has_native_interaction()

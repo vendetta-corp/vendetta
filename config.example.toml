@@ -53,7 +53,15 @@ include_title = false # Opt in to sending conversation titles, which may be priv
 # url = "https://ntfy.example.com/my-protected-topic"
 # token_env = "MUXSCOPE_NTFY_TOKEN" # Export this before starting the worker.
 
-# Optional agent messaging, inside the existing `muxscope notify start` worker.
+# Optional agent messaging: the muxscope-messaging plugin, supervised by the existing
+# `muxscope notify start` worker. The core owns [master]; the plugin owns
+# [plugins.messaging]. `command` (argv; default: muxscope-messaging beside muxscope)
+# and `enabled` (default true when the table exists) are read by the worker; the
+# plugin parses everything else and rejects unknown keys. Any enabled plugin requires
+# an absolute [master] socket. Restart notify after config edits.
+# [plugins.messaging]
+# command = ["/home/you/.local/bin/muxscope-messaging"]
+# enabled = true
 # Enable private-chat Topics for your Telegram bot in BotFather first.
 # OMP/Codex selected progress creates then edits one message; no running placeholder. Finals stay separate.
 # Topic titles start with ▶ running / ✓ ready / ■ exited; no automatic ready notices.
@@ -88,19 +96,19 @@ include_title = false # Opt in to sending conversation titles, which may be priv
 # Native images: max 10 including references/16 MiB total, 8 MiB per image.
 # Failed/late/interrupted albums are not replayed. Provider approvals stay local.
 # Restart/resume omp or restart OpenCode after integration upgrades.
-# [messaging]
+# [master]
 # socket = "/tmp/tmux-1000/default" # Exact absolute socket; no guessed server.
-# master_project = "muxscope-master" # Omit for worker topics without a Master.
+# project = "muxscope-master" # Omit for worker topics without a Master.
 # This exact project is pinned first in every chooser sort, including reverse.
 # Alt+Shift+A selects its running agent in the chooser; the tmux M-A binding opens
 # that agent's pane outside the chooser, without starting or restoring an agent.
 # One live Master on this socket; managed launches/restores cannot create a second.
 # Telegram OMP /new resets worker or Master conversations in the same process and topic.
 # Start a missing Master for a new General/root-chat prompt; commands never launch it.
-# [messaging.master_start]
+# [master.start]
 # cwd = "/home/you/.local/share/muxscope/master" # Existing absolute directory.
 # command = ["/home/you/.local/bin/omp-master"] # argv, not a shell command.
-# Claude uses the same master_start command seam, with the official native UI.
+# Claude uses the same start command seam, with the official native UI.
 # Explicit setup (never changes the existing OMP Master or global Claude settings):
 # muxscope --socket /absolute/tmux.sock install-master-mcp --provider claude --path ~/.local/share/muxscope/claude-master/mcp.json
 # The parent directory must already exist, be owned/private (0700), without symlinks.
@@ -110,13 +118,13 @@ include_title = false # Opt in to sending conversation titles, which may be priv
 # --strict-mcp-config is exclusive, not additive; provider-managed MCP policy can
 # still override native CLI settings. No trust, permission or authentication is granted.
 # Reuses a live Master; waits up to 30s, without answering local approvals/questions.
-# [messaging.idle_timeout]
+# [plugins.messaging.idle_timeout]
 # enabled = true
 # timeout_secs = 21600 # Six hours of inactivity, not process age.
 # Telegram-bound managed OMP/Codex only; requires saved immutable launch metadata.
 # Manual/older launches, Master, attached terminals, work and dialogs are protected.
 # Pausing is silent; a normal topic message resumes the same conversation.
-# [messaging.progress]
+# [plugins.messaging.progress]
 # commentary = true # Include provider commentary in edited progress messages.
 # reasoning = true # Forward provider-recorded reasoning; may contain sensitive context.
 # Both default on. Disable both to hide edited progress; final replies/images stay unchanged.
@@ -128,7 +136,7 @@ include_title = false # Opt in to sending conversation titles, which may be priv
 # After binding, Yes/No asks whether to submit the first message; replies stay here.
 # First messages are memory-only and expire after 15 minutes or worker restart.
 # /session explicitly creates a separate conversation/topic; /cancel abandons selection.
-# [[messaging.sessions.profiles]]
+# [[master.sessions.profiles]]
 # name = "reader"
 # description = "Read and search without editing tools"
 # provider = "omp" # Omitted provider defaults to OMP, including older snapshots.
@@ -136,7 +144,7 @@ include_title = false # Opt in to sending conversation titles, which may be priv
 # tools = ["read", "grep", "glob", "web_search"] # Omitted inherits; [] disables tools.
 # model = "provider/model" # Optional model from your OMP configuration.
 # Existing environment is always offered, even with configured profiles.
-# [[messaging.sessions.profiles]]
+# [[master.sessions.profiles]]
 # name = "claude-reader"
 # provider = "claude"
 # description = "Native Claude built-in reading tools"
@@ -149,8 +157,8 @@ include_title = false # Opt in to sending conversation titles, which may be priv
 # Plugin and MCP artifact fields are not exposed by profiles; unknown fields fail.
 # Profiles preserve launch flags on restore, not mutable inherited native settings.
 # Tool filtering is not an OS sandbox and never grants permission.
-# Uses per-run flags, not an OMP account profile. Restart notify after config edits.
-# [messaging.telegram]
+# Uses per-run flags, not an OMP account profile.
+# [plugins.messaging.telegram]
 # owner_id = 123456789
 # token = { env = "MUXSCOPE_TELEGRAM_TOKEN" } # Export before starting the worker.
 # Or choose one credential command; explicitly select its item and field:
@@ -164,7 +172,7 @@ include_title = false # Opt in to sending conversation titles, which may be priv
 # Sync control-channel permissions to the category. Enable Message Content Intent.
 # Grant bot Manage Channels, View Channel, Read Message History, Send Messages,
 # Attach Files, Embed Links, and Pin Messages. No Administrator permission is needed.
-# [messaging.discord]
+# [plugins.messaging.discord]
 # owner_id = "123456789012345678" # IDs are quoted decimal strings.
 # guild_id = "234567890123456789"
 # category_id = "456789012345678901" # Privacy template; project categories are created separately.
@@ -186,7 +194,7 @@ include_title = false # Opt in to sending conversation titles, which may be priv
 # Uses a configured ChatGPT subscription token source, never paid OpenAI API credentials.
 # Confirmed voice submissions echo their transcription into the originating history.
 # Replies to same-chat/topic voice notes include their transcription as context.
-# [messaging.transcription]
+# [plugins.messaging.transcription]
 # provider = "openai"
 # token = { command = ["omp", "token", "openai-codex", "--account", "1"] }
 # Or choose a refresh-capable helper; OMP is not required:
@@ -199,9 +207,9 @@ include_title = false # Opt in to sending conversation titles, which may be priv
 # Optional Telegram text-to-speech: /transcribe reads the latest fully delivered
 # OMP/Codex final as a WAV attachment, including an exact saved final after restart.
 # Uses subscription GPT-Live WebRTC, never the paid Audio API. No paid fallback.
-# Requires Python >=3.11 and src/speech/requirements.txt in a dedicated venv.
+# Requires Python >=3.11 and plugins/messaging/src/speech/requirements.txt in a dedicated venv.
 # The voice model may paraphrase; not suitable for verbatim/safety-critical readings.
-# [messaging.speech]
+# [plugins.messaging.speech]
 # python = "/home/YOU/.local/share/muxscope/speech-venv/bin/python"
 # token = { command = ["omp", "token", "openai-codex", "--account", "1"] }
 # token = { env = "SPEECH_ACCESS_TOKEN" } # Alternative; no automatic refresh.
@@ -218,9 +226,9 @@ enabled = false
 executable = "personal-hub" # Or absolute /path/to/personal-hub/bin/personal-hub
 vault = "" # Required absolute vault directory when enabled
 poll_seconds = 3 # 1–3600, scan/debounce and reconcile in `muxscope schedule run`
-# Requires messaging.socket and an exact, unique messaging.master_project.
+# Requires master.socket and an exact, unique master.project.
 # Existing master conversation is bound durably; ambiguity never starts a new one.
-# Resuming requires messaging.master_start.command (master profile is preserved).
+# Resuming requires master.start.command (master profile is preserved).
 # Hub-owned schedules cannot be edited with generic schedule management commands.
 # After owner reconciliation, local `schedule enable ID --acknowledge-uncertain`
 # can clear a dispatch block; consumed one-time intents still never replay.

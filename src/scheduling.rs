@@ -917,7 +917,7 @@ fn hub_poll(paths: &Paths, socket: &Path, config: &crate::config::Config, now: i
             previous
                 .filter(|binding| {
                     binding.vault == config.personal_hub.vault
-                        && binding.project == config.messaging.master_project
+                        && binding.project == config.master.project
                 })
                 .context("No configured unique master has been bound; refusing a fresh fallback")?
                 .target
@@ -981,7 +981,7 @@ fn hub_poll(paths: &Paths, socket: &Path, config: &crate::config::Config, now: i
         "hub-binding.json",
         &HubBinding {
             vault: config.personal_hub.vault.clone(),
-            project: config.messaging.master_project.clone(),
+            project: config.master.project.clone(),
             target,
         },
     )?;
@@ -1046,7 +1046,7 @@ pub(crate) fn hub_eligible(config: &crate::config::Config, schedule: &Schedule) 
     };
     if !personal_hub::configured(config)
         || hub.vault != config.personal_hub.vault
-        || schedule.tmux_session != config.messaging.master_project
+        || schedule.tmux_session != config.master.project
     {
         return Ok(false);
     }

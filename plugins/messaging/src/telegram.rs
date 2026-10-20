@@ -3,9 +3,9 @@ use super::{
     RemotePhoto, RemoteVoice, RenameOutcome, Rendered, ReplyDocument, ReplyPhoto, TelegramSettings,
     Transport,
 };
-use crate::media::{Image, MAX_IMAGE_BYTES};
 use crate::transcription::{Audio, MAX_AUDIO_BYTES, MAX_AUDIO_SECONDS};
 use anyhow::{Context, Result, anyhow, bail, ensure};
+use muxscope_media::{Image, MAX_IMAGE_BYTES};
 use serde_json::{Value, json};
 use std::{
     collections::hash_map::RandomState,
@@ -1818,7 +1818,7 @@ mod tests {
     fn settings() -> TelegramSettings {
         TelegramSettings {
             owner_id: 42,
-            token: crate::credentials::TokenSource::Env {
+            token: muxscope_credentials::TokenSource::Env {
                 env: "MUXSCOPE_TEST_TELEGRAM_TOKEN".to_owned(),
             },
         }

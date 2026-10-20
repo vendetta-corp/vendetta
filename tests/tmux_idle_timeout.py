@@ -160,7 +160,7 @@ def main():
         socket = str(root / 'tmux.sock')
         tmux = [str(root / 'bin/tmux'), '-S', socket]
         (root / 'config/muxscope').mkdir()
-        (root / 'config/muxscope/config.toml').write_text('[messaging]\nmaster_project = "owned-master"\nsocket = ' + json.dumps(socket) + '\n')
+        (root / 'config/muxscope/config.toml').write_text('[master]\nproject = "owned-master"\nsocket = ' + json.dumps(socket) + '\n')
         rpc = smoke = None
         client = None
         client_master, client_slave = pty.openpty()
