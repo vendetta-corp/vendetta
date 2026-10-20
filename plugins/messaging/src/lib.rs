@@ -49,17 +49,47 @@ impl StyledText {
     }
 }
 
-fn utf16_tail(text: &str, limit: usize) -> &str {
+/// The newest `limit` UTF-16 units of live text. A cut starts at a nearby line,
+/// else word, boundary behind an ellipsis line, and keeps a quote's marker.
+fn utf16_tail(text: &str, limit: usize) -> std::borrow::Cow<'_, str> {
+    const MARK: &str = "…\n";
+    const QUOTE: &str = "> ";
+    if text.encode_utf16().count() <= limit {
+        return text.into();
+    }
+    // Reserve room for both markers so the result never exceeds `limit`.
+    let budget = limit.saturating_sub(MARK.encode_utf16().count() + QUOTE.len());
     let mut units = 0;
-    let mut start = text.len();
+    let mut cut = text.len();
     for (offset, ch) in text.char_indices().rev() {
-        if units + ch.len_utf16() > limit {
+        if units + ch.len_utf16() > budget {
             break;
         }
         units += ch.len_utf16();
-        start = offset;
+        cut = offset;
     }
-    &text[start..]
+    let tail = &text[cut..];
+    let skip = if text[..cut].ends_with('\n') {
+        0
+    } else if let Some(line) = tail[..tail.len().min(1024)].find('\n') {
+        line + 1
+    } else if let Some((space, ch)) = tail[..tail.len().min(128)]
+        .char_indices()
+        .find(|(_, ch)| ch.is_whitespace())
+    {
+        space + ch.len_utf8()
+    } else {
+        0
+    };
+    let start = cut + skip;
+    let line_start = text[..start].rfind('\n').map_or(0, |index| index + 1);
+    let quoted = start > line_start && text[line_start..].starts_with(QUOTE);
+    format!(
+        "{MARK}{}{}",
+        if quoted { QUOTE } else { "" },
+        &text[start..]
+    )
+    .into()
 }
 
 pub(crate) const MAX_DOCUMENT_BYTES: usize = 20 * 1024 * 1024;
@@ -636,6 +666,34 @@ fn spawn_pump(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn progress_tails_start_at_boundaries_behind_a_marker_and_keep_quotes() {
+        assert_eq!(utf16_tail("short text", 4000), "short text");
+        let words = "alpha beta gamma delta epsilon";
+        let tail = utf16_tail(words, 20);
+        assert!(tail.starts_with("…\n"), "{tail}");
+        assert!(tail.encode_utf16().count() <= 20);
+        let body = tail.trim_start_matches("…\n");
+        assert!(
+            words.ends_with(body) && words.contains(&format!(" {body}")),
+            "{tail}"
+        );
+
+        let lines = format!("{}\nsecond line\nthird line", "x".repeat(50));
+        let tail = utf16_tail(&lines, 30);
+        assert_eq!(tail, "…\nsecond line\nthird line");
+
+        let quoted = format!("{}\n> reasoning words that keep going on", "x".repeat(50));
+        let tail = utf16_tail(&quoted, 30);
+        assert!(tail.starts_with("…\n> "), "{tail}");
+        assert!(tail.encode_utf16().count() <= 30);
+
+        let emoji = "😀".repeat(3000);
+        let tail = utf16_tail(&emoji, 4000);
+        assert!(tail.encode_utf16().count() <= 4000);
+        assert!(tail.trim_start_matches("…\n").chars().all(|ch| ch == '😀'));
+    }
 
     fn discord_settings() -> (Settings, muxscope_protocol::Master) {
         (

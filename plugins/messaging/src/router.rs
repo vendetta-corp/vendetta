@@ -2161,13 +2161,14 @@ impl Router {
         } else {
             live.todos.as_ref().map(TodoPlan::footer)
         };
+        let tail = super::utf16_tail(&live.text, 4000);
         let commentary = if live.text.is_empty() && footer.is_none() && live.todo_dirty && same_turn
         {
             "No current plan."
         } else if footer.is_none() {
-            super::utf16_tail(&live.text, 4000)
+            tail.as_ref()
         } else {
-            &live.text
+            live.text.as_str()
         };
         let start = !same_turn && changed && (!commentary.is_empty() || footer.is_some());
         if !start {
