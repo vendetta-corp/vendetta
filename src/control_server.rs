@@ -522,7 +522,12 @@ fn scan(control: &mut Control, observed: &mut Observed) -> Vec<Event> {
             ) else {
                 continue;
             };
-            if session_id.is_empty() || !crate::mcp_messages::supports(provider) {
+            let Some(provider) = muxscope_protocol::Provider::parse(provider)
+                .filter(|provider| crate::providers::supports_transcripts(*provider))
+            else {
+                continue;
+            };
+            if session_id.is_empty() {
                 continue;
             }
             let transcript = observed
@@ -574,9 +579,13 @@ fn scan(control: &mut Control, observed: &mut Observed) -> Vec<Event> {
     events
 }
 
-fn transcript_path(process_key: &str, provider: &str, session_id: &str) -> Option<PathBuf> {
+fn transcript_path(
+    process_key: &str,
+    provider: muxscope_protocol::Provider,
+    session_id: &str,
+) -> Option<PathBuf> {
     let (server, _, pid, start) = crate::mcp_control::process_identity(process_key)?;
-    crate::history::session_file(server, provider, pid, start, session_id).or_else(|| {
+    crate::history::session_file(server, provider.as_str(), pid, start, session_id).or_else(|| {
         crate::tmux::resolve_session_file(provider, session_id, None)
             .ok()
             .flatten()
