@@ -17,6 +17,7 @@ credentials, or network is required. Optional messaging is explicitly configured
 - `src/control_server.rs`: the worker's private control socket, change events, and supervised-plugin authorization.
 - `src/plugins.rs`: `[plugins.*]` configuration and supervision (spawn, trust by pid and start time, restart backoff, shutdown).
 - `crates/protocol`: wire types, blocking client, and data shared by the core and plugins (providers, questions, keys, state directory).
+- `docs/protocol.md`: the plugin-facing socket contract; update it with any method or event change.
 - `plugins/messaging`: the `muxscope-messaging` plugin: platform-neutral routing/checkpoints, the Telegram and Discord adapters, and the offline `recovery` command.
 - `src/mcp_control.rs` and `src/mcp_messages.rs`: exact agent control and completed transcript replies.
 - `src/interactive.rs` and `integrations/.muxscope/interactive.ts`: exact-process native question/image IPC.
