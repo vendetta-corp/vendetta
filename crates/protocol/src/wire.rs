@@ -9,8 +9,9 @@ use std::{
 
 /// Bumped on incompatible wire changes; `hello` rejects any other version.
 pub const PROTOCOL: u32 = 1;
-/// Native image batches are at most 16 MiB before base64 encoding.
-pub const MAX_FRAME: usize = 32 * 1024 * 1024;
+/// Above the largest core result: a message read's ten base64 images
+/// (about 107 MiB) plus 64 bounded texts.
+pub const MAX_FRAME: usize = 160 * 1024 * 1024;
 /// Plugins launched by the worker receive the exact socket through this variable.
 pub const SOCKET_ENV: &str = "MUXSCOPE_CONTROL_SOCKET";
 
