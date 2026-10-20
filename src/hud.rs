@@ -5,6 +5,7 @@ use crate::{
     tmux::Tmux,
 };
 use anyhow::{Context, Result, ensure};
+use muxscope_protocol::Provider;
 use ratatui::text::Span;
 use std::{
     fs::{self, File, OpenOptions},
@@ -132,7 +133,7 @@ fn clipped(value: &str, width: usize) -> String {
 
 #[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 struct Row {
-    provider: String,
+    provider: Provider,
     state: State,
     label: String,
 }
@@ -148,7 +149,7 @@ fn rows(items: &[RankedAgent<'_>]) -> Vec<Row> {
     items
         .iter()
         .map(|item| Row {
-            provider: item.agent.provider.clone(),
+            provider: item.agent.provider,
             state: item.agent.state,
             label: clipped(
                 &format!(
@@ -187,7 +188,7 @@ fn draw(frame: &mut ratatui::Frame, rows: &[Row], icons: &IconSet) {
     let inner = block.inner(area);
     frame.render_widget(block, area);
     for (index, row) in rows.iter().take(inner.height as usize).enumerate() {
-        let (provider, provider_color) = icons.provider(&row.provider);
+        let (provider, provider_color) = icons.provider(row.provider);
         let color = match row.state {
             State::Running => Color::Rgb(166, 227, 161),
             State::Input => Color::Rgb(249, 226, 175),
@@ -364,7 +365,7 @@ mod tests {
             cwd: "/tmp/project".into(),
             dead: false,
             agents: vec![Agent {
-                provider: "codex".into(),
+                provider: Provider::Codex,
                 title: "界 Task".into(),
                 pid,
                 session_id: format!("thread-{pid}"),

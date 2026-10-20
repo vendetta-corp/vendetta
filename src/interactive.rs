@@ -1,6 +1,7 @@
 use crate::{codex::Agent, media::Image};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use base64::Engine;
+use muxscope_protocol::Provider;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
@@ -340,8 +341,11 @@ struct ImagePayload<'a> {
     data: String,
 }
 
-fn supported(provider: &str) -> bool {
-    matches!(provider, "omp" | "opencode" | "claude")
+fn supported(provider: Provider) -> bool {
+    matches!(
+        provider,
+        Provider::Omp | Provider::OpenCode | Provider::Claude
+    )
 }
 
 pub(crate) fn directory() -> Result<PathBuf> {
@@ -383,7 +387,7 @@ pub(crate) fn rejected(error: &anyhow::Error) -> bool {
 }
 
 pub(crate) fn inspect(agent: &Agent, start: &str) -> Result<Option<Inspection>> {
-    if !supported(&agent.provider) {
+    if !supported(agent.provider) {
         return Ok(None);
     }
     Client::new(agent, start, directory()?)?.inspect()
@@ -478,7 +482,7 @@ struct Client {
 impl Client {
     fn new(agent: &Agent, start: &str, directory: PathBuf) -> Result<Self> {
         ensure!(
-            supported(&agent.provider),
+            supported(agent.provider),
             "Provider does not support native interaction"
         );
         ensure!(
@@ -502,7 +506,7 @@ impl Client {
         );
         Ok(Self {
             identity: Identity {
-                provider: agent.provider.clone(),
+                provider: agent.provider.to_string(),
                 pid: agent.pid,
                 process_start: start.to_owned(),
                 session_id: agent.session_id.clone(),
@@ -967,7 +971,7 @@ mod tests {
 
     fn agent() -> Agent {
         Agent {
-            provider: "omp".into(),
+            provider: Provider::Omp,
             title: String::new(),
             pid: std::process::id(),
             session_id: "native-test-session".into(),
@@ -1424,7 +1428,7 @@ mod tests {
         symlink(&real_directory, &fixture.client.directory).unwrap();
         assert!(fixture.client.inspect().is_err());
         let mut unsupported = agent();
-        unsupported.provider = "gemini".into();
+        unsupported.provider = Provider::Gemini;
         assert!(inspect(&unsupported, "invalid").unwrap().is_none());
     }
 

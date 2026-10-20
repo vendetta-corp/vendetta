@@ -180,7 +180,8 @@ fn root_valid(pid: u32, start: &str) -> Result<()> {
     let name = fs::read_to_string(format!("/proc/{pid}/comm"))?;
     let args = fs::read(format!("/proc/{pid}/cmdline"))?;
     ensure!(
-        crate::codex::process_provider(name.trim(), &args) == Some("claude"),
+        crate::providers::detect::process_provider(name.trim(), &args)
+            == Some(muxscope_protocol::Provider::Claude),
         "Not a Claude root"
     );
     Ok(())

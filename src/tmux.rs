@@ -1772,6 +1772,7 @@ fn parse_pane_fields(p: &[&str]) -> Result<Pane> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use muxscope_protocol::Provider;
 
     const CLAUDE_ID: &str = "977e0895-9d0d-429f-976b-2241cf573f0a";
 
@@ -2142,7 +2143,7 @@ mod tests {
     #[test]
     fn master_focus_targets_the_master_agent_not_the_selected_terminal() {
         let agent = Agent {
-            provider: "claude".into(),
+            provider: Provider::Claude,
             title: "Existing Master".into(),
             pid: 100,
             session_id: "master-thread".into(),
@@ -2214,7 +2215,7 @@ mod tests {
     fn master_launch_and_old_restore_reject_live_nested_replacement() {
         let mut pane = master_pane();
         pane.agents.push(Agent {
-            provider: "omp".into(),
+            provider: Provider::Omp,
             title: "Master".into(),
             pid: 102,
             session_id: "replacement-conversation".into(),

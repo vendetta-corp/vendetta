@@ -7,6 +7,7 @@ use crate::{
 };
 use anyhow::{Context, Result, bail, ensure};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use muxscope_protocol::Provider;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -81,7 +82,7 @@ struct Identity {
     pane_start: String,
     pid: u32,
     start: String,
-    provider: String,
+    provider: Provider,
     session_id: String,
     executable: std::path::PathBuf,
 }
@@ -357,7 +358,7 @@ impl Control {
             pane_start: codex::process_start(pane.pid),
             pid: agent.pid,
             start: codex::process_start(agent.pid),
-            provider: agent.provider.clone(),
+            provider: agent.provider,
             session_id: agent.session_id.clone(),
             executable: fs::read_link(format!("/proc/{}/exe", agent.pid)).unwrap_or_default(),
         }
@@ -380,14 +381,14 @@ impl Control {
     fn describe(id: &str, pane: &Pane, agent: &Agent, identity: &Identity) -> Value {
         let process_key = process_key(
             &identity.server,
-            &identity.provider,
+            identity.provider.as_str(),
             identity.pid,
             &identity.start,
         );
         let conversation_key = conversation_key(
             &identity.server,
             &identity.namespace,
-            &identity.provider,
+            identity.provider.as_str(),
             identity.pid,
             &identity.start,
             &identity.session_id,
@@ -408,19 +409,19 @@ impl Control {
             let conversation = conversation_key(
                 &identity.server,
                 &identity.namespace,
-                &identity.provider,
+                identity.provider.as_str(),
                 identity.pid,
                 &identity.start,
                 &identity.session_id,
             );
             return Ok((
-                identity.provider.clone(),
+                identity.provider.to_string(),
                 identity.session_id.clone(),
                 conversation,
                 self.transcript_paths.get(id).cloned().or_else(|| {
                     history::session_file(
                         &identity.server,
-                        &identity.provider,
+                        identity.provider.as_str(),
                         identity.pid,
                         &identity.start,
                         &identity.session_id,
@@ -559,7 +560,7 @@ impl Control {
         {
             return Err(InputBlockReason::QuestionPending);
         }
-        if agent.provider == "claude"
+        if agent.provider == Provider::Claude
             && !inspection
                 .as_ref()
                 .is_some_and(|inspection| inspection.can_submit == Some(true))
@@ -632,7 +633,10 @@ impl Control {
             "protected master"
         );
         ensure!(
-            matches!(agent.provider.as_str(), "omp" | "codex" | "claude"),
+            matches!(
+                agent.provider,
+                Provider::Omp | Provider::Codex | Provider::Claude
+            ),
             "unsupported provider"
         );
         ensure!(
@@ -673,7 +677,7 @@ impl Control {
             "native question pending"
         );
         ensure!(
-            agent.provider != "claude"
+            agent.provider != Provider::Claude
                 || inspection
                     .as_ref()
                     .is_some_and(|inspection| inspection.can_submit == Some(true)),
@@ -685,14 +689,17 @@ impl Control {
             .context("missing exact history identity")?;
         let hint = history::session_file(
             &identity.server,
-            &identity.provider,
+            identity.provider.as_str(),
             identity.pid,
             &identity.start,
             &identity.session_id,
         );
-        let file =
-            crate::tmux::resolve_session_file(&agent.provider, &agent.session_id, hint.as_deref())?
-                .context("missing durable transcript")?;
+        let file = crate::tmux::resolve_session_file(
+            agent.provider.as_str(),
+            &agent.session_id,
+            hint.as_deref(),
+        )?
+        .context("missing durable transcript")?;
         entry.session_file = file.to_str().context("non-UTF8 transcript")?.into();
         self.tmux
             .validate_idle_restore(&entry, identity.pane_pid, &identity.pane_start, false)?;
@@ -764,11 +771,12 @@ impl Control {
         match crate::interactive::inspect(&inspected, start) {
             Ok(Some(inspection))
                 if inspection.question.is_some()
-                    || (inspected.provider == "claude" && inspection.can_submit != Some(true)) =>
+                    || (inspected.provider == Provider::Claude
+                        && inspection.can_submit != Some(true)) =>
             {
                 return Ok(rejected());
             }
-            Ok(None) if inspected.provider == "claude" => return Ok(rejected()),
+            Ok(None) if inspected.provider == Provider::Claude => return Ok(rejected()),
             Err(_) => return Ok(rejected()),
             _ => {}
         }
@@ -946,11 +954,11 @@ impl Control {
                     result => result
                         .context("A pane process is unreadable during scheduling discovery")?,
                 };
-                if let Some(provider) = codex::process_provider(name, &command) {
+                if let Some(provider) = crate::providers::detect::process_provider(name, &command) {
                     ensure!(
                         agents.iter().any(|agent| {
                             agent["pid"].as_u64() == Some(u64::from(pid))
-                                && agent["provider"].as_str() == Some(provider)
+                                && agent["provider"].as_str() == Some(provider.as_str())
                                 && agent["pane"].as_str() == Some(pane.id.as_str())
                                 && agent["server_key"].as_str() == Some(pane.server.as_str())
                         }),
@@ -1142,7 +1150,8 @@ impl Control {
                 );
                 let (_, agent) = self.resolve(&id)?;
                 ensure!(
-                    !mcp_messages::supports(&agent.provider) || !agent.session_id.is_empty(),
+                    !mcp_messages::supports(agent.provider.as_str())
+                        || !agent.session_id.is_empty(),
                     "Master conversation is unknown"
                 );
                 self.prompt_preflight(&id, true)?;
@@ -1499,7 +1508,7 @@ impl Control {
                     }
                 };
                 let (_, agent) = self.resolve(&args.id)?;
-                if agent.provider == "claude" {
+                if agent.provider == Provider::Claude {
                     let start = &self
                         .agents
                         .get(&args.id)
@@ -1625,7 +1634,7 @@ impl Control {
                 );
                 crate::session_profiles::bind(
                     &identity.namespace,
-                    &agent.provider,
+                    agent.provider.as_str(),
                     &agent.session_id,
                     &token,
                     Some(&args.session_profile),
@@ -1692,7 +1701,7 @@ impl Control {
                     !panes
                         .iter()
                         .flat_map(|p| &p.agents)
-                        .any(|agent| agent.provider == current.provider
+                        .any(|agent| agent.provider == current.provider.as_str()
                             && !current.session_id.is_empty()
                             && agent.session_id == current.session_id),
                     "Conversation is already running"
@@ -1756,7 +1765,7 @@ fn idle_activity_key(identity: &Identity, path: &Path) -> Result<String> {
         &[
             &process_key(
                 &identity.server,
-                &identity.provider,
+                identity.provider.as_str(),
                 identity.pid,
                 &identity.start,
             ),
@@ -1883,7 +1892,7 @@ mod tests {
             pane_start: "2".into(),
             pid: 3,
             start: "4".into(),
-            provider: "omp".into(),
+            provider: Provider::Omp,
             session_id: "conversation".into(),
             executable: "/bin/omp".into(),
         };

@@ -1,4 +1,5 @@
 use anyhow::{Context, Result, ensure};
+use muxscope_protocol::Provider;
 use serde::Deserialize;
 use std::path::PathBuf;
 
@@ -90,20 +91,22 @@ impl View {
         }
     }
 
-    pub fn provider(self) -> Option<&'static str> {
+    pub fn provider(self) -> Option<Provider> {
         match self {
             Self::All | Self::Agents => None,
-            Self::Codex => Some("codex"),
-            Self::Omp => Some("omp"),
-            Self::Claude => Some("claude"),
-            Self::OpenCode => Some("opencode"),
-            Self::Gemini => Some("gemini"),
-            Self::Aider => Some("aider"),
+            Self::Codex => Some(Provider::Codex),
+            Self::Omp => Some(Provider::Omp),
+            Self::Claude => Some(Provider::Claude),
+            Self::OpenCode => Some(Provider::OpenCode),
+            Self::Gemini => Some(Provider::Gemini),
+            Self::Aider => Some(Provider::Aider),
         }
     }
 
-    pub fn matches_provider(self, provider: &str) -> bool {
-        self.provider().is_none_or(|selected| selected == provider)
+    pub fn matches_provider(self, provider: impl Into<Option<Provider>>) -> bool {
+        let provider = provider.into();
+        self.provider()
+            .is_none_or(|selected| Some(selected) == provider)
     }
 }
 

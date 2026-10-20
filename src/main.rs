@@ -27,6 +27,7 @@ mod messaging;
 mod notifications;
 mod personal_hub;
 mod preview;
+mod providers;
 mod schedule_dispatch;
 mod scheduling;
 mod scheduling_ui;

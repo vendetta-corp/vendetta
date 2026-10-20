@@ -112,10 +112,10 @@ fn labels(
             let parts: Vec<_> = agents
                 .values()
                 .filter_map(|(pane, agent)| {
-                    if !seen.insert((&agent.provider, agent.pid)) {
+                    if !seen.insert((agent.provider, agent.pid)) {
                         return None;
                     }
-                    let (provider, provider_color) = icons.provider(&agent.provider);
+                    let (provider, provider_color) = icons.provider(agent.provider);
                     let color = match agent.state {
                         State::Running => "#a6e3a1",
                         State::Input => "#f9e2af",
