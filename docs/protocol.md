@@ -75,6 +75,15 @@ mcp` lists their schemas): `list_tmux_sessions`, `list_agents`, `read_agent`,
 `create_agent`, `bind_session_profile`, `list_history`, `resume_agent`,
 `wait_for_agent`, and the schedule tools.
 
+`list_agents` entries carry the agent's identity (`id`, `provider`, `pid`,
+`process_key`, `conversation_key`, `session_id`), its presentation (`title`,
+`state`, `detail`, `updated_ms`, `question_pending`), and its place in tmux:
+`pane`, `pane_index`, `window`, `window_index`, `window_name`, `project`,
+`tmux_session_id`, `managed`, and `sessions`. A window linked into several
+sessions lists the agent once; `sessions` has one `{tmux_session_id, project,
+window_index, window_name}` entry per session that shows the pane, ordered by
+session ID. `muxscope-protocol` exposes the presentation subset as `AgentInfo`.
+
 Additional methods for plugins:
 
 | Method | Notes |

@@ -377,7 +377,9 @@ impl Control {
             "tmux_session_id":pane.session,
             "tmux_session_name":pane.session_name,"managed":pane.managed_project.is_some(),
             "launch_token":launch_token,"server_key":identity.server,
-            "source":agent.source,"question_pending":agent.question_pending})
+            "source":agent.source,"question_pending":agent.question_pending,
+            "pane_index":pane.index,"window_index":pane.window_index,
+            "window_name":pane.window_name})
     }
 
     fn message_target(&self, id: &str) -> Result<(String, String, String, Option<PathBuf>)> {
@@ -1336,6 +1338,18 @@ impl Control {
                 let (_, panes) = self.snapshot()?;
                 let mut agents = Vec::new();
                 let mut seen = std::collections::HashSet::new();
+                // A linked window shows one pane in several sessions.
+                let mut placements = std::collections::HashMap::<_, Vec<Value>>::new();
+                for pane in panes.iter().filter(|pane| !pane.dead) {
+                    for agent in &pane.agents {
+                        placements
+                            .entry((pane.server.as_str(), pane.id.as_str(), agent.pid))
+                            .or_default()
+                            .push(json!({"tmux_session_id":pane.session,
+                                "project":pane.project(),"window_index":pane.window_index,
+                                "window_name":pane.window_name}));
+                    }
+                }
                 for pane in &panes {
                     if pane.dead {
                         continue;
@@ -1349,7 +1363,18 @@ impl Control {
                             continue;
                         }
                         let id = self.handle(identity.clone());
-                        agents.push(Self::describe(&id, pane, agent, &identity));
+                        let mut described = Self::describe(&id, pane, agent, &identity);
+                        let mut sessions = placements
+                            .remove(&(pane.server.as_str(), pane.id.as_str(), agent.pid))
+                            .unwrap_or_default();
+                        sessions.sort_by_key(|placement| {
+                            placement["tmux_session_id"]
+                                .as_str()
+                                .unwrap_or_default()
+                                .to_owned()
+                        });
+                        described["sessions"] = Value::Array(sessions);
+                        agents.push(described);
                     }
                 }
                 Ok(json!({"agents":agents}))
