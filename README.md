@@ -1651,7 +1651,7 @@ no longer host an agent are skipped.
 Alt+a selects the agent window at index 0 in the current tmux session, without
 switching projects or opening the chooser. The session must already have window 0.
 
-The configured `master.project` stays first among visible project headers under every sort mode, including reverse. The tree initially selects the originating client's current pane at its most specific visible row (agent, tab, then project), or the current pane's project for a direct launch. Refreshes preserve your subsequent selection.
+The configured `master.project` stays first among visible project headers under every sort mode, including reverse. The tree initially selects the originating client's current pane at its most specific visible row (agent, tab, then project), or the current pane's project for a direct launch. That project's header stays listed while the chooser is open, even when it has no agents. Refreshes preserve your subsequent selection.
 
 Alt+Shift+A selects the running Master agent inside an open chooser, expanding
 its project and clearing filters without opening a terminal or closing the
