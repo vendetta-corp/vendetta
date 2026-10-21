@@ -130,7 +130,7 @@ export const register = on => {
     bridge.state = 'unknown';
     await bind(api);
     const epoch = bridge.epoch;
-    bridge.tools.set(e.tool_use_id, {});
+    bridge.tools.set(e.tool_use_id, { tool: e.tool });
     bridge.state = 'running';
     void bridge.publish(api);
     let result;
@@ -183,10 +183,14 @@ export const register = on => {
   on('tool.check', async ($, e, next) => {
     if (e.agentId !== undefined || !bridge.tools.has(e.tool_use_id)) return next(e);
     const api = nativeApi($);
-    // Remain non-submittable for the entire root tool, including its native
-    // permission dialog; never return a decision other than next's own.
+    // Remain non-submittable through the permission check and any dialog it
+    // opens; never return a decision other than next's own.
+    const entry = bridge.tools.get(e.tool_use_id);
+    entry.checking = true;
+    void bridge.publish(api);
     try {
       const result = await next(e);
+      if (result.decision === 'allow') entry.checking = false;
       // A root question asks through its own dialog, which is remote input, not an approval.
       const question = e.tool === 'AskUserQuestion' && result.decision === 'ask' &&
         bridge.tools.get(e.tool_use_id)?.wire;

@@ -50,7 +50,12 @@ export class NativeBridge {
     })();
     try { await this.refreshing; } finally { this.refreshing = null; }
   }
-  canSubmit() { return !this.suspended && !this.pending && this.activePrompts === 0 && this.tools.size === 0 && (this.state === 'idle' || this.state === 'running'); }
+  // A prompt submitted during a turn is queued natively, never typed into a dialog,
+  // so ordinary running tools allow it; questions and permission checks do not.
+  canSubmit() {
+    const blocking = [...this.tools.values()].some(t => t.tool === 'AskUserQuestion' || t.checking);
+    return !this.suspended && !this.pending && this.activePrompts === 0 && !blocking && (this.state === 'idle' || this.state === 'running');
+  }
   question() {
     const entries = [...this.tools.values()].filter(t => t.wire && t.visible && t.race.winner === null);
     return entries.length === 1 ? entries[0].wire : null;
@@ -226,6 +231,7 @@ export class NativeBridge {
     const entry = this.tools.get(e.tool_use_id);
     if (!entry) return null;
     entry.input = e;
+    entry.tool = e.tool;
     entry.turnId = this.currentTurn;
     entry.wire = describeQuestion(e, crypto.randomUUID().replaceAll('-', ''));
     entry.race = questionRace();
