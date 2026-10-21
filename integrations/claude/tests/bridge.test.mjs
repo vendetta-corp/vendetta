@@ -283,6 +283,7 @@ async function nativeHookHarness() {
       return { ok: true, text: JSON.stringify(response) };
     } },
     prompt: { submit: async ({ text }) => ({ text }) },
+    env: { get: async () => undefined },
   };
   const invoke = (event, e, next, matcher = null) => {
     const hook = hooks.find(h => h.event === event && JSON.stringify(h.matcher) === JSON.stringify(matcher));
@@ -562,4 +563,38 @@ test('remote reset text is rejected without native submission or pending state',
     assert.equal(bridge.state, 'idle');
     assert.equal(bridge.session, 'session');
   }
+});
+
+test('the Master keeps its Muxscope MCP server connected only while idle', async () => {
+  const { McpKeeper } = await import('../hooks/mcp.js');
+  let up = false, idle = true, probes = 0;
+  const reconnects = [];
+  const api = {
+    mcp: { call: async (server, tool) => { assert.equal(server, 'muxscope'); assert.equal(tool, 'scheduler_status'); probes++; if (!up) throw new Error('not connected'); return { content: [] }; } },
+    command: { run: async input => { reconnects.push(input); } },
+  };
+  const keeper = new McpKeeper();
+  const check = () => keeper.check(api, () => idle);
+  idle = false; await check();
+  assert.equal(probes, 0, 'never probes during a turn');
+  idle = true; up = true; await check();
+  assert.deepEqual(reconnects, []);
+  up = false; await check();
+  assert.deepEqual(reconnects, [{ command: 'mcp', args: 'reconnect muxscope' }]);
+  // Still down: back off 1, then 2 checks before reconnecting again.
+  await check(); assert.equal(reconnects.length, 1);
+  await check(); assert.equal(reconnects.length, 2);
+  await check(); await check(); assert.equal(reconnects.length, 2);
+  await check(); assert.equal(reconnects.length, 3);
+  // A reconnect that brings the server back resets the backoff.
+  api.command.run = async input => { reconnects.push(input); up = true; };
+  await check(); await check(); await check(); await check(); await check();
+  assert.equal(reconnects.length, 4);
+  assert.equal(keeper.failures, 0);
+  // A slow probe never triggers a reconnect.
+  let release;
+  api.mcp.call = () => new Promise(resolve => { release = resolve; });
+  const pending = check(); await check();
+  release({ content: [] }); await pending;
+  assert.equal(reconnects.length, 4);
 });
