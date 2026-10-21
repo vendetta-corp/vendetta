@@ -287,6 +287,17 @@ fn saved_session(schedule: &Schedule) -> Result<Option<std::path::PathBuf>> {
     Ok(Some(path))
 }
 
+/// Whether an unidentified live process might already be the conversation an
+/// existing-mode schedule would resume. A new conversation is found by its own
+/// launched pane, so unrelated unidentified agents never block it.
+fn may_already_run(schedule: &Schedule, before: &[Value]) -> bool {
+    schedule.session_id.is_some()
+        && before.iter().any(|agent| {
+            agent["provider"].as_str() == Some(schedule.provider.as_str())
+                && agent["session_id"].as_str().is_none_or(str::is_empty)
+        })
+}
+
 pub(crate) fn dispatch(tmux: &Tmux, schedule: &Schedule) -> Result<Value> {
     if !hub_guard(tmux, schedule)? {
         return Ok(json!({"submitted":false,"suppressed":true,"completed":false}));
@@ -328,11 +339,8 @@ pub(crate) fn dispatch(tmux: &Tmux, schedule: &Schedule) -> Result<Value> {
         return submit(&mut control, schedule, agent, "live");
     }
     ensure!(
-        !before.iter().any(|agent| {
-            agent["provider"].as_str() == Some(schedule.provider.as_str())
-                && agent["session_id"].as_str().is_none_or(str::is_empty)
-        }),
-        "A live {} process has no durable session identity yet; refusing a potentially duplicate launch",
+        !may_already_run(schedule, &before),
+        "A live {} process has no durable session identity yet; refusing a potentially duplicate resume",
         schedule.provider
     );
     ensure!(
@@ -542,6 +550,36 @@ mod tests {
 
     fn agent(provider: &str, session: &str, process: &str, pane: &str) -> Value {
         json!({"provider":provider,"session_id":session,"process_key":process,"pane":pane})
+    }
+
+    #[test]
+    fn unidentified_agents_block_only_existing_resumes() {
+        let mut schedule = Schedule {
+            id: "daily".into(),
+            cron: Some("0 6 * * *".into()),
+            at: None,
+            enabled: true,
+            provider: "claude".into(),
+            session_id: None,
+            session_file: None,
+            cwd: "/".into(),
+            tmux_session: "dot".into(),
+            prompt: "check".into(),
+            hub: None,
+        };
+        let unidentified = [
+            agent("claude", "", "p1", "%1"),
+            agent("omp", "x", "p2", "%2"),
+        ];
+        assert!(!may_already_run(&schedule, &unidentified));
+        schedule.session_id = Some("977e0895-9d0d-429f-976b-2241cf573f0a".into());
+        assert!(may_already_run(&schedule, &unidentified));
+        assert!(!may_already_run(
+            &schedule,
+            &[agent("claude", "y", "p1", "%1")]
+        ));
+        schedule.provider = "codex".into();
+        assert!(!may_already_run(&schedule, &unidentified));
     }
 
     #[test]
