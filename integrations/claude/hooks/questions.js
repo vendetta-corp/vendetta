@@ -1,6 +1,11 @@
 // Native schemas: Claude Code 2.1.296 generated claude-code-tools declarations.
 const bytes = value => new TextEncoder().encode(JSON.stringify(value)).length;
 const text = (value, max) => typeof value === 'string' && value.length > 0 && value.length <= max;
+// Equal values regardless of object key order; Claude may reorder keys when drawing or returning input.
+const canonical = value => Array.isArray(value) ? value.map(canonical)
+  : value && typeof value === 'object' ? Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])]))
+  : value;
+export const sameValue = (a, b) => JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
 const questionKeys = new Set(['question', 'header', 'kind', 'description', 'options', 'multiSelect', 'placeholder', 'min', 'max', 'step', 'defaultValue', 'unit']);
 
 export function describeQuestion(input, id) {
@@ -61,9 +66,9 @@ export function nativeAnswer(input, wire, command) {
 
 export function sameNativeAnswer(result, expected) {
   return result && !result.deny && !result.isError && result.result &&
-    JSON.stringify(result.result.questions) === JSON.stringify(expected.questions) &&
-    JSON.stringify(result.result.answers) === JSON.stringify(expected.answers) &&
-    JSON.stringify(result.result.annotations) === JSON.stringify(expected.annotations) &&
+    sameValue(result.result.questions, expected.questions) &&
+    sameValue(result.result.answers, expected.answers) &&
+    sameValue(result.result.annotations, expected.annotations) &&
     !result.result.followUp && result.result.afkTimeoutMs === undefined;
 }
 

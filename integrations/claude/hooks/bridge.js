@@ -1,4 +1,4 @@
-import { describeQuestion, nativeAnswer, sameNativeAnswer, questionRace } from './questions.js';
+import { describeQuestion, nativeAnswer, sameNativeAnswer, sameValue, questionRace } from './questions.js';
 import { TaskSnapshots } from './tasks.js';
 import { executable } from './host.js';
 
@@ -233,7 +233,7 @@ export class NativeBridge {
   }
   showQuestion(e) {
     const entry = this.tools.get(e.requestId);
-    if (entry?.wire) entry.visible = JSON.stringify(e.props.questions) === JSON.stringify(entry.input.questions);
+    if (entry?.wire) entry.visible = sameValue(e.props.questions, entry.input.questions);
   }
   async finishTool(api, e, result, failed, epoch) {
     if (epoch !== this.epoch) return;

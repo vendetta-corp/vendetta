@@ -179,7 +179,10 @@ export const register = on => {
     // permission dialog; never return a decision other than next's own.
     try {
       const result = await next(e);
-      if (result.decision !== 'allow') { bridge.state = 'unknown'; void bridge.publish(api); }
+      // A root question asks through its own dialog, which is remote input, not an approval.
+      const question = e.tool === 'AskUserQuestion' && result.decision === 'ask' &&
+        bridge.tools.get(e.tool_use_id)?.wire;
+      if (result.decision !== 'allow' && !question) { bridge.state = 'unknown'; void bridge.publish(api); }
       return result;
     }
     catch (error) { bridge.state = 'unknown'; void bridge.publish(api); throw error; }

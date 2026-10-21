@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { webcrypto } from 'node:crypto';
-import { describeQuestion, nativeAnswer, questionRace } from '../hooks/questions.js';
+import { describeQuestion, nativeAnswer, questionRace, sameNativeAnswer } from '../hooks/questions.js';
 import { TaskSnapshots } from '../hooks/tasks.js';
 import { NativeBridge, ComposerReadiness } from '../hooks/bridge.js';
 import { register } from '../hooks/register.js';
@@ -498,6 +498,56 @@ test('registered hooks cancel the visible question through native turn abort wit
     if (question) await question.catch(() => {});
     await harness.close();
   }
+});
+
+test('a root question dialog is input even when drawn with reordered keys after an ask check', { timeout: 2000 }, async () => {
+  const harness = await nativeHookHarness();
+  const local = deferred();
+  let question;
+  try {
+    await harness.invoke('turn.start', { turnId: 'question-turn', text: 'ask' }, async () => ({ turnId: 'question-turn' }));
+    const e = input();
+    const nextLocal = Object.assign(() => local.promise, { signal: new AbortController().signal });
+    question = harness.invoke('tool.call', e, event => harness.invoke('tool.call', event, nextLocal, { tool: 'AskUserQuestion' }));
+    await harness.stateWhere(state => state.state === 'running' && !state.can_submit);
+    // Claude asks for the question through the permission path, then draws it.
+    await harness.invoke('tool.check', { tool: e.tool, tool_use_id: e.tool_use_id, input: e }, async () => ({ decision: 'ask' }));
+    const drawn = e.questions.map(({ multiSelect, ...rest }) => ({ multiSelect, ...rest }));
+    await harness.invoke('ui.render', { requestId: e.tool_use_id, props: { questions: drawn } }, async () => null, { component: 'AskUserQuestion' });
+    const shown = await harness.stateWhere(state => state.question !== null);
+    assert.equal(shown.state, 'input');
+    assert.equal(shown.can_submit, false);
+  } finally {
+    local.resolve({ result: { questions: input().questions, answers: {} } });
+    if (question) await question.catch(() => {});
+    await harness.close();
+  }
+});
+
+test('other ask checks still block remote input', { timeout: 2000 }, async () => {
+  const harness = await nativeHookHarness();
+  const local = deferred();
+  let call;
+  try {
+    await harness.invoke('turn.start', { turnId: 'turn', text: 'run' }, async () => ({ turnId: 'turn' }));
+    const e = { tool: 'Bash', tool_use_id: 'tool-2', command: 'true' };
+    call = harness.invoke('tool.call', e, () => local.promise);
+    await harness.stateWhere(state => state.state === 'running' && !state.can_submit);
+    await harness.invoke('tool.check', { tool: 'Bash', tool_use_id: 'tool-2', input: {} }, async () => ({ decision: 'ask' }));
+    assert.equal((await harness.stateWhere(state => state.state === 'unknown')).can_submit, false);
+  } finally {
+    local.resolve({ result: 'ok' });
+    if (call) await call.catch(() => {});
+    await harness.close();
+  }
+});
+
+test('native answers match regardless of key order', () => {
+  const e = input();
+  const expected = { questions: e.questions, answers: { 'Which?': 'A' }, annotations: undefined };
+  const reordered = e.questions.map(({ question, ...rest }) => ({ ...rest, question }));
+  assert.equal(sameNativeAnswer({ result: { questions: reordered, answers: { 'Which?': 'A' } } }, expected), true);
+  assert.equal(sameNativeAnswer({ result: { questions: reordered, answers: { 'Which?': 'B' } } }, expected), false);
 });
 
 test('remote reset text is rejected without native submission or pending state', async () => {
