@@ -534,6 +534,8 @@ struct App {
     launch_dialog: Option<crate::launch_ui::Dialog>,
     session_dialog: Option<crate::session_ui::Dialog>,
     launched_target: Option<TerminalRef>,
+    // The project the chooser was opened from keeps its header even without agents.
+    origin_project: Option<String>,
     server: String,
     history: Vec<crate::history::Entry>,
     deleted_history: HashSet<(String, String, u32, String)>,
@@ -696,6 +698,7 @@ impl App {
             launch_dialog: None,
             session_dialog: None,
             launched_target: None,
+            origin_project: None,
             server: String::new(),
             history: vec![],
             deleted_history: HashSet::new(),
@@ -1411,6 +1414,12 @@ impl App {
         for session in archives.keys() {
             sessions.entry(session.clone()).or_default();
         }
+        if let Some(project) = &self.origin_project
+            && words.is_empty()
+            && self.panes.iter().any(|pane| pane.project() == project)
+        {
+            sessions.entry(group_key(project)).or_default();
+        }
         let mut crons: HashMap<String, Vec<usize>> = HashMap::new();
         for (index, record) in self.schedules.iter().enumerate() {
             let schedule = &record.schedule;
@@ -1445,12 +1454,18 @@ impl App {
                         .get(session)
                         .map(|entries| self.history[entries[0].1].project.as_str())
                 })
-                .unwrap_or_else(|| {
-                    self.schedules[crons[session][0]]
-                        .schedule
-                        .tmux_session
-                        .as_str()
+                .or_else(|| {
+                    crons
+                        .get(session)
+                        .map(|crons| self.schedules[crons[0]].schedule.tmux_session.as_str())
                 })
+                .or_else(|| {
+                    self.panes
+                        .iter()
+                        .map(Pane::project)
+                        .find(|project| project_keys[project] == session)
+                })
+                .unwrap_or_default()
         };
         let mut sessions: Vec<_> = sessions.into_iter().collect();
         sessions.sort_by(|(sa, a), (sb, b)| {
@@ -2820,7 +2835,10 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                                     .panes
                                     .iter()
                                     .find(|pane| pane.session_name == origin)
-                                    .map_or(origin.as_str(), Pane::project);
+                                    .map_or(origin.as_str(), Pane::project)
+                                    .to_owned();
+                                app.origin_project = Some(project.clone());
+                                app.rebuild();
                                 if let Some(index) = pane
                                     .and_then(|(session, pane)| app.origin_row(&session, &pane))
                                     .or_else(|| {
@@ -4953,6 +4971,23 @@ mod tests {
             assert_eq!(app.origin_row("$2", "%1"), None);
             assert_eq!(app.origin_row("$1", "%9"), None);
         }
+    }
+
+    #[test]
+    fn originating_project_without_agents_keeps_a_selectable_header() {
+        let mut app = App::new(Config::default());
+        assert_ne!(app.config.view, View::All);
+        app.panes = panes();
+        app.rebuild();
+        assert!(app.rows.is_empty());
+        app.origin_project = Some("project".into());
+        app.rebuild();
+        assert_eq!(app.rows.len(), 1);
+        assert!(app.rows[0].kind == Kind::Session && app.rows[0].label == "project");
+        assert_eq!(app.rows[0].pane, Some(0));
+        app.query = "elsewhere".into();
+        app.rebuild();
+        assert!(app.rows.is_empty());
     }
 
     #[test]
