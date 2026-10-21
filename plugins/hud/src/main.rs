@@ -181,7 +181,9 @@ fn serve(explicit: Option<&Path>) -> Result<()> {
     let mut feed = Feed::connect("hud")?;
     let mut active: Option<Active> = None;
     let mut checked = Instant::now() - CONTROL;
+    let heartbeat = muxscope_protocol::Heartbeat::new("HUD", Duration::from_secs(120));
     while !terminating() {
+        heartbeat.beat();
         if checked.elapsed() >= CONTROL {
             checked = Instant::now();
             if let Ok(next) = config::load(explicit) {

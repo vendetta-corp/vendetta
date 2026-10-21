@@ -266,7 +266,9 @@ credentials, or network is required. Optional messaging is explicitly configured
   never persist prompts, answers, messages, or tool arguments in Muxscope state.
 - Preserve other hooks, extensions, and existing config when installing.
 - The worker, scheduler, and plugins exit on any panic, including in background
-  threads, so their supervisor restarts them; never leave a half-dead process running.
+  threads, and when a main loop's heartbeat stays quiet past its limit, so their
+  supervisor restarts them; never leave a half-dead or hung process running.
+  Keep every blocking operation in a watched loop bounded below that limit.
 
 ## Validation
 
