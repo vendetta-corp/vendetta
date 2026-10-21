@@ -4242,7 +4242,8 @@ impl Router {
             }
             let image = match self.transport.download(photo) {
                 Ok(image) => image,
-                Err(_) => {
+                Err(error) => {
+                    delivery_event(DeliveryEvent::PreflightFailed, update, Some(&error));
                     return self.rejected_input(update, "A photo could not be downloaded or validated as a supported image within the 8 MiB per-image limit. Nothing was submitted; no file fallback was used.");
                 }
             };
