@@ -11,6 +11,7 @@ mod questions;
 mod session;
 mod state;
 mod titles;
+mod watchdog;
 mod wire;
 
 pub use agent::{AgentInfo, Placement, State};
@@ -33,6 +34,7 @@ pub use state::{
     private_state_directory, state_directory,
 };
 pub use titles::omp_title;
+pub use watchdog::{HUNG, Heartbeat};
 pub use wire::{
     Event, Frame, Hello, MAX_FRAME, PROTOCOL, SOCKET_ENV, Subscribe, Topic, Welcome, read_frame,
     socket_path, write_frame,

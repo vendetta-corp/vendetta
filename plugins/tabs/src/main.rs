@@ -94,8 +94,10 @@ fn serve(explicit: Option<&Path>) -> Result<()> {
     let mut active = false;
     let mut published: Option<HashMap<String, String>> = None;
     let mut checked = Instant::now() - CONTROL;
+    let heartbeat = muxscope_protocol::Heartbeat::new("Tab labels", Duration::from_secs(120));
     let mut reconciled = Instant::now() - CONTROL;
     while !terminating() {
+        heartbeat.beat();
         if checked.elapsed() >= CONTROL {
             checked = Instant::now();
             if let Ok(next) = config::load(explicit) {

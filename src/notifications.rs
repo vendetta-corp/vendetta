@@ -561,7 +561,10 @@ fn run(
     };
     let mut scanner = Scanner::new(state.started_ms, socket);
     let directory = history::directory();
+    let heartbeat =
+        muxscope_protocol::Heartbeat::new("Notification worker", Duration::from_secs(120));
     loop {
+        heartbeat.beat();
         if paths
             .load::<String>("stop.json")?
             .is_some_and(|id| id == guard.id)

@@ -1399,7 +1399,10 @@ fn run(paths: &Paths, socket: &Path, startup_id: Option<String>) -> Result<()> {
     let mut last_second = None;
     let mut last_minute = None;
     let mut last_hub_poll = None;
+    // Dispatch launches agents and waits for them, so allow several in one pass.
+    let heartbeat = muxscope_protocol::Heartbeat::new("Schedule worker", Duration::from_secs(600));
     loop {
+        heartbeat.beat();
         if paths
             .load::<String>("stop.json")?
             .is_some_and(|id| id == worker.id)

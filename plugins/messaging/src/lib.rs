@@ -536,7 +536,13 @@ impl Runtime {
             let thread = thread::Builder::new()
                 .name(format!("messaging-{name}"))
                 .spawn(move || {
+                    // Voice and speech may take minutes; allow as long as a fence lives.
+                    let heartbeat = muxscope_protocol::Heartbeat::new(
+                        format!("{name} messaging"),
+                        Duration::from_secs(15 * 60),
+                    );
                     while !shutdown.load(Ordering::Acquire) {
+                        heartbeat.beat();
                         let connected = (|| -> Result<(router::Router, Backend, Arc<muxscope_protocol::Client>)> {
                             let transport = platform.connect(shutdown.clone())?;
                             let path = directory.join(format!(
@@ -577,6 +583,7 @@ impl Runtime {
                                 // A lost control connection cannot recover: reconnect with
                                 // a fresh router, which reloads its durable checkpoint.
                                 while !shutdown.load(Ordering::Acquire) && !backend.closed() {
+                                    heartbeat.beat();
                                     let next = if router.tick().is_ok() { 1 } else { 2 };
                                     if status.swap(next, Ordering::Release) != next && next == 2 {
                                         eprintln!("{name} messaging unavailable or blocked; preserving delivery checkpoints");

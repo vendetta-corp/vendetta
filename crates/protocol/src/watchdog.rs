@@ -1,0 +1,145 @@
+//! Hang detection for long-running loops.
+
+use std::{
+    sync::{
+        Arc, Mutex, OnceLock, Weak,
+        atomic::{AtomicU64, Ordering},
+    },
+    thread,
+    time::{Duration, Instant},
+};
+
+/// Exit status of a process whose loop stopped making progress.
+pub const HUNG: i32 = 102;
+
+/// Proof that a loop still makes progress. Beat once per iteration; if any live
+/// heartbeat stays quiet past its limit the process exits, so its supervisor
+/// restarts it. Dropping the heartbeat ends the watch.
+pub struct Heartbeat(Arc<Watch>);
+
+struct Watch {
+    name: String,
+    limit: Duration,
+    last: AtomicU64,
+}
+
+static WATCHES: Mutex<Vec<Weak<Watch>>> = Mutex::new(Vec::new());
+
+fn now() -> u64 {
+    static EPOCH: OnceLock<Instant> = OnceLock::new();
+    EPOCH.get_or_init(Instant::now).elapsed().as_millis() as u64
+}
+
+impl Heartbeat {
+    pub fn new(name: impl Into<String>, limit: Duration) -> Self {
+        let watch = Arc::new(Watch {
+            name: name.into(),
+            limit,
+            last: AtomicU64::new(now()),
+        });
+        let mut watches = WATCHES.lock().unwrap();
+        static MONITOR: OnceLock<()> = OnceLock::new();
+        MONITOR.get_or_init(|| {
+            thread::Builder::new()
+                .name("watchdog".into())
+                .spawn(monitor)
+                .expect("start watchdog");
+        });
+        watches.push(Arc::downgrade(&watch));
+        Self(watch)
+    }
+
+    pub fn beat(&self) {
+        self.0.last.store(now(), Ordering::Release);
+    }
+}
+
+/// The first watch quiet past its limit at `now`, with how long it was quiet.
+fn hung(watches: &[Arc<Watch>], now: u64) -> Option<(&str, Duration)> {
+    watches.iter().find_map(|watch| {
+        let quiet = Duration::from_millis(now.saturating_sub(watch.last.load(Ordering::Acquire)));
+        (quiet > watch.limit).then_some((watch.name.as_str(), quiet))
+    })
+}
+
+fn monitor() {
+    loop {
+        thread::sleep(Duration::from_millis(250));
+        let live: Vec<_> = {
+            let mut watches = WATCHES.lock().unwrap();
+            watches.retain(|watch| watch.strong_count() > 0);
+            watches.iter().filter_map(Weak::upgrade).collect()
+        };
+        if let Some((name, quiet)) = hung(&live, now()) {
+            eprintln!(
+                "{name} made no progress for {}s; exiting so it restarts",
+                quiet.as_secs()
+            );
+            std::process::exit(HUNG);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::Command;
+
+    #[test]
+    fn only_watches_quiet_past_their_limit_are_hung() {
+        let watch = |name: &str, limit, last| {
+            Arc::new(Watch {
+                name: String::from(name),
+                limit: Duration::from_millis(limit),
+                last: AtomicU64::new(last),
+            })
+        };
+        let watches = [watch("slow", 10_000, 0), watch("fast", 100, 900)];
+        assert_eq!(hung(&watches, 1_000), None);
+        assert_eq!(
+            hung(&watches, 1_200),
+            Some(("fast", Duration::from_millis(300)))
+        );
+    }
+
+    /// Run in a child by `a_hung_loop_exits_the_process`.
+    #[test]
+    #[ignore]
+    fn hung_child() {
+        if std::env::var_os("MUXSCOPE_WATCHDOG_CHILD").is_none() {
+            return;
+        }
+        let beating = Heartbeat::new("beating", Duration::from_secs(60));
+        let _hung = Heartbeat::new("hung", Duration::from_millis(100));
+        for _ in 0..100 {
+            beating.beat();
+            thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    #[test]
+    fn a_hung_loop_exits_the_process() {
+        let started = Instant::now();
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "watchdog::tests::hung_child",
+                "--ignored",
+                "--nocapture",
+            ])
+            .env("MUXSCOPE_WATCHDOG_CHILD", "1")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(HUNG));
+        assert!(started.elapsed() < Duration::from_secs(5));
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("hung made no progress"), "{stderr}");
+        assert!(!stderr.contains("beating made"), "{stderr}");
+    }
+
+    #[test]
+    fn dropped_heartbeats_are_not_watched() {
+        drop(Heartbeat::new("dropped", Duration::ZERO));
+        thread::sleep(Duration::from_millis(600));
+    }
+}

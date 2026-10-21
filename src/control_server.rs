@@ -556,7 +556,10 @@ struct Observed {
 fn publish_loop(tmux_socket: &Path, hub: &Mutex<Hub>, stop: &AtomicBool) {
     let mut control = None;
     let mut observed = Observed::default();
+    let heartbeat =
+        muxscope_protocol::Heartbeat::new("Control socket scan", Duration::from_secs(120));
     while !stop.load(Ordering::Acquire) {
+        heartbeat.beat();
         let started = Instant::now();
         if hub.lock().unwrap().active() {
             if control.is_none() {
