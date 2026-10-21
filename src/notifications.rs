@@ -202,6 +202,7 @@ pub fn command(socket: Option<PathBuf>, config: Option<PathBuf>, command: Comman
             start(&paths, socket, config)
         }
         Command::Run { startup_id } => {
+            muxscope_protocol::exit_on_panic();
             let settings = Config::load(config.clone())?;
             ensure_worker_enabled(&settings)?;
             run(

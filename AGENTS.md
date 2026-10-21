@@ -265,6 +265,8 @@ credentials, or network is required. Optional messaging is explicitly configured
   approval decisions. Integration errors must not break the local provider UI;
   never persist prompts, answers, messages, or tool arguments in Muxscope state.
 - Preserve other hooks, extensions, and existing config when installing.
+- The worker, scheduler, and plugins exit on any panic, including in background
+  threads, so their supervisor restarts them; never leave a half-dead process running.
 
 ## Validation
 
