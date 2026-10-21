@@ -124,14 +124,14 @@ fn launch_environment(
     public: &Tmux,
     destination: &LaunchDestination<'_>,
 ) -> Result<Vec<(std::ffi::OsString, std::ffi::OsString)>> {
-    use std::os::unix::{
-        ffi::{OsStrExt, OsStringExt},
-        fs::FileTypeExt,
-    };
+    use std::os::unix::{ffi::OsStrExt, fs::FileTypeExt};
     if !public.server_running()? {
         return Ok(std::env::vars_os()
             .filter(|(key, _)| key != "TMUX" && key != "TMUX_PANE")
             .collect());
+    }
+    if matches!(destination, LaunchDestination::New { .. }) {
+        return global_environment(public);
     }
     let server = public.server_key()?;
     let root = crate::hooks::directory().join("managed-storage");
@@ -176,11 +176,10 @@ fn launch_environment(
         "muxscope-environment",
         path.to_str().context("Non-UTF8 environment FIFO")?,
     ]);
-    let mut args = vec!["run-shell", "-b"];
-    if let LaunchDestination::Existing { session_id, .. } = destination {
-        args.extend(["-t", session_id]);
-    }
-    args.push(&script);
+    let LaunchDestination::Existing { session_id, .. } = destination else {
+        unreachable!("new sessions use the global environment");
+    };
+    let args = ["run-shell", "-b", "-t", session_id, &script];
     public.call(&args)?;
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     use std::io::Read;
@@ -217,6 +216,44 @@ fn launch_environment(
         public.server_key()? == server,
         "Public environment server changed"
     );
+    parse_environment(&data)
+}
+
+// A new project session starts from the server's global environment, as a
+// client-less new-session would. run-shell without a target borrows whichever
+// session tmux picks, and a session created without a display would spread
+// its removed DISPLAY/WAYLAND_DISPLAY to every project launched after it.
+fn global_environment(public: &Tmux) -> Result<Vec<(std::ffi::OsString, std::ffi::OsString)>> {
+    use std::io::Write;
+    let output = public
+        .command()
+        .args(["show-environment", "-g", "-s"])
+        .output()?;
+    ensure!(
+        output.status.success(),
+        "Cannot read the global environment"
+    );
+    // tmux quotes -s output for a POSIX shell; evaluate it in an empty one.
+    let mut shell = std::process::Command::new("/bin/sh")
+        .arg("-s")
+        .env_clear()
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()?;
+    let mut stdin = shell.stdin.take().context("Missing shell input")?;
+    stdin.write_all(&output.stdout)?;
+    stdin.write_all(b"\nexec /usr/bin/env -0\n")?;
+    drop(stdin);
+    let output = shell.wait_with_output()?;
+    ensure!(
+        output.status.success(),
+        "Cannot evaluate the global environment"
+    );
+    parse_environment(&output.stdout)
+}
+
+fn parse_environment(data: &[u8]) -> Result<Vec<(std::ffi::OsString, std::ffi::OsString)>> {
+    use std::os::unix::ffi::OsStringExt;
     let mut environment = Vec::new();
     for item in data
         .split(|byte| *byte == 0)
@@ -683,6 +720,37 @@ pub(crate) fn launch(
 mod tests {
     use super::*;
     const TOKEN: &str = "v1-12345678-1234-1234-1234-123456789abc";
+
+    #[test]
+    fn new_projects_use_the_global_environment_not_a_session_override() {
+        let dir = tempfile::tempdir().unwrap();
+        let tmux = Tmux {
+            socket: dir.path().join("owned.sock"),
+        };
+        let run = |args: &[&str]| {
+            let status = tmux.command().args(args).status().unwrap();
+            assert!(status.success(), "{args:?}");
+        };
+        run(&["-f", "/dev/null", "new-session", "-d", "-s", "stale"]);
+        let value = "wayland-1 \"$quoted\" `x` \\\nnext";
+        run(&["set-environment", "-g", "MUXSCOPE_TEST_DISPLAY", value]);
+        run(&[
+            "set-environment",
+            "-t",
+            "stale",
+            "-r",
+            "MUXSCOPE_TEST_DISPLAY",
+        ]);
+        let environment = launch_environment(&tmux, &LaunchDestination::New { name: "fresh" });
+        let _ = tmux.command().arg("kill-server").status();
+        let environment = environment.unwrap();
+        assert!(
+            environment
+                .iter()
+                .any(|(key, found)| key == "MUXSCOPE_TEST_DISPLAY" && found == value)
+        );
+        assert!(environment.iter().all(|(key, _)| key != "TMUX"));
+    }
     fn saved() -> String {
         serde_json::to_string(&Provenance {
             owner: TOKEN.into(),
