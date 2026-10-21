@@ -598,3 +598,15 @@ test('the Master keeps its Muxscope MCP server connected only while idle', async
   release({ content: [] }); await pending;
   assert.equal(reconnects.length, 4);
 });
+
+test('questions beyond the described header and label limits stay remotely answerable', () => {
+  const e = input();
+  e.questions[0].header = 'Design system';
+  e.questions[0].options[0].label = 'Yes, expose it publicly behind auth (Recommended)';
+  const wire = describeQuestion(e, id);
+  assert.ok(wire);
+  const result = nativeAnswer(e, wire, answer({ answers: [{ id: '0', selected_options: [e.questions[0].options[0].label] }] }));
+  assert.equal(result.answers['Which?'], e.questions[0].options[0].label);
+  e.questions[0].multiSelect = true;
+  assert.equal(describeQuestion(e, id), null, 'multi-select answers join labels with commas');
+});

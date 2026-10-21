@@ -13,14 +13,15 @@ export function describeQuestion(input, id) {
   if (!Array.isArray(qs) || qs.length < 1 || qs.length > 4 || qs.some(q => !q || typeof q !== 'object') || new Set(qs.map(q => q.question)).size !== qs.length) return null;
   const questions = [];
   for (const [index, q] of qs.entries()) {
-    if (!q || Object.keys(q).some(k => !questionKeys.has(k)) || !text(q.question, 16384) || !text(q.header, 12)) return null;
+    if (!q || Object.keys(q).some(k => !questionKeys.has(k)) || !text(q.question, 16384) || !text(q.header, 1024)) return null;
     const kind = q.kind ?? 'choice';
     if (!['choice', 'text', 'number'].includes(kind) || typeof q.multiSelect !== 'boolean') return null;
     const options = q.options;
     if (!Array.isArray(options) || options.some(o => !o || typeof o !== 'object' || Object.keys(o).some(k => !['label', 'description', 'preview'].includes(k)))) return null;
     if (kind === 'choice' && (options.length < 2 || options.length > 4 || new Set(options.map(o => o.label)).size !== options.length)) return null;
     if (kind !== 'choice' && (options.length || q.multiSelect)) return null;
-    if (options.some(o => !o || !text(o.label, 128) || o.label.includes(',') || (o.description !== undefined && typeof o.description !== 'string') || (o.preview !== undefined && typeof o.preview !== 'string'))) return null;
+    // Claude only describes the header and label limits; multi-select answers join labels with ", ".
+    if (options.some(o => !o || !text(o.label, 1024) || (q.multiSelect && o.label.includes(',')) || (o.description !== undefined && typeof o.description !== 'string') || (o.preview !== undefined && typeof o.preview !== 'string'))) return null;
     if (kind === 'number' && (!Number.isFinite(q.min) || !Number.isFinite(q.max) || q.min > q.max || (q.step !== undefined && (!Number.isFinite(q.step) || q.step <= 0)))) return null;
     let label = q.question;
     if (kind === 'number') label += ` (${q.min}–${q.max}${q.step === undefined ? '' : `; step ${q.step}`}${q.unit ? ` ${q.unit}` : ''})`;
