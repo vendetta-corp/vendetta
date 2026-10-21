@@ -167,6 +167,15 @@ impl Telegram {
         Instant::now() + timeout
     }
 
+    fn download_deadline(&self) -> Instant {
+        #[cfg(test)]
+        let timeout = self.request_timeout;
+        // Covers `getFile` and the transfer: a phone upload can still be settling.
+        #[cfg(not(test))]
+        let timeout = Duration::from_secs(60);
+        Instant::now() + timeout
+    }
+
     fn endpoint(&self) -> &str {
         #[cfg(test)]
         if let Some(endpoint) = &self.endpoint {
@@ -349,7 +358,7 @@ impl Telegram {
                 && size.is_none_or(|size| size <= limit as u64),
             "Invalid or oversized Telegram file reference"
         );
-        let deadline = self.deadline();
+        let deadline = self.download_deadline();
         let payload = json!({"file_id": id});
         let file = self.request_body_with_retry(
             "getFile",
