@@ -1824,8 +1824,9 @@ fn idle_activity_key(identity: &Identity, path: &Path) -> Result<String> {
     use std::os::unix::fs::MetadataExt;
     let metadata = fs::metadata(path)?;
     ensure!(metadata.is_file(), "transcript is not a regular file");
-    // Provider transcripts record actual turns/tool transitions. Status polling
-    // and hook heartbeats do not write them; never use Agent.updated_ms here.
+    // Provider transcripts record actual turns/tool transitions by appending.
+    // Status polling and hook heartbeats do not write them, and idle Claude
+    // re-stamps its transcript's mtime, so only identity and length count.
     Ok(serialized_key(
         "idle-activity",
         &[
@@ -1837,15 +1838,7 @@ fn idle_activity_key(identity: &Identity, path: &Path) -> Result<String> {
             ),
             &identity.session_id,
             path.to_str().context("non-UTF8 transcript")?,
-            &format!(
-                "{}:{}:{}:{}:{}:{}",
-                metadata.dev(),
-                metadata.ino(),
-                metadata.len(),
-                metadata.mtime(),
-                metadata.mtime_nsec(),
-                metadata.ctime_nsec()
-            ),
+            &format!("{}:{}:{}", metadata.dev(), metadata.ino(), metadata.len()),
         ],
     ))
 }
@@ -1965,6 +1958,13 @@ mod tests {
         let first = idle_activity_key(&identity, &path).unwrap();
         // Reading/polling the transcript must not extend grace.
         fs::read(&path).unwrap();
+        assert_eq!(first, idle_activity_key(&identity, &path).unwrap());
+        fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() + Duration::from_secs(60))
+            .unwrap();
         assert_eq!(first, idle_activity_key(&identity, &path).unwrap());
         fs::write(&path, b"session\nuser turn\n").unwrap();
         let activity = idle_activity_key(&identity, &path).unwrap();
