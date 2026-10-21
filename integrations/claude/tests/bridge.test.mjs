@@ -87,14 +87,24 @@ test('text accepts only native receipt; drop rejects and throw is uncertain', as
 });
 
 test('submit guards are atomic and preserve input on failure', async () => {
-  for (const guard of ['stale', 'running', 'tool', 'unknown', 'suspended']) {
+  for (const guard of ['stale', 'running', 'question', 'permission', 'unknown', 'suspended']) {
     const { bridge, $, calls } = fixture(); let submitted = 0; $.prompt.submit = async () => { submitted++; return { text: 'hello' }; };
     if (guard === 'running' || guard === 'unknown') bridge.state = guard;
-    if (guard === 'tool') bridge.tools.set('permission-pending', {});
+    if (guard === 'question') bridge.tools.set('question', { tool: 'AskUserQuestion' });
+    if (guard === 'permission') bridge.tools.set('permission-pending', { tool: 'Bash', checking: true });
     if (guard === 'suspended') bridge.suspended = true;
     await bridge.dispatch($, { id: commandId, session_id: guard === 'stale' ? 'old' : 'session', op: 'submit', text: 'hello', require_idle: true }, bridge.socket);
     assert.equal(submitted, 0); assert.equal(calls.at(-1).body.status, 'rejected');
   }
+});
+
+test('a running root tool still accepts a queued prompt', async () => {
+  const { bridge, $, calls } = fixture(); let submitted = 0; $.prompt.submit = async () => { submitted++; return { text: 'hello' }; };
+  bridge.state = 'running';
+  bridge.tools.set('bash', { tool: 'Bash' });
+  assert.equal(bridge.canSubmit(), true);
+  await bridge.dispatch($, { id: commandId, session_id: 'session', op: 'submit', text: 'hello' }, bridge.socket);
+  assert.equal(submitted, 1); assert.equal(calls.find(c => c.url.endsWith('/settle')).body.status, 'accepted');
 });
 
 test('rebind clears questions and authoritative todos with monotonic sequence', async () => {
@@ -532,8 +542,10 @@ test('other ask checks still block remote input', { timeout: 2000 }, async () =>
   try {
     await harness.invoke('turn.start', { turnId: 'turn', text: 'run' }, async () => ({ turnId: 'turn' }));
     const e = { tool: 'Bash', tool_use_id: 'tool-2', command: 'true' };
+    const before = harness.states.length;
     call = harness.invoke('tool.call', e, () => local.promise);
-    await harness.stateWhere(state => state.state === 'running' && !state.can_submit);
+    // An ordinary running tool accepts a queued prompt until its permission check asks.
+    await harness.stateWhere(state => harness.states.length > before && state.state === 'running' && state.can_submit);
     await harness.invoke('tool.check', { tool: 'Bash', tool_use_id: 'tool-2', input: {} }, async () => ({ decision: 'ask' }));
     assert.equal((await harness.stateWhere(state => state.state === 'unknown')).can_submit, false);
   } finally {
