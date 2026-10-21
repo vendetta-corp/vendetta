@@ -174,6 +174,7 @@ impl Active {
 }
 
 fn serve(explicit: Option<&Path>) -> Result<()> {
+    muxscope_protocol::exit_on_panic();
     watch_termination()?;
     let mut loaded = config::load(explicit)?;
     let tmux = Tmux::new(&loaded.socket);

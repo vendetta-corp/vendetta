@@ -37,3 +37,13 @@ pub use wire::{
     Event, Frame, Hello, MAX_FRAME, PROTOCOL, SOCKET_ENV, Subscribe, Topic, Welcome, read_frame,
     socket_path, write_frame,
 };
+
+/// Exits on any panic, including one in a background thread, so the supervisor
+/// restarts the process instead of leaving it half-dead and reporting healthy.
+pub fn exit_on_panic() {
+    let report = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        report(info);
+        std::process::exit(101);
+    }));
+}
