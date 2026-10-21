@@ -303,6 +303,8 @@ uses Kitty's configured mappings and key encoder in an owned background tab,
 including Num Lock/Caps Lock arrows and Alt+Shift+S. Load `integrations/kitty.conf`
 first. Injecting encoded bytes alone does not verify the terminal's key handling.
 HUD changes also run `python3 tests/tmux_hud.py`.
+Claude launch changes also run `python3 tests/claude_trust.py`, which launches real
+Claude Code into fresh folders with an isolated config and synthetic loopback model.
 Tab label changes also run `python3 tests/tmux_tabs.py`, which checks the rendered
 status bar on isolated servers without requiring a desktop.
 The tests use isolated servers. For a live integration check, install the current
