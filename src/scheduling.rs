@@ -507,7 +507,7 @@ fn validate(schedule: &Schedule) -> Result<()> {
     ensure!(
         !schedule.tmux_session.is_empty()
             && !schedule.tmux_session.starts_with('-')
-            && !schedule.tmux_session.contains([':', '.'])
+            && !schedule.tmux_session.contains(':')
             && !schedule.tmux_session.chars().any(char::is_control),
         "Invalid tmux session name"
     );

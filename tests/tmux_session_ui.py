@@ -166,7 +166,9 @@ def main():
         def verify_created(name, before, other_before):
             wait(lambda: any(row.endswith('\x1f' + name) for row in sessions()),
                  'confirmed session was not created')
-            receipt = tmux('display-message', '-p', '-t', '=' + name + ':',
+            # Dots are legal in session names but split name targets; use the exact ID.
+            session_id = next(row.split('\x1f')[0] for row in sessions() if row.endswith('\x1f' + name))
+            receipt = tmux('display-message', '-p', '-t', session_id + ':',
                            '#{socket_path}\x1f#{session_id}\x1f#{window_id}\x1f#{pane_id}'
                            '\x1f#{pane_pid}\x1f#{pane_current_path}').split('\x1f')
             assert receipt[0] == socket, receipt
@@ -177,8 +179,8 @@ def main():
             after = snapshot()
             assert before[0] < after[0] and len(after[0] - before[0]) == 1, (before, after)
             assert before[1] < after[1] and len(after[1] - before[1]) == 1, (before, after)
-            assert tmux('list-windows', '-t', '=' + name, '-F', '#{window_id}') == receipt[2]
-            assert tmux('list-panes', '-t', '=' + name + ':', '-F', '#{pane_id}') == receipt[3]
+            assert tmux('list-windows', '-t', session_id, '-F', '#{window_id}') == receipt[2]
+            assert tmux('list-panes', '-t', session_id + ':', '-F', '#{pane_id}') == receipt[3]
             assert Path('/proc', receipt[4], 'comm').read_text().strip() == 'sh', receipt
             return receipt
 
@@ -216,7 +218,7 @@ def main():
             key('Enter')
             rendered('Enter a session name')
             unchanged(baseline)
-            for invalid in ('bad:name', 'bad.name'):
+            for invalid in ('bad:name',):
                 text(invalid)
                 rendered(invalid)
                 key('Enter')
@@ -225,8 +227,8 @@ def main():
                 unchanged(baseline)
                 replace(invalid, '')
                 wait(lambda: invalid not in screen(), 'name edit was not rendered')
-            text('ordinary #{pid};')
-            rendered('ordinary #{pid};')
+            text('ordinary.net #{pid};')
+            rendered('ordinary.net #{pid};')
             key('Tab')
             rendered('> Cwd:')
             previous = str(project)
@@ -246,8 +248,8 @@ def main():
             unchanged(baseline)
 
             open_form()
-            text('ordinary #{pid};')
-            rendered('ordinary #{pid};')
+            text('ordinary.net #{pid};')
+            rendered('ordinary.net #{pid};')
             key('Tab')
             rendered('> Cwd:')
             replace(str(project), str(literal_cwd))
@@ -256,15 +258,15 @@ def main():
             unchanged(baseline)
             assert location(other) == other_before
             key('Enter')
-            created = verify_created('ordinary #{pid};', baseline, other_before)
+            created = verify_created('ordinary.net #{pid};', baseline, other_before)
             print('PASS discoverability, preserved n, empty name/project cwd, cancel, validation, two confirmations, literal name/cwd, public socket and exact-client navigation')
 
             start()
             baseline = snapshot()
             origin_before = location(origin)
             open_form()
-            text('ordinary #{pid};')
-            rendered('ordinary #{pid};')
+            text('ordinary.net #{pid};')
+            rendered('ordinary.net #{pid};')
             review()
             unchanged(baseline)
             key('Enter')

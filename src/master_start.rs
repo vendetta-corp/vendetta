@@ -75,7 +75,7 @@ impl Request {
         ensure!(
             !self.project.is_empty()
                 && !self.project.starts_with('-')
-                && !self.project.contains([':', '.'])
+                && !self.project.contains(':')
                 && !self.project.chars().any(char::is_control),
             "Invalid Master project name"
         );

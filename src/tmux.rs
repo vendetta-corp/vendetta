@@ -104,10 +104,8 @@ pub struct Tmux {
 
 pub fn validate_session(name: &str, cwd: &str) -> Result<()> {
     ensure!(
-        !name.trim().is_empty()
-            && !name.chars().any(char::is_control)
-            && !name.contains([':', '.']),
-        "Enter a session name without dots, colons, or control characters"
+        !name.trim().is_empty() && !name.chars().any(char::is_control) && !name.contains(':'),
+        "Enter a session name without colons or control characters"
     );
     ensure!(
         Path::new(cwd).is_absolute()
@@ -781,7 +779,7 @@ impl Tmux {
         ensure!(
             !entry.project.is_empty()
                 && !entry.project.chars().any(char::is_control)
-                && !entry.project.contains([':', '.']),
+                && !entry.project.contains(':'),
             "The original project name is not a valid tmux session name"
         );
         let socket_and_pid = self.call(&["display-message", "-p", "#{socket_path},#{pid}"])?;
@@ -1140,9 +1138,7 @@ impl Tmux {
         match destination {
             LaunchDestination::New { name } => {
                 ensure!(
-                    !name.is_empty()
-                        && !name.chars().any(char::is_control)
-                        && !name.contains([':', '.']),
+                    !name.is_empty() && !name.chars().any(char::is_control) && !name.contains(':'),
                     "Invalid project session name"
                 );
                 Ok((*name).to_owned())
