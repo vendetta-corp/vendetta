@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { boundedQuestion, boundedTodos, createInteractiveBridge, preflightRejection, rejection, type Identity, type InteractiveBridge, type Question, type Request, type TodoInspection, type TodoSnapshot } from "./.muxscope/interactive";
+import { boundedQuestion, boundedTodos, createInteractiveBridge, logicalProject, preflightRejection, rejection, type Identity, type InteractiveBridge, type Question, type Request, type TodoInspection, type TodoSnapshot } from "./.muxscope/interactive";
 import type { AskToolDetails, AskToolInput, ExtensionAPI, ExtensionContext, QuestionResult, ToolDefinition } from "@oh-my-pi/pi-coding-agent";
 
 type AskResult = { content: Array<{ type: "text"; text: string }>; details: AskToolDetails };
@@ -297,25 +297,31 @@ export default function muxscope(pi: ExtensionAPI) {
   }
 
   function journal(signal: Signal) {
-    const tmux = process.env.TMUX;
-    const pane = process.env.TMUX_PANE;
-    if (!tmux || !pane || !tmux.includes(",")) return;
-    const socketAndPid = tmux.slice(0, tmux.lastIndexOf(","));
-    const serverPid = socketAndPid.slice(socketAndPid.lastIndexOf(",") + 1);
-    if (!/^\d+$/.test(serverPid)) return;
-    const serverStat = readFileSync(`/proc/${serverPid}/stat`, "utf8");
-    const serverStart = serverStat.slice(serverStat.lastIndexOf(")") + 1).trim().split(/\s+/)[19];
     const boot = readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
-    if (!serverStart || !boot) return;
-    const server = `${socketAndPid},${serverStart},${boot}`;
+    if (!boot) return;
+    // Inside tmux, the journal also records where the agent is shown.
+    let server = "", pane = "", tmuxSession = "", socket = "";
+    const tmux = process.env.TMUX;
+    if (tmux && process.env.TMUX_PANE && tmux.includes(",")) {
+      const socketAndPid = tmux.slice(0, tmux.lastIndexOf(","));
+      const serverPid = socketAndPid.slice(socketAndPid.lastIndexOf(",") + 1);
+      if (/^\d+$/.test(serverPid)) {
+        const serverStat = readFileSync(`/proc/${serverPid}/stat`, "utf8");
+        const serverStart = serverStat.slice(serverStat.lastIndexOf(")") + 1).trim().split(/\s+/)[19];
+        if (serverStart) {
+          server = `${socketAndPid},${serverStart},${boot}`;
+          pane = process.env.TMUX_PANE;
+          tmuxSession = "$" + tmux.slice(tmux.lastIndexOf(",") + 1);
+          socket = socketAndPid.slice(0, socketAndPid.lastIndexOf(","));
+        }
+      }
+    }
     const signature = `${server}:${pane}:${session}:${signal.activity}`;
     if (signature === historyLast) return;
     const historyDir = join(dir, "history");
-    let project = "", tab = "";
+    let project = server ? "" : logicalProject(cwd), tab = "";
     let managed = false;
-    const socket = socketAndPid.slice(0, socketAndPid.lastIndexOf(","));
-    const tmuxSession = "$" + tmux.slice(tmux.lastIndexOf(",") + 1);
-    try {
+    if (server) try {
       const location = execFileSync("tmux", ["-S", socket, "display-message", "-p",
         "-t", `${tmuxSession}:.${pane}`, "#{session_id}\x1f#{pane_id}\x1f#{session_name}\x1f#{window_index}: #{window_name}\x1f#{pane_pid}\x1f#{@muxscope_agents}\x1f#{@muxscope_launch}"],
         { encoding: "utf8", timeout: 250, stdio: ["ignore", "pipe", "ignore"] }).replace(/\n$/, "").split("\x1f");
@@ -330,7 +336,7 @@ export default function muxscope(pi: ExtensionAPI) {
     mkdirSync(historyDir, { recursive: true, mode: 0o700 });
     let entries: unknown[] = [];
     try { const saved = JSON.parse(readFileSync(file, "utf8")); if (Array.isArray(saved)) entries = saved; } catch { /* First event. */ }
-    entries.push({ ...signal, server, pane, tmux_session: tmuxSession, managed, title: "", project, tab, cwd, session_file: sessionFile });
+    entries.push({ ...signal, boot, server, pane, tmux_session: tmuxSession, managed, title: "", project, tab, cwd, session_file: sessionFile });
     writeFileSync(temporary, JSON.stringify(entries.slice(-256)), { mode: 0o600 });
     renameSync(temporary, file);
     historyLast = signature;

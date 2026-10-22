@@ -25,8 +25,9 @@ pub(crate) use muxscope_protocol::{
 
 #[derive(Clone, PartialEq, Eq)]
 struct Identity {
+    boot: String,
+    /// The tmux server that shows the agent, empty outside tmux.
     server: String,
-    namespace: String,
     pane: String,
     pane_pid: u32,
     pane_start: String,
@@ -38,18 +39,12 @@ struct Identity {
 }
 
 /// A new handle or disappearing discovery result is not proof of process exit.
-/// Both keys must name the same provider/socket, and the replacement must be live.
+/// Both keys must name the same provider, and the replacement must be live.
 pub(crate) fn replaced_process_exited(previous: &str, current: &str) -> bool {
-    let Some((old_server, old_provider, old_pid, old_start)) = process_identity(previous) else {
+    let Some((old_boot, old_provider, old_pid, old_start)) = process_identity(previous) else {
         return false;
     };
-    let Some((server, provider, pid, start)) = process_identity(current) else {
-        return false;
-    };
-    let Some((old_socket, _, _, Some(old_boot))) = history::server_parts(old_server) else {
-        return false;
-    };
-    let Some((socket, _, _, Some(boot))) = history::server_parts(server) else {
+    let Some((boot, provider, pid, start)) = process_identity(current) else {
         return false;
     };
     let valid_boot = |value: &str| {
@@ -64,9 +59,8 @@ pub(crate) fn replaced_process_exited(previous: &str, current: &str) -> bool {
     };
     previous != current
         && old_provider == provider
-        && old_socket == socket
         && valid_boot(old_boot)
-        && valid_boot(boot)
+        && boot == muxscope_ui_common::process::boot_id()
         && codex::process_start(pid) == start
         && (old_boot != boot || history::process_exited(old_pid, old_start))
 }
@@ -331,8 +325,8 @@ impl Control {
 
     fn identity(server: &str, pane: Option<&Pane>, agent: &Agent) -> Identity {
         Identity {
-            server: server.to_owned(),
-            namespace: history::server_namespace(server).to_owned(),
+            boot: muxscope_ui_common::process::boot_id().to_owned(),
+            server: pane.map(|_| server.to_owned()).unwrap_or_default(),
             pane: pane.map(|pane| pane.id.clone()).unwrap_or_default(),
             pane_pid: pane.map_or(0, |pane| pane.pid),
             pane_start: pane
@@ -362,14 +356,13 @@ impl Control {
 
     fn describe(id: &str, pane: Option<&Pane>, agent: &Agent, identity: &Identity) -> Value {
         let process_key = process_key(
-            &identity.server,
+            &identity.boot,
             identity.provider.as_str(),
             identity.pid,
             &identity.start,
         );
         let conversation_key = conversation_key(
-            &identity.server,
-            &identity.namespace,
+            &identity.boot,
             identity.provider.as_str(),
             identity.pid,
             &identity.start,
@@ -407,8 +400,7 @@ impl Control {
     fn message_target(&self, id: &str) -> Result<(String, String, String, Option<PathBuf>)> {
         if let Some(identity) = self.agents.get(id) {
             let conversation = conversation_key(
-                &identity.server,
-                &identity.namespace,
+                &identity.boot,
                 identity.provider.as_str(),
                 identity.pid,
                 &identity.start,
@@ -420,7 +412,7 @@ impl Control {
                 conversation,
                 self.transcript_paths.get(id).cloned().or_else(|| {
                     history::session_file(
-                        &identity.server,
+                        &identity.boot,
                         identity.provider.as_str(),
                         identity.pid,
                         &identity.start,
@@ -431,8 +423,7 @@ impl Control {
         }
         if let Some(entry) = self.archives.get(id) {
             let conversation = conversation_key(
-                &entry.server,
-                entry.namespace(),
+                &entry.boot,
                 &entry.provider,
                 entry.pid,
                 &entry.process_start,
@@ -705,12 +696,12 @@ impl Control {
                     .is_some_and(|inspection| inspection.can_submit == Some(true)),
             "Claude native bridge is not ready"
         );
-        let mut entry = history::live_entries(&identity.server, &[pane])
+        let mut entry = history::live_entries(&[pane], &[])
             .into_iter()
             .find(|entry| entry.pid == agent.pid)
             .context("missing exact history identity")?;
         let hint = history::session_file(
-            &identity.server,
+            &identity.boot,
             identity.provider.as_str(),
             identity.pid,
             &identity.start,
@@ -874,7 +865,7 @@ impl Control {
         // Match a newly opened chooser's history, grouping each project at its
         // highest-ranked agent. Terminal activity alone misses messaging use.
         let mut ranks = HashMap::new();
-        for (rank, entry) in history::refresh(&server, &panes, usize::MAX)
+        for (rank, entry) in history::refresh(&panes, &self.unplaced, usize::MAX)
             .into_iter()
             .enumerate()
         {
@@ -1762,7 +1753,6 @@ impl Control {
                     "Agent process changed during profile binding"
                 );
                 crate::session_profiles::bind(
-                    &identity.namespace,
                     agent.provider.as_str(),
                     &agent.session_id,
                     &token,
@@ -1772,9 +1762,9 @@ impl Control {
             }
             "list_history" => {
                 empty(&arguments)?;
-                let (server, panes) = self.snapshot()?;
+                let (_, panes) = self.snapshot()?;
                 let mut entries = Vec::new();
-                for entry in history::refresh(&server, &panes, 256) {
+                for entry in history::refresh(&panes, &self.unplaced, 256) {
                     let id = if let Some((id, _)) = self.archives.iter().find(|(_, old)| {
                         old.agent_key() == entry.agent_key() && old.session_id == entry.session_id
                     }) {
@@ -1788,15 +1778,14 @@ impl Control {
                     value["exited"] = json!(entry.exited);
                     value["resumed"] = json!(self.resumed.contains(&id));
                     value["conversation_key"] = json!(conversation_key(
-                        &entry.server,
-                        entry.namespace(),
+                        &entry.boot,
                         &entry.provider,
                         entry.pid,
                         &entry.process_start,
                         &entry.session_id,
                     ));
                     value["process_key"] = json!(process_key(
-                        &entry.server,
+                        &entry.boot,
                         &entry.provider,
                         entry.pid,
                         &entry.process_start,
@@ -1817,8 +1806,8 @@ impl Control {
                     .get(&args.id)
                     .context("Unknown history handle; call list_history first")?
                     .clone();
-                let (server, panes) = self.snapshot()?;
-                let current = history::refresh(&server, &panes, 256)
+                let (_, panes) = self.snapshot()?;
+                let current = history::refresh(&panes, &self.unplaced, 256)
                     .into_iter()
                     .find(|current| {
                         current.agent_key() == entry.agent_key()
@@ -1895,7 +1884,7 @@ fn idle_activity_key(identity: &Identity, path: &Path) -> Result<String> {
         "idle-activity",
         &[
             &process_key(
-                &identity.server,
+                &identity.boot,
                 identity.provider.as_str(),
                 identity.pid,
                 &identity.start,
@@ -2008,8 +1997,8 @@ mod tests {
         let path = dir.path().join("transcript.jsonl");
         fs::write(&path, b"session\n").unwrap();
         let mut identity = Identity {
+            boot: "boot".into(),
             server: "/tmp/socket,1,2,boot".into(),
-            namespace: "/tmp/socket".into(),
             pane: "%1".into(),
             pane_pid: 1,
             pane_start: "2".into(),
@@ -2141,108 +2130,61 @@ mod tests {
 
     #[test]
     fn replacement_recovery_requires_exact_live_and_exited_process_evidence() {
+        let boot = muxscope_ui_common::process::boot_id();
         let pid = std::process::id();
         let start = codex::process_start(pid);
-        let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap();
-        let server = format!("/tmp/socket,1,1,{}", boot.trim());
-        let current = process_key(&server, "omp", pid, &start);
-        let replaced = process_key(&server, "omp", pid, "1");
-        assert!(!replaced_process_exited(&current, &current));
+        let current = process_key(boot, "omp", pid, &start);
+        let replaced = process_key(boot, "omp", pid, "1");
         assert!(replaced_process_exited(&replaced, &current));
-        let changed_server = format!("/tmp/socket,2,2,{}", boot.trim());
-        assert!(!replaced_process_exited(
-            &current,
-            &process_key(&changed_server, "omp", pid, &start)
+        let other_boot = "00000000-0000-0000-0000-000000000000";
+        assert!(replaced_process_exited(
+            &process_key(other_boot, "omp", pid, &start),
+            &current
         ));
         for invalid in [
-            format!("{replaced}/extra"),
+            current.clone(),
             "muxscope:process:v1/999999:missing".into(),
-            process_key("/tmp/socket,1,1", "omp", pid, "1"),
-            process_key("/tmp/socket,1,1,invalid-boot", "omp", pid, "1"),
-            process_key(&server, "codex", pid, "1"),
-            process_key(&format!("/tmp/other,1,1,{}", boot.trim()), "omp", pid, "1"),
-            process_key(&server, "omp", pid, &format!("0{start}")),
-            process_key(&server, "omp", pid, &format!("+{start}")),
-            serialized_key("process", &[&server, "omp", &format!("0{pid}"), &start]),
+            process_key("invalid-boot", "omp", pid, "1"),
+            process_key(boot, "codex", pid, "1"),
+            process_key(boot, "omp", pid, &format!("0{start}")),
+            process_key(boot, "omp", pid, &format!("+{start}")),
+            serialized_key("process", &[boot, "omp", &format!("0{pid}"), &start]),
         ] {
             assert!(!replaced_process_exited(&invalid, &current), "{invalid}");
         }
         assert!(!replaced_process_exited(
             &replaced,
-            &process_key(&server, "omp", pid, "2")
+            &process_key(boot, "omp", pid, "2")
+        ));
+        assert!(!replaced_process_exited(
+            &replaced,
+            &process_key(other_boot, "omp", pid, &start)
         ));
     }
 
     #[test]
-    fn conversation_keys_follow_socket_and_session_not_process_lifetime() {
-        let before = conversation_key(
-            "/tmp/socket,1,10,boot-a",
-            "/tmp/socket",
-            "omp",
-            20,
-            "30",
-            "thread",
-        );
-        let resumed = conversation_key(
-            "/tmp/private,2,40,boot-b",
-            "/tmp/socket",
-            "omp",
-            50,
-            "60",
-            "thread",
-        );
-        assert_eq!(before, resumed);
-        assert_ne!(
+    fn conversation_keys_follow_the_session_not_the_process_or_terminal() {
+        let before = conversation_key("boot-a", "omp", 20, "30", "thread");
+        assert_eq!(
             before,
-            conversation_key(
-                "/tmp/private,2,40,boot-b",
-                "/tmp/other",
-                "omp",
-                50,
-                "60",
-                "thread"
-            )
+            conversation_key("boot-b", "omp", 50, "60", "thread")
         );
         assert_ne!(
             before,
-            conversation_key(
-                "/tmp/private,2,40,boot-b",
-                "/tmp/socket",
-                "codex",
-                50,
-                "60",
-                "thread"
-            )
+            conversation_key("boot-b", "codex", 50, "60", "thread")
         );
-        assert_ne!(
-            before,
-            conversation_key(
-                "/tmp/private,2,40,boot-b",
-                "/tmp/socket",
-                "omp",
-                50,
-                "60",
-                "other"
-            )
-        );
+        assert_ne!(before, conversation_key("boot-b", "omp", 50, "60", "other"));
     }
 
     #[test]
     fn process_keys_distinguish_restarts_and_supply_the_missing_session_fallback() {
-        let server = "/tmp/socket,1,10,boot-a";
-        let process = process_key(server, "omp", 20, "30");
-        assert_eq!(
-            process,
-            conversation_key(server, "/tmp/public", "omp", 20, "30", "")
-        );
-        assert_ne!(process, process_key(server, "omp", 20, "31"));
+        let process = process_key("boot-a", "omp", 20, "30");
+        assert_eq!(process, conversation_key("boot-a", "omp", 20, "30", ""));
+        assert_ne!(process, process_key("boot-a", "omp", 20, "31"));
+        assert_ne!(process, process_key("boot-b", "omp", 20, "30"));
         assert_ne!(
             process,
-            process_key("/tmp/socket,1,10,boot-b", "omp", 20, "30")
-        );
-        assert_ne!(
-            process,
-            conversation_key(server, "/tmp/public", "omp", 20, "30", "thread")
+            conversation_key("boot-a", "omp", 20, "30", "thread")
         );
     }
 }

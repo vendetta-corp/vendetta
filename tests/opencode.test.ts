@@ -382,7 +382,7 @@ test("opencode bounds private history and persists only content-free process and
     const processStat = readFileSync(`/proc/${process.pid}/stat`, "utf8");
     expect(state().process_start).toBe(processStat.slice(processStat.lastIndexOf(")") + 1).trim().split(/\s+/)[19]);
     const boot = readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
-    expect(history().every(entry => entry.server === `/tmp/test-socket,${process.pid},${entry.process_start},${boot}`
+    expect(history().every(entry => entry.boot === boot && entry.server === `/tmp/test-socket,${process.pid},${entry.process_start},${boot}`
       && entry.pane === "%98" && entry.tmux_session === "$0")).toBe(true);
     expect(statSync(file).mode & 0o777).toBe(0o600);
     const historyDir = join(dir, "muxscope", "history");
@@ -392,12 +392,17 @@ test("opencode bounds private history and persists only content-free process and
   });
 });
 
-test("opencode still publishes without usable tmux metadata", async () => {
+test("opencode journals history without tmux metadata", async () => {
   await withPlugin(async ({ emit, state, dir }) => {
     await emit("session.created", { info: { id: "root" } });
     await emit("session.status", { sessionID: "root", status: { type: "busy" } });
     expect(state().state).toBe("running");
-    expect(existsSync(join(dir, "muxscope", "history"))).toBe(false);
+    const historyDir = join(dir, "muxscope", "history");
+    const entries = readdirSync(historyDir).flatMap(name => JSON.parse(readFileSync(join(historyDir, name), "utf8")));
+    const boot = readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
+    expect(entries.length).toBeGreaterThan(0);
+    expect(entries.every(entry => entry.boot === boot && entry.server === "" && entry.pane === ""
+      && entry.tmux_session === "" && entry.project !== "")).toBe(true);
   }, false);
 });
 

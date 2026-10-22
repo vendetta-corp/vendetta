@@ -559,7 +559,7 @@ fn run(
         )?),
         None => None,
     };
-    let mut scanner = Scanner::new(state.started_ms, socket);
+    let mut scanner = Scanner::new(state.started_ms);
     let directory = history::directory();
     let heartbeat =
         muxscope_protocol::Heartbeat::new("Notification worker", Duration::from_secs(120));
@@ -601,7 +601,7 @@ fn run(
 
 #[derive(Hash, PartialEq, Eq)]
 struct Identity {
-    server: String,
+    boot: String,
     provider: String,
     pid: u32,
     process_start: String,
@@ -633,17 +633,15 @@ impl Fingerprint {
 
 struct Scanner {
     baseline: i64,
-    socket: Option<PathBuf>,
     files: HashMap<PathBuf, (Fingerprint, u64)>,
     generation: u64,
     seen: HashMap<Identity, i64>,
 }
 
 impl Scanner {
-    fn new(baseline: i64, socket: Option<PathBuf>) -> Self {
+    fn new(baseline: i64) -> Self {
         Self {
             baseline,
-            socket,
             files: HashMap::new(),
             generation: 0,
             seen: HashMap::new(),
@@ -662,17 +660,13 @@ impl Scanner {
         {
             return None;
         }
-        if let Some(socket) = &self.socket
-            && Path::new(entry.namespace()) != socket
-        {
-            return None;
-        }
         if !Provider::parse(&entry.provider)
             .is_some_and(|provider| crate::providers::LAUNCHABLE.contains(&provider))
         {
             return None;
         }
         let bytes = [
+            &entry.boot,
             &entry.server,
             &entry.provider,
             &entry.process_start,
@@ -693,7 +687,7 @@ impl Scanner {
             return None;
         }
         let identity = Identity {
-            server: entry.server.clone(),
+            boot: entry.boot.clone(),
             provider: entry.provider.clone(),
             pid: entry.pid,
             process_start: entry.process_start.clone(),
@@ -1219,8 +1213,8 @@ mod tests {
 
     fn entry(activity: Option<Activity>, updated_ms: i64) -> Entry {
         Entry {
+            boot: "boot".into(),
             server: "/tmp/test,socket,12,34,boot".into(),
-            scope: None,
             managed: false,
             pane: "%1".into(),
             tmux_session: "$1".into(),
@@ -1244,7 +1238,7 @@ mod tests {
 
     #[test]
     fn baseline_legacy_and_linked_panes_do_not_generate_notifications() {
-        let mut scanner = Scanner::new(1000, Some("/tmp/test,socket".into()));
+        let mut scanner = Scanner::new(1000);
         assert!(
             scanner
                 .accept(&entry(Some(Activity::Approval), 999), 1100)
@@ -1265,27 +1259,12 @@ mod tests {
     }
 
     #[test]
-    fn private_journal_admission_uses_public_scope_and_retains_physical_identity() {
-        let mut scanner = Scanner::new(1000, Some("/tmp/public".into()));
-        let mut private = entry(Some(Activity::Completed), 1001);
-        private.server = "/tmp/backing,12,34,boot".into();
-        assert!(scanner.accept(&private, 1100).is_none());
-        private.scope = Some("/tmp/other".into());
-        assert!(scanner.accept(&private, 1100).is_none());
-        private.scope = Some("/tmp/public".into());
-        assert!(scanner.accept(&private, 1100).is_some());
-        assert!(scanner.accept(&private, 1100).is_none());
-        private.server = "/tmp/replacement-backing,13,35,boot".into();
-        assert!(scanner.accept(&private, 1100).is_some());
-    }
-
-    #[test]
     fn changed_journals_preserve_every_new_attention_transition() {
         let dir = tempfile::tempdir().unwrap();
         let journal = dir.path().join("hook-codex-42-100.json");
         let mut entries = vec![entry(Some(Activity::Completed), 999)];
         fs::write(&journal, serde_json::to_vec(&entries).unwrap()).unwrap();
-        let mut scanner = Scanner::new(1000, None);
+        let mut scanner = Scanner::new(1000);
         let mut received = Vec::new();
         scanner
             .scan(dir.path(), 1000, |entry, _| {
@@ -1343,7 +1322,7 @@ mod tests {
             .unwrap();
         assert!(scanner.files.is_empty());
         assert!(scanner.seen.is_empty());
-        let mut restarted = Scanner::new(1004, None);
+        let mut restarted = Scanner::new(1004);
         assert!(restarted.accept(&entries[1], 1005).is_none());
     }
 

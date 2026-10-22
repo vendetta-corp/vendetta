@@ -9,9 +9,10 @@ pub fn serialized_key(kind: &str, values: &[&str]) -> String {
     key
 }
 
-pub fn process_key(server: &str, provider: &str, pid: u32, start: &str) -> String {
+/// A process is unique by machine boot, PID, and start time, whatever terminal shows it.
+pub fn process_key(boot: &str, provider: &str, pid: u32, start: &str) -> String {
     let pid = pid.to_string();
-    serialized_key("process", &[server, provider, &pid, start])
+    serialized_key("process", &[boot, provider, &pid, start])
 }
 
 pub fn process_identity(key: &str) -> Option<(&str, &str, u32, &str)> {
@@ -35,18 +36,18 @@ pub fn process_identity(key: &str) -> Option<(&str, &str, u32, &str)> {
     .then_some((parts[0], parts[1], pid, parts[3]))
 }
 
+/// A conversation is its provider session; without one, its process.
 pub fn conversation_key(
-    server: &str,
-    namespace: &str,
+    boot: &str,
     provider: &str,
     pid: u32,
     start: &str,
     session_id: &str,
 ) -> String {
     if session_id.is_empty() {
-        process_key(server, provider, pid, start)
+        process_key(boot, provider, pid, start)
     } else {
-        serialized_key("conversation", &[namespace, provider, session_id])
+        serialized_key("conversation", &[provider, session_id])
     }
 }
 
@@ -65,7 +66,7 @@ mod tests {
             "muxscope:process:v1/1:s/3:omp/2:04/3:100",
             "muxscope:process:v1/1:s/3:omp/1:0/3:100",
             "muxscope:process:v1/1:s/3:omp/2:42/3:100/extra",
-            "muxscope:conversation:v1/1:n/3:omp/1:s",
+            "muxscope:conversation:v1/3:omp/1:s",
         ] {
             assert_eq!(process_identity(bad), None, "{bad}");
         }
@@ -74,12 +75,12 @@ mod tests {
     #[test]
     fn conversations_without_a_session_are_process_scoped() {
         assert_eq!(
-            conversation_key("s", "n", "omp", 7, "9", ""),
-            process_key("s", "omp", 7, "9")
+            conversation_key("b", "omp", 7, "9", ""),
+            process_key("b", "omp", 7, "9")
         );
         assert_eq!(
-            conversation_key("s", "n", "omp", 7, "9", "abc"),
-            serialized_key("conversation", &["n", "omp", "abc"])
+            conversation_key("b", "omp", 7, "9", "abc"),
+            serialized_key("conversation", &["omp", "abc"])
         );
     }
 }

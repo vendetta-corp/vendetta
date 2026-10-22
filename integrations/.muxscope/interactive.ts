@@ -1,7 +1,15 @@
-import { chmodSync, lstatSync, mkdirSync, unlinkSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, unlinkSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
+
+export /** The name of a directory's git root, or of the directory itself. */
+function logicalProject(cwd: string): string {
+  for (let directory = cwd; ; directory = dirname(directory)) {
+    if (existsSync(join(directory, ".git"))) return basename(directory);
+    if (dirname(directory) === directory) return basename(cwd);
+  }
+}
 
 export type Identity = { provider: string; pid: number; process_start: string; session_id: string };
 export type Question = {

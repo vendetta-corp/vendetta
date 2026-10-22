@@ -89,7 +89,7 @@ test.each([true, false])("omp tracks root lifecycle without child interference (
       "completed", "working", "error", "working", "error", "started", "working", "started", "stopped",
     ]);
     const boot = readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
-    expect(history().every((entry: { server: string; process_start: string; pane: string; tmux_session: string }) => entry.server === `/tmp/test-socket,${process.pid},${entry.process_start},${boot}` && entry.pane === "%99" && entry.tmux_session === "$0")).toBe(true);
+    expect(history().every((entry: { boot: string; server: string; process_start: string; pane: string; tmux_session: string }) => entry.boot === boot && entry.server === `/tmp/test-socket,${process.pid},${entry.process_start},${boot}` && entry.pane === "%99" && entry.tmux_session === "$0")).toBe(true);
     expect(JSON.stringify(history())).not.toContain("PRIVATE ARGUMENT");
     expect(JSON.stringify(history())).not.toContain("PRIVATE ERROR");
     // A replacement root factory can claim the PID after the old one shuts down.

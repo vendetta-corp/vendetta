@@ -15,6 +15,8 @@ import termios
 import threading
 import time
 
+BOOT = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+
 
 BINARY = Path(__file__).resolve().parents[1] / 'target/release/muxscope'
 PROVIDERS = ('codex', 'omp', 'claude', 'opencode', 'gemini', 'aider')
@@ -748,6 +750,7 @@ while True:
                     history / 'message-fixtures.json',
                     [
                         dict(
+                            boot=BOOT,
                             server=server,
                             pane=case['pane'],
                             tmux_session=tmux('display-message', '-p', '-t', case['pane'], '#{session_id}'),
@@ -928,7 +931,7 @@ while True:
                          ('opencode', '', ['--session', archive_ids['opencode']])]
                 archives = []
                 for index, (provider, session_file, _) in enumerate(cases):
-                    archives.append(dict(server=server, pane='%99999', tmux_session='$99999',
+                    archives.append(dict(boot=BOOT, server=server, pane='%99999', tmux_session='$99999',
                                          provider=provider, pid=42424400 + index, process_start='0',
                                          session_id=archive_ids[provider], cwd=str(workdir), session_file=session_file,
                                          state='idle', detail='Fixture archive', updated_ms=int(time.time()*1000),
