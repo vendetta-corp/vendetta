@@ -313,27 +313,15 @@ struct ResumeIntent {
 impl ResumeGuard {
     fn acquire(tmux: &Tmux, provider: &str, session: &str) -> Result<Self> {
         ensure!(safe_session_id(session), "Missing safe resume conversation");
-        let socket = fs::canonicalize(&tmux.socket).or_else(|_| {
-            tmux.socket
-                .parent()
-                .context("Missing socket parent")
-                .and_then(|parent| {
-                    Ok(fs::canonicalize(parent)?
-                        .join(tmux.socket.file_name().context("Missing socket name")?))
-                })
-        })?;
-        let key = launch_key(&[
-            socket.to_str().context("Non-UTF8 socket")?,
-            provider,
-            session,
-        ]);
-        let guard = Self::at(&resume_store()?, &key)?;
+        // A conversation runs once, wherever it is shown.
+        let guard = Self::at(&resume_store()?, &launch_key(&[provider, session]))?;
         let mut panes = tmux.panes()?;
-        crate::codex::Monitor::default().refresh(&mut panes);
+        let unplaced = crate::codex::Monitor::default().refresh(&mut panes);
         ensure!(
             !panes
                 .iter()
                 .flat_map(|pane| &pane.agents)
+                .chain(unplaced.iter().map(|found| &found.agent))
                 .any(|agent| agent.provider == provider && agent.session_id == session),
             "Conversation is already running"
         );
