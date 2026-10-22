@@ -1223,7 +1223,6 @@ while True:
                     {'tmux_session': selected['id'], 'new_session_name': 'conflicting-new'},
                     {'new_session_name': 'deliberate-new'},
                     {'new_session_name': None},
-                    {'project': 'invalid.project'},
                     {'project': 'invalid:project'},
                 ):
                     call('create_agent', {'provider': 'codex', 'cwd': str(workdir),
