@@ -166,8 +166,20 @@ struct AnswerQuestion {
 struct Create {
     provider: Option<String>,
     cwd: String,
+    #[serde(default)]
     project: String,
     session_profile: Option<crate::session_profiles::Profile>,
+    #[serde(default)]
+    placement: Placement,
+}
+
+/// Where a new agent starts: a tmux Agents window, or a new terminal window.
+#[derive(Clone, Copy, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum Placement {
+    #[default]
+    Tmux,
+    Terminal,
 }
 
 #[derive(Deserialize)]
@@ -1691,14 +1703,34 @@ impl Control {
                 if let Some(profile) = &args.session_profile {
                     profile.validate()?;
                 }
-                ensure!(
-                    !args.project.is_empty() && !args.project.chars().any(char::is_control),
-                    "Invalid project label"
-                );
                 let cwd = Path::new(&args.cwd);
                 ensure!(
                     cwd.is_absolute() && cwd.is_dir() && !args.cwd.chars().any(char::is_control),
                     "cwd must be an existing absolute directory"
+                );
+                if args.placement == Placement::Terminal {
+                    // Outside tmux, the project is the directory's git root.
+                    ensure!(
+                        args.project.is_empty(),
+                        "Terminal placement takes its project from cwd; omit project"
+                    );
+                    let launch_token = crate::terminal::launch(
+                        provider,
+                        &args.cwd,
+                        args.session_profile.as_ref(),
+                    )?;
+                    return Ok(json!({
+                        "placement":"terminal",
+                        "project":codex::project(&args.cwd),
+                        "cwd":args.cwd,
+                        "provider":provider,
+                        "launch_token":launch_token,
+                        "next":"Call list_agents after startup; human trust/setup prompts may require intervention",
+                    }));
+                }
+                ensure!(
+                    !args.project.is_empty() && !args.project.chars().any(char::is_control),
+                    "Invalid project label"
                 );
                 let destination = LaunchDestination::New {
                     name: &args.project,

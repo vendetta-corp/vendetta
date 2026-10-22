@@ -3010,7 +3010,7 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
             if let Some(dialog) = &mut app.launch_dialog
                 && let Some(Ok(target)) = dialog.poll()
             {
-                app.launched_target = Some(target.location());
+                app.launched_target = target.map(|target| target.location());
                 app.launch_dialog = None;
                 app.query.clear();
                 app.agent_filter = View::All;
@@ -3656,6 +3656,13 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                         (entry.project.clone(), entry.cwd.clone())
                     } else if let Some(pane) = app.selected_pane() {
                         (pane.project().to_owned(), pane.cwd.clone())
+                    } else if let Some(&index) = app
+                        .rows
+                        .get(app.selected)
+                        .and_then(|row| row.agents.first())
+                    {
+                        let cwd = app.unplaced[index].agent.cwd.clone();
+                        (crate::codex::project(&cwd), cwd)
                     } else {
                         (
                             String::new(),
@@ -3668,6 +3675,10 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                         cwd,
                         app.config.master.sessions.profiles.clone(),
                     );
+                    // Started from a plain terminal, new agents open beside it.
+                    if std::env::var_os("TMUX").is_none() && crate::terminal::configured() {
+                        dialog = dialog.in_terminal();
+                    }
                     dialog.seed_provider(provider);
                     app.launch_dialog = Some(dialog);
                 }

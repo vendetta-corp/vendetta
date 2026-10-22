@@ -8,7 +8,8 @@ credentials, or network is required. Optional messaging is explicitly configured
 
 - `src/ui.rs`: tree, selection, search, jump hints, commands, help, and rendering.
 - `src/tmux.rs`: discovery, terminal capture, popup launch, and exact target navigation.
-- `src/codex.rs`: process ancestry, agent detection, transcript fallback, and shared live ranking.
+- `src/codex.rs`: agent discovery from `/proc`, placement into panes, logical projects, transcript fallback, and shared live ranking.
+- `src/terminal.rs`: `[launch] terminal` launches outside tmux.
 - `src/providers/`: per-provider modules (`codex`, `omp`, `claude`, `opencode`) for session roots and headers, resume arguments, transcript records, and progress; `detect` identifies provider processes; `mod.rs` dispatches by `Provider` and exposes capabilities.
 - `src/hooks.rs` and `integrations/omp.ts`: observer integrations and status records.
 - `src/hud.rs` and `src/tabs.rs`: the `hud`/`tabs` start, stop, and toggle commands; they set the tmux option the plugins watch.
@@ -37,6 +38,14 @@ credentials, or network is required. Optional messaging is explicitly configured
 - `install.sh`: local binary, initial config, and integration installation.
 
 ## Behavior to preserve
+
+- tmux is optional. Agents are discovered from `/proc` and identified by boot,
+  PID, and process start time; a tmux pane is only where an agent is shown.
+  Process keys use the boot, conversation keys the provider session; neither
+  names a tmux socket. Agents outside every tmux server are listed under their
+  git project, controlled through native channels and signals, and never targeted
+  by tmux commands; agents inside another tmux server stay unlisted. One worker
+  and scheduler serve each user; `master.socket` only picks the tmux host.
 
 - Messaging is a plugin process supervised by the existing notification worker,
   never a separate daemon or an OMP Telegram plugin; it reaches agents only through

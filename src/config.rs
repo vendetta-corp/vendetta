@@ -25,6 +25,7 @@ pub struct Config {
     pub plugins: std::collections::BTreeMap<String, crate::plugins::Plugin>,
     pub personal_hub: crate::personal_hub::Settings,
     pub(crate) harnesses: crate::harnesses::Settings,
+    pub(crate) launch: crate::terminal::Settings,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, clap::ValueEnum)]
@@ -228,6 +229,7 @@ impl Default for Config {
             plugins: std::collections::BTreeMap::new(),
             personal_hub: crate::personal_hub::Settings::default(),
             harnesses: crate::harnesses::Settings::default(),
+            launch: crate::terminal::Settings::default(),
         }
     }
 }
@@ -297,6 +299,7 @@ impl Config {
         config.master.validate()?;
         crate::plugins::validate(&config)?;
         crate::personal_hub::validate(&config)?;
+        crate::terminal::validate(&config.launch)?;
         Ok(config)
     }
 }

@@ -48,8 +48,9 @@ while True:
 
 
 class Rpc:
-    def __init__(self, socket, env):
-        self.process = subprocess.Popen([str(BINARY), '--socket', socket, 'mcp'], env=env,
+    def __init__(self, socket, env, config):
+        self.process = subprocess.Popen([str(BINARY), '--socket', socket, '--config', str(config), 'mcp'],
+                                        env=env,
                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         self.sequence = 0
         self.buffer = bytearray()
@@ -109,6 +110,23 @@ def main():
         hooks = state / 'muxscope'
         hooks.mkdir(parents=True, mode=0o700)
         env['XDG_STATE_HOME'] = str(state)
+        # Owned fakes stand in for the terminal and the provider; nothing real starts.
+        fake_bin = temp / 'bin'
+        fake_bin.mkdir()
+        (fake_bin / 'codex').write_text('#!/bin/sh\nexit 0\n')
+        (fake_bin / 'codex').chmod(0o755)
+        terminal_log = temp / 'terminal.json'
+        fake_terminal = temp / 'terminal'
+        fake_terminal.write_text(f'#!{sys.executable}\nimport json, os, sys\n'
+                                 f'open({str(terminal_log)!r}, "w").write(json.dumps(dict(argv=sys.argv[1:], '
+                                 'cwd=os.getcwd(), tmux=os.environ.get("TMUX"), pane=os.environ.get("TMUX_PANE"))))\n')
+        fake_terminal.chmod(0o755)
+        env['PATH'] = str(fake_bin) + os.pathsep + env['PATH']
+        config = temp / 'config.toml'
+        # Claude's workspace trust stays in the test's own config.
+        env['CLAUDE_CONFIG_DIR'] = str(temp / 'claude-config')
+        config.write_text('icons = "text"\nfocus = "tree"\n[harnesses]\ndefault = "codex"\n[launch]\n'
+                          f'terminal = [{json.dumps(str(fake_terminal))}, "--directory", "{{cwd}}", "--"]\n')
         socket = str(temp / 'tmux.sock')
         project = temp / 'plain-project'
         (project / '.git').mkdir(parents=True)
@@ -124,7 +142,7 @@ def main():
             subprocess.run([sys.executable, str(launcher), str(hooks), str(ready), str(received)],
                            cwd=workdir, env=env, check=True, timeout=10)
             pid = int(wait_for(lambda: ready.exists() and ready.read_text(), 'fixture did not start'))
-            rpc = Rpc(socket, env)
+            rpc = Rpc(socket, env, config)
             rpc.request('initialize', {'protocolVersion': '2025-11-25', 'capabilities': {},
                                        'clientInfo': {'name': 'muxscope-hostless-test', 'version': '1'}})
             rpc.notify('notifications/initialized')
@@ -148,10 +166,10 @@ def main():
             # The chooser renders in an owned tmux used only as a screen; its
             # own --socket names a server that is not running.
             screen = ['tmux', '-S', str(temp / 'screen.sock')]
-            config = temp / 'config.toml'
-            config.write_text('icons = "text"\nfocus = "tree"\n')
             subprocess.run([*screen, '-f', '/dev/null', 'new-session', '-d', '-x', '160', '-y', '40', '-e',
-                            f'XDG_STATE_HOME={state}', str(BINARY), '--socket', socket,
+                            f'XDG_STATE_HOME={state}', '-e', f'PATH={env["PATH"]}',
+                            '-e', f'CLAUDE_CONFIG_DIR={env["CLAUDE_CONFIG_DIR"]}',
+                            'env', '-u', 'TMUX', '-u', 'TMUX_PANE', str(BINARY), '--socket', socket,
                             '--config', str(config)], env=env, check=True, timeout=10)
             capture = lambda: subprocess.check_output([*screen, 'capture-pane', '-p', '-t', '=0:'], env=env,
                                                       text=True)
@@ -163,9 +181,34 @@ def main():
             subprocess.run([*screen, 'send-keys', '-t', '=0:', 'Down'], env=env, check=True)
             wait_for(lambda: f'Runs outside tmux · codex · pid {pid}' in capture(),
                      'chooser preview did not describe the agent outside tmux:\n' + capture())
+            # Started outside tmux, a new agent opens in the configured terminal.
+            subprocess.run([*screen, 'send-keys', '-t', '=0:', 'n'], env=env, check=True)
+            wait_for(lambda: 'plain-project · new terminal window' in capture(),
+                     'new-agent dialog did not target a terminal:\n' + capture())
+            subprocess.run([*screen, 'send-keys', '-t', '=0:', 'Enter'], env=env, check=True)
+            wait_for(lambda: 'Launch now?' in capture(), 'launch review missing:\n' + capture())
+            subprocess.run([*screen, 'send-keys', '-t', '=0:', 'Enter'], env=env, check=True)
+            record = json.loads(wait_for(lambda: terminal_log.exists() and terminal_log.read_text(),
+                                         'chooser launch did not start a terminal:\n' + capture()))
+            assert record['cwd'] == str(workdir) and record['tmux'] is None, record
+            terminal_log.unlink()
             subprocess.run([*screen, 'send-keys', '-t', '=0:', 'q'], env=env, check=True)
             subprocess.run([*screen, 'kill-server'], env=env, capture_output=True, timeout=10)
-            print('PASS the chooser lists, previews, and records agents outside tmux with no tmux server')
+            print('PASS the chooser lists, previews, records, and launches agents outside tmux with no tmux server')
+
+            rpc.call('create_agent', {'provider': 'codex', 'cwd': str(workdir), 'project': 'x',
+                                      'placement': 'terminal'}, error=True)
+            assert not terminal_log.exists(), 'a rejected launch reached the terminal'
+            launched = rpc.call('create_agent', {'provider': 'codex', 'cwd': str(workdir),
+                                                 'placement': 'terminal'})
+            assert launched['placement'] == 'terminal' and launched['project'] == 'plain-project', launched
+            assert 'target' not in launched and 'server_key' not in launched, launched
+            record = json.loads(wait_for(lambda: terminal_log.exists() and terminal_log.read_text(),
+                                         'terminal did not start'))
+            assert record['argv'][:3] == ['--directory', str(workdir), '--'], record
+            assert Path(record['argv'][3]).name == 'codex' and record['cwd'] == str(workdir), record
+            assert record['tmux'] is None and record['pane'] is None, record
+            print('PASS create_agent opens a configured terminal outside tmux')
 
             closed = rpc.call('close_agent', {'id': agent['id']})
             assert closed == {'id': agent['id'], 'terminated': True}, closed

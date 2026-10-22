@@ -1,8 +1,9 @@
 # Muxscope
 
-A Linux tmux chooser with live status for Codex, [omp](https://omp.sh), Claude
-Code, OpenCode, Gemini CLI, and (opt-in) Aider. Browse sessions, tabs, and panes,
-see which agents are working or waiting for you, and jump to them with one key.
+A Linux agent chooser with live status for Codex, [omp](https://omp.sh), Claude
+Code, OpenCode, Gemini CLI, and (opt-in) Aider. It finds agents in tmux and in plain
+terminals, shows which are working or waiting for you, and jumps to them with one
+key. With tmux it also browses sessions, tabs, and panes.
 
 Optional pieces build on the same agent discovery:
 
@@ -25,6 +26,7 @@ The chooser itself needs no service, network, or credentials.
 - [Install](#install)
 - [tmux setup](#tmux-setup)
 - [Using the chooser](#using-the-chooser)
+- [Without tmux](#without-tmux)
 - [Managed agents](#managed-agents)
 - [Activity history](#activity-history)
 - [Floating panel and tab labels](#floating-panel-and-tab-labels)
@@ -232,6 +234,30 @@ Below 100 columns or 24 rows, for example on a phone or in a small popup, Muxsco
 hides the preview and auxiliary chrome. It keeps titles, status icons, hints,
 history, search, and help. It works down to 20×6. See `[compact]` in
 [configuration](#configuration).
+
+## Without tmux
+
+Muxscope finds agents running in any terminal, not only in tmux. Agents outside
+tmux are listed under their git project (or their directory), in the tree and in
+the history, next to that project's tmux session if it has one.
+
+- **Enter** raises the agent's terminal window on Hyprland.
+- The preview shows its details instead of the screen.
+- Messaging, MCP, questions, images, Claude prompts, and stopping work as in tmux.
+  Typing into the terminal, `read_agent`, and interrupting need tmux.
+- An agent inside a tmux server other than Muxscope's stays unlisted.
+
+To start new agents in a terminal window, set the terminal command. The agent's
+command is appended, and `{cwd}` becomes its directory:
+
+```toml
+[launch]
+terminal = ["kitty", "--detach", "--directory", "{cwd}"]
+```
+
+When the chooser itself runs outside tmux, **`n`** then opens a new window of that
+terminal. MCP `create_agent` does the same with `"placement": "terminal"`.
+Schedules, Telegram, Discord, and the Master still start agents in tmux.
 
 ## Managed agents
 

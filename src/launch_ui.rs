@@ -23,7 +23,9 @@ pub struct Dialog {
     field: usize,
     confirming: bool,
     dispatched: bool,
-    receiver: Option<mpsc::Receiver<Result<LaunchReceipt, String>>>,
+    /// Start in a new `[launch] terminal` window instead of tmux.
+    terminal: bool,
+    receiver: Option<mpsc::Receiver<Result<Option<LaunchReceipt>, String>>>,
     error: String,
 }
 
@@ -38,9 +40,16 @@ impl Dialog {
             field: 0,
             confirming: false,
             dispatched: false,
+            terminal: false,
             receiver: None,
             error: String::new(),
         }
+    }
+
+    /// Launch outside tmux; the project is then the git root of the cwd.
+    pub fn in_terminal(mut self) -> Self {
+        self.terminal = true;
+        self
     }
 
     pub fn seed_provider(&mut self, provider: Provider) {
@@ -58,12 +67,19 @@ impl Dialog {
     }
 
     fn arguments(&self) -> anyhow::Result<serde_json::Value> {
-        anyhow::ensure!(!self.project.trim().is_empty(), "Enter a project name");
+        anyhow::ensure!(
+            self.terminal || !self.project.trim().is_empty(),
+            "Enter a project name"
+        );
         anyhow::ensure!(
             std::path::Path::new(&self.cwd).is_absolute(),
             "Cwd must be absolute"
         );
-        let mut value = serde_json::json!({"provider": PROVIDERS[self.provider], "project": self.project, "cwd": self.cwd});
+        let mut value = if self.terminal {
+            serde_json::json!({"provider": PROVIDERS[self.provider], "cwd": self.cwd, "placement": "terminal"})
+        } else {
+            serde_json::json!({"provider": PROVIDERS[self.provider], "project": self.project, "cwd": self.cwd})
+        };
         if self.profile > 0 {
             let profile = self.profiles().nth(self.profile - 1).ok_or_else(|| {
                 anyhow::anyhow!("Selected profile is unavailable for this provider")
@@ -80,13 +96,14 @@ impl Dialog {
     #[cfg(test)]
     pub(crate) fn set_pending_for_test(
         &mut self,
-        receiver: mpsc::Receiver<Result<LaunchReceipt, String>>,
+        receiver: mpsc::Receiver<Result<Option<LaunchReceipt>, String>>,
     ) {
         self.dispatched = true;
         self.receiver = Some(receiver);
     }
 
-    pub fn poll(&mut self) -> Option<Result<LaunchReceipt, String>> {
+    /// The launch outcome once known; `Ok(None)` started in a terminal window.
+    pub fn poll(&mut self) -> Option<Result<Option<LaunchReceipt>, String>> {
         let result = match self.receiver.as_ref()?.try_recv() {
             Ok(result) => result,
             Err(mpsc::TryRecvError::Empty) => return None,
@@ -104,7 +121,7 @@ impl Dialog {
             return;
         }
         match self.field {
-            1 => self.project.push_str(text),
+            1 if !self.terminal => self.project.push_str(text),
             2 => self.cwd.push_str(text),
             _ => {}
         }
@@ -135,7 +152,10 @@ impl Dialog {
                             let result = crate::mcp_control::Control::new(tmux)
                                 .call("create_agent", arguments)
                                 .and_then(|value| {
-                                    Ok(LaunchReceipt {
+                                    if value["placement"] == "terminal" {
+                                        return Ok(None);
+                                    }
+                                    Ok(Some(LaunchReceipt {
                                         target: value["target"]
                                             .as_str()
                                             .ok_or_else(|| {
@@ -155,7 +175,7 @@ impl Dialog {
                                         launch_token: value["launch_token"]
                                             .as_str()
                                             .map(str::to_owned),
-                                    })
+                                    }))
                                 })
                                 .map_err(|error| error.to_string());
                             let _ = sender.send(result);
@@ -183,10 +203,10 @@ impl Dialog {
             Some(Action::NextProject) => self.field = (self.field + 1) % 4,
             Some(Action::PreviousProject) => self.field = (self.field + 3) % 4,
             Some(Action::Backspace) if editing => {
-                if self.field == 1 {
-                    self.project.pop();
-                } else {
+                if self.field == 2 {
                     self.cwd.pop();
+                } else if !self.terminal {
+                    self.project.pop();
                 }
             }
             Some(Action::Expand | Action::Down | Action::Collapse | Action::Up) => {
@@ -222,9 +242,18 @@ impl Dialog {
             .checked_sub(1)
             .and_then(|index| self.profiles().nth(index))
             .map_or("Existing environment", |profile| profile.name.as_str());
+        let terminal_project =
+            format!("{} · new terminal window", crate::codex::project(&self.cwd));
         let fields = [
             ("Provider", PROVIDERS[self.provider].as_str()),
-            ("Project", self.project.as_str()),
+            (
+                "Project",
+                if self.terminal {
+                    terminal_project.as_str()
+                } else {
+                    self.project.as_str()
+                },
+            ),
             ("Cwd", self.cwd.as_str()),
             ("Profile", profile),
         ];
@@ -328,6 +357,23 @@ mod tests {
         dialog.profile = 1;
         assert!(dialog.arguments().is_err());
     }
+    #[test]
+    fn terminal_launches_take_their_project_from_cwd() {
+        let mut dialog = Dialog::new(String::new(), "/tmp".into(), vec![]).in_terminal();
+        dialog.field = 1;
+        dialog.paste("ignored");
+        assert_eq!(dialog.project, "");
+        assert_eq!(
+            dialog.arguments().unwrap(),
+            serde_json::json!({"provider": PROVIDERS[0], "cwd": "/tmp", "placement": "terminal"})
+        );
+        assert!(
+            Dialog::new(String::new(), "/tmp".into(), vec![])
+                .arguments()
+                .is_err()
+        );
+    }
+
     #[test]
     fn invalid_input_cannot_reach_launch_confirmation() {
         let keys = Keys::default();

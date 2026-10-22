@@ -28,6 +28,12 @@ sort = "activity"
 # Codex YOLO also disables its sandbox. Use only with trusted projects/access.
 # Native tokens are literal; omitted args/env use defaults, []/{} remove injections.
 # Restart notification/scheduler workers and reconnect MCP after changes.
+# [launch]
+# Start agents outside tmux in a new window of this terminal: the chooser's `n` when
+# it runs outside tmux, and MCP create_agent with placement = "terminal". The agent
+# command is appended and {cwd} becomes its directory.
+# terminal = ["kitty", "--detach", "--directory", "{cwd}"]
+
 [harnesses]
 # codex, omp, claude or opencode. Preselected for TUI new agents and schedules,
 # used by MCP create_agent without a provider, and listed first in Telegram.

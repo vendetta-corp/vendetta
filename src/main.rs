@@ -32,6 +32,7 @@ mod scheduling_ui;
 mod session_profiles;
 mod session_ui;
 mod tabs;
+mod terminal;
 mod titles;
 mod tmux;
 mod ui;
@@ -162,6 +163,7 @@ fn main() -> Result<()> {
     let config = config::Config::load(cli.config.clone())?;
     master_start::configure(&config.master, cli.config.clone())?;
     harnesses::configure(&config.harnesses)?;
+    terminal::configure(&config.launch)?;
     if let Some(Action::Schedule { command }) = cli.command {
         let socket = cli.socket.unwrap_or_else(|| config.master.tmux_socket());
         return scheduling::command(Some(socket), *command);
