@@ -17,6 +17,13 @@
 
 Without a host, `launch` runs a configured terminal command (for example `kitty --detach --directory {cwd} -- {command}`) in the project directory.
 
+## Status
+
+Phases 1, 2, 4, 5, and 6 shipped on 2026-10-22, and the live state was rewritten
+to the new keys (backup in `~/.local/state/muxscope.backup-2026-10-22`). Phase 3's
+runtime goal shipped too: the worker, scheduler, MCP, and chooser start without a
+tmux server. The `Host` trait itself remains: tmux is still called directly.
+
 ## Phases
 
 Each phase passes `cargo fmt --check`, workspace tests, and strict clippy, plus the tmux smokes for the areas it touches, and is committed before the next starts. Identity keys and state locations stay unchanged until phase 6.
