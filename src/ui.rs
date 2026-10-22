@@ -3641,31 +3641,7 @@ mod tests {
             vec!["%1", "%2"]
         );
     }
-    fn panes() -> Vec<Pane> {
-        (0..3)
-            .map(|i| Pane {
-                server: "test,1".into(),
-                session: "$1".into(),
-                session_name: "project".into(),
-                managed_project: None,
-                attached: true,
-                activity: 1,
-                window: format!("@{}", i / 2),
-                window_index: i / 2,
-                window_name: format!("tab {}", i / 2),
-                window_active: i == 0,
-                id: format!("%{i}"),
-                index: i % 2,
-                active: i % 2 == 0,
-                pid: 100 + i,
-                command: "fish".into(),
-                title: "Terminal title".into(),
-                cwd: "/tmp/project".into(),
-                dead: false,
-                agents: vec![],
-            })
-            .collect()
-    }
+    use crate::tmux::tests::panes;
 
     #[test]
     fn master_first_in_every_sort_preserves_navigation() {
