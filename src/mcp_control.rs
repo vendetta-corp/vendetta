@@ -1,9 +1,8 @@
 use crate::{
     codex::{self, Agent, Discovered, Monitor, State},
     history,
-    input::Target,
+    host::{Host, Input, LaunchDestination, Pane, TerminalRef},
     mcp_messages,
-    tmux::{LaunchDestination, Pane, TerminalRef, Tmux},
 };
 use anyhow::{Context, Result, bail, ensure};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -15,6 +14,7 @@ use std::{
     fs, io,
     os::fd::{AsRawFd, FromRawFd, OwnedFd},
     path::{Path, PathBuf},
+    sync::Arc,
     thread,
     time::{Duration, Instant},
 };
@@ -85,7 +85,7 @@ struct TmuxSession {
 }
 
 pub struct Control {
-    tmux: Tmux,
+    host: Arc<dyn Host>,
     monitor: Monitor,
     /// Agents of the last snapshot that no pane holds.
     unplaced: Vec<Discovered>,
@@ -272,7 +272,7 @@ struct ScheduleHistory {
 }
 
 impl Control {
-    pub fn new(tmux: Tmux) -> Self {
+    pub fn new(host: Arc<dyn Host>) -> Self {
         let namespace = format!(
             "{}-{}",
             std::process::id(),
@@ -282,7 +282,7 @@ impl Control {
                 .as_nanos()
         );
         Self {
-            tmux,
+            host,
             monitor: Monitor::default(),
             unplaced: Vec::new(),
             agents: HashMap::new(),
@@ -323,15 +323,15 @@ impl Control {
             crate::personal_hub::configured(&config),
             "Personal hub is disabled"
         );
-        crate::personal_hub::ensure_socket(&config, &self.tmux.socket)?;
+        crate::personal_hub::ensure_socket(&config, self.host.socket())?;
         Ok(config)
     }
 
     fn snapshot(&mut self) -> Result<(String, Vec<Pane>)> {
-        let server = self.tmux.server_key()?;
-        let mut panes = self.tmux.panes()?;
+        let server = self.host.server_key()?;
+        let mut panes = self.host.panes()?;
         self.unplaced = self.monitor.refresh(&mut panes);
-        self.tmux.observe_master_start(&server, &panes);
+        self.host.observe_master_start(&server, &panes);
         Ok((server, panes))
     }
 
@@ -561,7 +561,7 @@ impl Control {
         id: &str,
         allow_running: bool,
         command: bool,
-    ) -> Result<Option<Target>, InputBlockReason> {
+    ) -> Result<Option<Box<dyn Input>>, InputBlockReason> {
         let (pane, agent) = self
             .writable(id, allow_running)
             .map_err(InputBlockReason::from_error)?;
@@ -597,7 +597,11 @@ impl Control {
                     .is_some_and(|inspection| inspection.text_supported));
         let target = match &pane {
             _ if native => None,
-            Some(pane) => Some(Target::new(pane).map_err(|_| InputBlockReason::Unavailable)?),
+            Some(pane) => Some(
+                self.host
+                    .pin(pane)
+                    .map_err(|_| InputBlockReason::Unavailable)?,
+            ),
             None => return Err(InputBlockReason::NoTerminal),
         };
         let (_, agent) = self
@@ -661,7 +665,7 @@ impl Control {
         let pane = pane.context(InputBlockReason::NoTerminal)?;
         ensure!(pane.managed_project.is_some(), "unmanaged agent");
         ensure!(
-            crate::master_start::project(&self.tmux.socket)? != Some(pane.project()),
+            crate::master_start::project(self.host.socket())? != Some(pane.project()),
             "protected master"
         );
         ensure!(
@@ -688,10 +692,7 @@ impl Control {
         // Visibility is window/pane-local: an attached project shell must not
         // prevent reclamation of its hidden background agents.
         let (_, panes) = self.snapshot()?;
-        ensure!(
-            !pane.tmux()?.pane_visible(&pane)?,
-            "local terminal attached"
-        );
+        ensure!(!self.host.pane_visible(&pane)?, "local terminal attached");
         ensure!(
             !panes
                 .iter()
@@ -731,25 +732,17 @@ impl Control {
             crate::tmux::resolve_session_file(agent.provider, &agent.session_id, hint.as_deref())?
                 .context("missing durable transcript")?;
         entry.session_file = file.to_str().context("non-UTF8 transcript")?.into();
-        self.tmux
+        self.host
             .validate_idle_restore(&entry, identity.pane_pid, &identity.pane_start, false)?;
         let key = self.idle_activity_key(&identity, &file)?;
         Ok((entry, key))
     }
 
     fn idle_activity_key(&self, identity: &Identity, path: &Path) -> Result<String> {
-        let revision = TerminalRef::new(identity.server.clone(), identity.pane.clone())
-            .tmux()?
-            .call(&[
-                "display-message",
-                "-p",
-                "-t",
-                &identity.pane,
-                "#{@muxscope_input_revision}",
-            ])?;
+        let revision = self.host.input_revision(&identity.server, &identity.pane)?;
         Ok(serialized_key(
             "idle-input",
-            &[&idle_activity_key(identity, path)?, revision.trim()],
+            &[&idle_activity_key(identity, path)?, &revision],
         ))
     }
 
@@ -778,7 +771,7 @@ impl Control {
         };
         let identity = self.agents.get(id).context("missing identity")?;
         if self
-            .tmux
+            .host
             .validate_idle_restore(&entry, identity.pane_pid, &identity.pane_start, true)
             .is_err()
         {
@@ -816,10 +809,7 @@ impl Control {
             return Ok(rejected());
         };
         if pane.managed_project.is_none()
-            || pane
-                .tmux()
-                .and_then(|tmux| tmux.pane_visible(&pane))
-                .unwrap_or(true)
+            || self.host.pane_visible(&pane).unwrap_or(true)
             || !matches!(agent.state, State::Idle | State::Input)
             || agent.question_pending
             || self
@@ -866,20 +856,13 @@ impl Control {
     }
 
     fn discover_sessions(&mut self) -> Result<Vec<TmuxSession>> {
-        if !self.tmux.server_running()? {
+        let (current, found) = self.host.sessions()?;
+        if found.is_empty() {
             return Ok(Vec::new());
         }
         let (server, panes) = self.snapshot()?;
-        let rows = self.tmux.call(&[
-            "list-sessions",
-            "-F",
-            "#{session_id}\x1f#{session_name}\x1f#{session_path}\x1f#{session_attached}\x1f#{session_activity}",
-        ])?;
-        let current = self
-            .tmux
-            .call(&["display-message", "-p", "#{socket_path},#{pid}"])?;
         ensure!(
-            history::server_identity(current.trim()) == server,
+            current == server,
             "Tmux server changed during session discovery"
         );
         // Match a newly opened chooser's history, grouping each project at its
@@ -892,18 +875,10 @@ impl Control {
             ranks.entry(entry.project).or_insert(rank);
         }
         let mut sessions = Vec::new();
-        for row in rows.lines() {
-            let fields: Vec<_> = row.split('\x1f').collect();
-            ensure!(
-                fields.len() == 5
-                    && fields[0].strip_prefix('$').is_some_and(|id| {
-                        !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit())
-                    }),
-                "Invalid tmux session discovery record"
-            );
+        for session in found {
             let identity = SessionIdentity {
                 server: server.clone(),
-                session_id: fields[0].to_owned(),
+                session_id: session.id.clone(),
             };
             let id = if let Some((id, _)) = self
                 .tmux_sessions
@@ -919,12 +894,12 @@ impl Control {
             };
             sessions.push(TmuxSession {
                 id,
-                tmux_session_id: fields[0].to_owned(),
-                tmux_session_name: fields[1].to_owned(),
-                cwd: fields[2].to_owned(),
-                attached_clients: fields[3].parse()?,
+                tmux_session_id: session.id,
+                tmux_session_name: session.name,
+                cwd: session.cwd,
+                attached_clients: session.attached_clients,
                 server: server.clone(),
-                activity: fields[4].parse()?,
+                activity: session.activity,
             });
         }
         sessions.sort_unstable_by(|a, b| {
@@ -942,7 +917,7 @@ impl Control {
     /// Scheduling must distinguish an empty discovery result from unavailable
     /// process discovery before deciding that it is safe to start another agent.
     pub(crate) fn schedule_agents(&mut self) -> Result<Value> {
-        let panes = self.tmux.panes()?;
+        let panes = self.host.panes()?;
         let mut listed = self.call("list_agents", json!({}))?;
         let processes = codex::processes();
         ensure!(
@@ -1053,7 +1028,7 @@ impl Control {
     }
 
     fn master_receipt(&mut self, location: &TerminalRef) -> Result<crate::master_start::Receipt> {
-        self.tmux.master_receipt(location)
+        self.host.master_receipt(location)
     }
 
     fn master_result(project: &str, pane: &Pane, created: bool) -> Value {
@@ -1076,7 +1051,7 @@ impl Control {
                     "Personal hub is disabled"
                 );
                 if !matches!(name, "hub_context" | "hub_record_change") {
-                    crate::personal_hub::ensure_socket(&config, &self.tmux.socket)?;
+                    crate::personal_hub::ensure_socket(&config, self.host.socket())?;
                     // Authorize the exact Master, not every transient descendant
                     // of every pane. Terminal-control guards reject our own
                     // Master ancestor and therefore do not apply to Hub access.
@@ -1180,7 +1155,7 @@ impl Control {
                 let args: ReminderStatus = serde_json::from_value(arguments)?;
                 let status = crate::personal_hub::reminder_status(
                     &config,
-                    &self.tmux.socket,
+                    self.host.socket(),
                     &args.provider,
                     &args.session_id,
                     &args.key,
@@ -1195,13 +1170,13 @@ impl Control {
             "hub_mark_reminders" => {
                 self.plugin_hub(name)?;
                 let args: MarkReminders = serde_json::from_value(arguments)?;
-                crate::personal_hub::mark_reminders(&self.tmux.socket, &args.keys, &args.status)?;
+                crate::personal_hub::mark_reminders(self.host.socket(), &args.keys, &args.status)?;
                 Ok(json!({}))
             }
             "start_master" => {
                 let request: crate::master_start::Request = serde_json::from_value(arguments)?;
                 let (project, settings) = request.settings()?;
-                let guard = crate::master_start::Guard::acquire(&self.tmux.socket, &project)?;
+                let guard = crate::master_start::Guard::acquire(self.host.socket(), &project)?;
                 if let Some((_, pane)) = self.master_candidate(&project)? {
                     return Ok(Self::master_result(&project, &pane, false));
                 }
@@ -1227,7 +1202,7 @@ impl Control {
                 let mut command = Vec::with_capacity(settings.command.len() + 1);
                 command.push(cwd_env.as_str());
                 command.extend(settings.command.iter().map(String::as_str));
-                let receipt = self.tmux.launch_master_command(
+                let receipt = self.host.launch_master_command(
                     &guard,
                     &project,
                     cwd,
@@ -1244,7 +1219,7 @@ impl Control {
             }
             "confirm_master_start" => {
                 let args: crate::master_start::Confirmation = serde_json::from_value(arguments)?;
-                let guard = crate::master_start::Guard::acquire(&self.tmux.socket, &args.project)?;
+                let guard = crate::master_start::Guard::acquire(self.host.socket(), &args.project)?;
                 let (id, pane) = self
                     .master_candidate(&args.project)?
                     .context("Master disappeared before startup confirmation")?;
@@ -1353,7 +1328,7 @@ impl Control {
                         }
                     }
                 };
-                let mut value = scheduling::request(&self.tmux.socket, command)?;
+                let mut value = scheduling::request(self.host.socket(), command)?;
                 // Personal task prompts never escape through generic worker schedule tools.
                 match name {
                     "list_schedules" => {
@@ -1454,15 +1429,7 @@ impl Control {
                 );
                 let (pane, _) = self.resolve(&args.id)?;
                 let pane = pane.context(InputBlockReason::NoTerminal)?;
-                let text = pane.tmux()?.call(&[
-                    "capture-pane",
-                    "-p",
-                    "-J",
-                    "-t",
-                    &pane.id,
-                    "-S",
-                    &format!("-{lines}"),
-                ])?;
+                let text = self.host.capture(&pane, lines)?;
                 self.resolve(&args.id)?;
                 // Limit both history lines and unusually wide terminal output.
                 let mut text = text.lines().rev().take(lines as usize).collect::<Vec<_>>();
@@ -1663,17 +1630,16 @@ impl Control {
                         Err(error) => Err(error),
                     };
                 };
-                target.submit(&self.tmux, &args.text)?;
+                target.submit(&args.text)?;
                 Ok(json!({"id":args.id,"submitted":true,"completed":false}))
             }
             "interrupt_agent" => {
                 let args: Id = serde_json::from_value(arguments)?;
                 let (pane, _) = self.writable(&args.id, true)?;
                 let pane = pane.context(InputBlockReason::NoTerminal)?;
-                Target::new(&pane)?.key(
-                    &self.tmux,
-                    KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL),
-                )?;
+                self.host
+                    .pin(&pane)?
+                    .key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL))?;
                 Ok(json!({"id":args.id,"interrupt_sent":true}))
             }
             "idle_agent_status" => {
@@ -1743,10 +1709,10 @@ impl Control {
                     name: &args.project,
                 };
                 let receipt = if let Some(profile) = &args.session_profile {
-                    self.tmux
+                    self.host
                         .launch_profile(provider, &args.cwd, destination, profile)?
                 } else {
-                    self.tmux
+                    self.host
                         .launch_agent(provider, &args.cwd, destination, &[])?
                 };
                 let target = receipt.target;
@@ -1865,7 +1831,7 @@ impl Control {
                 );
                 // Claim before dispatch, including errors whose launch outcome is unknown.
                 self.resumed.insert(args.id);
-                let receipt = self.tmux.restore(&current)?;
+                let receipt = self.host.restore(&current)?;
                 Ok(
                     json!({"target":receipt.target,"server_key":receipt.server_key,
                     "launch_token":receipt.launch_token,"next":"Call list_agents after startup"}),
@@ -2071,8 +2037,8 @@ mod tests {
 
     fn plugin_control(supervised: bool) -> (tempfile::TempDir, Control) {
         let dir = tempfile::tempdir().unwrap();
-        let tmux = Tmux::new(Some(dir.path().join("no-tmux"))).unwrap();
-        (dir, Control::new(tmux).supervised(move || supervised))
+        let host = crate::host::open(Some(dir.path().join("no-tmux"))).unwrap();
+        (dir, Control::new(host).supervised(move || supervised))
     }
 
     #[test]

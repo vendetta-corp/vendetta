@@ -67,7 +67,7 @@ pub fn run(tmux: Tmux) -> Result<()> {
         .unwrap_or_default();
     // SAFETY: no other threads exist yet; children must not inherit the marker.
     unsafe { std::env::remove_var(RESUME) };
-    let mut control = Control::new(tmux);
+    let mut control = Control::new(crate::host::at(&tmux.socket));
     // Own the only input buffer: StdinLock can hide bytes from poll().
     let input = File::from(
         io::stdin()

@@ -920,10 +920,7 @@ fn hub_poll(paths: &Paths, socket: &Path, config: &crate::config::Config, now: i
         .context("Hub reminders lacks intents")?;
     let generation = hub_field(&reminders, "generation")?;
     let captures = hub_captures(&scanned)?;
-    let tmux = crate::tmux::Tmux {
-        socket: socket.to_owned(),
-    };
-    let target = crate::schedule_dispatch::hub_target(&tmux, config)?;
+    let target = crate::schedule_dispatch::hub_target(&crate::host::at(socket), config)?;
     let _lock = paths.lock("state.lock")?;
     let previous: Option<HubBinding> = paths.load("hub-binding.json")?;
     let target = match target {
@@ -1169,12 +1166,7 @@ fn execute(
     evaluate_cron: bool,
 ) -> Result<Vec<serde_json::Value>> {
     let outcomes = execute_with(paths, explicit, now, expected, evaluate_cron, |schedule| {
-        crate::schedule_dispatch::dispatch(
-            &crate::tmux::Tmux {
-                socket: socket.to_owned(),
-            },
-            schedule,
-        )
+        crate::schedule_dispatch::dispatch(&crate::host::at(socket), schedule)
     })?;
     if let Ok(config) = crate::personal_hub::load_config()
         && crate::personal_hub::configured(&config)

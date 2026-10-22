@@ -149,35 +149,36 @@ impl Dialog {
                         self.dispatched = true;
                         self.receiver = Some(receiver);
                         std::thread::spawn(move || {
-                            let result = crate::mcp_control::Control::new(tmux)
-                                .call("create_agent", arguments)
-                                .and_then(|value| {
-                                    if value["placement"] == "terminal" {
-                                        return Ok(None);
-                                    }
-                                    Ok(Some(LaunchReceipt {
-                                        target: value["target"]
-                                            .as_str()
-                                            .ok_or_else(|| {
-                                                anyhow::anyhow!(
-                                                    "Launch receipt has no exact target"
-                                                )
-                                            })?
-                                            .to_owned(),
-                                        server_key: value["server_key"]
-                                            .as_str()
-                                            .ok_or_else(|| {
-                                                anyhow::anyhow!(
-                                                    "Launch receipt has no physical server"
-                                                )
-                                            })?
-                                            .to_owned(),
-                                        launch_token: value["launch_token"]
-                                            .as_str()
-                                            .map(str::to_owned),
-                                    }))
-                                })
-                                .map_err(|error| error.to_string());
+                            let result =
+                                crate::mcp_control::Control::new(crate::host::at(&tmux.socket))
+                                    .call("create_agent", arguments)
+                                    .and_then(|value| {
+                                        if value["placement"] == "terminal" {
+                                            return Ok(None);
+                                        }
+                                        Ok(Some(LaunchReceipt {
+                                            target: value["target"]
+                                                .as_str()
+                                                .ok_or_else(|| {
+                                                    anyhow::anyhow!(
+                                                        "Launch receipt has no exact target"
+                                                    )
+                                                })?
+                                                .to_owned(),
+                                            server_key: value["server_key"]
+                                                .as_str()
+                                                .ok_or_else(|| {
+                                                    anyhow::anyhow!(
+                                                        "Launch receipt has no physical server"
+                                                    )
+                                                })?
+                                                .to_owned(),
+                                            launch_token: value["launch_token"]
+                                                .as_str()
+                                                .map(str::to_owned),
+                                        }))
+                                    })
+                                    .map_err(|error| error.to_string());
                             let _ = sender.send(result);
                         });
                     }

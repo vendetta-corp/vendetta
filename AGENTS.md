@@ -7,7 +7,8 @@ credentials, or network is required. Optional messaging is explicitly configured
 ## Source map
 
 - `src/ui.rs`: tree, selection, search, jump hints, commands, help, and rendering.
-- `src/tmux.rs`: discovery, terminal capture, popup launch, and exact target navigation.
+- `src/host.rs`: the `Host` trait, everything the core asks of a terminal host: panes, project sessions, capture, pinned input, and launches. `Control` and schedule dispatch use only this.
+- `src/tmux.rs`: the tmux host: discovery, terminal capture, popup launch, and exact target navigation. The chooser and HUD/tab plugins remain tmux frontends.
 - `src/codex.rs`: agent discovery from `/proc`, placement into panes, logical projects, transcript fallback, and shared live ranking.
 - `src/terminal.rs`: `[launch] terminal` launches outside tmux.
 - `src/providers/`: per-provider modules (`codex`, `omp`, `claude`, `opencode`) for session roots and headers, resume arguments, transcript records, and progress; `detect` identifies provider processes; `mod.rs` dispatches by `Provider` and exposes capabilities.
