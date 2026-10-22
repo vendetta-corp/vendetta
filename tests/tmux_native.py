@@ -192,8 +192,9 @@ def main():
             # Search is the production chooser path; native pane IDs disambiguate agents.
             tmux('respawn-pane', '-k', '-t', chooser, str(tmux_mcp.BINARY), '--socket', socket,
                  '--client', client, '--config', str(config))
-            wait(lambda: 'MUXSCOPE' in capture(chooser) and receipt['pane'] in capture(chooser),
-                 'Chooser did not discover the target native pane')
+            # Agent rows show their titles; the search below matches the exact pane ID.
+            wait(lambda: 'MUXSCOPE' in capture(chooser) and 'native-project' in capture(chooser),
+                 'Chooser did not discover the target native project:\n' + capture(chooser))
             tmux('send-keys', '-t', chooser, '/')
             tmux('send-keys', '-t', chooser, '-l', '--', receipt['pane'])
             tmux('send-keys', '-t', chooser, 'Enter', 'End', 'Enter')
