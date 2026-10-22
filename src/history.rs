@@ -1,5 +1,5 @@
 use crate::{
-    codex::{State, ranked_agents},
+    codex::{Discovered, State, ranked_agents},
     hooks::HookState,
     tmux::Pane,
 };
@@ -75,9 +75,10 @@ impl Activity {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Entry {
+    /// The machine boot the process ran in.
+    pub boot: String,
+    /// The tmux server that showed it, empty outside tmux.
     pub server: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub scope: Option<String>,
     /// Proven ownership of this observed process's native agent pane.
     #[serde(default)]
     pub managed: bool,
@@ -106,16 +107,10 @@ pub struct Entry {
 }
 
 impl Entry {
-    pub fn namespace(&self) -> &str {
-        self.scope
-            .as_deref()
-            .unwrap_or_else(|| server_namespace(&self.server))
-    }
-
     /// Process identity stays stable across linked sessions and conversation renames.
     pub fn agent_key(&self) -> (String, String, u32, String) {
         (
-            self.server.clone(),
+            self.boot.clone(),
             self.provider.clone(),
             self.pid,
             self.process_start.clone(),
@@ -139,7 +134,7 @@ impl Entry {
             .unwrap_or_else(|| Activity::of(self.state, &self.detail))
     }
     fn same_process(&self, other: &Self) -> bool {
-        self.server == other.server
+        self.boot == other.boot
             && self.provider == other.provider
             && self.pid == other.pid
             && self.process_start == other.process_start
@@ -148,8 +143,7 @@ impl Entry {
         self.same_process(other) && self.session_id == other.session_id
     }
     fn same_conversation(&self, other: &Self) -> bool {
-        same_server(self.namespace(), other.namespace())
-            && self.provider == other.provider
+        self.provider == other.provider
             && if !self.session_id.is_empty() && !other.session_id.is_empty() {
                 self.session_id == other.session_id
             } else {
@@ -165,6 +159,7 @@ impl Entry {
         }
         if self.same_process(saved)
             && !self.process_start.is_empty()
+            && self.server == saved.server
             && self.pane == saved.pane
             && self.tmux_session == saved.tmux_session
         {
@@ -220,12 +215,7 @@ impl Entry {
     }
     // A filtered or temporarily unreadable process is not an exited session.
     pub fn process_exited(&self) -> bool {
-        if let Some((_, pid, start, boot)) = server_parts(&self.server)
-            && (boot != Some(boot_id()) || process_exited(pid, start))
-        {
-            return true;
-        }
-        process_exited(self.pid, &self.process_start)
+        self.boot != boot_id() || process_exited(self.pid, &self.process_start)
     }
 }
 
@@ -270,22 +260,33 @@ pub fn directory() -> PathBuf {
 pub use muxscope_ui_common::process::server_identity;
 
 pub fn record_hook(signal: &HookState) -> Result<()> {
-    let (Ok(tmux), Ok(pane)) = (std::env::var("TMUX"), std::env::var("TMUX_PANE")) else {
-        return Ok(());
-    };
-    let Some((server, session)) = tmux.rsplit_once(',') else {
-        return Ok(());
-    };
-    let server = server_identity(server);
-    if server.is_empty() {
+    if boot_id().is_empty() {
         return Ok(());
     }
+    // Inside tmux, the hook also records where the agent is shown.
+    let placement = std::env::var("TMUX")
+        .ok()
+        .zip(std::env::var("TMUX_PANE").ok())
+        .and_then(|(tmux, pane)| {
+            let (server, session) = tmux.rsplit_once(',')?;
+            let server = server_identity(server);
+            (!server.is_empty()).then(|| (server, format!("${session}"), pane))
+        });
+    let (server, tmux_session, pane) = placement.unwrap_or_default();
+    let cwd = std::env::current_dir()
+        .map(|path| path.to_string_lossy().into_owned())
+        .unwrap_or_default();
     let mut entry = Entry {
+        boot: boot_id().to_owned(),
+        project: if server.is_empty() {
+            crate::codex::project(&cwd)
+        } else {
+            String::new()
+        },
         server,
-        scope: None,
         managed: false,
         pane,
-        tmux_session: format!("${session}"),
+        tmux_session,
         provider: signal.provider.clone(),
         pid: signal.pid,
         process_start: signal.process_start.clone(),
@@ -294,9 +295,7 @@ pub fn record_hook(signal: &HookState) -> Result<()> {
             .is_some_and(crate::providers::supports_session_profiles)
             .then(|| crate::session_profiles::process_marker(signal.pid, &signal.process_start))
             .flatten(),
-        cwd: std::env::current_dir()
-            .map(|path| path.to_string_lossy().into_owned())
-            .unwrap_or_default(),
+        cwd,
         session_file: String::new(),
         exited: false,
         state: signal.state,
@@ -304,7 +303,6 @@ pub fn record_hook(signal: &HookState) -> Result<()> {
         detail: signal.detail.clone(),
         updated_ms: signal.updated_ms,
         title: String::new(),
-        project: String::new(),
         tab: String::new(),
     };
     if let Some((socket, ..)) = server_parts(&entry.server) {
@@ -343,13 +341,7 @@ pub fn record_hook(signal: &HookState) -> Result<()> {
     if let Some(token) = &entry.session_profile_id
         && !entry.session_id.is_empty()
     {
-        crate::session_profiles::bind(
-            entry.namespace(),
-            &entry.provider,
-            &entry.session_id,
-            token,
-            None,
-        )?;
+        crate::session_profiles::bind(&entry.provider, &entry.session_id, token, None)?;
     }
     Ok(())
 }
@@ -600,7 +592,7 @@ fn reclaim(path: &Path) {
     }
 }
 
-fn load(dir: &Path, server: &str, now: i64) -> Vec<Entry> {
+fn load(dir: &Path, now: i64) -> Vec<Entry> {
     let Ok(files) = fs::read_dir(dir) else {
         return vec![];
     };
@@ -649,24 +641,18 @@ fn load(dir: &Path, server: &str, now: i64) -> Vec<Entry> {
         .filter_map(|(_, path)| fs::read(path).ok())
         .filter_map(|raw| serde_json::from_slice::<Vec<Entry>>(&raw).ok())
         .flat_map(|entries| entries.into_iter().rev())
-        .filter(|entry| {
-            same_server(entry.namespace(), server) && entry.updated_ms >= now - MAX_AGE_MS
-        })
+        .filter(|entry| entry.updated_ms >= now - MAX_AGE_MS)
         .filter(|entry| !removed.contains(&entry.agent_key()))
         .collect();
     entries.sort_by_key(|entry| std::cmp::Reverse(entry.updated_ms));
     entries
 }
 
-pub(crate) fn session_profile_marker(
-    server: &str,
-    provider: &str,
-    session_id: &str,
-) -> Option<String> {
+pub(crate) fn session_profile_marker(provider: &str, session_id: &str) -> Option<String> {
     if session_id.is_empty() {
         return None;
     }
-    load(&directory(), server, chrono::Utc::now().timestamp_millis())
+    load(&directory(), chrono::Utc::now().timestamp_millis())
         .into_iter()
         .find_map(|entry| {
             (entry.provider == provider && entry.session_id == session_id)
@@ -676,7 +662,7 @@ pub(crate) fn session_profile_marker(
 }
 
 pub(crate) fn session_file(
-    server: &str,
+    boot: &str,
     provider: &str,
     pid: u32,
     process_start: &str,
@@ -684,7 +670,7 @@ pub(crate) fn session_file(
 ) -> Option<PathBuf> {
     session_file_from(
         &directory(),
-        server,
+        boot,
         provider,
         pid,
         process_start,
@@ -695,7 +681,7 @@ pub(crate) fn session_file(
 
 fn session_file_from(
     directory: &Path,
-    server: &str,
+    boot: &str,
     provider: &str,
     pid: u32,
     process_start: &str,
@@ -707,8 +693,8 @@ fn session_file_from(
     }
     // Read the exact journal observation before refresh merges resumed
     // conversations or replaces an older session in the same process.
-    load(directory, server, now).into_iter().find_map(|entry| {
-        (entry.server == server
+    load(directory, now).into_iter().find_map(|entry| {
+        (entry.boot == boot
             && entry.provider == provider
             && entry.pid == pid
             && entry.process_start == process_start
@@ -718,10 +704,10 @@ fn session_file_from(
     })
 }
 
-pub fn refresh(server: &str, panes: &[Pane], limit: usize) -> Vec<Entry> {
+pub fn refresh(panes: &[Pane], unplaced: &[Discovered], limit: usize) -> Vec<Entry> {
     let dir = directory();
     let now = chrono::Utc::now().timestamp_millis();
-    refresh_from(&dir, server, panes, limit, now)
+    refresh_from(&dir, panes, unplaced, limit, now)
 }
 
 /// Unlike refresh's best-effort journal, an idle shutdown requires a durable,
@@ -757,11 +743,17 @@ fn save_before_idle_stop_at(dir: &Path, entry: &Entry) -> Result<()> {
     Ok(())
 }
 
-fn refresh_from(dir: &Path, server: &str, panes: &[Pane], limit: usize, now: i64) -> Vec<Entry> {
+fn refresh_from(
+    dir: &Path,
+    panes: &[Pane],
+    unplaced: &[Discovered],
+    limit: usize,
+    now: i64,
+) -> Vec<Entry> {
     let mut title_indexes = std::collections::HashMap::new();
     let mut saved: Vec<Entry> = Vec::new();
     let mut positions = std::collections::HashMap::new();
-    for entry in load(dir, server, now) {
+    for entry in load(dir, now) {
         let position = *positions.entry(entry.agent_key()).or_insert(saved.len());
         if let Some(latest) = saved.get_mut(position) {
             latest.fill_metadata(&entry);
@@ -797,7 +789,7 @@ fn refresh_from(dir: &Path, server: &str, panes: &[Pane], limit: usize, now: i64
             file_positions.entry(file).or_default().push(latest);
         }
     }
-    let mut live = live_entries(server, panes);
+    let mut live = live_entries(panes, unplaced);
     let mut processes = std::collections::HashSet::new();
     let mut conversations = std::collections::HashSet::new();
     let mut session_files: std::collections::HashMap<_, std::collections::HashSet<String>> =
@@ -905,50 +897,65 @@ fn refresh_from(dir: &Path, server: &str, panes: &[Pane], limit: usize, now: i64
     live
 }
 
-pub(crate) fn live_entries(_server: &str, panes: &[Pane]) -> Vec<Entry> {
-    ranked_agents(panes, usize::MAX)
+pub(crate) fn live_entries(panes: &[Pane], unplaced: &[Discovered]) -> Vec<Entry> {
+    let entry = |pane: Option<&Pane>, agent: &crate::codex::Agent| {
+        let process_start = crate::codex::process_start(agent.pid);
+        let session_profile_id = crate::providers::supports_session_profiles(agent.provider)
+            .then(|| crate::session_profiles::process_marker(agent.pid, &process_start))
+            .flatten();
+        Entry {
+            boot: boot_id().to_owned(),
+            server: pane.map(|pane| pane.server.clone()).unwrap_or_default(),
+            managed: pane.is_some_and(|pane| pane.managed_project.is_some()),
+            pane: pane.map(|pane| pane.id.clone()).unwrap_or_default(),
+            tmux_session: pane.map(|pane| pane.session.clone()).unwrap_or_default(),
+            provider: agent.provider.to_string(),
+            pid: agent.pid,
+            process_start,
+            session_id: agent.session_id.clone(),
+            session_profile_id,
+            cwd: fs::read_link(format!("/proc/{}/cwd", agent.pid))
+                .map(|path| path.to_string_lossy().into_owned())
+                .unwrap_or_else(|_| agent.cwd.clone()),
+            session_file: String::new(),
+            exited: false,
+            state: agent.state,
+            activity: None,
+            detail: agent.detail.clone(),
+            updated_ms: agent.updated_ms,
+            // For supported transcripts, only exact conversation metadata
+            // or previously saved metadata may supply a history title.
+            title: if matches!(agent.provider, Provider::Omp | Provider::Codex) {
+                String::new()
+            } else if let (Provider::Claude, Some(pane)) = (agent.provider, pane) {
+                pane.title.clone()
+            } else {
+                agent.title.clone()
+            },
+            project: pane.map_or_else(
+                || crate::codex::project(&agent.cwd),
+                |pane| pane.project().to_owned(),
+            ),
+            tab: pane
+                .map(|pane| format!("{}: {}", pane.window_index, pane.window_name))
+                .unwrap_or_default(),
+        }
+    };
+    let mut entries: Vec<_> = ranked_agents(panes, usize::MAX)
         .into_iter()
-        .map(|item| {
-            let pane = item.pane;
-            let agent = item.agent;
-            let process_start = crate::codex::process_start(agent.pid);
-            let session_profile_id = crate::providers::supports_session_profiles(agent.provider)
-                .then(|| crate::session_profiles::process_marker(agent.pid, &process_start))
-                .flatten();
-            Entry {
-                server: pane.server.clone(),
-                scope: None,
-                managed: pane.managed_project.is_some(),
-                pane: pane.id.clone(),
-                tmux_session: pane.session.clone(),
-                provider: agent.provider.to_string(),
-                pid: agent.pid,
-                process_start,
-                session_id: agent.session_id.clone(),
-                session_profile_id,
-                cwd: fs::read_link(format!("/proc/{}/cwd", agent.pid))
-                    .map(|path| path.to_string_lossy().into_owned())
-                    .unwrap_or_else(|_| pane.cwd.clone()),
-                session_file: String::new(),
-                exited: false,
-                state: agent.state,
-                activity: None,
-                detail: agent.detail.clone(),
-                updated_ms: agent.updated_ms,
-                // For supported transcripts, only exact conversation metadata
-                // or previously saved metadata may supply a history title.
-                title: if matches!(agent.provider, Provider::Omp | Provider::Codex) {
-                    String::new()
-                } else if agent.provider == Provider::Claude {
-                    pane.title.clone()
-                } else {
-                    agent.title.clone()
-                },
-                project: pane.project().to_owned(),
-                tab: format!("{}: {}", pane.window_index, pane.window_name),
-            }
-        })
-        .collect()
+        .map(|item| entry(Some(item.pane), item.agent))
+        .chain(unplaced.iter().map(|found| entry(None, &found.agent)))
+        .collect();
+    fn key(entry: &Entry) -> muxscope_ui_common::rank::Key<'_> {
+        muxscope_ui_common::rank::Key {
+            state: entry.state,
+            updated_ms: entry.updated_ms,
+            pid: entry.pid,
+            session: &entry.tmux_session,
+        }
+    }
+    entries.sort_by(|a, b| muxscope_ui_common::rank::compare(&key(a), &key(b)));
+    entries
 }
 
 #[cfg(test)]
@@ -1013,65 +1020,12 @@ mod tests {
         ended.updated_ms += 1;
         ended.activity = Some(Activity::Stopped);
         append(dir.path(), "observed", &ended).unwrap();
-        let restored = load(dir.path(), &owned.server, ended.updated_ms);
+        let restored = load(dir.path(), ended.updated_ms);
         assert!(!restored.is_empty());
         assert!(restored.iter().all(|entry| entry.managed));
         let mut serialized = serde_json::to_value(&owned).unwrap();
         serialized.as_object_mut().unwrap().remove("managed");
         assert!(!serde_json::from_value::<Entry>(serialized).unwrap().managed);
-    }
-
-    #[test]
-    fn private_history_uses_public_membership_but_physical_lifetime() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut private = entry();
-        private.server = server_identity(&format!("/tmp/backing,{}", std::process::id()));
-        private.scope = Some("/tmp/public".into());
-        private.pid = std::process::id();
-        private.process_start = crate::codex::process_start(private.pid);
-        private.session_profile_id = Some("saved-profile".into());
-        private.session_file = "/tmp/exact-conversation.jsonl".into();
-        append(dir.path(), "hook", &private).unwrap();
-        let public_restart = "/tmp/public,1,0,old-boot";
-        assert_eq!(
-            load(dir.path(), public_restart, private.updated_ms)[0].server,
-            private.server
-        );
-        assert!(load(dir.path(), "/tmp/backing", private.updated_ms).is_empty());
-        assert!(!private.process_exited());
-        // A filtered-out but surviving private process is not an exited archive
-        // when the ordinary server disappears or restarts.
-        assert!(refresh_from(dir.path(), public_restart, &[], 10, private.updated_ms).is_empty());
-
-        let mut exited = private.clone();
-        exited.server = "/tmp/backing,1,0,old-boot".into();
-        exited.updated_ms += 1;
-        append(dir.path(), "hook", &exited).unwrap();
-        assert!(exited.process_exited());
-        // A live observation suppresses the same conversation's older lifetime.
-        assert!(refresh_from(dir.path(), public_restart, &[], 10, exited.updated_ms).is_empty());
-        let archive_dir = tempfile::tempdir().unwrap();
-        append(archive_dir.path(), "hook", &exited).unwrap();
-        let rows = refresh_from(
-            archive_dir.path(),
-            public_restart,
-            &[],
-            10,
-            exited.updated_ms,
-        );
-        assert_eq!(rows.len(), 1);
-        assert!(rows[0].exited);
-        assert_eq!(rows[0].namespace(), "/tmp/public");
-        assert_eq!(rows[0].session_profile_id.as_deref(), Some("saved-profile"));
-        assert_eq!(rows[0].session_file, "/tmp/exact-conversation.jsonl");
-        let ordinary: Entry = serde_json::from_value(serde_json::json!({
-            "server":"/tmp/public,1,0,old-boot", "pane":"%0", "tmux_session":"$0",
-            "provider":"codex", "pid":1, "process_start":"0", "session_id":"legacy",
-            "state":"idle", "detail":"", "updated_ms":0, "title":"", "project":"ordinary", "tab":""
-        }))
-        .unwrap();
-        assert_eq!(ordinary.namespace(), "/tmp/public");
-        assert!(ordinary.scope.is_none());
     }
 
     #[test]
@@ -1082,11 +1036,7 @@ mod tests {
         saved.session_file = "/tmp/exact-transcript.jsonl".into();
         saved.session_profile_id = Some("original-profile".into());
         save_before_idle_stop_at(dir.path(), &saved).unwrap();
-        let rows = load(
-            dir.path(),
-            &saved.server,
-            chrono::Utc::now().timestamp_millis(),
-        );
+        let rows = load(dir.path(), chrono::Utc::now().timestamp_millis());
         let checkpoint = rows
             .iter()
             .find(|row| row.agent_key() == saved.agent_key())
@@ -1098,14 +1048,7 @@ mod tests {
         exited.exited = true;
         delete_from(dir.path(), &exited).unwrap();
         assert!(save_before_idle_stop_at(dir.path(), &saved).is_err());
-        assert!(
-            load(
-                dir.path(),
-                &saved.server,
-                chrono::Utc::now().timestamp_millis()
-            )
-            .is_empty()
-        );
+        assert!(load(dir.path(), chrono::Utc::now().timestamp_millis()).is_empty());
     }
 
     #[test]
@@ -1167,8 +1110,8 @@ mod tests {
         append(dir.path(), "observed", &first).unwrap();
         append(dir.path(), "observed", &second).unwrap();
         let contents = fs::read(&first.session_file).unwrap();
-        let records = load(dir.path(), "/tmp/socket", second.updated_ms);
-        let entries = refresh_from(dir.path(), "/tmp/socket", &[], 10, second.updated_ms);
+        let records = load(dir.path(), second.updated_ms);
+        let entries = refresh_from(dir.path(), &[], &[], 10, second.updated_ms);
         assert_eq!(
             entries
                 .iter()
@@ -1182,7 +1125,7 @@ mod tests {
         assert!(entries.iter().all(|entry| entry.exited));
         assert_eq!(fs::read(&first.session_file).unwrap(), contents);
         assert_eq!(
-            serde_json::to_value(load(dir.path(), "/tmp/socket", second.updated_ms)).unwrap(),
+            serde_json::to_value(load(dir.path(), second.updated_ms)).unwrap(),
             serde_json::to_value(records).unwrap()
         );
     }
@@ -1208,7 +1151,7 @@ mod tests {
         resumed.updated_ms += 2;
         assert!(first.same_conversation(&resumed));
         append(dir.path(), "hook", &resumed).unwrap();
-        let entries = refresh_from(dir.path(), "/tmp/socket", &[], 10, resumed.updated_ms);
+        let entries = refresh_from(dir.path(), &[], &[], 10, resumed.updated_ms);
         assert_eq!(
             entries.iter().map(|entry| entry.pid).collect::<Vec<_>>(),
             vec![resumed.pid, second.pid]
@@ -1216,7 +1159,7 @@ mod tests {
         assert_eq!(entries[0].title, "First title");
         assert_eq!(entries[1].title, second.title);
         delete_from(dir.path(), &entries[0]).unwrap();
-        let remaining = refresh_from(dir.path(), "/tmp/socket", &[], 10, resumed.updated_ms);
+        let remaining = refresh_from(dir.path(), &[], &[], 10, resumed.updated_ms);
         assert_eq!(
             remaining
                 .iter()
@@ -1267,7 +1210,7 @@ mod tests {
             }],
         };
         assert!(
-            live_entries(&old.server, std::slice::from_ref(&pane))[0]
+            live_entries(std::slice::from_ref(&pane), &[])[0]
                 .title
                 .is_empty()
         );
@@ -1276,14 +1219,14 @@ mod tests {
         claude.agents[0].title = "Generic agent label".into();
         claude.title = "Observed native Claude title".into();
         assert_eq!(
-            live_entries(&old.server, &[claude])[0].title,
+            live_entries(&[claude], &[])[0].title,
             "Observed native Claude title"
         );
-        let entries = refresh_from(dir.path(), &old.server, &[pane], 10, old.updated_ms + 1);
+        let entries = refresh_from(dir.path(), &[pane], &[], 10, old.updated_ms + 1);
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].title, "Old conversation");
         assert!(!entries[0].exited);
-        let observed = load(dir.path(), &old.server, old.updated_ms + 1);
+        let observed = load(dir.path(), old.updated_ms + 1);
         assert!(
             observed
                 .iter()
@@ -1335,14 +1278,14 @@ mod tests {
             true,
         );
         let unknown = write("unrelated.json", true);
-        load(dir.path(), "fixture", chrono::Utc::now().timestamp_millis());
+        load(dir.path(), chrono::Utc::now().timestamp_millis());
         assert!(!expired.exists());
         assert!(!expired_lock.exists());
         for path in [&recent, &recent_lock, &held, &held_lock, &live, &unknown] {
             assert!(path.exists(), "removed {}", path.display());
         }
         drop(lock);
-        load(dir.path(), "fixture", chrono::Utc::now().timestamp_millis());
+        load(dir.path(), chrono::Utc::now().timestamp_millis());
         assert!(!held.exists());
         assert!(!held_lock.exists());
     }
@@ -1350,7 +1293,7 @@ mod tests {
     fn entry() -> Entry {
         Entry {
             server: server_identity(&format!("/tmp/socket,{}", std::process::id())),
-            scope: None,
+            boot: boot_id().into(),
             managed: false,
             pane: "%4".into(),
             tmux_session: "$1".into(),
@@ -1392,7 +1335,7 @@ mod tests {
                 .to_string_lossy()
                 .into_owned();
             match index {
-                0 => wrong.server = "/tmp/socket,1,2,other-boot".into(),
+                0 => wrong.boot = "other-boot".into(),
                 1 => wrong.provider = "codex".into(),
                 2 => wrong.pid -= 1,
                 3 => wrong.process_start = "100".into(),
@@ -1408,7 +1351,7 @@ mod tests {
         assert_eq!(
             session_file_from(
                 dir.path(),
-                &exact.server,
+                &exact.boot,
                 "omp",
                 exact.pid,
                 &exact.process_start,
@@ -1420,7 +1363,7 @@ mod tests {
         assert_eq!(
             session_file_from(
                 dir.path(),
-                &exact.server,
+                &exact.boot,
                 "omp",
                 exact.pid,
                 "",
@@ -1432,7 +1375,7 @@ mod tests {
         assert_eq!(
             session_file_from(
                 dir.path(),
-                &exact.server,
+                &exact.boot,
                 "omp",
                 exact.pid,
                 &exact.process_start,
@@ -1468,7 +1411,7 @@ mod tests {
             assert!(append(dir.path(), "hook", &event).unwrap());
             assert!(!append(dir.path(), "hook", &event).unwrap());
         }
-        let loaded = load(dir.path(), &event.server, event.updated_ms);
+        let loaded = load(dir.path(), event.updated_ms);
         assert_eq!(
             loaded
                 .iter()
@@ -1498,12 +1441,11 @@ mod tests {
         e.detail = "Turn complete · ready for you".into();
         e.updated_ms += 1;
         assert!(append(dir.path(), "hook", &e).unwrap());
-        let loaded = load(dir.path(), &e.server, e.updated_ms);
+        let loaded = load(dir.path(), e.updated_ms);
         assert_eq!(loaded.len(), 3);
         assert_eq!(loaded[0].activity(), Activity::Completed);
         assert_eq!(loaded[1].activity(), Activity::Input);
-        assert!(load(dir.path(), "/tmp/other-socket,456,789", e.updated_ms).is_empty());
-        assert!(load(dir.path(), &e.server, e.updated_ms + MAX_AGE_MS + 1).is_empty());
+        assert!(load(dir.path(), e.updated_ms + MAX_AGE_MS + 1).is_empty());
     }
     #[test]
     fn journals_bound_retention_and_ignore_damaged_files() {
@@ -1529,7 +1471,7 @@ mod tests {
             }
         }
         fs::write(dir.path().join("broken.json"), b"{partial").unwrap();
-        let loaded = load(dir.path(), &e.server, e.updated_ms);
+        let loaded = load(dir.path(), e.updated_ms);
         assert_eq!(loaded.len(), JOURNAL_LIMIT);
         assert_eq!(loaded[0].updated_ms, e.updated_ms);
     }
@@ -1543,8 +1485,9 @@ mod tests {
         archived.process_start = crate::codex::process_start(archived.pid);
         let (prefix, _) = archived.server.rsplit_once(',').unwrap();
         archived.server = format!("{prefix},previous-boot");
+        archived.boot = "previous-boot".into();
         append(dir.path(), "hook", &archived).unwrap();
-        let entries = refresh_from(dir.path(), &current.server, &[], 10, archived.updated_ms);
+        let entries = refresh_from(dir.path(), &[], &[], 10, archived.updated_ms);
         assert_eq!(entries.len(), 1);
         assert!(entries[0].exited);
         assert!(entries[0].process_exited());
@@ -1552,20 +1495,18 @@ mod tests {
         assert_eq!(entries[0].project, archived.project);
         assert_eq!(entries[0].tab, archived.tab);
         delete_from(dir.path(), &entries[0]).unwrap();
-        assert!(refresh_from(dir.path(), &current.server, &[], 10, archived.updated_ms).is_empty());
+        assert!(refresh_from(dir.path(), &[], &[], 10, archived.updated_ms).is_empty());
 
         let mut legacy = current.clone();
         legacy.pid = std::process::id();
         legacy.process_start = crate::codex::process_start(legacy.pid);
         legacy.server = legacy.server.rsplit_once(',').unwrap().0.to_owned();
+        legacy.boot = "legacy-boot".into();
         assert!(append(dir.path(), "observed", &legacy).unwrap());
-        let entries = refresh_from(dir.path(), &current.server, &[], 10, legacy.updated_ms);
+        let entries = refresh_from(dir.path(), &[], &[], 10, legacy.updated_ms);
         assert_eq!(entries.len(), 1);
         assert!(entries[0].exited && entries[0].process_exited());
         assert_eq!(entries[0].server, legacy.server);
-        assert!(
-            refresh_from(dir.path(), "/tmp/other,123,99", &[], 10, legacy.updated_ms).is_empty()
-        );
     }
 
     #[test]
@@ -1593,7 +1534,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let current = entry();
         let mut archived = current.clone();
-        archived.scope = Some(current.namespace().into());
+        archived.boot = "retired-boot".into();
         archived.server = "/tmp/retired-server,123,99".into();
         archived.provider = "omp".into();
         archived.pid = std::process::id();
@@ -1636,22 +1577,15 @@ mod tests {
                 cwd: String::new(),
             }],
         };
-        let observed = live_entries(&current.server, std::slice::from_ref(&pane));
+        let observed = live_entries(std::slice::from_ref(&pane), &[]);
         assert!(observed[0].matches_pane(&pane));
         let mut colliding = pane.clone();
         colliding.server = archived.server.clone();
         assert!(!observed[0].matches_pane(&colliding));
-        let entries = refresh_from(
-            dir.path(),
-            &current.server,
-            &[pane],
-            10,
-            archived.updated_ms + 1,
-        );
+        let entries = refresh_from(dir.path(), &[pane], &[], 10, archived.updated_ms + 1);
         assert_eq!(entries.len(), 1);
         assert!(!entries[0].exited);
         assert_eq!(entries[0].server, current.server);
-        assert_eq!(entries[0].namespace(), current.namespace());
         assert_eq!(entries[0].pane, "%9");
         assert_eq!(entries[0].tmux_session, "$7");
         assert_eq!(entries[0].project, "restored project");
@@ -1689,7 +1623,7 @@ mod tests {
         linked.tmux_session = "$2".into();
         append(dir.path(), "hook", &linked).unwrap();
         for _ in 0..2 {
-            let entries = refresh_from(dir.path(), &resumed.server, &[], 10, resumed.updated_ms);
+            let entries = refresh_from(dir.path(), &[], &[], 10, resumed.updated_ms);
             assert_eq!(entries.len(), 1);
             let archived = &entries[0];
             assert!(archived.exited);
@@ -1711,12 +1645,12 @@ mod tests {
         current.pid = std::process::id();
         current.process_start = crate::codex::process_start(current.pid);
         append(dir.path(), "hook", &current).unwrap();
-        assert!(refresh_from(dir.path(), &current.server, &[], 10, current.updated_ms).is_empty());
+        assert!(refresh_from(dir.path(), &[], &[], 10, current.updated_ms).is_empty());
         let mut previous = current.clone();
         previous.process_start = "0".into();
         previous.session_id = "previous-conversation".into();
         append(dir.path(), "observed", &previous).unwrap();
-        let entries = refresh_from(dir.path(), &current.server, &[], 10, current.updated_ms);
+        let entries = refresh_from(dir.path(), &[], &[], 10, current.updated_ms);
         assert_eq!(entries.len(), 1);
         assert!(entries[0].exited);
         assert_eq!(entries[0].session_id, previous.session_id);
@@ -1740,7 +1674,7 @@ mod tests {
         latest.process_start = "100".into();
         latest.updated_ms += 1;
         append(dir.path(), "hook", &latest).unwrap();
-        let archived = refresh_from(dir.path(), &latest.server, &[], 10, latest.updated_ms);
+        let archived = refresh_from(dir.path(), &[], &[], 10, latest.updated_ms);
         delete_from(dir.path(), &archived[0]).unwrap();
         assert!(!append(dir.path(), "observed", &latest).unwrap());
         assert!(!append(dir.path(), "hook", &previous).unwrap());
@@ -1750,20 +1684,20 @@ mod tests {
             serde_json::to_vec(&[latest.clone(), previous]).unwrap(),
         )
         .unwrap();
-        assert!(refresh_from(dir.path(), &latest.server, &[], 10, latest.updated_ms).is_empty());
+        assert!(refresh_from(dir.path(), &[], &[], 10, latest.updated_ms).is_empty());
         assert_eq!(fs::read(&transcript).unwrap(), b"private conversation");
         // A genuinely new process is not permanently banned from this conversation.
         latest.pid -= 1;
         latest.process_start = "101".into();
         latest.updated_ms += 1;
         assert!(append(dir.path(), "hook", &latest).unwrap());
-        let entries = refresh_from(dir.path(), &latest.server, &[], 10, latest.updated_ms);
+        let entries = refresh_from(dir.path(), &[], &[], 10, latest.updated_ms);
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].pid, latest.pid);
         // Past both the fixture's bumped times and the tombstone's own clock.
         let next_week =
             chrono::Utc::now().timestamp_millis().max(latest.updated_ms) + MAX_AGE_MS + 1;
-        assert!(load(dir.path(), &latest.server, next_week).is_empty());
+        assert!(load(dir.path(), next_week).is_empty());
         assert!(deleted(dir.path()).unwrap().is_empty());
     }
 }

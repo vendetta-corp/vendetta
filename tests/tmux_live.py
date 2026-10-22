@@ -17,6 +17,8 @@ import termios
 import time
 import zlib
 
+BOOT = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--kitty", action="store_true", help="Check Kitty graphics passthrough and cleanup")
 parser.add_argument("--binary", type=Path, default=Path.home() / ".local/bin/muxscope")
@@ -245,7 +247,7 @@ for count in range(900):
         history_pid = int(tmux("display-message", "-p", "-t", fixture, "#{pane_pid}"))
         history_start = Path(f"/proc/{history_pid}/stat").read_text().rsplit(")", 1)[1].split()[19]
         tmux("select-pane", "-t", fixture, "-T", "History live fixture")
-        history_entry = dict(server=history_server,
+        history_entry = dict(boot=BOOT, server=history_server,
             pane=fixture, tmux_session=tmux("display-message", "-p", "-t", fixture, "#{session_id}"), provider="codex", pid=history_pid, process_start=history_start, session_id="history-fixture",
             state="input", detail="Question needs an answer", updated_ms=int(time.time() * 1000),
             title="History live fixture", project=SESSION, tab="fixture")

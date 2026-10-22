@@ -13,6 +13,8 @@ import tempfile
 import termios
 import time
 
+BOOT = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--socket')
 parser.add_argument('--binary', type=Path, default=Path(__file__).resolve().parents[1] / 'target/release/muxscope')
@@ -118,7 +120,7 @@ with open(sys.argv[1], "ab", buffering=0) as log:
         entries = []
         for i, pane in enumerate([first, second]):
             pid = int(tmux('display-message', '-p', '-t', pane, '#{pane_pid}'))
-            entries.append(dict(server=server, pane=pane, tmux_session=tmux('display-message', '-p', '-t', pane, '#{session_id}'),
+            entries.append(dict(boot=BOOT, server=server, pane=pane, tmux_session=tmux('display-message', '-p', '-t', pane, '#{session_id}'),
                                 provider='codex', pid=pid, process_start=start(pid), session_id='fixture', state='input',
                                 detail='Question needs an answer', updated_ms=now-i*1000, title='Input ' + ('first' if i == 0 else 'second'), project=name, tab=str(i)))
             update_agent(entries[-1])

@@ -28,8 +28,7 @@ pub(crate) fn directory() -> PathBuf {
 
 pub(crate) fn conversation(entry: &Entry) -> String {
     crate::mcp_control::conversation_key(
-        &entry.server,
-        entry.namespace(),
+        &entry.boot,
         &entry.provider,
         entry.pid,
         &entry.process_start,
@@ -117,12 +116,12 @@ pub(crate) fn list(directory: &Path) -> Result<Vec<Request>> {
                             .bytes()
                             .all(|byte| byte.is_ascii_digit() || byte == b'-')
                         && request.entry.pid > 0
-                        && !request.entry.server.is_empty()
+                        && !request.entry.boot.is_empty()
                         && !request.entry.process_start.is_empty()
                         && request.conversation_key == conversation(&request.entry)
                         && request.process_key
                             == crate::mcp_control::process_key(
-                                &request.entry.server,
+                                &request.entry.boot,
                                 &request.entry.provider,
                                 request.entry.pid,
                                 &request.entry.process_start
@@ -232,7 +231,7 @@ pub(crate) fn topics(directory: &Path, entry: &Entry) -> Result<Vec<TopicRef>> {
     };
     let conversation = conversation(entry);
     let process = crate::mcp_control::process_key(
-        &entry.server,
+        &entry.boot,
         &entry.provider,
         entry.pid,
         &entry.process_start,
@@ -294,7 +293,7 @@ pub(crate) fn prepare(
     // Validate the whole confirmation before writing any authority.
     for (entry, confirmed) in entries {
         ensure!(
-            entry.pid > 0 && !entry.server.is_empty() && !entry.process_start.is_empty(),
+            entry.pid > 0 && !entry.boot.is_empty() && !entry.process_start.is_empty(),
             "Conversation has incomplete process identity"
         );
         ensure!(
@@ -318,7 +317,7 @@ pub(crate) fn prepare(
                 entry: entry.clone(),
                 conversation_key: conversation(entry),
                 process_key: crate::mcp_control::process_key(
-                    &entry.server,
+                    &entry.boot,
                     &entry.provider,
                     entry.pid,
                     &entry.process_start,
@@ -342,8 +341,8 @@ mod tests {
 
     fn entry() -> Entry {
         Entry {
+            boot: muxscope_ui_common::process::boot_id().into(),
             server: "/tmp/owned-socket".into(),
-            scope: None,
             managed: false,
             pane: "%1".into(),
             tmux_session: "$1".into(),
@@ -372,7 +371,7 @@ mod tests {
         fs::write(&path, serde_json::to_vec(&serde_json::json!({
             "platform": "telegram", "account": "100", "owner": "200", "topics": [{
                 "conversation_key": conversation(entry),
-                "process_key": crate::mcp_control::process_key(&entry.server, &entry.provider, entry.pid, &entry.process_start),
+                "process_key": crate::mcp_control::process_key(&entry.boot, &entry.provider, entry.pid, &entry.process_start),
                 "destination": {"channel":"200", "thread":thread}, "deleted":false
             }]
         })).unwrap()).unwrap();
@@ -418,7 +417,6 @@ mod tests {
         checkpoint(root.path(), &original, "10");
         let confirmed = topics(root.path(), &original).unwrap();
         let mut resumed = original.clone();
-        resumed.scope = Some(original.namespace().into());
         resumed.server = "/tmp/private-socket".into();
         resumed.pid += 1;
         resumed.process_start = "200".into();

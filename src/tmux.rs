@@ -291,10 +291,10 @@ fn process_launch_path(server: &str, pid: u32, start: &str) -> Result<PathBuf> {
     )))
 }
 
-fn conversation_launch_path(server: &str, provider: &str, session: &str) -> Result<PathBuf> {
+fn conversation_launch_path(provider: &str, session: &str) -> Result<PathBuf> {
     Ok(resume_store()?.join(format!(
         "conversation-{}.json",
-        launch_key(&[crate::history::server_namespace(server), provider, session])
+        launch_key(&[provider, session])
     )))
 }
 
@@ -452,7 +452,7 @@ impl Tmux {
                 &saved,
             )?;
             save_launch_value(
-                &conversation_launch_path(entry.namespace(), &entry.provider, &entry.session_id)?,
+                &conversation_launch_path(&entry.provider, &entry.session_id)?,
                 &saved,
             )?;
         }
@@ -781,7 +781,10 @@ impl Tmux {
         let socket_and_pid = self.call(&["display-message", "-p", "#{socket_path},#{pid}"])?;
         let server = crate::history::server_identity(socket_and_pid.trim());
         ensure!(
-            !server.is_empty() && crate::history::server_namespace(&server) == entry.namespace(),
+            !server.is_empty()
+                && (entry.server.is_empty()
+                    || crate::history::server_namespace(&server)
+                        == crate::history::server_namespace(&entry.server)),
             "This history belongs to a different tmux socket"
         );
         let sessions = self.call(&["list-sessions", "-F", "#{session_id}\x1f#{session_name}"])?;
@@ -839,7 +842,10 @@ impl Tmux {
                 .to_owned(),
         };
         ensure!(
-            !server.is_empty() && crate::history::server_namespace(&server) == entry.namespace(),
+            !server.is_empty()
+                && (entry.server.is_empty()
+                    || crate::history::server_namespace(&server)
+                        == crate::history::server_namespace(&entry.server)),
             "This history belongs to a different tmux socket"
         );
         let guard = ResumeGuard::acquire(self, &entry.provider, &entry.session_id)?;
@@ -919,58 +925,39 @@ impl Tmux {
             .map(|id| ResumeGuard::acquire(self, provider.as_str(), id))
             .transpose()?;
         let destination = LaunchDestination::New { name: session };
-        if let Some(id) = session_id {
-            let server = if self.server_running()? {
-                crate::history::server_identity(
-                    self.call(&["display-message", "-p", "#{socket_path},#{pid}"])?
-                        .trim(),
-                )
-            } else {
-                self.socket.to_str().context("Non-UTF8 socket")?.to_owned()
-            };
-            if let Some(saved) = read_private_json::<SavedLaunch>(&conversation_launch_path(
-                &server,
+        if let Some(id) = session_id
+            && let Some(saved) =
+                read_private_json::<SavedLaunch>(&conversation_launch_path(provider.as_str(), id)?)?
+        {
+            ensure!(
+                provider == saved.provider
+                    && saved.session.as_deref() == Some(id)
+                    && saved.cwd == cwd,
+                "Scheduled resume differs from original launch"
+            );
+            saved.validate_profile(crate::session_profiles::lookup(
                 provider.as_str(),
                 id,
-            )?)? {
-                ensure!(
-                    provider == saved.provider
-                        && saved.session.as_deref() == Some(id)
-                        && saved.cwd == cwd,
-                    "Scheduled resume differs from original launch"
-                );
-                saved.validate_profile(crate::session_profiles::lookup(
-                    &server,
-                    provider.as_str(),
-                    id,
-                    None,
-                )?)?;
-                let mut command: Vec<_> = saved.command.iter().map(String::as_str).collect();
-                let base_len = command.len();
-                command.extend_from_slice(arguments);
-                validate_launch(cwd, &command)?;
-                let guard = guard.as_ref().context("Missing resume guard")?;
-                let receipt = self.remember_launch(
-                    provider.as_str(),
-                    cwd,
-                    destination,
-                    &command,
-                    base_len,
-                    Some(guard),
-                )?;
-                guard.record(self, &receipt)?;
-                return Ok(receipt);
-            }
+                None,
+            )?)?;
+            let mut command: Vec<_> = saved.command.iter().map(String::as_str).collect();
+            let base_len = command.len();
+            command.extend_from_slice(arguments);
+            validate_launch(cwd, &command)?;
+            let guard = guard.as_ref().context("Missing resume guard")?;
+            let receipt = self.remember_launch(
+                provider.as_str(),
+                cwd,
+                destination,
+                &command,
+                base_len,
+                Some(guard),
+            )?;
+            guard.record(self, &receipt)?;
+            return Ok(receipt);
         }
         let profile = session_id
-            .map(|id| {
-                crate::session_profiles::lookup(
-                    self.socket.to_str().context("Non-UTF8 tmux socket")?,
-                    provider.as_str(),
-                    id,
-                    None,
-                )
-            })
+            .map(|id| crate::session_profiles::lookup(provider.as_str(), id, None))
             .transpose()?
             .flatten();
         let executable = provider_executable(provider, Path::new(cwd))?;
@@ -1059,7 +1046,7 @@ impl Tmux {
         let executable = provider_executable(provider, Path::new(cwd))?;
         // Persist before any launch side effect. A lost receipt must never erase
         // the launch contract; the inherited marker is recorded by lifecycle discovery.
-        let token = crate::session_profiles::prepare(&self.socket, profile)?;
+        let token = crate::session_profiles::prepare(profile)?;
         let environment = format!("{}={token}", crate::session_profiles::MARKER);
         let mut command = Vec::with_capacity(
             4 + policy.environment.len() + policy.arguments.len() + arguments.len(),
@@ -2235,7 +2222,7 @@ pub(crate) mod tests {
     fn exited_entry(cwd: &Path) -> crate::history::Entry {
         crate::history::Entry {
             server: "fixture".into(),
-            scope: None,
+            boot: muxscope_ui_common::process::boot_id().into(),
             managed: false,
             pane: "%1".into(),
             tmux_session: "$1".into(),

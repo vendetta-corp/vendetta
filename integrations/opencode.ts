@@ -6,7 +6,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import type { Plugin } from "@opencode-ai/plugin";
-import { createInteractiveBridge, preflightRejection, rejection } from "./.muxscope/interactive.ts";
+import { createInteractiveBridge, logicalProject, preflightRejection, rejection } from "./.muxscope/interactive.ts";
 import type { Identity, InteractiveBridge, Question, Request } from "./.muxscope/interactive.ts";
 import type { QuestionRequest, OpencodeClient, OpencodeClientConfig } from "@opencode-ai/sdk/v2/client";
 
@@ -309,13 +309,15 @@ const muxscope: Plugin = async ({ client, directory }) => {
   }
 
   function journal(signal: Signal) {
-    if (!tmuxIdentity) return;
-    const signature = `${tmuxIdentity.server}:${tmuxIdentity.pane}:${signal.session_id}:${signal.activity}`;
+    let boot = "";
+    try { boot = readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim(); } catch { /* Unknown boot. */ }
+    if (!boot) return;
+    const signature = `${tmuxIdentity?.server}:${tmuxIdentity?.pane}:${signal.session_id}:${signal.activity}`;
     if (signature === historyLast) return;
-    let project = "", tab = "", title = "";
+    let project = tmuxIdentity ? "" : logicalProject(process.cwd()), tab = "", title = "";
     let managed = false;
-    const socket = tmuxIdentity.server.split(",").slice(0, -3).join(",");
-    try {
+    if (tmuxIdentity) try {
+      const socket = tmuxIdentity.server.split(",").slice(0, -3).join(",");
       const location = execFileSync("tmux", ["-S", socket, "display-message", "-p",
         "-t", `${tmuxIdentity.tmux_session}:.${tmuxIdentity.pane}`,
         "#{session_id}\x1f#{pane_id}\x1f#{session_name}\x1f#{window_index}: #{window_name}\x1f#{pane_title}\x1f#{pane_pid}\x1f#{@muxscope_agents}\x1f#{@muxscope_launch}"],
@@ -334,7 +336,8 @@ const muxscope: Plugin = async ({ client, directory }) => {
       const saved = JSON.parse(readFileSync(file, "utf8"));
       if (Array.isArray(saved)) entries = saved.slice(-255);
     } catch { /* First event or damaged history. */ }
-    entries.push({ ...signal, ...tmuxIdentity, managed, title, project, tab, cwd: process.cwd() });
+    const placement = tmuxIdentity ?? { server: "", pane: "", tmux_session: "" };
+    entries.push({ ...signal, boot, ...placement, managed, title, project, tab, cwd: process.cwd() });
     atomic(file, entries);
     historyLast = signature;
   }

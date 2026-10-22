@@ -48,7 +48,6 @@ pub(crate) fn arguments(profile: &Profile) -> Result<Vec<String>> {
 #[serde(deny_unknown_fields)]
 struct Snapshot {
     token: String,
-    socket: String,
     provider: String,
     profile: Profile,
     sessions: Vec<String>,
@@ -143,15 +142,14 @@ impl Store {
             ensure!(
                 token_valid(&snapshot.token)
                     && tokens.insert(&snapshot.token)
-                    && snapshot.provider == snapshot.profile.provider.as_str()
-                    && Path::new(&snapshot.socket).is_absolute(),
+                    && snapshot.provider == snapshot.profile.provider.as_str(),
                 "Invalid session profile snapshot identity"
             );
             snapshot.profile.validate()?;
             for session in &snapshot.sessions {
                 ensure!(
                     crate::providers::safe_session_id(session)
-                        && sessions.insert((&snapshot.socket, &snapshot.provider, session)),
+                        && sessions.insert((&snapshot.provider, session)),
                     "Invalid session profile binding"
                 );
             }
@@ -190,12 +188,8 @@ impl Store {
         result
     }
 
-    fn prepare(&mut self, socket: &str, profile: &Profile) -> Result<String> {
+    fn prepare(&mut self, profile: &Profile) -> Result<String> {
         profile.validate()?;
-        ensure!(
-            Path::new(socket).is_absolute(),
-            "Profile launch requires an absolute socket identity"
-        );
         ensure!(
             self.snapshots.len() < LIMIT,
             "Session profile snapshot capacity reached; refusing an untracked launch"
@@ -206,7 +200,6 @@ impl Store {
         ensure!(token_valid(&token), "Invalid snapshot token");
         self.snapshots.push(Snapshot {
             token: token.clone(),
-            socket: socket.into(),
             provider: profile.provider.as_str().into(),
             profile: profile.clone(),
             sessions: Vec::new(),
@@ -217,7 +210,6 @@ impl Store {
 
     fn bind(
         &mut self,
-        socket: &str,
         provider: &str,
         session: &str,
         token: &str,
@@ -233,7 +225,7 @@ impl Store {
         let index = self
             .snapshots
             .iter()
-            .position(|s| s.token == token && s.socket == socket && s.provider == provider)
+            .position(|s| s.token == token && s.provider == provider)
             .context("Required launch profile snapshot is missing; refusing default restore")?;
         let snapshot = &self.snapshots[index];
         ensure!(
@@ -241,8 +233,7 @@ impl Store {
             "Session profiles are immutable after launch"
         );
         ensure!(
-            !self.snapshots.iter().any(|s| s.socket == socket
-                && s.provider == provider
+            !self.snapshots.iter().any(|s| s.provider == provider
                 && s.token != token
                 && s.sessions.iter().any(|id| id == session)),
             "Conversation already has a different launch profile"
@@ -279,8 +270,8 @@ fn directory() -> PathBuf {
     crate::hooks::directory().join("session-profiles")
 }
 
-pub(crate) fn prepare(socket: &Path, profile: &Profile) -> Result<String> {
-    Store::open(&directory())?.prepare(socket.to_str().context("Non-UTF8 tmux socket")?, profile)
+pub(crate) fn prepare(profile: &Profile) -> Result<String> {
+    Store::open(&directory())?.prepare(profile)
 }
 
 /// A profile is reusable; its token and lifetime-specific server are not.
@@ -304,24 +295,16 @@ pub(crate) fn verify_launch(
 }
 
 pub(crate) fn bind(
-    server: &str,
     provider: &str,
     session: &str,
     token: &str,
     expected: Option<&Profile>,
 ) -> Result<Profile> {
-    Store::open(&directory())?.bind(
-        crate::history::server_namespace(server),
-        provider,
-        session,
-        token,
-        expected,
-    )
+    Store::open(&directory())?.bind(provider, session, token, expected)
 }
 
 pub(crate) fn restore(entry: &crate::history::Entry) -> Result<Option<(String, Profile)>> {
     lookup(
-        entry.namespace(),
         &entry.provider,
         &entry.session_id,
         entry.session_profile_id.as_deref(),
@@ -329,14 +312,13 @@ pub(crate) fn restore(entry: &crate::history::Entry) -> Result<Option<(String, P
 }
 
 pub(crate) fn lookup(
-    server: &str,
     provider: &str,
     session: &str,
     marker: Option<&str>,
 ) -> Result<Option<(String, Profile)>> {
     let saved_marker = marker
         .is_none()
-        .then(|| crate::history::session_profile_marker(server, provider, session))
+        .then(|| crate::history::session_profile_marker(provider, session))
         .flatten();
     let marker = marker.or(saved_marker.as_deref());
     let dir = directory();
@@ -349,21 +331,16 @@ pub(crate) fn lookup(
         "Session profile metadata is missing; refusing default restore"
     );
     let mut store = Store::open(&dir)?;
-    let socket = crate::history::server_namespace(server);
     let token = marker.map(str::to_owned).or_else(|| {
         store
             .snapshots
             .iter()
-            .find(|s| {
-                s.socket == socket
-                    && s.provider == provider
-                    && s.sessions.iter().any(|id| id == session)
-            })
+            .find(|s| s.provider == provider && s.sessions.iter().any(|id| id == session))
             .map(|s| s.token.clone())
     });
     token
         .map(|token| {
-            let profile = store.bind(socket, provider, session, &token, None)?;
+            let profile = store.bind(provider, session, &token, None)?;
             Ok((token, profile))
         })
         .transpose()
@@ -433,35 +410,24 @@ mod tests {
         };
         let token = {
             let mut store = Store::open(&root).unwrap();
-            let token = store.prepare("/tmp/socket", &p).unwrap();
-            assert!(
-                store
-                    .bind("/tmp/socket", "omp", "session", &token, Some(&p))
-                    .is_err()
-            );
+            let token = store.prepare(&p).unwrap();
+            assert!(store.bind("omp", "session", &token, Some(&p)).is_err());
             let changed = Profile {
                 model: Some("opus".into()),
                 ..p.clone()
             };
             assert!(
                 store
-                    .bind("/tmp/socket", "claude", "session", &token, Some(&changed))
+                    .bind("claude", "session", &token, Some(&changed))
                     .is_err()
             );
             assert!(store.snapshots[0].sessions.is_empty());
-            store
-                .bind("/tmp/socket", "claude", "session", &token, Some(&p))
-                .unwrap();
+            store.bind("claude", "session", &token, Some(&p)).unwrap();
             token
         };
         let mut store = Store::open(&root).unwrap();
         assert_eq!(
-            arguments(
-                &store
-                    .bind("/tmp/socket", "claude", "session", &token, None)
-                    .unwrap()
-            )
-            .unwrap(),
+            arguments(&store.bind("claude", "session", &token, None).unwrap()).unwrap(),
             arguments(&p).unwrap()
         );
     }
@@ -498,52 +464,25 @@ mod tests {
         let p = profile();
         let token = {
             let mut store = Store::open(&root).unwrap();
-            let token = store.prepare("/tmp/socket", &p).unwrap();
-            assert!(
-                store
-                    .bind("/tmp/other", "omp", "session", &token, None)
-                    .is_err()
-            );
-            assert!(
-                store
-                    .bind("/tmp/socket", "codex", "session", &token, None)
-                    .is_err()
-            );
+            let token = store.prepare(&p).unwrap();
+            assert!(store.bind("codex", "session", &token, None).is_err());
             let mut changed = p.clone();
             changed.tools = Some(vec![]);
             assert!(
                 store
-                    .bind("/tmp/socket", "omp", "session", &token, Some(&changed))
+                    .bind("omp", "session", &token, Some(&changed))
                     .is_err()
             );
             assert!(store.snapshots[0].sessions.is_empty());
-            assert_eq!(
-                store
-                    .bind("/tmp/socket", "omp", "session", &token, Some(&p))
-                    .unwrap(),
-                p
-            );
+            assert_eq!(store.bind("omp", "session", &token, Some(&p)).unwrap(), p);
             token
         };
         let mut store = Store::open(&root).unwrap();
-        assert_eq!(
-            store
-                .bind("/tmp/socket", "omp", "session", &token, None)
-                .unwrap(),
-            p
-        );
-        let other = store.prepare("/tmp/socket", &p).unwrap();
-        assert!(
-            store
-                .bind("/tmp/socket", "omp", "session", &other, None)
-                .is_err()
-        );
+        assert_eq!(store.bind("omp", "session", &token, None).unwrap(), p);
+        let other = store.prepare(&p).unwrap();
+        assert!(store.bind("omp", "session", &other, None).is_err());
         assert!(store.snapshots[1].sessions.is_empty());
-        assert!(
-            store
-                .bind("/tmp/socket", "omp", "session", "missing", None)
-                .is_err()
-        );
+        assert!(store.bind("omp", "session", "missing", None).is_err());
     }
 
     #[test]
@@ -552,8 +491,8 @@ mod tests {
         let root = dir.path().join("private");
         let mut store = Store::open(&root).unwrap();
         let p = profile();
-        let token = store.prepare("/tmp/socket", &p).unwrap();
-        let replacement = store.prepare("/tmp/socket", &p).unwrap();
+        let token = store.prepare(&p).unwrap();
+        let replacement = store.prepare(&p).unwrap();
         let server = "/tmp/socket,123,456,aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
         for (live_server, live_token, expected_server, expected_token) in [
             (server, replacement.as_str(), server, token.as_str()),
@@ -579,7 +518,7 @@ mod tests {
             (server, "", server, ""),
         ] {
             let result = verify_launch(live_server, live_token, expected_server, expected_token)
-                .and_then(|()| store.bind("/tmp/socket", "omp", "session", live_token, Some(&p)));
+                .and_then(|()| store.bind("omp", "session", live_token, Some(&p)));
             assert!(result.is_err());
             assert!(
                 store
@@ -589,12 +528,7 @@ mod tests {
             );
         }
         verify_launch(server, &token, server, &token).unwrap();
-        assert_eq!(
-            store
-                .bind("/tmp/socket", "omp", "session", &token, Some(&p))
-                .unwrap(),
-            p
-        );
+        assert_eq!(store.bind("omp", "session", &token, Some(&p)).unwrap(), p);
     }
 
     #[test]
@@ -603,10 +537,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("private");
         {
-            Store::open(&root)
-                .unwrap()
-                .prepare("/tmp/socket", &profile())
-                .unwrap();
+            Store::open(&root).unwrap().prepare(&profile()).unwrap();
         }
         fs::write(root.join("snapshots.json"), b"{").unwrap();
         assert!(Store::open(&root).is_err());

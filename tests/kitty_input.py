@@ -9,6 +9,8 @@ import subprocess
 import tempfile
 import time
 
+BOOT = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--to', required=True, help='Socket address of a running Kitty instance')
 parser.add_argument('--socket', help='Use a live tmux server without changing its settings')
@@ -102,7 +104,7 @@ min_width = 60
         entries = []
         for i, target in enumerate([pane, second]):
             pid = int(tmux('display-message', '-p', '-t', target, '#{pane_pid}'))
-            entries.append(dict(server=server, pane=target, tmux_session=session, provider='codex',
+            entries.append(dict(boot=BOOT, server=server, pane=target, tmux_session=session, provider='codex',
                                 pid=pid, process_start=process_start(pid), session_id='fixture',
                                 state='input', detail='', updated_ms=now-i*1000,
                                 title=f'Input fixture {i}', project=name, tab=str(i)))

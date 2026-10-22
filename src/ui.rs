@@ -105,14 +105,13 @@ fn archive_location(
 ) -> Option<(String, u32)> {
     if !entry.exited
         || entry.project.is_empty()
-        || !crate::history::same_server(entry.namespace(), server)
+        || (!entry.server.is_empty() && !crate::history::same_server(&entry.server, server))
     {
         return None;
     }
     let index = entry.tab.split_once(':')?.0.parse::<u32>().ok()?;
     let project_panes = panes.iter().filter(|pane| pane.project() == entry.project);
     if !entry.managed
-        && entry.scope.is_none()
         && project_panes.clone().any(|pane| {
             pane.managed_project.is_none()
                 && pane.window_index == index
@@ -408,7 +407,7 @@ impl Deletion {
             }
             pid = *parent;
         }
-        let live = crate::history::live_entries(&self.server, &panes);
+        let live = crate::history::live_entries(&panes, &[]);
         let mut expected: Vec<_> = self
             .entries
             .iter()
@@ -904,8 +903,8 @@ impl App {
                     Some(crate::history::Entry {
                         project: row.label.clone(),
                         cwd: pane.cwd.clone(),
+                        boot: muxscope_ui_common::process::boot_id().to_owned(),
                         server: self.server.clone(),
-                        scope: None,
                         managed: false,
                         pane: String::new(),
                         tmux_session: String::new(),
@@ -1359,9 +1358,7 @@ impl App {
                     .get(&project_keys[p.project()])
                     .is_some_and(|entries| {
                         entries.iter().any(|(index, archive)| {
-                            *index == p.window_index
-                                && !self.history[*archive].managed
-                                && self.history[*archive].scope.is_none()
+                            *index == p.window_index && !self.history[*archive].managed
                         })
                     })
             {
@@ -1926,7 +1923,7 @@ impl App {
             .filter(|pane| scopes.iter().any(|scope| scope.contains(pane)))
             .map(|pane| (Kind::Pane, pane.location()))
             .collect::<Vec<_>>();
-        let mut entries = crate::history::live_entries(&self.server, &self.panes)
+        let mut entries = crate::history::live_entries(&self.panes, &[])
             .into_iter()
             .filter(|entry| {
                 self.panes
@@ -1959,7 +1956,6 @@ impl App {
                 Kind::Session => row.key == session,
                 Kind::Window => row.pane.is_some_and(|pane| {
                     !entry.managed
-                        && entry.scope.is_none()
                         && self.panes[pane].managed_project.is_none()
                         && project_key(self.panes[pane].project(), &self.panes) == session
                         && self.panes[pane].window_index == index
@@ -2728,8 +2724,7 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                     );
                     monitor.refresh(&mut panes);
                     worker_tmux.observe_master_start(&server, &panes);
-                    let history =
-                        crate::history::refresh(&server, &panes, history_config.max_entries);
+                    let history = crate::history::refresh(&panes, &[], history_config.max_entries);
                     Ok((panes, history, server))
                 })
                 .map_err(|e| e.to_string());
@@ -3866,7 +3861,7 @@ mod tests {
     fn activity(pane: &Pane, state: State, time: i64) -> crate::history::Entry {
         crate::history::Entry {
             server: pane.server.clone(),
-            scope: None,
+            boot: muxscope_ui_common::process::boot_id().into(),
             managed: pane.managed_project.is_some(),
             pane: pane.id.clone(),
             tmux_session: pane.session.clone(),
@@ -3990,7 +3985,6 @@ mod tests {
         ordinary.window_index = 0;
         let mut archive = archived(&ordinary);
         archive.managed = true;
-        archive.scope = None;
         archive.tab = "0: Agents".into();
         app.history.push(archive);
         app.panes.push(ordinary);
@@ -4009,44 +4003,6 @@ mod tests {
                 })
                 .unwrap();
             assert!(app.selected_target().is_some());
-            app.kill_mode(false);
-            let Mode::Kill { deletion, .. } = &app.mode else {
-                panic!("missing ordinary-window confirmation");
-            };
-            assert!(deletion.entries.is_empty());
-            app.mode = Mode::Normal;
-        }
-    }
-
-    #[test]
-    fn private_archives_do_not_occupy_ordinary_project_windows() {
-        let mut app = App::new(Config {
-            view: View::All,
-            expand: Expand::Panes,
-            ..Config::default()
-        });
-        app.config.history.enabled = false;
-        app.server = "/tmp/muxscope-test,200,2000".into();
-        let ordinary = panes().remove(0);
-        let mut archive = archived(&ordinary);
-        archive.scope = Some("/tmp/muxscope-test".into());
-        archive.server = "/tmp/private-terminal,300,3000".into();
-        app.history.push(archive);
-        app.panes.push(ordinary);
-        for command in ["fish", "sleep"] {
-            app.panes[0].command = command.into();
-            app.rebuild();
-            assert!(app.rows.iter().any(|row| row.archive == Some(0)));
-            assert!(app.rows.iter().any(|row| {
-                row.kind == Kind::Window && row.pane == Some(0) && row.archive.is_none()
-            }));
-            app.selected = app
-                .rows
-                .iter()
-                .position(|row| {
-                    row.kind == Kind::Window && row.pane == Some(0) && row.archive.is_none()
-                })
-                .unwrap();
             app.kill_mode(false);
             let Mode::Kill { deletion, .. } = &app.mode else {
                 panic!("missing ordinary-window confirmation");

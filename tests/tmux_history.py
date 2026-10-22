@@ -17,6 +17,8 @@ import time
 
 from tmux_mcp import assert_native_launch
 
+BOOT = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+
 ROOT = Path(__file__).resolve().parents[1]
 BINARY = ROOT / "target/release/muxscope"
 SERVER = f"codex-tui-muxscope-history-{os.getpid()}"
@@ -164,7 +166,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
             pid = int(tmux("display-message", "-p", "-t", target, "#{pane_pid}"))
             start = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[19]
             tmux("select-pane", "-t", target, "-T", "History task")
-            entries.append(dict(server=server, pane=target, tmux_session=tmux("display-message", "-p", "-t", target, "#{session_id}"), provider="codex", pid=pid,
+            entries.append(dict(boot=BOOT, server=server, pane=target, tmux_session=tmux("display-message", "-p", "-t", target, "#{session_id}"), provider="codex", pid=pid,
                 process_start=start, session_id=f"fixture-{target.lstrip('%')}", state=state, detail=detail,
                 updated_ms=when, title="History task", project="alpha", tab="editor",
                 cwd=str(workdir), session_file=""))
@@ -396,8 +398,8 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         def topic_checkpoint(agents):
             path = notifications / "messaging-telegram-100-200.json"
             path.write_text(json.dumps(dict(platform="telegram", account="100", owner="200",
-                topics=[dict(conversation_key=lifecycle_key("conversation", socket, entry["provider"], entry["session_id"]),
-                    process_key=lifecycle_key("process", entry["server"], entry["provider"], str(entry["pid"]), entry["process_start"]),
+                topics=[dict(conversation_key=lifecycle_key("conversation", entry["provider"], entry["session_id"]),
+                    process_key=lifecycle_key("process", entry["boot"], entry["provider"], str(entry["pid"]), entry["process_start"]),
                     destination=dict(channel="200", thread=str(topic)), deleted=False) for entry, topic in agents])))
             path.chmod(0o600)
 
@@ -570,7 +572,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
             # Hook metadata may be sparse after restore. The same conversation
             # must have one live row, rather than the old PID plus the new PID.
             live = {**archived, "pid": launch["pid"], "pane": launch["pane"],
-                    "server": launch["server_key"], "scope": socket,
+                    "server": launch["server_key"],
                     "tmux_session": destination, "updated_ms": now + 10000 + index,
                     "process_start": Path(f'/proc/{launch["pid"]}/stat').read_text().rsplit(")", 1)[1].split()[19],
                     "cwd": "", "session_file": ""}
