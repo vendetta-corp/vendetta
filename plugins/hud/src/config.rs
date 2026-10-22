@@ -87,11 +87,11 @@ pub fn load(explicit: Option<&Path>) -> Result<Loaded> {
         hud.min_width >= 24 && hud.min_height >= 8,
         "plugins.hud.min_width must be at least 24 and plugins.hud.min_height at least 8"
     );
-    let socket = file
-        .master
-        .socket
-        .filter(|path| path.is_absolute())
-        .ok_or_else(|| anyhow::anyhow!("master.socket must be an absolute tmux socket path"))?;
+    let socket = file.master.tmux_socket();
+    anyhow::ensure!(
+        socket.is_absolute(),
+        "master.socket must be an absolute tmux socket path"
+    );
     Ok(Loaded {
         icons: file.icons.unwrap_or(Icons::Auto),
         socket,

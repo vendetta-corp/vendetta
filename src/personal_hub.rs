@@ -41,15 +41,11 @@ pub(crate) fn load_config() -> Result<Config> {
 }
 
 pub(crate) fn ensure_socket(config: &Config, socket: &std::path::Path) -> Result<()> {
-    let configured = config
-        .master
-        .socket
-        .as_deref()
-        .context("Missing configured hub socket")?;
+    let configured = config.master.tmux_socket();
     let resolve =
         |path: &std::path::Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
     ensure!(
-        resolve(configured) == resolve(socket),
+        resolve(&configured) == resolve(socket),
         "Personal hub is scoped to its configured master socket"
     );
     Ok(())
@@ -96,7 +92,7 @@ pub fn reminder_status(
     key: &str,
 ) -> Result<Option<String>> {
     ensure_socket(config, socket)?;
-    let snapshot = crate::scheduling::snapshot(socket)?;
+    let snapshot = crate::scheduling::snapshot()?;
     Ok(snapshot.records.into_iter().find_map(|record| {
         let hub = record.schedule.hub?;
         if hub.vault == config.personal_hub.vault
@@ -115,7 +111,7 @@ pub fn reminder_status(
 pub fn mark_reminders(socket: &std::path::Path, keys: &[String], status: &str) -> Result<()> {
     let config = load_config()?;
     ensure_socket(&config, socket)?;
-    crate::scheduling::hub_mark(&config, socket, keys, status)
+    crate::scheduling::hub_mark(&config, keys, status)
 }
 pub(crate) fn validate(config: &Config) -> Result<()> {
     let settings = &config.personal_hub;
@@ -135,10 +131,6 @@ pub(crate) fn validate(config: &Config) -> Result<()> {
         ensure!(
             !config.master.project.trim().is_empty(),
             "personal_hub requires master.project"
-        );
-        ensure!(
-            config.master.socket.is_some(),
-            "personal_hub requires master.socket"
         );
     }
     Ok(())

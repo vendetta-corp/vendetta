@@ -135,11 +135,7 @@ pub(crate) struct Server {
 
 impl Server {
     pub(crate) fn start(tmux_socket: PathBuf, supervision: Supervision) -> Result<Self> {
-        Self::bind(
-            muxscope_protocol::socket_path(&tmux_socket)?,
-            tmux_socket,
-            supervision,
-        )
+        Self::bind(muxscope_protocol::socket_path()?, tmux_socket, supervision)
     }
 
     pub(crate) fn path(&self) -> &Path {

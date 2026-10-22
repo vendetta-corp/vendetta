@@ -5,7 +5,7 @@ Description=Muxscope schedule worker
 Type=exec
 # Provider executables are found through PATH; set it to your login PATH, e.g.
 # with a drop-in from `systemctl --user edit muxscope-schedule.service`.
-ExecStart=%h/.local/bin/muxscope --socket /tmp/tmux-%U/default schedule run
+ExecStart=%h/.local/bin/muxscope schedule run
 Restart=always
 RestartSec=5
 # Agents started by schedules live in tmux, not in this unit.

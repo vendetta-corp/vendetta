@@ -33,7 +33,7 @@ install_schedule_service() (
     systemctl --user daemon-reload
     systemctl --user enable muxscope-schedule.service >/dev/null
     # Stop a worker started outside the service so the unit can own the lock.
-    "$HOME/.local/bin/muxscope" --socket "/tmp/tmux-$(id -u)/default" schedule stop >/dev/null || true
+    "$HOME/.local/bin/muxscope" schedule stop >/dev/null || true
     systemctl --user restart muxscope-schedule.service
     printf 'Restarted muxscope-schedule.service on the installed binary.\n'
 )

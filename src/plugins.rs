@@ -94,15 +94,10 @@ pub(crate) fn require(config: &Config, name: &str, socket: &Path) -> Result<()> 
         plugin.enabled,
         "The {name} plugin is disabled by plugins.{name}.enabled in your config"
     );
-    let served = config
-        .master
-        .socket
-        .as_deref()
-        .map(crate::managed::canonical_socket)
-        .transpose()?;
+    let served = crate::managed::canonical_socket(&config.master.tmux_socket())?;
     ensure!(
-        served.as_deref() == Some(socket),
-        "The notification worker serves plugins only for master.socket; run this against that tmux server"
+        served == socket,
+        "The notification worker serves plugins only for its tmux server (master.socket, or tmux's default); run this against that server"
     );
     Ok(())
 }
@@ -133,16 +128,14 @@ pub fn validate(config: &Config) -> Result<()> {
             );
         }
     }
-    if enabled_plugins(config).next().is_some() {
-        ensure!(
-            config
-                .master
-                .socket
-                .as_ref()
-                .is_some_and(|path| path.is_absolute()),
-            "master.socket must be an absolute tmux socket path when plugins are enabled"
-        );
-    }
+    ensure!(
+        config
+            .master
+            .socket
+            .as_ref()
+            .is_none_or(|path| path.is_absolute()),
+        "master.socket must be an absolute tmux socket path"
+    );
     Ok(())
 }
 
@@ -378,8 +371,8 @@ mod tests {
     }
 
     #[test]
-    fn enabled_plugins_need_a_command_and_the_master_socket() {
-        assert!(load("[plugins.messaging]\n").is_err());
+    fn enabled_plugins_need_a_command_and_an_absolute_socket() {
+        load("[plugins.messaging]\n").unwrap();
         assert!(load("[master]\nsocket = 'relative'\n[plugins.messaging]\n").is_err());
         assert!(load("[master]\nsocket = '/tmp/x.sock'\n[plugins.unknown]\n").is_err());
         assert!(

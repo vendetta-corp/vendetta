@@ -167,15 +167,6 @@ pub fn validate(settings: &Settings, master: &muxscope_protocol::Master) -> Resu
     if let Some(speech) = &settings.speech {
         crate::speech::validate(speech)?;
     }
-    if settings.enabled() {
-        ensure!(
-            master
-                .socket
-                .as_ref()
-                .is_some_and(|path| path.is_absolute()),
-            "master.socket must be an absolute tmux socket path"
-        );
-    }
     if let Some(telegram) = &settings.telegram {
         ensure!(
             telegram.owner_id > 0,
@@ -734,9 +725,7 @@ mod tests {
         let (mut settings, mut master) = discord_settings();
         validate(&settings, &master).unwrap();
         master.socket = None;
-        assert!(validate(&settings, &master).is_err());
-        master.socket = Some("relative.sock".into());
-        assert!(validate(&settings, &master).is_err());
+        validate(&settings, &master).unwrap();
         (settings, master) = discord_settings();
         for id in ["0", "-1", "01", "../123", "18446744073709551616"] {
             settings.discord.as_mut().unwrap().channel_id = id.into();

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Control an owned agent that runs in a plain terminal outside every tmux server."""
+"""Control an owned agent in a plain terminal, with no tmux server running."""
 import json
 import os
 from pathlib import Path
@@ -118,7 +118,6 @@ def main():
         received = temp / 'received'
         launcher = temp / 'launcher.py'
         launcher.write_text(LAUNCHER)
-        subprocess.run(['tmux', '-S', socket, 'new-session', '-d'], env=env, check=True, timeout=10)
         pid = None
         rpc = None
         try:
@@ -160,7 +159,7 @@ def main():
                     os.kill(pid, signal.SIGKILL)
                 except ProcessLookupError:
                     pass
-            subprocess.run(['tmux', '-S', socket, 'kill-server'], env=env, capture_output=True, timeout=10)
+            assert not Path(socket).exists(), 'MCP started a tmux server'
 
 
 if __name__ == '__main__':
