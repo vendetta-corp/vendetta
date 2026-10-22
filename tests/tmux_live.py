@@ -25,6 +25,9 @@ parser.add_argument("--binary", type=Path, default=Path.home() / ".local/bin/mux
 args = parser.parse_args()
 BINARY = args.binary
 SESSION = f"codex-tui-muxscope-live-{os.getpid()}"
+# Provider badges in text and Nerd Font form, for whichever agents are live.
+BADGES = ("Codex", "pi", "Claude", "OpenCode", "Gemini", "Aider",
+          "\uec81", "\ue22c", "\U0010eeee", "\uf185", "\uf121", "\uf005", "\uf0ad")
 ENV = {**os.environ, "TERM": "xterm-kitty" if args.kitty else "xterm-256color"}
 ENV.pop("TMUX", None)
 ENV.pop("TMUX_PANE", None)
@@ -114,11 +117,11 @@ with tempfile.TemporaryDirectory(prefix="muxscope-live-") as temp:
         if agents:
             def ready():
                 rows = [line.split("││")[0] for line in screen().splitlines() if "▸" in line or "\ueab6" in line]
-                return rows if any(any(badge in row for badge in ("Codex", "pi", "\uec81", "\ue22c", "\U0010eeee")) for row in rows) else None
+                return rows if any(any(badge in row for badge in BADGES) for row in rows) else None
             rows = wait_for(ready, "live agent rows missing")
             assert all("└" not in row and "\uea85" not in row for row in rows)
             assert any(agent["title"] and any(agent["title"] in row for row in rows) for agent in agents)
-            assert any(any(badge in row[:24] for badge in ("Codex", "pi", "\uec81", "\ue22c", "\U0010eeee")) for row in rows)
+            assert any(any(badge in row[:24] for badge in BADGES) for row in rows)
             assert all("WAITING" not in row and "RUNNING" not in row for row in rows)
         print(f"PASS live server: {len(agents)} agents, default tab depth, provider/status badges beside titles")
 
