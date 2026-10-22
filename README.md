@@ -156,8 +156,9 @@ map --allow-fallback=shifted,ascii alt+a send_text all \x1ba
 
 ## Using the chooser
 
-Press **Alt+S**. Run `muxscope` directly outside tmux to attach your terminal, and
-use `--socket PATH` for another server.
+Press **Alt+S**, or run `muxscope` in any terminal. Agents outside tmux are listed
+too (see [Without tmux](#without-tmux)). Use `--socket PATH` for a tmux server other
+than tmux's default.
 
 The default view lists agents grouped by project, with projects expanded to tabs.
 The project you opened it from is selected, and it stays listed even when it has no
@@ -572,11 +573,14 @@ privileges.
   "mcpServers": {
     "muxscope": {
       "command": "/home/YOU/.local/bin/muxscope",
-      "args": ["--socket", "/absolute/path/to/tmux/socket", "mcp"]
+      "args": ["mcp"]
     }
   }
 }
 ```
+
+It uses tmux's default server, or the one it runs in; add `"--socket", "PATH"` before
+`"mcp"` for another.
 
 Use the installed binary, not a Cargo build path. After an upgrade, the server
 finishes its current request and exits, and clients must reconnect: omp does this
@@ -1010,7 +1014,8 @@ abort = ["Ctrl+c"]
 
 ## How status is detected
 
-- **Mapping:** process ancestry maps each agent to its tmux pane.
+- **Discovery:** agents are found among your processes by provider. Process ancestry
+  places each in its tmux pane; agents outside tmux are grouped by git project.
 - **Status:** integrations write small status records to `~/.local/state/muxscope`.
   A record counts only while its process is alive with the same provider and start
   time, so a reused PID never inherits stale state.
@@ -1022,7 +1027,8 @@ state came from: `hook`, `extension`, `plugin`, `transcript`, or `process`.
 
 If an agent stays unknown, check that its hooks are trusted or its extension or
 plugin is loaded. If a title looks wrong, compare it with
-`tmux list-panes -a -F '#{pane_id} #{pane_title}'`.
+`tmux list-panes -a -F '#{pane_id} #{pane_title}'`. Agents outside tmux take their
+title from the conversation, or else their project name.
 
 ## Development
 
@@ -1037,10 +1043,11 @@ bun install --frozen-lockfile --ignore-scripts
 bun test tests/omp.test.ts tests/opencode.test.ts
 cargo build --release --locked
 python3 tests/tmux_smoke.py      # and the other tests/tmux_*.py suites
+python3 tests/hostless_mcp.py    # agents in a plain terminal, no tmux server
 ```
 
-The terminal tests run on isolated tmux servers with synthetic model and Bot API
-endpoints. They never touch your sessions or real agents. `tests/tmux_live.py`
+The terminal tests run on isolated tmux servers and state directories with
+synthetic model and Bot API endpoints. They never touch your sessions or real agents. `tests/tmux_live.py`
 (add `--kitty` for graphics) checks the installed binary against your running
 server, using its own temporary session and client.
 
