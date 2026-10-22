@@ -118,6 +118,8 @@ master, slave = pty.openpty()
 fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 44, 160, 0, 0))
 client = None
 with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
+    # Schedules and history are per user; keep the user's own out of the fixture.
+    ENV["XDG_STATE_HOME"] = str(Path(temp) / "state")
     config = Path(temp) / "config.toml"
     try:
         tmux("-f", "/dev/null", "new-session", "-d", "-s", "alpha", "-n", "editor", "sleep 300")
