@@ -554,10 +554,13 @@ impl Control {
         Ok((pane, agent))
     }
 
+    /// Where a prompt goes: `None` through the native bridge, else the pinned
+    /// terminal. Slash commands belong to the provider's own input box.
     fn prompt_preflight(
         &mut self,
         id: &str,
         allow_running: bool,
+        command: bool,
     ) -> Result<Option<Target>, InputBlockReason> {
         let (pane, agent) = self
             .writable(id, allow_running)
@@ -586,10 +589,15 @@ impl Control {
             return Err(InputBlockReason::NativeInspection);
         }
         // Pin the terminal, then repeat identity, foreground and state guards.
-        // Claude takes text natively; other providers need a terminal to type in.
+        // Native bridges queue text themselves; other agents need a terminal.
+        let native = agent.provider == Provider::Claude
+            || (!command
+                && inspection
+                    .as_ref()
+                    .is_some_and(|inspection| inspection.text_supported));
         let target = match &pane {
+            _ if native => None,
             Some(pane) => Some(Target::new(pane).map_err(|_| InputBlockReason::Unavailable)?),
-            None if agent.provider == Provider::Claude => None,
             None => return Err(InputBlockReason::NoTerminal),
         };
         let (_, agent) = self
@@ -1252,7 +1260,7 @@ impl Control {
                         || !agent.session_id.is_empty(),
                     "Master conversation is unknown"
                 );
-                self.prompt_preflight(&id, true)?;
+                self.prompt_preflight(&id, true, false)?;
                 let (current, _) = self
                     .master_candidate(&args.project)?
                     .context("Master disappeared before startup confirmation")?;
@@ -1466,7 +1474,7 @@ impl Control {
                 }
                 let mut result = json!({"id":args.id,"text":&text[start..],"truncated":start > 0,"untrusted":true});
                 if args.check_input {
-                    let reason = self.prompt_preflight(&args.id, true).err();
+                    let reason = self.prompt_preflight(&args.id, true, false).err();
                     result["input_ready"] = json!(reason.is_none());
                     result["input_blocked_reason"] = json!(reason);
                 }
@@ -1474,7 +1482,7 @@ impl Control {
             }
             "prepare_agent_messages" => {
                 let args: Id = serde_json::from_value(arguments)?;
-                self.prompt_preflight(&args.id, true)?;
+                self.prompt_preflight(&args.id, true, false)?;
                 let (provider, session_id, conversation, hint) = self.message_target(&args.id)?;
                 let cursor = mcp_messages::prepare_input(
                     &provider,
@@ -1617,7 +1625,11 @@ impl Control {
                         .chars()
                         .any(|c| c.is_control() && c != '\n' && c != '\t');
                 let ready = if valid_text {
-                    self.prompt_preflight(&args.id, !args.require_idle)
+                    self.prompt_preflight(
+                        &args.id,
+                        !args.require_idle,
+                        args.text.trim_start().starts_with('/'),
+                    )
                 } else {
                     Err(InputBlockReason::Unavailable)
                 };
@@ -1632,7 +1644,7 @@ impl Control {
                     }
                 };
                 let (_, agent) = self.resolve(&args.id)?;
-                if agent.provider == Provider::Claude {
+                let Some(target) = target else {
                     let start = &self
                         .agents
                         .get(&args.id)
@@ -1650,11 +1662,6 @@ impl Control {
                         }
                         Err(error) => Err(error),
                     };
-                }
-                let Some(target) = target else {
-                    return Ok(
-                        json!({"id":args.id,"submitted":false,"rejected":true,"reason":InputBlockReason::NoTerminal}),
-                    );
                 };
                 target.submit(&self.tmux, &args.text)?;
                 Ok(json!({"id":args.id,"submitted":true,"completed":false}))

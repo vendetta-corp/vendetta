@@ -243,8 +243,9 @@ the history, next to that project's tmux session if it has one.
 
 - **Enter** raises the agent's terminal window on Hyprland.
 - The preview shows its details instead of the screen.
-- Messaging, MCP, questions, images, Claude prompts, and stopping work as in tmux.
-  Typing into the terminal, `read_agent`, and interrupting need tmux.
+- Messaging, MCP, questions, images, prompts to Claude Code, omp, and OpenCode, and
+  stopping work as in tmux. Codex prompts, slash commands, `read_agent`, and
+  interrupting type into the terminal, so they need tmux.
 - An agent inside a tmux server other than Muxscope's stays unlisted.
 
 To start new agents in a terminal window, set the terminal command. The agent's
