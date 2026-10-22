@@ -115,6 +115,7 @@ pub enum InputBlockReason {
     UnknownState,
     QuestionPending,
     NativeInspection,
+    NoTerminal,
 }
 
 impl InputBlockReason {
@@ -138,6 +139,7 @@ impl InputBlockReason {
                 "A pending question must be answered through its native dialog."
             }
             Self::NativeInspection => "The native question state could not be safely inspected.",
+            Self::NoTerminal => "This agent has no terminal that Muxscope can type into.",
         }
     }
 

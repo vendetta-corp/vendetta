@@ -47,10 +47,6 @@ pub fn is_shell(command: &str) -> bool {
 }
 
 impl Pane {
-    pub fn namespace(&self) -> &str {
-        crate::history::server_namespace(&self.server)
-    }
-
     pub fn location(&self) -> TerminalRef {
         TerminalRef::new(
             self.server.clone(),
@@ -2016,6 +2012,7 @@ pub(crate) mod tests {
             updated_ms: 1,
             source: "hook".into(),
             question_pending: false,
+            cwd: String::new(),
         };
         let mut shell = master_pane();
         shell.active = true;
@@ -2061,6 +2058,7 @@ pub(crate) mod tests {
             updated_ms: 1,
             source: "hook".into(),
             question_pending: false,
+            cwd: String::new(),
         };
         let pane = |id: &str, agent: Option<&Agent>| {
             let mut pane = master_pane();
@@ -2135,6 +2133,7 @@ pub(crate) mod tests {
             detail: String::new(),
             updated_ms: 0,
             source: "hook".into(),
+            cwd: String::new(),
         });
         let processes = [
             (100, (1, "fish".into())),

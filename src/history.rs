@@ -1263,6 +1263,7 @@ mod tests {
                 detail: "Ready".into(),
                 updated_ms: old.updated_ms + 1,
                 source: "extension".into(),
+                cwd: String::new(),
             }],
         };
         assert!(
@@ -1632,6 +1633,7 @@ mod tests {
                 detail: "Ready for a prompt".into(),
                 updated_ms: archived.updated_ms + 1,
                 source: "extension".into(),
+                cwd: String::new(),
             }],
         };
         let observed = live_entries(&current.server, std::slice::from_ref(&pane));

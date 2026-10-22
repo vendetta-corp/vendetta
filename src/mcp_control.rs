@@ -1,5 +1,5 @@
 use crate::{
-    codex::{self, Agent, Monitor, State},
+    codex::{self, Agent, Discovered, Monitor, State},
     history,
     input::Target,
     mcp_messages,
@@ -93,6 +93,8 @@ struct TmuxSession {
 pub struct Control {
     tmux: Tmux,
     monitor: Monitor,
+    /// Agents of the last snapshot that no pane holds.
+    unplaced: Vec<Discovered>,
     agents: HashMap<String, Identity>,
     tmux_sessions: HashMap<String, SessionIdentity>,
     archives: HashMap<String, history::Entry>,
@@ -276,6 +278,7 @@ impl Control {
         Self {
             tmux,
             monitor: Monitor::default(),
+            unplaced: Vec::new(),
             agents: HashMap::new(),
             tmux_sessions: HashMap::new(),
             archives: HashMap::new(),
@@ -321,18 +324,20 @@ impl Control {
     fn snapshot(&mut self) -> Result<(String, Vec<Pane>)> {
         let server = self.tmux.server_key()?;
         let mut panes = self.tmux.panes()?;
-        self.monitor.refresh(&mut panes);
+        self.unplaced = self.monitor.refresh(&mut panes);
         self.tmux.observe_master_start(&server, &panes);
         Ok((server, panes))
     }
 
-    fn identity(pane: &Pane, agent: &Agent) -> Identity {
+    fn identity(server: &str, pane: Option<&Pane>, agent: &Agent) -> Identity {
         Identity {
-            server: pane.server.clone(),
-            namespace: pane.namespace().to_owned(),
-            pane: pane.id.clone(),
-            pane_pid: pane.pid,
-            pane_start: codex::process_start(pane.pid),
+            server: server.to_owned(),
+            namespace: history::server_namespace(server).to_owned(),
+            pane: pane.map(|pane| pane.id.clone()).unwrap_or_default(),
+            pane_pid: pane.map_or(0, |pane| pane.pid),
+            pane_start: pane
+                .map(|pane| codex::process_start(pane.pid))
+                .unwrap_or_default(),
             pid: agent.pid,
             start: codex::process_start(agent.pid),
             provider: agent.provider,
@@ -355,7 +360,7 @@ impl Control {
         id
     }
 
-    fn describe(id: &str, pane: &Pane, agent: &Agent, identity: &Identity) -> Value {
+    fn describe(id: &str, pane: Option<&Pane>, agent: &Agent, identity: &Identity) -> Value {
         let process_key = process_key(
             &identity.server,
             identity.provider.as_str(),
@@ -371,16 +376,32 @@ impl Control {
             &identity.session_id,
         );
         let launch_token = crate::session_profiles::process_marker(agent.pid, &identity.start);
-        json!({"id":id,"provider":agent.provider,"title":agent.title,"state":agent.state,
-            "pid":agent.pid,"session_id":agent.session_id,"conversation_key":conversation_key,
-            "process_key":process_key,"project":pane.project(),"cwd":pane.cwd,"pane":pane.id,
-            "window":pane.window,"updated_ms":agent.updated_ms,"detail":agent.detail,
-            "tmux_session_id":pane.session,
-            "tmux_session_name":pane.session_name,"managed":pane.managed_project.is_some(),
-            "launch_token":launch_token,"server_key":identity.server,
-            "source":agent.source,"question_pending":agent.question_pending,
-            "pane_index":pane.index,"window_index":pane.window_index,
-            "window_name":pane.window_name})
+        let mut described = json!({"id":id,"provider":agent.provider,"title":agent.title,
+            "state":agent.state,"pid":agent.pid,"session_id":agent.session_id,
+            "conversation_key":conversation_key,"process_key":process_key,
+            "project":codex::project(&agent.cwd),"cwd":agent.cwd,"pane":"","window":"",
+            "updated_ms":agent.updated_ms,"detail":agent.detail,"tmux_session_id":"",
+            "tmux_session_name":"","managed":false,"launch_token":launch_token,
+            "server_key":identity.server,"source":agent.source,
+            "question_pending":agent.question_pending,"pane_index":0,"window_index":0,
+            "window_name":""});
+        if let Some(pane) = pane {
+            for (key, value) in [
+                ("project", json!(pane.project())),
+                ("cwd", json!(pane.cwd)),
+                ("pane", json!(pane.id)),
+                ("window", json!(pane.window)),
+                ("tmux_session_id", json!(pane.session)),
+                ("tmux_session_name", json!(pane.session_name)),
+                ("managed", json!(pane.managed_project.is_some())),
+                ("pane_index", json!(pane.index)),
+                ("window_index", json!(pane.window_index)),
+                ("window_name", json!(pane.window_name)),
+            ] {
+                described[key] = value;
+            }
+        }
+        described
     }
 
     fn message_target(&self, id: &str) -> Result<(String, String, String, Option<PathBuf>)> {
@@ -430,13 +451,14 @@ impl Control {
         bail!("Unknown agent handle; call list_agents or list_history first")
     }
 
-    fn resolve(&mut self, id: &str) -> Result<(Pane, Agent)> {
+    /// The agent and the pane that shows it, if any.
+    fn resolve(&mut self, id: &str) -> Result<(Option<Pane>, Agent)> {
         let expected = self
             .agents
             .get(id)
             .context("Unknown agent handle; call list_agents first")?
             .clone();
-        let (_, panes) = self.snapshot()?;
+        let (server, panes) = self.snapshot()?;
         for pane in panes {
             if pane.dead {
                 continue;
@@ -444,22 +466,36 @@ impl Control {
             if let Some(agent) = pane
                 .agents
                 .iter()
-                .find(|agent| Self::identity(&pane, agent) == expected)
+                .find(|agent| Self::identity(&server, Some(&pane), agent) == expected)
                 .cloned()
             {
                 ensure!(
                     !expected.start.is_empty() && !expected.pane_start.is_empty(),
                     "Agent process identity unavailable"
                 );
-                return Ok((pane, agent));
+                return Ok((Some(pane), agent));
             }
+        }
+        if let Some(found) = self
+            .unplaced
+            .iter()
+            .find(|found| Self::identity(&server, None, &found.agent) == expected)
+        {
+            ensure!(
+                !expected.start.is_empty(),
+                "Agent process identity unavailable"
+            );
+            return Ok((None, found.agent.clone()));
         }
         bail!("Agent closed or restarted; refresh list_agents")
     }
 
-    fn controllable(&mut self, id: &str) -> Result<(Pane, Agent)> {
+    fn controllable(&mut self, id: &str) -> Result<(Option<Pane>, Agent)> {
         let (pane, agent) = self.resolve(id)?;
-        ensure!(pane.agents.len() == 1, InputBlockReason::AmbiguousPane);
+        ensure!(
+            pane.as_ref().is_none_or(|pane| pane.agents.len() == 1),
+            InputBlockReason::AmbiguousPane
+        );
         let processes = codex::processes();
         ensure!(
             processes
@@ -471,7 +507,7 @@ impl Control {
         let mut ancestry_complete = false;
         for _ in 0..128 {
             ensure!(
-                parent != agent.pid && parent != pane.pid,
+                parent != agent.pid && pane.as_ref().is_none_or(|pane| parent != pane.pid),
                 InputBlockReason::OwnTerminal
             );
             if parent == 0 {
@@ -501,7 +537,7 @@ impl Control {
         Ok((pane, agent))
     }
 
-    fn writable(&mut self, id: &str, allow_running: bool) -> Result<(Pane, Agent)> {
+    fn writable(&mut self, id: &str, allow_running: bool) -> Result<(Option<Pane>, Agent)> {
         let (pane, agent) = self.controllable(id)?;
         ensure!(
             matches!(agent.state, State::Idle | State::Input)
@@ -519,7 +555,7 @@ impl Control {
         &mut self,
         id: &str,
         allow_running: bool,
-    ) -> Result<Target, InputBlockReason> {
+    ) -> Result<Option<Target>, InputBlockReason> {
         let (pane, agent) = self
             .writable(id, allow_running)
             .map_err(InputBlockReason::from_error)?;
@@ -547,7 +583,12 @@ impl Control {
             return Err(InputBlockReason::NativeInspection);
         }
         // Pin the terminal, then repeat identity, foreground and state guards.
-        let target = Target::new(&pane).map_err(|_| InputBlockReason::Unavailable)?;
+        // Claude takes text natively; other providers need a terminal to type in.
+        let target = match &pane {
+            Some(pane) => Some(Target::new(pane).map_err(|_| InputBlockReason::Unavailable)?),
+            None if agent.provider == Provider::Claude => None,
+            None => return Err(InputBlockReason::NoTerminal),
+        };
         let (_, agent) = self
             .writable(id, allow_running)
             .map_err(InputBlockReason::from_error)?;
@@ -557,7 +598,7 @@ impl Control {
         Ok(target)
     }
 
-    fn shutdown_target(&mut self, id: &str, guard_state: bool) -> Result<(Pane, Agent)> {
+    fn shutdown_target(&mut self, id: &str, guard_state: bool) -> Result<(Option<Pane>, Agent)> {
         if !guard_state {
             return self.controllable(id);
         }
@@ -606,6 +647,7 @@ impl Control {
 
     fn idle_target(&mut self, id: &str) -> Result<(history::Entry, String)> {
         let (pane, agent) = self.controllable(id)?;
+        let pane = pane.context(InputBlockReason::NoTerminal)?;
         ensure!(pane.managed_project.is_some(), "unmanaged agent");
         ensure!(
             crate::master_start::project(&self.tmux.socket)? != Some(pane.project()),
@@ -643,6 +685,7 @@ impl Control {
             !panes
                 .iter()
                 .flat_map(|other| &other.agents)
+                .chain(self.unplaced.iter().map(|found| &found.agent))
                 .any(|other| other.pid != agent.pid
                     && other.provider == agent.provider
                     && other.session_id == agent.session_id),
@@ -758,7 +801,7 @@ impl Control {
         }
         // Refresh after native IPC and transcript/profile I/O, then check the
         // revision one final time immediately before the exact pidfd signal.
-        let Ok((pane, agent)) = self.controllable(id) else {
+        let Ok((Some(pane), agent)) = self.controllable(id) else {
             return Ok(rejected());
         };
         if pane.managed_project.is_none()
@@ -982,7 +1025,7 @@ impl Control {
                 .filter(|other| other.server != pane.server || other.id != pane.id),
             &processes,
         )?;
-        let identity = Self::identity(pane, agent);
+        let identity = Self::identity(&pane.server, Some(pane), agent);
         ensure!(
             !identity.start.is_empty() && !identity.pane_start.is_empty(),
             "Master process identity unavailable"
@@ -995,7 +1038,7 @@ impl Control {
             return Ok(None);
         };
         let (pane, _) = self.controllable(&id)?;
-        Ok(Some((id, pane)))
+        Ok(Some((id, pane.context("Master has no terminal")?)))
     }
 
     fn master_receipt(&mut self, location: &TerminalRef) -> Result<crate::master_start::Receipt> {
@@ -1338,7 +1381,7 @@ impl Control {
             }
             "list_agents" => {
                 empty(&arguments)?;
-                let (_, panes) = self.snapshot()?;
+                let (server, panes) = self.snapshot()?;
                 let mut agents = Vec::new();
                 let mut seen = std::collections::HashSet::new();
                 // A linked window shows one pane in several sessions.
@@ -1361,12 +1404,12 @@ impl Control {
                         if !seen.insert((pane.server.clone(), pane.id.clone(), agent.pid)) {
                             continue;
                         }
-                        let identity = Self::identity(pane, agent);
+                        let identity = Self::identity(&server, Some(pane), agent);
                         if identity.start.is_empty() || identity.pane_start.is_empty() {
                             continue;
                         }
                         let id = self.handle(identity.clone());
-                        let mut described = Self::describe(&id, pane, agent, &identity);
+                        let mut described = Self::describe(&id, Some(pane), agent, &identity);
                         let mut sessions = placements
                             .remove(&(pane.server.as_str(), pane.id.as_str(), agent.pid))
                             .unwrap_or_default();
@@ -1380,6 +1423,16 @@ impl Control {
                         agents.push(described);
                     }
                 }
+                for found in std::mem::take(&mut self.unplaced) {
+                    let identity = Self::identity(&server, None, &found.agent);
+                    if identity.start.is_empty() {
+                        continue;
+                    }
+                    let id = self.handle(identity.clone());
+                    let mut described = Self::describe(&id, None, &found.agent, &identity);
+                    described["sessions"] = json!([]);
+                    agents.push(described);
+                }
                 Ok(json!({"agents":agents}))
             }
             "read_agent" => {
@@ -1390,6 +1443,7 @@ impl Control {
                     "lines must be between 1 and 2000"
                 );
                 let (pane, _) = self.resolve(&args.id)?;
+                let pane = pane.context(InputBlockReason::NoTerminal)?;
                 let text = pane.tmux()?.call(&[
                     "capture-pane",
                     "-p",
@@ -1595,12 +1649,18 @@ impl Control {
                         Err(error) => Err(error),
                     };
                 }
+                let Some(target) = target else {
+                    return Ok(
+                        json!({"id":args.id,"submitted":false,"rejected":true,"reason":InputBlockReason::NoTerminal}),
+                    );
+                };
                 target.submit(&self.tmux, &args.text)?;
                 Ok(json!({"id":args.id,"submitted":true,"completed":false}))
             }
             "interrupt_agent" => {
                 let args: Id = serde_json::from_value(arguments)?;
                 let (pane, _) = self.writable(&args.id, true)?;
+                let pane = pane.context(InputBlockReason::NoTerminal)?;
                 Target::new(&pane)?.key(
                     &self.tmux,
                     KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL),
@@ -1770,6 +1830,7 @@ impl Control {
                     !panes
                         .iter()
                         .flat_map(|p| &p.agents)
+                        .chain(self.unplaced.iter().map(|found| &found.agent))
                         .any(|agent| agent.provider == current.provider
                             && !current.session_id.is_empty()
                             && agent.session_id == current.session_id),
@@ -1809,7 +1870,7 @@ impl Control {
                     let reached = args.state.map_or(changed, |state| agent.state == state);
                     if reached || Instant::now() >= deadline {
                         return Ok(
-                            json!({"agent":Self::describe(&args.id, &pane, &agent, &expected),"changed":changed,"timed_out":!reached}),
+                            json!({"agent":Self::describe(&args.id, pane.as_ref(), &agent, &expected),"changed":changed,"timed_out":!reached}),
                         );
                     }
                     thread::sleep(
