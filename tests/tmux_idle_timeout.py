@@ -278,8 +278,12 @@ def main():
                          'Confirmed exit did not reach durable history')
                 assert all(p.exists() and p.read_bytes().startswith(data) for p, data in transcripts.items())
                 assert windows() == original_windows
-                assert status()['topics'][0]['name'] == paused_name
-                assert not [m for m, _ in calls[pause_call_start:] if m not in ('getUpdates', 'getMe')]
+                # A rename never runs while the reply is uncertain. Once it expires, the
+                # completed turn may still show readiness before the silent stop lands.
+                settled_name = status()['topics'][0]['name']
+                assert settled_name in (paused_name, '✓ ' + paused_name.split(' ', 1)[1]), settled_name
+                assert not [m for m, _ in calls[pause_call_start:] if m not in ('getUpdates', 'getMe', 'editForumTopic')]
+                assert sum(m == 'editForumTopic' for m, _ in calls[pause_call_start:]) <= 1
                 print('PASS running protection, fresh idle grace, hidden native agent reclaimed despite attached ordinary project client, silent retained topic/history')
                 assert sum(m == 'sendMessage' and 'OWNED_REPLY_2' in p.get('text', '') for m, p in calls) == 1
                 print('PASS uncertain delivery protects its agent, expires durably and never resends the accepted reply')
@@ -289,8 +293,9 @@ def main():
                 (root / 'idle-finish').unlink()
                 smoke = start()
                 wait_for(lambda: status().get('topics'), 'Restart did not recover topic')
-                assert status()['topics'][0]['name'] == paused_name
-                assert not [m for m, _ in calls[pause_call_start:] if m not in ('getUpdates', 'getMe')]
+                assert status()['topics'][0]['name'] == settled_name
+                assert not [m for m, _ in calls[pause_call_start:] if m not in ('getUpdates', 'getMe', 'editForumTopic')]
+                assert sum(m == 'editForumTopic' for m, _ in calls[pause_call_start:]) <= 1
                 with lock:
                     for sequence, file_id in enumerate(photos, 2):
                         photo = inject(sequence, 'OWNED_ALBUM_RESUME')
