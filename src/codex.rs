@@ -7,6 +7,7 @@ use std::{
     collections::{HashMap, HashSet},
     fs::{self, File},
     io::{BufRead, BufReader, Read, Seek, SeekFrom},
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
 };
 
@@ -239,10 +240,79 @@ pub fn ancestor(mut pid: u32, processes: &HashMap<u32, (u32, String)>, name: &st
     None
 }
 
+/// An agent process found in `/proc`, before any host places it.
+#[derive(Clone, Debug)]
+pub struct Discovered {
+    pub agent: Agent,
+    #[cfg_attr(not(test), expect(dead_code, reason = "read by the core snapshot"))]
+    pub cwd: String,
+    /// The process and its ancestors, nearest first.
+    ancestry: Vec<u32>,
+    terminal: bool,
+    conversation_title: Option<String>,
+}
+
+/// Fields after the command name in `/proc/<pid>/stat`.
+fn stat_fields(pid: u32) -> Option<Vec<String>> {
+    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let (_, tail) = stat.rsplit_once(')')?;
+    Some(tail.split_whitespace().map(String::from).collect())
+}
+
+fn ancestry(pid: u32, processes: &HashMap<u32, (u32, String)>) -> Vec<u32> {
+    let mut chain = vec![pid];
+    let mut current = pid;
+    for _ in 0..128 {
+        let Some((parent, _)) = processes.get(&current) else {
+            break;
+        };
+        if *parent == current || *parent == 0 {
+            break;
+        }
+        chain.push(*parent);
+        current = *parent;
+    }
+    chain
+}
+
+/// Attach agents to the nearest pane in their ancestry, titled from the
+/// terminal. Agents outside every pane come back if they have a terminal.
+pub fn place(discovered: Vec<Discovered>, panes: &mut [Pane]) -> Vec<Discovered> {
+    let by_pid: HashMap<_, _> = panes.iter().enumerate().map(|(i, p)| (p.pid, i)).collect();
+    let mut unplaced = Vec::new();
+    for mut found in discovered {
+        let Some(&index) = found.ancestry.iter().find_map(|pid| by_pid.get(pid)) else {
+            if found.terminal {
+                unplaced.push(found);
+            }
+            continue;
+        };
+        let pane = &mut panes[index];
+        found.agent.title = match found.agent.provider {
+            Provider::Codex => crate::titles::choose(
+                &pane.title,
+                found.conversation_title.as_deref(),
+                pane.project(),
+                &pane.cwd,
+            ),
+            Provider::Omp => crate::titles::omp(&pane.title),
+            _ => pane.title.trim().to_owned(),
+        };
+        pane.agents.push(found.agent);
+    }
+    unplaced
+}
+
 impl Monitor {
-    pub fn refresh(&mut self, panes: &mut [Pane]) {
+    /// Place discovered agents in `panes` and return those no pane holds.
+    pub fn refresh(&mut self, panes: &mut [Pane]) -> Vec<Discovered> {
+        place(self.discover(), panes)
+    }
+
+    /// Every agent process of this user, wherever it runs.
+    pub fn discover(&mut self) -> Vec<Discovered> {
         let processes = processes();
-        let by_pid: HashMap<_, _> = panes.iter().enumerate().map(|(i, p)| (p.pid, i)).collect();
+        let uid = fs::metadata("/proc/self").map(|m| m.uid()).ok();
         let hooks = crate::hooks::load();
         let default_index = std::env::var_os("CODEX_HOME")
             .map(PathBuf::from)
@@ -252,28 +322,14 @@ impl Monitor {
             .join("session_index.jsonl");
         let mut used = Vec::new();
         let mut used_indexes = HashSet::new();
+        let mut discovered = Vec::new();
         for (&pid, (_, name)) in &processes {
             if Provider::parse(name).is_none() && !is_runtime(name) && !hooks.contains_key(&pid) {
                 continue;
             }
-            let mut parent = pid;
-            let mut pane_index = None;
-            for _ in 0..128 {
-                if let Some(index) = by_pid.get(&parent) {
-                    pane_index = Some(*index);
-                    break;
-                }
-                let Some((next, _)) = processes.get(&parent) else {
-                    break;
-                };
-                if parent == *next {
-                    break;
-                }
-                parent = *next;
-            }
-            let Some(index) = pane_index else {
+            if uid.is_none() || fs::metadata(format!("/proc/{pid}")).map(|m| m.uid()).ok() != uid {
                 continue;
-            };
+            }
             let start = process_start(pid);
             if start.is_empty() {
                 continue;
@@ -369,36 +425,49 @@ impl Monitor {
                     _ => "hook",
                 };
             }
-            let title = if provider == Provider::Codex {
-                let titles = self.titles.entry(index_path.clone()).or_default();
-                if used_indexes.insert(index_path.clone()) {
-                    let _ = titles.refresh(&index_path);
-                }
-                crate::titles::choose(
-                    &panes[index].title,
-                    titles.get(&session_id),
-                    panes[index].project(),
-                    &panes[index].cwd,
-                )
-            } else if provider == Provider::Omp {
-                crate::titles::omp(&panes[index].title)
-            } else {
-                panes[index].title.trim().to_owned()
-            };
-            panes[index].agents.push(Agent {
-                provider,
-                title,
-                pid,
-                session_id,
-                state: signal.state,
-                question_pending: signal.question_pending,
-                detail: signal.detail,
-                updated_ms: signal.updated_ms,
-                source: source.into(),
+            let conversation_title = (provider == Provider::Codex)
+                .then(|| {
+                    let titles = self.titles.entry(index_path.clone()).or_default();
+                    if used_indexes.insert(index_path.clone()) {
+                        let _ = titles.refresh(&index_path);
+                    }
+                    titles.get(&session_id).map(String::from)
+                })
+                .flatten();
+            let cwd = fs::read_link(format!("/proc/{pid}/cwd"))
+                .ok()
+                .and_then(|path| path.to_str().map(String::from))
+                .unwrap_or_default();
+            let terminal =
+                stat_fields(pid).is_some_and(|fields| fields.get(4).is_some_and(|tty| tty != "0"));
+            let title = conversation_title.clone().unwrap_or_else(|| {
+                Path::new(&cwd)
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or_default()
+                    .to_owned()
+            });
+            discovered.push(Discovered {
+                agent: Agent {
+                    provider,
+                    title,
+                    pid,
+                    session_id,
+                    state: signal.state,
+                    question_pending: signal.question_pending,
+                    detail: signal.detail,
+                    updated_ms: signal.updated_ms,
+                    source: source.into(),
+                },
+                cwd,
+                ancestry: ancestry(pid, &processes),
+                terminal,
+                conversation_title,
             });
         }
         self.transcripts.retain(|path, _| used.contains(path));
         self.titles.retain(|path, _| used_indexes.contains(path));
+        discovered
     }
 }
 
@@ -417,6 +486,57 @@ mod tests {
         let all = processes();
         let me = all.get(&std::process::id()).unwrap();
         assert_eq!(me.0, std::os::unix::process::parent_id());
+    }
+    #[test]
+    fn agents_are_discovered_before_any_pane_places_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("claude");
+        fs::copy("/bin/sleep", &program).unwrap();
+        // A new session has no controlling terminal, like a headless agent.
+        let mut child = std::process::Command::new("setsid")
+            .arg(&program)
+            .arg("30")
+            .current_dir(dir.path())
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let found = loop {
+            let found = Monitor::default()
+                .discover()
+                .into_iter()
+                .find(|found| found.agent.pid == pid);
+            if found.is_some() || std::time::Instant::now() > deadline {
+                break found;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        child.kill().unwrap();
+        child.wait().unwrap();
+        let found = found.expect("discovered without a pane");
+        assert_eq!(found.agent.provider, Provider::Claude);
+        assert_eq!(
+            found.cwd,
+            dir.path().canonicalize().unwrap().to_str().unwrap()
+        );
+        assert!(!found.terminal);
+        let mut panes = crate::tmux::tests::panes();
+        assert!(place(vec![found.clone()], &mut panes).is_empty());
+        assert!(panes.iter().all(|pane| pane.agents.is_empty()));
+        panes[1].pid = std::process::id();
+        assert!(place(vec![found.clone()], &mut panes).is_empty());
+        assert_eq!(panes[1].agents[0].pid, pid);
+        assert_eq!(panes[1].agents[0].title, "Terminal title");
+        let mut panes = crate::tmux::tests::panes();
+        let terminal = Discovered {
+            terminal: true,
+            ..found
+        };
+        let unplaced = place(vec![terminal], &mut panes);
+        assert_eq!(
+            unplaced[0].agent.title,
+            dir.path().file_name().unwrap().to_str().unwrap()
+        );
     }
     #[test]
     fn completed_turn_and_interrupt_do_not_stay_running() {
