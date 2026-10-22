@@ -7,7 +7,6 @@ The only dispatch targets a nonexistent gemini conversation (launch unsupported)
 """
 import argparse
 import fcntl
-import hashlib
 from datetime import datetime, timedelta, timezone
 import json
 import os
@@ -52,7 +51,7 @@ def main():
             (root / name).mkdir()
             env[key] = str(root / name)
         cli = [str(tmux_mcp.BINARY), '--socket', socket, 'schedule']
-        state_dir = root / 'state/muxscope/schedules' / hashlib.sha256(socket.encode()).hexdigest()
+        state_dir = root / 'state/muxscope/schedules'
         state_file = state_dir / 'state.json'
         rpc = None
 

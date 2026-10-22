@@ -157,16 +157,17 @@ fn main() -> Result<()> {
         command: command @ notifications::Command::Recovery { .. },
     }) = cli.command
     {
-        return notifications::command(cli.socket, cli.config, command);
+        return notifications::command(cli.config, command);
     }
     let config = config::Config::load(cli.config.clone())?;
     master_start::configure(&config.master, cli.config.clone())?;
     harnesses::configure(&config.harnesses)?;
     if let Some(Action::Schedule { command }) = cli.command {
-        return scheduling::command(cli.socket, *command);
+        let socket = cli.socket.unwrap_or_else(|| config.master.tmux_socket());
+        return scheduling::command(Some(socket), *command);
     }
     if let Some(Action::Notify { command }) = cli.command {
-        return notifications::command(cli.socket, cli.config, command);
+        return notifications::command(cli.config, command);
     }
     let tmux = tmux::Tmux::new(cli.socket)?;
     match cli.command {

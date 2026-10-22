@@ -9,9 +9,6 @@ types, `Provider`, and shared data such as questions and session profiles.
 ## Running a plugin
 
 ```toml
-[master]
-socket = "/tmp/tmux-1000/default"
-
 [plugins.example]
 command = ["/path/to/plugin", "--flag"]
 # Every other key in this table belongs to the plugin.
@@ -31,8 +28,8 @@ sends SIGTERM on shutdown. A connection from a process the worker started is
 ## Wire format
 
 One JSON object per line on a Unix stream socket, at most `MAX_FRAME` bytes.
-The socket is `$XDG_RUNTIME_DIR/muxscope/control/<hash>.sock`, mode 0600;
-peers must share the worker's uid.
+The socket is `$XDG_RUNTIME_DIR/muxscope/control/<hash>.sock`, one per state
+directory (so one per user), mode 0600; peers must share the worker's uid.
 
 ```json
 {"type":"request","id":1,"method":"list_agents","params":{}}

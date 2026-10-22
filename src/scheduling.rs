@@ -193,8 +193,8 @@ pub(crate) struct Snapshot {
 }
 
 /// Read an atomically published state without waiting for a dispatch/state lock.
-pub(crate) fn snapshot(socket: &Path) -> Result<Snapshot> {
-    let paths = Paths::new(&absolute(socket)?)?;
+pub(crate) fn snapshot() -> Result<Snapshot> {
+    let paths = Paths::new()?;
     snapshot_at(&paths)
 }
 
@@ -239,11 +239,8 @@ struct Paths {
 }
 
 impl Paths {
-    fn new(socket: &Path) -> Result<Self> {
-        let root = crate::hooks::directory().join("schedules");
-        private_directory(&root)?;
-        let key = format!("{:x}", Sha256::digest(socket.as_os_str().as_bytes()));
-        Self::at(root.join(key))
+    fn new() -> Result<Self> {
+        Self::at(crate::hooks::directory().join("schedules"))
     }
 
     fn at(dir: PathBuf) -> Result<Self> {
@@ -541,7 +538,7 @@ pub fn command(socket: Option<PathBuf>, command: Command) -> Result<()> {
     let socket = absolute(&crate::tmux::Tmux::new(socket)?.socket)?;
     if let Command::Run { startup_id } = command {
         muxscope_protocol::exit_on_panic();
-        return run(&Paths::new(&socket)?, &socket, startup_id);
+        return run(&Paths::new()?, &socket, startup_id);
     }
     print_json(&request(&socket, command)?)
 }
@@ -549,7 +546,7 @@ pub fn command(socket: Option<PathBuf>, command: Command) -> Result<()> {
 /// Shared native command API; never writes to stdout. Foreground Run is CLI-only.
 pub(crate) fn request(socket: &Path, command: Command) -> Result<serde_json::Value> {
     let socket = absolute(socket)?;
-    let paths = Paths::new(&socket)?;
+    let paths = Paths::new()?;
     request_at(&paths, &socket, command, None)
 }
 
@@ -560,7 +557,7 @@ pub(crate) fn request_confirmed(
     expected: &Schedule,
 ) -> Result<serde_json::Value> {
     let socket = absolute(socket)?;
-    let paths = Paths::new(&socket)?;
+    let paths = Paths::new()?;
     request_at(&paths, &socket, command, Some(expected))
 }
 
@@ -1090,7 +1087,6 @@ pub(crate) fn hub_eligible(config: &crate::config::Config, schedule: &Schedule) 
 
 pub(crate) fn hub_mark(
     config: &crate::config::Config,
-    socket: &Path,
     keys: &[String],
     status: &str,
 ) -> Result<()> {
@@ -1098,7 +1094,7 @@ pub(crate) fn hub_mark(
         matches!(status, "delivered" | "uncertain" | "suppressed"),
         "Invalid reminder delivery status"
     );
-    let paths = Paths::new(&absolute(socket)?)?;
+    let paths = Paths::new()?;
     let _lock = paths.lock("state.lock")?;
     let mut state = paths.state()?;
     // Validate all keys before changing any receipt.

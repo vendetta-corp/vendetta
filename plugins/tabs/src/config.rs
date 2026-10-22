@@ -56,11 +56,11 @@ pub fn load(explicit: Option<&Path>) -> Result<Loaded> {
         (8..=200).contains(&tabs.title_width),
         "plugins.tabs.title_width must be 8..200"
     );
-    let socket = file
-        .master
-        .socket
-        .filter(|path| path.is_absolute())
-        .ok_or_else(|| anyhow::anyhow!("master.socket must be an absolute tmux socket path"))?;
+    let socket = file.master.tmux_socket();
+    anyhow::ensure!(
+        socket.is_absolute(),
+        "master.socket must be an absolute tmux socket path"
+    );
     Ok(Loaded {
         icons: file.icons.unwrap_or(Icons::Auto),
         socket,

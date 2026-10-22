@@ -111,12 +111,10 @@ default = "omp"
     }
 
     #[test]
-    fn plugin_table_rejects_unknown_keys_and_missing_socket() {
+    fn plugin_table_rejects_unknown_keys() {
         for raw in [
             "[plugins.messaging]\ntelegramm = {}\n",
             "[master]\nsocket = \"/tmp/x.sock\"\nunknown = 1\n",
-            "[plugins.messaging.telegram]\nowner_id = 42\ntoken = { env = \"TEST_TOKEN\" }\n",
-            "[master]\nsocket = \"relative.sock\"\n[plugins.messaging.telegram]\nowner_id = 42\ntoken = { env = \"TEST_TOKEN\" }\n",
         ] {
             assert!(parse(raw).is_err(), "{raw}");
         }

@@ -4,7 +4,7 @@ use serde_json::Value;
 use std::{
     env,
     io::{BufRead, Read, Write},
-    path::{Path, PathBuf},
+    path::PathBuf,
 };
 
 /// Bumped on incompatible wire changes; `hello` rejects any other version.
@@ -125,15 +125,16 @@ pub fn read_frame<R: BufRead>(reader: &mut R) -> Result<Option<Frame>> {
     ))
 }
 
-/// The control socket for one tmux server, private to the current user.
-pub fn socket_path(tmux_socket: &Path) -> Result<PathBuf> {
+/// The worker's control socket, private to the current user. One worker
+/// serves each state directory.
+pub fn socket_path() -> Result<PathBuf> {
     let runtime = env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
         .context("XDG_RUNTIME_DIR is required for the control socket")?;
     // FNV-1a keeps the path short enough for sockaddr_un.
     let mut hash = 0xcbf2_9ce4_8422_2325_u64;
-    for byte in tmux_socket.as_os_str().as_encoded_bytes() {
+    for byte in crate::state_directory().as_os_str().as_encoded_bytes() {
         hash = (hash ^ u64::from(*byte)).wrapping_mul(0x0000_0100_0000_01b3);
     }
     Ok(runtime

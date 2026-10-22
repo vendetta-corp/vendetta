@@ -459,22 +459,15 @@ impl Tmux {
         Ok(())
     }
     pub fn new(socket: Option<PathBuf>) -> Result<Self> {
-        let socket = match socket {
-            Some(p) => p,
-            None => {
-                let output = Command::new("tmux")
-                    .args(["-u", "display-message", "-p", "#{socket_path}"])
-                    .output()
-                    .context("tmux is required")?;
-                if !output.status.success() {
-                    bail!(
-                        "No tmux server: {}",
-                        String::from_utf8_lossy(&output.stderr)
-                    );
-                }
-                PathBuf::from(String::from_utf8_lossy(&output.stdout).trim())
-            }
-        };
+        // Inside tmux, the client's own server; elsewhere tmux's default,
+        // which need not be running.
+        let socket = socket
+            .or_else(|| {
+                let tmux = std::env::var("TMUX").ok()?;
+                let socket = tmux.rsplitn(3, ',').nth(2)?;
+                (!socket.is_empty()).then(|| PathBuf::from(socket))
+            })
+            .unwrap_or_else(muxscope_protocol::default_tmux_socket);
         let socket = crate::managed::canonical_socket(&socket)?;
         Ok(Self { socket })
     }

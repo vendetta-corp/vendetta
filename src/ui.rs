@@ -2729,7 +2729,7 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                 })
                 .map_err(|e| e.to_string());
             let schedules_observed_at = Instant::now();
-            let schedules = crate::scheduling::snapshot(&worker_tmux.socket)
+            let schedules = crate::scheduling::snapshot()
                 .map(|snapshot| (schedules_observed_at, snapshot))
                 .map_err(|e| e.to_string());
             let result = (result, schedules);

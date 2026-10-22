@@ -346,8 +346,8 @@ directory to clear history.
 
 ## Floating panel and tab labels
 
-Both are plugins of the notification worker (`muxscope notify start`), which must
-be running for the tmux server in `[master] socket`.
+Both are plugins of the notification worker (`muxscope notify start`). They follow
+the tmux server in `[master] socket`, or tmux's default server.
 
 ### Floating panel (Kitty on Hyprland)
 
@@ -458,30 +458,28 @@ crontab or systemd timers. Each occurrence either targets **an existing
 conversation** or starts **a new agent**.
 
 ```sh
-S=/absolute/path/to/tmux/socket   # tmux display-message -p '#{socket_path}'
-
 # Weekdays 09:30 Athens time, new Claude agent each time.
-muxscope --socket $S schedule add --id review --cron '30 9 * * 1-5' \
+muxscope schedule add --id review --cron '30 9 * * 1-5' \
   --timezone Europe/Athens --new --provider claude \
   --cwd /abs/project --tmux-session project \
   --prompt 'Review this project without changing files.'
 
 # Resume this exact conversation (from `muxscope snapshot`) every day at 09:00 UTC.
-muxscope --socket $S schedule add --id daily --cron '0 9 * * *' \
+muxscope schedule add --id daily --cron '0 9 * * *' \
   --provider omp --session-id CONVERSATION-ID \
   --cwd /abs/project --tmux-session project --prompt 'Report the next useful step.'
 
 # Once.
-muxscope --socket $S schedule add --id nudge --at '2027-01-15T09:00:00+02:00' \
+muxscope schedule add --id nudge --at '2027-01-15T09:00:00+02:00' \
   --provider omp --session-id CONVERSATION-ID \
   --cwd /abs/project --tmux-session project --prompt 'Remind me to review my todos.'
 
-muxscope --socket $S schedule start    # detached worker
-muxscope --socket $S schedule status
-muxscope --socket $S schedule list
-muxscope --socket $S schedule history --id review
-muxscope --socket $S schedule run-now --id review   # a real run, not a dry run
-muxscope --socket $S schedule disable --id review   # also: enable, remove
+muxscope schedule start    # detached worker
+muxscope schedule status
+muxscope schedule list
+muxscope schedule history --id review
+muxscope schedule run-now --id review   # a real run, not a dry run
+muxscope schedule disable --id review   # also: enable, remove
 # `schedule update` takes the same options as `add`.
 ```
 
@@ -512,7 +510,7 @@ or uncertain run disables that schedule until you check `schedule history` and t
 agent, then run:
 
 ```sh
-muxscope --socket $S schedule enable --id ID --acknowledge-uncertain
+muxscope schedule enable --id ID --acknowledge-uncertain
 ```
 
 History keeps the latest 1,000 runs. A successful run means the prompt was
@@ -590,7 +588,7 @@ Set the Master project and how to start it:
 
 ```toml
 [master]
-socket = "/tmp/tmux-1000/default"  # absolute
+socket = "/tmp/tmux-1000/default"  # optional; tmux's default server otherwise
 project = "muxscope-master"
 
 [master.start]
@@ -645,8 +643,8 @@ source-file -q ~/.local/share/muxscope/tmux-master.conf
 
 Messaging gives each conversation its own Telegram topic or Discord channel. The
 `muxscope-messaging` plugin runs inside the notification worker, so no separate
-daemon is needed. It handles all six providers on `[master] socket`. Only the
-configured owner can send input.
+daemon is needed. It handles all six providers, in tmux or in any other terminal.
+Only the configured owner can send input.
 
 ```sh
 muxscope notify start
@@ -659,7 +657,6 @@ Enable **Topics** for your bot in @BotFather, then:
 
 ```toml
 [master]
-socket = "/tmp/tmux-1000/default"
 project = "muxscope-master"   # optional
 
 [plugins.messaging.telegram]
@@ -875,7 +872,7 @@ Requirements:
 
 - Configure `[master]` and `[master.start]` first.
 - Set the vault's `Hub.yaml` timezone, and enable `reminders_enabled`.
-- Start the scheduler on the same socket.
+- Start the scheduler.
 
 How it works:
 

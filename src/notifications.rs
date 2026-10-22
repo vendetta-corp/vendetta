@@ -190,7 +190,7 @@ fn validate_token(token: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn command(socket: Option<PathBuf>, config: Option<PathBuf>, command: Command) -> Result<()> {
+pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
     let paths = Paths::new()?;
     match command {
         Command::Stop => stop(&paths),
@@ -199,19 +199,13 @@ pub fn command(socket: Option<PathBuf>, config: Option<PathBuf>, command: Comman
         Command::Start => {
             let settings = Config::load(config.clone())?;
             ensure_worker_enabled(&settings)?;
-            start(&paths, socket, config)
+            start(&paths, config)
         }
         Command::Run { startup_id } => {
             muxscope_protocol::exit_on_panic();
             let settings = Config::load(config.clone())?;
             ensure_worker_enabled(&settings)?;
-            run(
-                &paths,
-                socket,
-                settings,
-                crate::config::path(config)?,
-                startup_id,
-            )
+            run(&paths, settings, crate::config::path(config)?, startup_id)
         }
         Command::Test => {
             let settings = Config::load(config)?.notifications;
@@ -374,11 +368,11 @@ impl Drop for WorkerGuard<'_> {
     }
 }
 
-fn start(paths: &Paths, socket: Option<PathBuf>, config: Option<PathBuf>) -> Result<()> {
+fn start(paths: &Paths, config: Option<PathBuf>) -> Result<()> {
     let _launch = paths.launch_lock()?;
     if paths.lock("worker.lock")?.is_none() {
         println!(
-            "Notification worker is already running; stop it before changing its configuration or socket filter"
+            "Notification worker is already running; stop it before changing its configuration"
         );
         return Ok(());
     }
@@ -386,9 +380,6 @@ fn start(paths: &Paths, socket: Option<PathBuf>, config: Option<PathBuf>) -> Res
     let log = paths.open("worker.log", true)?;
     log.set_len(0)?;
     let mut process = Process::new(std::env::current_exe()?);
-    if let Some(socket) = socket {
-        process.arg("--socket").arg(socket);
-    }
     if let Some(config) = config {
         process.arg("--config").arg(config);
     }
@@ -494,7 +485,6 @@ fn status(paths: &Paths) -> Result<()> {
 
 fn run(
     paths: &Paths,
-    socket: Option<PathBuf>,
     config: Config,
     config_path: Option<PathBuf>,
     startup_id: Option<String>,
@@ -533,22 +523,15 @@ fn run(
     let dispatcher = Dispatcher::new(&settings)?;
     let supervision = Supervision::default();
     let plugins_enabled = crate::plugins::enabled_plugins(&config).next().is_some();
-    let control_socket = config.master.socket.clone().or_else(|| socket.clone());
-    let control = if plugins_enabled {
-        // Validation guarantees an absolute master.socket whenever a plugin is enabled.
-        let socket = control_socket.context("Plugins require master.socket")?;
-        Some(
-            Server::start(socket, supervision.clone())
-                .context("Start the control socket that plugins need")?,
-        )
-    } else {
-        control_socket.and_then(|socket| match Server::start(socket, supervision.clone()) {
-            Ok(server) => Some(server),
-            Err(error) => {
-                eprintln!("Control socket unavailable: {error:#}");
-                None
-            }
-        })
+    let control = match Server::start(config.master.tmux_socket(), supervision.clone()) {
+        Ok(server) => Some(server),
+        Err(error) if plugins_enabled => {
+            return Err(error.context("Start the control socket that plugins need"));
+        }
+        Err(error) => {
+            eprintln!("Control socket unavailable: {error:#}");
+            None
+        }
     };
     let supervisor = match control.as_ref().filter(|_| plugins_enabled) {
         Some(server) => Some(Supervisor::start(

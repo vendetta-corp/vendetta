@@ -1252,13 +1252,12 @@ impl Control {
             | "enable_schedule" | "disable_schedule" | "run_schedule" | "schedule_history"
             | "scheduler_status" | "start_scheduler" | "stop_scheduler" => {
                 use crate::scheduling::{self, Command};
-                let hub_owned: std::collections::HashSet<String> =
-                    scheduling::snapshot(&self.tmux.socket)?
-                        .records
-                        .into_iter()
-                        .filter(|record| record.schedule.hub.is_some())
-                        .map(|record| record.schedule.id)
-                        .collect();
+                let hub_owned: std::collections::HashSet<String> = scheduling::snapshot()?
+                    .records
+                    .into_iter()
+                    .filter(|record| record.schedule.hub.is_some())
+                    .map(|record| record.schedule.id)
+                    .collect();
                 ensure!(
                     !arguments["id"]
                         .as_str()

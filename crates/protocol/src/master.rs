@@ -41,7 +41,23 @@ pub struct Master {
     pub sessions: SessionSettings,
 }
 
+/// tmux's default server socket for this user, whether or not it is running.
+pub fn default_tmux_socket() -> PathBuf {
+    use std::os::unix::fs::MetadataExt;
+    let directory = std::env::var_os("TMUX_TMPDIR")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .unwrap_or_else(|| PathBuf::from("/tmp"));
+    let uid = std::fs::metadata("/proc/self").map_or(0, |metadata| metadata.uid());
+    directory.join(format!("tmux-{uid}")).join("default")
+}
+
 impl Master {
+    /// The tmux server that hosts managed agents and the Master.
+    pub fn tmux_socket(&self) -> PathBuf {
+        self.socket.clone().unwrap_or_else(default_tmux_socket)
+    }
+
     pub fn validate(&self) -> Result<()> {
         self.sessions.validate()?;
         if let Some(start) = &self.start {

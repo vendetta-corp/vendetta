@@ -18,7 +18,9 @@ pub use agent::{AgentInfo, Placement, State};
 pub use client::{Client, Uncertain, uncertain};
 pub use config::{CONFIG_ENV, config_path};
 pub use keys::{conversation_key, process_identity, process_key, serialized_key};
-pub use master::{Deletion, DeletionState, Destination, Master, MasterStart, TopicRef};
+pub use master::{
+    Deletion, DeletionState, Destination, Master, MasterStart, TopicRef, default_tmux_socket,
+};
 pub use messages::{
     FinalReference, InputBlockReason, MAX_CURSOR_BYTES, MAX_MESSAGE_ID_BYTES,
     MAX_PROGRESS_TEXT_BYTES, MessageImage, ProgressContent, trim_progress,
