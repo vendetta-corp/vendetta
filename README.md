@@ -207,9 +207,9 @@ muxscope --socket /absolute/path/to/tmux/socket schedule add \
   --cwd /absolute/project --tmux-session work \
   --prompt 'Review the outstanding work and report the next useful step.'
 
-# Explicitly start a fresh conversation for every occurrence.
+# Explicitly start a fresh conversation for every occurrence, at 09:30 Athens time.
 muxscope --socket /absolute/path/to/tmux/socket schedule add \
-  --id fresh-review --cron '30 9 * * 1-5' --new \
+  --id fresh-review --cron '30 9 * * 1-5' --timezone Europe/Athens --new \
   --cwd /absolute/project --tmux-session reviews \
   --prompt 'Review this project without changing files.'
 
@@ -277,6 +277,11 @@ configured session roots are searched. Codex resumes by UUID within its launch c
 Prompts are limited to 65,536 bytes; newlines and tabs are allowed, other terminal
 control characters are rejected.
 
+**Time zones:** cron runs in UTC unless `--timezone` names an IANA zone. A zoned
+schedule follows local wall time across daylight saving: a local minute repeated
+when clocks go back runs once, and one skipped when clocks go forward runs at the
+first minute after the jump.
+
 **One-time dates:** use `--at` instead of `--cron`, with an RFC3339 timestamp
 including whole seconds and `Z` or a known UTC offset. Fractional seconds,
 timezone-free dates, unknown `-00:00` offsets, and past dates on creation are
@@ -337,7 +342,8 @@ Pasted multiline prompts retain their literal newlines/tabs; the single-line
 field displays those characters escaped. If a custom keymap already uses `s`,
 bind `keys.schedule` to another unused key.
 
-The timing field accepts either a five-field UTC cron expression or
+The timing field accepts either a five-field cron expression, optionally followed
+by an IANA time zone (`0 9 * * * Europe/Athens`; UTC otherwise), or
 `at 2027-01-15T09:00:00+02:00` for a one-time date.
 
 Schedules appear as distinct `cron` or `once` rows beneath their configured project
@@ -480,7 +486,7 @@ connection closed.
 | `resume_agent` | Restore an exited conversation with its exact recorded provider/session/profile and project into a fresh managed terminal; old project panes remain untouched. |
 | `wait_for_agent` | Wait for a state/event change, a requested state, or target unavailability. Default 10 seconds; maximum 30 seconds. |
 | `list_schedules` | List durable cron and one-time configurations, enabled/recovery state, and latest occurrence outcome for this socket. |
-| `create_schedule` / `update_schedule` | Use exactly one of `cron` (UTC expression) or `at` (future offset-aware RFC3339 timestamp), plus a literal prompt, provider, durable existing conversation or explicit new-agent mode, working directory, and logical project in `tmux_session`. Editing preserves history and recovery requirements. |
+| `create_schedule` / `update_schedule` | Use exactly one of `cron` (UTC, or the optional IANA `timezone`) or `at` (future offset-aware RFC3339 timestamp), plus a literal prompt, provider, durable existing conversation or explicit new-agent mode, working directory, and logical project in `tmux_session`. Editing preserves history and recovery requirements. |
 | `delete_schedule` | Remove the schedule, not its agents or retained run history. |
 | `enable_schedule` / `disable_schedule` | Resume or pause future occurrences. Recovery requires explicit `acknowledge_uncertain`; enabling never replays an old occurrence. |
 | `run_schedule` | Explicitly dispatch one immediate occurrence through the existing guarded scheduler. This is real input, not a dry run or permission to bypass a recovery block. |

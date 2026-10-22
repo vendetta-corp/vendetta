@@ -1,4 +1,4 @@
-//! Native, per-tmux-socket UTC scheduling. Claims are synced before dispatch and
+//! Native, per-tmux-socket scheduling (cron in UTC or an IANA time zone). Claims are synced before dispatch and
 //! are never retried. Failed/uncertain dispatches require reconciliation and
 //! `enable --acknowledge-uncertain`; neither restart nor enable replays a claim.
 //! History retains the latest 1000 occurrences across configuration removal.
@@ -24,7 +24,7 @@ const NONBLOCK: i32 = 0x800;
 
 #[derive(clap::Subcommand)]
 pub enum Command {
-    /// Add a schedule. UTC numeric five-field cron supports *, lists, ranges,
+    /// Add a schedule. Numeric five-field cron (UTC unless --timezone) supports *, lists, ranges,
     /// and /steps; names, macros, seconds, L, W, # and ? are unsupported.
     /// Restricted day-of-month/day-of-week fields use standard OR semantics.
     Add {
@@ -35,6 +35,9 @@ pub enum Command {
         /// One-time RFC3339 timestamp with explicit offset and whole seconds.
         #[arg(long, required_unless_present = "cron", conflicts_with = "cron")]
         at: Option<String>,
+        /// IANA time zone for --cron, such as Europe/Athens; defaults to UTC.
+        #[arg(long, requires = "cron")]
+        timezone: Option<String>,
         /// Defaults to [harnesses].default for --new; required for --session-id.
         #[arg(long, value_parser = ["codex", "omp", "claude", "opencode", "gemini", "aider"],
               required_unless_present = "new")]
@@ -66,6 +69,9 @@ pub enum Command {
         /// One-time RFC3339 timestamp with explicit offset and whole seconds.
         #[arg(long, required_unless_present = "cron", conflicts_with = "cron")]
         at: Option<String>,
+        /// IANA time zone for --cron, such as Europe/Athens; defaults to UTC.
+        #[arg(long, requires = "cron")]
+        timezone: Option<String>,
         /// Defaults to [harnesses].default for --new; required for --session-id.
         #[arg(long, value_parser = ["codex", "omp", "claude", "opencode", "gemini", "aider"],
               required_unless_present = "new")]
@@ -135,6 +141,9 @@ pub struct Schedule {
     pub cron: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at: Option<String>,
+    /// IANA zone the cron fields are evaluated in; UTC when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timezone: Option<String>,
     pub enabled: bool,
     pub provider: String,
     pub session_id: Option<String>,
@@ -463,9 +472,14 @@ fn validate(schedule: &Schedule) -> Result<()> {
     match (&schedule.cron, &schedule.at) {
         (Some(cron), None) => {
             Cron::parse(cron)?;
+            zone(schedule)?;
         }
         (None, Some(at)) => {
             parse_at(at)?;
+            ensure!(
+                schedule.timezone.is_none(),
+                "A time zone applies only to cron schedules"
+            );
         }
         _ => bail!("Choose exactly one nonempty timing choice: cron or at"),
     }
@@ -640,6 +654,7 @@ fn request_at(
                     id,
                     cron,
                     at,
+                    timezone,
                     provider,
                     session_id,
                     new,
@@ -652,6 +667,7 @@ fn request_at(
                     id,
                     cron,
                     at,
+                    timezone,
                     provider,
                     session_id,
                     new,
@@ -700,6 +716,7 @@ fn request_at(
                         id,
                         cron,
                         at: at.as_deref().map(normalize_at).transpose()?,
+                        timezone,
                         enabled: existing.is_none_or(|index| state.records[index].schedule.enabled),
                         provider,
                         session_id,
@@ -1206,7 +1223,7 @@ fn execute_with(
                     evaluate_cron
                         && minute > record.created_minute
                         && record.last_claimed_minute.is_none_or(|last| minute > last)
-                        && Cron::parse(cron)?.matches(minute)
+                        && Cron::parse(cron)?.due(minute, zone(&record.schedule)?)
                 }
                 (None, Some(at)) => parse_at(at)?.timestamp() <= now,
                 _ => bail!("Invalid schedule timing"),
@@ -1613,7 +1630,7 @@ impl Cron {
         let fields: Vec<_> = text.split_whitespace().collect();
         ensure!(
             fields.len() == 5,
-            "Cron requires five UTC fields: minute hour day month weekday"
+            "Cron requires five fields: minute hour day month weekday"
         );
         Ok(Self {
             minute: Field::parse(fields[0], 0, 59, false)?,
@@ -1624,13 +1641,45 @@ impl Cron {
         })
     }
 
+    #[cfg(test)]
     fn matches(&self, minute: i64) -> bool {
-        let Some(seconds) = minute.checked_mul(60) else {
+        self.due(minute, None)
+    }
+
+    /// Whether this UTC minute is an occurrence in the given zone. A wall-clock
+    /// minute repeated by a backward shift fires once, and minutes skipped by a
+    /// forward shift fire at the first minute after the gap.
+    fn due(&self, minute: i64, zone: Option<chrono_tz::Tz>) -> bool {
+        let Some(now) = minute
+            .checked_mul(60)
+            .and_then(|seconds| Utc.timestamp_opt(seconds, 0).single())
+        else {
             return false;
         };
-        let Some(now) = Utc.timestamp_opt(seconds, 0).single() else {
-            return false;
+        let Some(zone) = zone else {
+            return self.wall(now.naive_utc());
         };
+        let local = now.with_timezone(&zone).naive_local();
+        let previous = (now - chrono::Duration::minutes(1))
+            .with_timezone(&zone)
+            .naive_local();
+        if self.wall(local) {
+            return zone
+                .from_local_datetime(&local)
+                .earliest()
+                .is_some_and(|first| first == now);
+        }
+        let mut skipped = previous + chrono::Duration::minutes(1);
+        while skipped < local {
+            if self.wall(skipped) {
+                return true;
+            }
+            skipped += chrono::Duration::minutes(1);
+        }
+        false
+    }
+
+    fn wall(&self, now: chrono::NaiveDateTime) -> bool {
         let dom = self.day.contains(now.day());
         let dow = self.weekday.contains(now.weekday().num_days_from_sunday());
         let day = if self.day.wildcard || self.weekday.wildcard {
@@ -1643,6 +1692,17 @@ impl Cron {
             && self.month.contains(now.month())
             && day
     }
+}
+
+fn zone(schedule: &Schedule) -> Result<Option<chrono_tz::Tz>> {
+    schedule
+        .timezone
+        .as_deref()
+        .map(|name| {
+            name.parse::<chrono_tz::Tz>()
+                .map_err(|_| anyhow::anyhow!("Unknown IANA time zone: {name}"))
+        })
+        .transpose()
 }
 
 #[cfg(test)]
@@ -1814,6 +1874,7 @@ mod tests {
             id: "test".into(),
             cron: Some("* * * * *".into()),
             at: None,
+            timezone: None,
             enabled: true,
             provider: "omp".into(),
             session_id: Some("exact-id".into()),
@@ -1849,6 +1910,7 @@ mod tests {
             id: id.into(),
             cron: Some("0 9 * * *".into()),
             at: None,
+            timezone: None,
             provider: None,
             session_id: session_id.map(str::to_owned),
             new: session_id.is_none(),
@@ -1881,6 +1943,7 @@ mod tests {
             id: "one-off".into(),
             cron: cron.map(str::to_owned),
             at: at.map(str::to_owned),
+            timezone: None,
             provider: Some("omp".into()),
             session_id: None,
             new: true,
@@ -2401,6 +2464,47 @@ mod tests {
     }
 
     #[test]
+    fn zoned_cron_keeps_local_time_across_daylight_saving_shifts() {
+        let zone = Some(chrono_tz::Europe::Athens);
+        let nine = Cron::parse("0 9 * * *").unwrap();
+        // 09:00 Athens is 06:00 UTC in summer and 07:00 UTC in winter.
+        assert!(nine.due(minute("2026-10-22T06:00:00Z"), zone));
+        assert!(!nine.due(minute("2026-10-22T07:00:00Z"), zone));
+        assert!(nine.due(minute("2026-12-01T07:00:00Z"), zone));
+        assert!(!nine.due(minute("2026-12-01T06:00:00Z"), zone));
+        // 03:30 repeats when clocks fall back at 04:00 EEST on 2026-10-25.
+        let repeated = Cron::parse("30 3 * * *").unwrap();
+        assert!(repeated.due(minute("2026-10-25T00:30:00Z"), zone));
+        assert!(!repeated.due(minute("2026-10-25T01:30:00Z"), zone));
+        // 03:30 does not exist when clocks spring forward at 03:00 EET on
+        // 2026-03-29; it runs at the first minute after the gap.
+        assert!(repeated.due(minute("2026-03-29T01:00:00Z"), zone));
+        assert!(!repeated.due(minute("2026-03-29T01:30:00Z"), zone));
+        let every = Cron::parse("* * * * *").unwrap();
+        assert!(every.due(minute("2026-03-29T01:00:00Z"), zone));
+        let schedule = |timezone: &str| Schedule {
+            id: "zoned".into(),
+            cron: Some("0 9 * * *".into()),
+            at: None,
+            timezone: Some(timezone.into()),
+            enabled: true,
+            provider: "claude".into(),
+            session_id: None,
+            session_file: None,
+            cwd: "/".into(),
+            tmux_session: "dot".into(),
+            prompt: "check".into(),
+            hub: None,
+        };
+        assert!(validate(&schedule("Europe/Athens")).is_ok());
+        assert!(validate(&schedule("Mars/Olympus")).is_err());
+        let mut once = schedule("Europe/Athens");
+        once.cron = None;
+        once.at = Some("2099-01-01T09:00:00Z".into());
+        assert!(validate(&once).is_err());
+    }
+
+    #[test]
     fn calendar_or_semantics_sunday_and_leap_day() {
         let cron = Cron::parse("0 0 1 * 1").unwrap();
         assert!(cron.matches(minute("2026-09-01T00:00:00Z"))); // DOM, Tuesday
@@ -2636,6 +2740,7 @@ mod tests {
             id: schedule.id.clone(),
             cron: schedule.cron.clone(),
             at: schedule.at.clone(),
+            timezone: schedule.timezone.clone(),
             provider: Some(schedule.provider.clone()),
             session_id: schedule.session_id.clone(),
             new: schedule.session_id.is_none(),
