@@ -253,6 +253,20 @@ pub struct Discovered {
     conversation_title: Option<String>,
 }
 
+#[cfg(test)]
+impl Discovered {
+    /// An agent in a terminal of its own, outside every tmux server.
+    pub fn outside_tmux(agent: Agent) -> Self {
+        Self {
+            ancestry: vec![agent.pid],
+            agent,
+            terminal: true,
+            multiplexed: false,
+            conversation_title: None,
+        }
+    }
+}
+
 /// Fields after the command name in `/proc/<pid>/stat`.
 fn stat_fields(pid: u32) -> Option<Vec<String>> {
     let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;

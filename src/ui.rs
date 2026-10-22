@@ -1,5 +1,5 @@
 use crate::{
-    codex::{Monitor, State},
+    codex::{Discovered, Monitor, State},
     config::{Config, Expand, Focus, Sort, View},
     graphics::{IconRenderer, LargeIcon},
     icons::{Icon, IconSet},
@@ -7,7 +7,7 @@ use crate::{
     preview::{Preview, Scroll},
     tmux::{Pane, TerminalRef, Tmux},
 };
-use anyhow::Result;
+use anyhow::{Context, Result};
 use crossterm::{
     event::{self, Event, KeyCode, KeyEventKind, KeyModifiers, MouseEventKind},
     execute,
@@ -46,10 +46,19 @@ struct Row {
     pane: Option<usize>,
     archive: Option<usize>,
     members: Vec<usize>,
+    /// Agents outside tmux, as indices into `App::unplaced`.
+    agents: Vec<usize>,
     label: String,
 }
 
 impl Row {
+    /// The agent outside tmux that this tab-level row shows.
+    fn hostless(&self) -> Option<usize> {
+        (self.kind == Kind::Window)
+            .then(|| self.agents.first().copied())
+            .flatten()
+    }
+
     fn target(&self, panes: &[Pane]) -> Option<TerminalRef> {
         let p = panes.get(self.pane?)?;
         Some(TerminalRef::new(
@@ -527,6 +536,10 @@ impl Deletion {
 
 struct App {
     panes: Vec<Pane>,
+    /// Agents that no tmux pane holds.
+    unplaced: Vec<Discovered>,
+    /// Set once a desktop window was raised in place of a tmux target.
+    close: bool,
     schedules: Vec<crate::scheduling::Record>,
     scheduler_running: bool,
     schedule_manager: Option<crate::scheduling_ui::Manager>,
@@ -573,10 +586,24 @@ struct App {
     tree_area: Rect,
 }
 
-fn states<'a>(row: &'a Row, panes: &'a [Pane]) -> impl Iterator<Item = State> + 'a {
+/// The agents a row stands for: those in its panes, then those outside tmux.
+fn row_agents<'a>(
+    row: &'a Row,
+    panes: &'a [Pane],
+    unplaced: &'a [Discovered],
+) -> impl Iterator<Item = &'a crate::codex::Agent> + 'a {
     row.members
         .iter()
-        .flat_map(|i| panes[*i].agents.iter().map(|a| a.state))
+        .flat_map(|i| panes[*i].agents.iter())
+        .chain(row.agents.iter().map(|i| &unplaced[*i].agent))
+}
+
+fn states<'a>(
+    row: &'a Row,
+    panes: &'a [Pane],
+    unplaced: &'a [Discovered],
+) -> impl Iterator<Item = State> + 'a {
+    row_agents(row, panes, unplaced).map(|a| a.state)
 }
 
 fn color(state: State) -> Color {
@@ -608,6 +635,7 @@ fn provider_span(
 fn summary(
     row: &Row,
     panes: &[Pane],
+    unplaced: &[Discovered],
     icons: &IconSet,
     large: &[Option<LargeIcon>; 2],
 ) -> Line<'static> {
@@ -622,14 +650,15 @@ fn summary(
                 Span::styled(format!("{} ", icons.state(agent.state)), color(agent.state))
             }));
         }
+        spans.extend(row.agents.iter().map(|i| {
+            let state = unplaced[*i].agent.state;
+            Span::styled(format!("{} ", icons.state(state)), color(state))
+        }));
         return Line::from(spans);
     }
     let mut spans = Vec::new();
     for provider in Provider::ALL {
-        let agents: Vec<_> = row
-            .members
-            .iter()
-            .flat_map(|i| &panes[*i].agents)
+        let agents: Vec<_> = row_agents(row, panes, unplaced)
             .filter(|a| a.provider == provider)
             .collect();
         if agents.is_empty() {
@@ -676,6 +705,24 @@ fn titles<'a>(agents: impl Iterator<Item = &'a crate::codex::Agent>) -> String {
         .join(" · ")
 }
 
+/// Raise the Hyprland window of the terminal that runs `pid`.
+fn focus_desktop(pid: u32) -> Result<()> {
+    use muxscope_ui_common::desktop;
+    let windows: Vec<desktop::Window> = desktop::query(None, &["-j", "clients"])
+        .context("Only a Hyprland desktop can switch to it")?;
+    let window = windows
+        .iter()
+        .filter(|window| window.pid > 1)
+        .find(|window| desktop::descendant(pid, window.pid))
+        .context("No desktop window holds its terminal")?;
+    let status = std::process::Command::new("hyprctl")
+        .args(["dispatch", "focuswindow", &format!("pid:{}", window.pid)])
+        .stdout(std::process::Stdio::null())
+        .status()?;
+    anyhow::ensure!(status.success(), "Hyprland did not focus its window");
+    Ok(())
+}
+
 fn shorten_home(path: &str) -> String {
     std::env::var("HOME")
         .ok()
@@ -691,6 +738,8 @@ impl App {
     fn new(config: Config) -> Self {
         Self {
             panes: vec![],
+            unplaced: vec![],
+            close: false,
             schedules: vec![],
             scheduler_running: false,
             schedule_manager: None,
@@ -853,6 +902,24 @@ impl App {
         }
     }
 
+    /// The selected agent that runs outside tmux, in either view.
+    fn selected_hostless(&self) -> Option<&Discovered> {
+        match self.focus {
+            Focus::Tree => {
+                let index = self.rows.get(self.selected).and_then(Row::hostless)?;
+                self.unplaced.get(index)
+            }
+            Focus::History => {
+                let entry = self
+                    .selected_history()
+                    .filter(|entry| !entry.exited && entry.server.is_empty())?;
+                self.unplaced.iter().find(|found| {
+                    found.agent.pid == entry.pid && found.agent.provider.as_str() == entry.provider
+                })
+            }
+        }
+    }
+
     fn selected_target(&self) -> Option<TerminalRef> {
         if self.focus == Focus::History {
             self.selected_pane().map(Pane::location)
@@ -864,6 +931,26 @@ impl App {
     }
 
     fn open_selected(&mut self, tmux: &Tmux) -> Option<TerminalRef> {
+        let hostless = match self.focus {
+            Focus::Tree => self
+                .rows
+                .get(self.selected)
+                .and_then(Row::hostless)
+                .map(|index| self.unplaced[index].agent.pid),
+            Focus::History => self
+                .selected_history()
+                .filter(|entry| !entry.exited && entry.server.is_empty())
+                .map(|entry| entry.pid),
+        };
+        if let Some(pid) = hostless {
+            match focus_desktop(pid) {
+                Ok(()) => self.close = true,
+                Err(error) => {
+                    self.error = format!("This agent runs outside tmux. {error:#}");
+                }
+            }
+            return None;
+        }
         if self.focus == Focus::Tree
             && self.rows.get(self.selected).is_some_and(|row| {
                 row.key.starts_with("cron:")
@@ -1059,6 +1146,22 @@ impl App {
                 format!("{}:{} {title}", pane.project(), pane.window_index)
             } else {
                 format!("{} / {}: {}", pane.project(), pane.window_index, title)
+            }
+        } else if let Some(found) = self.unplaced.iter().find(|found| {
+            !entry.exited
+                && entry.server.is_empty()
+                && found.agent.pid == entry.pid
+                && found.agent.provider.as_str() == entry.provider
+        }) {
+            let title = if found.agent.title.is_empty() {
+                found.agent.provider.as_str()
+            } else {
+                &found.agent.title
+            };
+            if compact {
+                format!("{} {title}", entry.project)
+            } else {
+                format!("{} / {title}", entry.project)
             }
         } else if !entry.project.is_empty() {
             format!(
@@ -1443,6 +1546,35 @@ impl App {
             sessions.entry(session.clone()).or_default();
             crons.entry(session).or_default().push(index);
         }
+        // Agents outside tmux join their git project, next to its tmux session.
+        let hostless_projects: Vec<_> = self
+            .unplaced
+            .iter()
+            .map(|found| crate::codex::project(&found.agent.cwd))
+            .collect();
+        let mut hostless: HashMap<String, Vec<usize>> = HashMap::new();
+        for (index, found) in self.unplaced.iter().enumerate() {
+            let agent = &found.agent;
+            let searchable = format!(
+                "{} {} {} {} {} {}",
+                hostless_projects[index],
+                agent.provider,
+                agent.state.label(),
+                agent.detail,
+                agent.title,
+                agent.cwd
+            )
+            .to_lowercase();
+            if !self.agent_filter.matches_provider(agent.provider)
+                || (self.attention_only && !matches!(agent.state, State::Input | State::Approval))
+                || !words.iter().all(|word| searchable.contains(word))
+            {
+                continue;
+            }
+            let session = group_key(&hostless_projects[index]);
+            sessions.entry(session.clone()).or_default();
+            hostless.entry(session).or_default().push(index);
+        }
         let session_name = |session: &str, members: &[usize]| {
             members
                 .first()
@@ -1456,6 +1588,11 @@ impl App {
                     crons
                         .get(session)
                         .map(|crons| self.schedules[crons[0]].schedule.tmux_session.as_str())
+                })
+                .or_else(|| {
+                    hostless
+                        .get(session)
+                        .map(|agents| hostless_projects[agents[0]].as_str())
                 })
                 .or_else(|| {
                     self.panes
@@ -1486,15 +1623,22 @@ impl App {
                     activity(b).cmp(&activity(a))
                 }
                 Sort::Status => {
-                    let rank = |members: &[usize]| {
+                    let rank = |session: &str, members: &[usize]| {
                         members
                             .iter()
                             .flat_map(|i| self.panes[*i].agents.iter())
+                            .chain(
+                                hostless
+                                    .get(session)
+                                    .into_iter()
+                                    .flatten()
+                                    .map(|i| &self.unplaced[*i].agent),
+                            )
                             .map(|a| a.state.priority())
                             .min()
                             .unwrap_or(5)
                     };
-                    rank(a).cmp(&rank(b))
+                    rank(sa, a).cmp(&rank(sb, b))
                 }
             }
             .then_with(|| name_a.cmp(name_b));
@@ -1531,6 +1675,7 @@ impl App {
                 archive: None,
                 label: session_name(&session, &members).to_owned(),
                 members: members.clone(),
+                agents: hostless.get(&session).cloned().unwrap_or_default(),
             });
             if !self.is_expanded(&session) {
                 continue;
@@ -1546,8 +1691,26 @@ impl App {
                         archive: None,
                         members: vec![],
                         label: crate::scheduling_ui::row_label(record),
+                        agents: vec![],
                     });
                 }
+            }
+            for &index in hostless.get(&session).into_iter().flatten() {
+                let agent = &self.unplaced[index].agent;
+                rows.push(Row {
+                    key: format!("hostless:{}:{}", agent.provider, agent.pid),
+                    parent: Some(session.clone()),
+                    kind: Kind::Window,
+                    pane: None,
+                    archive: None,
+                    members: vec![],
+                    agents: vec![index],
+                    label: if agent.title.is_empty() {
+                        agent.provider.to_string()
+                    } else {
+                        agent.title.clone()
+                    },
+                });
             }
             let mut windows: std::collections::BTreeMap<(u32, String), Vec<usize>> =
                 std::collections::BTreeMap::new();
@@ -1581,6 +1744,7 @@ impl App {
                             } else {
                                 format!("{index}: {}", entry.title)
                             },
+                            agents: vec![],
                         });
                     }
                 }
@@ -1630,6 +1794,7 @@ impl App {
                         }
                     ),
                     members: window.clone(),
+                    agents: vec![],
                 });
                 if !self.is_expanded(&key) {
                     continue;
@@ -1663,6 +1828,7 @@ impl App {
                             title
                         },
                         members: vec![i],
+                        agents: vec![],
                     });
                 }
             }
@@ -1739,7 +1905,11 @@ impl App {
         let Some(row) = self.rows.get(self.selected).cloned() else {
             return;
         };
-        if open && row.kind != Kind::Pane && row.archive.is_none() && !row.key.starts_with("cron:")
+        if open
+            && row.kind != Kind::Pane
+            && row.archive.is_none()
+            && row.hostless().is_none()
+            && !row.key.starts_with("cron:")
         {
             if self.is_expanded(&row.key) {
                 self.move_by(1);
@@ -1748,7 +1918,11 @@ impl App {
                 self.rebuild();
             }
         } else if !open {
-            if row.kind != Kind::Pane && row.archive.is_none() && self.is_expanded(&row.key) {
+            if row.kind != Kind::Pane
+                && row.archive.is_none()
+                && row.hostless().is_none()
+                && self.is_expanded(&row.key)
+            {
                 self.expanded.insert(row.key, false);
                 self.rebuild();
             } else if let Some(parent) = row.parent
@@ -2232,7 +2406,7 @@ impl App {
                 && self.interaction.is_none()
                 && self.selected == self.offset + visible;
             let p = row.pane.and_then(|index| self.panes.get(index));
-            let state = states(row, &self.panes).min_by_key(|s| s.priority());
+            let state = states(row, &self.panes, &self.unplaced).min_by_key(|s| s.priority());
             let indent = match (row.kind, compact) {
                 (Kind::Session, _) => "",
                 (Kind::Window, true) => " ",
@@ -2242,6 +2416,7 @@ impl App {
             };
             let arrow = if row.kind == Kind::Pane
                 || row.archive.is_some()
+                || row.hostless().is_some()
                 || row.key.starts_with("cron:")
             {
                 self.icons.get(Icon::Pane)
@@ -2293,8 +2468,11 @@ impl App {
                 .tree_area
                 .width
                 .saturating_sub(prefix.chars().count() as u16);
-            let suffix: Line = match p {
-                Some(p) if !p.dead => clean(&shorten_home(&p.cwd)).into(),
+            let suffix: Line = match (p, row.kind, row.agents.first()) {
+                (Some(p), _, _) if !p.dead => clean(&shorten_home(&p.cwd)).into(),
+                (None, Kind::Window, Some(&index)) => {
+                    clean(&shorten_home(&self.unplaced[index].agent.cwd)).into()
+                }
                 _ => "exited".into(),
             };
             let label_width = if compact {
@@ -2352,6 +2530,7 @@ impl App {
                 let badges = summary(
                     row,
                     &self.panes,
+                    &self.unplaced,
                     &self.icons,
                     if compact {
                         &[None, None]
@@ -2472,6 +2651,35 @@ impl App {
                 );
             }
             self.preview_area = pieces[1];
+            if let (None, Some(found)) = (&selected, self.selected_hostless()) {
+                let agent = &found.agent;
+                frame.render_widget(
+                    Paragraph::new(clean(&format!(
+                        "{}\n{}",
+                        if agent.title.is_empty() {
+                            agent.provider.as_str()
+                        } else {
+                            &agent.title
+                        },
+                        shorten_home(&agent.cwd)
+                    )))
+                    .style(Style::default().fg(BLUE)),
+                    pieces[0],
+                );
+                frame.render_widget(
+                    Paragraph::new(clean(&format!(
+                        "Runs outside tmux · {} · pid {}\n{} {}\n\n{} switches to its terminal window on Hyprland.",
+                        agent.provider,
+                        agent.pid,
+                        agent.state.label(),
+                        agent.detail,
+                        self.config.keys.label(Action::Confirm)
+                    )))
+                    .wrap(ratatui::widgets::Wrap { trim: false })
+                    .style(Style::default().fg(MUTED)),
+                    pieces[1],
+                );
+            }
             if selected.is_some() {
                 if let Some(preview) = &self.preview {
                     let viewport = preview.viewport(&mut self.preview_scroll, pieces[1]);
@@ -2722,10 +2930,11 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                         !server.is_empty() && server == current,
                         "The tmux server changed while refreshing; waiting for a fresh snapshot."
                     );
-                    monitor.refresh(&mut panes);
+                    let unplaced = monitor.refresh(&mut panes);
                     worker_tmux.observe_master_start(&server, &panes);
-                    let history = crate::history::refresh(&panes, &[], history_config.max_entries);
-                    Ok((panes, history, server))
+                    let history =
+                        crate::history::refresh(&panes, &unplaced, history_config.max_entries);
+                    Ok((panes, unplaced, history, server))
                 })
                 .map_err(|e| e.to_string());
             let schedules_observed_at = Instant::now();
@@ -2784,6 +2993,9 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
         let mut events = event::EventStream::new();
         let mut event_context = std::task::Context::from_waker(&waker);
         loop {
+            if app.close {
+                return Ok(None);
+            }
             if let Ok(icons) = icon_receiver.try_recv() {
                 app.large_icons = icons.map(|icon| icon.and_then(|icon| icon.start().ok()));
             }
@@ -2822,9 +3034,10 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                         Err(error) => app.error = error,
                     }
                     match result {
-                        Ok((panes, history, server)) => {
+                        Ok((panes, unplaced, history, server)) => {
                             app.server = server;
                             app.panes = panes;
+                            app.unplaced = unplaced;
                             app.update_history(history);
                             if let Some((origin, pane)) = initial_project.take() {
                                 let project = app
@@ -4781,7 +4994,13 @@ mod tests {
         }
         app.panes.reverse();
         app.rebuild();
-        let line = summary(&app.rows[0], &app.panes, &app.icons, &app.large_icons);
+        let line = summary(
+            &app.rows[0],
+            &app.panes,
+            &app.unplaced,
+            &app.icons,
+            &app.large_icons,
+        );
         assert_eq!(line.to_string(), "▶ ? ? ? ");
         assert_eq!(line.spans[0].style.fg, Some(GREEN));
         assert!(
@@ -4791,9 +5010,15 @@ mod tests {
         );
         // Tabs still identify their agents beside the title.
         assert!(
-            summary(&app.rows[1], &app.panes, &app.icons, &app.large_icons)
-                .to_string()
-                .contains("Codex")
+            summary(
+                &app.rows[1],
+                &app.panes,
+                &app.unplaced,
+                &app.icons,
+                &app.large_icons
+            )
+            .to_string()
+            .contains("Codex")
         );
     }
 
@@ -4926,6 +5151,85 @@ mod tests {
         app.query = "elsewhere".into();
         app.rebuild();
         assert!(app.rows.is_empty());
+    }
+
+    #[test]
+    fn agents_outside_tmux_join_their_project_and_never_target_a_pane() {
+        let mut app = App::new(Config::default());
+        app.panes = tracked_panes();
+        let dir = tempfile::tempdir().unwrap();
+        let cwd = dir.path().join("project");
+        std::fs::create_dir_all(cwd.join(".git")).unwrap();
+        let other = dir.path().join("elsewhere");
+        std::fs::create_dir(&other).unwrap();
+        let agent = |pid, cwd: &std::path::Path, state| crate::codex::Agent {
+            provider: Provider::Claude,
+            title: format!("Plain terminal {pid}"),
+            pid,
+            session_id: String::new(),
+            state,
+            question_pending: false,
+            detail: "Ready".into(),
+            updated_ms: 0,
+            source: "hook".into(),
+            cwd: cwd.to_string_lossy().into_owned(),
+        };
+        app.unplaced = vec![
+            Discovered::outside_tmux(agent(901, &cwd, State::Input)),
+            Discovered::outside_tmux(agent(902, &other, State::Running)),
+        ];
+        app.rebuild();
+        let project = app
+            .rows
+            .iter()
+            .position(|row| row.kind == Kind::Session && row.label == "project")
+            .unwrap();
+        // The tmux session of the same name gains the agent beside its panes.
+        assert!(app.rows[project].pane.is_some());
+        assert_eq!(app.rows[project].agents, vec![0]);
+        let child = app
+            .rows
+            .iter()
+            .position(|row| row.hostless() == Some(0))
+            .unwrap();
+        assert_eq!(
+            app.rows[child].parent.as_deref(),
+            Some(app.rows[project].key.as_str())
+        );
+        assert_eq!(app.rows[child].label, "Plain terminal 901");
+        assert_eq!(app.rows[child].target(&app.panes), None);
+        assert_eq!(app.rows[child].rename_target(&app.panes), None);
+        assert!(
+            summary(
+                &app.rows[child],
+                &app.panes,
+                &app.unplaced,
+                &app.icons,
+                &[None, None]
+            )
+            .to_string()
+            .contains(app.icons.state(State::Input))
+        );
+        // A project with no tmux session gets a header of its own.
+        let elsewhere = app
+            .rows
+            .iter()
+            .position(|row| row.kind == Kind::Session && row.label == "elsewhere")
+            .unwrap();
+        assert_eq!(app.rows[elsewhere].pane, None);
+        assert_eq!(app.rows[elsewhere].agents, vec![1]);
+        app.selected = child;
+        assert_eq!(
+            app.selected_hostless().map(|found| found.agent.pid),
+            Some(901)
+        );
+        assert!(app.selected_pane().is_none());
+        let screen = rendered(&mut app, 160, 30);
+        assert!(screen.contains("Runs outside tmux"), "{screen}");
+        app.query = "elsewhere".into();
+        app.rebuild();
+        assert!(app.rows.iter().all(|row| row.hostless() != Some(0)));
+        assert!(app.rows.iter().any(|row| row.hostless() == Some(1)));
     }
 
     #[test]

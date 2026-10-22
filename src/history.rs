@@ -964,6 +964,29 @@ mod tests {
     use muxscope_protocol::Provider;
 
     #[test]
+    fn agents_outside_tmux_are_live_history_entries() {
+        let dir = tempfile::tempdir().unwrap();
+        let pid = std::process::id();
+        let found = Discovered::outside_tmux(crate::codex::Agent {
+            provider: Provider::Codex,
+            title: String::new(),
+            pid,
+            session_id: "outside".into(),
+            state: State::Idle,
+            question_pending: false,
+            detail: "Ready".into(),
+            updated_ms: 1,
+            source: "hook".into(),
+            cwd: dir.path().to_string_lossy().into_owned(),
+        });
+        let entries = refresh_from(dir.path(), &[], &[found], 10, 2);
+        assert_eq!(entries.len(), 1);
+        assert!(!entries[0].exited);
+        assert!(entries[0].server.is_empty() && entries[0].pane.is_empty());
+        assert_eq!(entries[0].boot, boot_id());
+    }
+
+    #[test]
     fn history_lock_release_does_not_wait_for_inherited_descriptors() {
         let dir = tempfile::tempdir().unwrap();
         let file = fs::File::open(dir.path()).unwrap();

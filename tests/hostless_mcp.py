@@ -145,6 +145,28 @@ def main():
             assert not received.exists() or received.read_bytes() == b'', 'terminal input reached the agent'
             print('PASS terminal input, capture, and interrupt reject without a host')
 
+            # The chooser renders in an owned tmux used only as a screen; its
+            # own --socket names a server that is not running.
+            screen = ['tmux', '-S', str(temp / 'screen.sock')]
+            config = temp / 'config.toml'
+            config.write_text('icons = "text"\nfocus = "tree"\n')
+            subprocess.run([*screen, '-f', '/dev/null', 'new-session', '-d', '-x', '160', '-y', '40', '-e',
+                            f'XDG_STATE_HOME={state}', str(BINARY), '--socket', socket,
+                            '--config', str(config)], env=env, check=True, timeout=10)
+            capture = lambda: subprocess.check_output([*screen, 'capture-pane', '-p', '-t', '=0:'], env=env,
+                                                      text=True)
+            wait_for(lambda: 'plain-project' in capture() and 'Codex' in capture(),
+                     'chooser did not list the agent outside tmux:\n' + capture())
+            wait_for(lambda: 'plain-project / plain-project' in capture(),
+                     'history did not list the live agent outside tmux:\n' + capture())
+            assert '(exited)' not in capture(), capture()
+            subprocess.run([*screen, 'send-keys', '-t', '=0:', 'Down'], env=env, check=True)
+            wait_for(lambda: f'Runs outside tmux · codex · pid {pid}' in capture(),
+                     'chooser preview did not describe the agent outside tmux:\n' + capture())
+            subprocess.run([*screen, 'send-keys', '-t', '=0:', 'q'], env=env, check=True)
+            subprocess.run([*screen, 'kill-server'], env=env, capture_output=True, timeout=10)
+            print('PASS the chooser lists, previews, and records agents outside tmux with no tmux server')
+
             closed = rpc.call('close_agent', {'id': agent['id']})
             assert closed == {'id': agent['id'], 'terminated': True}, closed
             assert not Path(f'/proc/{pid}').exists() or \
