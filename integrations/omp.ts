@@ -259,37 +259,40 @@ export default function muxscope(pi: ExtensionAPI) {
         if (!current || request.question_id !== current.question.id) throw rejection("stale_question");
         current.accept(request);
       },
-      ...(typeof pi.sendUserMessage !== "function" ? {} : { image: async (request: Request) => {
-        const current = identity();
-        if (!current || current.session_id !== request.identity.session_id) throw rejection("stale_identity");
-        if (!context || asks || pending || questions.size || approvals.size || imageReserved) throw rejection("busy");
-        if (!request.images) throw rejection("invalid_request");
-        const target = context;
-        const model = target.model;
-        const lifecycle = generation.signal;
-        try {
-          if (!model || typeof target.modelRegistry?.getApiKey !== "function"
-            || !await target.modelRegistry.getApiKey(model, session)) throw rejection("unavailable");
-        } catch (error) { throw preflightRejection(error); }
-        // Credentials may resolve asynchronously (OAuth). Revalidate immediately
-        // before the void SDK call, including races with questions and switches.
-        if (context !== target || lifecycle.aborted || target.model !== model
-          || identity()?.session_id !== request.identity.session_id) throw rejection("stale_identity");
-        if (asks || pending || questions.size || approvals.size || imageReserved) throw rejection("busy");
-        // Reserve during dispatch and retain the reservation if enqueueing throws.
-        // Successful calls use the native queue, not a whole-turn bridge lock.
-        // Omitted delivery mode matches Enter: start idle, steer while running.
-        imageReserved = true;
-        try {
-          pi.sendUserMessage([{ type: "text", text: request.text ?? "" },
-            ...request.images.map(image => ({ type: "image" as const, data: image.data, mimeType: image.mime_type }))]);
-          imageReserved = false;
-        } catch {
-          // A void native call may throw after enqueueing. Keep its reservation.
-          throw new Error("internal");
-        }
-      } }),
+      ...(typeof pi.sendUserMessage !== "function" ? {} : { image: submit, text: submit }),
     });
+  }
+
+  /** Queue a prompt natively: text alone, or text with its images. */
+  async function submit(request: Request) {
+    const current = identity();
+    if (!current || current.session_id !== request.identity.session_id) throw rejection("stale_identity");
+    if (!context || asks || pending || questions.size || approvals.size || imageReserved) throw rejection("busy");
+    if (request.op === "image" ? !request.images : !request.text) throw rejection("invalid_request");
+    const target = context;
+    const model = target.model;
+    const lifecycle = generation.signal;
+    try {
+      if (!model || typeof target.modelRegistry?.getApiKey !== "function"
+        || !await target.modelRegistry.getApiKey(model, session)) throw rejection("unavailable");
+    } catch (error) { throw preflightRejection(error); }
+    // Credentials may resolve asynchronously (OAuth). Revalidate immediately
+    // before the void SDK call, including races with questions and switches.
+    if (context !== target || lifecycle.aborted || target.model !== model
+      || identity()?.session_id !== request.identity.session_id) throw rejection("stale_identity");
+    if (asks || pending || questions.size || approvals.size || imageReserved) throw rejection("busy");
+    // Reserve during dispatch and retain the reservation if enqueueing throws.
+    // Successful calls use the native queue, not a whole-turn bridge lock.
+    // Omitted delivery mode matches Enter: start idle, steer while running.
+    imageReserved = true;
+    try {
+      pi.sendUserMessage([{ type: "text", text: request.text ?? "" },
+        ...(request.images ?? []).map(image => ({ type: "image" as const, data: image.data, mimeType: image.mime_type }))]);
+      imageReserved = false;
+    } catch {
+      // A void native call may throw after enqueueing. Keep its reservation.
+      throw new Error("internal");
+    }
   }
 
   function root(ctx: ExtensionContext): boolean {

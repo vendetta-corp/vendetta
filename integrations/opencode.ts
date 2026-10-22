@@ -234,13 +234,15 @@ const muxscope: Plugin = async ({ client, directory }) => {
     } finally { mutating = false; }
   }
 
-  async function image(request: Request) {
+  /** Queue a prompt natively: text alone, or text with its images. */
+  async function submit(request: Request) {
     if (mutating) throw rejection("busy");
     mutating = true;
     let dispatched = false;
     try {
       await queue;
-      if (!matches(request.identity) || !request.images) throw rejection("stale_identity");
+      if (!matches(request.identity) || (request.op === "image" ? !request.images : !request.text))
+        throw rejection("stale_identity");
       const revision = generation;
       const api = await sdk();
       const status = await bounded(signal => api.session.status({ directory }, { signal, throwOnError: true }));
@@ -261,7 +263,7 @@ const muxscope: Plugin = async ({ client, directory }) => {
         throw rejection("unavailable");
       const parts: NonNullable<Parameters<OpencodeClient["session"]["promptAsync"]>[0]["parts"]> = [];
       if (request.text) parts.push({ type: "text", text: request.text });
-      for (const image of request.images) {
+      for (const image of request.images ?? []) {
         parts.push({ type: "file", mime: image.mime_type,
           url: `data:${image.mime_type};base64,${image.data}` });
       }
@@ -365,7 +367,7 @@ const muxscope: Plugin = async ({ client, directory }) => {
     } catch { /* Observability must never interrupt the agent. */ }
     try { journal(signal); } catch { /* Journal failure is independent of state. */ }
     if (!bridge && identity()) {
-      try { bridge = createInteractiveBridge({ identity, inspect, answer, image }); }
+      try { bridge = createInteractiveBridge({ identity, inspect, answer, image: submit, text: submit }); }
       catch { /* Remote interaction must never disable local operation. */ }
     }
   }

@@ -131,6 +131,8 @@ credentials, or network is required. Optional messaging is explicitly configured
   replies bind to exact question prompts. Stale answers must never become ordinary
   input. Provider approvals remain local. OMP/OpenCode native image input uses the
   same guarded bridge; other providers get explicit private-file/caption/path delivery.
+  OMP/OpenCode text prompts also use the bridge when it advertises text, so long
+  pastes never meet provider paste dialogs; slash commands stay terminal input.
   Track question-menu receipts and remove their buttons after accepted answers,
   cancellation, or local resolution. Preserve failed/uncertain answer controls;
   keyboard cleanup must never replay an answer or an uncertain edit.

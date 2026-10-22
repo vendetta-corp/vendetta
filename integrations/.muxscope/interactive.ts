@@ -22,7 +22,7 @@ export type Question = {
 };
 export type Answer = { id: string; selected_options: string[]; custom_input?: string; note?: string };
 export type Request = {
-  v: 1; identity: Identity; op: "inspect" | "todos" | "answer" | "image";
+  v: 1; identity: Identity; op: "inspect" | "todos" | "answer" | "image" | "text";
   question_id?: string; answers?: Answer[]; cancel?: boolean;
   images?: Array<{ mime_type: string; data: string }>; text?: string;
 };
@@ -36,6 +36,8 @@ type Options = {
   todos?: () => Promise<TodoInspection> | TodoInspection;
   answer: (request: Request) => Promise<void>;
   image?: (request: Request) => Promise<void>;
+  /** Submit a text-only prompt through the provider's own input queue. */
+  text?: (request: Request) => Promise<void>;
 };
 
 const MAX_BODY = 24 * 1024 * 1024;
@@ -86,6 +88,10 @@ function validRequest(value: unknown): value is Request {
         && answer.selected_options.every(label => text(label, 512) && [...label].length <= 128)
         && (answer.custom_input === undefined || text(answer.custom_input, 16 * 1024))
         && (answer.note === undefined || text(answer.note, 16 * 1024)));
+  }
+  if (value.op === "text") {
+    return keys(value, ["v", "identity", "op", "text"]) && text(value.text, 64 * 1024)
+      && (value.text as string).trim().length > 0;
   }
   if (value.op !== "image" || !keys(value, ["v", "identity", "op", "images", "text"])
     || !Array.isArray(value.images) || value.images.length < 1 || value.images.length > 10
@@ -226,7 +232,7 @@ export function createInteractiveBridge(options: Options): InteractiveBridge {
         if (!socket.destroyed) socket.end(JSON.stringify({ v: 1, identity, ok: true,
           images_supported: !!adapter.image, supported: result.supported, todos: result.todos }) + "\n");
       } else if (value.op !== "inspect") {
-        const handler = value.op === "answer" ? adapter.answer : adapter.image;
+        const handler = value.op === "answer" ? adapter.answer : value.op === "text" ? adapter.text : adapter.image;
         if (!handler) throw rejection("unsupported");
         // No await between this check and adapter entry. Async adapters must repeat
         // their own identity/pending checks after their final provider read.
@@ -235,7 +241,7 @@ export function createInteractiveBridge(options: Options): InteractiveBridge {
         await handler(value);
         if (closed || registrations.get(adapterKey) !== adapter
           || !sameIdentity(adapter.identity(), identity)) throw new Error("internal");
-        if (!socket.destroyed) socket.end(JSON.stringify({ v: 1, identity, ok: true, images_supported: !!adapter.image, submitted: true }) + "\n");
+        if (!socket.destroyed) socket.end(JSON.stringify({ v: 1, identity, ok: true, images_supported: !!adapter.image, text_supported: !!adapter.text, submitted: true }) + "\n");
       } else {
         const inspection = await adapter.inspect();
         if (closed || registrations.get(adapterKey) !== adapter
@@ -243,7 +249,7 @@ export function createInteractiveBridge(options: Options): InteractiveBridge {
         if (inspection.question !== null && !boundedQuestion(inspection.question)) throw rejection("invalid_question");
         const question = inspection.question;
         if (!socket.destroyed) socket.end(JSON.stringify({ v: 1, identity, ok: true, question,
-          images_supported: !!adapter.image && inspection.images_supported }) + "\n");
+          images_supported: !!adapter.image && inspection.images_supported, text_supported: !!adapter.text }) + "\n");
       }
     } catch (error) {
       const failure = enteredAdapter ? error : preflightRejection(error);

@@ -83,8 +83,8 @@ session ID. `muxscope-protocol` exposes the presentation subset as `AgentInfo`.
 
 Agents running in a terminal outside every tmux server are listed too. Their
 tmux fields are empty, `sessions` is `[]`, and `project` is the name of their
-git root, or of their working directory. Native questions, images, Claude text,
-and `close_agent` work for them; terminal input, `read_agent`, and
+git root, or of their working directory. Native questions, images, Claude, omp,
+and OpenCode text, and `close_agent` work for them; terminal input, `read_agent`, and
 `interrupt_agent` reject, with `input_blocked_reason` `no_terminal` where the
 result carries one.
 

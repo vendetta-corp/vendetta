@@ -27,6 +27,9 @@ pub(crate) struct Inspection {
     pub images_supported: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub can_submit: Option<bool>,
+    /// The bridge queues text prompts itself (omp and OpenCode).
+    #[serde(default)]
+    pub text_supported: bool,
 }
 
 // Native plans remain memory-only, including their serializable transport form.
@@ -99,6 +102,8 @@ struct Response {
     question: Option<Question>,
     images_supported: bool,
     #[serde(default)]
+    text_supported: bool,
+    #[serde(default)]
     can_submit: Option<bool>,
     #[serde(default)]
     submitted: Option<bool>,
@@ -141,6 +146,9 @@ enum Operation<'a> {
     },
     Image {
         images: &'a [ImagePayload<'a>],
+        text: &'a str,
+    },
+    Text {
         text: &'a str,
     },
 }
@@ -246,10 +254,6 @@ pub(crate) fn send_text(
         .map_err(|_| rejection("Native text target is unavailable"))?;
     let preflight = || -> Result<()> {
         ensure!(
-            agent.provider == Provider::Claude,
-            "Native text is unsupported"
-        );
-        ensure!(
             !text.trim().is_empty() && text.len() <= MAX_QUESTION_BYTES,
             "Invalid native text"
         );
@@ -257,14 +261,25 @@ pub(crate) fn send_text(
             .inspect()?
             .context("Native text target is unavailable")?;
         ensure!(
-            inspection.can_submit == Some(true) && inspection.question.is_none(),
+            inspection.question.is_none()
+                && match agent.provider {
+                    Provider::Claude => inspection.can_submit == Some(true),
+                    _ => inspection.text_supported,
+                },
             "Native text is not ready"
         );
         Ok(())
     };
     preflight().map_err(|_| rejection("Native text preflight was rejected"))?;
+    // Claude's bridge enforces idleness itself; the others queue like Enter,
+    // after the caller checked the observed state.
+    let operation = if agent.provider == Provider::Claude {
+        Operation::Submit { text, require_idle }
+    } else {
+        Operation::Text { text }
+    };
     let response = client
-        .exchange(Operation::Submit { text, require_idle })?
+        .exchange(operation)?
         .context("Native text outcome is unknown")?;
     ensure!(
         response.submitted == Some(true),
@@ -348,6 +363,7 @@ impl Client {
             question: response.question,
             images_supported: response.images_supported,
             can_submit: response.can_submit,
+            text_supported: response.text_supported,
         }))
     }
 
