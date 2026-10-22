@@ -1530,7 +1530,7 @@ pub(crate) fn find_session_metadata(
     Ok(found)
 }
 
-fn provider_executable(provider: Provider, cwd: &Path) -> Result<PathBuf> {
+pub(crate) fn provider_executable(provider: Provider, cwd: &Path) -> Result<PathBuf> {
     if let Some(path) = std::env::var_os("PATH") {
         for directory in std::env::split_paths(&path) {
             let candidate = cwd.join(directory).join(provider.as_str());
