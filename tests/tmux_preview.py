@@ -60,6 +60,8 @@ def wait_for(predicate, message):
 
 with tempfile.TemporaryDirectory(prefix='muxscope-preview-') as temporary:
     temp = Path(temporary)
+    # Schedules and history are per user; keep the user's own out of the fixture.
+    env['XDG_STATE_HOME'] = str(temp / 'state')
     try:
         fixture = temp / 'animate.py'
         fixture.write_text('''import sys, time
