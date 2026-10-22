@@ -957,6 +957,7 @@ impl App {
             id: String::new(),
             cron: Some("0 9 * * *".into()),
             at: None,
+            timezone: None,
             enabled: true,
             provider: crate::harnesses::default_provider().to_string(),
             session_id: None,

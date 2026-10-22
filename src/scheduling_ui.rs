@@ -12,7 +12,7 @@ use std::{path::Path, sync::mpsc, time::Instant};
 
 const FIELDS: [&str; 9] = [
     "ID",
-    "Timing (cron UTC/at RFC3339)",
+    "Timing (cron [IANA zone]/at RFC3339)",
     "Provider",
     "Mode (existing/new)",
     "Exact session ID",
@@ -82,9 +82,13 @@ impl Manager {
         let record = existing.then(|| seed.clone());
         let fields = vec![
             seed.id.clone(),
-            seed.at
-                .map(|at| format!("at {at}"))
-                .unwrap_or_else(|| seed.cron.unwrap_or_default()),
+            seed.at.map(|at| format!("at {at}")).unwrap_or_else(|| {
+                let cron = seed.cron.unwrap_or_default();
+                match seed.timezone {
+                    Some(zone) => format!("{cron} {zone}"),
+                    None => cron,
+                }
+            }),
             seed.provider,
             if seed.session_id.is_some() {
                 "existing".into()
@@ -228,10 +232,15 @@ impl Manager {
         }
         let id = f[0].clone();
         let timing = f[1].trim();
-        let (cron, at) = if let Some(at) = timing.strip_prefix("at ") {
-            (None, Some(at.trim().to_owned()))
+        // A sixth word after the five cron fields names its time zone.
+        let (cron, at, timezone) = if let Some(at) = timing.strip_prefix("at ") {
+            (None, Some(at.trim().to_owned()), None)
         } else {
-            (Some(timing.to_owned()), None)
+            let words: Vec<_> = timing.split_whitespace().collect();
+            match words.split_at_checked(5) {
+                Some((fields, [zone])) => (Some(fields.join(" ")), None, Some((*zone).to_owned())),
+                _ => (Some(timing.to_owned()), None, None),
+            }
         };
         let provider = f[2].clone();
         let new = f[3] == "new";
@@ -245,6 +254,7 @@ impl Manager {
                 id,
                 cron,
                 at,
+                timezone,
                 provider: Some(provider),
                 new,
                 session_id,
@@ -258,6 +268,7 @@ impl Manager {
                 id,
                 cron,
                 at,
+                timezone,
                 provider: Some(provider),
                 new,
                 session_id,
@@ -629,9 +640,9 @@ pub(crate) fn row_label(record: &Record) -> String {
             .or(record.schedule.cron.as_deref())
             .unwrap_or("invalid timing"),
         if record.schedule.at.is_some() {
-            ""
+            String::new()
         } else {
-            " UTC"
+            format!(" {}", record.schedule.timezone.as_deref().unwrap_or("UTC"))
         },
         if record.recovery_needed {
             "RECOVERY"
@@ -660,6 +671,7 @@ mod tests {
                 id: "review".into(),
                 cron: None,
                 at: Some("2099-01-01T09:00:00Z".into()),
+                timezone: None,
                 enabled: false,
                 provider: "codex".into(),
                 session_id: Some("exact-conversation".into()),

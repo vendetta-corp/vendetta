@@ -74,10 +74,10 @@ enum Action {
     MasterFocus,
     /// Open the previously focused live agent on this exact client.
     LastAgent,
-    /// Manage native UTC cron and one-time schedules and their Muxscope worker.
+    /// Manage native cron and one-time schedules and their Muxscope worker.
     Schedule {
         #[command(subcommand)]
-        command: scheduling::Command,
+        command: Box<scheduling::Command>,
     },
     /// Control the floating top-right agent panel (Kitty/Hyprland).
     Hud {
@@ -163,7 +163,7 @@ fn main() -> Result<()> {
     master_start::configure(&config.master, cli.config.clone())?;
     harnesses::configure(&config.harnesses)?;
     if let Some(Action::Schedule { command }) = cli.command {
-        return scheduling::command(cli.socket, command);
+        return scheduling::command(cli.socket, *command);
     }
     if let Some(Action::Notify { command }) = cli.command {
         return notifications::command(cli.socket, cli.config, command);

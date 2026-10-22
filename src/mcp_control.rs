@@ -238,6 +238,7 @@ struct ScheduleConfig {
     id: String,
     cron: Option<String>,
     at: Option<String>,
+    timezone: Option<String>,
     provider: Option<String>,
     session_id: Option<String>,
     #[serde(default)]
@@ -1244,6 +1245,7 @@ impl Control {
                                 id: args.id,
                                 cron: args.cron,
                                 at: args.at,
+                                timezone: args.timezone,
                                 provider: args.provider,
                                 session_id: args.session_id,
                                 new: args.new,
@@ -1257,6 +1259,7 @@ impl Control {
                                 id: args.id,
                                 cron: args.cron,
                                 at: args.at,
+                                timezone: args.timezone,
                                 provider: args.provider,
                                 session_id: args.session_id,
                                 new: args.new,
