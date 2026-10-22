@@ -25,6 +25,7 @@ pub struct Agent {
     pub detail: String,
     pub updated_ms: i64,
     pub source: String,
+    pub cwd: String,
 }
 
 pub struct RankedAgent<'a> {
@@ -244,11 +245,11 @@ pub fn ancestor(mut pid: u32, processes: &HashMap<u32, (u32, String)>, name: &st
 #[derive(Clone, Debug)]
 pub struct Discovered {
     pub agent: Agent,
-    #[cfg_attr(not(test), expect(dead_code, reason = "read by the core snapshot"))]
-    pub cwd: String,
     /// The process and its ancestors, nearest first.
     ancestry: Vec<u32>,
     terminal: bool,
+    /// Runs inside a tmux server, whether or not it is the one being placed.
+    multiplexed: bool,
     conversation_title: Option<String>,
 }
 
@@ -275,14 +276,27 @@ fn ancestry(pid: u32, processes: &HashMap<u32, (u32, String)>) -> Vec<u32> {
     chain
 }
 
+/// The logical project of a directory: its git root's name, else its own.
+pub fn project(cwd: &str) -> String {
+    let path = Path::new(cwd);
+    path.ancestors()
+        .find(|dir| dir.join(".git").exists())
+        .unwrap_or(path)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default()
+        .to_owned()
+}
+
 /// Attach agents to the nearest pane in their ancestry, titled from the
-/// terminal. Agents outside every pane come back if they have a terminal.
+/// terminal. Agents outside every pane come back if they have a terminal of
+/// their own; one inside another tmux server belongs to that server.
 pub fn place(discovered: Vec<Discovered>, panes: &mut [Pane]) -> Vec<Discovered> {
     let by_pid: HashMap<_, _> = panes.iter().enumerate().map(|(i, p)| (p.pid, i)).collect();
     let mut unplaced = Vec::new();
     for mut found in discovered {
         let Some(&index) = found.ancestry.iter().find_map(|pid| by_pid.get(pid)) else {
-            if found.terminal {
+            if found.terminal && !found.multiplexed {
                 unplaced.push(found);
             }
             continue;
@@ -440,13 +454,11 @@ impl Monitor {
                 .unwrap_or_default();
             let terminal =
                 stat_fields(pid).is_some_and(|fields| fields.get(4).is_some_and(|tty| tty != "0"));
-            let title = conversation_title.clone().unwrap_or_else(|| {
-                Path::new(&cwd)
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .unwrap_or_default()
-                    .to_owned()
-            });
+            let title = conversation_title.clone().unwrap_or_else(|| project(&cwd));
+            let ancestry = ancestry(pid, &processes);
+            let multiplexed = ancestry
+                .iter()
+                .any(|pid| processes.get(pid).is_some_and(|(_, name)| name == "tmux:"));
             discovered.push(Discovered {
                 agent: Agent {
                     provider,
@@ -458,10 +470,11 @@ impl Monitor {
                     detail: signal.detail,
                     updated_ms: signal.updated_ms,
                     source: source.into(),
+                    cwd,
                 },
-                cwd,
-                ancestry: ancestry(pid, &processes),
+                ancestry,
                 terminal,
+                multiplexed,
                 conversation_title,
             });
         }
@@ -487,6 +500,18 @@ mod tests {
         let me = all.get(&std::process::id()).unwrap();
         assert_eq!(me.0, std::os::unix::process::parent_id());
     }
+    #[test]
+    fn projects_are_git_roots_or_directories() {
+        let dir = tempfile::tempdir().unwrap();
+        let nested = dir.path().join("repo/src/deep");
+        fs::create_dir_all(&nested).unwrap();
+        fs::create_dir(dir.path().join("repo/.git")).unwrap();
+        assert_eq!(project(nested.to_str().unwrap()), "repo");
+        let plain = dir.path().join("plain");
+        fs::create_dir(&plain).unwrap();
+        assert_eq!(project(plain.to_str().unwrap()), "plain");
+    }
+
     #[test]
     fn agents_are_discovered_before_any_pane_places_them() {
         let dir = tempfile::tempdir().unwrap();
@@ -516,7 +541,7 @@ mod tests {
         let found = found.expect("discovered without a pane");
         assert_eq!(found.agent.provider, Provider::Claude);
         assert_eq!(
-            found.cwd,
+            found.agent.cwd,
             dir.path().canonicalize().unwrap().to_str().unwrap()
         );
         assert!(!found.terminal);
@@ -530,14 +555,21 @@ mod tests {
         let mut panes = crate::tmux::tests::panes();
         let terminal = Discovered {
             terminal: true,
+            multiplexed: false,
             ..found
         };
-        let unplaced = place(vec![terminal], &mut panes);
+        let unplaced = place(vec![terminal.clone()], &mut panes);
         assert_eq!(
             unplaced[0].agent.title,
             dir.path().file_name().unwrap().to_str().unwrap()
         );
+        let other_server = Discovered {
+            multiplexed: true,
+            ..terminal
+        };
+        assert!(place(vec![other_server], &mut panes).is_empty());
     }
+
     #[test]
     fn completed_turn_and_interrupt_do_not_stay_running() {
         let mut s = Signal::default();

@@ -293,6 +293,8 @@ owned OMP processes and synthetic loopback model/Bot API endpoints to exercise
 Telegram confirmation, stop/resume, and chooser-to-worker topic deletion. Its
 messaging smokes run the plugin crate's ignored tests as the supervised plugin of an
 owned worker, so build the test binary first with `cargo test --workspace --locked --no-run`.
+Agent discovery or control changes also run `python3 tests/hostless_mcp.py`, which
+controls an owned agent in a plain terminal outside every tmux server.
 Plugin or control-socket changes also run `python3 tests/plugin_supervision.py`, which
 supervises the real `muxscope-messaging` binary on owned state without credentials.
 The native image smoke checks require ImageMagick's `magick` to verify image

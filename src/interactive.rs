@@ -769,6 +769,7 @@ mod tests {
             detail: String::new(),
             updated_ms: 0,
             source: String::new(),
+            cwd: String::new(),
         }
     }
 

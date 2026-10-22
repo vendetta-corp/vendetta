@@ -3746,6 +3746,7 @@ mod tests {
                 detail: String::new(),
                 updated_ms: 0,
                 source: "hook".into(),
+                cwd: String::new(),
             });
             app.rebuild();
             app.focus_master();
@@ -3856,6 +3857,7 @@ mod tests {
                     detail: String::new(),
                     updated_ms: 1,
                     source: "hook".into(),
+                    cwd: String::new(),
                 });
                 pane
             })
@@ -4329,6 +4331,7 @@ mod tests {
                 detail: String::new(),
                 updated_ms: 1,
                 source: "hook".into(),
+                cwd: String::new(),
             });
             let mut entry = activity(&pane, State::Input, 1);
             entry.provider = provider.to_string();
@@ -4782,6 +4785,7 @@ mod tests {
             detail: String::new(),
             updated_ms: 0,
             source: "hook".into(),
+            cwd: String::new(),
         });
         app.rebuild();
         assert_eq!(app.rows.len(), 2);
@@ -4816,6 +4820,7 @@ mod tests {
                 detail: String::new(),
                 updated_ms: 0,
                 source: "hook".into(),
+                cwd: String::new(),
             });
         }
         app.panes.reverse();

@@ -1,0 +1,167 @@
+#!/usr/bin/env python3
+"""Control an owned agent that runs in a plain terminal outside every tmux server."""
+import json
+import os
+from pathlib import Path
+import select
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+
+BINARY = Path(__file__).resolve().parents[1] / 'target/release/muxscope'
+
+# Detach twice so no tmux server is an ancestor, then hold a pty for the agent.
+LAUNCHER = r'''
+import ctypes, json, os, pathlib, pty, select, sys, time
+state, ready, received = sys.argv[1:]
+if os.fork():
+    os._exit(0)
+os.setsid()
+pid, master = pty.fork()
+if pid == 0:
+    ctypes.CDLL(None).prctl(15, b"codex", 0, 0, 0)
+    me = os.getpid()
+    start = pathlib.Path(f"/proc/{me}/stat").read_text().rsplit(")", 1)[1].split()[19]
+    hook = dict(provider="codex", pid=me, process_start=start, session_id="hostless-" + str(me),
+                state="idle", detail="Fixture ready", updated_ms=int(time.time() * 1000))
+    path = pathlib.Path(state) / (str(me) + ".json")
+    path.with_suffix(".tmp").write_text(json.dumps(hook))
+    path.with_suffix(".tmp").replace(path)
+    pathlib.Path(ready).write_text(str(me))
+    with open(received, "ab", buffering=0) as log:
+        while True:
+            data = os.read(0, 4096)
+            if not data:
+                break
+            log.write(data)
+    os._exit(0)
+while True:
+    try:
+        if select.select([master], [], [], 1)[0] and not os.read(master, 4096):
+            break
+    except OSError:
+        break
+'''
+
+
+class Rpc:
+    def __init__(self, socket, env):
+        self.process = subprocess.Popen([str(BINARY), '--socket', socket, 'mcp'], env=env,
+                                        stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        self.sequence = 0
+        self.buffer = bytearray()
+
+    def request(self, method, params=None):
+        self.sequence += 1
+        message = {'jsonrpc': '2.0', 'id': self.sequence, 'method': method}
+        if params is not None:
+            message['params'] = params
+        self.process.stdin.write(json.dumps(message).encode() + b'\n')
+        self.process.stdin.flush()
+        deadline = time.monotonic() + 30
+        while b'\n' not in self.buffer:
+            assert time.monotonic() < deadline, f'MCP response timed out for {method}'
+            if select.select([self.process.stdout], [], [], .05)[0]:
+                chunk = os.read(self.process.stdout.fileno(), 65536)
+                assert chunk, f'MCP closed stdout (exit={self.process.poll()})'
+                self.buffer.extend(chunk)
+        line, _, rest = self.buffer.partition(b'\n')
+        self.buffer = bytearray(rest)
+        response = json.loads(line)
+        assert response.get('id') == self.sequence and 'error' not in response, response
+        return response['result']
+
+    def notify(self, method):
+        self.process.stdin.write(json.dumps({'jsonrpc': '2.0', 'method': method}).encode() + b'\n')
+        self.process.stdin.flush()
+
+    def call(self, name, arguments=None, *, error=False):
+        result = self.request('tools/call', {'name': name, 'arguments': arguments or {}})
+        assert result.get('isError', False) is error, result
+        return result if error else result['structuredContent']
+
+    def close(self):
+        self.process.stdin.close()
+        assert self.process.wait(timeout=5) == 0
+
+
+def wait_for(predicate, message, timeout=10):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        result = predicate()
+        if result:
+            return result
+        time.sleep(.05)
+    raise AssertionError(message)
+
+
+def main():
+    assert BINARY.is_file(), f'Build the release binary first: {BINARY}'
+    env = {**os.environ}
+    for key in ('TMUX', 'TMUX_PANE'):
+        env.pop(key, None)
+    with tempfile.TemporaryDirectory(prefix='muxscope-hostless-') as temporary:
+        temp = Path(temporary)
+        state = temp / 'state'
+        hooks = state / 'muxscope'
+        hooks.mkdir(parents=True, mode=0o700)
+        env['XDG_STATE_HOME'] = str(state)
+        socket = str(temp / 'tmux.sock')
+        project = temp / 'plain-project'
+        (project / '.git').mkdir(parents=True)
+        workdir = project / 'src'
+        workdir.mkdir()
+        ready = temp / 'ready'
+        received = temp / 'received'
+        launcher = temp / 'launcher.py'
+        launcher.write_text(LAUNCHER)
+        subprocess.run(['tmux', '-S', socket, 'new-session', '-d'], env=env, check=True, timeout=10)
+        pid = None
+        rpc = None
+        try:
+            subprocess.run([sys.executable, str(launcher), str(hooks), str(ready), str(received)],
+                           cwd=workdir, env=env, check=True, timeout=10)
+            pid = int(wait_for(lambda: ready.exists() and ready.read_text(), 'fixture did not start'))
+            rpc = Rpc(socket, env)
+            rpc.request('initialize', {'protocolVersion': '2025-11-25', 'capabilities': {},
+                                       'clientInfo': {'name': 'muxscope-hostless-test', 'version': '1'}})
+            rpc.notify('notifications/initialized')
+            agent = wait_for(lambda: next((agent for agent in rpc.call('list_agents')['agents']
+                                           if agent['pid'] == pid), None),
+                             'agent outside tmux was not listed')
+            assert agent['provider'] == 'codex' and agent['state'] == 'idle', agent
+            assert agent['project'] == 'plain-project' and agent['cwd'] == str(workdir), agent
+            assert agent['pane'] == '' and agent['tmux_session_id'] == '' and agent['sessions'] == [], agent
+            assert agent['session_id'] == f'hostless-{pid}' and agent['process_key'], agent
+            print('PASS agents outside every tmux server are listed under their git project')
+
+            sent = rpc.call('send_message', {'id': agent['id'], 'text': 'must not be typed'})
+            assert sent['submitted'] is False and sent['reason'] == 'no_terminal', sent
+            rpc.call('read_agent', {'id': agent['id']}, error=True)
+            rpc.call('interrupt_agent', {'id': agent['id']}, error=True)
+            time.sleep(.2)
+            assert not received.exists() or received.read_bytes() == b'', 'terminal input reached the agent'
+            print('PASS terminal input, capture, and interrupt reject without a host')
+
+            closed = rpc.call('close_agent', {'id': agent['id']})
+            assert closed == {'id': agent['id'], 'terminated': True}, closed
+            assert not Path(f'/proc/{pid}').exists() or \
+                Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[0] == 'Z'
+            pid = None
+            print('PASS close_agent stops the exact process without a host')
+        finally:
+            if rpc is not None:
+                rpc.close()
+            if pid is not None:
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+            subprocess.run(['tmux', '-S', socket, 'kill-server'], env=env, capture_output=True, timeout=10)
+
+
+if __name__ == '__main__':
+    main()
