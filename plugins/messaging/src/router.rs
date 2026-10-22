@@ -5963,17 +5963,7 @@ impl Router {
                 "Exited agent lacks a known handle for its partial final reply; topic remains open"
             );
         }
-        let destination = self.state.topics[index]
-            .destination
-            .clone()
-            .context("Agent topic is unbound")?;
-        if !self.state.topics[index].closing {
-            self.state.topics[index].closing = true;
-            self.save()?;
-            if !self.idle_stop_requested(&key, &self.state.topics[index].process_key) {
-                self.notice(&destination, "Agent is no longer live. Send a new prompt in this topic to resume this exact saved conversation. Startup and read-only commands never resume agents; approvals still require the local terminal.")?;
-            }
-        }
+        self.state.topics[index].closing = true;
         self.state.topics[index].closed = true;
         self.save()?;
         self.handles.remove(&key);
@@ -8913,6 +8903,20 @@ mod tests {
         assert_eq!(harness.lock().renamed.last().unwrap(), "✓ project / Worker");
         assert_eq!(router.state.topics[0].destination, destination);
         assert!(!router.state.topics[0].closed);
+    }
+
+    #[test]
+    fn exited_agent_archives_its_topic_silently() {
+        let (_directory, harness, mut router) = fixture("idle");
+        router.tick().unwrap();
+        let sent = harness.lock().sent.len();
+        harness.lock().agents.clear();
+        router.tick().unwrap();
+        router.tick().unwrap();
+        assert!(router.state.topics[0].closed);
+        assert_eq!(harness.lock().renamed, ["■ project / Worker"]);
+        let after = harness.lock().sent.len();
+        assert_eq!(after, sent, "{:?}", sent_text(&harness));
     }
 
     #[test]
