@@ -2,7 +2,7 @@
 //! change events. Each connection owns a `Control`, so handles and guards
 //! behave exactly as they do for an in-process caller.
 
-use crate::{mcp_control::Control, media::Image, tmux::Tmux};
+use crate::{host::Host, mcp_control::Control, media::Image};
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use muxscope_protocol::{Event, Frame, Hello, PROTOCOL, Subscribe, Topic, Welcome};
@@ -391,10 +391,11 @@ fn serve(
     )?;
     // The kernel-recorded peer is checked on every privileged call, against the
     // worker's own registrations.
-    let mut control = Control::new(Tmux::new(Some(tmux_socket.to_path_buf()))?).supervised({
-        let supervision = supervision.clone();
-        move || supervision.plugin(peer_pid).is_some()
-    });
+    let mut control =
+        Control::new(crate::host::open(Some(tmux_socket.to_path_buf()))?).supervised({
+            let supervision = supervision.clone();
+            move || supervision.plugin(peer_pid).is_some()
+        });
     let mut subscription: Option<(u64, JoinHandle<()>)> = None;
     let result = (|| -> Result<()> {
         while let Some(frame) = muxscope_protocol::read_frame(&mut reader)? {
@@ -559,12 +560,12 @@ fn publish_loop(tmux_socket: &Path, hub: &Mutex<Hub>, stop: &AtomicBool) {
         let started = Instant::now();
         if hub.lock().unwrap().active() {
             if control.is_none() {
-                control = Tmux::new(Some(tmux_socket.to_path_buf()))
+                control = crate::host::open(Some(tmux_socket.to_path_buf()))
                     .ok()
-                    .map(|tmux| (Control::new(tmux.clone()), tmux));
+                    .map(|host| (Control::new(host.clone()), host));
             }
-            if let Some((control, tmux)) = control.as_mut() {
-                for event in scan(control, tmux, &mut observed) {
+            if let Some((control, host)) = control.as_mut() {
+                for event in scan(control, host.as_ref(), &mut observed) {
                     hub.lock().unwrap().publish(&event);
                 }
             }
@@ -631,7 +632,7 @@ fn status_stamp(path: &Path) -> u64 {
     fingerprint(&entries)
 }
 
-fn scan(control: &mut Control, tmux: &Tmux, observed: &mut Observed) -> Vec<Event> {
+fn scan(control: &mut Control, host: &dyn Host, observed: &mut Observed) -> Vec<Event> {
     let mut events = Vec::new();
     let statuses = changed(
         &mut observed.statuses,
@@ -639,7 +640,7 @@ fn scan(control: &mut Control, tmux: &Tmux, observed: &mut Observed) -> Vec<Even
     );
     if statuses || observed.scanned.is_none_or(|at| at.elapsed() >= AGENT_SCAN) {
         observed.scanned = Some(Instant::now());
-        scan_agents(control, tmux, observed, &mut events);
+        scan_agents(control, host, observed, &mut events);
     }
     for (key, transcript) in &mut observed.transcripts {
         let Some(stamp) = transcript.path.as_ref().and_then(|path| {
@@ -676,7 +677,7 @@ fn scan(control: &mut Control, tmux: &Tmux, observed: &mut Observed) -> Vec<Even
 
 fn scan_agents(
     control: &mut Control,
-    tmux: &Tmux,
+    host: &dyn Host,
     observed: &mut Observed,
     events: &mut Vec<Event>,
 ) {
@@ -692,14 +693,7 @@ fn scan_agents(
     }
     agents.sort_by_key(|agent| agent["process_key"].as_str().unwrap_or("").to_owned());
     // Typed terminal input resets inactivity without touching a transcript.
-    let revisions = tmux
-        .call(&[
-            "list-panes",
-            "-a",
-            "-F",
-            "#{pane_id} #{@muxscope_input_revision}",
-        ])
-        .unwrap_or_default();
+    let revisions = host.input_revisions();
     if changed(
         &mut observed.agents,
         fingerprint(&(

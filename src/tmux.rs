@@ -1532,6 +1532,232 @@ pub(crate) fn provider_executable(provider: Provider, cwd: &Path) -> Result<Path
     bail!("The {provider} executable is not available in PATH")
 }
 
+/// The tmux pane a hook process runs in: server, session, and pane.
+pub(crate) fn hook_placement() -> Option<(String, String, String)> {
+    let tmux = std::env::var("TMUX").ok()?;
+    let pane = std::env::var("TMUX_PANE").ok()?;
+    let (server, session) = tmux.rsplit_once(',')?;
+    let server = crate::history::server_identity(server);
+    (!server.is_empty()).then(|| (server, format!("${session}"), pane))
+}
+
+/// Fill a hook's project, tab, and managed ownership from its exact pane.
+pub(crate) fn label_hook_pane(entry: &mut crate::history::Entry) {
+    let Some((socket, ..)) = crate::history::server_parts(&entry.server) else {
+        return;
+    };
+    let tmux = Tmux {
+        socket: socket.into(),
+    };
+    let target = format!("{}:.{}", entry.tmux_session, entry.pane);
+    if let Ok(location) = tmux.call(&[
+        "display-message",
+        "-p",
+        "-t",
+        &target,
+        "#{session_id}\x1f#{pane_id}\x1f#{session_name}\x1f#{window_index}: #{window_name}\x1f#{pane_pid}\x1f#{@muxscope_agents}\x1f#{@muxscope_launch}",
+    ]) {
+        let mut fields = location.trim_end_matches('\n').split('\x1f');
+        if fields.next() == Some(entry.tmux_session.as_str())
+            && fields.next() == Some(entry.pane.as_str())
+            && let (Some(project), Some(tab)) = (fields.next(), fields.next())
+        {
+            entry.project = project.into();
+            entry.tab = tab.into();
+            if let (Some(root), Some(owner), Some(metadata)) =
+                (fields.next(), fields.next(), fields.next())
+                && root.parse::<u32>().ok() == Some(entry.pid)
+                && !entry.process_start.is_empty()
+                && crate::codex::process_start(entry.pid) == entry.process_start
+            {
+                entry.managed = crate::managed::project(owner, metadata, entry.pid).is_some();
+            }
+        }
+    }
+    // A delayed hook may belong to a previous process or conversation in
+    // this pane. Never attribute the pane's current OSC title to it.
+}
+
+/// Typed input pinned to one tmux pane's exact process.
+struct PinnedPane {
+    tmux: Tmux,
+    target: crate::input::Target,
+}
+
+impl crate::host::Input for PinnedPane {
+    fn submit(&self, text: &str) -> Result<()> {
+        self.target.submit(&self.tmux, text)
+    }
+
+    fn key(&self, key: crossterm::event::KeyEvent) -> Result<()> {
+        self.target.key(&self.tmux, key)
+    }
+}
+
+impl crate::host::Host for Tmux {
+    fn socket(&self) -> &Path {
+        &self.socket
+    }
+
+    fn server_key(&self) -> Result<String> {
+        Tmux::server_key(self)
+    }
+
+    fn panes(&self) -> Result<Vec<Pane>> {
+        Tmux::panes(self)
+    }
+
+    fn observe_master_start(&self, server: &str, panes: &[Pane]) {
+        Tmux::observe_master_start(self, server, panes)
+    }
+
+    fn sessions(&self) -> Result<(String, Vec<crate::host::Session>)> {
+        if !self.server_running()? {
+            return Ok((Tmux::server_key(self)?, Vec::new()));
+        }
+        let rows = self.call(&[
+            "list-sessions",
+            "-F",
+            "#{session_id}\x1f#{session_name}\x1f#{session_path}\x1f#{session_attached}\x1f#{session_activity}",
+        ])?;
+        let current = self.call(&["display-message", "-p", "#{socket_path},#{pid}"])?;
+        let mut sessions = Vec::new();
+        for row in rows.lines() {
+            let fields: Vec<_> = row.split('\x1f').collect();
+            ensure!(
+                fields.len() == 5
+                    && fields[0].strip_prefix('$').is_some_and(|id| {
+                        !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit())
+                    }),
+                "Invalid tmux session discovery record"
+            );
+            sessions.push(crate::host::Session {
+                id: fields[0].to_owned(),
+                name: fields[1].to_owned(),
+                cwd: fields[2].to_owned(),
+                attached_clients: fields[3].parse()?,
+                activity: fields[4].parse()?,
+            });
+        }
+        Ok((crate::history::server_identity(current.trim()), sessions))
+    }
+
+    fn capture(&self, pane: &Pane, lines: u32) -> Result<String> {
+        pane.tmux()?.call(&[
+            "capture-pane",
+            "-p",
+            "-J",
+            "-t",
+            &pane.id,
+            "-S",
+            &format!("-{lines}"),
+        ])
+    }
+
+    fn pane_visible(&self, pane: &Pane) -> Result<bool> {
+        Tmux::pane_visible(self, pane)
+    }
+
+    fn input_revision(&self, server: &str, pane: &str) -> Result<String> {
+        let revision = TerminalRef::new(server.to_owned(), pane.to_owned())
+            .tmux()?
+            .call(&[
+                "display-message",
+                "-p",
+                "-t",
+                pane,
+                "#{@muxscope_input_revision}",
+            ])?;
+        Ok(revision.trim().to_owned())
+    }
+
+    fn input_revisions(&self) -> String {
+        self.call(&[
+            "list-panes",
+            "-a",
+            "-F",
+            "#{pane_id} #{@muxscope_input_revision}",
+        ])
+        .unwrap_or_default()
+    }
+
+    fn pin(&self, pane: &Pane) -> Result<Box<dyn crate::host::Input>> {
+        Ok(Box::new(PinnedPane {
+            tmux: self.clone(),
+            target: crate::input::Target::new(pane)?,
+        }))
+    }
+
+    fn launch_agent(
+        &self,
+        provider: Provider,
+        cwd: &str,
+        destination: LaunchDestination<'_>,
+        arguments: &[&str],
+    ) -> Result<LaunchReceipt> {
+        Tmux::launch_agent(self, provider, cwd, destination, arguments)
+    }
+
+    fn launch_profile(
+        &self,
+        provider: Provider,
+        cwd: &str,
+        destination: LaunchDestination<'_>,
+        profile: &crate::session_profiles::Profile,
+    ) -> Result<LaunchReceipt> {
+        Tmux::launch_profile(self, provider, cwd, destination, profile)
+    }
+
+    fn schedule_launch(
+        &self,
+        provider: Provider,
+        cwd: &str,
+        session: &str,
+        arguments: &[&str],
+        session_id: Option<&str>,
+    ) -> Result<LaunchReceipt> {
+        Tmux::schedule_launch(self, provider, cwd, session, arguments, session_id)
+    }
+
+    fn launch_command(
+        &self,
+        cwd: &str,
+        destination: LaunchDestination<'_>,
+        command: &[&str],
+    ) -> Result<LaunchReceipt> {
+        Tmux::launch_command(self, cwd, destination, command)
+    }
+
+    fn launch_master_command(
+        &self,
+        guard: &crate::master_start::Guard,
+        project: &str,
+        cwd: &str,
+        destination: LaunchDestination<'_>,
+        command: &[&str],
+    ) -> Result<LaunchReceipt> {
+        Tmux::launch_master_command(self, guard, project, cwd, destination, command)
+    }
+
+    fn master_receipt(&self, location: &TerminalRef) -> Result<crate::master_start::Receipt> {
+        Tmux::master_receipt(self, location)
+    }
+
+    fn restore(&self, entry: &crate::history::Entry) -> Result<LaunchReceipt> {
+        Tmux::restore(self, entry)
+    }
+
+    fn validate_idle_restore(
+        &self,
+        entry: &crate::history::Entry,
+        pane_pid: u32,
+        pane_start: &str,
+        persist: bool,
+    ) -> Result<()> {
+        Tmux::validate_idle_restore(self, entry, pane_pid, pane_start, persist)
+    }
+}
+
 #[cfg(test)]
 fn parse_pane(line: &str) -> Result<Pane> {
     let p: Vec<_> = line.split('\x1f').collect();

@@ -263,16 +263,8 @@ pub fn record_hook(signal: &HookState) -> Result<()> {
     if boot_id().is_empty() {
         return Ok(());
     }
-    // Inside tmux, the hook also records where the agent is shown.
-    let placement = std::env::var("TMUX")
-        .ok()
-        .zip(std::env::var("TMUX_PANE").ok())
-        .and_then(|(tmux, pane)| {
-            let (server, session) = tmux.rsplit_once(',')?;
-            let server = server_identity(server);
-            (!server.is_empty()).then(|| (server, format!("${session}"), pane))
-        });
-    let (server, tmux_session, pane) = placement.unwrap_or_default();
+    // Inside a host, the hook also records where the agent is shown.
+    let (server, tmux_session, pane) = crate::tmux::hook_placement().unwrap_or_default();
     let cwd = std::env::current_dir()
         .map(|path| path.to_string_lossy().into_owned())
         .unwrap_or_default();
@@ -305,38 +297,7 @@ pub fn record_hook(signal: &HookState) -> Result<()> {
         title: String::new(),
         tab: String::new(),
     };
-    if let Some((socket, ..)) = server_parts(&entry.server) {
-        let tmux = crate::tmux::Tmux {
-            socket: socket.into(),
-        };
-        let target = format!("{}:.{}", entry.tmux_session, entry.pane);
-        if let Ok(location) = tmux.call(&[
-            "display-message",
-            "-p",
-            "-t",
-            &target,
-            "#{session_id}\x1f#{pane_id}\x1f#{session_name}\x1f#{window_index}: #{window_name}\x1f#{pane_pid}\x1f#{@muxscope_agents}\x1f#{@muxscope_launch}",
-        ]) {
-            let mut fields = location.trim_end_matches('\n').split('\x1f');
-            if fields.next() == Some(entry.tmux_session.as_str())
-                && fields.next() == Some(entry.pane.as_str())
-                && let (Some(project), Some(tab)) = (fields.next(), fields.next())
-            {
-                entry.project = project.into();
-                entry.tab = tab.into();
-                if let (Some(root), Some(owner), Some(metadata)) =
-                    (fields.next(), fields.next(), fields.next())
-                    && root.parse::<u32>().ok() == Some(entry.pid)
-                    && !entry.process_start.is_empty()
-                    && crate::codex::process_start(entry.pid) == entry.process_start
-                {
-                    entry.managed = crate::managed::project(owner, metadata, entry.pid).is_some();
-                }
-            }
-        }
-        // A delayed hook may belong to a previous process or conversation in
-        // this pane. Never attribute the pane's current OSC title to it.
-    }
+    crate::tmux::label_hook_pane(&mut entry);
     append(&directory(), "hook", &entry)?;
     if let Some(token) = &entry.session_profile_id
         && !entry.session_id.is_empty()

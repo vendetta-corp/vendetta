@@ -3,9 +3,10 @@
 //! propagated: the durable scheduler must retain its claim and never replay them.
 
 use crate::{
+    host::{Host, LaunchDestination, LaunchReceipt, TerminalRef},
     mcp_control::Control,
     scheduling::Schedule,
-    tmux::{self, LaunchReceipt, TerminalRef, Tmux},
+    tmux,
 };
 use anyhow::{Context, Result, bail, ensure};
 use muxscope_protocol::Provider;
@@ -13,6 +14,7 @@ use serde_json::{Value, json};
 use std::{
     collections::HashSet,
     path::Path,
+    sync::Arc,
     thread,
     time::{Duration, Instant},
 };
@@ -100,9 +102,12 @@ fn field<'a>(value: &'a Value, key: &str) -> Result<&'a str> {
         .with_context(|| format!("Agent discovery lacks {key}"))
 }
 
-pub(crate) fn hub_target(tmux: &Tmux, config: &crate::config::Config) -> Result<Option<Schedule>> {
-    crate::personal_hub::ensure_socket(config, &tmux.socket)?;
-    let listed = agents(&mut Control::new(tmux.clone()))?;
+pub(crate) fn hub_target(
+    host: &Arc<dyn Host>,
+    config: &crate::config::Config,
+) -> Result<Option<Schedule>> {
+    crate::personal_hub::ensure_socket(config, host.socket())?;
+    let listed = agents(&mut Control::new(host.clone()))?;
     let Some(master) = crate::personal_hub::unique_master(&listed, &config.master.project)? else {
         return Ok(None);
     };
@@ -155,16 +160,20 @@ fn hub_schedule(master: &Value, project: &str) -> Result<Schedule> {
     })
 }
 
-fn hub_guard(tmux: &Tmux, schedule: &Schedule) -> Result<bool> {
+fn hub_guard(host: &Arc<dyn Host>, schedule: &Schedule) -> Result<bool> {
     if schedule.hub.is_none() {
         return Ok(true);
     }
     let config = crate::personal_hub::load_config()?;
-    crate::personal_hub::ensure_socket(&config, &tmux.socket)?;
+    crate::personal_hub::ensure_socket(&config, host.socket())?;
     crate::scheduling::hub_eligible(&config, schedule)
 }
 
-fn launch_hub_master(tmux: &Tmux, schedule: &Schedule, saved: &Path) -> Result<LaunchReceipt> {
+fn launch_hub_master(
+    host: &Arc<dyn Host>,
+    schedule: &Schedule,
+    saved: &Path,
+) -> Result<LaunchReceipt> {
     let config = crate::personal_hub::load_config()?;
     let settings = config.master.start.as_ref()
         .context("Managed hub resume requires configured master.start.command to preserve the master profile")?;
@@ -179,27 +188,19 @@ fn launch_hub_master(tmux: &Tmux, schedule: &Schedule, saved: &Path) -> Result<L
         settings.cwd == Path::new(&schedule.cwd),
         "Configured master cwd changed; refusing stale resume"
     );
-    let (server, sessions) = if tmux.server_running()? {
-        let raw = tmux.call(&["display-message", "-p", "#{socket_path},#{pid}"])?;
-        (
-            crate::history::server_identity(raw.trim()),
-            tmux.call(&["list-sessions", "-F", "#{session_id}\x1f#{session_name}"])?,
-        )
-    } else {
-        (String::new(), String::new())
-    };
+    let (server, sessions) = host.sessions()?;
     let destination = sessions
-        .lines()
-        .find_map(|line| {
-            let (id, name) = line.split_once('\x1f')?;
-            (name == schedule.tmux_session).then_some(tmux::LaunchDestination::Existing {
+        .iter()
+        .find(|session| session.name == schedule.tmux_session)
+        .map_or(
+            LaunchDestination::New {
+                name: &schedule.tmux_session,
+            },
+            |session| LaunchDestination::Existing {
                 server: &server,
-                session_id: id,
-            })
-        })
-        .unwrap_or(tmux::LaunchDestination::New {
-            name: &schedule.tmux_session,
-        });
+                session_id: &session.id,
+            },
+        );
     let cwd_env = format!("MUXSCOPE_MASTER_CWD={}", schedule.cwd);
     let mut command = Vec::with_capacity(settings.command.len() + 3);
     command.push(cwd_env.as_str());
@@ -208,7 +209,7 @@ fn launch_hub_master(tmux: &Tmux, schedule: &Schedule, saved: &Path) -> Result<L
         "--resume",
         saved.to_str().context("Non-UTF8 master session path")?,
     ]);
-    tmux.launch_command(&schedule.cwd, destination, &command)
+    host.launch_command(&schedule.cwd, destination, &command)
 }
 fn submit(control: &mut Control, schedule: &Schedule, agent: &Value, mode: &str) -> Result<Value> {
     if schedule.hub.is_some() {
@@ -299,8 +300,8 @@ fn may_already_run(schedule: &Schedule, before: &[Value]) -> bool {
         })
 }
 
-pub(crate) fn dispatch(tmux: &Tmux, schedule: &Schedule) -> Result<Value> {
-    if !hub_guard(tmux, schedule)? {
+pub(crate) fn dispatch(host: &Arc<dyn Host>, schedule: &Schedule) -> Result<Value> {
+    if !hub_guard(host, schedule)? {
         return Ok(json!({"submitted":false,"suppressed":true,"completed":false}));
     }
     validate_prompt(&schedule.prompt)?;
@@ -318,7 +319,7 @@ pub(crate) fn dispatch(tmux: &Tmux, schedule: &Schedule) -> Result<Value> {
             "New mode cannot specify a saved session file"
         );
     }
-    let mut control = Control::new(tmux.clone());
+    let mut control = Control::new(host.clone());
     let before = agents(&mut control)?;
     if schedule.hub.is_some() {
         let config = crate::personal_hub::load_config()?;
@@ -387,12 +388,12 @@ pub(crate) fn dispatch(tmux: &Tmux, schedule: &Schedule) -> Result<Value> {
     });
     let launch = if schedule.hub.is_some() {
         launch_hub_master(
-            tmux,
+            host,
             schedule,
             saved.as_deref().context("No exact master session file")?,
         )
     } else {
-        tmux.schedule_launch(
+        host.schedule_launch(
             provider,
             &schedule.cwd,
             &schedule.tmux_session,
@@ -693,20 +694,19 @@ mod tests {
             "tmux_session": "isolated-test", "prompt": "never delivered",
         }))
         .unwrap();
-        let tmux = Tmux {
-            socket: directory.path().join("absent.sock"),
-        };
-        let error = dispatch(&tmux, &schedule).unwrap_err();
+        let socket = directory.path().join("absent.sock");
+        let host = crate::host::at(&socket);
+        let error = dispatch(&host, &schedule).unwrap_err();
         assert!(
             error
                 .to_string()
                 .contains("Transcript header does not match")
         );
-        assert!(!tmux.socket.exists());
+        assert!(!socket.exists());
         std::fs::remove_file(saved).unwrap();
-        let error = dispatch(&tmux, &schedule).unwrap_err();
+        let error = dispatch(&host, &schedule).unwrap_err();
         assert!(error.to_string().contains("Transcript file is unavailable"));
-        assert!(!tmux.socket.exists());
+        assert!(!socket.exists());
     }
 
     #[test]

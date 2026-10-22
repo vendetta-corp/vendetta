@@ -7,6 +7,7 @@ mod graphics;
 mod harnesses;
 mod history;
 mod hooks;
+mod host;
 mod hud;
 pub(crate) use muxscope_ui_common::icons;
 mod input;
@@ -206,7 +207,7 @@ fn main() -> Result<()> {
                 .start
                 .as_ref()
                 .context("Configure master.start before starting the Master")?;
-            let receipt = mcp_control::Control::new(tmux).call(
+            let receipt = mcp_control::Control::new(host::at(&tmux.socket)).call(
                 "start_master",
                 serde_json::json!({
                     "project":config.master.project,
