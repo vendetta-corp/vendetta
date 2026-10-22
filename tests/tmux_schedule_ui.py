@@ -95,6 +95,9 @@ def main():
             before = tmux('list-panes', '-a', '-F', '#{pane_id}')
             key('F8', 'x', 'R')
             assert tmux('list-panes', '-a', '-F', '#{pane_id}') == before
+            # The chooser's own project stays selectable even without agents.
+            key('Tab')
+            assert re.search(r'0\s+.*chooser', screen()), screen()
             key('Tab')
             assert re.search(r'0\s+.*missing', screen()), screen()
             key('Down', 'Enter')
@@ -123,7 +126,7 @@ def main():
                            env=env, input=prompt, text=True, check=True)
             tmux('paste-buffer', '-p', '-r', '-d', '-b', 'owned-cron-prompt', '-t', chooser)
             key('Enter')
-            wait(lambda: 'Cron requires five UTC fields' in screen(), 'validation error not visible')
+            wait(lambda: 'Cron requires five fields' in screen(), 'validation error not visible')
             assert not any(r['schedule']['id'] == 'created-ui' for r in schedule('list'))
             key('Tab', 'Tab')  # Prompt -> ID -> cron
             replace('invalid', '15 10 * * *')
