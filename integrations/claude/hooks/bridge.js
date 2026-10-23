@@ -3,6 +3,9 @@ import { TaskSnapshots } from './tasks.js';
 import { executable } from './host.js';
 import { generateTitle } from './titles.js';
 
+const MAX_HELD = 16;
+const steering = text => `The user sent a new message while you were working:\n${text}`;
+
 export class NativeBridge {
   constructor() {
     this.session = null;
@@ -165,6 +168,7 @@ export class NativeBridge {
     if (command.op !== 'submit' || !this.canSubmit() || (command.require_idle && this.state !== 'idle') || typeof command.text !== 'string' || !command.text.trim() || new TextEncoder().encode(command.text).length > 65536) return this.settle(api, command, 'rejected', socket);
     // Conversation reset is local-only; never turn reset commands into model text.
     if (/^\/(?:new|clear)(?:\s|$)/.test(command.text.trim())) return this.settle(api, command, 'rejected', socket);
+    if (this.currentTurn !== null && this.state === 'running') return this.hold(api, command, socket);
     const before = { state: this.state, epoch: this.epoch, activity: this.activity };
     // No await between the final identity/readiness guard and native dispatch.
     this.pending = command;
@@ -181,6 +185,46 @@ export class NativeBridge {
     await this.settle(api, command, status, socket);
     void this.publish(api);
     if (status === 'accepted') void this.nameSession(api, command.text, before.epoch);
+  }
+  // Claude runs a mod's prompt only once idle, but folds typed prompts into the
+  // running turn at the next tool result. Held prompts live in native session
+  // state, so a mod reload keeps them; acceptance is that native write.
+  async hold(api, command, socket) {
+    this.pending = command;
+    let status = 'rejected';
+    try {
+      const { value = [], version } = await api.held.get();
+      if (value.length < MAX_HELD) {
+        status = 'uncertain';
+        status = (await api.held.set([...value, command.text], version)).isSet ? 'accepted' : 'rejected';
+      }
+    } catch { /* A failed write is never retried. */ }
+    if (this.pending === command) this.pending = null;
+    await this.settle(api, command, status, socket);
+    // The turn may have ended, and flushed, while this prompt was being held.
+    if (status === 'accepted' && this.currentTurn === null) await this.flushHeld(api);
+    void this.publish(api);
+  }
+  async takeHeld(api) {
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const { value = [], version } = await api.held.get();
+      if (!value.length) return [];
+      if ((await api.held.set([], version)).isSet) return value;
+    }
+    return [];
+  }
+  // A held prompt joins the next main-loop tool result, as a typed one does.
+  async deliverHeld(api, e, next) {
+    if (e.agentId !== undefined) return next(e);
+    const held = await this.takeHeld(api).catch(() => []);
+    if (!held.length) return next(e);
+    return next({ ...e, message: { ...e.message, content: [...e.message.content, ...held.map(text => ({ type: 'text', text: steering(text) }))] } });
+  }
+  // Prompts still held when no tool result came (the turn ended, or the mod
+  // reloaded) take Claude's own queue, which runs them once idle.
+  async flushHeld(api) {
+    const held = await this.takeHeld(api).catch(() => []);
+    if (held.length) void api.prompt.submit({ text: held.join('\n\n'), asUser: true }).catch(() => {});
   }
   // Only a session whose sole prompt is this one is renamed, after acceptance,
   // so titled sessions keep theirs and submission never waits on the model.

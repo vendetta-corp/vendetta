@@ -270,6 +270,7 @@ async function nativeHookHarness() {
   const ready = deferred();
   const stopped = deferred();
   const settled = deferred();
+  const store = new Map();
   let queued = null;
   register((event, matcher, fn) => { hooks.push({ event, matcher: fn ? matcher : null, fn: fn ?? matcher }); });
   const $ = {
@@ -295,6 +296,15 @@ async function nativeHookHarness() {
     } },
     prompt: { submit: async ({ text }) => ({ text }) },
     env: { get: async () => undefined },
+    state: {
+      get: async ref => ({ value: store.get(ref.key)?.value, version: store.get(ref.key)?.version ?? 0 }),
+      set: async (ref, value, { ifVersion } = {}) => {
+        const version = store.get(ref.key)?.version ?? 0;
+        if (ifVersion !== undefined && ifVersion !== version) return { isSet: false, version };
+        store.set(ref.key, { value, version: version + 1 });
+        return { isSet: true, version: version + 1 };
+      },
+    },
   };
   const invoke = (event, e, next, matcher = null) => {
     const hook = hooks.find(h => h.event === event && JSON.stringify(h.matcher) === JSON.stringify(matcher));
@@ -304,7 +314,7 @@ async function nativeHookHarness() {
   await invoke('session.start', { cwd: '/project', isInteractive: true, surface: 'terminal' }, async () => ({ cwd: '/project' }));
   await ready.promise;
   return {
-    $, invoke, states, settled,
+    $, invoke, states, settled, store,
     poll(command) { queued = command; timers.get(250)(); },
     stateWhere(matches) {
       if (states.length && matches(states.at(-1))) return Promise.resolve(states.at(-1));
@@ -680,4 +690,62 @@ test('generated titles are single bounded lines with a prompt fallback', () => {
   const long = fallbackTitle('word '.repeat(30));
   assert.equal([...long].length, 50);
   assert.ok(long.endsWith('…'));
+});
+
+const steered = text => `The user sent a new message while you were working:\n${text}`;
+const toolRow = (extra = {}) => ({ door: 'tool-result', uuid: 'row', origin: { kind: 'tool', tool: 'Bash' },
+  message: { type: 'user', role: 'user', content: [{ type: 'tool_result', tool_use_id: 'bash', content: 'done' }] }, ...extra });
+const append = (harness, e) => harness.invoke('session.append', e, async row => row, { door: 'tool-result' });
+
+test('a prompt sent mid-turn joins the next root tool result as typed input does', { timeout: 2000 }, async () => {
+  const harness = await nativeHookHarness();
+  try {
+    let submitted = 0;
+    harness.$.prompt.submit = async ({ text }) => { submitted++; return { text }; };
+    await harness.invoke('turn.start', { turnId: 'turn', text: 'first' }, async () => ({ turnId: 'turn' }));
+    harness.poll({ id: commandId, session_id: 'session', op: 'submit', text: 'also check the logs' });
+    assert.equal((await harness.settled.promise).status, 'accepted');
+    assert.equal(submitted, 0);
+    assert.equal(harness.states.at(-1).can_submit, true);
+    const subagent = await append(harness, toolRow({ agentId: 'worker' }));
+    assert.equal(subagent.message.content.length, 1);
+    const row = await append(harness, toolRow());
+    assert.equal(row.message.content[0].type, 'tool_result');
+    assert.deepEqual(row.message.content[1], { type: 'text', text: steered('also check the logs') });
+    assert.equal((await append(harness, toolRow())).message.content.length, 1);
+    await harness.invoke('turn.complete', { turnId: 'turn', reason: 'end_turn', isAborted: false }, async () => ({ text: '' }));
+    assert.equal(submitted, 0);
+  } finally { await harness.close(); }
+});
+
+test('prompts held when the turn ends without a tool result run next, once', { timeout: 2000 }, async () => {
+  const harness = await nativeHookHarness();
+  try {
+    const submitted = [];
+    harness.$.prompt.submit = async ({ text, asUser }) => { submitted.push({ text, asUser }); return { text }; };
+    await harness.invoke('turn.start', { turnId: 'turn', text: 'first' }, async () => ({ turnId: 'turn' }));
+    harness.store.set('held', { value: ['one'], version: 1 });
+    await harness.invoke('turn.complete', { turnId: 'turn', reason: 'end_turn', isAborted: false }, async () => ({ text: '' }));
+    harness.store.set('held', { value: ['two', 'three'], version: 3 });
+    await harness.invoke('turn.complete', { turnId: 'turn', reason: 'aborted', isAborted: true }, async () => ({ text: '' }));
+    await harness.invoke('turn.complete', { turnId: 'turn', reason: 'end_turn', isAborted: false }, async () => ({ text: '' }));
+    assert.deepEqual(submitted, [{ text: 'one', asUser: true }, { text: 'two\n\nthree', asUser: true }]);
+    assert.deepEqual(harness.store.get('held').value, []);
+  } finally { await harness.close(); }
+});
+
+test('holding fails closed when native state is full or refuses the write', async () => {
+  for (const [held, set, status] of [
+    [Array(16).fill('x'), async () => ({ isSet: true }), 'rejected'],
+    [[], async () => ({ isSet: false }), 'rejected'],
+    [[], async () => { throw Error('lost'); }, 'uncertain'],
+  ]) {
+    const { bridge, $, calls } = fixture(); let submitted = 0;
+    $.prompt.submit = async () => { submitted++; return { text: 'hello' }; };
+    $.held = { get: async () => ({ value: held, version: 1 }), set };
+    bridge.state = 'running'; bridge.currentTurn = 'turn';
+    await bridge.dispatch($, { id: commandId, session_id: 'session', op: 'submit', text: 'hello' }, bridge.socket);
+    assert.equal(submitted, 0);
+    assert.equal(calls.find(c => c.url.endsWith('/settle')).body.status, status);
+  }
 });

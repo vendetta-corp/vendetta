@@ -18,6 +18,10 @@ function nativeApi($) {
     mcp: { call: (server, tool, args) => $.mcp.call(server, tool, args) },
     command: { run: input => $.command.run(input) },
     model: { complete: request => $.model.complete(request) },
+    held: {
+      get: () => $.state.get({ plugin: 'muxscope', key: 'held' }),
+      set: (value, version) => $.state.set({ plugin: 'muxscope', key: 'held' }, value, { ifVersion: version }),
+    },
   };
 }
 
@@ -39,6 +43,7 @@ export const register = on => {
     const result = await next(e);
     readiness.start(e.isInteractive);
     await bind(api);
+    await bridge.flushHeld(api);
     // Only the Muxscope Master is started with the Muxscope MCP server.
     if (await $.env.get('MUXSCOPE_MASTER_CWD'))
       keeper.start(api, () => bridge.state === 'idle' && bridge.tools.size === 0 && !bridge.suspended);
@@ -116,9 +121,12 @@ export const register = on => {
         void bridge.publish(api);
       }
       await bridge.completeTurn(api, e, epoch);
+      await bridge.flushHeld(api);
       return result;
     } catch (error) { bridge.state = 'unknown'; void bridge.publish(api); throw error; }
   });
+
+  on('session.append', { door: 'tool-result' }, ($, e, next) => bridge.deliverHeld(nativeApi($), e, next));
 
   // Registration order is nesting order in 2.1.296: this generic observer is
   // outside the specialized answer below. A receipt is sent only after its

@@ -32,6 +32,10 @@ const FILES: &[(&str, &str)] = &[
         include_str!("../integrations/claude/hooks/hooks.json"),
     ),
     (
+        "types/index.d.ts",
+        include_str!("../integrations/claude/types/index.d.ts"),
+    ),
+    (
         ".claude-plugin/plugin.json",
         include_str!("../integrations/claude/.claude-plugin/plugin.json"),
     ),
