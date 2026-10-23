@@ -1895,9 +1895,45 @@ fn idle_activity_key(identity: &Identity, path: &Path) -> Result<String> {
             ),
             &identity.session_id,
             path.to_str().context("non-UTF8 transcript")?,
-            &format!("{}:{}:{}", metadata.dev(), metadata.ino(), metadata.len()),
+            &format!(
+                "{}:{}:{}",
+                metadata.dev(),
+                metadata.ino(),
+                activity_len(identity.provider, path, metadata.len())?
+            ),
         ],
     ))
+}
+
+/// The transcript length through its last turn record. Idle Claude appends
+/// untimed bookkeeping (artifact ledgers, titles, latches) that is not activity.
+fn activity_len(provider: Provider, path: &Path, len: u64) -> Result<u64> {
+    use std::io::{Read, Seek, SeekFrom};
+    const SCAN: u64 = 1 << 20;
+    if provider != Provider::Claude {
+        return Ok(len);
+    }
+    let start = len.saturating_sub(SCAN);
+    let mut tail = Vec::new();
+    let mut file = fs::File::open(path)?;
+    file.seek(SeekFrom::Start(start))?;
+    file.take(len - start).read_to_end(&mut tail)?;
+    // A partly written record may be a turn.
+    if !tail.ends_with(b"\n") {
+        return Ok(len);
+    }
+    let mut end = tail.len();
+    for line in tail[..end - 1].rsplit(|byte| *byte == b'\n') {
+        let first = end - line.len() - 1 == 0 && start > 0;
+        let untimed = !first
+            && serde_json::from_slice::<Value>(line)
+                .is_ok_and(|record| record.is_object() && record.get("timestamp").is_none());
+        if !untimed {
+            return Ok(start + end as u64);
+        }
+        end -= line.len() + 1;
+    }
+    Ok(start + end as u64)
 }
 
 struct AgentProcess(OwnedFd);
@@ -2033,6 +2069,37 @@ mod tests {
         assert_ne!(activity, idle_activity_key(&identity, &path).unwrap());
         assert!(idle_activity_key(&identity, dir.path()).is_err());
         assert!(idle_activity_key(&identity, &dir.path().join("missing")).is_err());
+    }
+
+    #[test]
+    fn idle_claude_bookkeeping_records_are_not_activity() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("transcript.jsonl");
+        let turn = "{\"type\":\"assistant\",\"timestamp\":\"2026-10-22T08:06:13Z\"}\n";
+        fs::write(&path, turn).unwrap();
+        let identity = Identity {
+            boot: "boot".into(),
+            server: String::new(),
+            pane: "%1".into(),
+            pane_pid: 1,
+            pane_start: "2".into(),
+            pid: 3,
+            start: "4".into(),
+            provider: Provider::Claude,
+            session_id: "conversation".into(),
+            executable: "/bin/claude".into(),
+        };
+        let idle = idle_activity_key(&identity, &path).unwrap();
+        // Idle Claude appends untimed ledgers, titles, and latches.
+        let ledger = "{\"type\":\"artifact-autoreact-ledger\",\"v\":1}\n";
+        fs::write(&path, format!("{turn}{ledger}{ledger}")).unwrap();
+        assert_eq!(idle, idle_activity_key(&identity, &path).unwrap());
+        // A partly written record may be a turn.
+        fs::write(&path, format!("{turn}{ledger}{{\"type\"")).unwrap();
+        assert_ne!(idle, idle_activity_key(&identity, &path).unwrap());
+        let next = "{\"type\":\"user\",\"timestamp\":\"2026-10-23T08:00:00Z\"}\n";
+        fs::write(&path, format!("{turn}{ledger}{next}")).unwrap();
+        assert_ne!(idle, idle_activity_key(&identity, &path).unwrap());
     }
 
     fn plugin_control(supervised: bool) -> (tempfile::TempDir, Control) {
