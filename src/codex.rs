@@ -302,6 +302,16 @@ pub fn project(cwd: &str) -> String {
         .to_owned()
 }
 
+/// An agent started by another agent's tool, such as `claude -p` from a Bash
+/// call, belongs to that agent's turn: it is never an agent of its own.
+fn without_nested(discovered: Vec<Discovered>) -> Vec<Discovered> {
+    let pids: HashSet<u32> = discovered.iter().map(|found| found.agent.pid).collect();
+    discovered
+        .into_iter()
+        .filter(|found| !found.ancestry.iter().skip(1).any(|pid| pids.contains(pid)))
+        .collect()
+}
+
 /// Attach agents to the nearest pane in their ancestry, titled from the
 /// terminal. Agents outside every pane come back if they have a terminal of
 /// their own; one inside another tmux server belongs to that server.
@@ -339,6 +349,11 @@ impl Monitor {
 
     /// Every agent process of this user, wherever it runs.
     pub fn discover(&mut self) -> Vec<Discovered> {
+        without_nested(self.all_agents())
+    }
+
+    /// Every agent process, including those another agent started.
+    fn all_agents(&mut self) -> Vec<Discovered> {
         let processes = processes();
         let uid = fs::metadata("/proc/self").map(|m| m.uid()).ok();
         let hooks = crate::hooks::load();
@@ -541,8 +556,9 @@ mod tests {
         let pid = child.id();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         let found = loop {
+            // Tests may themselves run under an agent, which discover() omits.
             let found = Monitor::default()
-                .discover()
+                .all_agents()
                 .into_iter()
                 .find(|found| found.agent.pid == pid);
             if found.is_some() || std::time::Instant::now() > deadline {
@@ -582,6 +598,33 @@ mod tests {
             ..terminal
         };
         assert!(place(vec![other_server], &mut panes).is_empty());
+    }
+
+    #[test]
+    fn agents_started_by_another_agent_are_not_listed() {
+        let found = |pid: u32, ancestry: Vec<u32>| Discovered {
+            ancestry,
+            ..Discovered::outside_tmux(Agent {
+                provider: Provider::Claude,
+                title: String::new(),
+                pid,
+                session_id: String::new(),
+                state: State::Unknown,
+                question_pending: false,
+                detail: String::new(),
+                updated_ms: 0,
+                source: "process".into(),
+                cwd: "/project".into(),
+            })
+        };
+        // 30 runs `claude -p` (50) from a Bash tool shell (40); 60 is separate.
+        let kept = without_nested(vec![
+            found(50, vec![50, 40, 30, 20, 1]),
+            found(30, vec![30, 20, 1]),
+            found(60, vec![60, 20, 1]),
+        ]);
+        let pids: Vec<_> = kept.iter().map(|found| found.agent.pid).collect();
+        assert_eq!(pids, [30, 60]);
     }
 
     #[test]
