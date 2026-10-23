@@ -294,7 +294,8 @@ pub(crate) fn read(
             "Cursor belongs to another conversation"
         );
     }
-    let initial_claude_baseline = (provider == Provider::Claude && supplied.is_none())
+    // OMP and Claude announce a session before writing its transcript.
+    let initial_deferred_baseline = (providers::defers_baseline(provider) && supplied.is_none())
         .then(|| chrono::Utc::now().timestamp_millis());
     let source = (|| -> Result<_> {
         let path = tmux::resolve_session_file(provider, session_id, hint)?.ok_or_else(|| {
@@ -323,13 +324,13 @@ pub(crate) fn read(
                 path: None,
             });
         }
-        Err(error) if initial_claude_baseline.is_some() && missing_file(&error) => {
+        Err(error) if initial_deferred_baseline.is_some() && missing_file(&error) => {
             return Ok(ReadResult {
                 cursor: deferred_cursor(
                     provider,
                     session_id,
                     conversation,
-                    initial_claude_baseline.unwrap(),
+                    initial_deferred_baseline.unwrap(),
                 )?,
                 messages: Vec::new(),
                 supported: true,
@@ -2018,6 +2019,20 @@ mod tests {
             Some("fragment-key")
         );
         assert!(decode_cursor(&last.cursor).unwrap().reminder_key.is_none());
+    }
+
+    #[test]
+    fn omp_session_without_a_transcript_yet_reads_a_deferred_baseline() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("new-session.jsonl");
+        let initial = read("omp", "new-session", "conversation", Some(&path), None).unwrap();
+        assert!(initial.supported && initial.messages.is_empty() && initial.path.is_none());
+        assert!(
+            decode_cursor(&initial.cursor)
+                .unwrap()
+                .awaiting_user_since_ms
+                .is_some()
+        );
     }
 
     #[test]
