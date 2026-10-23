@@ -729,7 +729,7 @@ A profile is fixed for the conversation's lifetime. It selects launch options an
 is not a sandbox.
 
 **Topic titles** start with the agent's state: `▶` running, `✓` ready, `?`
-question, `⚠` approval, `○` unknown, `■` exited while running. Exited topics stay
+question, `⚠` approval, `○` unknown for over 10 seconds, `■` exited while running. Exited topics stay
 and keep their last title, without a notice. A new message in one restores that
 exact conversation.
 
