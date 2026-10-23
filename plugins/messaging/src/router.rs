@@ -32,6 +32,8 @@ const PAGES_PER_TICK: usize = 4;
 const CHUNKS_PER_DRAIN: usize = 16;
 const MAX_QUESTION_MENUS: usize = 128;
 const RENAME_RECHECK: Duration = Duration::from_secs(30);
+// Helper handoffs and tool starts report Unknown for under a second.
+const UNKNOWN_GRACE: Duration = Duration::from_secs(10);
 // Linux flags, matching the notification worker's no-follow state handling.
 const NOFOLLOW: i32 = 0x20000;
 const NONBLOCK: i32 = 0x800;
@@ -1113,6 +1115,8 @@ pub(crate) struct Router {
     personal_finals: HashMap<(String, String), super::StyledText>,
     idle_timeout: super::IdleTimeoutSettings,
     idle_observations: HashMap<String, idle_timeout::Observation>,
+    /// When each live process was first seen in the Unknown state.
+    unknown_since: HashMap<String, Instant>,
     held_prompts: HashMap<String, idle_timeout::HeldPrompt>,
     observed: events::Observed,
     /// When each uncertain fence or notice intent was first seen.
@@ -1190,6 +1194,7 @@ impl Router {
             personal_finals: HashMap::new(),
             idle_timeout: super::IdleTimeoutSettings::default(),
             idle_observations: HashMap::new(),
+            unknown_since: HashMap::new(),
             observed: events::Observed::default(),
             fence_seen: HashMap::new(),
             held_prompts: HashMap::new(),
@@ -4733,6 +4738,8 @@ impl Router {
             None
         };
         let master = self.master(agents).map(|agent| agent.id.clone());
+        self.unknown_since
+            .retain(|key, _| agents.iter().any(|agent| &agent.process_key == key));
         let mut failed = false;
         for index in 0..self.state.topics.len() {
             if matches!(
@@ -5597,7 +5604,17 @@ impl Router {
             self.save()?;
             self.notice(&destination, "Agent resumed in this conversation.")?;
         }
-        self.rename_topic(index, topic_name(agent, master))?;
+        let shown = self.shown_state(index, agent);
+        self.rename_topic(
+            index,
+            topic_name(
+                &Agent {
+                    state: shown,
+                    ..agent.clone()
+                },
+                master,
+            ),
+        )?;
         if self.state.topics[index].process_key != agent.process_key {
             self.bind_process(index, agent);
             self.save()?;
@@ -5621,7 +5638,7 @@ impl Router {
         } else {
             self.state.topics[index].question_pending
         };
-        let state_changed = self.state.topics[index].state != Some(agent.state);
+        let state_changed = self.state.topics[index].state != Some(shown);
         let event_changed = self.state.topics[index]
             .observed_ms
             .is_some_and(|previous| agent.updated_ms > previous);
@@ -5651,7 +5668,7 @@ impl Router {
         } else if state_changed
             || (terminal_provider && self.state.topics[index].observed_ms != Some(agent.updated_ms))
         {
-            self.state.topics[index].state = Some(agent.state);
+            self.state.topics[index].state = Some(shown);
             if terminal_provider {
                 self.state.topics[index].observed_ms = Some(agent.updated_ms);
             }
@@ -5659,11 +5676,11 @@ impl Router {
             if state_changed
                 && !question_pending
                 && !matches!(
-                    agent.state,
+                    shown,
                     AgentState::Idle | AgentState::Input | AgentState::Running
                 )
             {
-                self.notice(&destination, status(agent.state))?;
+                self.notice(&destination, status(shown))?;
             }
         }
         // A throttled progress edit still needs later ticks to publish.
@@ -5678,6 +5695,27 @@ impl Router {
             self.reads_complete(&agent.process_key);
         }
         streaming.and(drained.map(|_| ()))
+    }
+
+    /// The topic keeps its last known state until Unknown outlasts the grace.
+    /// Input guards still use the live state.
+    fn shown_state(&mut self, index: usize, agent: &Agent) -> AgentState {
+        if agent.state != AgentState::Unknown {
+            self.unknown_since.remove(&agent.process_key);
+            return agent.state;
+        }
+        let since = *self
+            .unknown_since
+            .entry(agent.process_key.clone())
+            .or_insert_with(Instant::now);
+        match self.state.topics[index].state {
+            Some(previous)
+                if previous != AgentState::Unknown && since.elapsed() < UNKNOWN_GRACE =>
+            {
+                previous
+            }
+            _ => AgentState::Unknown,
+        }
     }
 
     /// Returns true only when every available final reply page has been drained.
@@ -8920,6 +8958,31 @@ mod tests {
         assert!(harness.lock().renamed.is_empty());
         let after = harness.lock().sent.len();
         assert_eq!(after, sent, "{:?}", sent_text(&harness));
+    }
+
+    #[test]
+    fn brief_unknown_state_keeps_the_topic_quiet() {
+        let (_directory, harness, mut router) = fixture("idle");
+        router.tick().unwrap();
+        let name = router.state.topics[0].name.clone();
+        let sent = harness.lock().sent.len();
+        harness.lock().agents = vec![agent("unknown")];
+        let _ = router.tick();
+        let _ = router.tick();
+        assert_eq!(router.state.topics[0].name, name);
+        let after = harness.lock().sent.len();
+        assert_eq!(after, sent, "{:?}", sent_text(&harness));
+        let key = router.unknown_since.keys().next().unwrap().clone();
+        router
+            .unknown_since
+            .insert(key, Instant::now() - UNKNOWN_GRACE);
+        let _ = router.tick();
+        assert_eq!(router.state.topics[0].name, "○ project / Worker");
+        assert!(
+            sent_text(&harness)
+                .iter()
+                .any(|text| text.contains("Agent state is unknown"))
+        );
     }
 
     #[test]
