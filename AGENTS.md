@@ -150,6 +150,8 @@ credentials, or network is required. Optional messaging is explicitly configured
   The helper must be a verified direct child of the exact native root process.
   Root rendering cannot overwrite active turns/tools; stale state never grants
   input or shutdown. Acknowledgments require native effects, not helper dispatch.
+  Mid-turn prompts are held in native session state (`$.state`), join the next root
+  tool result exactly once, and fall back to Claude's own queue at turn end or reload.
   Commands expire without replay; reloads, session changes, and process replacement
   invalidate pending work. Question cancellation requires confirmed native abort
   and tool settlement. Persist only lifetime/ownership metadata, never question,
