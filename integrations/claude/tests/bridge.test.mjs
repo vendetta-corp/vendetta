@@ -5,6 +5,7 @@ import { describeQuestion, nativeAnswer, questionRace, sameNativeAnswer } from '
 import { TaskSnapshots } from '../hooks/tasks.js';
 import { NativeBridge, ComposerReadiness } from '../hooks/bridge.js';
 import { register } from '../hooks/register.js';
+import { cleanTitle, fallbackTitle } from '../hooks/titles.js';
 
 const id = 'a'.repeat(32);
 const commandId = 'b'.repeat(32);
@@ -621,4 +622,52 @@ test('questions beyond the described header and label limits stay remotely answe
   assert.equal(result.answers['Which?'], e.questions[0].options[0].label);
   e.questions[0].multiSelect = true;
   assert.equal(describeQuestion(e, id), null, 'multi-select answers join labels with commas');
+});
+
+test('a first Muxscope prompt titles an untitled session; local and titled sessions keep theirs', { timeout: 2000 }, async () => {
+  const harness = await nativeHookHarness();
+  try {
+    const requests = [];
+    harness.$.model = { complete: async request => { requests.push(request); return { isAnswered: true, text: '"Tesla news research."\n' }; } };
+    let classic = {};
+    let submitted;
+    harness.$.prompt.submit = async ({ text }) => {
+      submitted.resolve(await harness.invoke('classic.UserPromptSubmit', { prompt: text, ...classic }, async () => ({})));
+      return { text };
+    };
+    // A completed root turn proves an idle composer, as after any real reply.
+    await harness.invoke('turn.start', { turnId: 'turn-0', text: 'local' }, async () => ({ turnId: 'turn-0' }));
+    await harness.invoke('turn.complete', { turnId: 'turn-0', reason: 'end_turn', isAborted: false }, async () => ({ text: '' }));
+    let sequence = 0;
+    const remote = async (text, extra = {}) => {
+      classic = extra;
+      submitted = deferred();
+      harness.poll({ id: String(++sequence).padStart(32, 'c'), session_id: 'session', op: 'submit', text });
+      const titled = await submitted.promise;
+      await harness.invoke('turn.start', { turnId: `turn-${sequence}`, text }, async () => ({ turnId: `turn-${sequence}` }));
+      await harness.invoke('turn.complete', { turnId: `turn-${sequence}`, reason: 'end_turn', isAborted: false }, async () => ({ text: '' }));
+      await harness.stateWhere(state => state.state === 'idle' && state.can_submit);
+      return titled;
+    };
+    assert.deepEqual(await remote('Run the Tesla news job'), { sessionTitle: 'Tesla news research' });
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].model, 'haiku');
+    assert.equal(requests[0].prompt, 'Run the Tesla news job');
+    assert.deepEqual(await remote('Run it again', { session_title: 'Tesla news research' }), {});
+    assert.deepEqual(await remote('subagent', { agent_id: 'child' }), {});
+    assert.deepEqual(await harness.invoke('classic.UserPromptSubmit', { prompt: 'typed locally' }, async () => ({})), {});
+    assert.equal(requests.length, 1);
+    harness.$.model.complete = async () => { throw new Error('offline'); };
+    assert.deepEqual(await remote('Check the cluster. Then report.'), { sessionTitle: 'Check the cluster.' });
+  } finally { await harness.close(); }
+});
+
+test('generated titles are single bounded lines with a prompt fallback', () => {
+  assert.equal(cleanTitle('Title: Kubernetes health check\nextra'), 'Kubernetes health check');
+  assert.equal(cleanTitle('x'.repeat(61)), '');
+  assert.equal(cleanTitle(undefined), '');
+  assert.equal(fallbackTitle('  Short   prompt  '), 'Short prompt');
+  const long = fallbackTitle('word '.repeat(30));
+  assert.equal([...long].length, 50);
+  assert.ok(long.endsWith('…'));
 });

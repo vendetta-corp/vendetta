@@ -1,6 +1,7 @@
 import { describeQuestion, nativeAnswer, sameNativeAnswer, sameValue, questionRace } from './questions.js';
 import { TaskSnapshots } from './tasks.js';
 import { executable } from './host.js';
+import { SessionTitles } from './titles.js';
 
 export class NativeBridge {
   constructor() {
@@ -13,6 +14,7 @@ export class NativeBridge {
     this.state = 'unknown';
     this.tools = new Map();
     this.tasks = new TaskSnapshots();
+    this.titles = new SessionTitles();
     this.socket = null;
     this.child = null;
     this.enabled = false;
@@ -170,6 +172,7 @@ export class NativeBridge {
     this.state = 'running';
     void this.publish(api);
     let status = 'uncertain';
+    this.titles.expect(command.text);
     try {
       const result = await api.prompt.submit({ text: command.text, asUser: true });
       status = typeof result?.drop === 'string' ? 'rejected' : typeof result?.text === 'string' ? 'accepted' : 'uncertain';

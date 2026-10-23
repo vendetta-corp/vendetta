@@ -79,8 +79,10 @@ Notes:
 - **Claude Code** gets a native Mod in `$CLAUDE_CONFIG_DIR/skills/muxscope`
   (default `~/.claude/skills/muxscope`). It keeps Claude's own UI, reports
   activity, submits prompts through Claude's prompt API, and bridges
-  `AskUserQuestion` menus. Permission dialogs always stay local. Installation does
-  not change authentication, permissions, trust, or other plugins.
+  `AskUserQuestion` menus. Claude titles a session only after a typed prompt, so
+  a first prompt from Muxscope gets a short title written by Haiku. Permission
+  dialogs always stay local. Installation does not change authentication,
+  permissions, trust, or other plugins.
 - **omp** native questions need omp 18.1.14+, and permission dialogs need a release
   with `tool_approval_requested`. **OpenCode** questions need its v2 SDK APIs.
 - **OpenCode attach**: with `opencode attach`, the plugin runs in the server, so
