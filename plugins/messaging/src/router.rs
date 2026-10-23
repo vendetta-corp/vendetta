@@ -5942,7 +5942,10 @@ impl Router {
             // Discovery absence is not proof that a signaled process actually exited.
             return Ok(false);
         }
-        if !self.idle_stop_requested(&topic.conversation_key, &topic.process_key) {
+        // A rename bumps the topic, so only a stale running marker is replaced.
+        if !self.idle_stop_requested(&topic.conversation_key, &topic.process_key)
+            && topic.name.starts_with("▶ ")
+        {
             self.rename_topic(index, inactive_topic_name(&self.state.topics[index], "■"))?;
         }
         if self.state.topics[index].closed {
@@ -8891,8 +8894,8 @@ mod tests {
         let (_directory, harness, mut router) = fixture("running");
         router.tick().unwrap();
         let destination = router.state.topics[0].destination.clone();
-        // Existing archives can retain an old OMP prompt prefix and no status marker.
-        router.state.topics[0].name = "project / > Worker".into();
+        // Existing archives can retain an old OMP prompt prefix after the running marker.
+        router.state.topics[0].name = "▶ project / > Worker".into();
         router.state.topics[0].closed = true;
         harness.lock().agents.clear();
         router.tick().unwrap();
@@ -8914,7 +8917,7 @@ mod tests {
         router.tick().unwrap();
         router.tick().unwrap();
         assert!(router.state.topics[0].closed);
-        assert_eq!(harness.lock().renamed, ["■ project / Worker"]);
+        assert!(harness.lock().renamed.is_empty());
         let after = harness.lock().sent.len();
         assert_eq!(after, sent, "{:?}", sent_text(&harness));
     }
