@@ -6,7 +6,7 @@ import { McpKeeper } from './mcp.js';
 // these explicitly declared operations, never the native SDK object.
 function nativeApi($) {
   return {
-    session: { id: () => $.session.id(), cwd: () => $.session.cwd() },
+    session: { id: () => $.session.id(), cwd: () => $.session.cwd(), turns: () => $.session.turns() },
     http: { fetch: (url, init) => $.http.fetch(url, init) },
     process: { spawn: request => $.process.spawn(request) },
     clock: {
@@ -87,12 +87,6 @@ export const register = on => {
       return result;
     } catch (error) { bridge.activity++; bridge.state = 'unknown'; void bridge.publish(api); throw error; }
     finally { bridge.activePrompts--; }
-  });
-  on('classic.UserPromptSubmit', async ($, e, next) => {
-    const result = await next(e);
-    if (result?.block !== undefined || result?.sessionTitle) return result;
-    const title = await bridge.titles.title(nativeApi($), e);
-    return title ? { ...result, sessionTitle: title } : result;
   });
   on('turn.start', async ($, e, next) => {
     const api = nativeApi($);

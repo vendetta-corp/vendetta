@@ -80,7 +80,8 @@ Notes:
   (default `~/.claude/skills/muxscope`). It keeps Claude's own UI, reports
   activity, submits prompts through Claude's prompt API, and bridges
   `AskUserQuestion` menus. Claude titles a session only after a typed prompt, so
-  a first prompt from Muxscope gets a short title written by Haiku. Permission
+  a new session started by a Muxscope prompt is renamed with a short Haiku
+  title once the prompt is accepted; titled sessions keep theirs. Permission
   dialogs always stay local. Installation does not change authentication,
   permissions, trust, or other plugins.
 - **omp** native questions need omp 18.1.14+, and permission dialogs need a release
