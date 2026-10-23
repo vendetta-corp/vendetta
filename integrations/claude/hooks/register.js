@@ -17,6 +17,7 @@ function nativeApi($) {
     turn: { abort: input => $.turn.abort(input) },
     mcp: { call: (server, tool, args) => $.mcp.call(server, tool, args) },
     command: { run: input => $.command.run(input) },
+    model: { complete: request => $.model.complete(request) },
   };
 }
 
@@ -86,6 +87,12 @@ export const register = on => {
       return result;
     } catch (error) { bridge.activity++; bridge.state = 'unknown'; void bridge.publish(api); throw error; }
     finally { bridge.activePrompts--; }
+  });
+  on('classic.UserPromptSubmit', async ($, e, next) => {
+    const result = await next(e);
+    if (result?.block !== undefined || result?.sessionTitle) return result;
+    const title = await bridge.titles.title(nativeApi($), e);
+    return title ? { ...result, sessionTitle: title } : result;
   });
   on('turn.start', async ($, e, next) => {
     const api = nativeApi($);
