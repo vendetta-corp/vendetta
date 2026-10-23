@@ -1,7 +1,7 @@
 import { describeQuestion, nativeAnswer, sameNativeAnswer, sameValue, questionRace } from './questions.js';
 import { TaskSnapshots } from './tasks.js';
 import { executable } from './host.js';
-import { SessionTitles } from './titles.js';
+import { generateTitle } from './titles.js';
 
 export class NativeBridge {
   constructor() {
@@ -14,7 +14,6 @@ export class NativeBridge {
     this.state = 'unknown';
     this.tools = new Map();
     this.tasks = new TaskSnapshots();
-    this.titles = new SessionTitles();
     this.socket = null;
     this.child = null;
     this.enabled = false;
@@ -172,7 +171,6 @@ export class NativeBridge {
     this.state = 'running';
     void this.publish(api);
     let status = 'uncertain';
-    this.titles.expect(command.text);
     try {
       const result = await api.prompt.submit({ text: command.text, asUser: true });
       status = typeof result?.drop === 'string' ? 'rejected' : typeof result?.text === 'string' ? 'accepted' : 'uncertain';
@@ -182,6 +180,17 @@ export class NativeBridge {
     if (this.pending === command) this.pending = null;
     await this.settle(api, command, status, socket);
     void this.publish(api);
+    if (status === 'accepted') void this.nameSession(api, command.text, before.epoch);
+  }
+  // Only a session whose sole prompt is this one is renamed, after acceptance,
+  // so titled sessions keep theirs and submission never waits on the model.
+  async nameSession(api, text, epoch) {
+    try {
+      if (await api.session.turns() !== 1) return;
+      const title = await generateTitle(api, text);
+      if (title && epoch === this.epoch && await api.session.turns() === 1)
+        await api.command.run({ command: 'rename', args: title });
+    } catch { /* Integration failures never break native input. */ }
   }
   cancelQuestion(api, command, entry, socket) {
     const cancellation = { command, socket, turnId: this.currentTurn, toolId: entry.input.tool_use_id,

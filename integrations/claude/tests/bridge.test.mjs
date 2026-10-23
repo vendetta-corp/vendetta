@@ -624,42 +624,52 @@ test('questions beyond the described header and label limits stay remotely answe
   assert.equal(describeQuestion(e, id), null, 'multi-select answers join labels with commas');
 });
 
-test('a first Muxscope prompt titles an untitled session; local and titled sessions keep theirs', { timeout: 2000 }, async () => {
-  const harness = await nativeHookHarness();
-  try {
-    const requests = [];
-    harness.$.model = { complete: async request => { requests.push(request); return { isAnswered: true, text: '"Tesla news research."\n' }; } };
-    let classic = {};
-    let submitted;
-    harness.$.prompt.submit = async ({ text }) => {
-      submitted.resolve(await harness.invoke('classic.UserPromptSubmit', { prompt: text, ...classic }, async () => ({})));
-      return { text };
-    };
-    // A completed root turn proves an idle composer, as after any real reply.
-    await harness.invoke('turn.start', { turnId: 'turn-0', text: 'local' }, async () => ({ turnId: 'turn-0' }));
-    await harness.invoke('turn.complete', { turnId: 'turn-0', reason: 'end_turn', isAborted: false }, async () => ({ text: '' }));
-    let sequence = 0;
-    const remote = async (text, extra = {}) => {
-      classic = extra;
-      submitted = deferred();
-      harness.poll({ id: String(++sequence).padStart(32, 'c'), session_id: 'session', op: 'submit', text });
-      const titled = await submitted.promise;
-      await harness.invoke('turn.start', { turnId: `turn-${sequence}`, text }, async () => ({ turnId: `turn-${sequence}` }));
-      await harness.invoke('turn.complete', { turnId: `turn-${sequence}`, reason: 'end_turn', isAborted: false }, async () => ({ text: '' }));
-      await harness.stateWhere(state => state.state === 'idle' && state.can_submit);
-      return titled;
-    };
-    assert.deepEqual(await remote('Run the Tesla news job'), { sessionTitle: 'Tesla news research' });
-    assert.equal(requests.length, 1);
-    assert.equal(requests[0].model, 'haiku');
-    assert.equal(requests[0].prompt, 'Run the Tesla news job');
-    assert.deepEqual(await remote('Run it again', { session_title: 'Tesla news research' }), {});
-    assert.deepEqual(await remote('subagent', { agent_id: 'child' }), {});
-    assert.deepEqual(await harness.invoke('classic.UserPromptSubmit', { prompt: 'typed locally' }, async () => ({})), {});
-    assert.equal(requests.length, 1);
-    harness.$.model.complete = async () => { throw new Error('offline'); };
-    assert.deepEqual(await remote('Check the cluster. Then report.'), { sessionTitle: 'Check the cluster.' });
-  } finally { await harness.close(); }
+test('a session whose only prompt came from Muxscope is renamed after acceptance', { timeout: 2000 }, async () => {
+  const { bridge, $, calls } = fixture();
+  let turns = 0;
+  const renames = [];
+  const model = deferred();
+  const requests = [];
+  $.prompt.submit = async ({ text }) => { turns++; return { text }; };
+  $.session.turns = async () => turns;
+  $.model = { complete: request => { requests.push(request); return model.promise; } };
+  $.command = { run: async input => { renames.push(input); return {}; } };
+  const submit = text => bridge.dispatch($, { id: commandId, session_id: 'session', op: 'submit', text }, bridge.socket);
+  await submit('Run the Tesla news job');
+  // Acceptance never waits on the title.
+  assert.equal(calls.find(call => call.url.endsWith('/settle')).body.status, 'accepted');
+  assert.equal(requests[0].model, 'haiku');
+  assert.equal(requests[0].prompt, 'Run the Tesla news job');
+  model.resolve({ isAnswered: true, text: '"Tesla news research."\n' });
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.deepEqual(renames, [{ command: 'rename', args: 'Tesla news research' }]);
+  bridge.state = 'idle';
+  await submit('Another prompt');
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(requests.length, 1);
+  assert.equal(renames.length, 1);
+});
+
+test('titled or concurrently typed sessions keep their names; model failure falls back', { timeout: 2000 }, async () => {
+  const { bridge, $ } = fixture();
+  let turns = 4;
+  const renames = [];
+  $.prompt.submit = async ({ text }) => { turns++; return { text }; };
+  $.session.turns = async () => turns;
+  $.model = { complete: async () => { throw new Error('offline'); } };
+  $.command = { run: async input => { renames.push(input); return {}; } };
+  await bridge.dispatch($, { id: commandId, session_id: 'session', op: 'submit', text: 'Resumed work' }, bridge.socket);
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.deepEqual(renames, []);
+  turns = 0; bridge.state = 'idle';
+  await bridge.dispatch($, { id: commandId, session_id: 'session', op: 'submit', text: 'Check the cluster. Then report.' }, bridge.socket);
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.deepEqual(renames, [{ command: 'rename', args: 'Check the cluster.' }]);
+  turns = 0; bridge.state = 'idle';
+  $.model.complete = async () => { turns++; return { isAnswered: true, text: 'Late title' }; };
+  await bridge.dispatch($, { id: commandId, session_id: 'session', op: 'submit', text: 'Raced by a typed prompt' }, bridge.socket);
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(renames.length, 1);
 });
 
 test('generated titles are single bounded lines with a prompt fallback', () => {
