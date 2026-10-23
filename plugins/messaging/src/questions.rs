@@ -51,8 +51,8 @@ pub(crate) struct Draft {
 impl Draft {
     pub(crate) fn new(question: Question, provider: &str) -> Result<Self> {
         question.validate()?;
-        let provider =
-            Provider::parse(provider).filter(|p| matches!(p, Provider::Omp | Provider::OpenCode));
+        let provider = Provider::parse(provider)
+            .filter(|p| matches!(p, Provider::Omp | Provider::OpenCode | Provider::Claude));
         ensure!(provider.is_some(), "Provider has no native question UI");
         let selections = question
             .questions
@@ -549,6 +549,16 @@ mod tests {
         assert_eq!(answers[0].selected_options, ["Alpha"]);
         let mut other = Draft::new(question(false, 1), "opencode").unwrap();
         assert!(other.callback(&other.token("note", None)).is_err());
+    }
+
+    #[test]
+    fn claude_questions_render_as_menus_without_notes() {
+        let mut draft = Draft::new(question(false, 1), "claude").unwrap();
+        assert!(draft.callback(&draft.token("note", None)).is_err());
+        let answers = submitted(press(&mut draft, "pick", Some(0)));
+        assert_eq!(answers[0].selected_options, ["Alpha"]);
+        assert_eq!(answers[0].note, None);
+        assert!(Draft::new(question(false, 1), "codex").is_err());
     }
 
     #[test]
