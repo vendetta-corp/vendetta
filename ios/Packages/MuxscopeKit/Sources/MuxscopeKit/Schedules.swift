@@ -171,6 +171,8 @@ public struct ScheduleRun: Equatable, Sendable, Identifiable {
     public var error: String?
     public var tmuxSession: String?
     public var manual: Bool
+    /// The app chat of the conversation this run started or resumed.
+    public var topic: String?
 
     public var id: String { "\(schedule)|\(occurrence)|\(started.timeIntervalSince1970)" }
 
@@ -185,6 +187,7 @@ public struct ScheduleRun: Equatable, Sendable, Identifiable {
         finished = json["finished_ms"].number.map { Date(timeIntervalSince1970: $0 / 1000) }
         error = json["error"].string
         tmuxSession = json["receipt"]["tmux_session"].string
+        topic = json["topic"].string
         manual = !occurrence.hasPrefix("minute:") && !occurrence.hasPrefix("at:")
     }
 
