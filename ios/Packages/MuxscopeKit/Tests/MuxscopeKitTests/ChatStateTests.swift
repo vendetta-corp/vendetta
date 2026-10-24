@@ -47,6 +47,17 @@ final class ChatStateTests: XCTestCase {
         XCTAssertEqual(state.messages["t1"]?.count, 2)
     }
 
+    func testBlankMessagesAreDroppedAndBlankEditsRemove() {
+        var state = loaded()
+        let blank = #"{"type":"message","seq":6,"message":{"id":"300","topic":"t1","from":"agent","ts":4000,"text":"","format":"markdown"}}"#
+        XCTAssertEqual(state.apply(frame(blank)), [])
+        XCTAssertEqual(state.messages["t1"]?.map(\.id), ["100"])
+        XCTAssertEqual(state.unread("t1"), 1)
+        _ = state.apply(frame(#"{"type":"edit","seq":7,"message":{"id":"100","topic":"t1","from":"agent","ts":1000,"text":" ","format":"markdown"}}"#))
+        XCTAssertNil(state.messages["t1"])
+        XCTAssertNil(state.latest("t1"))
+    }
+
     func testTopicStateRenameAndDeletion() {
         var state = loaded()
         _ = state.apply(frame(#"{"type":"topic","seq":6,"topic":{"id":"t1","name":"muxscope / tests","state":"question","group":"g1"}}"#))

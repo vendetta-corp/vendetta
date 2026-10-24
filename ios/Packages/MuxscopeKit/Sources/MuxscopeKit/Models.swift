@@ -257,4 +257,10 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
     }
 
     public var hasChoices: Bool { !buttons.isEmpty }
+
+    /// A text message without text, media, or buttons.
+    public var isBlank: Bool {
+        kind == .text && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && blobs.isEmpty
+            && buttons.isEmpty && footer == nil
+    }
 }
