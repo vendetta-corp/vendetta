@@ -138,6 +138,48 @@ final class MuxscopeUITests: XCTestCase {
         screenshot(app, "tasks")
     }
 
+    func testTasksAreTickedReopenedAndCreated() {
+        let app = launch()
+        app.buttons["tasks"].tap()
+        let done = app.buttons["task-done-task-dentist"]
+        XCTAssertTrue(done.waitForExistence(timeout: 5))
+        done.tap()
+        let reopen = app.buttons["Reopen"]
+        XCTAssertTrue(reopen.waitForExistence(timeout: 5))
+        reopen.tap()
+        XCTAssertTrue(app.buttons["task-done-task-dentist"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Reopen"].exists)
+
+        app.buttons["task-new"].tap()
+        let title = app.textFields["task-title"]
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        title.typeText("Pay rent")
+        app.buttons["task-save"].tap()
+        XCTAssertTrue(app.staticTexts["Pay rent"].waitForExistence(timeout: 5))
+        screenshot(app, "tasks-edited")
+    }
+
+    func testUncertainScheduleRunsWaitForAcknowledgement() {
+        let app = launch()
+        app.buttons["schedules"].tap()
+        let weekly = app.buttons["schedule-weekly-report"]
+        XCTAssertTrue(weekly.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Needs Attention"].exists || app.staticTexts["NEEDS ATTENTION"].exists)
+        weekly.tap()
+        XCTAssertFalse(app.buttons["Run Now"].isEnabled, "blocked until acknowledged")
+        app.buttons["I Checked. Acknowledge…"].tap()
+        app.buttons["Acknowledge and Enable"].tap()
+        let run = app.buttons["Run Now"]
+        XCTAssertTrue(run.waitForExistence(timeout: 5))
+        XCTAssertTrue(run.isEnabled)
+        run.tap()
+        app.sheets.buttons["Run Now"].tap()
+        // The mock's run outcome is uncertain: the schedule pauses again.
+        XCTAssertTrue(app.staticTexts["Paused for your check"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Started, outcome unknown"].waitForExistence(timeout: 5))
+        screenshot(app, "schedule-uncertain")
+    }
+
     func testDarkModeAndLargestTextStayUsable() {
         let app = launch("paired", ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"])
         XCTAssertTrue(app.buttons["topic-master"].waitForExistence(timeout: 5))

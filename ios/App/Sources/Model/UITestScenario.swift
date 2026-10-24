@@ -113,7 +113,11 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             }
             push(["type": "blob", "blob": .string(blob), "mime": "image/png", "data": .string(png.base64EncodedString())])
         case "tasks":
-            push(["type": "tasks", "available": true, "text": "To-dos\n- Renew passport\n  Due Oct 20 · overdue · Priority: high\n- Plan trip\n  Due Nov 2 · Travel", "bold": [[0, 6]]])
+            push(MockPlanner.shared.tasks())
+        case "task":
+            push(MockPlanner.shared.task(frame))
+        case "schedule":
+            push(MockPlanner.shared.schedule(frame))
         case "ping":
             push(["type": "pong"])
         default:
@@ -213,5 +217,140 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         snapshot["messages"] = .array(messages)
         snapshot["root_read"] = "0"
         return .object(snapshot)
+    }
+}
+
+/// The personal hub and scheduler behind the mock server, with the real
+/// rules that matter to the app: edits name the current hash, snoozes change
+/// nothing else, and a manual run's outcome is uncertain and needs acknowledging.
+final class MockPlanner: @unchecked Sendable {
+    static let shared = MockPlanner()
+    private let lock = NSLock()
+    private var revision = 0
+    private var items: [[String: JSON]] = {
+        let day = 86_400.0
+        let stamp = { (offset: Double) in JSON.string(HubTime.stamp(Date().addingTimeInterval(offset))) }
+        return [
+            ["id": "task-passport", "title": "Renew passport", "status": "open", "priority": "high",
+             "deadline": ["instant": stamp(-2 * day), "zone": "Europe/Athens"]],
+            ["id": "task-trip", "title": "Plan the team trip", "status": "in_progress", "priority": "normal",
+             "scheduled": ["instant": stamp(2 * day), "zone": "Europe/Athens"]],
+            ["id": "task-dentist", "title": "Call the dentist", "status": "open", "priority": "normal"],
+        ]
+    }()
+    private var schedules: [[String: JSON]] = [
+        ["schedule": ["id": "daily-health", "cron": "0 9 * * *", "timezone": "Europe/Athens", "enabled": true, "new": true,
+                      "provider": "claude", "cwd": "/home/me/dot", "tmux_session": "dot", "prompt": "Daily cluster health check"],
+         "recovery_needed": false,
+         "last_outcome": ["status": "succeeded", "at_ms": .number((Date().timeIntervalSince1970 - 50_000) * 1000), "occurrence": "minute:1"]],
+        ["schedule": ["id": "weekly-report", "cron": "30 8 * * 1", "enabled": true, "provider": "omp", "session_id": "01a0e7bf",
+                      "cwd": "/home/me/muxscope", "tmux_session": "muxscope", "prompt": "Summarize last week's commits"],
+         "recovery_needed": true,
+         "last_outcome": ["status": "uncertain", "at_ms": .number((Date().timeIntervalSince1970 - 90_000) * 1000), "occurrence": "minute:2"]],
+    ]
+    private var history: [JSON] = []
+
+    private func hash(_ task: [String: JSON]) -> String { "h\(task["id"]?.string ?? "")-\(task["revision"]?.int ?? 0)" }
+
+    func tasks() -> JSON {
+        lock.withLock {
+            let active = items.filter { ["open", "in_progress", "blocked"].contains($0["status"]?.string ?? "") }
+                .map { task -> JSON in
+                    var task = task
+                    task["hash"] = .string(hash(task))
+                    return .object(task)
+                }
+            return ["type": "tasks", "available": true, "timezone": "Europe/Athens", "pending": 1, "tasks": .array(active)]
+        }
+    }
+
+    func task(_ frame: JSON) -> JSON {
+        lock.withLock {
+            let args = frame["args"]
+            let reply = { (ok: Bool, value: JSON, message: String?) -> JSON in
+                ["type": "task_result", "request": frame["request"], "action": "mutate", "ok": .bool(ok), "value": value,
+                 "message": message.map(JSON.string) ?? .null, "uncertain": false]
+            }
+            guard case .object(let patch) = args["patch"] else { return reply(false, .null, "Task change needs a patch") }
+            if patch["snoozed_until"] != nil && patch.count > 1 {
+                return reply(false, .null, "Snoozing changes nothing else, never the deadline")
+            }
+            var index = items.count
+            if let id = args["id"].string {
+                guard let found = items.firstIndex(where: { $0["id"]?.string == id }) else {
+                    return reply(false, .null, "Task ID missing or duplicated")
+                }
+                guard args["expected_hash"].string == hash(items[found]) else {
+                    return reply(false, .null, "expected_hash does not match current task")
+                }
+                index = found
+            } else {
+                revision += 1
+                items.append(["id": .string("task-\(revision)"), "status": "open", "priority": "normal"])
+            }
+            for (key, value) in patch { items[index][key] = value }
+            items[index]["revision"] = .number(Double((items[index]["revision"]?.int ?? 0) + 1))
+            return reply(true, ["hash": .string(hash(items[index]))], nil)
+        }
+    }
+
+    func schedule(_ frame: JSON) -> JSON {
+        lock.withLock {
+            let args = frame["args"]
+            let action = frame["action"].string ?? ""
+            var value: JSON = [:]
+            var error: String?
+            let index = schedules.firstIndex { $0["schedule"]?["id"].string == args["id"].string }
+            switch action {
+            case "list":
+                value = ["running": true, "schedules": .array(schedules.map(JSON.object))]
+            case "history":
+                value = ["history": .array(history.filter { $0["id"] == args["id"] })]
+            case "create":
+                if index != nil {
+                    error = "Schedule ID already exists"
+                } else if case .object(var config) = args {
+                    config["enabled"] = true
+                    schedules.append(["schedule": .object(config), "recovery_needed": false])
+                }
+            case "update":
+                if let index, case .object(var config) = args {
+                    config["enabled"] = schedules[index]["schedule"]?["enabled"] ?? true
+                    schedules[index]["schedule"] = .object(config)
+                } else {
+                    error = "Unknown schedule"
+                }
+            case "enable", "disable":
+                guard let index, case .object(var config) = schedules[index]["schedule"] else {
+                    error = "Unknown schedule"
+                    break
+                }
+                if action == "enable" && schedules[index]["recovery_needed"] == true && args["acknowledge_uncertain"] != true {
+                    error = "Recovery is needed; acknowledge after reconciling"
+                    break
+                }
+                if action == "enable" { schedules[index]["recovery_needed"] = false }
+                config["enabled"] = .bool(action == "enable")
+                schedules[index]["schedule"] = .object(config)
+            case "run":
+                guard let index else {
+                    error = "Unknown schedule"
+                    break
+                }
+                let at = JSON.number(Date().timeIntervalSince1970 * 1000)
+                // Like a lost dispatch: the prompt may or may not have arrived.
+                schedules[index]["recovery_needed"] = true
+                schedules[index]["last_outcome"] = ["status": "uncertain", "at_ms": at, "occurrence": "manual:1"]
+                history.append(["id": args["id"], "occurrence": "manual:1", "status": "uncertain", "started_ms": at,
+                                "error": "The agent did not confirm the prompt"])
+                value = ["outcomes": []]
+            case "delete":
+                if let index { schedules.remove(at: index) } else { error = "Unknown schedule" }
+            default:
+                error = "Unsupported schedule action"
+            }
+            return ["type": "schedule_result", "request": frame["request"], "action": .string(action),
+                    "ok": .bool(error == nil), "value": value, "message": error.map(JSON.string) ?? .null, "uncertain": false]
+        }
     }
 }

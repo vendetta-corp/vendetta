@@ -53,6 +53,7 @@ struct SplitLayout: View {
             NavigationStack {
                 if let route = model.selection {
                     RouteDestination(route: route).id(route)
+                        .navigationDestination(for: Route.self) { RouteDestination(route: $0) }
                 } else {
                     ContentUnavailableView(
                         "Choose a Conversation", systemImage: "bubble.left.and.bubble.right",
@@ -70,6 +71,8 @@ struct RouteDestination: View {
         switch route {
         case .topic(let topic): ChatView(topic: topic)
         case .tasks: TasksView()
+        case .schedules: SchedulesView()
+        case .schedule(let id): ScheduleDetailView(id: id)
         case .settings: SettingsView()
         }
     }
