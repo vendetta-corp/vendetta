@@ -4,6 +4,11 @@ The `app` messaging transport serves one WebSocket endpoint, `/v1`, on a
 loopback address. A private proxy (for example `tailscale serve`) provides TLS.
 Every frame is a JSON text message. IDs are decimal strings.
 
+Plain HTTP `GET` and `HEAD` requests on the same port serve the built web
+client from `[plugins.messaging.app] web` (by default
+`~/.local/share/muxscope/web` when it holds `index.html`), so the page and its
+WebSocket share an origin. Only regular files inside that folder are served.
+
 ## Authentication
 
 The first client frame must arrive within 10 seconds and is one of:

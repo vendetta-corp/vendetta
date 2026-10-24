@@ -793,6 +793,15 @@ muxscope-messaging app revoke ID # disconnect a device
 Every connection needs a paired device token. Messages and media stay in the
 worker's memory; the app keeps its own history.
 
+### Web client
+
+The same port serves a desktop web client with the iOS app's features: open
+`https://workstation.your-tailnet.ts.net:8743/` and paste the link from
+`muxscope-messaging app pair`. `install.sh` builds it (with Bun) into
+`~/.local/share/muxscope/web`; `[plugins.messaging.app] web` points elsewhere.
+Each browser is its own paired device, keeps its history locally, and shows
+desktop notifications while its tab is in the background.
+
 ### Commands
 
 | Command | Effect |
@@ -1079,6 +1088,7 @@ bun test tests/omp.test.ts tests/opencode.test.ts
 cargo build --release --locked
 python3 tests/tmux_smoke.py      # and the other tests/tmux_*.py suites
 python3 tests/hostless_mcp.py    # agents in a plain terminal, no tmux server
+cd web && bun run test && bun run e2e   # web client, against its mock endpoint
 ```
 
 The terminal tests run on isolated tmux servers and state directories with

@@ -61,6 +61,8 @@ struct Shared {
     store: Store,
     control: PathBuf,
     personal_hub: bool,
+    /// The web client's canonical folder, when one is served.
+    web: Option<PathBuf>,
     client: Mutex<Option<Arc<muxscope_protocol::Client>>>,
     calls: AtomicUsize,
     failures: Mutex<VecDeque<Instant>>,
@@ -96,6 +98,7 @@ pub(crate) fn start(
         .as_ref()
         .map(|settings| crate::narration::create(settings, &options.directory))
         .transpose()?;
+    let web = crate::app_web::root(settings.web.as_deref())?;
     let rewrites = narrator.is_some()
         && options
             .narration
@@ -109,6 +112,7 @@ pub(crate) fn start(
         store: crate::app_devices::store_for(&options.directory),
         control: options.control.clone(),
         personal_hub: options.personal_hub,
+        web,
         client: Mutex::new(None),
         calls: AtomicUsize::new(0),
         failures: Mutex::new(VecDeque::new()),
@@ -206,6 +210,13 @@ fn connection(stream: TcpStream, shared: &Arc<Shared>) -> Result<()> {
     stream.set_read_timeout(Some(HANDSHAKE))?;
     stream.set_write_timeout(Some(Duration::from_secs(10)))?;
     stream.set_nodelay(true)?;
+    // A plain page request gets the web client's files; it still holds one of the
+    // connection slots, and both its head and its response are time-bounded.
+    if let Some(root) = &shared.web
+        && let Some(head) = crate::app_web::page_request(&stream)?
+    {
+        return crate::app_web::serve(stream, root, head);
+    }
     let config = WebSocketConfig::default()
         .max_message_size(Some(MAX_MESSAGE_BYTES))
         .max_frame_size(Some(MAX_MESSAGE_BYTES));

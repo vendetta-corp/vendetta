@@ -23,7 +23,8 @@ credentials, or network is required. Optional messaging is explicitly configured
 - `crates/protocol`: wire types, blocking client, and data shared by the core and plugins (providers, questions, keys, state directory).
 - `docs/protocol.md`: the plugin-facing socket contract; update it with any method or event change.
 - `plugins/messaging`: the `muxscope-messaging` plugin: platform-neutral routing/checkpoints, the Telegram and Discord adapters, and the offline `recovery` command.
-- `plugins/messaging/src/app*.rs` and `apns.rs`: the native app transport, its paired-device store, loopback WebSocket server, and push; `docs/app-protocol.md` is its contract.
+- `plugins/messaging/src/app*.rs` and `apns.rs`: the native app transport, its paired-device store, loopback WebSocket server, and push; `docs/app-protocol.md` is its contract. `app_web.rs` serves the built web client on the same port.
+- `web/`: the React web client with the iOS app's features; `src/kit` holds its protocol state and parsers, `mock/server.ts` a scripted endpoint for development and its Playwright tests.
 - `src/mcp_control.rs` and `src/mcp_messages.rs`: exact agent control and completed transcript replies.
 - `src/interactive.rs` and `integrations/.muxscope/interactive.ts`: exact-process native question/image IPC.
 - `src/claude_bridge.rs`, `src/claude_install.rs`, and `integrations/claude/`: native Claude Mod, exact-root helper, installation, and guarded prompt/question/task APIs.
@@ -316,6 +317,8 @@ Plugin or control-socket changes also run `python3 tests/plugin_supervision.py`,
 supervises the real `muxscope-messaging` binary on owned state without credentials.
 App transport changes also run `python3 tests/app_transport.py`, which pairs with and
 talks to the real plugin's loopback endpoint on owned state.
+Web client changes run `bun run check`, `bun run test`, and `bun run e2e` in `web/`;
+the end-to-end tests drive the dev server against the mock endpoint with system Chrome.
 The native image smoke checks require ImageMagick's `magick` to verify image
 contents and ordering after the provider's own resizing or re-encoding.
 Keyboard protocol or terminal setup changes also run `python3 tests/kitty_input.py

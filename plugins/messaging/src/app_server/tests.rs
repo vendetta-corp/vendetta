@@ -30,11 +30,19 @@ fn fixture_with(control: Option<&str>, personal_hub: bool) -> Fixture {
     let state = directory.path().to_path_buf();
     let hub = Arc::new(Hub::open(state.clone()).unwrap());
     let stop = Arc::new(AtomicBool::new(false));
+    let web = state.join("web");
+    std::fs::create_dir_all(&web).unwrap();
+    std::fs::write(
+        web.join("index.html"),
+        "<!doctype html><title>Muxscope</title>",
+    )
+    .unwrap();
     let settings = crate::AppSettings {
         listen: ([127, 0, 0, 1], 0).into(),
         public_url: "wss://example.invalid/v1".into(),
         apns: None,
         tool_calls: None,
+        web: Some(web),
     };
     let options = Options {
         directory: state.clone(),
@@ -115,6 +123,30 @@ fn pair(fixture: &Fixture) -> (Client, String, Value) {
 fn other_paths_are_refused_before_any_message() {
     let fixture = fixture();
     assert!(tungstenite::connect(format!("ws://{}/other", fixture.address)).is_err());
+}
+
+#[test]
+fn the_web_client_is_served_beside_the_endpoint() {
+    use std::io::{Read, Write};
+    let fixture = fixture();
+    let mut page = TcpStream::connect(fixture.address).unwrap();
+    page.write_all(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n")
+        .unwrap();
+    let mut response = String::new();
+    page.read_to_string(&mut response).unwrap();
+    assert!(response.starts_with("HTTP/1.1 200 OK\r\n"), "{response}");
+    assert!(response.ends_with("<title>Muxscope</title>"));
+    let mut state = TcpStream::connect(fixture.address).unwrap();
+    state
+        .write_all(b"GET /../devices.json HTTP/1.1\r\n\r\n")
+        .unwrap();
+    let mut refused = String::new();
+    state.read_to_string(&mut refused).unwrap();
+    assert!(refused.starts_with("HTTP/1.1 404"), "{refused}");
+    // The WebSocket on the same port is unaffected.
+    let (mut socket, _, _) = pair(&fixture);
+    write(&mut socket, json!({"type":"ping"}));
+    assert_eq!(next_of(&mut socket, "pong")["type"], "pong");
 }
 
 #[test]
