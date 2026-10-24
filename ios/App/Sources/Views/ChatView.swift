@@ -25,7 +25,12 @@ struct ChatView: View {
     var body: some View {
         let all = messages
         let start = max(0, all.count - shown)
-        let messages = Array(all[start...])
+        let running = info?.state == .running
+        let expanded = all[start...].flatMap(\.displayed)
+        // A finished turn's empty status says nothing; a running one shows it is working.
+        let messages = expanded.enumerated()
+            .filter { index, message in !message.isBareStatus || (running && index == expanded.count - 1) }
+            .map(\.element)
         ScrollViewReader { proxy in
             ScrollView {
                 // Eager, not lazy: exact heights keep the bottom anchor where it belongs.

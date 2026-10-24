@@ -107,6 +107,22 @@ final class ParsingTests: XCTestCase {
             ])
     }
 
+    func testProgressResponsesBecomeSeparateMessages() {
+        let progress = Message(
+            id: "9", topic: "t", from: .agent, ts: 0, text: "\u{2029}First look\n\n\u{2029}Then a fix\n\nwith detail",
+            format: .progress, footer: Styled(text: "Todo", bold: []))
+        let shown = progress.displayed
+        XCTAssertEqual(shown.map(\.id), ["9~1", "9~2", "9"])
+        XCTAssertEqual(shown.map(\.text), ["First look", "Then a fix\n\nwith detail", ""])
+        XCTAssertEqual(shown[0].format, .markdown)
+        XCTAssertNil(shown[0].footer)
+        XCTAssertEqual(shown[2].footer?.text, "Todo")
+        XCTAssertFalse(shown[2].isBareStatus)
+        var plain = progress
+        plain.text = "No markers"
+        XCTAssertEqual(plain.displayed, [plain])
+    }
+
     func testUnterminatedFenceStillRenders() {
         XCTAssertEqual(Markdown.blocks("```\ncode"), [.code(language: nil, text: "code")])
     }
