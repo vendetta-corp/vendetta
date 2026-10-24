@@ -30,6 +30,8 @@ const BLUE: Color = Color::Rgb(137, 180, 250);
 const GREEN: Color = Color::Rgb(166, 227, 161);
 const YELLOW: Color = Color::Rgb(249, 226, 175);
 const RED: Color = Color::Rgb(243, 139, 168);
+/// Row key suffix for a session's folded group of finished one-time schedules.
+const PAST_SCHEDULES: &str = "\x1fpast-schedules";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -952,6 +954,18 @@ impl App {
             return None;
         }
         if self.focus == Focus::Tree
+            && let Some(row) = self
+                .rows
+                .get(self.selected)
+                .filter(|row| row.key.ends_with(PAST_SCHEDULES))
+        {
+            let key = row.key.clone();
+            let expanded = self.is_expanded(&key);
+            self.expanded.insert(key, !expanded);
+            self.rebuild();
+            return None;
+        }
+        if self.focus == Focus::Tree
             && self.rows.get(self.selected).is_some_and(|row| {
                 row.key.starts_with("cron:")
                     || (row.kind == Kind::Session
@@ -1355,6 +1369,10 @@ impl App {
     }
 
     fn is_expanded(&self, key: &str) -> bool {
+        // Finished one-time schedules stay folded unless opened or searched.
+        if key.ends_with(PAST_SCHEDULES) {
+            return !self.query.is_empty() || self.expanded.get(key).copied().unwrap_or(false);
+        }
         let session = !key.contains('\x1f');
         if !self.query.is_empty() && (session || self.query.contains('%')) {
             return true;
@@ -1681,18 +1699,43 @@ impl App {
                 continue;
             }
             if let Some(indices) = crons.get(&session) {
-                for index in indices {
-                    let record = &self.schedules[*index];
-                    rows.push(Row {
+                let now = chrono::Utc::now();
+                let (past, current): (Vec<usize>, Vec<usize>) = indices
+                    .iter()
+                    .partition(|i| crate::scheduling_ui::finished(&self.schedules[**i], now));
+                let schedule_row = |index: usize, parent: &str, kind: Kind| {
+                    let record = &self.schedules[index];
+                    Row {
                         key: format!("cron:{}", record.schedule.id),
-                        parent: Some(session.clone()),
-                        kind: Kind::Window,
+                        parent: Some(parent.to_owned()),
+                        kind,
                         pane: None,
                         archive: None,
                         members: vec![],
                         label: crate::scheduling_ui::row_label(record),
                         agents: vec![],
+                    }
+                };
+                for index in current {
+                    rows.push(schedule_row(index, &session, Kind::Window));
+                }
+                if !past.is_empty() {
+                    let group = format!("{session}{PAST_SCHEDULES}");
+                    rows.push(Row {
+                        key: group.clone(),
+                        parent: Some(session.clone()),
+                        kind: Kind::Window,
+                        pane: None,
+                        archive: None,
+                        members: vec![],
+                        label: format!("Past schedules ({})", past.len()),
+                        agents: vec![],
                     });
+                    if self.is_expanded(&group) {
+                        for index in past {
+                            rows.push(schedule_row(index, &group, Kind::Pane));
+                        }
+                    }
                 }
             }
             for &index in hostless.get(&session).into_iter().flatten() {
@@ -2504,9 +2547,15 @@ impl App {
                 Paragraph::new(prefix).style(style.fg(if selected { BLUE } else { MUTED })),
                 rect,
             );
-            if row.key.starts_with("cron:") {
+            if row.key.starts_with("cron:") || row.key.ends_with(PAST_SCHEDULES) {
                 frame.render_widget(
-                    Paragraph::new(clean(label)).style(style.fg(YELLOW)),
+                    Paragraph::new(clean(label)).style(style.fg(
+                        if row.key.ends_with(PAST_SCHEDULES) {
+                            MUTED
+                        } else {
+                            YELLOW
+                        },
+                    )),
                     Rect::new(rect.x + (rect.width - available), rect.y, available, 1),
                 );
                 continue;
@@ -5051,6 +5100,60 @@ mod tests {
         assert_eq!(app.rows.len(), 1);
         app.branch(true);
         assert_eq!(app.rows.len(), 3);
+    }
+    #[test]
+    fn finished_one_time_schedules_fold_under_a_browsable_group() {
+        let mut app = App::new(Config::default());
+        let record = |id: &str, cron: Option<&str>, at: Option<&str>, claimed: bool| {
+            crate::scheduling::Record {
+                schedule: crate::scheduling::Schedule {
+                    id: id.into(),
+                    cron: cron.map(Into::into),
+                    at: at.map(Into::into),
+                    timezone: None,
+                    enabled: !claimed,
+                    provider: "claude".into(),
+                    session_id: None,
+                    session_file: None,
+                    cwd: "/tmp".into(),
+                    tmux_session: "master".into(),
+                    prompt: "prompt".into(),
+                    hub: None,
+                },
+                created_minute: 0,
+                last_claimed_minute: None,
+                last_claimed_at: claimed.then(|| at.unwrap().into()),
+                last_outcome: None,
+                recovery_needed: false,
+            }
+        };
+        app.schedules = vec![
+            record("daily", Some("0 9 * * *"), None, false),
+            record("done", None, Some("2020-01-01T00:00:00Z"), true),
+            record("later", None, Some("2999-01-01T00:00:00Z"), false),
+        ];
+        app.rebuild();
+        let keys = |app: &App| app.rows.iter().map(|r| r.key.clone()).collect::<Vec<_>>();
+        let group = format!("{}{PAST_SCHEDULES}", keys(&app)[0]);
+        assert_eq!(
+            keys(&app)[1..],
+            ["cron:daily", "cron:later", group.as_str()]
+        );
+        assert_eq!(app.rows[3].label, "Past schedules (1)");
+
+        app.selected = 3;
+        app.branch(true);
+        assert_eq!(keys(&app)[4], "cron:done");
+        assert_eq!(app.rows[4].parent.as_deref(), Some(group.as_str()));
+        app.selected = 4;
+        app.branch(false);
+        assert_eq!(app.selected, 3);
+        app.branch(false);
+        assert_eq!(app.rows.len(), 4);
+
+        app.query = "done".into();
+        app.rebuild();
+        assert_eq!(keys(&app)[1..], [group.as_str(), "cron:done"]);
     }
     #[test]
     fn searching_opens_ancestors_and_keeps_the_matching_pane() {

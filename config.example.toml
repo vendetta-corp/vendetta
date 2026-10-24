@@ -24,6 +24,11 @@ refresh_ms = 1000
 # name, activity, or status (approval/input first)
 sort = "activity"
 
+[schedules]
+# Completed one-time schedules fold under "Past schedules" in the tree. The
+# scheduler keeps the newest this many (0–1000) and removes older ones.
+keep_finished = 20
+
 # Managed launches/restores auto-approve ordinary tools by default.
 # Codex YOLO also disables its sandbox. Use only with trusted projects/access.
 # Native tokens are literal; omitted args/env use defaults, []/{} remove injections.
