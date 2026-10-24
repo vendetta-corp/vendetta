@@ -314,3 +314,52 @@ fn app_photos_reach_native_image_providers() {
         png
     );
 }
+
+#[test]
+fn app_root_commands_reply_in_the_root_chat() {
+    let directory = tempfile::tempdir().unwrap();
+    fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    let harness = Arc::new(Mutex::new(Harness {
+        agents: vec![agent("idle")],
+        ..Harness::default()
+    }));
+    let hub = Arc::new(crate::app::Hub::open(directory.path().to_path_buf()).unwrap());
+    let stop = Arc::new(AtomicBool::new(false));
+    let transport = Box::new(crate::app::App::with_hub(hub.clone(), stop.clone()));
+    let mut router = open_with(
+        directory.path().join("state.json"),
+        harness.clone(),
+        "muxscope-master",
+        stop,
+        transport,
+    );
+    router.tick().unwrap();
+    for text in ["/help extra", "/help", "/agents", "hello master"] {
+        hub.submit(crate::app::OwnerInput {
+            client_id: text.into(),
+            topic: None,
+            text: Some(text.into()),
+            reply_to: None,
+            attachments: Vec::new(),
+        })
+        .unwrap();
+        router.tick().unwrap();
+    }
+    let replies: Vec<String> = app_messages(&hub)
+        .into_iter()
+        .filter(|message| message["topic"].is_null() && message["from"] == "agent")
+        .map(|message| message["text"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(replies.len(), 4, "{replies:?}");
+    assert_eq!(replies[0], "Use /help. Nothing was sent.");
+    assert!(replies[1].starts_with("Agent messaging commands:"));
+    assert!(replies[2].starts_with("Live agents") && replies[2].contains("project / Worker"));
+    assert!(replies[3].starts_with("No unique Master is configured and live."));
+    assert!(
+        !harness
+            .lock()
+            .calls
+            .iter()
+            .any(|(name, _)| name == "send_message")
+    );
+}
