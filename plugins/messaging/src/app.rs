@@ -578,6 +578,10 @@ fn notify(state: &mut State, message: &Value) {
 
 /// Split long Markdown at line boundaries, never inside a code fence.
 fn chunks(text: &str, limit: usize) -> Vec<String> {
+    // Like the other transports, empty text renders to no message at all.
+    if text.trim().is_empty() {
+        return Vec::new();
+    }
     if text.encode_utf16().count() <= limit {
         return vec![text.to_owned()];
     }
