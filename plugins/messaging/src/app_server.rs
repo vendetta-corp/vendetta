@@ -35,6 +35,12 @@ const IDLE: Duration = Duration::from_secs(70);
 const REVALIDATE: Duration = Duration::from_secs(5);
 #[cfg(test)]
 const REVALIDATE: Duration = Duration::from_millis(200);
+/// Schedule and task calls running at once, across all connections.
+const MAX_CALLS: usize = 4;
+/// Bounds a single scheduler or hub call; the hub adapter itself stops at 15 seconds.
+const CALL_TIMEOUT: Duration = Duration::from_secs(30);
+/// A manual run launches or resumes an agent and waits for its prompt.
+const RUN_TIMEOUT: Duration = Duration::from_secs(180);
 /// Failed authentications tolerated per window before all attempts wait.
 const FAILURES: usize = 10;
 const FAILURE_WINDOW: Duration = Duration::from_secs(60);
@@ -50,7 +56,8 @@ struct Shared {
     store: Store,
     control: PathBuf,
     personal_hub: bool,
-    tasks: Mutex<Option<muxscope_protocol::Client>>,
+    client: Mutex<Option<Arc<muxscope_protocol::Client>>>,
+    calls: AtomicUsize,
     failures: Mutex<VecDeque<Instant>>,
     active: AtomicUsize,
     stop: Arc<AtomicBool>,
@@ -84,7 +91,8 @@ pub(crate) fn start(
         store: crate::app_devices::store_for(&options.directory),
         control: options.control.clone(),
         personal_hub: options.personal_hub,
-        tasks: Mutex::new(None),
+        client: Mutex::new(None),
+        calls: AtomicUsize::new(0),
         failures: Mutex::new(VecDeque::new()),
         active: AtomicUsize::new(0),
         stop,
@@ -175,7 +183,7 @@ fn only_endpoint(request: &Request, response: Response) -> Result<Response, Erro
     }
 }
 
-fn connection(stream: TcpStream, shared: &Shared) -> Result<()> {
+fn connection(stream: TcpStream, shared: &Arc<Shared>) -> Result<()> {
     stream.set_nonblocking(false)?;
     stream.set_read_timeout(Some(HANDSHAKE))?;
     stream.set_write_timeout(Some(Duration::from_secs(10)))?;
@@ -267,7 +275,7 @@ fn connection(stream: TcpStream, shared: &Shared) -> Result<()> {
 
 fn session(
     socket: &mut WebSocket<TcpStream>,
-    shared: &Shared,
+    shared: &Arc<Shared>,
     connection: u64,
     device: &str,
     epoch: &str,
@@ -400,7 +408,7 @@ fn topic_arg(value: &Value) -> Result<Option<String>> {
     }
 }
 
-fn handle(shared: &Shared, connection: u64, device: &str, value: &Value) -> Option<Value> {
+fn handle(shared: &Arc<Shared>, connection: u64, device: &str, value: &Value) -> Option<Value> {
     let kind = value["type"].as_str().unwrap_or_default();
     let result = (|| -> Result<Option<Value>> {
         match kind {
@@ -528,6 +536,31 @@ fn handle(shared: &Shared, connection: u64, device: &str, value: &Value) -> Opti
                 Ok(Some(json!({"type":"push_registered"})))
             }
             "tasks" => Ok(Some(tasks(shared))),
+            "schedule" | "task" => {
+                let request = value["request"]
+                    .as_str()
+                    .filter(|id| !id.is_empty() && id.len() <= 64)
+                    .context("Missing request ID")?
+                    .to_owned();
+                let action = value["action"].as_str().unwrap_or_default();
+                let (method, arguments) = if kind == "schedule" {
+                    schedule_call(action, &value["args"])?
+                } else {
+                    ensure!(shared.personal_hub, "The personal hub is not configured");
+                    ensure!(action == "mutate", "Unsupported task action");
+                    ("hub_task_mutate", value["args"].clone())
+                };
+                spawn_call(
+                    shared,
+                    connection,
+                    kind,
+                    request,
+                    action.to_owned(),
+                    method,
+                    arguments,
+                )?;
+                Ok(None)
+            }
             _ => bail!("Unsupported request"),
         }
     })();
@@ -539,32 +572,155 @@ fn handle(shared: &Shared, connection: u64, device: &str, value: &Value) -> Opti
     }
 }
 
-/// The read-only personal hub projection for the Master's task view.
+/// The shared control connection, reopened after it closes.
+fn client(shared: &Shared) -> Result<Arc<muxscope_protocol::Client>> {
+    let mut client = shared.client.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(current) = client.as_ref().filter(|client| !client.closed()) {
+        return Ok(current.clone());
+    }
+    let connected = Arc::new(muxscope_protocol::Client::connect(
+        &shared.control,
+        "messaging",
+    )?);
+    *client = Some(connected.clone());
+    Ok(connected)
+}
+
+/// The scheduler tool behind an app action. Personal hub reminders stay out
+/// of reach: the core hides and refuses them for every schedule tool.
+fn schedule_call(action: &str, args: &Value) -> Result<(&'static str, Value)> {
+    let method = match action {
+        "list" => "scheduler_status",
+        "history" => "schedule_history",
+        "create" => "create_schedule",
+        "update" => "update_schedule",
+        "enable" => "enable_schedule",
+        "disable" => "disable_schedule",
+        "run" => "run_schedule",
+        "delete" => "delete_schedule",
+        "start" => "start_scheduler",
+        _ => bail!("Unsupported schedule action"),
+    };
+    let arguments = match args {
+        Value::Null => json!({}),
+        Value::Object(_) => args.clone(),
+        _ => bail!("Schedule arguments must be an object"),
+    };
+    Ok((method, arguments))
+}
+
+/// Runs one scheduler or hub call off the connection thread and answers that
+/// connection alone. A call is sent once: a reply lost after the request went
+/// out is reported as uncertain, and the owner decides what happens next.
+fn spawn_call(
+    shared: &Arc<Shared>,
+    connection: u64,
+    kind: &str,
+    request: String,
+    action: String,
+    method: &'static str,
+    arguments: Value,
+) -> Result<()> {
+    if shared.calls.fetch_add(1, Ordering::AcqRel) >= MAX_CALLS {
+        shared.calls.fetch_sub(1, Ordering::AcqRel);
+        bail!("Too many requests at once; try again shortly");
+    }
+    let reply_type = format!("{kind}_result");
+    let timeout = if method == "run_schedule" {
+        RUN_TIMEOUT
+    } else {
+        CALL_TIMEOUT
+    };
+    let worker = shared.clone();
+    let spawned = thread::Builder::new()
+        .name("app-call".into())
+        .spawn(move || {
+            let result =
+                client(&worker).and_then(|client| client.call_timeout(method, arguments, timeout));
+            let mut payload = json!({"type":reply_type,"request":request,"action":action});
+            match result {
+                Ok(value) => {
+                    payload["ok"] = json!(true);
+                    payload["value"] = value;
+                }
+                Err(error) => {
+                    let uncertain = error
+                        .downcast_ref::<muxscope_protocol::Uncertain>()
+                        .is_some();
+                    if uncertain {
+                        *worker.client.lock().unwrap_or_else(|p| p.into_inner()) = None;
+                    }
+                    payload["ok"] = json!(false);
+                    payload["uncertain"] = json!(uncertain);
+                    payload["message"] = json!(error.to_string());
+                }
+            }
+            worker.hub.lock().direct.push(crate::app::Direct {
+                connection,
+                payload,
+            });
+            worker.hub.changed.notify_all();
+            worker.calls.fetch_sub(1, Ordering::AcqRel);
+        });
+    if spawned.is_err() {
+        shared.calls.fetch_sub(1, Ordering::AcqRel);
+        bail!("Could not start the request");
+    }
+    Ok(())
+}
+
+/// The personal hub's active tasks for the Master's task view, with each
+/// task's hash so an edit conflicts instead of overwriting a newer version.
 fn tasks(shared: &Shared) -> Value {
     if !shared.personal_hub {
         return json!({"type":"tasks","available":false,"message":"The personal hub is not configured"});
     }
-    let mut client = shared.tasks.lock().unwrap_or_else(|p| p.into_inner());
-    let result = (|| -> Result<Value> {
-        if client.as_ref().is_none_or(|client| client.closed()) {
-            *client = Some(muxscope_protocol::Client::connect(
-                &shared.control,
-                "messaging",
-            )?);
-        }
-        client
-            .as_ref()
-            .expect("connected")
-            .call("hub_projection", json!({}))
-    })();
+    let result = client(shared)
+        .and_then(|client| client.call_timeout("hub_projection", json!({}), CALL_TIMEOUT));
     match result {
-        Ok(projection) => {
-            // The router's projection resolves dates in the hub's own time zone.
-            let rendered = crate::router::personal_projection(Ok(projection));
-            json!({"type":"tasks","available":true,"text":rendered.text,"bold":rendered.bold})
+        Ok(projection) if projection["complete"] == true => {
+            const FIELDS: [&str; 12] = [
+                "id",
+                "hash",
+                "title",
+                "status",
+                "priority",
+                "scheduled",
+                "deadline",
+                "snoozed_until",
+                "next_reminder",
+                "reminder_times",
+                "project_ids",
+                "updated_at",
+            ];
+            let tasks: Vec<Value> = projection["tasks"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|task| {
+                    FIELDS
+                        .iter()
+                        .filter_map(|field| Some((field.to_string(), task.get(*field)?.clone())))
+                        .collect::<serde_json::Map<_, _>>()
+                        .into()
+                })
+                .collect();
+            json!({"type":"tasks","available":true,"tasks":tasks,
+                   "timezone":projection["timezone"],"as_of":projection["as_of"],
+                   "project_names":projection["project_names"],
+                   "pending":projection["pending"].as_array().map_or(0, Vec::len)})
         }
-        Err(_) => {
-            *client = None;
+        // A partly unreadable vault is never shown as a shorter list.
+        Ok(_) => {
+            json!({"type":"tasks","available":false,"message":"Some personal tasks could not be read"})
+        }
+        Err(error) => {
+            if error
+                .downcast_ref::<muxscope_protocol::Uncertain>()
+                .is_some()
+            {
+                *shared.client.lock().unwrap_or_else(|p| p.into_inner()) = None;
+            }
             json!({"type":"tasks","available":false,"message":"Personal tasks are unavailable right now"})
         }
     }

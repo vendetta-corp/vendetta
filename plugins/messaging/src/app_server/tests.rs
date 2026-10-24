@@ -20,6 +20,11 @@ impl Drop for Fixture {
 }
 
 fn fixture() -> Fixture {
+    fixture_with(None, false)
+}
+
+/// `control` names a socket under the fixture directory.
+fn fixture_with(control: Option<&str>, personal_hub: bool) -> Fixture {
     let directory = tempfile::tempdir().unwrap();
     fs_private(directory.path());
     let state = directory.path().to_path_buf();
@@ -32,8 +37,8 @@ fn fixture() -> Fixture {
     };
     let options = Options {
         directory: state.clone(),
-        control: state.join("missing-control.sock"),
-        personal_hub: false,
+        control: state.join(control.unwrap_or("missing-control.sock")),
+        personal_hub,
     };
     let address = start(&settings, &options, hub.clone(), stop.clone()).unwrap();
     Fixture {
@@ -272,4 +277,181 @@ fn push_tokens_attach_to_the_authenticated_device() {
     assert_eq!(device.push.as_ref().unwrap().token, "ab".repeat(32));
     write(&mut socket, json!({"type":"push_token","token":"not hex"}));
     assert_eq!(next_of(&mut socket, "error")["request"], "push_token");
+}
+
+/// A core stand-in that answers `hello` and replies to other methods from
+/// `reply`, recording each call. A `None` reply drops the connection after
+/// the request arrives, the way a lost core leaves a call uncertain.
+fn fake_control(
+    path: PathBuf,
+    reply: impl Fn(&str, &Value) -> Option<Result<Value, String>> + Send + 'static,
+) -> Arc<Mutex<Vec<(String, Value)>>> {
+    use std::io::{BufRead, BufReader, Write};
+    let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let recorded = calls.clone();
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(stream) = stream else { return };
+            let mut writer = stream.try_clone().unwrap();
+            for line in BufReader::new(stream).lines() {
+                let Ok(line) = line else { break };
+                let frame: Value = serde_json::from_str(&line).unwrap();
+                let method = frame["method"].as_str().unwrap().to_owned();
+                let params = frame["params"].clone();
+                let response = if method == "hello" {
+                    Some(Ok(
+                        json!({"protocol":muxscope_protocol::PROTOCOL,"tmux_socket":"/x"}),
+                    ))
+                } else {
+                    recorded
+                        .lock()
+                        .unwrap()
+                        .push((method.clone(), params.clone()));
+                    reply(&method, &params)
+                };
+                let Some(response) = response else { break };
+                let frame = match response {
+                    Ok(result) => json!({"type":"response","id":frame["id"],"result":result}),
+                    Err(error) => json!({"type":"response","id":frame["id"],"error":error}),
+                };
+                writeln!(writer, "{frame}").unwrap();
+            }
+        }
+    });
+    calls
+}
+
+#[test]
+fn schedules_reach_the_scheduler_tools_once_and_lost_replies_stay_uncertain() {
+    let directory = tempfile::tempdir().unwrap();
+    let socket_path = directory.path().join("control.sock");
+    let calls = fake_control(socket_path.clone(), |method, params| match method {
+        "scheduler_status" => Some(Ok(
+            json!({"running":true,"schedules":[{"schedule":{"id":"daily"}}]}),
+        )),
+        "create_schedule" => Some(Err("Schedule ID already exists".into())),
+        "run_schedule" => None,
+        _ => Some(Ok(json!({"echo":params}))),
+    });
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()), false);
+    let (mut socket, _, _) = pair(&fixture);
+    write(
+        &mut socket,
+        json!({"type":"schedule","request":"1","action":"list"}),
+    );
+    let listed = next_of(&mut socket, "schedule_result");
+    assert_eq!(listed["request"], "1");
+    assert_eq!(listed["ok"], true, "{listed}");
+    assert_eq!(listed["value"]["schedules"][0]["schedule"]["id"], "daily");
+
+    let config = json!({"id":"daily","cron":"0 9 * * *","new":true,"cwd":"/w","tmux_session":"w","prompt":"Check"});
+    write(
+        &mut socket,
+        json!({"type":"schedule","request":"2","action":"create","args":config}),
+    );
+    let failed = next_of(&mut socket, "schedule_result");
+    assert_eq!(failed["ok"], false);
+    assert_eq!(failed["uncertain"], false);
+    assert!(
+        failed["message"]
+            .as_str()
+            .unwrap()
+            .contains("already exists")
+    );
+
+    write(
+        &mut socket,
+        json!({"type":"schedule","request":"3","action":"run","args":{"id":"daily"}}),
+    );
+    let lost = next_of(&mut socket, "schedule_result");
+    assert_eq!(lost["request"], "3");
+    assert_eq!(lost["ok"], false);
+    assert_eq!(lost["uncertain"], true, "{lost}");
+
+    // A fresh connection serves the next call; the lost run is never resent.
+    write(
+        &mut socket,
+        json!({"type":"schedule","request":"4","action":"enable","args":{"id":"daily","acknowledge_uncertain":true}}),
+    );
+    let enabled = next_of(&mut socket, "schedule_result");
+    assert_eq!(enabled["ok"], true, "{enabled}");
+    write(
+        &mut socket,
+        json!({"type":"schedule","request":"5","action":"stop"}),
+    );
+    assert_eq!(next_of(&mut socket, "error")["request"], "schedule");
+    let calls = calls.lock().unwrap();
+    let methods: Vec<&str> = calls.iter().map(|(method, _)| method.as_str()).collect();
+    assert_eq!(
+        methods,
+        [
+            "scheduler_status",
+            "create_schedule",
+            "run_schedule",
+            "enable_schedule"
+        ]
+    );
+    assert_eq!(calls[1].1, config);
+    assert_eq!(
+        calls[3].1,
+        json!({"id":"daily","acknowledge_uncertain":true})
+    );
+}
+
+#[test]
+fn tasks_are_structured_with_hashes_and_edits_go_through_the_hub_mutation() {
+    let directory = tempfile::tempdir().unwrap();
+    let socket_path = directory.path().join("control.sock");
+    let complete = Arc::new(AtomicBool::new(true));
+    let vault_complete = complete.clone();
+    let calls = fake_control(socket_path.clone(), move |method, _| match method {
+        "hub_projection" => Some(Ok(json!({
+            "complete": vault_complete.load(Ordering::Acquire), "timezone":"Europe/Athens", "as_of":"2026-10-24T20:00:00Z",
+            "pending":[{"id":"c"}], "project_names":{},
+            "tasks":[{"id":"task_a","hash":"h1","title":"Renew passport","status":"open","priority":"high",
+                      "deadline":{"date":"2026-10-30","zone":"Europe/Athens"},"raw_text":"private capture",
+                      "capture_source":{"chat":"x"},"mutation_id":"m0"}]}))),
+        "hub_task_mutate" => Some(Err("expected_hash does not match current task".into())),
+        _ => Some(Err("unexpected".into())),
+    });
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()), true);
+    let (mut socket, _, _) = pair(&fixture);
+    write(&mut socket, json!({"type":"tasks"}));
+    let tasks = next_of(&mut socket, "tasks");
+    assert_eq!(tasks["available"], true, "{tasks}");
+    assert_eq!(tasks["pending"], 1);
+    let task = &tasks["tasks"][0];
+    assert_eq!(task["hash"], "h1");
+    assert_eq!(task["deadline"]["date"], "2026-10-30");
+    for private in ["raw_text", "capture_source", "mutation_id"] {
+        assert!(task.get(private).is_none(), "{private} leaked");
+    }
+
+    let change = json!({"id":"task_a","expected_hash":"stale","mutation_id":"app-1","patch":{"status":"done"}});
+    write(
+        &mut socket,
+        json!({"type":"task","request":"t1","action":"mutate","args":change}),
+    );
+    let conflict = next_of(&mut socket, "task_result");
+    assert_eq!(conflict["ok"], false);
+    assert_eq!(conflict["uncertain"], false);
+    assert!(
+        conflict["message"]
+            .as_str()
+            .unwrap()
+            .contains("expected_hash")
+    );
+    assert_eq!(
+        calls.lock().unwrap().last().unwrap(),
+        &("hub_task_mutate".to_owned(), change)
+    );
+
+    complete.store(false, Ordering::Release);
+    write(&mut socket, json!({"type":"tasks"}));
+    let partial = next_of(&mut socket, "tasks");
+    assert_eq!(
+        partial["available"], false,
+        "an unreadable vault is not a short list"
+    );
 }

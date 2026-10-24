@@ -62,7 +62,9 @@ one that repeats a message it already has.
 | `fetch {blob}` | `blob {blob,mime,data,…}` |
 | `presence {foreground, topic?}` | none; foreground devices suppress pushes |
 | `push_token {token, sandbox}` | `push_registered` |
-| `tasks` | `tasks {available, text, bold}` (Master personal hub) |
+| `tasks` | `tasks {available, tasks, timezone, as_of, pending}` (Master personal hub) |
+| `task {request, action:"mutate", args}` | later `task_result` |
+| `schedule {request, action, args?}` | later `schedule_result` |
 | `ping` | `pong` |
 
 Attachments are base64. Photos must be JPEG, PNG, or WebP up to 8 MiB; voice
@@ -71,3 +73,27 @@ documents are up to 20 MiB. Several attachments form one album. A `press` is
 accepted only for a button currently on that exact message. Replies bind to
 question prompts and to media in the same topic. The app never approves
 provider dialogs: approvals appear only as topic state and a notice.
+
+### Tasks
+
+`tasks` lists the personal hub's active tasks with `id`, `hash`, `title`,
+`status`, `priority`, `scheduled`, `deadline`, `snoozed_until`, `next_reminder`,
+`reminder_times`, `project_ids`, and `updated_at`. A vault that cannot be read
+completely replies `available: false`, never a shorter list.
+
+`task` `mutate` takes `{id?, expected_hash?, mutation_id, patch}`, the core's
+`hub_task_mutate`: an edit names the task's current `hash` and conflicts if the
+task changed; a snooze sets `snoozed_until` alone and never moves a deadline.
+Reusing a `mutation_id` with the same change returns the first result.
+
+### Schedules
+
+`schedule` actions map to the scheduler tools of the same meaning: `list`
+(`scheduler_status`), `history`, `create`, `update`, `enable`, `disable`, `run`,
+`delete`, and `start` (the worker). `args` are those tools' arguments. Personal
+hub reminders are neither listed nor reachable.
+
+`task_result` and `schedule_result` carry `request`, `action`, and either
+`ok: true` with `value`, or `ok: false` with `message` and `uncertain`. An
+uncertain result means the request reached the core but its outcome is unknown;
+neither the server nor the app resends it.
