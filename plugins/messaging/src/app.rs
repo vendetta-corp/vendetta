@@ -134,8 +134,12 @@ pub(crate) const MAX_QUEUED: usize = 50;
 const QUEUE_SETTLE: Duration = Duration::from_secs(3);
 #[cfg(test)]
 const QUEUE_SETTLE: Duration = Duration::ZERO;
-/// A turn too quick to be seen running still ends the flight.
-const QUEUE_FLIGHT_LIMIT: Duration = Duration::from_secs(120);
+/// A turn too quick to be seen running ends the flight once the agent is
+/// not running this long after the message went.
+#[cfg(not(test))]
+const QUEUE_FLIGHT_LIMIT: Duration = Duration::from_secs(20);
+#[cfg(test)]
+const QUEUE_FLIGHT_LIMIT: Duration = Duration::from_millis(50);
 
 /// Live, connection-addressed output that is never replayed.
 #[derive(Clone, Debug)]
@@ -451,9 +455,11 @@ impl State {
         let Some(flight) = self.flights.get_mut(topic) else {
             return;
         };
+        // The turn is over when the agent stops running, however it stops:
+        // idle, a question, an approval, or an unknown state.
         if state == TopicState::Running {
             flight.ran = true;
-        } else if state == TopicState::Idle && flight.ran {
+        } else if flight.ran {
             self.flights.remove(topic);
             self.emit_queue(topic);
         }
@@ -470,7 +476,9 @@ impl State {
             .filter(|(topic, flight)| {
                 !flight.ran
                     && now.duration_since(flight.dispatched) > QUEUE_FLIGHT_LIMIT
-                    && self.idle_since.contains_key(*topic)
+                    && self
+                        .topic(topic)
+                        .is_some_and(|meta| parse_name(&meta.name).0 != TopicState::Running)
             })
             .map(|(topic, _)| topic.clone())
             .collect();
