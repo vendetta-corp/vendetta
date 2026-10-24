@@ -361,3 +361,35 @@ fn queued_messages_wait_for_each_turn_and_stop_on_refusal() {
             .is_err()
     );
 }
+
+#[test]
+fn a_queued_message_stops_sending_however_the_turn_ends() {
+    let (_directory, hub, mut app) = hub();
+    let destination = topic(&mut app);
+    let id = destination.thread.clone().unwrap();
+    app.rename(&destination, "✓ muxscope / tests").unwrap();
+    hub.lock()
+        .edit_queue(&id, "add", None, Some("last"), None)
+        .unwrap();
+    assert_eq!(app.poll(None, &[], &[]).unwrap().len(), 1);
+    assert!(hub.lock().queue_json(&id)["sending"].is_string());
+    // The turn ends in a question rather than idle.
+    app.rename(&destination, "▶ muxscope / tests").unwrap();
+    app.rename(&destination, "? muxscope / tests").unwrap();
+    assert!(hub.lock().queue_json(&id)["sending"].is_null());
+
+    // A turn too quick to be seen running ends once the agent is not running.
+    hub.lock()
+        .edit_queue(&id, "add", None, Some("quick"), None)
+        .unwrap();
+    app.rename(&destination, "✓ muxscope / tests").unwrap();
+    let offset = hub.lock().incoming.back().unwrap().sequence + 1;
+    // The first poll lets go of consumed input; the next sends the queued message.
+    app.poll(Some(offset), &[], &[]).unwrap();
+    assert_eq!(app.poll(Some(offset), &[], &[]).unwrap().len(), 1);
+    assert!(hub.lock().queue_json(&id)["sending"].is_string());
+    std::thread::sleep(Duration::from_millis(80));
+    let offset = hub.lock().incoming.back().unwrap().sequence + 1;
+    app.poll(Some(offset), &[], &[]).unwrap();
+    assert!(hub.lock().queue_json(&id)["sending"].is_null());
+}
