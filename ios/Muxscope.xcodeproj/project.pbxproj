@@ -18,14 +18,16 @@
 		92D6983C83D0E239B66DB3B4 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 77AF0E3A3CA47F661DB315C9 /* Theme.swift */; };
 		9387C8E7F340C89774B3D035 /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8896837EDC557B6434599A82 /* RootView.swift */; };
 		A6F86ACEA11D03E96ADE0C35 /* MuxscopeApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 138E462EF23EFE3C36FBC45B /* MuxscopeApp.swift */; };
+		B7F2302DC529F3567C455641 /* TasksView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 681ADABBC0EDB12B59791424 /* TasksView.swift */; };
+		C1C53D19A4FF9DC26467EDFA /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCBB5BD7F51918AAC8BC4D0C /* SettingsView.swift */; };
 		C2A8E0E559BF54D558E7140E /* QuestionCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9F0BC58C5DA41571E5F50A1 /* QuestionCardView.swift */; };
 		DF1A4C37C5F114170AD20BCA /* AppTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 245A99635447638EECE9CD04 /* AppTests.swift */; };
 		E09C78E0DB86E60CA290E043 /* MediaViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = E86769D60DE221BCED5C0FAB /* MediaViews.swift */; };
 		E14E7494BF96AA253CE713AC /* MuxscopeKit in Frameworks */ = {isa = PBXBuildFile; productRef = 1BA88E75BCB4E782B67F0C76 /* MuxscopeKit */; };
-		E3590A896BBBA8CBB6C4B0BA /* TasksAndSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = ECDAAC3B1435ACF03B9A66AF /* TasksAndSettings.swift */; };
 		E70FBF251CDF0204A491FB18 /* MuxscopeUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E5E743493FE0D393176C193 /* MuxscopeUITests.swift */; };
 		E83A951DEA1E8E270485E6C9 /* PairingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B18BDE941713A45EFF480E3B /* PairingView.swift */; };
 		EBFED3017F0EA4ADCCC814CF /* MarkdownView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4BA27D4894FB2EB9AC2C2FD /* MarkdownView.swift */; };
+		F0ED8603FA8E0F68E7C72933 /* SchedulesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8BB234EE78110DE86A8B0099 /* SchedulesView.swift */; };
 		FD1F685640EDF9FCD20E89F4 /* UITestScenario.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10C9C5EA4F015741D8CA22F7 /* UITestScenario.swift */; };
 /* End PBXBuildFile section */
 
@@ -57,10 +59,12 @@
 		3F35C793765A895806471AEC /* MuxscopeKit */ = {isa = PBXFileReference; lastKnownFileType = folder; name = MuxscopeKit; path = Packages/MuxscopeKit; sourceTree = SOURCE_ROOT; };
 		46AFF7C462168BABA2843C9E /* Media.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Media.swift; sourceTree = "<group>"; };
 		501EA88741B3CE4CC419D329 /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
+		681ADABBC0EDB12B59791424 /* TasksView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TasksView.swift; sourceTree = "<group>"; };
 		77AF0E3A3CA47F661DB315C9 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
 		7E5E743493FE0D393176C193 /* MuxscopeUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MuxscopeUITests.swift; sourceTree = "<group>"; };
 		804387DE2E6BC41C101A4BE8 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		8896837EDC557B6434599A82 /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
+		8BB234EE78110DE86A8B0099 /* SchedulesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SchedulesView.swift; sourceTree = "<group>"; };
 		9C431E702A970E67C0343002 /* MuxscopeUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = MuxscopeUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		A9F0BC58C5DA41571E5F50A1 /* QuestionCardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuestionCardView.swift; sourceTree = "<group>"; };
 		B18BDE941713A45EFF480E3B /* PairingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairingView.swift; sourceTree = "<group>"; };
@@ -69,7 +73,7 @@
 		CC56923ECE9202866D0A11B2 /* TopicListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TopicListView.swift; sourceTree = "<group>"; };
 		CF13CEA12F9642022B693B8C /* MessageRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MessageRow.swift; sourceTree = "<group>"; };
 		E86769D60DE221BCED5C0FAB /* MediaViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaViews.swift; sourceTree = "<group>"; };
-		ECDAAC3B1435ACF03B9A66AF /* TasksAndSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TasksAndSettings.swift; sourceTree = "<group>"; };
+		FCBB5BD7F51918AAC8BC4D0C /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -122,7 +126,9 @@
 				B18BDE941713A45EFF480E3B /* PairingView.swift */,
 				A9F0BC58C5DA41571E5F50A1 /* QuestionCardView.swift */,
 				8896837EDC557B6434599A82 /* RootView.swift */,
-				ECDAAC3B1435ACF03B9A66AF /* TasksAndSettings.swift */,
+				8BB234EE78110DE86A8B0099 /* SchedulesView.swift */,
+				FCBB5BD7F51918AAC8BC4D0C /* SettingsView.swift */,
+				681ADABBC0EDB12B59791424 /* TasksView.swift */,
 				77AF0E3A3CA47F661DB315C9 /* Theme.swift */,
 				CC56923ECE9202866D0A11B2 /* TopicListView.swift */,
 			);
@@ -312,8 +318,10 @@
 				E83A951DEA1E8E270485E6C9 /* PairingView.swift in Sources */,
 				C2A8E0E559BF54D558E7140E /* QuestionCardView.swift in Sources */,
 				9387C8E7F340C89774B3D035 /* RootView.swift in Sources */,
+				F0ED8603FA8E0F68E7C72933 /* SchedulesView.swift in Sources */,
+				C1C53D19A4FF9DC26467EDFA /* SettingsView.swift in Sources */,
 				1064F1879AC6362F7A1F0304 /* Storage.swift in Sources */,
-				E3590A896BBBA8CBB6C4B0BA /* TasksAndSettings.swift in Sources */,
+				B7F2302DC529F3567C455641 /* TasksView.swift in Sources */,
 				92D6983C83D0E239B66DB3B4 /* Theme.swift in Sources */,
 				4EB89989D065FCDBC8F2D5B0 /* TopicListView.swift in Sources */,
 				FD1F685640EDF9FCD20E89F4 /* UITestScenario.swift in Sources */,

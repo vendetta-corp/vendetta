@@ -11,8 +11,27 @@ public enum Effect: Equatable, Sendable {
     case blob(id: String, mime: String, data: Data, fileName: String?)
     case tasks(TaskList)
     case requestFailed(request: String, message: String)
+    case result(RequestResult)
     case pushRegistered
     case resynced
+}
+
+/// The reply to a schedule or task request.
+public struct RequestResult: Equatable, Sendable {
+    public var request: String
+    public var ok: Bool
+    public var value: JSON = .null
+    public var message: String?
+    /// The request reached Muxscope but nobody knows whether it took effect.
+    public var uncertain = false
+
+    public init(request: String, ok: Bool, value: JSON = .null, message: String? = nil, uncertain: Bool = false) {
+        self.request = request
+        self.ok = ok
+        self.value = value
+        self.message = message
+        self.uncertain = uncertain
+    }
 }
 
 public struct TreeSection: Equatable, Sendable, Identifiable {
@@ -71,6 +90,10 @@ public struct ChatState: Codable, Equatable, Sendable {
         case "error":
             let code = frame["code"].string ?? "error"
             let message = frame["message"].string ?? "Request failed"
+            if code == "request", let id = frame["id"].string {
+                // Refused before it ran: certainly not applied.
+                return [.result(RequestResult(request: id, ok: false, message: message))]
+            }
             if code == "request" {
                 return [.requestFailed(request: frame["request"].string ?? "", message: message)]
             }
@@ -100,6 +123,16 @@ public struct ChatState: Codable, Equatable, Sendable {
             ]
         case "tasks":
             return [.tasks(TaskList(frame: frame))]
+        case "schedule_result", "task_result":
+            guard let request = frame["request"].string else { return [] }
+            let ok = frame["ok"].bool == true
+            return [
+                .result(
+                    RequestResult(
+                        request: request, ok: ok, value: frame["value"],
+                        message: ok ? nil : frame["message"].string ?? "Request failed",
+                        uncertain: frame["uncertain"].bool == true))
+            ]
         case "push_registered":
             return [.pushRegistered]
         case "pong":

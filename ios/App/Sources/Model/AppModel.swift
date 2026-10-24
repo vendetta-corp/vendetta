@@ -8,6 +8,8 @@ import UserNotifications
 enum Route: Hashable {
     case topic(String?)
     case tasks
+    case schedules
+    case schedule(String)
     case settings
 
     /// A compact form for scene storage and links: `topic/<id>`, `root`, `tasks`, `settings`.
@@ -16,6 +18,8 @@ enum Route: Hashable {
         case .topic(let id?): return "topic/\(id)"
         case .topic(nil): return "root"
         case .tasks: return "tasks"
+        case .schedules: return "schedules"
+        case .schedule(let id): return "schedule/\(id)"
         case .settings: return "settings"
         }
     }
@@ -26,6 +30,8 @@ enum Route: Hashable {
         case "topic" where parts.count == 2 && !parts[1].isEmpty: self = .topic(parts[1])
         case "root": self = .topic(nil)
         case "tasks": self = .tasks
+        case "schedules": self = .schedules
+        case "schedule" where parts.count == 2 && !parts[1].isEmpty: self = .schedule(parts[1])
         case "settings": self = .settings
         default: return nil
         }
@@ -77,6 +83,9 @@ final class AppModel {
     var toast: Toast?
     private(set) var tasks: TaskList?
     private(set) var tasksLoading = false
+    private(set) var schedules: SchedulerStatus?
+    private(set) var schedulesError: String?
+    private(set) var schedulesLoading = false
     private(set) var lastIncoming: Message?
     var pairingError: String?
 
@@ -90,6 +99,7 @@ final class AppModel {
     @ObservationIgnored private var localUploads: [String: [OutgoingAttachment]] = [:]
     @ObservationIgnored private var pushToken: (token: String, sandbox: Bool)?
     @ObservationIgnored private(set) var foreground = true
+    @ObservationIgnored private var requests: [String: CheckedContinuation<RequestOutcome, Never>] = [:]
 
     struct Toast: Equatable, Identifiable {
         let id = UUID()
@@ -154,6 +164,7 @@ final class AppModel {
         blobs.clear()
         state = ChatState()
         tasks = nil
+        schedules = nil
         drafts = [:]
         collapsed = []
         UserDefaults.standard.removeObject(forKey: Self.draftsKey)
@@ -171,6 +182,9 @@ final class AppModel {
         if state != .online {
             // Replies to fetches on the old connection will not arrive.
             for id in Array(blobWaiters.keys) { failFetch(id) }
+            for id in Array(requests.keys) {
+                settle(id, .uncertain("The connection dropped before Muxscope replied."))
+            }
         }
         switch state {
         case .online:
@@ -240,6 +254,11 @@ final class AppModel {
                 } else {
                     toast = Toast(text: message, isError: true)
                 }
+            case .result(let result):
+                let message = result.message ?? "Request failed"
+                settle(
+                    result.request,
+                    result.ok ? .done(result.value) : result.uncertain ? .uncertain(message) : .failed(message))
             case .sent, .pushRegistered, .resynced:
                 break
             }
@@ -555,6 +574,102 @@ final class AppModel {
                 if self?.tasks == nil { self?.tasks = TaskList(available: false, message: "Offline") }
             }
         }
+    }
+
+    // MARK: Requests
+
+    /// How a schedule or task request ended. `uncertain` means it reached
+    /// Muxscope and may or may not have taken effect; nothing is ever resent.
+    enum RequestOutcome: Equatable {
+        case done(JSON)
+        case failed(String)
+        case uncertain(String)
+    }
+
+    /// Sends one request and waits for its own reply.
+    func request(_ kind: String, _ action: String, _ args: JSON = .null, timeout: Double = 45) async -> RequestOutcome {
+        let id = UUID().uuidString
+        var frame: [String: JSON] = ["type": .string(kind), "request": .string(id), "action": .string(action)]
+        if args != .null { frame["args"] = args }
+        return await withCheckedContinuation { continuation in
+            requests[id] = continuation
+            let sent = send(.object(frame))
+            Task { [weak self] in
+                guard await sent.value else {
+                    self?.settle(id, .failed("Offline. Nothing was sent."))
+                    return
+                }
+                try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
+                self?.settle(id, .uncertain("Muxscope did not reply in time."))
+            }
+        }
+    }
+
+    private func settle(_ id: String, _ outcome: RequestOutcome) {
+        requests.removeValue(forKey: id)?.resume(returning: outcome)
+    }
+
+    // MARK: Schedules
+
+    func refreshSchedules() {
+        schedulesLoading = true
+        Task {
+            let outcome = await request("schedule", "list")
+            schedulesLoading = false
+            switch outcome {
+            case .done(let value):
+                schedules = SchedulerStatus(json: value)
+                schedulesError = nil
+            case .failed(let message), .uncertain(let message):
+                schedulesError = message
+            }
+        }
+    }
+
+    /// A schedule change; the list is reread afterwards whatever happened.
+    @discardableResult
+    func changeSchedule(_ action: String, _ args: JSON, success: String? = nil) async -> RequestOutcome {
+        let outcome = await request("schedule", action, args, timeout: action == "run" ? 200 : 45)
+        switch outcome {
+        case .done:
+            Haptics.success()
+            if let success { toast = Toast(text: success) }
+        case .failed(let message):
+            Haptics.error()
+            toast = Toast(text: message, isError: true)
+        case .uncertain(let message):
+            Haptics.error()
+            toast = Toast(text: "\(message) Check the schedule's history before trying again.", isError: true)
+        }
+        refreshSchedules()
+        return outcome
+    }
+
+    // MARK: Personal tasks
+
+    /// Applies one task edit and returns the hub's result, which holds the
+    /// task's new `hash`. A conflict means the task changed elsewhere; either
+    /// way the list is reread rather than the edit retried.
+    @discardableResult
+    func changeTask(_ change: TaskChange, success: String? = nil) async -> JSON? {
+        let outcome = await request("task", "mutate", change.args)
+        var applied: JSON?
+        switch outcome {
+        case .done(let value):
+            Haptics.success()
+            applied = value
+            if let success { toast = Toast(text: success) }
+        case .failed(let message):
+            Haptics.error()
+            let conflict = message.contains("expected_hash") || message.contains("conflict")
+            toast = Toast(
+                text: conflict ? "This task changed elsewhere. Showing the latest version." : message, isError: true)
+        case .uncertain(let message):
+            Haptics.error()
+            toast = Toast(text: "\(message) The change may or may not be saved; showing the latest.", isError: true)
+        }
+        refreshTasks()
+        return applied
     }
 
     // MARK: Push

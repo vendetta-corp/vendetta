@@ -1,0 +1,747 @@
+import MuxscopeKit
+import SwiftUI
+
+/// Muxscope's native schedules. Failed or uncertain runs block a schedule
+/// until the owner checks the agent and acknowledges; nothing is retried.
+struct SchedulesView: View {
+    @Environment(AppModel.self) private var model
+    @State private var creating = false
+    @State private var confirmStart = false
+
+    var body: some View {
+        List {
+            if let status = model.schedules {
+                worker(status)
+                let attention = status.schedules.filter(\.recoveryNeeded)
+                let active = status.schedules.filter { !$0.recoveryNeeded && $0.enabled && !$0.consumed }
+                let off = status.schedules.filter { !$0.recoveryNeeded && (!$0.enabled || $0.consumed) }
+                if status.schedules.isEmpty {
+                    ContentUnavailableView {
+                        Label("No Schedules", systemImage: "calendar.badge.clock")
+                    } description: {
+                        Text("Schedules start or resume an agent with a prompt at set times.")
+                    } actions: {
+                        Button("New Schedule") { creating = true }.buttonStyle(.borderedProminent)
+                    }
+                }
+                if !attention.isEmpty {
+                    Section {
+                        ForEach(attention) { ScheduleLink(schedule: $0) }
+                    } header: {
+                        Text("Needs Attention")
+                    } footer: {
+                        Text("A run failed or its outcome is unknown. These stay paused until you check the agent and acknowledge.")
+                    }
+                }
+                if !active.isEmpty { Section("Active") { ForEach(active) { ScheduleLink(schedule: $0) } } }
+                if !off.isEmpty { Section("Off") { ForEach(off) { ScheduleLink(schedule: $0) } } }
+            } else if let error = model.schedulesError {
+                ContentUnavailableView {
+                    Label("Schedules Unavailable", systemImage: "calendar.badge.exclamationmark")
+                } description: {
+                    Text(error)
+                } actions: {
+                    Button("Try Again") { model.refreshSchedules() }.buttonStyle(.borderedProminent)
+                }
+            } else {
+                ProgressView().frame(maxWidth: .infinity)
+            }
+        }
+        .navigationTitle("Schedules")
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    creating = true
+                } label: {
+                    Image(systemName: "plus")
+                }
+                .accessibilityLabel("New Schedule")
+                .accessibilityIdentifier("schedule-new")
+                .disabled(model.schedules == nil)
+            }
+        }
+        .sheet(isPresented: $creating) { ScheduleEditor(original: nil) }
+        .confirmationDialog("Start the scheduler?", isPresented: $confirmStart, titleVisibility: .visible) {
+            Button("Start") { Task { await model.changeSchedule("start", .null, success: "Scheduler started") } }
+        } message: {
+            Text("Every enabled schedule will run at its time, and enabled one-time schedules that are overdue run once now.")
+        }
+        .refreshable {
+            model.refreshSchedules()
+            try? await Task.sleep(nanoseconds: 600_000_000)
+        }
+        .onAppear { model.refreshSchedules() }
+        .animation(.snappy, value: model.schedules)
+        .accessibilityIdentifier("schedules-list")
+    }
+
+    private func worker(_ status: SchedulerStatus) -> some View {
+        Section {
+            HStack(spacing: 10) {
+                Circle().fill(status.running ? Color.green : Color.orange).frame(width: 10, height: 10)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(status.running ? "Scheduler running" : "Scheduler stopped")
+                    if !status.running {
+                        Text("Nothing runs automatically until it starts.").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Spacer()
+                if !status.running {
+                    Button("Start") { confirmStart = true }.buttonStyle(.bordered)
+                }
+            }
+            .accessibilityElement(children: .combine)
+        }
+    }
+}
+
+struct ScheduleLink: View {
+    let schedule: Schedule
+
+    var body: some View {
+        // Pushes within the current stack, so on wide screens the list stays behind it.
+        NavigationLink(value: Route.schedule(schedule.id)) { ScheduleRow(schedule: schedule) }
+            .accessibilityIdentifier("schedule-\(schedule.id)")
+    }
+}
+
+struct ScheduleRow: View {
+    let schedule: Schedule
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                if schedule.recoveryNeeded {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                }
+                Text(schedule.id).font(.body.weight(.medium)).lineLimit(1)
+            }
+            Text(ScheduleText.timing(schedule)).font(.subheadline).foregroundStyle(.secondary)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) { details }
+                VStack(alignment: .leading, spacing: 3) { details }
+            }
+            .font(.caption)
+        }
+        .padding(.vertical, 2)
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder
+    private var details: some View {
+        if let next = schedule.nextRun(after: Date()) {
+            Label(ScheduleText.when(next), systemImage: "clock").foregroundStyle(.secondary)
+        }
+        if let outcome = schedule.lastOutcome {
+            OutcomeLabel(status: outcome.status, date: outcome.at)
+        }
+        Label(schedule.tmuxSession, systemImage: "folder").foregroundStyle(.secondary).lineLimit(1)
+    }
+}
+
+struct OutcomeLabel: View {
+    let status: RunStatus
+    var date: Date?
+
+    var body: some View {
+        let text = date.map { "\(status.label) · \(ScheduleText.when($0))" } ?? status.label
+        Label(text, systemImage: ScheduleText.icon(status)).foregroundStyle(ScheduleText.color(status))
+    }
+}
+
+enum ScheduleText {
+    static func timing(_ schedule: Schedule) -> String {
+        if let cron = schedule.cron {
+            let zone = schedule.timezone.map { " (\($0))" } ?? " (UTC)"
+            return (Cron.describe(cron) ?? "Cron \(cron)") + zone
+        }
+        if let once = schedule.once { return "Once, \(when(once))" }
+        return schedule.at ?? ""
+    }
+
+    static func when(_ date: Date) -> String {
+        let calendar = Calendar.current
+        let time = date.formatted(date: .omitted, time: .shortened)
+        if calendar.isDateInToday(date) { return "Today \(time)" }
+        if calendar.isDateInTomorrow(date) { return "Tomorrow \(time)" }
+        if calendar.isDateInYesterday(date) { return "Yesterday \(time)" }
+        return date.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).hour().minute())
+    }
+
+    static func icon(_ status: RunStatus) -> String {
+        switch status {
+        case .succeeded, .submitted: return "paperplane.fill"
+        case .suppressed: return "forward.fill"
+        case .failed: return "xmark.octagon.fill"
+        case .uncertain: return "questionmark.circle.fill"
+        case .other: return "circle"
+        }
+    }
+
+    static func color(_ status: RunStatus) -> Color {
+        switch status {
+        case .succeeded, .submitted: return .green
+        case .failed: return .red
+        case .uncertain: return .orange
+        default: return .secondary
+        }
+    }
+}
+
+struct ScheduleDetailView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let id: String
+    @State private var runs: [ScheduleRun]?
+    @State private var historyError: String?
+    @State private var editing = false
+    @State private var busy: String?
+    @State private var confirm: Confirmation?
+
+    enum Confirmation: String, Identifiable {
+        case run, delete, acknowledge
+        var id: String { rawValue }
+    }
+
+    private var schedule: Schedule? { model.schedules?.schedules.first { $0.id == id } }
+
+    var body: some View {
+        Group {
+            if let schedule {
+                form(schedule)
+            } else if model.schedules == nil {
+                ProgressView()
+            } else {
+                ContentUnavailableView("Schedule Removed", systemImage: "calendar.badge.minus")
+            }
+        }
+        .navigationTitle(id)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if schedule != nil {
+                ToolbarItem(placement: .primaryAction) {
+                    Button("Edit") { editing = true }.disabled(busy != nil)
+                }
+            }
+        }
+        .sheet(isPresented: $editing) {
+            if let schedule { ScheduleEditor(original: schedule) }
+        }
+        .onAppear {
+            if model.schedules == nil { model.refreshSchedules() }
+            loadHistory()
+        }
+        .refreshable {
+            model.refreshSchedules()
+            loadHistory()
+            try? await Task.sleep(nanoseconds: 600_000_000)
+        }
+        .confirmationDialog(title(confirm), isPresented: confirming, titleVisibility: .visible) {
+            switch confirm {
+            case .run: Button("Run Now") { perform("run", ["id": .string(id)], "Prompt sent") }
+            case .delete:
+                Button("Delete", role: .destructive) {
+                    perform("delete", ["id": .string(id)], "Schedule deleted") { dismiss() }
+                }
+            case .acknowledge:
+                Button("Acknowledge and Enable") {
+                    perform("enable", ["id": .string(id), "acknowledge_uncertain": true], "Acknowledged")
+                }
+            case nil: EmptyView()
+            }
+        } message: {
+            switch confirm {
+            case .run:
+                Text("Starts or resumes the agent and sends the prompt once now, even if the schedule is off. A sent prompt means the agent received it, not that the work is done.")
+            case .delete:
+                Text("The schedule is removed. Its run history stays.")
+            case .acknowledge:
+                Text("Only do this after checking the agent: did the last prompt arrive? Acknowledging never sends the old prompt again, and the current minute is skipped. A one-time schedule that already ran stays off.")
+            case nil: EmptyView()
+            }
+        }
+    }
+
+    private var confirming: Binding<Bool> {
+        Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } })
+    }
+
+    private func title(_ kind: Confirmation?) -> String {
+        switch kind {
+        case .run: return "Run \(id) now?"
+        case .delete: return "Delete \(id)?"
+        case .acknowledge: return "Did you check the last run?"
+        case nil: return ""
+        }
+    }
+
+    private func form(_ schedule: Schedule) -> some View {
+        Form {
+            if schedule.recoveryNeeded {
+                Section {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Label("Paused for your check", systemImage: "exclamationmark.triangle.fill")
+                            .font(.headline).foregroundStyle(.orange)
+                        Text(recoveryText(schedule)).font(.subheadline)
+                        Button("I Checked. Acknowledge…") { confirm = .acknowledge }
+                            .buttonStyle(.borderedProminent).tint(.orange)
+                            .disabled(busy != nil)
+                    }
+                    .padding(.vertical, 4)
+                }
+            }
+            Section("When") {
+                InfoRow("Timing", ScheduleText.timing(schedule))
+                if let cron = schedule.cron { InfoRow("Cron", cron, monospaced: true) }
+                if let next = schedule.nextRun(after: Date()) {
+                    InfoRow("Next Run", ScheduleText.when(next))
+                } else if schedule.consumed {
+                    InfoRow("Next Run", "Already ran")
+                }
+                Toggle("Enabled", isOn: enabledBinding(schedule))
+                    .disabled(busy != nil || schedule.recoveryNeeded || schedule.consumed)
+            }
+            Section("Agent") {
+                InfoRow("Conversation", schedule.isNew ? "New each time" : "Resumes one conversation")
+                InfoRow("Provider", schedule.provider ?? "Default")
+                if let session = schedule.sessionId {
+                    InfoRow("Session", session, monospaced: true)
+                }
+                InfoRow("Project", schedule.tmuxSession)
+                InfoRow("Folder", schedule.cwd, monospaced: true)
+            }
+            Section("Prompt") {
+                Text(schedule.prompt).textSelection(.enabled)
+            }
+            Section {
+                Button {
+                    confirm = .run
+                } label: {
+                    HStack {
+                        Label("Run Now", systemImage: "play.fill")
+                        Spacer()
+                        if busy == "run" { ProgressView() }
+                    }
+                }
+                .disabled(busy != nil || schedule.recoveryNeeded)
+                Button(role: .destructive) { confirm = .delete } label: { Label("Delete", systemImage: "trash") }
+                    .disabled(busy != nil)
+            } footer: {
+                if schedule.recoveryNeeded { Text("Runs are blocked until the last one is acknowledged.") }
+            }
+            Section("History") {
+                if let runs {
+                    if runs.isEmpty {
+                        Text("No runs yet.").foregroundStyle(.secondary)
+                    }
+                    ForEach(runs) { RunRow(run: $0) }
+                } else if let historyError {
+                    Text(historyError).foregroundStyle(.secondary)
+                } else {
+                    ProgressView()
+                }
+            }
+        }
+    }
+
+    private func recoveryText(_ schedule: Schedule) -> String {
+        guard let outcome = schedule.lastOutcome else {
+            return "The last run did not finish cleanly. Check whether its prompt reached the agent."
+        }
+        let when = ScheduleText.when(outcome.at)
+        switch outcome.status {
+        case .failed:
+            return "The last run (\(when)) failed. Check the agent before acknowledging."
+        default:
+            return "The last run (\(when)) may or may not have reached the agent. Check the agent's conversation before acknowledging."
+        }
+    }
+
+    private func enabledBinding(_ schedule: Schedule) -> Binding<Bool> {
+        Binding(
+            get: { schedule.enabled },
+            set: { on in
+                perform(on ? "enable" : "disable", ["id": .string(id)], on ? "Enabled" : "Disabled")
+            })
+    }
+
+    private func perform(_ action: String, _ args: JSON, _ success: String, then: (() -> Void)? = nil) {
+        busy = action
+        Task {
+            let outcome = await model.changeSchedule(action, args, success: success)
+            busy = nil
+            if case .done = outcome { then?() }
+            loadHistory()
+        }
+    }
+
+    private func loadHistory() {
+        Task {
+            switch await model.request("schedule", "history", ["id": .string(id)]) {
+            case .done(let value):
+                runs = ScheduleRun.list(value)
+                historyError = nil
+            case .failed(let message), .uncertain(let message):
+                historyError = message
+            }
+        }
+    }
+}
+
+struct RunRow: View {
+    let run: ScheduleRun
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack {
+                if run.finished == nil && run.status == .uncertain {
+                    Label("Started, outcome unknown", systemImage: "questionmark.circle.fill").foregroundStyle(.orange)
+                } else {
+                    OutcomeLabel(status: run.status)
+                }
+                Spacer()
+                Text(ScheduleText.when(run.started)).foregroundStyle(.secondary)
+            }
+            .font(.subheadline)
+            HStack(spacing: 8) {
+                if run.manual { Text("Run by hand") }
+                if let session = run.tmuxSession { Text(session) }
+            }
+            .font(.caption).foregroundStyle(.secondary)
+            if let error = run.error {
+                Text(error).font(.caption).foregroundStyle(.red).lineLimit(4)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// Creates a schedule or replaces one's configuration.
+struct ScheduleEditor: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let original: Schedule?
+
+    enum Repeat: String, CaseIterable, Identifiable {
+        case daily = "Every Day", weekdays = "Weekdays", weekly = "Weekly", hourly = "Hourly", custom = "Custom"
+        var id: Self { self }
+    }
+
+    static let newProviders = ["claude", "codex", "omp", "opencode"]
+    static let resumeProviders = ["claude", "codex", "omp", "opencode", "gemini", "aider"]
+
+    @State private var id = ""
+    @State private var once = false
+    @State private var repeatKind = Repeat.daily
+    @State private var time = Calendar.current.date(bySettingHour: 9, minute: 0, second: 0, of: Date()) ?? Date()
+    @State private var weekday = 2
+    @State private var cron = "0 9 * * *"
+    @State private var timezone = TimeZone.current.identifier
+    @State private var at = Date().addingTimeInterval(3600)
+    @State private var isNew = true
+    @State private var provider = ""
+    @State private var sessionId = ""
+    @State private var sessionFile: String?
+    @State private var cwd = ""
+    @State private var tmuxSession = ""
+    @State private var prompt = ""
+    @State private var saving = false
+
+    /// While recovery is needed, only timing and prompt may change.
+    private var pinned: Bool { original?.recoveryNeeded == true }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if original == nil {
+                    Section {
+                        TextField("Name", text: $id)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .accessibilityIdentifier("schedule-id")
+                    } footer: {
+                        Text("A unique ID, such as daily-health-check.")
+                    }
+                }
+                timing
+                agent
+                Section("Prompt") {
+                    TextField("What the agent should do", text: $prompt, axis: .vertical)
+                        .lineLimit(4...12)
+                        .accessibilityIdentifier("schedule-prompt")
+                }
+            }
+            .navigationTitle(original == nil ? "New Schedule" : "Edit Schedule")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    if saving {
+                        ProgressView()
+                    } else {
+                        Button(original == nil ? "Add" : "Save", action: save)
+                            .disabled(problem != nil)
+                            .accessibilityIdentifier("schedule-save")
+                    }
+                }
+            }
+            .interactiveDismissDisabled(saving)
+            .onAppear(perform: load)
+        }
+    }
+
+    private var timing: some View {
+        Section {
+            Picker("Runs", selection: $once) {
+                Text("Repeatedly").tag(false)
+                Text("Once").tag(true)
+            }
+            .pickerStyle(.segmented)
+            if once {
+                DatePicker("At", selection: $at, in: Date()...)
+            } else {
+                Picker("Repeat", selection: $repeatKind) {
+                    ForEach(Repeat.allCases) { Text($0.rawValue).tag($0) }
+                }
+                if repeatKind == .weekly {
+                    Picker("Day", selection: $weekday) {
+                        ForEach(1...7, id: \.self) { Text(Calendar.current.weekdaySymbols[$0 - 1]).tag($0) }
+                    }
+                }
+                if repeatKind == .custom {
+                    TextField("Minute Hour Day Month Weekday", text: $cron)
+                        .font(.body.monospaced())
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                } else if repeatKind == .hourly {
+                    Stepper("At :\(String(format: "%02d", minute))", value: minuteBinding, in: 0...59)
+                } else {
+                    DatePicker("Time", selection: $time, displayedComponents: .hourAndMinute)
+                }
+                TextField("Time Zone", text: $timezone)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+            }
+        } header: {
+            Text("When")
+        } footer: {
+            if let problem = timingProblem {
+                Text(problem).foregroundStyle(.red)
+            } else if let next = draft.nextRun(after: Date()), !once {
+                Text("Next run: \(ScheduleText.when(next)). Missed runs while the scheduler is stopped are skipped.")
+            } else if once {
+                Text("Runs once. If the scheduler is stopped then, it runs once when it starts.")
+            }
+        }
+    }
+
+    private var agent: some View {
+        Section {
+            Picker("Conversation", selection: $isNew) {
+                Text("New each time").tag(true)
+                Text("Resume one").tag(false)
+            }
+            Picker("Provider", selection: $provider) {
+                if isNew { Text("Default").tag("") }
+                ForEach(isNew ? Self.newProviders : Self.resumeProviders, id: \.self) { Text($0).tag($0) }
+            }
+            if !isNew {
+                TextField("Session ID", text: $sessionId)
+                    .font(.body.monospaced())
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+            }
+            HStack {
+                TextField("Project (tmux session)", text: $tmuxSession)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                let projects = model.state.groups.values.map(\.name).sorted()
+                if !projects.isEmpty && !pinned {
+                    Menu {
+                        ForEach(projects, id: \.self) { name in Button(name) { tmuxSession = name } }
+                    } label: {
+                        Image(systemName: "chevron.up.chevron.down")
+                    }
+                    .accessibilityLabel("Choose Project")
+                }
+            }
+            TextField("Folder", text: $cwd)
+                .font(.body.monospaced())
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+        } header: {
+            Text("Agent")
+        } footer: {
+            if pinned {
+                Text("The agent is locked until the uncertain run is acknowledged, so it stays with the original conversation.")
+            } else {
+                Text("New and resumed agents open in the project's Agents window. Approvals still need you at the terminal.")
+            }
+        }
+        .disabled(pinned)
+    }
+
+    private var minute: Int { Calendar.current.component(.minute, from: time) }
+
+    private var minuteBinding: Binding<Int> {
+        Binding(
+            get: { minute },
+            set: { time = Calendar.current.date(bySetting: .minute, value: $0, of: time) ?? time })
+    }
+
+    private var builtCron: String {
+        let calendar = Calendar.current
+        let (h, m) = (calendar.component(.hour, from: time), calendar.component(.minute, from: time))
+        switch repeatKind {
+        case .daily: return "\(m) \(h) * * *"
+        case .weekdays: return "\(m) \(h) * * 1-5"
+        case .weekly: return "\(m) \(h) * * \(weekday - 1)"
+        case .hourly: return "\(m) * * * *"
+        case .custom: return cron.trimmingCharacters(in: .whitespaces)
+        }
+    }
+
+    private var draft: Schedule {
+        var schedule = original ?? Schedule(id: id.trimmingCharacters(in: .whitespaces))
+        schedule.enabled = true
+        schedule.recoveryNeeded = false
+        if once {
+            schedule.cron = nil
+            schedule.timezone = nil
+            // Keep an unchanged one-time value exactly, so a metadata edit does not rearm it.
+            if let previous = original?.once, abs(previous.timeIntervalSince(at)) < 1, let text = original?.at {
+                schedule.at = text
+            } else {
+                schedule.at = HubTime.stamp(at)
+            }
+        } else {
+            schedule.at = nil
+            schedule.cron = builtCron
+            let zone = timezone.trimmingCharacters(in: .whitespaces)
+            schedule.timezone = zone.isEmpty ? nil : zone
+        }
+        schedule.isNew = isNew
+        schedule.provider = provider.isEmpty ? nil : provider
+        schedule.sessionId = isNew ? nil : sessionId.trimmingCharacters(in: .whitespaces)
+        schedule.sessionFile = isNew ? nil : sessionFile
+        schedule.cwd = cwd.trimmingCharacters(in: .whitespaces)
+        schedule.tmuxSession = tmuxSession.trimmingCharacters(in: .whitespaces)
+        schedule.prompt = prompt
+        return schedule
+    }
+
+    private var timingProblem: String? {
+        if once { return nil }
+        if Cron(builtCron) == nil { return "Use five numeric fields: minute hour day month weekday." }
+        let zone = timezone.trimmingCharacters(in: .whitespaces)
+        if !zone.isEmpty && TimeZone(identifier: zone) == nil { return "Unknown time zone." }
+        return nil
+    }
+
+    private var problem: String? {
+        if saving { return "saving" }
+        if original == nil && id.trimmingCharacters(in: .whitespaces).isEmpty { return "id" }
+        if let timingProblem { return timingProblem }
+        if prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "prompt" }
+        if cwd.trimmingCharacters(in: .whitespaces).isEmpty || tmuxSession.trimmingCharacters(in: .whitespaces).isEmpty {
+            return "place"
+        }
+        if !isNew && (provider.isEmpty || sessionId.trimmingCharacters(in: .whitespaces).isEmpty) { return "session" }
+        if let original, draft.config == original.config { return "unchanged" }
+        return nil
+    }
+
+    private func load() {
+        guard let original else {
+            if tmuxSession.isEmpty, let first = model.state.groups.values.map(\.name).sorted().first {
+                tmuxSession = first
+            }
+            return
+        }
+        id = original.id
+        isNew = original.isNew
+        provider = original.provider ?? ""
+        sessionId = original.sessionId ?? ""
+        sessionFile = original.sessionFile
+        cwd = original.cwd
+        tmuxSession = original.tmuxSession
+        prompt = original.prompt
+        if let date = original.once {
+            once = true
+            at = date
+        } else if let text = original.cron {
+            timezone = original.timezone ?? ""
+            cron = text
+            load(cron: text)
+        }
+    }
+
+    /// Shows a simple cron with the matching controls, and anything else as text.
+    private func load(cron text: String) {
+        let fields = text.split(separator: " ").map(String.init)
+        repeatKind = .custom
+        guard fields.count == 5, let m = Int(fields[0]), fields[2] == "*", fields[3] == "*" else { return }
+        let calendar = Calendar.current
+        if fields[1] == "*" && fields[4] == "*" {
+            repeatKind = .hourly
+            time = calendar.date(bySettingHour: 0, minute: m, second: 0, of: Date()) ?? time
+            return
+        }
+        guard let h = Int(fields[1]) else { return }
+        time = calendar.date(bySettingHour: h, minute: m, second: 0, of: Date()) ?? time
+        switch fields[4] {
+        case "*": repeatKind = .daily
+        case "1-5": repeatKind = .weekdays
+        case let day where Int(day).map({ (0...6).contains($0) }) == true:
+            repeatKind = .weekly
+            weekday = Int(day)! + 1
+        default: repeatKind = .custom
+        }
+    }
+
+    private func save() {
+        saving = true
+        let config = draft.config
+        Task {
+            let outcome = await model.changeSchedule(
+                original == nil ? "create" : "update", config, success: original == nil ? "Schedule added" : "Saved")
+            saving = false
+            if case .done = outcome { dismiss() }
+        }
+    }
+}
+
+/// A label and its value on one row, or stacked when they do not fit.
+struct InfoRow: View {
+    let label: String
+    let value: String
+    var monospaced = false
+
+    init(_ label: String, _ value: String, monospaced: Bool = false) {
+        self.label = label
+        self.value = value
+        self.monospaced = monospaced
+    }
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(label)
+                Spacer(minLength: 12)
+                valueText.multilineTextAlignment(.trailing)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(label)
+                valueText
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var valueText: some View {
+        Text(value)
+            .font(monospaced ? .callout.monospaced() : .body)
+            .foregroundStyle(.secondary)
+            .textSelection(.enabled)
+    }
+}

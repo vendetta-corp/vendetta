@@ -102,20 +102,6 @@ final class ParsingTests: XCTestCase {
         XCTAssertEqual(Markdown.blocks("```\ncode"), [.code(language: nil, text: "code")])
     }
 
-    func testTaskListParsesRenderedProjection() {
-        let list = TaskList.parse(
-            "To-dos\n- Pay rent\n  Due Oct 25 · overdue · Priority: high · Home\n- Call\nSome project names are unavailable.")
-        XCTAssertTrue(list.available)
-        XCTAssertEqual(list.items.map(\.title), ["Pay rent", "Call"])
-        XCTAssertEqual(list.items[0].due, "Oct 25")
-        XCTAssertTrue(list.items[0].overdue)
-        XCTAssertEqual(list.items[0].priority, "high")
-        XCTAssertEqual(list.items[0].other, ["Home"])
-        XCTAssertEqual(list.notes, ["Some project names are unavailable."])
-        XCTAssertFalse(TaskList.parse("To-dos\nTasks unavailable: the source is incomplete or unreadable.").available)
-        XCTAssertEqual(TaskList.parse("To-dos\nNo active tasks.").items, [])
-    }
-
     func testPairingLinks() throws {
         let link = try XCTUnwrap(
             PairingLink("muxscope://pair?url=wss%3A%2F%2Farch.example.ts.net%3A8743%2Fv1&code=ABCDEFGHJKLMNPQRSTUV"))

@@ -134,6 +134,13 @@ struct TopicListChrome: ViewModifier {
                 }
                 .accessibilityLabel("Settings")
             }
+            ToolbarItem(placement: .topBarTrailing) {
+                RouteLink(route: .schedules) {
+                    Image(systemName: "calendar.badge.clock")
+                }
+                .accessibilityLabel("Schedules")
+                .accessibilityIdentifier("schedules")
+            }
             if state.personalHub {
                 ToolbarItem(placement: .topBarTrailing) {
                     RouteLink(route: .tasks) {
