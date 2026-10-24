@@ -190,6 +190,9 @@ struct MessageContent: View {
                 if !message.text.isEmpty { Text(message.text).textSelection(.enabled) }
             case .audio, .voice:
                 if let blob = message.blobs.first { AudioBubble(blob: blob, owner: message.from == .owner) }
+                if let transcript = message.transcript, !transcript.isEmpty {
+                    VoiceTranscript(text: transcript, collapsed: collapsed, toggle: toggle)
+                }
                 if !message.text.isEmpty { Text(message.text) }
             case .document:
                 if let blob = message.blobs.first { DocumentBubble(blob: blob) }
@@ -229,6 +232,28 @@ struct MessageContent: View {
         } else {
             content(message.text)
         }
+    }
+}
+
+/// A voice note's transcription, under its waveform.
+struct VoiceTranscript: View {
+    var text: String
+    var collapsed: Bool
+    var toggle: (() -> Void)?
+    static let excerpt = 280
+
+    var body: some View {
+        let long = toggle != nil && text.count > Self.excerpt + 60
+        VStack(alignment: .leading, spacing: 4) {
+            Text(long && collapsed ? String(text.prefix(Self.excerpt)) + "…" : text)
+                .font(.subheadline)
+                .opacity(0.9)
+            if long {
+                MoreButton(title: collapsed ? "Show more" : "Show less", expand: collapsed, action: toggle)
+            }
+        }
+        .frame(maxWidth: 260, alignment: .leading)
+        .accessibilityLabel("Transcription: \(text)")
     }
 }
 

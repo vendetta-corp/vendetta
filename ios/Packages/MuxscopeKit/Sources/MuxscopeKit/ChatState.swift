@@ -407,7 +407,10 @@ public struct ChatState: Codable, Equatable, Sendable {
         var hits: [SearchHit] = []
         for (key, list) in messages {
             if key != Self.rootKey && topics[key] == nil { continue }
-            for message in list where message.text.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) != nil {
+            for message in list
+            where (message.text + "\n" + (message.transcript ?? "")).range(
+                of: query, options: [.caseInsensitive, .diacriticInsensitive]) != nil
+            {
                 hits.append(SearchHit(topic: key.isEmpty ? nil : key, message: message))
             }
         }

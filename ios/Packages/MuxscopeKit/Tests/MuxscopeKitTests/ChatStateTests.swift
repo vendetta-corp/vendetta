@@ -64,6 +64,16 @@ final class ChatStateTests: XCTestCase {
         XCTAssertEqual(state.messages["t1"]?.map(\.id), ["100", "400", "600"])
     }
 
+    func testVoiceTranscriptsDecodePreviewAndSearch() {
+        var state = loaded()
+        _ = state.apply(frame(#"{"type":"message","seq":6,"message":{"id":"300","topic":"t1","from":"owner","ts":4000,"kind":"voice","text":"","blob":{"id":"b1","mime":"audio/mp4","size":3}}}"#))
+        XCTAssertEqual(state.find("t1", id: "300")?.preview, "Voice message")
+        _ = state.apply(frame(#"{"type":"edit","seq":7,"message":{"id":"300","topic":"t1","from":"owner","ts":4000,"kind":"voice","text":"","blob":{"id":"b1","mime":"audio/mp4","size":3},"transcript":"Fix the cache"}}"#))
+        XCTAssertEqual(state.find("t1", id: "300")?.transcript, "Fix the cache")
+        XCTAssertEqual(state.find("t1", id: "300")?.preview, "🎤 Fix the cache")
+        XCTAssertEqual(state.search("cache").map(\.message.id), ["300"])
+    }
+
     func testTitlesDropProviderTerminalMarkers() {
         func topic(_ name: String) -> Topic {
             Topic(json: frame(#"{"id":"t","name":"\#(name)","state":"idle"}"#))!
