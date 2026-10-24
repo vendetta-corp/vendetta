@@ -286,3 +286,78 @@ fn albums_share_a_group_and_exact_member_ids() {
         "album"
     );
 }
+
+#[test]
+fn queued_messages_wait_for_each_turn_and_stop_on_refusal() {
+    let (directory, hub, mut app) = hub();
+    let destination = topic(&mut app);
+    let id = destination.thread.clone().unwrap();
+    let add = |text: &str| {
+        hub.lock()
+            .edit_queue(&id, "add", None, Some(text), None)
+            .unwrap()
+            .unwrap()
+    };
+    let first = add("first");
+    let second = add("second");
+    let third = add("third");
+    // Reorder and edit before anything is sent.
+    hub.lock()
+        .edit_queue(&id, "move", Some(third), None, Some(1))
+        .unwrap();
+    hub.lock()
+        .edit_queue(&id, "edit", Some(third), Some("third, edited"), None)
+        .unwrap();
+    let texts = |app: &mut App| -> Vec<String> {
+        app.poll(None, &[], &[])
+            .unwrap()
+            .iter()
+            .filter_map(|update| update.text.clone())
+            .collect()
+    };
+    // The agent is still running: nothing goes.
+    assert!(texts(&mut app).is_empty());
+    app.rename(&destination, "✓ muxscope / tests").unwrap();
+    assert_eq!(texts(&mut app), ["first"]);
+    // One at a time: the next waits for the agent to run and finish again.
+    let offset = hub.lock().incoming.back().unwrap().sequence + 1;
+    assert!(app.poll(Some(offset), &[], &[]).unwrap().is_empty());
+    app.rename(&destination, "▶ muxscope / tests").unwrap();
+    assert!(app.poll(Some(offset), &[], &[]).unwrap().is_empty());
+    app.rename(&destination, "✓ muxscope / tests").unwrap();
+    let next = app.poll(Some(offset), &[], &[]).unwrap();
+    assert_eq!(next[0].text.as_deref(), Some("third, edited"));
+    // A refused queued message stops the queue until the owner resumes it.
+    let message = hub
+        .lock()
+        .flights
+        .get(&id)
+        .unwrap()
+        .message
+        .clone()
+        .unwrap();
+    app.acknowledge_input(&destination, &message, InputOutcome::Rejected)
+        .unwrap();
+    let queue = hub.lock().queue_json(&id);
+    assert_eq!(queue["paused"], true);
+    assert_eq!(queue["items"][0]["id"], second.to_string());
+    let offset = next[0].sequence + 1;
+    assert!(app.poll(Some(offset), &[], &[]).unwrap().is_empty());
+    hub.lock()
+        .edit_queue(&id, "resume", None, None, None)
+        .unwrap();
+    assert_eq!(
+        app.poll(Some(offset), &[], &[]).unwrap()[0].text.as_deref(),
+        Some("second")
+    );
+    // Queued text never reaches persisted state.
+    let raw = fs::read_to_string(directory.path().join(TOPICS_FILE)).unwrap();
+    assert!(!raw.contains("first") && !raw.contains("second"));
+    let _ = first;
+    // Removing a sent item is refused rather than guessed at.
+    assert!(
+        hub.lock()
+            .edit_queue(&id, "remove", Some(first), None, None)
+            .is_err()
+    );
+}

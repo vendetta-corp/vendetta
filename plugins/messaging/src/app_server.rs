@@ -536,6 +536,29 @@ fn handle(shared: &Arc<Shared>, connection: u64, device: &str, value: &Value) ->
                 Ok(Some(json!({"type":"push_registered"})))
             }
             "tasks" => Ok(Some(tasks(shared))),
+            "queue" => {
+                let request = value["request"].as_str().unwrap_or_default().to_owned();
+                let topic = value["topic"]
+                    .as_str()
+                    .context("Only agent chats have a queue")?;
+                let id = value["id"]
+                    .as_str()
+                    .map(str::parse::<u64>)
+                    .transpose()
+                    .context("Invalid queued message")?;
+                let added = shared.hub.lock().edit_queue(
+                    topic,
+                    value["action"].as_str().unwrap_or_default(),
+                    id,
+                    value["text"].as_str(),
+                    value["index"].as_u64().map(|index| index as usize),
+                )?;
+                shared.hub.changed.notify_all();
+                Ok(Some(
+                    json!({"type":"queue_result","request":request,"ok":true,
+                               "id":added.map(|id| id.to_string())}),
+                ))
+            }
             "schedule" | "task" => {
                 let request = value["request"]
                     .as_str()

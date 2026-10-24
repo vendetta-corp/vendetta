@@ -67,6 +67,7 @@ one that repeats a message it already has.
 | `tasks` | `tasks {available, tasks, timezone, as_of, pending}` (Master personal hub) |
 | `task {request, action:"mutate", args}` | later `task_result` |
 | `schedule {request, action, args?}` | later `schedule_result` |
+| `queue {request, topic, action, id?, text?, index?}` | `queue_result {request, ok, id?}` and a `queue` event |
 | `ping` | `pong` |
 
 Attachments are base64. Photos must be JPEG, PNG, or WebP up to 8 MiB; voice
@@ -100,3 +101,16 @@ hub reminders are neither listed nor reachable.
 uncertain result means the request reached the core but its outcome is unknown;
 neither the server nor the app resends it.
 A request refused before it runs replies `error` with `code: "request"` and its `id`.
+
+### Queue
+
+Each agent chat can hold up to 50 messages for after the agent's turn.
+`queue` actions are `add {text}` (replies with the new `id`), `edit {id, text}`,
+`remove {id}`, `move {id, index}`, `resume`, and `clear`. The `queue` event
+`{topic, items:[{id,text}], sending?, paused}` follows every change and is in
+snapshots under `queues`.
+
+Once the agent has been idle for a few seconds with no other input pending,
+the first item is sent as an ordinary owner message; the next waits until the
+agent has run and become idle again. A refused message pauses the queue until
+`resume`. Queues live in memory only and are lost when the plugin restarts.
