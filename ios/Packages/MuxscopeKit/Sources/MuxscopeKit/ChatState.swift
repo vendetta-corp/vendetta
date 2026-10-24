@@ -160,7 +160,7 @@ public struct ChatState: Codable, Equatable, Sendable {
             guard let message = Message(json: frame["message"]) else { return [] }
             let isNew = find(message.topic, id: message.id) == nil
             upsert(message)
-            if message.from == .agent && isNew { return [.incoming(message)] }
+            if message.from == .agent && isNew && !message.isBlank { return [.incoming(message)] }
         case "edit":
             if let message = Message(json: frame["message"]) { upsert(message) }
         case "buttons_cleared":
@@ -224,6 +224,12 @@ public struct ChatState: Codable, Equatable, Sendable {
         let key = Self.key(incoming.topic)
         var list = messages[key] ?? []
         var message = incoming
+        // Nothing to show; an edit that empties a message removes it.
+        if message.isBlank {
+            list.removeAll { $0.id == message.id }
+            messages[key] = list.isEmpty ? nil : list
+            return
+        }
         if let index = list.firstIndex(where: { $0.id == message.id }) {
             let previous = list[index]
             if message.from == .owner {
