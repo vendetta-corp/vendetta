@@ -94,7 +94,8 @@ Reusing a `mutation_id` with the same change returns the first result.
 `schedule` actions map to the scheduler tools of the same meaning: `list`
 (`scheduler_status`), `history`, `create`, `update`, `enable`, `disable`, `run`,
 `delete`, and `start` (the worker). `args` are those tools' arguments. Personal
-hub reminders are neither listed nor reachable.
+hub reminders are neither listed nor reachable. A `history` run whose conversation has an app chat carries
+that chat as `topic`.
 
 `task_result` and `schedule_result` carry `request`, `action`, and either
 `ok: true` with `value`, or `ok: false` with `message` and `uncertain`. An
@@ -112,5 +113,5 @@ snapshots under `queues`.
 
 Once the agent has been idle for a few seconds with no other input pending,
 the first item is sent as an ordinary owner message; the next waits until the
-agent has run and become idle again. A refused message pauses the queue until
+agent has run and stopped running again, however its turn ended. A refused message pauses the queue until
 `resume`. Queues live in memory only and are lost when the plugin restarts.

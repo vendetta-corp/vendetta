@@ -53,6 +53,7 @@ pub(crate) struct Options {
 
 struct Shared {
     hub: Arc<Hub>,
+    directory: PathBuf,
     store: Store,
     control: PathBuf,
     personal_hub: bool,
@@ -88,6 +89,7 @@ pub(crate) fn start(
     }
     let shared = Arc::new(Shared {
         hub,
+        directory: options.directory.clone(),
         store: crate::app_devices::store_for(&options.directory),
         control: options.control.clone(),
         personal_hub: options.personal_hub,
@@ -662,7 +664,10 @@ fn spawn_call(
                 client(&worker).and_then(|client| client.call_timeout(method, arguments, timeout));
             let mut payload = json!({"type":reply_type,"request":request,"action":action});
             match result {
-                Ok(value) => {
+                Ok(mut value) => {
+                    if method == "schedule_history" {
+                        link_runs(&worker, &mut value);
+                    }
                     payload["ok"] = json!(true);
                     payload["value"] = value;
                 }
@@ -690,6 +695,56 @@ fn spawn_call(
         bail!("Could not start the request");
     }
     Ok(())
+}
+
+/// Adds `topic` to each run whose conversation has a chat in the app, from the
+/// app router's own bindings, so a run opens the chat it started.
+fn link_runs(shared: &Shared, value: &mut Value) {
+    const MAX_STATE_BYTES: u64 = 16 * 1024 * 1024;
+    let mut chats = std::collections::HashMap::new();
+    let entries = std::fs::read_dir(&shared.directory)
+        .into_iter()
+        .flatten()
+        .flatten();
+    for entry in entries {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if !(name.starts_with("messaging-app-") && name.ends_with(".json"))
+            || entry
+                .metadata()
+                .map_or(true, |meta| meta.len() > MAX_STATE_BYTES)
+        {
+            continue;
+        }
+        let Ok(state) = std::fs::read(entry.path())
+            .map_err(anyhow::Error::from)
+            .and_then(|bytes| Ok(serde_json::from_slice::<Value>(&bytes)?))
+        else {
+            continue;
+        };
+        for topic in state["topics"].as_array().into_iter().flatten() {
+            if topic["deleted"] == true || topic["superseded"] == true {
+                continue;
+            }
+            if let (Some(key), Some(thread)) = (
+                topic["conversation_key"].as_str(),
+                topic["destination"]["thread"].as_str(),
+            ) {
+                chats.insert(key.to_owned(), thread.to_owned());
+            }
+        }
+    }
+    let hub = shared.hub.lock();
+    for run in value["history"].as_array_mut().into_iter().flatten() {
+        let chat = run["receipt"]["conversation_key"]
+            .as_str()
+            .and_then(|key| chats.get(key))
+            .filter(|thread| hub.topic(thread).is_some())
+            .cloned();
+        if let Some(chat) = chat {
+            run["topic"] = json!(chat);
+        }
+    }
 }
 
 /// The personal hub's active tasks for the Master's task view, with each
