@@ -3,28 +3,86 @@ import SwiftUI
 
 struct RootView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    /// The open screen, restored when the app relaunches.
+    @SceneStorage("route") private var savedRoute = ""
+    @State private var restored = false
 
     var body: some View {
-        Group {
-            if model.hasCredentials {
-                @Bindable var model = model
-                NavigationStack(path: $model.path) {
-                    TopicListView()
-                        .navigationDestination(for: Route.self) { route in
-                            switch route {
-                            case .topic(let topic): ChatView(topic: topic)
-                            case .tasks: TasksView()
-                            case .settings: SettingsView()
-                            }
-                        }
-                }
-            } else {
-                PairingView()
+        content
+            .sheet(item: inspection) { InspectionSheet(request: $0) }
+            .overlay(alignment: .top) { ToastView() }
+            .animation(.snappy, value: model.hasCredentials)
+            .onAppear {
+                model.wide = sizeClass == .regular
+                restore()
+            }
+            .onChange(of: sizeClass) { _, size in model.wide = size == .regular }
+            .onChange(of: model.current) { _, route in
+                if restored { savedRoute = route?.path ?? "" }
+            }
+            .onOpenURL { url in
+                if let route = Route(url: url), model.hasCredentials { model.show(route) }
+            }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        if !model.hasCredentials {
+            PairingView()
+        } else if sizeClass == .regular {
+            SplitLayout()
+        } else {
+            @Bindable var model = model
+            NavigationStack(path: $model.path) {
+                TopicListView()
+                    .navigationDestination(for: Route.self) { RouteDestination(route: $0) }
             }
         }
-        .sheet(item: inspection) { InspectionSheet(request: $0) }
-        .overlay(alignment: .top) { ToastView() }
-        .animation(.snappy, value: model.hasCredentials)
+    }
+}
+
+/// The list beside the open conversation, for iPad and other wide windows.
+struct SplitLayout: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        NavigationSplitView {
+            TopicListView()
+        } detail: {
+            NavigationStack {
+                if let route = model.selection {
+                    RouteDestination(route: route).id(route)
+                } else {
+                    ContentUnavailableView(
+                        "Choose a Conversation", systemImage: "bubble.left.and.bubble.right",
+                        description: Text("Master, Muxscope, and every agent are in the list."))
+                }
+            }
+        }
+    }
+}
+
+struct RouteDestination: View {
+    let route: Route
+
+    var body: some View {
+        switch route {
+        case .topic(let topic): ChatView(topic: topic)
+        case .tasks: TasksView()
+        case .settings: SettingsView()
+        }
+    }
+}
+
+extension RootView {
+    /// Reopens the screen from the last launch once, if it still exists.
+    private func restore() {
+        guard !restored else { return }
+        restored = true
+        if model.hasCredentials, let route = Route(path: savedRoute) {
+            model.show(route)
+        }
     }
 }
 

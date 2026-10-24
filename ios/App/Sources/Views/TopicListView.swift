@@ -7,91 +7,76 @@ struct TopicListView: View {
     @State private var collapsed: Set<String> = []
 
     var body: some View {
+        List { rows }.modifier(TopicListChrome(query: $query))
+    }
+
+    @ViewBuilder
+    private var rows: some View {
         let state = model.state
         let tree = state.tree(filter: query)
-        List {
-            if query.count >= 2 {
-                let hits = state.search(query)
-                if !hits.isEmpty {
-                    Section("Messages") {
-                        ForEach(hits) { hit in
-                            NavigationLink(value: Route.topic(hit.topic)) {
-                                SearchHitRow(hit: hit, query: query)
+        if query.count >= 2 {
+            let hits = state.search(query)
+            if !hits.isEmpty {
+                Section("Messages") {
+                    ForEach(hits) { hit in
+                        RouteLink(route: .topic(hit.topic)) {
+                            SearchHitRow(hit: hit, query: query)
+                        }
+                    }
+                }
+            }
+        }
+        Section {
+            if let master = tree.master {
+                RouteLink(route: .topic(master.id), highlight: false) {
+                    MasterCard(topic: master)
+                }
+                .accessibilityIdentifier("topic-master")
+                .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12))
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+            }
+            if query.isEmpty || "muxscope".contains(query.lowercased()) {
+                RouteLink(route: .topic(nil)) {
+                    RootRow()
+                }
+                .accessibilityIdentifier("topic-root")
+            }
+        }
+        ForEach(tree.sections) { section in
+            Section(isExpanded: expansion(section.id)) {
+                ForEach(section.topics) { topic in
+                    RouteLink(route: .topic(topic.id)) {
+                        TopicRow(topic: topic, title: topic.title(in: section.title))
+                    }
+                    .accessibilityIdentifier("topic-\(topic.id)")
+                    .swipeActions(edge: .leading) {
+                        if state.unread(topic.id) > 0 {
+                            Button {
+                                model.markRead(topic.id)
+                            } label: {
+                                Label("Read", systemImage: "envelope.open")
                             }
+                            .tint(.blue)
                         }
                     }
+                    .contextMenu { QuickActions(topic: topic.id, state: topic.state) }
                 }
+            } header: {
+                ProjectHeader(section: section, state: state)
             }
-            Section {
-                if let master = tree.master {
-                    NavigationLink(value: Route.topic(master.id)) {
-                        MasterCard(topic: master)
-                    }
-                    .accessibilityIdentifier("topic-master")
-                    .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12))
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
-                }
-                if query.isEmpty || "muxscope".contains(query.lowercased()) {
-                    NavigationLink(value: Route.topic(nil)) {
-                        RootRow()
-                    }
-                    .accessibilityIdentifier("topic-root")
-                }
-            }
-            ForEach(tree.sections) { section in
-                Section(isExpanded: expansion(section.id)) {
-                    ForEach(section.topics) { topic in
-                        NavigationLink(value: Route.topic(topic.id)) {
-                            TopicRow(topic: topic, title: topic.title(in: section.title))
-                        }
-                        .accessibilityIdentifier("topic-\(topic.id)")
-                        .swipeActions(edge: .leading) {
-                            if state.unread(topic.id) > 0 {
-                                Button {
-                                    model.markRead(topic.id)
-                                } label: {
-                                    Label("Read", systemImage: "envelope.open")
-                                }
-                                .tint(.blue)
-                            }
-                        }
-                        .contextMenu { QuickActions(topic: topic.id, state: topic.state) }
-                    }
-                } header: {
-                    ProjectHeader(section: section, state: state)
-                }
-            }
-            if tree.master == nil && tree.sections.isEmpty && query.isEmpty {
+        }
+        if tree.master == nil && tree.sections.isEmpty && query.isEmpty {
+            if state.epoch.isEmpty && model.link != .online {
+                // Before the first sync: placeholders, not a claim that nothing exists.
+                Section { ForEach(0..<4, id: \.self) { _ in SkeletonRow() } }
+            } else {
                 ContentUnavailableView(
                     "No agents yet", systemImage: "terminal",
                     description: Text("Agents appear here when Muxscope sees them."))
                     .listRowBackground(Color.clear)
             }
         }
-        .listStyle(.insetGrouped)
-        .searchable(text: $query, prompt: "Agents and messages")
-        .navigationTitle("Muxscope")
-        .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                NavigationLink(value: Route.settings) {
-                    Image(systemName: "gearshape")
-                }
-                .accessibilityLabel("Settings")
-            }
-            if state.personalHub {
-                ToolbarItem(placement: .topBarTrailing) {
-                    NavigationLink(value: Route.tasks) {
-                        Image(systemName: "checklist")
-                    }
-                    .accessibilityLabel("Tasks")
-                    .accessibilityIdentifier("tasks")
-                }
-            }
-        }
-        .safeAreaInset(edge: .top, spacing: 0) { ConnectionBanner() }
-        .refreshable { model.reconnectNow() }
-        .animation(.snappy, value: tree)
     }
 
     private func expansion(_ id: String) -> Binding<Bool> {
@@ -103,12 +88,99 @@ struct TopicListView: View {
     }
 }
 
+/// Search, title, toolbar, and refresh, shared by both list forms.
+struct TopicListChrome: ViewModifier {
+    @Environment(AppModel.self) private var model
+    @Binding var query: String
+
+    func body(content: Content) -> some View {
+        let state = model.state
+        content
+        .listStyle(.insetGrouped)
+        .searchable(text: $query, prompt: "Agents and messages")
+        .navigationTitle("Muxscope")
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                RouteLink(route: .settings) {
+                    Image(systemName: "gearshape")
+                }
+                .accessibilityLabel("Settings")
+            }
+            if state.personalHub {
+                ToolbarItem(placement: .topBarTrailing) {
+                    RouteLink(route: .tasks) {
+                        Image(systemName: "checklist")
+                    }
+                    .accessibilityLabel("Tasks")
+                    .accessibilityIdentifier("tasks")
+                }
+            }
+        }
+        .safeAreaInset(edge: .top, spacing: 0) { ConnectionBanner() }
+        .refreshable { model.reconnectNow() }
+        .animation(.snappy, value: state.tree(filter: query))
+    }
+}
+
+/// Pushes on the phone; on wide screens, shows the route in the detail column.
+struct RouteLink<Label: View>: View {
+    @Environment(AppModel.self) private var model
+    let route: Route
+    var highlight = true
+    @ViewBuilder var label: Label
+
+    var body: some View {
+        if model.wide {
+            let selected = model.selection == route
+            Button {
+                Haptics.select()
+                model.selection = route
+            } label: {
+                label
+                    .foregroundStyle(Color.primary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .listRowBackground(
+                highlight
+                    ? (selected ? Color.accentColor.opacity(0.18) : Color(uiColor: .secondarySystemGroupedBackground))
+                    : Color.clear)
+            .accessibilityAddTraits(selected ? .isSelected : [])
+        } else {
+            NavigationLink(value: route) { label }
+        }
+    }
+}
+
+/// A placeholder row while the first sync is on its way.
+struct SkeletonRow: View {
+    @ScaledMetric(relativeTo: .body) private var avatar: CGFloat = 44
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var dim = false
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Circle().fill(Color(uiColor: .systemFill)).frame(width: avatar, height: avatar)
+            VStack(alignment: .leading, spacing: 8) {
+                Capsule().fill(Color(uiColor: .systemFill)).frame(maxWidth: 160).frame(height: 12)
+                Capsule().fill(Color(uiColor: .secondarySystemFill)).frame(maxWidth: 220).frame(height: 10)
+            }
+        }
+        .padding(.vertical, 4)
+        .opacity(dim ? 0.5 : 1)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.8).repeatForever(), value: dim)
+        .onAppear { dim = true }
+        .accessibilityHidden(true)
+    }
+}
+
 struct ProjectHeader: View {
     var section: TreeSection
     var state: ChatState
 
     var body: some View {
-        HStack(spacing: 6) {
+        AdaptiveStack(spacing: 6) {
             Text(section.title)
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.primary)
@@ -138,10 +210,10 @@ struct MasterCard: View {
     var body: some View {
         let latest = model.state.latest(topic.id)
         let unread = model.state.unread(topic.id)
-        HStack(spacing: 14) {
+        AdaptiveStack(spacing: 14) {
             AgentAvatar(name: "Master", state: topic.state, symbol: "crown.fill", colors: Theme.master, size: 52)
             VStack(alignment: .leading, spacing: 3) {
-                HStack(alignment: .firstTextBaseline) {
+                AdaptiveStack(alignment: .firstTextBaseline) {
                     Text("Master").font(.headline)
                     Spacer(minLength: 4)
                     if let latest {
@@ -183,6 +255,7 @@ struct MasterCard: View {
 
 struct TopicRow: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var typeSize
     var topic: Topic
     var title: String
     var icon: String?
@@ -190,6 +263,34 @@ struct TopicRow: View {
     var body: some View {
         let latest = model.state.latest(topic.id)
         let unread = model.state.unread(topic.id)
+        if typeSize.isAccessibilitySize {
+            // Very large text: one item per line instead of truncating side by side.
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 10) {
+                    AgentAvatar(name: title, state: topic.state, symbol: icon, size: 32)
+                    UnreadBadge(count: unread)
+                }
+                Text(title).font(.body.weight(unread > 0 ? .semibold : .medium))
+                if topic.state.needsAttention {
+                    StateChip(state: topic.state)
+                } else {
+                    Text(subtitle(latest)).font(.subheadline).foregroundStyle(.secondary).lineLimit(3)
+                }
+                if let latest {
+                    Text(latest.date, format: .relative(presentation: .numeric, unitsStyle: .narrow))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(.vertical, 4)
+            .accessibilityElement(children: .combine)
+            .accessibilityValue("\(topic.state.label)\(unread > 0 ? ", \(unread) unread" : "")")
+        } else {
+            compact(latest: latest, unread: unread)
+        }
+    }
+
+    func compact(latest: Message?, unread: Int) -> some View {
         HStack(spacing: 12) {
             AgentAvatar(name: title, state: topic.state, symbol: icon)
             VStack(alignment: .leading, spacing: 3) {
@@ -234,7 +335,7 @@ struct RootRow: View {
 
     var body: some View {
         let unread = model.state.unread(nil)
-        HStack(spacing: 12) {
+        AdaptiveStack(spacing: 12) {
             AgentAvatar(
                 name: "Muxscope", state: nil, symbol: "terminal.fill",
                 colors: (Color.accentColor.opacity(0.85), Color.accentColor))

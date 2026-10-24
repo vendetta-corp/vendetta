@@ -9,9 +9,14 @@ struct TasksView: View {
         List {
             if let tasks = model.tasks {
                 if !tasks.available {
-                    ContentUnavailableView(
-                        "Tasks unavailable", systemImage: "checklist",
-                        description: Text(tasks.message ?? "Try again later."))
+                    ContentUnavailableView {
+                        Label("Tasks Unavailable", systemImage: "checklist")
+                    } description: {
+                        Text(tasks.message ?? "Try again later.")
+                    } actions: {
+                        Button("Try Again") { model.refreshTasks() }
+                            .buttonStyle(.borderedProminent)
+                    }
                 } else if tasks.items.isEmpty {
                     ContentUnavailableView("All clear", systemImage: "checkmark.seal", description: Text("No active tasks."))
                 } else {
@@ -162,6 +167,7 @@ struct SettingsLabel: View {
     var title: String
     var symbol: String
     var color: Color
+    @ScaledMetric(relativeTo: .body) private var tile: CGFloat = 28
 
     init(_ title: String, symbol: String, color: Color) {
         self.title = title
@@ -174,10 +180,10 @@ struct SettingsLabel: View {
             Text(title).foregroundStyle(.primary)
         } icon: {
             Image(systemName: symbol)
-                .font(.system(size: 14, weight: .semibold))
+                .font(.system(size: tile * 0.5, weight: .semibold))
                 .foregroundStyle(.white)
-                .frame(width: 28, height: 28)
-                .background(color, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .frame(width: tile, height: tile)
+                .background(color, in: RoundedRectangle(cornerRadius: tile / 4, style: .continuous))
         }
     }
 }

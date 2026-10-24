@@ -120,6 +120,8 @@ struct AudioBubble: View {
     @Environment(AudioPlayback.self) private var playback
     let blob: Blob
     var owner: Bool
+    @ScaledMetric(relativeTo: .body) private var button: CGFloat = 40
+    @ScaledMetric(relativeTo: .body) private var wave: CGFloat = 24
 
     var body: some View {
         BlobLoader(blob: blob) { url, finished in
@@ -137,20 +139,20 @@ struct AudioBubble: View {
                             ProgressView().controlSize(.small).tint(owner ? .accentColor : .white)
                         } else {
                             Image(systemName: playing ? "pause.fill" : "play.fill")
-                                .font(.system(size: 16, weight: .bold))
+                                .font(.system(size: button * 0.4, weight: .bold))
                                 .foregroundStyle(owner ? Color.accentColor : Color.white)
                                 .offset(x: playing ? 0 : 1.5)
                                 .contentTransition(.symbolEffect(.replace))
                         }
                     }
-                    .frame(width: 40, height: 40)
+                    .frame(width: max(44, button), height: max(44, button))
                 }
                 .buttonStyle(.plain)
                 .disabled(url == nil)
                 .accessibilityLabel(playing ? "Pause" : "Play")
                 VStack(alignment: .leading, spacing: 4) {
                     VoiceWaveform(seed: blob.id, progress: playing ? playback.progress : 0, owner: owner)
-                        .frame(width: 150, height: 24)
+                        .frame(width: wave * 6.25, height: wave)
                     Group {
                         if url == nil && finished {
                             Text("Unavailable")
