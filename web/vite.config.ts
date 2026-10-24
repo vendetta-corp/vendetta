@@ -1,5 +1,15 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import { execSync } from "node:child_process";
+
+// The settings screen names the build: the client's version and the commit it came from.
+function commit(): string {
+  try {
+    return execSync("git rev-parse --short HEAD", { stdio: ["ignore", "pipe", "ignore"] }).toString().trim();
+  } catch {
+    return "unknown";
+  }
+}
 
 // The dev server proxies the app endpoint, so the page talks to it on its own origin
 // exactly as it does when the messaging plugin serves the built files.
@@ -16,6 +26,10 @@ const woff2Only = {
 
 export default defineConfig({
   plugins: [react(), woff2Only],
+  define: {
+    __APP_VERSION__: JSON.stringify(process.env.npm_package_version ?? "0.1.0"),
+    __APP_COMMIT__: JSON.stringify(commit()),
+  },
   base: "./",
   server: {
     port: 5180,

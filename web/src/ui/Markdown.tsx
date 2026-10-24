@@ -115,9 +115,9 @@ function CodeBlock({ language, code }: { language?: string; code: string }) {
 export function ToolLine({ name, detail }: { name: string; detail?: string }) {
   return (
     <div className="tool-line" title={detail ? `${name}(${detail})` : name}>
-      <span className="tool-line__dot" aria-hidden>
-        ⏺
-      </span>
+      <svg className="tool-line__dot" width="8" height="8" viewBox="0 0 8 8" aria-hidden>
+        <circle cx="4" cy="4" r="4" fill="currentColor" />
+      </svg>
       <span className="tool-line__name">{name}</span>
       {detail !== undefined && <span className="tool-line__detail">({detail})</span>}
     </div>

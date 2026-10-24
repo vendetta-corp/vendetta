@@ -42,7 +42,7 @@ export function ApprovalBanner() {
       <Hand size={18} aria-hidden />
       <div>
         <strong>Approval required</strong>
-        <p>Review it in the agent's terminal. Muxscope never approves provider dialogs.</p>
+        <p>Review it in the agent’s terminal. Muxscope never approves provider dialogs.</p>
       </div>
     </div>
   );
@@ -175,7 +175,7 @@ export function QueueDialog({ topic, onClose }: { topic: string; onClose: () => 
         </div>
       )}
       {queue?.sending && <p className="muted small">A queued message is with the agent; the next waits for its turn to end.</p>}
-      <p className="section-label">Sent in order, each after the agent's turn ends</p>
+      <p className="section-label">Sent in order, each after the agent’s turn ends</p>
       {items.length === 0 && <p className="muted">Nothing is waiting.</p>}
       <ol className="queue-list">
         {items.map((item, index) => (

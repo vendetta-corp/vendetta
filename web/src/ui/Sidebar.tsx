@@ -355,7 +355,7 @@ export function NewAgentDialog({ project, onClose }: { project?: string; onClose
           </button>
         ))}
       </div>
-      <p className="muted small">New agents open in the project's Agents window. Approvals still need you at the terminal.</p>
+      <p className="muted small">New agents open in the project’s Agents window. Approvals still need you at the terminal.</p>
     </Dialog>
   );
 }

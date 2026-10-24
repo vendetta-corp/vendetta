@@ -9,7 +9,7 @@ import { Button, cx } from "./common";
 function phaseText(phase: VoicePhase, heard: boolean): { status: string; hint: string; tone: string } {
   switch (phase) {
     case "listening":
-      return { status: heard ? "Listening" : "Speak now", hint: heard ? "Pause when you're done; it sends by itself." : "Start talking.", tone: heard ? "alarm" : "accent" };
+      return { status: heard ? "Listening" : "Speak now", hint: heard ? "Pause when you’re done; it sends by itself." : "Start talking.", tone: heard ? "alarm" : "accent" };
     case "sending":
       return { status: "Sending", hint: "Its reply will be read aloud.", tone: "quiet" };
     case "waiting":

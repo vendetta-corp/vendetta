@@ -110,7 +110,7 @@ function Detail({ id }: { id: string }) {
     if (!outcome) return "The last run did not finish cleanly. Check whether its prompt reached the agent.";
     return outcome.status === "failed"
       ? `The last run (${when(outcome.at)}) failed. Check the agent before acknowledging.`
-      : `The last run (${when(outcome.at)}) may or may not have reached the agent. Check the agent's conversation before acknowledging.`;
+      : `The last run (${when(outcome.at)}) may or may not have reached the agent. Check the agent’s conversation before acknowledging.`;
   };
   return (
     <div className="schedule-detail">
@@ -443,7 +443,7 @@ export function ScheduleEditor({ original, onClose }: { original?: Schedule; onC
             </datalist>
             <input className="mono" value={cwd} onChange={(e) => setCwd(e.target.value)} placeholder="Folder, e.g. /home/you/projects/app" aria-label="Folder" spellCheck={false} />
             <span className="field__help">
-              {pinned ? "The agent is locked until the uncertain run is acknowledged, so it stays with the original conversation." : "New and resumed agents open in the project's Agents window. Approvals still need you at the terminal."}
+              {pinned ? "The agent is locked until the uncertain run is acknowledged, so it stays with the original conversation." : "New and resumed agents open in the project’s Agents window. Approvals still need you at the terminal."}
             </span>
           </fieldset>
           <label className="field">
