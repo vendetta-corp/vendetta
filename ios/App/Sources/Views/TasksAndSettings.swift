@@ -78,34 +78,49 @@ struct SettingsView: View {
 
     var body: some View {
         Form {
-            Section("Connection") {
-                LabeledContent("Server", value: model.server?.host() ?? "—")
-                LabeledContent("Status") {
-                    switch model.link {
-                    case .online: Label("Connected", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
-                    case .connecting: Text("Connecting…")
-                    case .waiting: Text("Reconnecting…")
-                    case .refused(_, let message): Text(message).foregroundStyle(.red)
-                    case .idle: Text("Idle")
+            Section {
+                HStack(spacing: 14) {
+                    AgentAvatar(
+                        name: "Muxscope", state: nil, symbol: "server.rack",
+                        colors: (Color.accentColor.opacity(0.8), Color.accentColor), size: 48)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(model.server?.host() ?? "Not paired").font(.headline).lineLimit(1)
+                        connection.font(.subheadline)
                     }
                 }
-                if let device = model.state.device { LabeledContent("Device", value: device) }
-                Button("Reconnect") { model.reconnectNow() }
+                .padding(.vertical, 4)
+                if let device = model.state.device {
+                    LabeledContent { Text(device).font(.footnote.monospaced()) } label: {
+                        SettingsLabel("This device", symbol: "iphone", color: .gray)
+                    }
+                }
+                Button {
+                    Haptics.select()
+                    model.reconnectNow()
+                } label: {
+                    SettingsLabel("Reconnect", symbol: "arrow.triangle.2.circlepath", color: .blue)
+                }
             }
-            Section("Notifications") {
+            Section {
                 switch notifications {
                 case .authorized, .provisional, .ephemeral:
-                    Label("Enabled", systemImage: "bell.badge.fill")
+                    LabeledContent { Text("On") } label: {
+                        SettingsLabel("Notifications", symbol: "bell.badge.fill", color: .red)
+                    }
                 case .denied:
-                    Button("Enable in Settings") {
+                    Button {
                         if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                    } label: {
+                        SettingsLabel("Enable in Settings", symbol: "bell.slash.fill", color: .red)
                     }
                 default:
-                    Button("Enable notifications") {
+                    Button {
                         Task {
                             await AppDelegate.requestNotifications()
                             await refresh()
                         }
+                    } label: {
+                        SettingsLabel("Enable Notifications", symbol: "bell.fill", color: .red)
                     }
                 }
             }
@@ -128,5 +143,41 @@ struct SettingsView: View {
 
     func refresh() async {
         notifications = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+    }
+
+    @ViewBuilder
+    var connection: some View {
+        switch model.link {
+        case .online: Label("Connected", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+        case .connecting: Label("Connecting…", systemImage: "ellipsis.circle").foregroundStyle(.secondary)
+        case .waiting: Label("Reconnecting…", systemImage: "wifi.exclamationmark").foregroundStyle(.orange)
+        case .refused(_, let message): Label(message, systemImage: "lock.slash").foregroundStyle(.red)
+        case .idle: Label("Idle", systemImage: "pause.circle").foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// A Settings-style row label: a symbol on a rounded colored tile.
+struct SettingsLabel: View {
+    var title: String
+    var symbol: String
+    var color: Color
+
+    init(_ title: String, symbol: String, color: Color) {
+        self.title = title
+        self.symbol = symbol
+        self.color = color
+    }
+
+    var body: some View {
+        Label {
+            Text(title).foregroundStyle(.primary)
+        } icon: {
+            Image(systemName: symbol)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 28, height: 28)
+                .background(color, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        }
     }
 }
