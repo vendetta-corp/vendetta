@@ -48,7 +48,7 @@ public struct ChatState: Codable, Equatable, Sendable {
 
     public init() {}
 
-    static func key(_ topic: String?) -> String { topic ?? rootKey }
+    public static func key(_ topic: String?) -> String { topic ?? rootKey }
 
     // MARK: Server frames
 
