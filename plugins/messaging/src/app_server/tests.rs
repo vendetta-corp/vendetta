@@ -458,3 +458,43 @@ fn tasks_are_structured_with_hashes_and_edits_go_through_the_hub_mutation() {
         "an unreadable vault is not a short list"
     );
 }
+
+#[test]
+fn schedule_runs_link_to_the_chat_they_started() {
+    let directory = tempfile::tempdir().unwrap();
+    let socket_path = directory.path().join("control.sock");
+    fake_control(socket_path.clone(), |_, _| {
+        Some(Ok(json!({"history":[
+            {"id":"daily","occurrence":"minute:1","status":"succeeded","started_ms":1,
+             "receipt":{"conversation_key":"conv-a"}},
+            {"id":"daily","occurrence":"minute:2","status":"succeeded","started_ms":2,
+             "receipt":{"conversation_key":"conv-unknown"}}
+        ]})))
+    });
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()), false);
+    let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
+    let group = app.create_group("dot").unwrap();
+    let thread = app
+        .create("✓ dot / health", Some(&group))
+        .unwrap()
+        .thread
+        .unwrap();
+    std::fs::write(
+        fixture.directory.join("messaging-app-native-owner.json"),
+        json!({"topics":[
+            {"conversation_key":"conv-a","destination":{"channel":"app","thread":thread}},
+            {"conversation_key":"conv-gone","deleted":true,"destination":{"channel":"app","thread":"t-old"}}
+        ]})
+        .to_string(),
+    )
+    .unwrap();
+    let (mut socket, _, _) = pair(&fixture);
+    write(
+        &mut socket,
+        json!({"type":"schedule","request":"h","action":"history","args":{"id":"daily"}}),
+    );
+    let reply = next_of(&mut socket, "schedule_result");
+    let runs = reply["value"]["history"].as_array().unwrap();
+    assert_eq!(runs[0]["topic"], thread);
+    assert!(runs[1].get("topic").is_none());
+}
