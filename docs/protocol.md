@@ -107,3 +107,4 @@ Supervised plugins only:
 | `report_health {state}` | `starting`, `running`, or `unavailable`; shown by `muxscope notify status`. |
 | `deletions_list`, `deletions_transition`, `deletions_recover_prepared` | Local topic-deletion requests from the chooser. |
 | `hub_projection`, `hub_reminder_status`, `hub_validate_reminder_eligibility`, `hub_mark_reminders` | Personal Hub reminders for the Master conversation. |
+| `hub_task_mutate {id?, expected_hash?, mutation_id, patch}` | An owner's task edit: title, status, priority, `scheduled`, `deadline`, or `snoozed_until` alone. Edits need the task's current hash; a title comes with explicit dates. |

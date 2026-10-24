@@ -1169,6 +1169,11 @@ impl Control {
                 empty(&arguments)?;
                 crate::personal_hub::snapshot(&config)
             }
+            "hub_task_mutate" => {
+                let config = self.plugin_hub(name)?;
+                let mutation = crate::personal_hub::plugin_mutation(&arguments)?;
+                crate::personal_hub::call(&config, "mutate", &mutation)
+            }
             "hub_reminder_status" => {
                 let config = self.plugin_hub(name)?;
                 let args: ReminderStatus = serde_json::from_value(arguments)?;
@@ -2138,6 +2143,10 @@ mod tests {
             ),
             ("deletions_recover_prepared", json!({"id":"1-2-3"})),
             ("hub_projection", json!({})),
+            (
+                "hub_task_mutate",
+                json!({"mutation_id":"m","patch":{"title":"x","scheduled":null,"deadline":null}}),
+            ),
             (
                 "hub_reminder_status",
                 json!({"provider":"omp","session_id":"s","key":"k"}),

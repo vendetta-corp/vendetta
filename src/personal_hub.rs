@@ -139,6 +139,112 @@ pub fn snapshot(config: &Config) -> Result<Value> {
     call(config, "snapshot", &json!({}))
 }
 
+/// Checks an owner's task edit from a plugin and returns the hub `mutate`
+/// request. Only plain task fields change. A snooze sets `snoozed_until` alone,
+/// so it never moves a deadline or start, and a title arrives with explicit
+/// dates so the hub never reads dates out of its words. Edits name the task's
+/// current hash, so a stale view conflicts instead of overwriting.
+pub(crate) fn plugin_mutation(request: &Value) -> Result<Value> {
+    const FIELDS: [&str; 6] = [
+        "title",
+        "status",
+        "priority",
+        "scheduled",
+        "deadline",
+        "snoozed_until",
+    ];
+    let object = request
+        .as_object()
+        .context("Task change must be an object")?;
+    ensure!(
+        object.keys().all(|key| matches!(
+            key.as_str(),
+            "id" | "expected_hash" | "mutation_id" | "patch"
+        )),
+        "Unsupported task change field"
+    );
+    let text = |key: &str| {
+        object
+            .get(key)
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+    };
+    let mutation_id = text("mutation_id").context("Task changes need a mutation ID")?;
+    ensure!(mutation_id.len() <= 128, "Task mutation ID is too long");
+    let patch = object
+        .get("patch")
+        .and_then(Value::as_object)
+        .filter(|patch| !patch.is_empty())
+        .context("Task change needs a patch")?;
+    ensure!(
+        patch.keys().all(|key| FIELDS.contains(&key.as_str())),
+        "Task changes may only edit title, status, priority, dates, and snooze"
+    );
+    let id = text("id");
+    match id {
+        Some(_) => ensure!(
+            text("expected_hash").is_some(),
+            "Editing a task needs its current hash"
+        ),
+        None => {
+            ensure!(
+                object.get("expected_hash").is_none(),
+                "A new task has no hash"
+            );
+            ensure!(patch.contains_key("title"), "A new task needs a title");
+        }
+    }
+    if let Some(title) = patch.get("title") {
+        let title = title.as_str().map(str::trim).unwrap_or_default();
+        ensure!(
+            !title.is_empty() && title.len() <= 1024,
+            "Task titles are 1 to 1024 bytes"
+        );
+        ensure!(
+            patch.contains_key("scheduled") && patch.contains_key("deadline"),
+            "A title change states its dates explicitly"
+        );
+    }
+    if patch.contains_key("snoozed_until") {
+        ensure!(
+            patch.len() == 1,
+            "Snoozing changes nothing else, never the deadline"
+        );
+    }
+    if let Some(status) = patch.get("status") {
+        ensure!(
+            matches!(
+                status.as_str(),
+                Some("open" | "in_progress" | "blocked" | "done" | "canceled")
+            ),
+            "Invalid task status"
+        );
+    }
+    if let Some(priority) = patch.get("priority") {
+        ensure!(
+            matches!(
+                priority.as_str(),
+                Some("low" | "normal" | "high" | "urgent")
+            ),
+            "Invalid task priority"
+        );
+    }
+    for key in ["scheduled", "deadline", "snoozed_until"] {
+        if let Some(value) = patch.get(key) {
+            ensure!(
+                value.is_null() || value.is_string() || value.is_object(),
+                "Invalid {key}"
+            );
+        }
+    }
+    let mut mutation = json!({"mutation_id": mutation_id, "patch": patch});
+    if let Some(id) = id {
+        mutation["id"] = json!(id);
+        mutation["expected_hash"] = json!(text("expected_hash"));
+    }
+    Ok(mutation)
+}
+
 struct Process(Child);
 impl Drop for Process {
     fn drop(&mut self) {
@@ -289,6 +395,52 @@ mod tests {
         config.master.project = "exact-master".into();
         config.master.socket = Some(directory.path().join("owned.sock"));
         (directory, config)
+    }
+
+    #[test]
+    fn plugin_task_changes_are_narrow_and_never_move_deadlines_on_snooze() {
+        let edit = |patch: Value| {
+            plugin_mutation(
+                &json!({"id":"task_a","expected_hash":"h","mutation_id":"m","patch":patch}),
+            )
+        };
+        let accepted = edit(json!({"status":"done"})).unwrap();
+        assert_eq!(
+            accepted,
+            json!({"id":"task_a","expected_hash":"h","mutation_id":"m","patch":{"status":"done"}})
+        );
+        edit(json!({"snoozed_until":"2026-10-25T09:00:00Z"})).unwrap();
+        edit(json!({"title":"Call","scheduled":null,"deadline":{"date":"2026-10-30"}})).unwrap();
+        edit(json!({"priority":"urgent"})).unwrap();
+        for patch in [
+            json!({"snoozed_until":"2026-10-25T09:00:00Z","deadline":null}),
+            json!({"title":"Finish tomorrow"}),
+            json!({"status":"deleted"}),
+            json!({"priority":"critical"}),
+            json!({"reminder_times":[]}),
+            json!({"raw_text":"x"}),
+            json!({"revision":3}),
+            json!({}),
+        ] {
+            assert!(edit(patch.clone()).is_err(), "{patch}");
+        }
+        assert!(
+            plugin_mutation(&json!({"id":"task_a","mutation_id":"m","patch":{"status":"done"}}))
+                .is_err(),
+            "an edit without its hash could overwrite a newer task"
+        );
+        assert!(plugin_mutation(&json!({"mutation_id":"m","patch":{"status":"open"}})).is_err());
+        assert!(
+            plugin_mutation(&json!({"patch":{"title":"x","scheduled":null,"deadline":null}}))
+                .is_err()
+        );
+        assert_eq!(
+            plugin_mutation(
+                &json!({"mutation_id":"n","patch":{"title":"x","scheduled":null,"deadline":null}})
+            )
+            .unwrap(),
+            json!({"mutation_id":"n","patch":{"title":"x","scheduled":null,"deadline":null}})
+        );
     }
 
     #[test]
