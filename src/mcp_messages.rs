@@ -208,8 +208,9 @@ pub(crate) fn read_final(reference: &FinalReference) -> Result<String> {
 
 /// Reserve a reply baseline before input when OMP/Claude has no transcript yet.
 /// A later file must contain a new real user record before any replies are exported.
-/// How far back recent history looks, from the transcript's last complete line.
-const HISTORY_SCAN_BYTES: u64 = 4 * 1024 * 1024;
+/// How far back recent history looks, from the transcript's last complete line:
+/// the first window usually suffices; long tool-heavy turns need the second.
+const HISTORY_SCAN_BYTES: [u64; 2] = [4 * 1024 * 1024, 32 * 1024 * 1024];
 pub(crate) const MAX_HISTORY_ENTRIES: usize = 60;
 const MAX_HISTORY_TEXT_BYTES: usize = 32 * 1024;
 const MAX_HISTORY_TOTAL_BYTES: usize = 512 * 1024;
@@ -253,9 +254,37 @@ pub(crate) fn history(
     );
     let len = file.metadata()?.len();
     let end = complete_end(&mut file, len)?;
-    let mut start = end.saturating_sub(HISTORY_SCAN_BYTES);
+    let mut entries = Vec::new();
+    for window in HISTORY_SCAN_BYTES {
+        let start = end.saturating_sub(window);
+        entries = scan_history(&mut file, provider, session_id, start, end, limit)?;
+        if entries.len() >= limit || start == 0 {
+            break;
+        }
+    }
+    // Keep the newest entries within the total bound.
+    let mut total = 0;
+    let keep = entries
+        .iter()
+        .rev()
+        .take_while(|entry| {
+            total += entry.text.len();
+            total <= MAX_HISTORY_TOTAL_BYTES
+        })
+        .count();
+    Ok(Some(entries.split_off(entries.len() - keep)))
+}
+
+fn scan_history(
+    file: &mut File,
+    provider: Provider,
+    session_id: &str,
+    mut start: u64,
+    end: u64,
+    limit: usize,
+) -> Result<Vec<HistoryEntry>> {
     file.seek(SeekFrom::Start(start))?;
-    let mut reader = BufReader::new((&mut file).take(end - start));
+    let mut reader = BufReader::new(file.take(end - start));
     if start > 0 {
         // Resume at the first whole line inside the window.
         let mut partial = Vec::new();
@@ -317,17 +346,7 @@ pub(crate) fn history(
             }
         }
     }
-    // Keep the newest entries within the total bound.
-    let mut total = 0;
-    let keep = entries
-        .iter()
-        .rev()
-        .take_while(|entry| {
-            total += entry.text.len();
-            total <= MAX_HISTORY_TOTAL_BYTES
-        })
-        .count();
-    Ok(Some(entries.split_off(entries.len() - keep)))
+    Ok(entries)
 }
 
 /// The text of a real user prompt; command wrappers, reminders, and empty input are not prompts.
