@@ -477,27 +477,30 @@ struct ListenBar: View {
 struct VoiceModeBar: View {
     @Environment(AppModel.self) private var model
     let voice: VoiceMode
+    /// Shows whom voice mode talks to, for the panel outside that chat.
+    var showsChat = false
+    @State private var drag: CGFloat = 0
 
     var body: some View {
         VStack(spacing: 14) {
-            Button {
-                Haptics.select()
-                model.endVoiceMode()
-            } label: {
-                ZStack {
-                    Circle()
-                        .fill(color.opacity(0.18))
-                        .frame(width: 112, height: 112)
-                        .scaleEffect(voice.phase == .listening ? 1 + CGFloat(voice.recorder.level) * 0.35 : 1)
-                        .animation(.easeOut(duration: 0.12), value: voice.recorder.level)
-                    Circle().fill(color.gradient).frame(width: 76, height: 76)
-                    Image(systemName: symbol).font(.system(size: 30, weight: .semibold)).foregroundStyle(.white)
-                        .contentTransition(.symbolEffect(.replace))
-                }
+            Capsule().fill(Color.secondary.opacity(0.4)).frame(width: 36, height: 5)
+                .accessibilityHidden(true)
+            if showsChat {
+                Text(model.state.displayName(voice.topic)).font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.secondary)
             }
-            .buttonStyle(.plain)
+            ZStack {
+                Circle()
+                    .fill(color.opacity(0.18))
+                    .frame(width: 112, height: 112)
+                    .scaleEffect(voice.phase == .listening ? 1 + CGFloat(voice.recorder.level) * 0.35 : 1)
+                    .animation(.easeOut(duration: 0.12), value: voice.recorder.level)
+                Circle().fill(color.gradient).frame(width: 76, height: 76)
+                Image(systemName: symbol).font(.system(size: 30, weight: .semibold)).foregroundStyle(.white)
+                    .contentTransition(.symbolEffect(.replace))
+            }
+            .accessibilityElement()
             .accessibilityLabel(status)
-            .accessibilityHint("Ends voice mode")
             .accessibilityIdentifier("voice-orb")
             Text(status).font(.headline)
             Text(hint).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
@@ -512,10 +515,40 @@ struct VoiceModeBar: View {
             }
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 18)
+        .padding(.top, 8)
+        .padding(.bottom, 18)
+        .overlay(alignment: .topTrailing) {
+            Button {
+                Haptics.select()
+                model.endVoiceMode()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 32, height: 32)
+                    .background(Color(uiColor: .tertiarySystemFill), in: Circle())
+            }
+            .frame(minWidth: 44, minHeight: 44)
+            .padding(10)
+            .accessibilityLabel("End Voice Mode")
+            .accessibilityIdentifier("voice-end")
+        }
         .background(.bar)
         .overlay(alignment: .top) { Divider() }
+        .offset(y: max(0, drag))
+        // Swiping the panel down ends voice mode.
+        .gesture(
+            DragGesture(minimumDistance: 10)
+                .onChanged { drag = $0.translation.height }
+                .onEnded { value in
+                    if value.translation.height > 90 || value.predictedEndTranslation.height > 220 {
+                        Haptics.select()
+                        model.endVoiceMode()
+                    }
+                    withAnimation(.snappy) { drag = 0 }
+                })
         .animation(.snappy, value: voice.phase)
+        .accessibilityAction(named: "End Voice Mode") { model.endVoiceMode() }
     }
 
     private var color: Color {
@@ -552,9 +585,9 @@ struct VoiceModeBar: View {
         switch voice.phase {
         case .listening:
             return voice.heard ? "Pause when you're done; it sends by itself." : "Start talking."
-        case .speaking: return "Tap the microphone to stop."
+        case .speaking: return "Swipe down or tap ✕ to stop."
         case .paused: return "Allow the microphone to talk."
-        case .needsScreen: return "Answer on screen; tap the microphone to stop."
+        case .needsScreen: return "Answer on screen."
         case .sending, .waiting: return "Its reply will be read aloud."
         }
     }
