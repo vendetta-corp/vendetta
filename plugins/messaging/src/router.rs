@@ -15676,6 +15676,7 @@ mod tests {
             commentary: false,
             reasoning: false,
             tool_calls: false,
+            separate_responses: false,
         });
         let plan = todo_plan(&"Long task 😀".repeat(300), "abandoned");
         harness.lock().todos = Some(plan.clone());
@@ -15771,6 +15772,7 @@ mod tests {
                     commentary,
                     reasoning,
                     tool_calls: false,
+                    separate_responses: false,
                 });
                 router.tick().unwrap();
                 harness.lock().agents[0]["state"] = json!("running");

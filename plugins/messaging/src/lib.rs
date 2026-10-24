@@ -677,6 +677,8 @@ impl Runtime {
             let mut progress = settings.progress;
             if let Platform::App(config, _) = &platform {
                 progress.tool_calls = config.tool_calls.unwrap_or(progress.tool_calls);
+                // The app shows each response as its own message.
+                progress.separate_responses = true;
             }
             let master = master.clone();
             let idle_timeout = settings.idle_timeout;

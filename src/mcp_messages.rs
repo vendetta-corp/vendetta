@@ -1011,7 +1011,14 @@ fn append_progress(
         {
             if !commentary_started {
                 // Include separators in deltas across successive polls too.
-                append_progress_suffix(text, "\n\n");
+                append_progress_suffix(
+                    text,
+                    if selected.separate_responses {
+                        "\n\n\u{2029}"
+                    } else {
+                        "\n\n"
+                    },
+                );
                 commentary_started = true;
             }
             append_progress_suffix(text, part);
@@ -2062,6 +2069,7 @@ mod tests {
                     commentary,
                     reasoning,
                     tool_calls: false,
+                    separate_responses: false,
                 };
                 let base = read_progress(
                     "claude",
@@ -2952,6 +2960,7 @@ mod tests {
                             commentary,
                             reasoning,
                             tool_calls: false,
+                            separate_responses: false,
                         },
                     )
                     .unwrap();
@@ -3128,6 +3137,7 @@ mod tests {
             commentary: true,
             reasoning: false,
             tool_calls: true,
+            separate_responses: false,
         };
         let dir = tempfile::tempdir().unwrap();
         let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
@@ -3203,6 +3213,58 @@ mod tests {
     }
 
     #[test]
+    fn progress_marks_each_separate_response_when_asked() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+        write!(
+            file,
+            "{}{}",
+            omp_header("separate", dir.path()),
+            progress_user()
+        )
+        .unwrap();
+        for text in ["First look", "Then a fix\n\nwith two paragraphs"] {
+            write!(
+                file,
+                "{}",
+                omp_message(
+                    None,
+                    "toolUse",
+                    json!([
+                        {"type":"text","text":text},
+                        {"type":"toolCall","id":"a","name":"bash","arguments":{"command":"ls"}}
+                    ])
+                )
+            )
+            .unwrap();
+        }
+        let read = |separate_responses| {
+            read_progress(
+                "omp",
+                "separate",
+                "conversation",
+                Some(file.path()),
+                None,
+                true,
+                ProgressContent {
+                    separate_responses,
+                    ..ProgressContent::default()
+                },
+            )
+            .unwrap()
+            .text
+        };
+        assert_eq!(
+            read(true),
+            "\n\n\u{2029}First look\n\n\u{2029}Then a fix\n\nwith two paragraphs"
+        );
+        assert_eq!(
+            read(false),
+            "\n\nFirst look\n\nThen a fix\n\nwith two paragraphs"
+        );
+    }
+
+    #[test]
     fn progress_disabled_content_consumes_records_before_enabling() {
         let dir = tempfile::tempdir().unwrap();
         let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
@@ -3217,6 +3279,7 @@ mod tests {
             commentary: false,
             reasoning: false,
             tool_calls: false,
+            separate_responses: false,
         };
         let base = read_progress(
             "omp",
@@ -3316,6 +3379,7 @@ mod tests {
                 commentary: true,
                 reasoning: false,
                 tool_calls: false,
+                separate_responses: false,
             },
         )
         .unwrap();
@@ -3347,6 +3411,7 @@ mod tests {
                 commentary: true,
                 reasoning: false,
                 tool_calls: false,
+                separate_responses: false,
             },
         )
         .unwrap();
@@ -3385,6 +3450,7 @@ mod tests {
                     commentary: true,
                     reasoning: false,
                     tool_calls: false,
+                    separate_responses: false,
                 },
             )
             .unwrap();
@@ -3417,6 +3483,7 @@ mod tests {
                     commentary: true,
                     reasoning: false,
                     tool_calls: false,
+                    separate_responses: false,
                 },
             )
             .unwrap();
@@ -3487,6 +3554,7 @@ mod tests {
                 commentary: true,
                 reasoning: false,
                 tool_calls: false,
+                separate_responses: false,
             },
         )
         .unwrap();
@@ -3502,6 +3570,7 @@ mod tests {
                 commentary: true,
                 reasoning: false,
                 tool_calls: false,
+                separate_responses: false,
             },
         )
         .unwrap();
@@ -3518,6 +3587,7 @@ mod tests {
                 commentary: true,
                 reasoning: false,
                 tool_calls: false,
+                separate_responses: false,
             },
         )
         .unwrap();
@@ -3546,6 +3616,7 @@ mod tests {
                 commentary: true,
                 reasoning: false,
                 tool_calls: false,
+                separate_responses: false,
             },
         )
         .unwrap();
@@ -3561,6 +3632,7 @@ mod tests {
                 commentary: true,
                 reasoning: false,
                 tool_calls: false,
+                separate_responses: false,
             },
         )
         .unwrap();
@@ -3591,6 +3663,7 @@ mod tests {
                 commentary: true,
                 reasoning: false,
                 tool_calls: false,
+                separate_responses: false,
             },
         )
         .unwrap();
@@ -3608,6 +3681,7 @@ mod tests {
                 commentary: true,
                 reasoning: false,
                 tool_calls: false,
+                separate_responses: false,
             },
         )
         .unwrap();
@@ -3633,6 +3707,7 @@ mod tests {
                 commentary: true,
                 reasoning: false,
                 tool_calls: false,
+                separate_responses: false,
             },
         )
         .unwrap();
@@ -3666,6 +3741,7 @@ mod tests {
                 commentary: true,
                 reasoning: false,
                 tool_calls: false,
+                separate_responses: false,
             },
         )
         .unwrap();
@@ -3704,6 +3780,7 @@ mod tests {
                 commentary: true,
                 reasoning: false,
                 tool_calls: false,
+                separate_responses: false,
             },
         )
         .unwrap();
@@ -3719,6 +3796,7 @@ mod tests {
                 commentary: true,
                 reasoning: false,
                 tool_calls: false,
+                separate_responses: false,
             },
         )
         .unwrap();
@@ -3747,6 +3825,7 @@ mod tests {
                 commentary: true,
                 reasoning: false,
                 tool_calls: false,
+                separate_responses: false,
             },
         )
         .unwrap();
@@ -3790,6 +3869,7 @@ mod tests {
                 commentary: true,
                 reasoning: false,
                 tool_calls: false,
+                separate_responses: false,
             },
         )
         .unwrap();
@@ -3825,6 +3905,7 @@ mod tests {
                 commentary: true,
                 reasoning: false,
                 tool_calls: false,
+                separate_responses: false,
             },
         )
         .unwrap();
@@ -3856,6 +3937,7 @@ mod tests {
                 commentary: true,
                 reasoning: false,
                 tool_calls: false,
+                separate_responses: false,
             },
         )
         .unwrap();
@@ -3873,6 +3955,7 @@ mod tests {
                 commentary: true,
                 reasoning: false,
                 tool_calls: false,
+                separate_responses: false,
             },
         )
         .unwrap();
@@ -3890,6 +3973,7 @@ mod tests {
                 commentary: true,
                 reasoning: false,
                 tool_calls: false,
+                separate_responses: false,
             },
         )
         .unwrap();
@@ -3907,6 +3991,7 @@ mod tests {
                 commentary: true,
                 reasoning: false,
                 tool_calls: false,
+                separate_responses: false,
             },
         )
         .unwrap();
@@ -3935,6 +4020,7 @@ mod tests {
                 commentary: true,
                 reasoning: false,
                 tool_calls: false,
+                separate_responses: false,
             },
         )
         .unwrap();
@@ -3959,6 +4045,7 @@ mod tests {
                 commentary: true,
                 reasoning: false,
                 tool_calls: false,
+                separate_responses: false,
             },
         )
         .unwrap();
@@ -3976,6 +4063,7 @@ mod tests {
                 commentary: true,
                 reasoning: false,
                 tool_calls: false,
+                separate_responses: false,
             },
         )
         .unwrap();
@@ -4015,6 +4103,7 @@ mod tests {
                 commentary: true,
                 reasoning: false,
                 tool_calls: false,
+                separate_responses: false,
             },
         )
         .unwrap();
@@ -4067,6 +4156,7 @@ mod tests {
                 commentary: true,
                 reasoning: false,
                 tool_calls: false,
+                separate_responses: false,
             },
         )
         .unwrap();
@@ -4093,6 +4183,7 @@ mod tests {
                 commentary: true,
                 reasoning: false,
                 tool_calls: false,
+                separate_responses: false,
             },
         )
         .unwrap();
@@ -4124,6 +4215,7 @@ mod tests {
                 commentary: true,
                 reasoning: false,
                 tool_calls: false,
+                separate_responses: false,
             },
         )
         .unwrap();
@@ -4147,6 +4239,7 @@ mod tests {
                 commentary: true,
                 reasoning: false,
                 tool_calls: false,
+                separate_responses: false,
             },
         )
         .unwrap();
@@ -4175,6 +4268,7 @@ mod tests {
                 commentary: true,
                 reasoning: false,
                 tool_calls: false,
+                separate_responses: false,
             },
         )
         .unwrap();
@@ -4201,6 +4295,7 @@ mod tests {
                 commentary: true,
                 reasoning: false,
                 tool_calls: false,
+                separate_responses: false,
             },
         )
         .unwrap();
@@ -4224,6 +4319,7 @@ mod tests {
                 commentary: true,
                 reasoning: false,
                 tool_calls: false,
+                separate_responses: false,
             },
         )
         .unwrap();
@@ -4239,6 +4335,7 @@ mod tests {
                 commentary: true,
                 reasoning: false,
                 tool_calls: false,
+                separate_responses: false,
             },
         )
         .unwrap();
@@ -4262,6 +4359,7 @@ mod tests {
                 commentary: true,
                 reasoning: false,
                 tool_calls: false,
+                separate_responses: false,
             },
         )
         .unwrap();
@@ -4280,6 +4378,7 @@ mod tests {
                 commentary: true,
                 reasoning: false,
                 tool_calls: false,
+                separate_responses: false,
             },
         )
         .unwrap();
@@ -4322,6 +4421,7 @@ mod tests {
                     commentary: true,
                     reasoning: false,
                     tool_calls: false,
+                    separate_responses: false,
                 },
             )
             .is_err()
@@ -4359,6 +4459,7 @@ mod tests {
                 commentary: true,
                 reasoning: false,
                 tool_calls: false,
+                separate_responses: false,
             },
         )
         .unwrap();
@@ -4381,6 +4482,7 @@ mod tests {
                 commentary: true,
                 reasoning: false,
                 tool_calls: false,
+                separate_responses: false,
             },
         )
         .unwrap();
@@ -4399,6 +4501,7 @@ mod tests {
                 commentary: true,
                 reasoning: false,
                 tool_calls: false,
+                separate_responses: false,
             },
         )
         .unwrap();
@@ -4428,6 +4531,7 @@ mod tests {
                 commentary: true,
                 reasoning: false,
                 tool_calls: false,
+                separate_responses: false,
             },
         )
         .unwrap();
@@ -4449,6 +4553,7 @@ mod tests {
                 commentary: true,
                 reasoning: false,
                 tool_calls: false,
+                separate_responses: false,
             },
         )
         .unwrap();
@@ -4473,6 +4578,7 @@ mod tests {
                 commentary: true,
                 reasoning: false,
                 tool_calls: false,
+                separate_responses: false,
             },
         )
         .unwrap();
