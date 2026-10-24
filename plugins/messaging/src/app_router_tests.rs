@@ -216,7 +216,7 @@ fn app_pushes_are_suppressed_while_the_topic_is_open() {
 }
 
 #[test]
-fn app_voice_notes_are_transcribed_and_echoed() {
+fn app_voice_notes_show_their_transcription() {
     let (_directory, harness, hub, mut router) = app_fixture("running");
     router.tick().unwrap();
     router.transcriber = Some(Box::new(FakeTranscriber {
@@ -259,14 +259,18 @@ fn app_voice_notes_are_transcribed_and_echoed() {
         .unwrap_or_else(|| panic!("{:?}", app_messages(&hub)));
     assert!(send.1["text"].as_str().unwrap().contains("spoken app prompt"));
     router.tick().unwrap();
+    // The transcription shows on the voice note itself, not as a separate echo.
+    let messages = app_messages(&hub);
+    let voice = messages
+        .iter()
+        .find(|message| message["kind"] == "voice")
+        .unwrap();
+    assert_eq!(voice["transcript"], "spoken app prompt");
     assert!(
-        app_messages(&hub)
+        !messages
             .iter()
-            .any(|message| message["text"].as_str().is_some_and(|text| text
-                .starts_with("Voice message sent to agent")
-                && text.contains("spoken app prompt"))),
-        "{:?}",
-        app_messages(&hub)
+            .any(|message| message["text"].as_str().is_some_and(|text| text.starts_with("Voice message sent"))),
+        "{messages:?}"
     );
 }
 
@@ -421,3 +425,4 @@ fn app_progress_after_an_owner_prompt_starts_below_it() {
     let id = |value: &Value| value["id"].as_str().unwrap().parse::<u64>().unwrap();
     assert!(id(newer) > prompt.parse::<u64>().unwrap());
 }
+

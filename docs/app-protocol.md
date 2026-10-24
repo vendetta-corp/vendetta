@@ -43,7 +43,8 @@ A message has `id`, `topic` (null for the root chat), `from` (`agent`/`owner`),
 `text`, and `format` (`plain`, `markdown`, `question`, `progress`, `styled`).
 Optional fields: `bold` (UTF-16 ranges), `footer` `{text,bold}`, `buttons`
 (rows of `{text,data}`), `reply_prompt`, `reply_to`, `blob`/`blobs`
-`{id,mime,size,width?,height?,file_name?,duration?}`, `client_id`, `outcome`, `edited`.
+`{id,mime,size,width?,height?,file_name?,duration?}`, `client_id`, `outcome`, `edited`,
+`transcript` (an owner voice note's confirmed transcription, added by an `edit`).
 
 When the plugin first sees a conversation, it adds that conversation's recent
 prompts and final replies from the agent transcript as messages with

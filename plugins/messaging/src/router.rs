@@ -4397,10 +4397,19 @@ impl Router {
         self.state.topics[index].pending = None;
         self.input_outcome(update, InputOutcome::Accepted)?;
         if let Some(transcript) = voice_transcript {
-            self.notice(
-                &update.destination,
-                &format!("Voice message sent to agent:\n\n{transcript}"),
-            )?;
+            // Native display is preferred; it is local and final, so a refusal
+            // falls back to the notice rather than replaying anything.
+            let native = update.message_id.as_deref().is_some_and(|id| {
+                self.transport
+                    .show_transcription(&update.destination, id, &transcript)
+                    .unwrap_or(false)
+            });
+            if !native {
+                self.notice(
+                    &update.destination,
+                    &format!("Voice message sent to agent:\n\n{transcript}"),
+                )?;
+            }
         }
         Ok(())
     }
