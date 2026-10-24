@@ -4432,6 +4432,38 @@ impl Router {
         Ok(())
     }
 
+    /// After an accepted prompt, later progress starts a new message below it. The
+    /// old message keeps what it showed; an uncertain receipt stays as it is.
+    fn start_progress_below(&mut self, update: &Incoming) {
+        let prompt = update
+            .text
+            .as_deref()
+            .is_none_or(|text| !text.trim_start().starts_with('/'));
+        if !prompt || !self.transport.progress_follows_input() {
+            return;
+        }
+        let Some(topic) = self
+            .state
+            .topics
+            .iter_mut()
+            .find(|topic| topic.destination.as_ref() == Some(&update.destination))
+        else {
+            return;
+        };
+        if topic
+            .running
+            .as_ref()
+            .is_some_and(|running| !running.uncertain)
+        {
+            topic.running = None;
+            if let Some(live) = self.live_text.get_mut(&topic.conversation_key) {
+                live.text.clear();
+                live.sent = None;
+                live.next_edit = None;
+            }
+        }
+    }
+
     fn input_outcome(&mut self, update: &Incoming, outcome: InputOutcome) -> Result<()> {
         delivery_event(
             match outcome {
@@ -4445,6 +4477,7 @@ impl Router {
             // Retire interruption metadata in the same durable commit as the new
             // owner's accepted retry, never on rejection or uncertain submission.
             self.retire_lost_inputs(&update.destination);
+            self.start_progress_below(update);
         }
         if !crate::owner_chat(self.transport.platform()) {
             return self.save();

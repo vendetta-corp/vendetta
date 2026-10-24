@@ -543,6 +543,11 @@ pub(crate) trait Transport: Send {
         anyhow::bail!("Private dashboard views are not supported by this transport")
     }
     fn request_reply(&mut self, destination: &Destination, text: &str) -> Result<String>;
+    /// Whether progress after an owner prompt starts a new message below it,
+    /// rather than editing the one above.
+    fn progress_follows_input(&self) -> bool {
+        false
+    }
     /// Whether the transport shows earlier conversation from transcripts, because it keeps none.
     fn wants_history(&self) -> bool {
         false
