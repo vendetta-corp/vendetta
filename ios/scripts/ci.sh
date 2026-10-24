@@ -5,20 +5,43 @@ OUT="$PWD/ci-out"
 rm -rf "$OUT" && mkdir -p "$OUT"
 status=0
 step() { echo "== $1" | tee -a "$OUT/summary.txt"; }
+# Run a command with a deadline; on expiry show what the toolchain is doing.
+bounded() {
+  local seconds=$1; shift
+  "$@" &
+  local pid=$!
+  ( sleep "$seconds"
+    if kill -0 "$pid" 2>/dev/null; then
+      echo "!! timed out after ${seconds}s: $*" | tee -a "$OUT/summary.txt" >&2
+      ps -axo pid,ppid,stat,etime,command | grep -i -E "xcode|simctl|simulator|xcrun|swift|launchd_sim" \
+        | grep -v grep | cut -c1-220 | head -40 >&2
+      pkill -TERM -P "$pid"; kill -TERM "$pid"
+    fi ) &
+  local watch=$!
+  wait "$pid"; local code=$?
+  kill "$watch" 2>/dev/null; wait "$watch" 2>/dev/null
+  return $code
+}
 
 step "toolchain"
-{ sw_vers; xcodebuild -version; xcrun simctl list runtimes; } > "$OUT/toolchain.txt" 2>&1
-cat "$OUT/toolchain.txt"
+{
+  echo "DEVELOPER_DIR=${DEVELOPER_DIR:-} USER=$(id -un)"
+  ls -d /Applications/Xcode*.app 2>&1
+  sw_vers
+  bounded 30 xcode-select -p
+  bounded 60 xcodebuild -version
+  bounded 180 xcrun simctl list runtimes
+} 2>&1 | tee "$OUT/toolchain.txt"
 
 step "MuxscopeKit tests"
-if swift test --package-path Packages/MuxscopeKit > "$OUT/kit.log" 2>&1; then
+if bounded 900 swift test --package-path Packages/MuxscopeKit > "$OUT/kit.log" 2>&1; then
   echo "kit: passed" | tee -a "$OUT/summary.txt"
 else
   echo "kit: FAILED" | tee -a "$OUT/summary.txt"; status=1
 fi
 tail -5 "$OUT/kit.log"
 
-UDID=$(xcrun simctl list devices available -j | /usr/bin/python3 -c '
+UDID=$(bounded 120 xcrun simctl list devices available -j | /usr/bin/python3 -c '
 import json, sys
 devices = json.load(sys.stdin)["devices"]
 best = None
@@ -38,13 +61,13 @@ if [ -z "$UDID" ]; then
   echo "no iPhone simulator available" | tee -a "$OUT/summary.txt"; exit 1
 fi
 echo "simulator: $UDID" | tee -a "$OUT/summary.txt"
-xcrun simctl boot "$UDID" 2>/dev/null || true
-xcrun simctl bootstatus "$UDID" -b > /dev/null 2>&1 || true
+bounded 120 xcrun simctl boot "$UDID" 2>/dev/null || true
+bounded 300 xcrun simctl bootstatus "$UDID" -b > /dev/null 2>&1 || true
 
 step "xcodebuild test"
 FORMAT=cat
 command -v xcbeautify > /dev/null && FORMAT="xcbeautify --disable-colored-output"
-xcodebuild test -project Muxscope.xcodeproj -scheme Muxscope \
+bounded 2400 xcodebuild test -project Muxscope.xcodeproj -scheme Muxscope \
   -destination "id=$UDID" -resultBundlePath "$OUT/tests.xcresult" \
   -derivedDataPath "$PWD/DerivedData" CODE_SIGNING_ALLOWED=NO \
   > "$OUT/xcodebuild-raw.log" 2>&1
@@ -72,4 +95,11 @@ if [ -n "$APP" ]; then
   xcrun simctl ui "$UDID" appearance light
 fi
 rm -rf "$OUT/tests.xcresult"
+
+step "unsigned ipa"
+if bounded 1800 scripts/build-ipa.sh "$OUT/Muxscope.ipa" "${RUN:-}"; then
+  echo "ipa: built $(stat -f %z "$OUT/Muxscope.ipa") bytes" | tee -a "$OUT/summary.txt"
+else
+  echo "ipa: FAILED" | tee -a "$OUT/summary.txt"; status=1
+fi
 exit $status
