@@ -47,6 +47,16 @@ final class ChatStateTests: XCTestCase {
         XCTAssertEqual(state.messages["t1"]?.count, 2)
     }
 
+    func testTitlesDropProviderTerminalMarkers() {
+        func topic(_ name: String) -> Topic {
+            Topic(json: frame(#"{"id":"t","name":"\#(name)","state":"idle"}"#))!
+        }
+        XCTAssertEqual(topic("✳ Native iOS app").title(in: nil), "Native iOS app")
+        XCTAssertEqual(topic("muxscope / ⠐ Fix tests").title(in: "muxscope"), "Fix tests")
+        XCTAssertEqual(topic("🚘AUDI: Search").title(in: nil), "🚘AUDI: Search")
+        XCTAssertEqual(topic("* ").title(in: nil), "* ")
+    }
+
     func testBlankMessagesAreDroppedAndBlankEditsRemove() {
         var state = loaded()
         let blank = #"{"type":"message","seq":6,"message":{"id":"300","topic":"t1","from":"agent","ts":4000,"text":"","format":"markdown"}}"#
