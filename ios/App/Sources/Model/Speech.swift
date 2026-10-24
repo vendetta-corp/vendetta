@@ -170,11 +170,19 @@ final class VoiceMode {
     @ObservationIgnored private var loudSince: Date?
     @ObservationIgnored private var quietSince: Date?
     @ObservationIgnored private var listeningSince = Date()
+    @ObservationIgnored private var heardSince = Date()
+    /// The room's background level; nil until the first readings.
+    @ObservationIgnored private var floor: Float?
     /// The agent started on the last voice note, so its going quiet means done.
     @ObservationIgnored private var sawRunning = false
 
-    static let speechLevel: Float = 0.55
-    static let silenceLevel: Float = 0.42
+    /// Speech and pauses are judged against the room's own level, learned while
+    /// nobody speaks: phones apply gain control, so fixed levels miss both.
+    /// Levels are 0 at -50 dB and 1 at 0 dB, so 0.1 is 5 dB.
+    static let speechMargin: Float = 0.2
+    static let silenceMargin: Float = 0.1
+    /// A turn this long sends even without a pause.
+    static let longestTurn: TimeInterval = 90
     static let endSilence: TimeInterval = 1.4
     static let idleRestart: TimeInterval = 60
 
@@ -206,6 +214,9 @@ final class VoiceMode {
         case .speaking:
             speaker.stop()
             listen()
+        case .listening where heard:
+            // Done talking: send now rather than wait for the pause.
+            sendNow()
         case .listening:
             _ = recorder.finish(cancel: true)
             timer?.invalidate()
@@ -222,6 +233,7 @@ final class VoiceMode {
         heard = false
         loudSince = nil
         quietSince = nil
+        floor = nil
         listeningSince = Date()
         recorder.keepsSession = true
         Task {
@@ -242,12 +254,22 @@ final class VoiceMode {
         guard phase == .listening, recorder.phase == .recording else { return }
         let now = Date()
         let level = recorder.level
+        guard let floor else {
+            self.floor = level
+            return
+        }
         if !heard {
-            if level > Self.speechLevel {
+            if level > max(floor + Self.speechMargin, 0.3) {
                 loudSince = loudSince ?? now
-                if now.timeIntervalSince(loudSince!) > 0.25 { heard = true }
+                if now.timeIntervalSince(loudSince!) > 0.25 {
+                    heard = true
+                    heardSince = now
+                    Haptics.select()
+                }
             } else {
                 loudSince = nil
+                // Follow the room slowly; brief noises barely move it.
+                self.floor = level < floor ? floor * 0.7 + level * 0.3 : floor * 0.97 + level * 0.03
                 // A long silence restarts the recording so it never grows large.
                 if now.timeIntervalSince(listeningSince) > Self.idleRestart {
                     _ = recorder.finish(cancel: true)
@@ -256,12 +278,19 @@ final class VoiceMode {
             }
             return
         }
-        if level < Self.silenceLevel {
+        if level < floor + Self.silenceMargin {
             quietSince = quietSince ?? now
             if now.timeIntervalSince(quietSince!) > Self.endSilence { send() }
         } else {
             quietSince = nil
         }
+        if now.timeIntervalSince(heardSince) > Self.longestTurn { send() }
+    }
+
+    /// Sends what was said so far without waiting for a pause.
+    func sendNow() {
+        guard phase == .listening, recorder.elapsed >= VoiceRecorder.minDuration else { return }
+        send()
     }
 
     private func send() {
