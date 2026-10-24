@@ -130,6 +130,32 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             push(MockPlanner.shared.task(frame))
         case "schedule":
             push(MockPlanner.shared.schedule(frame))
+        case "agents":
+            let now = Date().timeIntervalSince1970 * 1000
+            let value: JSON
+            switch frame["action"].string {
+            case "history":
+                value = ["entries": [
+                    ["id": "h-1", "title": "✳ Fix flaky tests", "provider": "claude", "project": "muxscope", "exited": false,
+                     "state": "running", "updated_ms": .number(now - 60_000), "topic": "t-running"],
+                    ["id": "h-2", "title": "Refactor", "provider": "omp", "project": "muxscope", "exited": false,
+                     "state": "question", "updated_ms": .number(now - 300_000), "topic": "t-question"],
+                    ["id": "h-3", "title": "✳ Personal coach", "provider": "claude", "project": "peak-coach", "exited": true,
+                     "updated_ms": .number(now - 86_400_000)],
+                    ["id": "h-4", "title": "Tesla news research", "provider": "claude", "project": "xdealer", "exited": true,
+                     "updated_ms": .number(now - 3 * 86_400_000)],
+                ]]
+            case "projects":
+                value = ["sessions": [
+                    ["tmux_session_name": "muxscope", "cwd": "/home/me/projects/muxscope"],
+                    ["tmux_session_name": "peak-coach", "cwd": "/home/me/projects/peak-coach"],
+                    ["tmux_session_name": "shop", "cwd": "/home/me/projects/shop"],
+                    ["tmux_session_name": "dot", "cwd": "/home/me/dot"],
+                ]]
+            default:
+                value = ["ok": true]
+            }
+            push(["type": "agents_result", "request": frame["request"], "action": frame["action"], "ok": true, "value": value])
         case "narrate":
             // MUX_NARRATION names an MP3 for the mock voice service to return.
             if let path = ProcessInfo.processInfo.environment["MUX_NARRATION"],

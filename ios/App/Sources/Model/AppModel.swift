@@ -89,6 +89,16 @@ final class AppModel {
     var toast: Toast?
     private(set) var tasks: TaskList?
     private(set) var tasksLoading = false
+    private(set) var history: [HistoryEntry] = []
+    private(set) var historyError: String?
+    private(set) var projects: [ProjectSession] = []
+    /// Pinned projects and chats, kept on this device.
+    private(set) var pins: Pins = {
+        guard let data = UserDefaults.standard.object(forKey: AppModel.pinsKey) as? Data,
+            let pins = try? JSONDecoder().decode(Pins.self, from: data)
+        else { return Pins() }
+        return pins
+    }()
     private(set) var schedules: SchedulerStatus?
     private(set) var schedulesError: String?
     private(set) var schedulesLoading = false
@@ -591,6 +601,73 @@ final class AppModel {
                 if self?.tasks == nil { self?.tasks = TaskList(available: false, message: "Offline") }
             }
         }
+    }
+
+    // MARK: Agents
+
+    static let pinsKey = "pins"
+
+    func updatePins(_ change: (inout Pins) -> Void) {
+        change(&pins)
+        if let data = try? JSONEncoder().encode(pins) { UserDefaults.standard.set(data, forKey: Self.pinsKey) }
+    }
+
+    /// Live and exited conversations, as Muxscope's activity history lists them.
+    func refreshHistory() async {
+        switch await request("agents", "history") {
+        case .done(let value):
+            history = HistoryEntry.list(value)
+            historyError = nil
+        case .failed(let message), .uncertain(let message):
+            historyError = message
+        }
+    }
+
+    func refreshProjects() async {
+        if case .done(let value) = await request("agents", "projects") {
+            projects = ProjectSession.list(value)
+        }
+    }
+
+    /// Starts an agent in a project's Agents window; its chat appears once
+    /// Muxscope sees it.
+    @discardableResult
+    func startAgent(in project: ProjectSession, provider: String?) async -> Bool {
+        var args: [String: JSON] = ["project": .string(project.name), "cwd": .string(project.cwd)]
+        if let provider { args["provider"] = .string(provider) }
+        switch await request("agents", "create", .object(args), timeout: 90) {
+        case .done:
+            Haptics.success()
+            toast = Toast(text: "Starting an agent in \(project.name)")
+            return true
+        case .failed(let message):
+            Haptics.error()
+            toast = Toast(text: message, isError: true)
+        case .uncertain(let message):
+            Haptics.error()
+            toast = Toast(text: "\(message) It may have started; check the project before trying again.", isError: true)
+        }
+        return false
+    }
+
+    /// Resumes an exited conversation from history; nothing is retried.
+    @discardableResult
+    func resume(_ entry: HistoryEntry) async -> Bool {
+        switch await request("agents", "resume", ["id": .string(entry.id)], timeout: 90) {
+        case .done:
+            Haptics.success()
+            toast = Toast(text: "Resuming \(entry.title)")
+            await refreshHistory()
+            return true
+        case .failed(let message):
+            Haptics.error()
+            toast = Toast(text: message, isError: true)
+        case .uncertain(let message):
+            Haptics.error()
+            toast = Toast(text: "\(message) It may have resumed; check before trying again.", isError: true)
+        }
+        await refreshHistory()
+        return false
     }
 
     // MARK: Narration
