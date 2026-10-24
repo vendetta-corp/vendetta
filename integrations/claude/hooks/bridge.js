@@ -236,6 +236,29 @@ export class NativeBridge {
         await api.command.run({ command: 'rename', args: title });
     } catch { /* Integration failures never break native input. */ }
   }
+  // Claude titles a session from its first ordinary prompt, but never from
+  // /goal. A session whose first model prompt is a goal is named from it.
+  async goalTitle(api, e, epoch) {
+    if (e.isMeta || (e.command && e.command.name !== 'goal')) return;
+    try {
+      const id = await api.session.id();
+      const { value, version } = await api.titled.get();
+      if (value === id || !(await api.titled.set(id, version)).isSet || !e.command) return;
+      const args = e.command.args.trim();
+      if (!args) return;
+      const title = await generateTitle(api, args);
+      if (title && epoch === this.epoch) await api.command.run({ command: 'rename', args: title });
+    } catch { /* Integration failures never break native input. */ }
+  }
+  // A session that already has prompts when the mod starts keeps its name.
+  async markTitled(api) {
+    try {
+      if (await api.session.turns() === 0) return;
+      const { value, version } = await api.titled.get();
+      const id = await api.session.id();
+      if (value !== id) await api.titled.set(id, version);
+    } catch { /* Integration failures never break native input. */ }
+  }
   cancelQuestion(api, command, entry, socket) {
     const cancellation = { command, socket, turnId: this.currentTurn, toolId: entry.input.tool_use_id,
       epoch: this.epoch, abortReturned: false, completed: false, timer: null };
