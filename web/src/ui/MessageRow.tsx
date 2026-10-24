@@ -228,7 +228,7 @@ export const MessageRow = memo(function MessageRow({
     bubble = imagesOnly ? (
       <div className="bubble bubble--bare">{content}</div>
     ) : (
-      <div className={cx("bubble", owner ? "bubble--owner" : "bubble--agent", message.format === "progress" && "bubble--progress", lastInRun && "has-tail", highlighted && "is-found")}>{content}</div>
+      <div className={cx("bubble", owner ? "bubble--owner" : "bubble--agent", message.format === "progress" && "bubble--progress", lastInRun && "has-tail", !firstInRun && "is-cont", highlighted && "is-found")}>{content}</div>
     );
   }
 

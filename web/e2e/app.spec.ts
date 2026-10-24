@@ -443,3 +443,9 @@ test("names its version and build in settings", async ({ page }) => {
   await open(page, "#/settings");
   await expect(page.locator(".facts", { hasText: "Version" })).toContainText("1.0.0");
 });
+
+test("reads a schedule's history when opened straight from its address", async ({ page }) => {
+  await open(page, "#/schedule/daily-health-check");
+  await expect(page.locator(".run").first()).toBeVisible();
+  await expect(page.locator(".run--linked")).toContainText("Prompt sent");
+});

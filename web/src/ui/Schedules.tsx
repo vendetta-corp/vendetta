@@ -92,10 +92,12 @@ function Detail({ id }: { id: string }) {
       setHistoryError(undefined);
     } else setHistoryError(outcome.message);
   }, [id]);
+  const online = useApp((s) => s.link.kind === "online");
   useEffect(() => {
+    // History is read once the connection is up, and again after a reconnect.
     setRuns(undefined);
-    loadHistory();
-  }, [loadHistory]);
+    if (online) loadHistory();
+  }, [loadHistory, online]);
   const perform = async (action: string, args: Record<string, unknown>, success: string, then?: () => void) => {
     setBusy(action);
     const outcome = await store.changeSchedule(action, args, success);
@@ -143,7 +145,7 @@ function Detail({ id }: { id: string }) {
           </Button>
         </div>
       )}
-      <section className="panel">
+      <section className="panel panel--half">
         <h3>when</h3>
         <dl className="facts">
           <div>
@@ -175,7 +177,7 @@ function Detail({ id }: { id: string }) {
           </div>
         </dl>
       </section>
-      <section className="panel">
+      <section className="panel panel--half">
         <h3>agent</h3>
         <dl className="facts">
           <div>
@@ -242,7 +244,7 @@ function Detail({ id }: { id: string }) {
       {schedule.recoveryNeeded && <p className="muted small">Runs are blocked until the last one is acknowledged.</p>}
       <section className="panel">
         <h3>history</h3>
-        {runs ? runs.length ? <div className="runs">{runs.map((r) => <RunRow key={r.key} run={r} />)}</div> : <p className="muted">No runs yet.</p> : historyError ? <p className="muted">{historyError}</p> : <Spinner />}
+        {runs ? runs.length ? <div className="runs">{runs.map((r) => <RunRow key={r.key} run={r} />)}</div> : <p className="muted">No runs yet.</p> : historyError ? <p className="muted small">{historyError}</p> : <Spinner />}
       </section>
       {editing && <ScheduleEditor original={schedule} onClose={() => setEditing(false)} />}
       {confirm && <ConfirmDialog confirmation={confirm} onClose={() => setConfirm(undefined)} />}
