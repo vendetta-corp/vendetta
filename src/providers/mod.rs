@@ -365,6 +365,24 @@ pub(crate) fn tool_calls(provider: Provider, value: &Value) -> Vec<(&str, &Value
     }
 }
 
+/// The tool-call IDs a tool-result record answers.
+pub(crate) fn result_ids(provider: Provider, value: &Value) -> Vec<&str> {
+    match provider {
+        Provider::Claude => claude::result_ids(value),
+        Provider::Omp => omp::result_ids(value),
+        _ => Vec::new(),
+    }
+}
+
+/// Tool calls of a record as `(id, input)`.
+pub(crate) fn call_inputs(provider: Provider, value: &Value) -> Vec<(&str, &Value)> {
+    match provider {
+        Provider::Claude => claude::call_inputs(value),
+        Provider::Omp => omp::call_inputs(value),
+        _ => Vec::new(),
+    }
+}
+
 /// A Claude Code style line for one tool call, such as `⏺ Bash(cargo test)`.
 /// Only the most telling input field survives, as a single shortened line.
 pub(crate) fn tool_line(name: &str, input: &Value) -> String {

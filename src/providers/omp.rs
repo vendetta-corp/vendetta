@@ -447,6 +447,31 @@ pub(super) fn turn_event(value: &Value, offset: u64) -> TurnEvent {
     }
 }
 
+/// The tool call a tool-result record answers.
+pub(super) fn result_ids(value: &Value) -> Vec<&str> {
+    if !is_tool_result(value) {
+        return Vec::new();
+    }
+    value["message"]["toolCallId"]
+        .as_str()
+        .into_iter()
+        .collect()
+}
+
+/// Tool calls of an assistant record as `(id, arguments)`.
+pub(super) fn call_inputs(value: &Value) -> Vec<(&str, &Value)> {
+    if value["type"] != "message" || value["message"]["role"] != "assistant" {
+        return Vec::new();
+    }
+    value["message"]["content"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|block| block["type"] == "toolCall")
+        .filter_map(|block| Some((block["id"].as_str()?, &block["arguments"])))
+        .collect()
+}
+
 /// Tool calls of an assistant record, summarized by their stated intent when
 /// there is one.
 pub(super) fn tool_calls(value: &Value) -> Vec<(&str, &Value)> {

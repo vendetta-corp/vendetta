@@ -1195,6 +1195,20 @@ fn scan(
             result.offset += count as u64;
             continue;
         }
+        if let Some(value) = &value
+            && providers::is_tool_result(provider, value)
+            && reads_owner_upload(
+                provider,
+                path,
+                result.offset,
+                value,
+                &muxscope_protocol::notifications_directory(),
+            )
+        {
+            // The owner sent this image; showing it back to them is only noise.
+            result.offset += count as u64;
+            continue;
+        }
         if let Some(ParsedMessage { message, is_final }) = parse_message(
             provider,
             value.as_ref(),
@@ -1300,6 +1314,73 @@ fn scan(
         result.line_hash = None;
     }
     Ok(Some(result))
+}
+
+/// How far before a tool result its call is looked for.
+const CALL_LOOKBACK_BYTES: u64 = 4 * 1024 * 1024;
+
+/// Whether a tool result answers a call that read one of the owner's own
+/// uploads, which messaging keeps beside its state as `messaging-*.media`.
+/// The call is found by ID in a bounded window before the result; one that
+/// cannot be found counts as not an upload.
+fn reads_owner_upload(
+    provider: Provider,
+    path: &Path,
+    offset: u64,
+    value: &Value,
+    notifications: &Path,
+) -> bool {
+    let ids = providers::result_ids(provider, value);
+    if ids.is_empty() {
+        return false;
+    }
+    let start = offset.saturating_sub(CALL_LOOKBACK_BYTES);
+    let mut window = Vec::new();
+    let read = File::open(path).and_then(|mut file| {
+        file.seek(SeekFrom::Start(start))?;
+        file.take(offset - start).read_to_end(&mut window)
+    });
+    if read.is_err() {
+        return false;
+    }
+    // A window that starts mid-record drops its first, partial line.
+    let lines = window.split(|byte| *byte == b'\n');
+    let lines: Vec<&[u8]> = if start == 0 {
+        lines.collect()
+    } else {
+        lines.skip(1).collect()
+    };
+    for line in lines.into_iter().rev() {
+        let Ok(record) = serde_json::from_slice::<Value>(line) else {
+            continue;
+        };
+        let calls = providers::call_inputs(provider, &record);
+        if let Some((_, input)) = calls.iter().find(|(id, _)| ids.contains(id)) {
+            return ["file_path", "path"]
+                .iter()
+                .filter_map(|key| input[*key].as_str())
+                .any(|file| owner_upload(file, notifications));
+        }
+    }
+    false
+}
+
+fn owner_upload(file: &str, notifications: &Path) -> bool {
+    let Ok(file) = fs::canonicalize(file) else {
+        return false;
+    };
+    let Some(folder) = file.parent() else {
+        return false;
+    };
+    let named = folder
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.starts_with("messaging-") && name.ends_with(".media"));
+    named
+        && folder
+            .parent()
+            .zip(fs::canonicalize(notifications).ok())
+            .is_some_and(|(parent, state)| parent == state)
 }
 
 // Tool-result images share cursor delivery, but never final-answer references.
@@ -4479,6 +4560,77 @@ mod tests {
         .unwrap();
         assert_eq!(end.cursor, result.cursor);
         assert!(end.messages.is_empty());
+    }
+
+    #[test]
+    fn images_read_back_from_owner_uploads_are_recognized_by_their_call() {
+        let dir = tempfile::tempdir().unwrap();
+        let notifications = dir.path().join("notifications");
+        let media = notifications.join("messaging-app-native-owner.media");
+        fs::create_dir_all(&media).unwrap();
+        let upload = media.join("image-1.jpg");
+        let other = dir.path().join("chart.png");
+        fs::write(&upload, b"x").unwrap();
+        fs::write(&other, b"x").unwrap();
+        let transcript = dir.path().join("t.jsonl");
+        let mut text = String::new();
+        for (id, file) in [("own", &upload), ("other", &other)] {
+            text += &format!(
+                "{}\n",
+                json!({"type":"assistant","message":{"role":"assistant","content":[
+                    {"type":"tool_use","id":id,"name":"Read","input":{"file_path":file}}]}})
+            );
+        }
+        fs::write(&transcript, &text).unwrap();
+        let offset = text.len() as u64;
+        let result = |id: &str| {
+            json!({"type":"user","message":{"role":"user","content":[
+                {"type":"tool_result","tool_use_id":id,"content":[{"type":"image"}]}]}})
+        };
+        let claude = Provider::Claude;
+        assert!(reads_owner_upload(
+            claude,
+            &transcript,
+            offset,
+            &result("own"),
+            &notifications
+        ));
+        assert!(!reads_owner_upload(
+            claude,
+            &transcript,
+            offset,
+            &result("other"),
+            &notifications
+        ));
+        assert!(!reads_owner_upload(
+            claude,
+            &transcript,
+            offset,
+            &result("missing"),
+            &notifications
+        ));
+        // A folder that only looks like an upload folder elsewhere is not one.
+        assert!(!reads_owner_upload(
+            claude,
+            &transcript,
+            offset,
+            &result("own"),
+            dir.path()
+        ));
+
+        let omp = dir.path().join("omp.jsonl");
+        let call = json!({"type":"message","message":{"role":"assistant","content":[
+            {"type":"toolCall","id":"c1","name":"read","arguments":{"path":upload}}]}});
+        fs::write(&omp, format!("{call}\n")).unwrap();
+        let answer = json!({"type":"message","message":{"role":"toolResult","toolCallId":"c1","content":[]}});
+        let end = fs::metadata(&omp).unwrap().len();
+        assert!(reads_owner_upload(
+            Provider::Omp,
+            &omp,
+            end,
+            &answer,
+            &notifications
+        ));
     }
 
     #[test]

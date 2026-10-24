@@ -407,6 +407,31 @@ pub(super) fn progress_blocks(value: &Value) -> Option<ProgressBlocks<'_>> {
     })
 }
 
+/// Tool-use IDs a tool-result record answers.
+pub(super) fn result_ids(value: &Value) -> Vec<&str> {
+    value["message"]["content"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|block| tool_block(block))
+        .filter_map(|block| block["tool_use_id"].as_str())
+        .collect()
+}
+
+/// Tool calls of an assistant record as `(id, input)`.
+pub(super) fn call_inputs(value: &Value) -> Vec<(&str, &Value)> {
+    if value["type"] != "assistant" {
+        return Vec::new();
+    }
+    value["message"]["content"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|block| block["type"] == "tool_use")
+        .filter_map(|block| Some((block["id"].as_str()?, &block["input"])))
+        .collect()
+}
+
 /// The root agent's tool calls; a subagent's stay with the subagent.
 pub(super) fn tool_calls(value: &Value) -> Vec<(&str, &Value)> {
     if !(root(value) && value["type"] == "assistant" && value["message"]["role"] == "assistant") {
