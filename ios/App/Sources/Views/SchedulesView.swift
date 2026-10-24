@@ -334,7 +334,21 @@ struct ScheduleDetailView: View {
                     if runs.isEmpty {
                         Text("No runs yet.").foregroundStyle(.secondary)
                     }
-                    ForEach(runs) { RunRow(run: $0) }
+                    ForEach(runs) { run in
+                        if let topic = run.topic, model.state.topics[topic] != nil {
+                            Button { model.show(.topic(topic)) } label: {
+                                HStack {
+                                    RunRow(run: run)
+                                    Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+                                        .foregroundStyle(.tertiary)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityHint("Opens the chat this run started")
+                        } else {
+                            RunRow(run: run)
+                        }
+                    }
                 } else if let historyError {
                     Text(historyError).foregroundStyle(.secondary)
                 } else {

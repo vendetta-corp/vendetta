@@ -751,7 +751,11 @@ struct EntryChip: View {
                         if let time = entry.time {
                             Text(time.formatted(Date.FormatStyle(timeZone: TimeZone(identifier: zone) ?? .current).hour().minute()))
                         }
-                        Text(entry.kind == .deadline ? "Due" : "Start")
+                        if let from = entry.carriedFrom {
+                            Text("Planned \(HubTimeText.describe(from))")
+                        } else {
+                            Text(entry.kind == .deadline ? "Due" : "Start")
+                        }
                     }
                     .font(.caption2).foregroundStyle(color)
                 }

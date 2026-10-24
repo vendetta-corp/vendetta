@@ -134,7 +134,7 @@ final class PlannerTests: XCTestCase {
         let runs = ScheduleRun.list([
             "history": [
                 ["id": "daily", "occurrence": "minute:1", "status": "succeeded", "started_ms": 1000, "finished_ms": 2000,
-                 "receipt": ["tmux_session": "w"]],
+                 "receipt": ["tmux_session": "w"], "topic": "t7"],
                 ["id": "daily", "occurrence": "manual:3", "status": "uncertain", "started_ms": 3000],
             ]
         ])
@@ -143,6 +143,8 @@ final class PlannerTests: XCTestCase {
         XCTAssertTrue(runs[0].manual)
         XCTAssertEqual(runs[0].status.label, "Outcome unknown")
         XCTAssertEqual(runs[1].tmuxSession, "w")
+        XCTAssertEqual(runs[1].topic, "t7")
+        XCTAssertNil(runs[0].topic)
     }
 
     func testCronMatchesTheSchedulerRules() throws {
@@ -224,9 +226,17 @@ final class PlannerTests: XCTestCase {
             PersonalTask(id: "d", hash: "h", title: "Someday"),
         ], timezone: athens)
         let day = date("2026-10-26T10:00:00Z")
-        let agenda = list.agenda(on: day)
+        let before = date("2026-10-20T10:00:00Z")
+        let agenda = list.agenda(on: day, now: before)
         XCTAssertEqual(agenda.map(\.id), ["b-deadline", "c-start", "a-start"])
         XCTAssertNil(agenda[0].time)
-        XCTAssertEqual(list.load(from: date("2026-10-25T12:00:00Z"), days: 3), [0, 3, 1])
+        XCTAssertEqual(list.load(from: date("2026-10-25T12:00:00Z"), days: 3, now: before), [0, 3, 1])
+        // Two days later, the unfinished starts of the 26th show on today instead.
+        let later = date("2026-10-28T09:00:00Z")
+        let today = list.agenda(on: later, now: later)
+        XCTAssertEqual(today.map(\.id), ["a-start", "c-start"])
+        XCTAssertEqual(today[0].carriedFrom?.start, date("2026-10-26T07:30:00Z"))
+        XCTAssertNil(today[0].time)
+        XCTAssertFalse(list.agenda(on: day, now: later).contains { $0.kind == .start }, "no longer on the past day")
     }
 }

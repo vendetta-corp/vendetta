@@ -283,13 +283,17 @@ public struct AgendaEntry: Equatable, Sendable, Identifiable {
     public var kind: Kind
     /// Nil for a whole-day date.
     public var time: Date?
+    /// A start that has passed without the task being done shows on today,
+    /// carrying the date it was planned for. The task itself is unchanged.
+    public var carriedFrom: HubTime?
 
     public var id: String { "\(task.id)-\(kind.rawValue)" }
 
-    public init(task: PersonalTask, kind: Kind, time: Date?) {
+    public init(task: PersonalTask, kind: Kind, time: Date?, carriedFrom: HubTime? = nil) {
         self.task = task
         self.kind = kind
         self.time = time
+        self.carriedFrom = carriedFrom
     }
 }
 
@@ -298,12 +302,22 @@ extension TaskList {
 
     /// The tasks on the day containing `day`, in the hub's time zone: whole-day
     /// dates first, then timed ones in order.
-    public func agenda(on day: Date) -> [AgendaEntry] {
+    public func agenda(on day: Date, now: Date = Date()) -> [AgendaEntry] {
         let calendar = self.calendar
         var entries: [AgendaEntry] = []
+        let today = calendar.isDate(day, inSameDayAs: now)
+        let todayStart = calendar.startOfDay(for: now)
         for task in tasks {
+            // Active tasks whose start day has passed move up to today.
+            if today, let scheduled = task.scheduled, let start = scheduled.start,
+                calendar.startOfDay(for: start) < todayStart
+            {
+                entries.append(AgendaEntry(task: task, kind: .start, time: nil, carriedFrom: scheduled))
+            }
             for (kind, time) in [(AgendaEntry.Kind.start, task.scheduled), (.deadline, task.deadline)] {
                 guard let time, let start = time.start else { continue }
+                // A passed start has moved to today and leaves its old day.
+                if kind == .start, calendar.startOfDay(for: start) < todayStart { continue }
                 // A whole day is a date in its own zone; compare dates, not instants.
                 if case .day(let date, _) = time {
                     if date == Self.dateString(day, calendar) {
@@ -325,11 +339,11 @@ extension TaskList {
     }
 
     /// How many entries fall on each of `count` days from the day of `start`.
-    public func load(from start: Date, days count: Int) -> [Int] {
+    public func load(from start: Date, days count: Int, now: Date = Date()) -> [Int] {
         let calendar = self.calendar
         let first = calendar.startOfDay(for: start)
         return (0..<count).map { offset in
-            calendar.date(byAdding: .day, value: offset, to: first).map { agenda(on: $0).count } ?? 0
+            calendar.date(byAdding: .day, value: offset, to: first).map { agenda(on: $0, now: now).count } ?? 0
         }
     }
 
