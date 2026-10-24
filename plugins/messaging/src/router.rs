@@ -4245,12 +4245,6 @@ impl Router {
         if photo_count > 10 {
             return self.rejected_input(update, "The input and references exceed ten photos. Nothing was submitted; no file fallback was used.");
         }
-        if update.media_group_id.is_some()
-            && photo_count > 0
-            && !current.provider().is_some_and(Provider::has_native_images)
-        {
-            return self.rejected_input(update, "Native album images are unsupported by this agent. Nothing was submitted; no file fallback was used.");
-        }
         for photo in std::iter::once(update)
             .chain(&update.album)
             .flat_map(|member| {
@@ -13834,6 +13828,52 @@ mod tests {
             let state = fs::read_to_string(directory.path().join("state.json")).unwrap();
             assert!(!state.contains("caption-") && !state.contains("reference caption"));
         }
+    }
+
+    #[test]
+    fn albums_for_agents_without_native_images_arrive_as_ordered_private_files() {
+        let (_directory, harness, mut router) = platform_fixture("running", true);
+        harness.lock().agents[0]["provider"] = json!("claude");
+        router.tick().unwrap();
+        let destination = router.state.topics[0].destination.clone().unwrap();
+        for sequence in 1..=3 {
+            let mut bytes = image_bytes();
+            bytes.push(sequence as u8);
+            harness
+                .lock()
+                .photos
+                .insert(format!("image-{sequence}"), bytes);
+        }
+        for sequence in (1..=3).rev() {
+            router
+                .collect_album(&photo_album_member(sequence, destination.clone()))
+                .unwrap();
+        }
+        quiet_album(&mut router);
+        router.finish_albums().unwrap();
+        let h = harness.lock();
+        let sent: Vec<_> = h
+            .calls
+            .iter()
+            .filter(|(name, _)| matches!(name.as_str(), "send_image" | "send_message"))
+            .collect();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].0, "send_message", "never a native batch");
+        let prompt = sent[0].1["text"].as_str().unwrap();
+        assert_eq!(prompt.matches("private local image file").count(), 3);
+        for sequence in 1..3 {
+            assert!(
+                prompt.find(&format!("\"caption-{sequence}\"")).unwrap()
+                    < prompt
+                        .find(&format!("\"caption-{}\"", sequence + 1))
+                        .unwrap()
+            );
+        }
+        assert!(
+            h.acknowledgments
+                .iter()
+                .all(|(_, _, outcome)| *outcome == InputOutcome::Accepted)
+        );
     }
 
     #[test]
