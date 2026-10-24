@@ -8,6 +8,9 @@ struct QuestionCardView: View {
     let card: QuestionCard
     let message: Message
     @State private var pending: String?
+    /// Multi-select ticks the router has acknowledged only with a toast; it
+    /// keeps its buttons live instead of redrawing the card.
+    @State private var toggled: Set<String> = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -31,8 +34,15 @@ struct QuestionCardView: View {
             }
             VStack(spacing: 8) {
                 ForEach(card.options) { option in
-                    OptionRow(option: option, multi: card.multi, busy: pending != nil) {
-                        tap(option.button)
+                    let ticked = option.selected != toggled.contains(option.button.data)
+                    OptionRow(option: option, selected: ticked, multi: card.multi, busy: pending != nil) {
+                        if card.multi {
+                            Haptics.select()
+                            toggled.formSymmetricDifference([option.button.data])
+                            model.press(option.button, on: message)
+                        } else {
+                            tap(option.button)
+                        }
                     }
                 }
             }
@@ -47,8 +57,14 @@ struct QuestionCardView: View {
         .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Color.orange.opacity(0.35), lineWidth: 1))
         .frame(maxWidth: 420, alignment: .leading)
-        .onChange(of: message.text) { _, _ in pending = nil }
-        .onChange(of: message.buttons) { _, _ in pending = nil }
+        .onChange(of: message.text) { _, _ in
+            pending = nil
+            toggled = []
+        }
+        .onChange(of: message.buttons) { _, _ in
+            pending = nil
+            toggled = []
+        }
         .accessibilityIdentifier("question-card")
         .onAppear { if message.edited == nil { Haptics.attention() } }
     }
@@ -56,11 +72,17 @@ struct QuestionCardView: View {
     private func tap(_ button: Choice) {
         pending = button.data
         model.press(button, on: message)
+        // A press the router answers only with a toast must not lock the card.
+        Task {
+            try? await Task.sleep(nanoseconds: 8_000_000_000)
+            if pending == button.data { pending = nil }
+        }
     }
 }
 
 struct OptionRow: View {
     let option: QuestionCard.Option
+    var selected: Bool
     var multi: Bool
     var busy: Bool
     var action: () -> Void
@@ -69,10 +91,10 @@ struct OptionRow: View {
         Button(action: action) {
             HStack(alignment: .top, spacing: 10) {
                 Image(systemName: multi
-                    ? (option.selected ? "checkmark.square.fill" : "square")
-                    : (option.selected ? "largecircle.fill.circle" : "circle"))
+                    ? (selected ? "checkmark.square.fill" : "square")
+                    : (selected ? "largecircle.fill.circle" : "circle"))
                     .font(.title3)
-                    .foregroundStyle(option.selected ? Color.accentColor : Color.secondary)
+                    .foregroundStyle(selected ? Color.accentColor : Color.secondary)
                 VStack(alignment: .leading, spacing: 3) {
                     AdaptiveStack(spacing: 6) {
                         Text(option.label).font(.body.weight(.medium)).multilineTextAlignment(.leading)
@@ -102,7 +124,7 @@ struct OptionRow: View {
         .opacity(busy ? 0.6 : 1)
         .accessibilityIdentifier("option-\(option.number)")
         .accessibilityLabel(option.label)
-        .accessibilityAddTraits(option.selected ? .isSelected : [])
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
