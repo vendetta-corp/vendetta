@@ -196,6 +196,32 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
 
     public var isHistory: Bool { history == true }
 
+    /// How the chat shows this message. Progress whose text marks separate
+    /// responses (U+2029) becomes one agent message per response, like the
+    /// agent's own interface, followed by the progress status and plan.
+    public var displayed: [Message] {
+        guard format == .progress, text.contains("\u{2029}") else { return [self] }
+        var shown: [Message] = []
+        for (index, part) in text.components(separatedBy: "\u{2029}").enumerated() {
+            let part = part.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !part.isEmpty else { continue }
+            var response = self
+            response.id = "\(id)~\(index)"
+            response.text = part
+            response.format = .markdown
+            response.footer = nil
+            response.buttons = []
+            shown.append(response)
+        }
+        var status = self
+        status.text = ""
+        shown.append(status)
+        return shown
+    }
+
+    /// A progress status with nothing left to show once its turn is over.
+    public var isBareStatus: Bool { format == .progress && text.isEmpty && footer == nil }
+
     public init(
         id: String, topic: String?, from: Sender, ts: Int64, kind: MessageKind = .text,
         text: String, format: MessageFormat = .plain, bold: [[Int]] = [], footer: Styled? = nil,
