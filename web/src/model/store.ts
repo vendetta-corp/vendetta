@@ -1,0 +1,866 @@
+// The app's model: one connection, the synchronized chat state, and every
+// action the screens take. Components read it through `useApp`.
+import { useSyncExternalStore } from "react";
+import * as chat from "../kit/chatState";
+import { displayName } from "../kit/chatState";
+import { type Blob as WireBlob, type Choice, type Message, type MessageKind, isBlank, parseMessage, preview } from "../kit/models";
+import { type SchedulerStatus, parseStatus } from "../kit/schedules";
+import { type HistoryEntry, type Pins, type ProjectSession, parseHistory, parseProjects, uniqueProjects } from "../kit/support";
+import { type TaskChange, type TaskList, changeArgs } from "../kit/tasks";
+import type { VoiceNote } from "./recorder";
+import { type Credentials, type LinkState, Session } from "./session";
+import { Speaker, VoiceMode } from "./speech";
+import { BlobCache, base64ToBlob, blobToBase64, credentials, persistence, readLocal, writeLocal } from "./storage";
+
+export type Route =
+  | { kind: "home" }
+  | { kind: "topic"; topic?: string }
+  | { kind: "tasks" }
+  | { kind: "schedules" }
+  | { kind: "schedule"; id: string }
+  | { kind: "history" }
+  | { kind: "settings" };
+
+export function routePath(route: Route): string {
+  switch (route.kind) {
+    case "home":
+      return "";
+    case "topic":
+      return route.topic ? `topic/${encodeURIComponent(route.topic)}` : "root";
+    case "schedule":
+      return `schedule/${encodeURIComponent(route.id)}`;
+    default:
+      return route.kind;
+  }
+}
+
+export function parseRoute(hash: string): Route {
+  const [head, ...rest] = hash.replace(/^#\/?/, "").split("/");
+  const tail = decodeURIComponent(rest.join("/"));
+  switch (head) {
+    case "topic":
+      return tail ? { kind: "topic", topic: tail } : { kind: "home" };
+    case "root":
+      return { kind: "topic" };
+    case "tasks":
+    case "schedules":
+    case "history":
+    case "settings":
+      return { kind: head };
+    case "schedule":
+      return tail ? { kind: "schedule", id: tail } : { kind: "schedules" };
+    default:
+      return { kind: "home" };
+  }
+}
+
+/** An attachment prepared for upload. */
+export interface Outgoing {
+  kind: "photo" | "voice" | "document";
+  mime: string;
+  data: Blob;
+  fileName?: string;
+  duration?: number;
+}
+
+export type RequestOutcome = { kind: "done"; value: unknown } | { kind: "failed"; message: string } | { kind: "uncertain"; message: string };
+
+export interface Toast {
+  id: number;
+  text: string;
+  error: boolean;
+}
+
+/** A read-only router command whose reply the app shows in a sheet, never the chat. */
+export interface Inspection {
+  token: number;
+  kind: "status" | "terminal";
+  topic?: string;
+  clientId: string;
+  /** The server ID of the command; its reply follows it. */
+  command?: number;
+  reply?: Message;
+  failed?: string;
+}
+
+export const TERMINAL_PREFIX = "Terminal snapshot";
+
+type Listener = () => void;
+
+let toastSeq = 0;
+let inspectionSeq = 0;
+
+export class AppStore {
+  state: chat.ChatState = chat.emptyState();
+  link: LinkState = { kind: "idle" };
+  server?: string;
+  hasCredentials = false;
+  loaded = false;
+  route: Route = parseRoute(location.hash);
+  toast?: Toast;
+  tasks?: TaskList;
+  tasksLoading = false;
+  schedules?: SchedulerStatus;
+  schedulesError?: string;
+  schedulesLoading = false;
+  projects?: ProjectSession[];
+  history?: HistoryEntry[];
+  historyError?: string;
+  historyLoading = false;
+  pairingError?: string;
+  inspection?: Inspection;
+  voiceMode?: VoiceMode;
+  readonly speaker = new Speaker();
+  readonly blobs = new BlobCache();
+  drafts: Record<string, string> = readLocal("drafts", {});
+  collapsed: string[] = readLocal("collapsed", []);
+  collapsedProjects: string[] = readLocal("collapsedProjects", []);
+  pins: Pins = readLocal("pins", { projects: [], chats: [] });
+  notificationsEnabled: boolean = readLocal("notifications", false);
+  appearance: "system" | "light" | "dark" = readLocal("appearance", "system");
+  /** Text a page or action asked to put into a chat's message box. */
+  composerInsert?: { topic?: string; text: string; seq: number };
+  /** Bumped on every change so `useApp` selectors re-run. */
+  version = 0;
+
+  private listeners = new Set<Listener>();
+  private session?: Session;
+  private saveTimer?: ReturnType<typeof setTimeout>;
+  private requests = new Map<string, { resolve: (o: RequestOutcome) => void; timer: ReturnType<typeof setTimeout> }>();
+  private blobWaiters = new Map<string, ((url: string | undefined) => void)[]>();
+  private localUploads = new Map<string, Outgoing[]>();
+  private suppressed = new Set<string>();
+  private foreground = document.visibilityState === "visible" && document.hasFocus();
+
+  constructor() {
+    this.speaker.onChange = () => this.changed();
+    this.speaker.narrate = (text) => this.narrate(text);
+    this.speaker.serverRewrites = () => this.state.narrationRewrite;
+    const stored = credentials.load();
+    if (stored) {
+      this.server = stored.server;
+      this.hasCredentials = true;
+    }
+    persistence.load().then((saved) => {
+      if (saved && this.state.epoch === "") this.state = saved;
+      this.loaded = true;
+      this.changed();
+      this.start();
+    });
+    window.addEventListener("hashchange", () => {
+      this.route = parseRoute(location.hash);
+      this.sendPresence();
+      if (this.route.kind === "topic") this.markRead(this.route.topic);
+      this.changed();
+    });
+    const focus = () => this.setForeground(document.visibilityState === "visible" && document.hasFocus());
+    document.addEventListener("visibilitychange", focus);
+    window.addEventListener("focus", focus);
+    window.addEventListener("blur", focus);
+    window.addEventListener("online", () => this.reconnectNow());
+    window.addEventListener("pagehide", () => this.flush());
+  }
+
+  subscribe = (listener: Listener) => {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  };
+
+  changed() {
+    this.version++;
+    for (const listener of this.listeners) listener();
+  }
+
+  // MARK: Navigation
+
+  show(route: Route) {
+    if (route.kind === "topic" && route.topic && !this.state.topics[route.topic]) return;
+    const path = "#/" + routePath(route);
+    if (location.hash !== path) location.hash = path;
+  }
+
+  get viewingTopic(): string | undefined | null {
+    return this.route.kind === "topic" ? this.route.topic : null;
+  }
+
+  isViewing(topic?: string): boolean {
+    return this.foreground && this.route.kind === "topic" && this.route.topic === topic;
+  }
+
+  // MARK: Connection
+
+  start() {
+    const stored = credentials.load();
+    if (this.session || !stored) return;
+    this.connect(stored.server, { kind: "token", token: stored.token });
+  }
+
+  pair(url: string, code: string, deviceName: string) {
+    this.pairingError = undefined;
+    this.session?.stop();
+    this.session = undefined;
+    this.server = url;
+    this.connect(url, { kind: "pairing", code, deviceName });
+    this.changed();
+  }
+
+  private connect(url: string, creds: Credentials) {
+    const session = new Session({
+      url,
+      credentials: creds,
+      resume: () => ({ epoch: this.state.epoch, seq: this.state.seq }),
+      onFrame: (frame) => this.handle(frame),
+      onState: (state) => this.linkChanged(state),
+    });
+    this.session = session;
+    session.start();
+  }
+
+  reconnectNow() {
+    if (!this.session) this.start();
+    else this.session.nudge();
+  }
+
+  async unpair() {
+    this.session?.stop();
+    this.session = undefined;
+    credentials.clear();
+    await persistence.clear();
+    await this.blobs.clear();
+    this.state = chat.emptyState();
+    this.tasks = undefined;
+    this.schedules = undefined;
+    this.history = undefined;
+    this.projects = undefined;
+    this.endVoiceMode();
+    this.speaker.stop();
+    this.drafts = {};
+    this.collapsed = [];
+    writeLocal("drafts", null);
+    writeLocal("collapsed", null);
+    this.server = undefined;
+    this.hasCredentials = false;
+    this.link = { kind: "idle" };
+    location.hash = "#/";
+    this.updateBadge();
+    this.changed();
+  }
+
+  private linkChanged(state: LinkState) {
+    this.link = state;
+    if (state.kind !== "online") {
+      // Replies to fetches and requests on the old connection will not arrive.
+      for (const id of [...this.blobWaiters.keys()]) this.failFetch(id);
+      for (const id of [...this.requests.keys()]) this.settle(id, { kind: "uncertain", message: "The connection dropped before Muxscope replied." });
+    }
+    if (state.kind === "online") this.sendPresence();
+    if (state.kind === "refused") {
+      if (state.code === "pairing" || !this.hasCredentials) {
+        this.pairingError = state.message;
+        this.session = undefined;
+      } else {
+        this.showToast(state.message, true);
+      }
+    }
+    this.changed();
+  }
+
+  private handle(frame: Record<string, unknown>) {
+    this.observeInspection(frame);
+    const [next, effects] = chat.apply(this.state, frame);
+    this.state = next;
+    this.applySuppression();
+    if (frame.type === "message") {
+      const message = frame.message as Record<string, unknown>;
+      const client = typeof message?.client_id === "string" ? message.client_id : undefined;
+      const uploads = client ? this.localUploads.get(client) : undefined;
+      if (message?.from === "owner" && client && uploads) {
+        // Our own uploads are cached under their server IDs without a download.
+        const ids = ((message.blobs as { id: string }[] | undefined) ?? (message.blob ? [message.blob as { id: string }] : [])).map((b) => b.id);
+        ids.forEach((id, index) => uploads[index] && this.blobs.store(id, uploads[index].data));
+        this.localUploads.delete(client);
+      }
+    }
+    for (const effect of effects) {
+      switch (effect.type) {
+        case "paired":
+          if (this.server) {
+            credentials.save({ server: this.server, token: effect.token, device: effect.device });
+            this.hasCredentials = true;
+          }
+          break;
+        case "rejected":
+          if (effect.code !== "unauthorized" && effect.code !== "pairing") this.showToast(effect.message, true);
+          break;
+        case "toast":
+          this.showToast(effect.text);
+          break;
+        case "sendFailed":
+          this.showToast(effect.message, true);
+          break;
+        case "incoming":
+          this.voiceMode?.received(effect.message);
+          if (this.isViewing(effect.message.topic)) this.markRead(effect.message.topic);
+          else this.notify(effect.message);
+          break;
+        case "blob": {
+          const url = this.blobs.store(effect.id, base64ToBlob(effect.data, effect.mime));
+          this.blobWaiters.get(effect.id)?.forEach((resolve) => resolve(url));
+          this.blobWaiters.delete(effect.id);
+          break;
+        }
+        case "tasks":
+          this.tasks = effect.list;
+          this.tasksLoading = false;
+          break;
+        case "requestFailed":
+          if (effect.request === "fetch") {
+            // The server no longer holds this attachment.
+            for (const id of [...this.blobWaiters.keys()]) if (!this.blobs.url(id)) this.failFetch(id);
+          } else if (effect.request === "tasks") {
+            this.tasksLoading = false;
+            this.tasks = { available: false, message: effect.message, tasks: [], timezone: "UTC", pending: 0 };
+          } else {
+            this.showToast(effect.message, true);
+          }
+          break;
+        case "result": {
+          const r = effect.result;
+          const message = r.message ?? "Request failed";
+          this.settle(r.request, r.ok ? { kind: "done", value: r.value } : r.uncertain ? { kind: "uncertain", message } : { kind: "failed", message });
+          break;
+        }
+        default:
+          break;
+      }
+    }
+    const voice = this.voiceMode;
+    if (voice?.topic) {
+      const state = this.state.topics[voice.topic]?.state;
+      if (state) voice.agentState(state);
+    }
+    this.updateBadge();
+    this.scheduleSave();
+    this.changed();
+  }
+
+  private scheduleSave() {
+    clearTimeout(this.saveTimer);
+    this.saveTimer = setTimeout(() => persistence.save(this.state), 800);
+  }
+
+  flush() {
+    clearTimeout(this.saveTimer);
+    persistence.save(this.state);
+  }
+
+  private sendFrame(frame: unknown): boolean {
+    return this.session?.send(frame) ?? false;
+  }
+
+  get isOnline(): boolean {
+    return this.link.kind === "online";
+  }
+
+  // MARK: Sending
+
+  send(text: string, topic?: string, replyTo?: string, attachments: Outgoing[] = []) {
+    const trimmed = text.trim();
+    if (!trimmed && !attachments.length) return;
+    const clientId = crypto.randomUUID();
+    let kind: MessageKind = "text";
+    if (attachments.length === 1) kind = attachments[0].kind === "photo" ? "image" : attachments[0].kind;
+    else if (attachments.length > 1) kind = "album";
+    const local: WireBlob[] = attachments.map((a, index) => {
+      const id = `local-${clientId}-${index}`;
+      this.blobs.store(id, a.data);
+      return { id, mime: a.mime, size: a.data.size, fileName: a.fileName, duration: a.duration };
+    });
+    this.state = chat.addOutgoing(this.state, { clientId, topic, text: trimmed, kind, blobs: local, replyTo });
+    if (attachments.length) this.localUploads.set(clientId, attachments);
+    this.changed();
+    (async () => {
+      const frame: Record<string, unknown> = { type: "send", client_id: clientId, topic: topic ?? null };
+      if (trimmed) frame.text = trimmed;
+      if (replyTo) frame.reply_to = replyTo;
+      if (attachments.length) {
+        frame.attachments = await Promise.all(
+          attachments.map(async (a) => {
+            const value: Record<string, unknown> = { kind: a.kind, mime: a.mime, data: await blobToBase64(a.data) };
+            if (a.fileName) value.file_name = a.fileName;
+            if (a.duration !== undefined) value.duration = a.duration;
+            return value;
+          }),
+        );
+      }
+      if (!this.sendFrame(frame)) this.failLocal(clientId, "Offline. Not sent.");
+    })();
+    this.scheduleSave();
+  }
+
+  sendVoice(topic: string | undefined, note: VoiceNote, replyTo?: string) {
+    this.send("", topic, replyTo, [{ kind: "voice", mime: note.mime, data: note.data, fileName: note.fileName, duration: note.duration }]);
+  }
+
+  private failLocal(clientId: string, message: string) {
+    this.state = chat.apply(this.state, { type: "send_failed", client_id: clientId, message })[0];
+    this.changed();
+  }
+
+  /** Resend a failed message as a new message; the old one is discarded. */
+  resend(message: Message) {
+    if (message.delivery !== "failed" || !message.clientId) return;
+    const attachments = this.localUploads.get(message.clientId) ?? [];
+    this.state = chat.discard(this.state, message.clientId);
+    this.localUploads.delete(message.clientId);
+    this.send(message.text, message.topic, message.replyTo, attachments);
+  }
+
+  discard(message: Message) {
+    if (!message.clientId) return;
+    this.state = chat.discard(this.state, message.clientId);
+    this.localUploads.delete(message.clientId);
+    this.scheduleSave();
+    this.changed();
+  }
+
+  press(button: Choice, message: Message) {
+    const sent = this.sendFrame({ type: "press", topic: message.topic ?? null, message: message.id, data: button.data });
+    if (!sent) this.showToast("Offline. Choice not sent.", true);
+  }
+
+  // MARK: Inspection
+
+  inspect(kind: Inspection["kind"], topic?: string) {
+    const request: Inspection = { token: ++inspectionSeq, kind, topic, clientId: crypto.randomUUID() };
+    this.inspection = request;
+    // The request and its reply belong to the sheet, never the chat.
+    this.suppressed.add(request.clientId);
+    this.changed();
+    const sent = this.sendFrame({ type: "send", client_id: request.clientId, topic: topic ?? null, text: kind === "status" ? "/status" : "/read" });
+    if (!sent) {
+      this.inspectionFailed(request.token, "Offline");
+      return;
+    }
+    setTimeout(() => this.inspectionFailed(request.token, "No reply from Muxscope"), 15_000);
+  }
+
+  closeInspection() {
+    this.inspection = undefined;
+    this.changed();
+  }
+
+  private inspectionFailed(token: number, message: string) {
+    if (this.inspection?.token !== token || this.inspection.reply) return;
+    this.inspection = { ...this.inspection, failed: message };
+    this.changed();
+  }
+
+  /** Captures the router's reply to a pending inspection. */
+  private observeInspection(frame: Record<string, unknown>) {
+    const request = this.inspection;
+    if (!request || request.reply || request.failed) return;
+    if (frame.type === "sent" && frame.client_id === request.clientId) {
+      this.inspection = { ...request, command: Number(frame.id) };
+    } else if (frame.type === "send_failed" && frame.client_id === request.clientId) {
+      this.inspection = { ...request, failed: typeof frame.message === "string" ? frame.message : "Not sent" };
+    } else if (frame.type === "message" && request.command) {
+      const message = parseMessage(frame.message);
+      if (!message || message.from !== "agent" || message.topic !== request.topic || Number(message.id) <= request.command || isBlank(message)) return;
+      // Only the exact snapshot reply; anything else stays an ordinary message.
+      if (request.kind === "terminal" && !message.text.startsWith(TERMINAL_PREFIX)) return;
+      this.suppressed.add(message.id);
+      this.inspection = { ...request, reply: message };
+    }
+  }
+
+  private applySuppression() {
+    if (!this.suppressed.size) return;
+    const hidden = this.suppressed;
+    const matches = (m: Message) => hidden.has(m.id) || (!!m.clientId && hidden.has(m.clientId));
+    for (const topic of [undefined, ...Object.keys(this.state.topics)]) {
+      this.state = chat.removeWhere(this.state, topic, matches);
+    }
+  }
+
+  // MARK: Local preferences
+
+  isCollapsed(id: string) {
+    return this.collapsed.includes(id);
+  }
+
+  toggleCollapsed(id: string) {
+    this.collapsed = this.collapsed.includes(id) ? this.collapsed.filter((x) => x !== id) : [...this.collapsed, id].slice(-1000);
+    writeLocal("collapsed", this.collapsed);
+    this.changed();
+  }
+
+  draft(topic?: string): string {
+    return this.drafts[chat.key(topic)] ?? "";
+  }
+
+  setDraft(text: string, topic?: string) {
+    const k = chat.key(topic);
+    const value = text.trim() ? text : undefined;
+    if (this.drafts[k] === value) return;
+    const drafts = { ...this.drafts };
+    if (value) drafts[k] = value;
+    else delete drafts[k];
+    this.drafts = drafts;
+    writeLocal("drafts", drafts);
+    this.changed();
+  }
+
+  toggleProject(name: string) {
+    this.collapsedProjects = this.collapsedProjects.includes(name) ? this.collapsedProjects.filter((x) => x !== name) : [...this.collapsedProjects, name].sort();
+    writeLocal("collapsedProjects", this.collapsedProjects);
+    this.changed();
+  }
+
+  setAppearance(value: "system" | "light" | "dark") {
+    this.appearance = value;
+    writeLocal("appearance", value === "system" ? null : value);
+    if (value === "system") delete document.documentElement.dataset.mode;
+    else document.documentElement.dataset.mode = value;
+    this.changed();
+  }
+
+  /** Fills a chat's message box without sending; the owner still decides. */
+  insertIntoComposer(topic: string | undefined, text: string) {
+    this.composerInsert = { topic, text, seq: (this.composerInsert?.seq ?? 0) + 1 };
+    if (!this.isViewing(topic)) this.show({ kind: "topic", topic });
+    this.changed();
+  }
+
+  setPins(pins: Pins) {
+    this.pins = pins;
+    writeLocal("pins", pins);
+    this.changed();
+  }
+
+  pinProject(name: string, pinned: boolean) {
+    const projects = this.pins.projects.filter((p) => p !== name);
+    this.setPins({ ...this.pins, projects: pinned ? [...projects, name] : projects });
+  }
+
+  pinChat(topic: string, pinned: boolean) {
+    const chats = this.pins.chats.filter((t) => t !== topic);
+    this.setPins({ ...this.pins, chats: pinned ? [...chats, topic] : chats });
+  }
+
+  // MARK: Reading, presence, and attention
+
+  markRead(topic?: string) {
+    const [next, upto] = chat.markAllRead(this.state, topic);
+    if (upto === undefined) return;
+    this.state = next;
+    this.sendFrame({ type: "read", topic: topic ?? null, upto: String(upto) });
+    this.updateBadge();
+    this.scheduleSave();
+    this.changed();
+  }
+
+  private setForeground(value: boolean) {
+    if (value === this.foreground) return;
+    this.foreground = value;
+    this.sendPresence();
+    if (value) {
+      this.reconnectNow();
+      if (this.route.kind === "topic") this.markRead(this.route.topic);
+    } else this.flush();
+  }
+
+  /** Only a focused, visible tab counts as looking: a background tab must not silence the phone. */
+  sendPresence() {
+    const frame: Record<string, unknown> = { type: "presence", foreground: this.foreground };
+    if (this.route.kind === "topic") frame.topic = this.route.topic ?? null;
+    this.sendFrame(frame);
+  }
+
+  private updateBadge() {
+    const count = chat.totalUnread(this.state);
+    document.title = count ? `(${count}) Muxscope` : "Muxscope";
+    const nav = navigator as Navigator & { setAppBadge?: (n: number) => Promise<void>; clearAppBadge?: () => Promise<void> };
+    if (count) nav.setAppBadge?.(count).catch(() => {});
+    else nav.clearAppBadge?.().catch(() => {});
+  }
+
+  async enableNotifications(): Promise<NotificationPermission | "unsupported"> {
+    if (!("Notification" in window)) return "unsupported";
+    const permission = Notification.permission === "default" ? await Notification.requestPermission() : Notification.permission;
+    this.notificationsEnabled = permission === "granted";
+    writeLocal("notifications", this.notificationsEnabled);
+    this.changed();
+    return permission;
+  }
+
+  disableNotifications() {
+    this.notificationsEnabled = false;
+    writeLocal("notifications", false);
+    this.changed();
+  }
+
+  private notify(message: Message) {
+    if (!this.notificationsEnabled || !("Notification" in window) || Notification.permission !== "granted") return;
+    if (message.topic && !this.state.topics[message.topic]) return;
+    const title = message.topic && this.state.topics[message.topic]?.master ? "Master" : displayName(this.state, message.topic);
+    const n = new Notification(title, { body: preview(message) || "New message", tag: `muxscope-${message.topic ?? "root"}` });
+    n.onclick = () => {
+      window.focus();
+      this.show({ kind: "topic", topic: message.topic });
+      n.close();
+    };
+  }
+
+  showToast(text: string, error = false) {
+    const toast = { id: ++toastSeq, text, error };
+    this.toast = toast;
+    this.changed();
+    setTimeout(() => {
+      if (this.toast?.id === toast.id) {
+        this.toast = undefined;
+        this.changed();
+      }
+    }, 2800);
+  }
+
+  dismissToast() {
+    this.toast = undefined;
+    this.changed();
+  }
+
+  // MARK: Attachments
+
+  /** The object URL of an attachment, downloading it once when needed. */
+  async blobUrl(id: string): Promise<string | undefined> {
+    const cached = this.blobs.url(id) ?? (await this.blobs.load(id));
+    if (cached) return cached;
+    if (!this.isOnline) return undefined;
+    return new Promise((resolve) => {
+      const waiting = this.blobWaiters.get(id);
+      if (waiting) {
+        waiting.push(resolve);
+        return;
+      }
+      this.blobWaiters.set(id, [resolve]);
+      if (!this.sendFrame({ type: "fetch", blob: id })) {
+        this.failFetch(id);
+        return;
+      }
+      // A reply lost to a reconnect must not leave a spinner forever.
+      setTimeout(() => this.failFetch(id), 20_000);
+    });
+  }
+
+  private failFetch(id: string) {
+    this.blobWaiters.get(id)?.forEach((resolve) => resolve(undefined));
+    this.blobWaiters.delete(id);
+  }
+
+  // MARK: Requests
+
+  /** Sends a frame under a fresh request ID and waits for its own reply. Nothing is ever resent. */
+  request(fields: Record<string, unknown>, timeout = 45): Promise<RequestOutcome> {
+    const id = crypto.randomUUID();
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => this.settle(id, { kind: "uncertain", message: "Muxscope did not reply in time." }), timeout * 1000);
+      this.requests.set(id, { resolve, timer });
+      if (!this.sendFrame({ ...fields, request: id })) this.settle(id, { kind: "failed", message: "Offline. Nothing was sent." });
+    });
+  }
+
+  call(kind: string, action: string, args?: unknown, timeout = 45): Promise<RequestOutcome> {
+    const frame: Record<string, unknown> = { type: kind, action };
+    if (args !== undefined) frame.args = args;
+    return this.request(frame, timeout);
+  }
+
+  private settle(id: string, outcome: RequestOutcome) {
+    const pending = this.requests.get(id);
+    if (!pending) return;
+    clearTimeout(pending.timer);
+    this.requests.delete(id);
+    pending.resolve(outcome);
+  }
+
+  // MARK: Narration and voice mode
+
+  async narrate(text: string): Promise<Blob | undefined> {
+    if (!this.state.narration) return undefined;
+    const outcome = await this.request({ type: "narrate", text }, 90);
+    if (outcome.kind !== "done") return undefined;
+    const value = outcome.value as { data?: string; mime?: string };
+    return value.data ? base64ToBlob(value.data, value.mime ?? "audio/mpeg") : undefined;
+  }
+
+  startVoiceMode(topic?: string) {
+    this.voiceMode?.end();
+    const mode = new VoiceMode(
+      topic,
+      {
+        sendVoice: (t, note) => this.sendVoice(t, note),
+        agentState: (t) => (t ? this.state.topics[t]?.state : undefined),
+        toast: (text, error) => this.showToast(text, error),
+      },
+      this.speaker,
+    );
+    mode.onChange = () => this.changed();
+    this.voiceMode = mode;
+    mode.start();
+    this.changed();
+  }
+
+  endVoiceMode() {
+    this.voiceMode?.end();
+    this.voiceMode = undefined;
+    this.changed();
+  }
+
+  /** Master's chat: the newest live Master topic. */
+  get masterTopic(): string | undefined {
+    return chat.tree(this.state).master?.id;
+  }
+
+  // MARK: Tasks
+
+  refreshTasks() {
+    this.tasksLoading = true;
+    this.changed();
+    if (!this.sendFrame({ type: "tasks" })) {
+      this.tasksLoading = false;
+      this.tasks ??= { available: false, message: "Offline", tasks: [], timezone: "UTC", pending: 0 };
+      this.changed();
+    }
+  }
+
+  /**
+   * Applies one task edit and returns the hub's result with the task's new hash.
+   * A conflict means it changed elsewhere; either way the list is reread, never retried.
+   */
+  async changeTask(change: TaskChange, success?: string): Promise<Record<string, unknown> | undefined> {
+    const outcome = await this.call("task", "mutate", changeArgs(change));
+    let applied: Record<string, unknown> | undefined;
+    if (outcome.kind === "done") {
+      applied = (outcome.value as Record<string, unknown>) ?? {};
+      if (success) this.showToast(success);
+    } else if (outcome.kind === "failed") {
+      const conflict = outcome.message.includes("expected_hash") || outcome.message.includes("conflict");
+      this.showToast(conflict ? "This task changed elsewhere. Showing the latest version." : outcome.message, true);
+    } else {
+      this.showToast(`${outcome.message} The change may or may not be saved; showing the latest.`, true);
+    }
+    this.refreshTasks();
+    return applied;
+  }
+
+  // MARK: Schedules
+
+  async refreshSchedules() {
+    this.schedulesLoading = true;
+    this.changed();
+    const outcome = await this.call("schedule", "list");
+    this.schedulesLoading = false;
+    if (outcome.kind === "done") {
+      this.schedules = parseStatus(outcome.value);
+      this.schedulesError = undefined;
+    } else {
+      this.schedulesError = outcome.message;
+    }
+    this.changed();
+  }
+
+  /** A schedule change; the list is reread afterwards whatever happened. */
+  async changeSchedule(action: string, args: unknown, success?: string): Promise<RequestOutcome> {
+    const outcome = await this.call("schedule", action, args, action === "run" ? 200 : 45);
+    if (outcome.kind === "done") {
+      if (success) this.showToast(success);
+    } else if (outcome.kind === "failed") {
+      this.showToast(outcome.message, true);
+    } else {
+      this.showToast(`${outcome.message} Check the schedule's history before trying again.`, true);
+    }
+    this.refreshSchedules();
+    return outcome;
+  }
+
+  // MARK: Queue
+
+  /** One change to a chat's queue; the server's `queue` event updates the view. */
+  async queue(action: string, topic: string, fields: { id?: string; text?: string; index?: number } = {}): Promise<boolean> {
+    const outcome = await this.request({ type: "queue", action, topic, ...fields });
+    if (outcome.kind === "done") return true;
+    this.showToast(outcome.message, true);
+    return false;
+  }
+
+  /** Queues messages a server restart dropped again, or forgets them. */
+  async restoreDropped(topic: string, again: boolean) {
+    const items = this.state.droppedQueues[topic] ?? [];
+    const droppedQueues = { ...this.state.droppedQueues };
+    delete droppedQueues[topic];
+    this.state = { ...this.state, droppedQueues };
+    this.scheduleSave();
+    this.changed();
+    if (!again) return;
+    for (const item of items) await this.queue("add", topic, { text: item.text });
+  }
+
+  // MARK: Agents
+
+  async refreshProjects(): Promise<void> {
+    const outcome = await this.call("agents", "projects");
+    if (outcome.kind === "done") this.projects = uniqueProjects(parseProjects(outcome.value));
+    else this.showToast(outcome.message, true);
+    this.changed();
+  }
+
+  async refreshHistory(): Promise<void> {
+    this.historyLoading = true;
+    this.changed();
+    const outcome = await this.call("agents", "history");
+    this.historyLoading = false;
+    if (outcome.kind === "done") {
+      this.history = parseHistory(outcome.value);
+      this.historyError = undefined;
+    } else {
+      this.historyError = outcome.message;
+    }
+    this.changed();
+  }
+
+  /** Starts a new agent in a project's Agents window. Launches are never retried. */
+  async createAgent(args: { project: string; cwd: string; provider?: string }): Promise<RequestOutcome> {
+    const payload: Record<string, unknown> = { project: args.project, cwd: args.cwd };
+    if (args.provider) payload.provider = args.provider;
+    const outcome = await this.call("agents", "create", payload, 60);
+    if (outcome.kind === "done") this.showToast(`Starting an agent in ${args.project}`);
+    else if (outcome.kind === "failed") this.showToast(outcome.message, true);
+    else this.showToast(`${outcome.message} The agent may have started; check the list before trying again.`, true);
+    return outcome;
+  }
+
+  /** Resumes an exited conversation from history. Launches are never retried. */
+  async resumeAgent(entry: HistoryEntry): Promise<RequestOutcome> {
+    const outcome = await this.call("agents", "resume", { id: entry.id }, 60);
+    if (outcome.kind === "done") this.showToast(`Resuming ${entry.title || "the conversation"}`);
+    else if (outcome.kind === "failed") this.showToast(outcome.message, true);
+    else this.showToast(`${outcome.message} It may be resuming; check the list before trying again.`, true);
+    this.refreshHistory();
+    return outcome;
+  }
+}
+
+export const store = new AppStore();
+
+/** Re-renders when the selected value changes; selectors must return stable values. */
+export function useApp<T>(select: (store: AppStore) => T): T {
+  return useSyncExternalStore(store.subscribe, () => select(store));
+}
+
+/** Re-renders on any change, for components that read many fields. */
+export function useVersion(): AppStore {
+  useSyncExternalStore(store.subscribe, () => store.version);
+  return store;
+}

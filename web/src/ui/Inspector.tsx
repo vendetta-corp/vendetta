@@ -1,0 +1,246 @@
+// The agent beside its chat on wide screens: status, terminal, plan, queue,
+// and photos. Narrow screens show status and terminal in a dialog.
+import { AudioLines, Eye, Info, ListOrdered, RotateCw, SquareTerminal, StopCircle } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { displayName } from "../kit/chatState";
+import { displayed, images, isStatus, stateLabel } from "../kit/models";
+import { planSummary } from "../kit/question";
+import { formatMoment } from "../kit/time";
+import { type Inspection, TERMINAL_PREFIX, store, useApp } from "../model/store";
+import { QueueDialog } from "./Bars";
+import { Avatar, Button, type Confirmation, ConfirmDialog, Dialog, Spinner, StateDot, cx, useBlobUrl } from "./common";
+import { Gallery } from "./Media";
+import { PlanView } from "./MessageRow";
+
+/** A read-only copy of an agent's terminal screen. */
+export function TerminalView({ text }: { text: string }) {
+  const screen = text.startsWith(TERMINAL_PREFIX) && text.includes("\n") ? text.slice(text.indexOf("\n") + 1) : text;
+  const ref = useRef<HTMLPreElement>(null);
+  useEffect(() => {
+    if (ref.current) ref.current.scrollTop = ref.current.scrollHeight;
+  }, [screen]);
+  return (
+    <div className="terminal">
+      <p className="terminal__note">
+        <Eye size={13} aria-hidden /> Read-only snapshot of the agent's screen
+      </p>
+      <pre ref={ref} tabIndex={0} aria-label="Terminal snapshot">
+        {screen}
+      </pre>
+    </div>
+  );
+}
+
+function InspectionBody({ inspection }: { inspection: Inspection }) {
+  const topic = useApp((s) => (inspection.topic ? s.state.topics[inspection.topic] : undefined));
+  if (inspection.reply) {
+    return inspection.kind === "terminal" ? (
+      <TerminalView text={inspection.reply.text} />
+    ) : (
+      <div className="status-reply">
+        {topic && (
+          <p className="status-reply__state">
+            <StateDot state={topic.state} size={10} /> {stateLabel[topic.state]}
+          </p>
+        )}
+        <p className="plain">{inspection.reply.text}</p>
+      </div>
+    );
+  }
+  if (inspection.failed) {
+    return (
+      <div className="inspection-state">
+        <p>{inspection.failed}</p>
+        <Button size="sm" onClick={() => store.inspect(inspection.kind, inspection.topic)}>
+          Try again
+        </Button>
+      </div>
+    );
+  }
+  return (
+    <div className="inspection-state" role="status">
+      <Spinner /> Asking Muxscope
+    </div>
+  );
+}
+
+export function InspectionDialog() {
+  const inspection = useApp((s) => s.inspection);
+  if (!inspection) return null;
+  return (
+    <Dialog
+      title={inspection.kind === "status" ? "status" : "terminal"}
+      onClose={() => store.closeInspection()}
+      wide={inspection.kind === "terminal"}
+      footer={
+        <Button size="sm" icon={<RotateCw size={14} />} onClick={() => store.inspect(inspection.kind, inspection.topic)} disabled={!inspection.reply && !inspection.failed}>
+          Refresh
+        </Button>
+      }
+    >
+      <InspectionBody inspection={inspection} />
+    </Dialog>
+  );
+}
+
+function Thumb({ id, onOpen }: { id: string; onOpen: () => void }) {
+  const { url } = useBlobUrl(id);
+  return (
+    <button type="button" className="thumb" onClick={onOpen} disabled={!url} aria-label="Open photo">
+      {url ? <img src={url} alt="" loading="lazy" /> : <Spinner size={14} />}
+    </button>
+  );
+}
+
+export function Inspector({ topic }: { topic?: string }) {
+  const info = useApp((s) => (topic ? s.state.topics[topic] : undefined));
+  const list = useApp((s) => s.state.messages[topic ?? ""]);
+  const project = useApp((s) => (info?.group ? s.state.groups[info.group]?.name : undefined));
+  const name = useApp((s) => (info?.master ? "Master" : displayName(s.state, topic)));
+  const inspection = useApp((s) => s.inspection);
+  const queue = useApp((s) => (topic ? s.state.queues[topic] : undefined));
+  const [queueOpen, setQueueOpen] = useState(false);
+  const [viewing, setViewing] = useState<string | null>(null);
+  const [confirm, setConfirm] = useState<Confirmation>();
+  const gallery = useMemo(() => (list ?? []).flatMap(images), [list]);
+  const status = useMemo(() => {
+    if (info?.state !== "running") return undefined;
+    const expanded = (list ?? []).slice(-20).flatMap(displayed);
+    return [...expanded].reverse().find(isStatus)?.footer;
+  }, [list, info?.state]);
+  const plan = status ? planSummary(status.text) : undefined;
+  const mine = inspection && inspection.topic === topic ? inspection : undefined;
+  const latest = list?.[list.length - 1];
+
+  if (!topic || !info) {
+    return (
+      <aside className="inspector" aria-label="Details">
+        <div className="inspector__card">
+          <Avatar name="Muxscope" size={44} />
+          <div>
+            <h2>muxscope</h2>
+            <p className="muted small">The root chat takes Muxscope's own commands.</p>
+          </div>
+        </div>
+      </aside>
+    );
+  }
+  return (
+    <aside className="inspector" aria-label={`About ${name}`}>
+      <div className="inspector__card">
+        <Avatar name={name} master={info.master} state={info.state} size={48} />
+        <div className="inspector__who">
+          <h2>{name}</h2>
+          <p className="muted small">{project ?? (info.master ? "Your personal agent" : "No project")}</p>
+        </div>
+      </div>
+      <dl className="facts">
+        <div>
+          <dt>State</dt>
+          <dd className={cx("state-text", `tone-${info.state}`)}>
+            <StateDot state={info.state} size={8} /> {stateLabel[info.state]}
+          </dd>
+        </div>
+        {latest && (
+          <div>
+            <dt>Last message</dt>
+            <dd className="num">{formatMoment(new Date(latest.ts))}</dd>
+          </div>
+        )}
+        {queue && (
+          <div>
+            <dt>Queued</dt>
+            <dd className="num">{queue.items.length}</dd>
+          </div>
+        )}
+      </dl>
+      <div className="inspector__actions">
+        <Button size="sm" icon={<Info size={15} />} onClick={() => store.inspect("status", topic)} pressed={mine?.kind === "status"}>
+          Status
+        </Button>
+        <Button size="sm" icon={<SquareTerminal size={15} />} onClick={() => store.inspect("terminal", topic)} pressed={mine?.kind === "terminal"}>
+          Terminal
+        </Button>
+        <Button size="sm" icon={<AudioLines size={15} />} onClick={() => store.startVoiceMode(topic)}>
+          Voice
+        </Button>
+        {info.state !== "exited" && (
+          <Button
+            size="sm"
+            variant="ghost"
+            icon={<StopCircle size={15} />}
+            onClick={() =>
+              setConfirm({
+                title: "Stop this agent?",
+                message: "The agent process exits; its conversation is kept and resumes with your next prompt or from History.",
+                confirm: "Stop agent",
+                danger: true,
+                onConfirm: () => store.send("/stop", topic),
+              })
+            }
+          >
+            Stop
+          </Button>
+        )}
+      </div>
+      {mine && (
+        <section className="inspector__section">
+          <header>
+            <h3>{mine.kind === "status" ? "status" : "terminal"}</h3>
+            <Button variant="ghost" size="sm" label="Refresh" icon={<RotateCw size={14} />} onClick={() => store.inspect(mine.kind, topic)} disabled={!mine.reply && !mine.failed} />
+            <Button variant="ghost" size="sm" label="Close" icon={<span aria-hidden>×</span>} onClick={() => store.closeInspection()} />
+          </header>
+          <InspectionBody inspection={mine} />
+        </section>
+      )}
+      {plan && (
+        <section className="inspector__section">
+          <header>
+            <h3>plan</h3>
+          </header>
+          <PlanView plan={plan} />
+        </section>
+      )}
+      {queue && (
+        <section className="inspector__section">
+          <header>
+            <h3>queue</h3>
+            <Button variant="ghost" size="sm" icon={<ListOrdered size={14} />} onClick={() => setQueueOpen(true)}>
+              Edit
+            </Button>
+          </header>
+          {queue.items.length ? (
+            <ol className="inspector__queue">
+              {queue.items.map((item) => (
+                <li key={item.id}>{item.text}</li>
+              ))}
+            </ol>
+          ) : (
+            <p className="muted small">{queue.paused ? "Paused." : "Sending the last queued message."}</p>
+          )}
+        </section>
+      )}
+      <section className="inspector__section">
+        <header>
+          <h3>photos</h3>
+          <span className="muted small num">{gallery.length || ""}</span>
+        </header>
+        {gallery.length ? (
+          <div className="thumbs">
+            {gallery
+              .slice(-12)
+              .reverse()
+              .map((blob) => (
+                <Thumb key={blob.id} id={blob.id} onOpen={() => setViewing(blob.id)} />
+              ))}
+          </div>
+        ) : (
+          <p className="muted small">Images sent in this chat appear here.</p>
+        )}
+      </section>
+      {queueOpen && <QueueDialog topic={topic} onClose={() => setQueueOpen(false)} />}
+      {viewing && <Gallery images={gallery} start={viewing} onClose={() => setViewing(null)} />}
+      {confirm && <ConfirmDialog confirmation={confirm} onClose={() => setConfirm(undefined)} />}
+    </aside>
+  );
+}

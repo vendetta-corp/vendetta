@@ -1,0 +1,555 @@
+// Muxscope's native schedules. Failed or uncertain runs block a schedule until
+// the owner checks the agent and acknowledges; nothing is retried.
+import { AlertTriangle, ArrowRight, CircleHelp, Clock, FastForward, Folder, OctagonX, Pencil, Play, Plus, RotateCw, Send, Trash2 } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { NEW_PROVIDERS, RESUME_PROVIDERS, type RunStatus, type Schedule, type ScheduleRun, describeCron, nextRun, once, parseCron, parseRuns, runLabel, scheduleConfig } from "../kit/schedules";
+import { formatMoment, localZone, stamp, validZone } from "../kit/time";
+import { store, useApp } from "../model/store";
+import { Button, type Confirmation, ConfirmDialog, Dialog, Empty, Segmented, Spinner, Switch, cx } from "./common";
+
+function when(date: Date): string {
+  return formatMoment(date);
+}
+
+function timing(schedule: Schedule): string {
+  if (schedule.cron) return `${describeCron(schedule.cron) ?? `Cron ${schedule.cron}`} (${schedule.timezone || "UTC"})`;
+  const at = once(schedule);
+  return at ? `Once, ${when(at)}` : schedule.at ?? "";
+}
+
+function OutcomeLabel({ status, at }: { status: RunStatus; at?: Date }) {
+  const icon =
+    status === "succeeded" || status === "submitted" ? <Send size={12} /> : status === "suppressed" ? <FastForward size={12} /> : status === "failed" ? <OctagonX size={12} /> : status === "uncertain" ? <CircleHelp size={12} /> : null;
+  return (
+    <span className={cx("outcome", `outcome--${status}`)}>
+      {icon} {runLabel(status)}
+      {at && <span className="muted"> {when(at)}</span>}
+    </span>
+  );
+}
+
+function ScheduleRow({ schedule, selected }: { schedule: Schedule; selected: boolean }) {
+  const next = nextRun(schedule);
+  return (
+    <a className={cx("schedule-row", selected && "is-selected")} href={`#/schedule/${encodeURIComponent(schedule.id)}`} aria-current={selected ? "page" : undefined}>
+      <span className="schedule-row__title">
+        {schedule.recoveryNeeded && <AlertTriangle size={14} className="tone-ask-text" aria-label="Needs attention" />}
+        {schedule.id}
+      </span>
+      <span className="schedule-row__timing">{timing(schedule)}</span>
+      <span className="schedule-row__details">
+        {next && (
+          <span className="detail">
+            <Clock size={12} aria-hidden /> {when(next)}
+          </span>
+        )}
+        {schedule.lastOutcome && <OutcomeLabel status={schedule.lastOutcome.status} at={schedule.lastOutcome.at} />}
+        <span className="detail">
+          <Folder size={12} aria-hidden /> {schedule.tmuxSession}
+        </span>
+      </span>
+    </a>
+  );
+}
+
+function RunRow({ run }: { run: ScheduleRun }) {
+  const linked = useApp((s) => !!run.topic && !!s.state.topics[run.topic]);
+  const body = (
+    <>
+      <span className="run__top">
+        {!run.finished && run.status === "uncertain" ? <span className="outcome outcome--uncertain"><CircleHelp size={12} /> Started, outcome unknown</span> : <OutcomeLabel status={run.status} />}
+        <span className="muted num">{when(run.started)}</span>
+      </span>
+      <span className="run__meta muted small">
+        {run.manual && <span>Run by hand</span>}
+        {run.tmuxSession && <span>{run.tmuxSession}</span>}
+      </span>
+      {run.error && <span className="run__error">{run.error}</span>}
+    </>
+  );
+  return linked ? (
+    <a className="run run--linked" href={`#/topic/${encodeURIComponent(run.topic!)}`} title="Opens the chat this run started">
+      {body}
+      <ArrowRight size={14} className="run__go" aria-hidden />
+    </a>
+  ) : (
+    <div className="run">{body}</div>
+  );
+}
+
+function Detail({ id }: { id: string }) {
+  const schedules = useApp((s) => s.schedules);
+  const schedule = schedules?.schedules.find((s) => s.id === id);
+  const [runs, setRuns] = useState<ScheduleRun[]>();
+  const [historyError, setHistoryError] = useState<string>();
+  const [busy, setBusy] = useState<string | null>(null);
+  const [confirm, setConfirm] = useState<Confirmation>();
+  const [editing, setEditing] = useState(false);
+  const loadHistory = useCallback(async () => {
+    const outcome = await store.call("schedule", "history", { id });
+    if (outcome.kind === "done") {
+      setRuns(parseRuns(outcome.value));
+      setHistoryError(undefined);
+    } else setHistoryError(outcome.message);
+  }, [id]);
+  useEffect(() => {
+    setRuns(undefined);
+    loadHistory();
+  }, [loadHistory]);
+  const perform = async (action: string, args: Record<string, unknown>, success: string, then?: () => void) => {
+    setBusy(action);
+    const outcome = await store.changeSchedule(action, args, success);
+    setBusy(null);
+    if (outcome.kind === "done") then?.();
+    loadHistory();
+  };
+  if (!schedule) return schedules ? <Empty title="Schedule removed">It is no longer in the scheduler.</Empty> : <div className="center"><Spinner /></div>;
+  const next = nextRun(schedule);
+  const recovery = () => {
+    const outcome = schedule.lastOutcome;
+    if (!outcome) return "The last run did not finish cleanly. Check whether its prompt reached the agent.";
+    return outcome.status === "failed"
+      ? `The last run (${when(outcome.at)}) failed. Check the agent before acknowledging.`
+      : `The last run (${when(outcome.at)}) may or may not have reached the agent. Check the agent's conversation before acknowledging.`;
+  };
+  return (
+    <div className="schedule-detail">
+      <header className="schedule-detail__head">
+        <h2>{schedule.id}</h2>
+        <Button size="sm" icon={<Pencil size={14} />} onClick={() => setEditing(true)} disabled={!!busy}>
+          Edit
+        </Button>
+      </header>
+      {schedule.recoveryNeeded && (
+        <div className="notice notice--warning">
+          <strong>
+            <AlertTriangle size={15} aria-hidden /> Paused for your check
+          </strong>
+          <p>{recovery()}</p>
+          <Button
+            size="sm"
+            variant="primary"
+            disabled={!!busy}
+            onClick={() =>
+              setConfirm({
+                title: "Did you check the last run?",
+                message: "Only do this after checking the agent: did the last prompt arrive? Acknowledging never sends the old prompt again, and the current minute is skipped. A one-time schedule that already ran stays off.",
+                confirm: "Acknowledge and enable",
+                onConfirm: () => perform("enable", { id, acknowledge_uncertain: true }, "Acknowledged"),
+              })
+            }
+          >
+            I checked. Acknowledge
+          </Button>
+        </div>
+      )}
+      <section className="panel">
+        <h3>when</h3>
+        <dl className="facts">
+          <div>
+            <dt>Timing</dt>
+            <dd>{timing(schedule)}</dd>
+          </div>
+          {schedule.cron && (
+            <div>
+              <dt>Cron</dt>
+              <dd className="mono">{schedule.cron}</dd>
+            </div>
+          )}
+          {(next || schedule.consumed) && (
+            <div>
+              <dt>Next run</dt>
+              <dd>{next ? when(next) : "Already ran"}</dd>
+            </div>
+          )}
+          <div>
+            <dt>Enabled</dt>
+            <dd>
+              <Switch
+                checked={schedule.enabled}
+                label="Enabled"
+                disabled={!!busy || schedule.recoveryNeeded || schedule.consumed}
+                onChange={(on) => perform(on ? "enable" : "disable", { id }, on ? "Enabled" : "Disabled")}
+              />
+            </dd>
+          </div>
+        </dl>
+      </section>
+      <section className="panel">
+        <h3>agent</h3>
+        <dl className="facts">
+          <div>
+            <dt>Conversation</dt>
+            <dd>{schedule.isNew ? "New each time" : "Resumes one conversation"}</dd>
+          </div>
+          <div>
+            <dt>Provider</dt>
+            <dd>{schedule.provider ?? "Default"}</dd>
+          </div>
+          {schedule.sessionId && (
+            <div>
+              <dt>Session</dt>
+              <dd className="mono">{schedule.sessionId}</dd>
+            </div>
+          )}
+          <div>
+            <dt>Project</dt>
+            <dd>{schedule.tmuxSession}</dd>
+          </div>
+          <div>
+            <dt>Folder</dt>
+            <dd className="mono">{schedule.cwd}</dd>
+          </div>
+        </dl>
+      </section>
+      <section className="panel">
+        <h3>prompt</h3>
+        <p className="plain prompt-text">{schedule.prompt}</p>
+      </section>
+      <div className="row-actions">
+        <Button
+          icon={<Play size={15} />}
+          busy={busy === "run"}
+          disabled={!!busy || schedule.recoveryNeeded}
+          onClick={() =>
+            setConfirm({
+              title: `Run ${id} now?`,
+              message: "Starts or resumes the agent and sends the prompt once now, even if the schedule is off. A sent prompt means the agent received it, not that the work is done.",
+              confirm: "Run now",
+              onConfirm: () => perform("run", { id }, "Prompt sent"),
+            })
+          }
+        >
+          Run now
+        </Button>
+        <Button
+          variant="danger"
+          icon={<Trash2 size={15} />}
+          disabled={!!busy}
+          onClick={() =>
+            setConfirm({
+              title: `Delete ${id}?`,
+              message: "The schedule is removed. Its run history stays.",
+              confirm: "Delete",
+              danger: true,
+              onConfirm: () => perform("delete", { id }, "Schedule deleted", () => store.show({ kind: "schedules" })),
+            })
+          }
+        >
+          Delete
+        </Button>
+      </div>
+      {schedule.recoveryNeeded && <p className="muted small">Runs are blocked until the last one is acknowledged.</p>}
+      <section className="panel">
+        <h3>history</h3>
+        {runs ? runs.length ? <div className="runs">{runs.map((r) => <RunRow key={r.key} run={r} />)}</div> : <p className="muted">No runs yet.</p> : historyError ? <p className="muted">{historyError}</p> : <Spinner />}
+      </section>
+      {editing && <ScheduleEditor original={schedule} onClose={() => setEditing(false)} />}
+      {confirm && <ConfirmDialog confirmation={confirm} onClose={() => setConfirm(undefined)} />}
+    </div>
+  );
+}
+
+type Repeat = "daily" | "weekdays" | "weekly" | "hourly" | "custom";
+const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+/** Creates a schedule or replaces one's configuration. */
+export function ScheduleEditor({ original, onClose }: { original?: Schedule; onClose: () => void }) {
+  const groups = useApp((s) => s.state.groups);
+  const projects = Object.values(groups)
+    .map((g) => g.name)
+    .sort();
+  const pinned = !!original?.recoveryNeeded;
+  const initial = (() => {
+    const base = { repeat: "daily" as Repeat, time: "09:00", weekday: 1, cron: "0 9 * * *" };
+    const text = original?.cron;
+    if (!text) return base;
+    const f = text.split(" ");
+    const m = Number(f[0]);
+    if (f.length !== 5 || !/^\d+$/.test(f[0]) || f[2] !== "*" || f[3] !== "*") return { ...base, repeat: "custom" as Repeat, cron: text };
+    if (f[1] === "*" && f[4] === "*") return { ...base, repeat: "hourly" as Repeat, time: `00:${String(m).padStart(2, "0")}`, cron: text };
+    if (!/^\d+$/.test(f[1])) return { ...base, repeat: "custom" as Repeat, cron: text };
+    const time = `${f[1].padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+    if (f[4] === "*") return { ...base, repeat: "daily" as Repeat, time, cron: text };
+    if (f[4] === "1-5") return { ...base, repeat: "weekdays" as Repeat, time, cron: text };
+    if (/^[0-6]$/.test(f[4])) return { ...base, repeat: "weekly" as Repeat, time, weekday: Number(f[4]), cron: text };
+    return { ...base, repeat: "custom" as Repeat, cron: text };
+  })();
+  const [id, setId] = useState(original?.id ?? "");
+  const [isOnce, setOnce] = useState(!!original?.at && !original.cron);
+  const [repeat, setRepeat] = useState<Repeat>(initial.repeat);
+  const [time, setTime] = useState(initial.time);
+  const [weekday, setWeekday] = useState(initial.weekday);
+  const [cron, setCron] = useState(initial.cron);
+  const [timezone, setTimezone] = useState(original?.cron ? original.timezone ?? "" : localZone());
+  const [at, setAt] = useState(() => {
+    const d = (original && once(original)) ?? new Date(Date.now() + 3_600_000);
+    const local = new Date(d.getTime() - d.getTimezoneOffset() * 60_000);
+    return local.toISOString().slice(0, 16);
+  });
+  const [isNew, setNew] = useState(original?.isNew ?? true);
+  const [provider, setProvider] = useState(original?.provider ?? "");
+  const [sessionId, setSessionId] = useState(original?.sessionId ?? "");
+  const [cwd, setCwd] = useState(original?.cwd ?? "");
+  const [tmuxSession, setTmux] = useState(original?.tmuxSession ?? projects[0] ?? "");
+  const [prompt, setPrompt] = useState(original?.prompt ?? "");
+  const [saving, setSaving] = useState(false);
+  const [h, mi] = time.split(":").map(Number);
+  const built = repeat === "daily" ? `${mi} ${h} * * *` : repeat === "weekdays" ? `${mi} ${h} * * 1-5` : repeat === "weekly" ? `${mi} ${h} * * ${weekday}` : repeat === "hourly" ? `${mi} * * * *` : cron.trim();
+  const draft: Schedule = {
+    ...(original ?? { id: id.trim(), isNew: true, cwd: "", tmuxSession: "", prompt: "", enabled: true, recoveryNeeded: false, consumed: false }),
+    enabled: true,
+    recoveryNeeded: false,
+    cron: isOnce ? undefined : built,
+    timezone: isOnce ? undefined : timezone.trim() || undefined,
+    // Keep an unchanged one-time value exactly, so a metadata edit does not rearm it.
+    at: isOnce ? (original?.at && original && Math.abs((once(original)?.getTime() ?? 0) - new Date(at).getTime()) < 60_000 ? original.at : stamp(new Date(at))) : undefined,
+    isNew,
+    provider: provider || undefined,
+    sessionId: isNew ? undefined : sessionId.trim(),
+    sessionFile: isNew ? undefined : original?.sessionFile,
+    cwd: cwd.trim(),
+    tmuxSession: tmuxSession.trim(),
+    prompt,
+  };
+  const timingProblem = isOnce ? undefined : !parseCron(built) ? "Use five numeric fields: minute hour day month weekday." : timezone.trim() && !validZone(timezone.trim()) ? "Unknown time zone." : undefined;
+  const problem =
+    (!original && !id.trim() && "id") ||
+    timingProblem ||
+    (!prompt.trim() && "prompt") ||
+    ((!cwd.trim() || !tmuxSession.trim()) && "place") ||
+    (!isNew && (!provider || !sessionId.trim()) && "session") ||
+    (original && JSON.stringify(scheduleConfig(draft)) === JSON.stringify(scheduleConfig(original)) && "unchanged") ||
+    undefined;
+  const next = !isOnce && !timingProblem ? nextRun(draft) : undefined;
+  const save = async () => {
+    if (problem || saving) return;
+    setSaving(true);
+    const outcome = await store.changeSchedule(original ? "update" : "create", scheduleConfig(draft), original ? "Saved" : "Schedule added");
+    setSaving(false);
+    if (outcome.kind === "done") onClose();
+  };
+  const providers = isNew ? NEW_PROVIDERS : RESUME_PROVIDERS;
+  return (
+    <Dialog
+      title={original ? "edit schedule" : "new schedule"}
+      onClose={onClose}
+      dismissable={!saving}
+      wide
+      footer={
+        <>
+          <Button onClick={onClose} disabled={saving}>
+            Cancel
+          </Button>
+          <Button variant="primary" onClick={save} disabled={!!problem} busy={saving}>
+            {original ? "Save" : "Add"}
+          </Button>
+        </>
+      }
+    >
+      <form
+        className="form form--columns"
+        onSubmit={(e) => {
+          e.preventDefault();
+          save();
+        }}
+      >
+        <div className="form__column">
+          {!original && (
+            <label className="field">
+              <span className="field__label">Name</span>
+              <input value={id} onChange={(e) => setId(e.target.value)} placeholder="daily-health-check" autoComplete="off" spellCheck={false} autoFocus />
+              <span className="field__help">A unique ID.</span>
+            </label>
+          )}
+          <fieldset className="field">
+            <legend className="field__label">When</legend>
+            <Segmented
+              label="Runs"
+              value={isOnce ? "once" : "repeat"}
+              onChange={(v) => setOnce(v === "once")}
+              options={[
+                { value: "repeat", label: "Repeatedly" },
+                { value: "once", label: "Once" },
+              ]}
+            />
+            {isOnce ? (
+              <input type="datetime-local" value={at} onChange={(e) => setAt(e.target.value)} aria-label="At" />
+            ) : (
+              <>
+                <select value={repeat} onChange={(e) => setRepeat(e.target.value as Repeat)} aria-label="Repeat">
+                  <option value="daily">Every day</option>
+                  <option value="weekdays">Weekdays</option>
+                  <option value="weekly">Weekly</option>
+                  <option value="hourly">Hourly</option>
+                  <option value="custom">Custom</option>
+                </select>
+                {repeat === "weekly" && (
+                  <select value={weekday} onChange={(e) => setWeekday(Number(e.target.value))} aria-label="Day">
+                    {WEEKDAYS.map((d, i) => (
+                      <option key={d} value={i}>
+                        {d}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                {repeat === "custom" ? (
+                  <input className="mono" value={cron} onChange={(e) => setCron(e.target.value)} placeholder="Minute Hour Day Month Weekday" aria-label="Cron" spellCheck={false} />
+                ) : repeat === "hourly" ? (
+                  <label className="inline-field">
+                    At minute
+                    <input type="number" min={0} max={59} value={mi} onChange={(e) => setTime(`00:${String(Math.min(59, Math.max(0, Number(e.target.value)))).padStart(2, "0")}`)} />
+                  </label>
+                ) : (
+                  <input type="time" value={time} onChange={(e) => setTime(e.target.value)} aria-label="Time" />
+                )}
+                <input value={timezone} onChange={(e) => setTimezone(e.target.value)} placeholder="Time zone, e.g. Europe/Athens" aria-label="Time zone" spellCheck={false} />
+              </>
+            )}
+            <span className={cx("field__help", timingProblem && "is-error")}>
+              {timingProblem ?? (isOnce ? "Runs once. If the scheduler is stopped then, it runs once when it starts." : next ? `Next run: ${when(next)}. Missed runs while the scheduler is stopped are skipped.` : "")}
+            </span>
+          </fieldset>
+        </div>
+        <div className="form__column">
+          <fieldset className="field" disabled={pinned}>
+            <legend className="field__label">Agent</legend>
+            <Segmented
+              label="Conversation"
+              value={isNew ? "new" : "resume"}
+              onChange={(v) => {
+                setNew(v === "new");
+                if (v === "new" && !NEW_PROVIDERS.includes(provider)) setProvider("");
+              }}
+              options={[
+                { value: "new", label: "New each time" },
+                { value: "resume", label: "Resume one" },
+              ]}
+            />
+            <select value={provider} onChange={(e) => setProvider(e.target.value)} aria-label="Provider">
+              {isNew ? <option value="">Default provider</option> : <option value="">Choose a provider</option>}
+              {providers.map((p) => (
+                <option key={p} value={p}>
+                  {p}
+                </option>
+              ))}
+            </select>
+            {!isNew && <input className="mono" value={sessionId} onChange={(e) => setSessionId(e.target.value)} placeholder="Session ID" aria-label="Session ID" spellCheck={false} />}
+            <input list="schedule-projects" value={tmuxSession} onChange={(e) => setTmux(e.target.value)} placeholder="Project (tmux session)" aria-label="Project" spellCheck={false} />
+            <datalist id="schedule-projects">
+              {projects.map((p) => (
+                <option key={p} value={p} />
+              ))}
+            </datalist>
+            <input className="mono" value={cwd} onChange={(e) => setCwd(e.target.value)} placeholder="Folder, e.g. /home/you/projects/app" aria-label="Folder" spellCheck={false} />
+            <span className="field__help">
+              {pinned ? "The agent is locked until the uncertain run is acknowledged, so it stays with the original conversation." : "New and resumed agents open in the project's Agents window. Approvals still need you at the terminal."}
+            </span>
+          </fieldset>
+          <label className="field">
+            <span className="field__label">Prompt</span>
+            <textarea value={prompt} onChange={(e) => setPrompt(e.target.value)} rows={6} placeholder="What the agent should do" />
+          </label>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
+export function Schedules({ selected }: { selected?: string }) {
+  const status = useApp((s) => s.schedules);
+  const error = useApp((s) => s.schedulesError);
+  const loading = useApp((s) => s.schedulesLoading);
+  const online = useApp((s) => s.link.kind === "online");
+  const [creating, setCreating] = useState(false);
+  const [confirm, setConfirm] = useState<Confirmation>();
+  useEffect(() => {
+    if (online) store.refreshSchedules();
+  }, [online]);
+  const attention = status?.schedules.filter((s) => s.recoveryNeeded) ?? [];
+  const active = status?.schedules.filter((s) => !s.recoveryNeeded && s.enabled && !s.consumed) ?? [];
+  const off = status?.schedules.filter((s) => !s.recoveryNeeded && (!s.enabled || s.consumed)) ?? [];
+  return (
+    <main className="screen screen--schedules" aria-label="Schedules">
+      <header className="screen__head">
+        <h1>schedules</h1>
+        <span className="screen__spacer" />
+        <Button variant="ghost" label="Refresh" icon={loading ? <Spinner /> : <RotateCw size={16} />} onClick={() => store.refreshSchedules()} />
+        <Button variant="primary" icon={<Plus size={16} />} onClick={() => setCreating(true)} disabled={!status}>
+          New schedule
+        </Button>
+      </header>
+      <div className="screen__body screen__body--split">
+        <div className="schedules">
+          {status ? (
+            <>
+              <div className={cx("worker", status.running ? "is-running" : "is-stopped")}>
+                <span className="worker__dot" aria-hidden />
+                <div>
+                  <strong>{status.running ? "Scheduler running" : "Scheduler stopped"}</strong>
+                  {!status.running && <p className="muted small">Nothing runs automatically until it starts.</p>}
+                </div>
+                {!status.running && (
+                  <Button
+                    size="sm"
+                    onClick={() =>
+                      setConfirm({
+                        title: "Start the scheduler?",
+                        message: "Every enabled schedule will run at its time, and enabled one-time schedules that are overdue run once now.",
+                        confirm: "Start",
+                        onConfirm: () => store.changeSchedule("start", undefined, "Scheduler started"),
+                      })
+                    }
+                  >
+                    Start
+                  </Button>
+                )}
+              </div>
+              {!status.schedules.length && (
+                <Empty title="No schedules" action={<Button variant="primary" onClick={() => setCreating(true)}>New schedule</Button>}>
+                  Schedules start or resume an agent with a prompt at set times.
+                </Empty>
+              )}
+              {attention.length > 0 && (
+                <section className="schedule-group">
+                  <h2 className="tone-ask-text">needs attention</h2>
+                  <p className="muted small">A run failed or its outcome is unknown. These stay paused until you check the agent and acknowledge.</p>
+                  {attention.map((s) => (
+                    <ScheduleRow key={s.id} schedule={s} selected={s.id === selected} />
+                  ))}
+                </section>
+              )}
+              {active.length > 0 && (
+                <section className="schedule-group">
+                  <h2>active</h2>
+                  {active.map((s) => (
+                    <ScheduleRow key={s.id} schedule={s} selected={s.id === selected} />
+                  ))}
+                </section>
+              )}
+              {off.length > 0 && (
+                <section className="schedule-group">
+                  <h2>off</h2>
+                  {off.map((s) => (
+                    <ScheduleRow key={s.id} schedule={s} selected={s.id === selected} />
+                  ))}
+                </section>
+              )}
+            </>
+          ) : error ? (
+            <Empty title="Schedules unavailable" action={<Button variant="primary" onClick={() => store.refreshSchedules()}>Try again</Button>}>
+              {error}
+            </Empty>
+          ) : (
+            <div className="center">
+              <Spinner size={20} />
+            </div>
+          )}
+        </div>
+        <div className="schedules__detail">{selected ? <Detail id={selected} /> : status?.schedules.length ? <Empty title="Choose a schedule">Its timing, agent, prompt, and runs show here.</Empty> : null}</div>
+      </div>
+      {creating && <ScheduleEditor onClose={() => setCreating(false)} />}
+      {confirm && <ConfirmDialog confirmation={confirm} onClose={() => setConfirm(undefined)} />}
+    </main>
+  );
+}

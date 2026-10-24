@@ -1,0 +1,523 @@
+// A scripted app endpoint that speaks docs/app-protocol.md, for developing and
+// testing the web client without touching real agents.
+//   bun mock/server.ts [--port 8797]
+// Pair with code MOCKMOCKMOCKMOCKMOCK, or reuse token "mock-token".
+
+const port = Number(process.argv[process.argv.indexOf("--port") + 1]) || 8797;
+const TOKEN = "mock-token";
+const CODE = "MOCKMOCKMOCKMOCKMOCK";
+
+type J = Record<string, any>;
+const now = Date.now();
+const minute = 60_000;
+let nextId = 1000;
+const newId = () => String(++nextId);
+const epoch = "mock-" + now.toString(36);
+let seq = 0;
+const log: { seq: number; frame: string }[] = [];
+
+const groups = [
+  { id: "g-mux", name: "muxscope" },
+  { id: "g-shop", name: "acme-art.shop" },
+  { id: "g-coach", name: "peak-coach" },
+];
+
+const topics: Record<string, J> = {
+  master: { id: "master", name: "Master", state: "idle", group: null, master: true, read: "0", created_ms: now - 600 * minute },
+  t1: { id: "t1", name: "muxscope / ✳ Web client parity", state: "running", group: "g-mux", master: false, read: "0", created_ms: now - 90 * minute },
+  t2: { id: "t2", name: "muxscope / Fix the HUD resize", state: "question", group: "g-mux", master: false, read: "0", created_ms: now - 200 * minute },
+  t3: { id: "t3", name: "muxscope / Release notes", state: "approval", group: "g-mux", master: false, read: "0", created_ms: now - 300 * minute },
+  t4: { id: "t4", name: "acme-art.shop / Checkout copy", state: "idle", group: "g-shop", master: false, read: "0", created_ms: now - 400 * minute },
+  t5: { id: "t5", name: "acme-art.shop / Product photos", state: "idle", group: "g-shop", master: false, read: "0", created_ms: now - 500 * minute },
+};
+
+const messages: J[] = [];
+const blobs: Record<string, { mime: string; data: string; file_name?: string; duration?: number }> = {};
+const queues: Record<string, { items: { id: string; text: string }[]; sending?: string; paused: boolean }> = {};
+
+function svg(hue: number, label: string, w = 1200, h = 800): string {
+  const body = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="hsl(${hue} 45% 32%)"/><stop offset="1" stop-color="hsl(${(hue + 40) % 360} 55% 18%)"/></linearGradient></defs><rect width="100%" height="100%" fill="url(#g)"/><text x="50%" y="50%" fill="white" font-family="sans-serif" font-size="${Math.round(h / 9)}" text-anchor="middle" dominant-baseline="middle">${label}</text></svg>`;
+  return Buffer.from(body).toString("base64");
+}
+
+/** A short spoken-like tone as WAV, standing in for voice notes and narration. */
+function tone(seconds: number, freq = 220): string {
+  const rate = 16000;
+  const samples = Math.floor(rate * seconds);
+  const buffer = Buffer.alloc(44 + samples * 2);
+  buffer.write("RIFF", 0);
+  buffer.writeUInt32LE(36 + samples * 2, 4);
+  buffer.write("WAVEfmt ", 8);
+  buffer.writeUInt32LE(16, 16);
+  buffer.writeUInt16LE(1, 20);
+  buffer.writeUInt16LE(1, 22);
+  buffer.writeUInt32LE(rate, 24);
+  buffer.writeUInt32LE(rate * 2, 28);
+  buffer.writeUInt16LE(2, 32);
+  buffer.writeUInt16LE(16, 34);
+  buffer.write("data", 36);
+  buffer.writeUInt32LE(samples * 2, 40);
+  for (let i = 0; i < samples; i++) {
+    const envelope = Math.sin((Math.PI * i) / samples) * (0.6 + 0.4 * Math.sin(i / 900));
+    buffer.writeInt16LE(Math.round(Math.sin((2 * Math.PI * freq * i) / rate) * 9000 * envelope), 44 + i * 2);
+  }
+  return buffer.toString("base64");
+}
+
+function blob(mime: string, data: string, extra: J = {}): J {
+  const blobId = "b" + newId();
+  blobs[blobId] = { mime, data, file_name: extra.file_name, duration: extra.duration };
+  return { id: blobId, mime, size: Math.floor((data.length * 3) / 4), ...extra };
+}
+
+function add(message: J): J {
+  const full = { id: newId(), kind: "text", format: "markdown", ...message };
+  messages.push(full);
+  return full;
+}
+
+// History, as if read back from transcripts.
+add({ topic: "master", from: "owner", ts: now - 180 * minute, text: "What needs my attention today?", format: "plain", history: true });
+add({
+  topic: "master",
+  from: "agent",
+  ts: now - 179 * minute,
+  text: "Three things:\n\n1. **HUD resize** has a question waiting about the panel anchor.\n2. **Release notes** needs an approval in its terminal.\n3. Your *coach* check-in is due at 18:00.\n\nEverything else is idle.",
+  history: true,
+});
+add({ topic: "t1", from: "owner", ts: now - 80 * minute, text: "Build a web client with exactly the iOS app's features.", format: "plain", history: true });
+add({
+  topic: "t1",
+  from: "agent",
+  ts: now - 70 * minute,
+  text: "## Plan\n\nI read the protocol and the iOS sources. The client needs:\n\n- [x] Pairing and resume\n- [x] The chat list, grouped by project\n- [ ] Voice mode and listening\n- [ ] Tasks and schedules\n\n| Area | Status |\n|---|---|\n| Protocol | done |\n| Chat | in progress |\n| Voice | next |\n\n```ts\nexport function apply(state: ChatState, frame: unknown) {\n  // merge snapshots and events by message ID\n  return [state, []];\n}\n```\n\n> Reasoning: the server keeps messages in memory only, so the client merges by ID.\n\nSee [the protocol](https://example.com/docs/app-protocol.md) for details.",
+});
+add({ topic: "t1", from: "owner", ts: now - 12 * minute, text: "Looks good. Keep going and show me the chat first.", format: "plain", outcome: "accepted" });
+add({
+  topic: "t1",
+  from: "agent",
+  ts: now - 2 * minute,
+  text: " Reading `src/ui.rs` to match the chooser's ordering. Ported the ranking. Now wiring the composer.\n\n⏺ Bash(bun test)\n⏺ Edit(web/src/ui/Composer.tsx)",
+  format: "progress",
+  footer: { text: "Todo — 2/4 done\n────\n✓ Port the protocol state\n✓ Chat list\n▶ Composer and voice notes\n○ Tasks and schedules", bold: [] },
+});
+const photos = [blob("image/svg+xml", svg(260, "HUD before"), { width: 1200, height: 800 }), blob("image/svg+xml", svg(20, "HUD after"), { width: 1200, height: 800 })];
+add({ topic: "t2", from: "agent", ts: now - 40 * minute, kind: "image", text: "", format: "plain", blob: photos[0] });
+add({ topic: "t2", from: "agent", ts: now - 39 * minute, kind: "image", text: "", format: "plain", blob: photos[1] });
+add({ topic: "t2", from: "agent", ts: now - 38 * minute, text: "Before and after the anchor change. Which corner should the panel stick to?", format: "markdown" });
+const questionId = newId();
+messages.push({
+  id: questionId,
+  topic: "t2",
+  from: "agent",
+  ts: now - 37 * minute,
+  kind: "text",
+  format: "question",
+  text: "Question 1 of 1\nWhere should the HUD anchor?\n\nChoose one option.\n\n1. Top right (recommended)\nMatches the current layout\n\n2. Bottom right\nStays clear of tabs\n\n3. Follow the focused pane\n\nUse Other / custom to reply with your answer.\n",
+  buttons: [
+    [{ text: "1", data: "q:hud:0:pick-0:0" }],
+    [{ text: "2", data: "q:hud:0:pick-0:1" }],
+    [{ text: "3", data: "q:hud:0:pick-0:2" }],
+    [
+      { text: "Other / custom", data: "q:hud:0:custom-0" },
+      { text: "Add / edit note", data: "q:hud:0:note-0" },
+    ],
+    [{ text: "Cancel", data: "q:hud:0:cancel-0" }],
+  ],
+});
+add({ topic: "t3", from: "agent", ts: now - 25 * minute, text: "I drafted the notes and need to run `git push`; it is waiting for approval in the terminal.", format: "markdown" });
+const voice = blob("audio/wav", tone(3.2), { duration: 3 });
+add({ topic: "t4", from: "owner", ts: now - 300 * minute, kind: "voice", text: "", format: "plain", blob: voice, transcript: "Make the checkout copy shorter and friendlier.", outcome: "accepted" });
+add({ topic: "t4", from: "agent", ts: now - 290 * minute, text: "Done. The checkout now says **\"Almost yours\"** above the summary, and the button reads *Pay securely*.", format: "markdown" });
+add({ topic: "t5", from: "agent", ts: now - 480 * minute, kind: "album", text: "", format: "plain", blobs: [0, 1, 2, 3, 4].map((i) => blob("image/svg+xml", svg(i * 60, `Photo ${i + 1}`, 900, 900), { width: 900, height: 900 })) });
+add({ topic: "t5", from: "agent", ts: now - 470 * minute, kind: "document", text: "", format: "plain", blob: blob("text/plain", Buffer.from("SKU,Name\n1,Mug\n").toString("base64"), { file_name: "products.csv" }) });
+
+const tasksZone = "Europe/Athens";
+const day = (offset: number) => new Date(now + offset * 86_400_000).toLocaleDateString("en-CA", { timeZone: tasksZone });
+let tasks: J[] = [
+  { id: "task-1", hash: "h1", title: "Renew the domain", status: "open", priority: "high", deadline: { date: day(-1), zone: tasksZone } },
+  { id: "task-2", hash: "h2", title: "Coach check-in", status: "open", priority: "normal", scheduled: { instant: new Date(Math.ceil(now / 3_600_000) * 3_600_000 + 2 * 3_600_000).toISOString(), zone: tasksZone } },
+  { id: "task-3", hash: "h3", title: "Review the iOS build", status: "in_progress", priority: "normal", scheduled: { date: day(-2), zone: tasksZone } },
+  { id: "task-4", hash: "h4", title: "Call the accountant", status: "open", priority: "urgent", deadline: { instant: new Date(now + 2 * 86_400_000).toISOString(), zone: tasksZone } },
+  { id: "task-5", hash: "h5", title: "Read the Bun 2 changelog", status: "open", priority: "low" },
+  { id: "task-6", hash: "h6", title: "Plan the trip", status: "open", priority: "normal", snoozed_until: new Date(now + 3 * 86_400_000).toISOString() },
+];
+
+let schedules: J[] = [
+  { schedule: { id: "daily-health-check", cron: "0 9 * * *", timezone: tasksZone, new: true, provider: "claude", cwd: "/home/me/projects/dot", tmux_session: "dot", prompt: "Check the cluster and report anything unusual.", enabled: true }, recovery_needed: false, last_outcome: { status: "succeeded", at_ms: now - 5 * 3_600_000, occurrence: "minute:1" } },
+  { schedule: { id: "tesla-news", cron: "30 7 * * 1-5", timezone: tasksZone, new: true, cwd: "/home/me/projects/xdealer", tmux_session: "xdealer", prompt: "Research Tesla news.", enabled: true }, recovery_needed: true, last_outcome: { status: "uncertain", at_ms: now - 26 * 3_600_000, occurrence: "minute:2" } },
+  { schedule: { id: "weekly-review", at: new Date(now - 86_400_000).toISOString(), new: false, provider: "omp", session_id: "omp-123", cwd: "/home/me/projects/personal-hub", tmux_session: "personal-hub", prompt: "Weekly review.", enabled: true }, last_claimed_at: new Date(now - 86_400_000).toISOString(), recovery_needed: false },
+];
+let schedulerRunning = true;
+
+const historyEntries = (): J[] => [
+  ...Object.values(topics)
+    .filter((t) => !t.master)
+    .map((t, i) => ({ id: `history-live-${t.id}`, provider: ["claude", "codex", "omp"][i % 3], project: groups.find((g) => g.id === t.group)?.name ?? "", tab: "Agents", title: t.name.split(" / ").pop(), cwd: "/home/me/projects/x", state: t.state === "running" ? "running" : t.state === "approval" ? "approval" : "idle", activity: t.state === "running" ? "working" : "completed", detail: "", updated_ms: now - i * 7 * minute, exited: false, resumed: false, session_id: `s-${t.id}`, conversation_key: `k-${t.id}`, topic: t.id })),
+  { id: "history-coach", provider: "claude", project: "peak-coach", tab: "Agents", title: "Personal coach", cwd: "/home/me/projects/peak-coach", state: "idle", activity: "stopped", detail: "", updated_ms: now - 26 * 3_600_000, exited: true, resumed: false, session_id: "s-coach", conversation_key: "k-coach" },
+  { id: "history-old", provider: "codex", project: "acme-art.shop", tab: "Agents", title: "Old pricing experiment", cwd: "/home/me/projects/acme-art.shop", state: "idle", activity: "completed", detail: "", updated_ms: now - 5 * 86_400_000, exited: true, resumed: false, session_id: "s-old", conversation_key: "k-old" },
+];
+
+const sockets = new Set<any>();
+
+function emit(frame: J) {
+  seq += 1;
+  const text = JSON.stringify({ ...frame, seq });
+  log.push({ seq, frame: text });
+  if (log.length > 500) log.shift();
+  for (const ws of sockets) if (ws.data.authed) ws.send(text);
+}
+
+function snapshot(): J {
+  return {
+    type: "snapshot",
+    epoch,
+    seq,
+    groups,
+    topics: Object.values(topics),
+    messages,
+    root_read: "0",
+    queues: Object.entries(queues).map(([topic, q]) => ({ topic, ...q })),
+    device: "mock-web",
+    personal_hub: true,
+    narration: true,
+    narration_rewrite: true,
+  };
+}
+
+function setState(topic: string, state: string) {
+  topics[topic] = { ...topics[topic], state };
+  emit({ type: "topic", topic: topics[topic] });
+}
+
+function reply(topic: string | null, text: string, delay = 600, extra: J = {}) {
+  setTimeout(() => emit({ type: "message", message: add({ topic, from: "agent", ts: Date.now(), text, ...extra }) }), delay);
+}
+
+/** Runs a turn: running, a growing progress message with separate responses, then a final reply. */
+function turn(topic: string, prompt: string) {
+  setState(topic, "running");
+  const progress = add({ topic, from: "agent", ts: Date.now(), text: "", format: "progress", footer: { text: "Todo — 0/2 done\n▶ Look at it\n○ Answer", bold: [] } });
+  const steps = [
+    { text: " Looking at that now.", footer: "Todo — 0/2 done\n▶ Look at it\n○ Answer" },
+    { text: " Looking at that now. Found what I need.\n\n⏺ Read(src/ui.rs)", footer: "Todo — 1/2 done\n✓ Look at it\n▶ Answer" },
+  ];
+  steps.forEach((s, i) =>
+    setTimeout(() => emit({ type: "edit", message: { ...progress, text: s.text, footer: { text: s.footer, bold: [] }, edited: Date.now() } }), 700 + i * 900),
+  );
+  setTimeout(() => {
+    emit({ type: "edit", message: { ...progress, footer: { text: "Todo — 2/2 done\n✓ Look at it\n✓ Answer", bold: [] }, edited: Date.now() } });
+    emit({ type: "message", message: add({ topic, from: "agent", ts: Date.now(), text: `Here is my answer to **${prompt.slice(0, 60) || "your note"}**.\n\nIt is short, with a list:\n\n- first point\n- second point` }) });
+    setState(topic, "idle");
+    drainQueue(topic);
+  }, 700 + steps.length * 900 + 600);
+}
+
+function drainQueue(topic: string) {
+  const q = queues[topic];
+  if (!q) return;
+  if (q.sending) q.sending = undefined;
+  const item = q.items.shift();
+  if (item) {
+    q.sending = item.id;
+    setTimeout(() => {
+      emit({ type: "message", message: add({ topic, from: "owner", ts: Date.now(), text: item.text, format: "plain" }) });
+      turn(topic, item.text);
+    }, 1200);
+  }
+  if (!q.items.length && !q.sending) delete queues[topic];
+  emit({ type: "queue", topic, items: q.items, sending: q.sending ?? null, paused: q.paused });
+}
+
+function command(ws: any, topic: string | null, text: string) {
+  if (text === "/status") return reply(topic, `Working on the web client.\nState: ${topic ? topics[topic].state : "idle"}\nLast activity: 2 minutes ago`, 400, { format: "plain" });
+  if (text === "/read") return reply(topic, "Terminal snapshot\n$ bun test\n bun test v1.4.2\n\n src/kit/kit.test.ts:\n ✓ chat state (16)\n ✓ parsing (11)\n\n 33 pass\n 0 fail\n❯ ", 500, { format: "plain" });
+  if (text === "/stop" && topic) {
+    setState(topic, "exited");
+    return reply(topic, "Stopped the agent. Its conversation is saved and resumes with your next prompt.", 400, { format: "plain" });
+  }
+  if (text === "/delete" && topic) {
+    return reply(topic, "Delete this agent and its topic?", 400, {
+      format: "plain",
+      buttons: [[{ text: "Yes, delete", data: `x:${topic}:yes` }, { text: "No", data: `x:${topic}:no` }]],
+    });
+  }
+  return undefined;
+}
+
+function handle(ws: any, frame: J) {
+  switch (frame.type) {
+    case "ping":
+      return ws.send(JSON.stringify({ type: "pong" }));
+    case "send": {
+      const topic = frame.topic ?? null;
+      if (topic && !topics[topic]) return ws.send(JSON.stringify({ type: "send_failed", client_id: frame.client_id, message: "Unknown topic" }));
+      const atts = frame.attachments ?? [];
+      const kind = atts.length === 0 ? "text" : atts.length > 1 ? "album" : atts[0].kind === "photo" ? "image" : atts[0].kind;
+      const owner = add({
+        topic,
+        from: "owner",
+        ts: Date.now(),
+        kind,
+        text: frame.text ?? "",
+        format: "plain",
+        client_id: frame.client_id,
+        reply_to: frame.reply_to,
+        blobs: atts.map((a: J) => blob(a.mime, a.data, { file_name: a.file_name, duration: a.duration })),
+      });
+      ws.send(JSON.stringify({ type: "sent", client_id: frame.client_id, id: owner.id }));
+      emit({ type: "message", message: owner });
+      setTimeout(() => emit({ type: "delivered", id: owner.id }), 300);
+      if (kind === "voice") {
+        setTimeout(() => emit({ type: "edit", message: { ...owner, transcript: "This is what the voice note said, transcribed." } }), 900);
+      }
+      if (typeof frame.text === "string" && frame.text.startsWith("/")) return command(ws, topic, frame.text.trim());
+      if (topic) turn(topic, frame.text ?? "");
+      else reply(null, "The root chat takes Muxscope commands.", 500, { format: "plain" });
+      return;
+    }
+    case "press": {
+      const message = messages.find((m) => m.id === frame.message);
+      if (!message?.buttons?.flat().some((b: J) => b.data === frame.data)) {
+        return ws.send(JSON.stringify({ type: "toast", text: "That choice is no longer available" }));
+      }
+      if (frame.data.startsWith("x:")) {
+        message.buttons = [];
+        emit({ type: "buttons_cleared", topic: message.topic, id: message.id });
+        if (frame.data.endsWith(":yes")) {
+          setTimeout(() => {
+            delete topics[message.topic];
+            emit({ type: "topic_deleted", topic: message.topic });
+          }, 800);
+        } else reply(message.topic, "Kept the agent.", 300, { format: "plain" });
+        return;
+      }
+      if (frame.data.includes(":pick-") || frame.data.includes(":cancel-")) {
+        message.buttons = [];
+        emit({ type: "buttons_cleared", topic: message.topic, id: message.id });
+        ws.send(JSON.stringify({ type: "toast", text: frame.data.includes("cancel") ? "Question cancelled" : "Answer sent" }));
+        setState(message.topic, "running");
+        setTimeout(() => {
+          emit({ type: "message", message: add({ topic: message.topic, from: "agent", ts: Date.now(), text: "Thanks, anchoring it top right." }) });
+          setState(message.topic, "idle");
+        }, 1500);
+        return;
+      }
+      return ws.send(JSON.stringify({ type: "toast", text: "Reply with your answer" }));
+    }
+    case "read": {
+      if (frame.topic && topics[frame.topic]) {
+        topics[frame.topic].read = frame.upto;
+      }
+      emit({ type: "read", topic: frame.topic ?? null, upto: frame.upto });
+      return;
+    }
+    case "fetch": {
+      const b = blobs[frame.blob];
+      if (!b) return ws.send(JSON.stringify({ type: "error", code: "request", request: "fetch", message: "The attachment is no longer available" }));
+      return setTimeout(() => ws.send(JSON.stringify({ type: "blob", blob: frame.blob, ...b })), 250);
+    }
+    case "presence":
+      return;
+    case "tasks":
+      return setTimeout(() => ws.send(JSON.stringify({ type: "tasks", available: true, tasks, timezone: tasksZone, as_of: new Date().toISOString(), pending: 1 })), 300);
+    case "task": {
+      const { id: taskId, expected_hash, patch } = frame.args ?? {};
+      let task = tasks.find((t) => t.id === taskId);
+      if (taskId && task && expected_hash !== task.hash) {
+        return ws.send(JSON.stringify({ type: "task_result", request: frame.request, action: "mutate", ok: false, uncertain: false, message: "conflict: expected_hash does not match" }));
+      }
+      if (!task) {
+        task = { id: "task-" + newId(), status: "open", priority: "normal" };
+        tasks.push(task);
+      }
+      Object.assign(task, patch);
+      for (const k of Object.keys(patch)) if (patch[k] === null) delete task[k];
+      task.hash = "h" + newId();
+      if (task.status === "done" || task.status === "canceled") tasks = tasks.filter((t) => t !== task);
+      return setTimeout(() => ws.send(JSON.stringify({ type: "task_result", request: frame.request, action: "mutate", ok: true, value: { id: task!.id, hash: task!.hash } })), 300);
+    }
+    case "schedule": {
+      const args = frame.args ?? {};
+      const ok = (value: J = {}) => setTimeout(() => ws.send(JSON.stringify({ type: "schedule_result", request: frame.request, action: frame.action, ok: true, value })), 300);
+      const find = () => schedules.find((s) => s.schedule.id === args.id);
+      switch (frame.action) {
+        case "list":
+          return ok({ running: schedulerRunning, schedules });
+        case "history":
+          return ok({
+            history: [
+              { id: args.id, occurrence: "minute:1", status: "succeeded", started_ms: now - 30 * 3_600_000, finished_ms: now - 30 * 3_600_000 + 4000, receipt: { tmux_session: "dot" }, topic: "t4" },
+              { id: args.id, occurrence: "manual-1", status: "failed", started_ms: now - 6 * 3_600_000, finished_ms: now - 6 * 3_600_000 + 2000, error: "The project session is gone" },
+            ],
+          });
+        case "create":
+          if (find()) return ws.send(JSON.stringify({ type: "schedule_result", request: frame.request, action: "create", ok: false, uncertain: false, message: "A schedule with this id exists" }));
+          schedules.push({ schedule: { ...args, enabled: true }, recovery_needed: false });
+          return ok();
+        case "update":
+          Object.assign(find()!.schedule, args);
+          return ok();
+        case "enable":
+          find()!.schedule.enabled = true;
+          if (args.acknowledge_uncertain) find()!.recovery_needed = false;
+          return ok();
+        case "disable":
+          find()!.schedule.enabled = false;
+          return ok();
+        case "run":
+          return setTimeout(() => ok({ status: "submitted" }), 1500);
+        case "delete":
+          schedules = schedules.filter((s) => s.schedule.id !== args.id);
+          return ok();
+        case "start":
+          schedulerRunning = true;
+          return ok();
+      }
+      return;
+    }
+    case "queue": {
+      const topic = frame.topic;
+      const q = (queues[topic] ??= { items: [], paused: false });
+      let added: string | null = null;
+      switch (frame.action) {
+        case "add":
+          added = newId();
+          q.items.push({ id: added, text: frame.text });
+          break;
+        case "edit":
+          q.items = q.items.map((i) => (i.id === frame.id ? { ...i, text: frame.text } : i));
+          break;
+        case "remove":
+          q.items = q.items.filter((i) => i.id !== frame.id);
+          break;
+        case "move": {
+          const item = q.items.find((i) => i.id === frame.id)!;
+          q.items = q.items.filter((i) => i.id !== frame.id);
+          q.items.splice(frame.index, 0, item);
+          break;
+        }
+        case "resume":
+          q.paused = false;
+          break;
+        case "clear":
+          q.items = [];
+          break;
+      }
+      ws.send(JSON.stringify({ type: "queue_result", request: frame.request, ok: true, id: added }));
+      emit({ type: "queue", topic, items: q.items, sending: q.sending ?? null, paused: q.paused });
+      if (!q.items.length && !q.sending && !q.paused) delete queues[topic];
+      if (topics[topic]?.state !== "running" && !q.sending) setTimeout(() => drainQueue(topic), 2500);
+      return;
+    }
+    case "narrate": {
+      const seconds = Math.min(8, 1.5 + frame.text.length / 60);
+      return setTimeout(() => ws.send(JSON.stringify({ type: "narration_result", request: frame.request, ok: true, mime: "audio/wav", data: tone(seconds, 180) })), 900);
+    }
+    case "agents": {
+      const ok = (value: J) => setTimeout(() => ws.send(JSON.stringify({ type: "agents_result", request: frame.request, action: frame.action, ok: true, value })), 400);
+      switch (frame.action) {
+        case "projects":
+          return ok({
+            sessions: [
+              { id: "tmux-session-1", tmux_session_id: "$1", tmux_session_name: "muxscope", cwd: "/home/me/projects/muxscope", attached_clients: 1 },
+              { id: "tmux-session-2", tmux_session_id: "$2", tmux_session_name: "acme-art.shop", cwd: "/home/me/projects/acme-art.shop", attached_clients: 0 },
+              { id: "tmux-session-3", tmux_session_id: "$3", tmux_session_name: "peak-coach", cwd: "/home/me/projects/peak-coach", attached_clients: 0 },
+              { id: "tmux-session-4", tmux_session_id: "$4", tmux_session_name: "dot", cwd: "/home/me/projects/dot", attached_clients: 0 },
+            ],
+          });
+        case "history":
+          return ok({ entries: historyEntries() });
+        case "create": {
+          const project = frame.args?.project ?? "project";
+          const g = groups.find((x) => x.name === project) ?? { id: "g-" + newId(), name: project };
+          if (!groups.includes(g)) {
+            groups.push(g);
+            emit({ type: "group", group: g });
+          }
+          const topicId = "t" + newId();
+          setTimeout(() => {
+            topics[topicId] = { id: topicId, name: `${project} / New ${frame.args?.provider ?? "agent"}`, state: "idle", group: g.id, master: false, read: "0", created_ms: Date.now() };
+            emit({ type: "topic", topic: topics[topicId] });
+          }, 1200);
+          return ok({ target: "%99", server_key: "srv", launch_token: "tok" });
+        }
+        case "resume": {
+          const entry = historyEntries().find((e) => e.id === frame.args?.id);
+          if (!entry || !entry.exited) {
+            return ws.send(JSON.stringify({ type: "agents_result", request: frame.request, action: "resume", ok: false, uncertain: false, message: "Conversation is already running" }));
+          }
+          const g = groups.find((x) => x.name === entry.project)!;
+          const topicId = "t" + newId();
+          setTimeout(() => {
+            topics[topicId] = { id: topicId, name: `${entry.project} / ${entry.title}`, state: "idle", group: g.id, master: false, read: "0", created_ms: Date.now() };
+            emit({ type: "topic", topic: topics[topicId] });
+            emit({ type: "message", message: add({ topic: topicId, from: "agent", ts: Date.now() - 86_400_000, text: "Last time we planned three training sessions this week.", history: true }) });
+          }, 1200);
+          return ok({ target: "%100", next: "Call list_agents after startup" });
+        }
+      }
+      return;
+    }
+    default:
+      return ws.send(JSON.stringify({ type: "error", code: "request", request: frame.type, id: frame.request ?? null, message: "Unsupported request" }));
+  }
+}
+
+Bun.serve({
+  port,
+  hostname: "127.0.0.1",
+  fetch(request, server) {
+    if (new URL(request.url).pathname === "/v1" && server.upgrade(request, { data: { authed: false } })) return undefined;
+    return new Response("Not found", { status: 404 });
+  },
+  websocket: {
+    maxPayloadLength: 48 * 1024 * 1024,
+    open(ws) {
+      sockets.add(ws);
+    },
+    close(ws) {
+      sockets.delete(ws);
+    },
+    message(ws: any, raw) {
+      let frame: J;
+      try {
+        frame = JSON.parse(String(raw));
+      } catch {
+        return ws.send(JSON.stringify({ type: "error", code: "invalid", message: "Invalid message" }));
+      }
+      if (!ws.data.authed) {
+        if (frame.type === "pair") {
+          if (String(frame.code).toUpperCase() !== CODE) {
+            ws.send(JSON.stringify({ type: "error", code: "pairing", message: "That pairing code is not valid" }));
+            return ws.close();
+          }
+          ws.data.authed = true;
+          ws.send(JSON.stringify({ type: "paired", device: "mock-web", token: TOKEN }));
+          return ws.send(JSON.stringify(snapshot()));
+        }
+        if (frame.type === "hello" && frame.token === TOKEN) {
+          ws.data.authed = true;
+          const cursor = Number(frame.cursor ?? 0);
+          if (frame.epoch === epoch && log.length && cursor >= log[0].seq - 1) {
+            ws.send(JSON.stringify({ type: "welcome", epoch, seq, device: "mock-web", personal_hub: true, narration: true, narration_rewrite: true }));
+            for (const entry of log) if (entry.seq > cursor) ws.send(entry.frame);
+            return;
+          }
+          return ws.send(JSON.stringify(snapshot()));
+        }
+        ws.send(JSON.stringify({ type: "error", code: "unauthorized", message: "This device is not paired" }));
+        return ws.close();
+      }
+      handle(ws, frame);
+    },
+  },
+});
+
+// Keep the list alive: Master pings now and then, and the running agent finishes its turn.
+setTimeout(() => {
+  emit({ type: "message", message: add({ topic: "t1", from: "agent", ts: Date.now(), text: "The composer is wired. Voice notes record as WAV and send in one tap." }) });
+  setState("t1", "idle");
+}, 45_000);
+
+console.log(`mock app endpoint on ws://127.0.0.1:${port}/v1 (pair code ${CODE})`);

@@ -1,0 +1,381 @@
+// Shared controls: buttons, avatars, menus, dialogs, and small states.
+import { Crown, Loader2 } from "lucide-react";
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import type { AgentState } from "../kit/models";
+import { stateLabel } from "../kit/models";
+import { fnv, initials } from "../kit/support";
+import { store } from "../model/store";
+
+export function cx(...names: (string | false | null | undefined)[]): string {
+  return names.filter(Boolean).join(" ");
+}
+
+type ButtonProps = {
+  children?: ReactNode;
+  icon?: ReactNode;
+  variant?: "primary" | "secondary" | "ghost" | "danger";
+  size?: "sm" | "md";
+  busy?: boolean;
+  disabled?: boolean;
+  onClick?: (event: React.MouseEvent<HTMLButtonElement>) => void;
+  title?: string;
+  className?: string;
+  type?: "button" | "submit";
+  pressed?: boolean;
+  label?: string;
+};
+
+export function Button({ children, icon, variant = "secondary", size = "md", busy, disabled, onClick, title, className, type = "button", pressed, label }: ButtonProps) {
+  return (
+    <button
+      type={type}
+      className={cx("btn", `btn--${variant}`, `btn--${size}`, !children && "btn--icon", busy && "is-busy", className)}
+      disabled={disabled || busy}
+      onClick={onClick}
+      title={title ?? label}
+      aria-label={label}
+      aria-pressed={pressed}
+      aria-busy={busy || undefined}
+    >
+      {busy ? <Loader2 className="spin" size={16} aria-hidden /> : icon}
+      {children}
+    </button>
+  );
+}
+
+export function Spinner({ size = 16, label = "Loading" }: { size?: number; label?: string }) {
+  return <Loader2 className="spin" size={size} role="status" aria-label={label} />;
+}
+
+export const stateTone: Record<AgentState, string> = {
+  running: "live",
+  idle: "ready",
+  question: "ask",
+  approval: "alarm",
+  unknown: "quiet",
+  exited: "quiet",
+};
+
+export function StateDot({ state, size = 10 }: { state: AgentState; size?: number }) {
+  return <span className={cx("state-dot", `tone-${stateTone[state]}`)} style={{ width: size, height: size }} role="img" aria-label={stateLabel[state]} title={stateLabel[state]} />;
+}
+
+/** Initials on a quiet tint chosen by a stable hash of the name, with the state in a corner. */
+export function Avatar({ name, state, master, size = 40, dim }: { name: string; state?: AgentState; master?: boolean; size?: number; dim?: boolean }) {
+  const hue = fnv(name) % 360;
+  return (
+    <span className={cx("avatar", master && "avatar--master", dim && "is-dim")} style={{ width: size, height: size, "--hue": hue } as React.CSSProperties} aria-hidden>
+      {master ? <Crown size={size * 0.44} strokeWidth={1.75} /> : <span style={{ fontSize: size * 0.36 }}>{initials(name)}</span>}
+      {state && <StateDot state={state} size={Math.max(9, size * 0.3)} />}
+    </span>
+  );
+}
+
+export function UnreadBadge({ count }: { count: number }) {
+  if (!count) return null;
+  return (
+    <span className="badge" aria-label={`${count} unread`}>
+      {count > 99 ? "99+" : count}
+    </span>
+  );
+}
+
+export function Empty({ icon, title, children, action }: { icon?: ReactNode; title: string; children?: ReactNode; action?: ReactNode }) {
+  return (
+    <div className="empty">
+      {icon && <div className="empty__icon">{icon}</div>}
+      <h3>{title}</h3>
+      {children && <p>{children}</p>}
+      {action}
+    </div>
+  );
+}
+
+export function SkeletonRows({ count = 4 }: { count?: number }) {
+  return (
+    <div className="skeletons" aria-hidden>
+      {Array.from({ length: count }, (_, i) => (
+        <div className="skeleton-row" key={i}>
+          <span className="skeleton skeleton--circle" />
+          <span className="skeleton-lines">
+            <span className="skeleton" style={{ width: "40%" }} />
+            <span className="skeleton" style={{ width: "70%" }} />
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function Segmented<T extends string>({ value, options, onChange, label, size = "md" }: { value: T; options: { value: T; label: ReactNode; title?: string }[]; onChange: (value: T) => void; label: string; size?: "sm" | "md" }) {
+  return (
+    <div className={cx("segmented", `segmented--${size}`)} role="radiogroup" aria-label={label}>
+      {options.map((option) => (
+        <button
+          type="button"
+          key={option.value}
+          role="radio"
+          aria-checked={option.value === value}
+          className={cx("segmented__option", option.value === value && "is-on")}
+          onClick={() => onChange(option.value)}
+          title={option.title}
+        >
+          {option.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export function Switch({ checked, onChange, label, disabled }: { checked: boolean; onChange: (value: boolean) => void; label: string; disabled?: boolean }) {
+  return (
+    <button type="button" role="switch" aria-checked={checked} aria-label={label} className={cx("switch", checked && "is-on")} disabled={disabled} onClick={() => onChange(!checked)}>
+      <span className="switch__thumb" />
+    </button>
+  );
+}
+
+/** A modal dialog on the platform's own `<dialog>`: focus is trapped and Escape closes it. */
+export function Dialog({
+  title,
+  onClose,
+  children,
+  footer,
+  wide,
+  className,
+  closeLabel = "Close",
+  dismissable = true,
+}: {
+  title: ReactNode;
+  onClose: () => void;
+  children: ReactNode;
+  footer?: ReactNode;
+  wide?: boolean | "full";
+  className?: string;
+  closeLabel?: string;
+  dismissable?: boolean;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dialog = ref.current;
+    if (dialog && !dialog.open) dialog.showModal();
+  }, []);
+  return createPortal(
+    <dialog
+      ref={ref}
+      className={cx("dialog", wide === "full" ? "dialog--full" : wide && "dialog--wide", className)}
+      onCancel={(event) => {
+        event.preventDefault();
+        if (dismissable) onClose();
+      }}
+      onClick={(event) => {
+        if (event.target === ref.current && dismissable) onClose();
+      }}
+    >
+      <div className="dialog__frame">
+        <header className="dialog__head">
+          <h2>{title}</h2>
+          {dismissable && <Button variant="ghost" size="sm" label={closeLabel} icon={<CloseGlyph />} onClick={onClose} />}
+        </header>
+        <div className="dialog__body">{children}</div>
+        {footer && <footer className="dialog__foot">{footer}</footer>}
+      </div>
+    </dialog>,
+    document.body,
+  );
+}
+
+function CloseGlyph() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden>
+      <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+export interface Confirmation {
+  title: string;
+  message?: ReactNode;
+  confirm: string;
+  danger?: boolean;
+  onConfirm: () => void;
+}
+
+export function ConfirmDialog({ confirmation, onClose }: { confirmation: Confirmation; onClose: () => void }) {
+  return (
+    <Dialog
+      title={confirmation.title}
+      onClose={onClose}
+      className="dialog--confirm"
+      footer={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button
+            variant={confirmation.danger ? "danger" : "primary"}
+            onClick={() => {
+              onClose();
+              confirmation.onConfirm();
+            }}
+          >
+            {confirmation.confirm}
+          </Button>
+        </>
+      }
+    >
+      {confirmation.message && <p className="muted">{confirmation.message}</p>}
+    </Dialog>
+  );
+}
+
+export interface MenuItem {
+  label: string;
+  icon?: ReactNode;
+  onSelect?: () => void;
+  danger?: boolean;
+  disabled?: boolean;
+  checked?: boolean;
+  items?: MenuItem[];
+  separator?: boolean;
+  hint?: string;
+}
+
+export const separator: MenuItem = { label: "", separator: true };
+
+/** A menu at a point: opened by a button, a right-click, or the keyboard. */
+export function Menu({ items, at, onClose, side }: { items: MenuItem[]; at: { x: number; y: number }; onClose: () => void; side?: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [position, setPosition] = useState(at);
+  const [open, setOpen] = useState<string | null>(null);
+  useLayoutEffect(() => {
+    const menu = ref.current;
+    if (!menu) return;
+    const rect = menu.getBoundingClientRect();
+    setPosition({
+      x: Math.max(8, Math.min(at.x, window.innerWidth - rect.width - 8)),
+      y: Math.max(8, Math.min(at.y, window.innerHeight - rect.height - 8)),
+    });
+    menu.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
+  }, [at, open]);
+  useEffect(() => {
+    const away = (event: Event) => {
+      if (ref.current && !ref.current.contains(event.target as Node)) onClose();
+    };
+    const key = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        const buttons = [...(ref.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? [])];
+        const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
+        buttons[(index + (event.key === "ArrowDown" ? 1 : -1) + buttons.length) % buttons.length]?.focus();
+      }
+    };
+    window.addEventListener("pointerdown", away, true);
+    window.addEventListener("keydown", key);
+    window.addEventListener("blur", onClose);
+    window.addEventListener("resize", onClose);
+    return () => {
+      window.removeEventListener("pointerdown", away, true);
+      window.removeEventListener("keydown", key);
+      window.removeEventListener("blur", onClose);
+      window.removeEventListener("resize", onClose);
+    };
+  }, [onClose]);
+  const render = (list: MenuItem[], depth = 0) =>
+    list.map((item, index) =>
+      item.separator ? (
+        <hr key={`s${depth}-${index}`} className="menu__rule" />
+      ) : (
+        <div key={`${depth}-${item.label}`}>
+          <button
+            type="button"
+            role="menuitem"
+            className={cx("menu__item", item.danger && "is-danger", depth > 0 && "is-nested")}
+            disabled={item.disabled}
+            aria-expanded={item.items ? open === item.label : undefined}
+            onClick={() => {
+              if (item.items) {
+                setOpen(open === item.label ? null : item.label);
+                return;
+              }
+              onClose();
+              item.onSelect?.();
+            }}
+          >
+            <span className="menu__icon">{item.checked ? <Check /> : item.icon}</span>
+            <span className="menu__label">{item.label}</span>
+            {item.hint && <kbd className="menu__hint">{item.hint}</kbd>}
+            {item.items && <span className="menu__more" aria-hidden>{open === item.label ? "–" : "+"}</span>}
+          </button>
+          {item.items && open === item.label && <div className="menu__sub">{render(item.items, depth + 1)}</div>}
+        </div>
+      ),
+    );
+  return createPortal(
+    <div className={cx("menu-layer", !!side && "has-side")} style={{ left: position.x, top: position.y }} ref={ref}>
+      <div className="menu" role="menu">
+        {render(items)}
+      </div>
+      {side && <div className="menu-side">{side}</div>}
+    </div>,
+    document.body,
+  );
+}
+
+function Check() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden>
+      <path d="M3 8.5l3 3 7-7" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+/** Open state for a menu at a point, with handlers for buttons and right-clicks. */
+export function useMenu() {
+  const [at, setAt] = useState<{ x: number; y: number } | null>(null);
+  const close = useCallback(() => setAt(null), []);
+  const fromButton = useCallback((event: React.MouseEvent<HTMLElement>) => {
+    event.stopPropagation();
+    const rect = event.currentTarget.getBoundingClientRect();
+    setAt((current) => (current ? null : { x: rect.right - 220, y: rect.bottom + 6 }));
+  }, []);
+  const fromContext = useCallback((event: React.MouseEvent) => {
+    event.preventDefault();
+    setAt({ x: event.clientX, y: event.clientY });
+  }, []);
+  return { at, close, fromButton, fromContext, open: !!at };
+}
+
+/** An attachment's object URL, downloaded once and cached in this browser. */
+export function useBlobUrl(id: string | undefined): { url?: string; done: boolean } {
+  const online = useOnline();
+  const [result, setResult] = useState<{ id?: string; url?: string; done: boolean }>(() => ({ id, url: id ? store.blobs.url(id) : undefined, done: !!(id && store.blobs.url(id)) }));
+  useEffect(() => {
+    if (!id) return;
+    let alive = true;
+    const cached = store.blobs.url(id);
+    if (cached) {
+      setResult({ id, url: cached, done: true });
+      return;
+    }
+    setResult({ id, done: false });
+    store.blobUrl(id).then((url) => alive && setResult({ id, url, done: true }));
+    return () => {
+      alive = false;
+    };
+  }, [id, online]);
+  return result.id === id ? result : { done: false };
+}
+
+function useOnline(): boolean {
+  const [online, setOnline] = useState(store.isOnline);
+  useEffect(() => store.subscribe(() => setOnline(store.isOnline)), []);
+  return online;
+}
+
+export function Kbd({ children }: { children: ReactNode }) {
+  return <kbd className="kbd">{children}</kbd>;
+}
+
+export const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
+export const mod = isMac ? "⌘" : "Ctrl";

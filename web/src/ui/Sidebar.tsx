@@ -1,0 +1,527 @@
+// The home list: Master, projects and their agents, history, search, and the
+// new-agent and pin dialogs.
+import { AudioLines, CalendarDays, ChevronDown, ChevronUp, Clock, Folder, Info, ListChecks, MailOpen, MoreHorizontal, Pin, PinOff, Play, Plus, Search, Settings, SquarePen, SquareTerminal, StopCircle, Trash2, X } from "lucide-react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
+import * as chat from "../kit/chatState";
+import { type Topic, needsAttention, preview, stateLabel, topicTitle } from "../kit/models";
+import { type HistoryEntry, type SearchScope, LAUNCHABLE_PROVIDERS, arrange, historyMatches } from "../kit/support";
+import { relative } from "../kit/time";
+import { readLocal, writeLocal } from "../model/storage";
+import { store, useApp, useVersion } from "../model/store";
+import { Avatar, Button, type Confirmation, ConfirmDialog, Dialog, Empty, Menu, type MenuItem, Segmented, SkeletonRows, Spinner, StateDot, UnreadBadge, cx, mod, separator, useMenu } from "./common";
+import { MessageRow } from "./MessageRow";
+
+type Tab = "chats" | "history";
+
+const PROVIDER_NAMES: Record<string, string> = { "": "Default", claude: "Claude", codex: "Codex", omp: "OMP", opencode: "OpenCode" };
+
+function highlight(text: string, query: string) {
+  const q = query.trim();
+  if (q.length < 2) return text;
+  const at = text.toLowerCase().indexOf(q.toLowerCase());
+  if (at < 0) return text;
+  return (
+    <>
+      {text.slice(0, at)}
+      <mark>{text.slice(at, at + q.length)}</mark>
+      {text.slice(at + q.length)}
+    </>
+  );
+}
+
+/** The end of a conversation, shown beside a row's menu. */
+function ChatPreview({ topic }: { topic: string }) {
+  const messages = useApp((s) => s.state.messages[topic]);
+  const name = useApp((s) => (s.state.topics[topic]?.master ? "Master" : chat.displayName(s.state, topic)));
+  const shown = (messages ?? []).slice(-12);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (ref.current) ref.current.scrollTop = ref.current.scrollHeight;
+  }, []);
+  return (
+    <div className="preview" aria-label={`Preview of ${name}`}>
+      <div className="preview__title">{name}</div>
+      <div className="preview__body" ref={ref}>
+        {shown.length ? (
+          shown.map((m, i) => (
+            <MessageRow key={m.id} message={m} latest={false} running={false} firstInRun={i === 0 || shown[i - 1].from !== m.from} lastInRun={i === shown.length - 1 || shown[i + 1].from !== m.from} gallery={[]} preview />
+          ))
+        ) : (
+          <p className="muted">No messages yet.</p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+const TopicRow = memo(function TopicRow({
+  topic,
+  title,
+  pinned,
+  selected,
+  onStop,
+  query,
+}: {
+  topic: Topic;
+  title: string;
+  pinned: boolean;
+  selected: boolean;
+  onStop: (t: Topic) => void;
+  query: string;
+}) {
+  const latest = useApp((s) => chat.latest(s.state, topic.id));
+  const count = useApp((s) => chat.unread(s.state, topic.id));
+  const draft = useApp((s) => s.drafts[topic.id]);
+  const menu = useMenu();
+  const items: MenuItem[] = [
+    { label: pinned ? "Unpin" : "Pin", icon: pinned ? <PinOff size={15} /> : <Pin size={15} />, onSelect: () => store.pinChat(topic.id, !pinned) },
+    ...(count ? [{ label: "Mark as read", icon: <MailOpen size={15} />, onSelect: () => store.markRead(topic.id) }] : []),
+    separator,
+    { label: "Check status", icon: <Info size={15} />, onSelect: () => store.inspect("status", topic.id) },
+    { label: "View terminal", icon: <SquareTerminal size={15} />, onSelect: () => store.inspect("terminal", topic.id) },
+    { label: "Voice mode", icon: <AudioLines size={15} />, onSelect: () => store.startVoiceMode(topic.id) },
+    ...(topic.state !== "exited" ? [separator, { label: "Stop agent", icon: <StopCircle size={15} />, danger: true, onSelect: () => onStop(topic) }] : []),
+  ];
+  const subtitle = needsAttention(topic.state) ? undefined : draft ? undefined : latest ? preview(latest) : stateLabel[topic.state];
+  return (
+    <div className={cx("row", selected && "is-selected", count > 0 && "is-unread", topic.master && "row--master")} onContextMenu={menu.fromContext}>
+      <a className="row__link" href={`#/topic/${encodeURIComponent(topic.id)}`} aria-current={selected ? "page" : undefined}>
+        <Avatar name={title} state={topic.state} master={topic.master} size={44} />
+        <span className="row__body">
+          <span className="row__top">
+            <span className="row__title">{highlight(title, query)}</span>
+            {pinned && <Pin size={12} className="row__pin" aria-label="Pinned" />}
+            {latest && <span className="row__time num">{relative(latest.ts)}</span>}
+          </span>
+          <span className="row__bottom">
+            {needsAttention(topic.state) ? (
+              <span className={cx("chip", topic.state === "approval" ? "chip--alarm" : "chip--ask")}>
+                <StateDot state={topic.state} size={7} />
+                {stateLabel[topic.state]}
+              </span>
+            ) : draft ? (
+              <span className="row__subtitle">
+                <span className="row__draft">Draft:</span> {draft}
+              </span>
+            ) : (
+              <span className="row__subtitle">{subtitle}</span>
+            )}
+            <UnreadBadge count={count} />
+          </span>
+        </span>
+      </a>
+      <button type="button" className="row__more icon-button" onClick={menu.fromButton} aria-label={`Actions for ${title}`} aria-haspopup="menu">
+        <MoreHorizontal size={16} />
+      </button>
+      {menu.at && <Menu items={items} at={menu.at} onClose={menu.close} side={<ChatPreview topic={topic.id} />} />}
+    </div>
+  );
+});
+
+function ProjectHeader({ section, collapsed, pinned, onNewAgent }: { section: chat.TreeSection; collapsed: boolean; pinned: boolean; onNewAgent: (project: string) => void }) {
+  const menu = useMenu();
+  const attention = section.topics.filter((t) => needsAttention(t.state)).length;
+  return (
+    <div className="project" onContextMenu={menu.fromContext}>
+      <button type="button" className="project__toggle" aria-expanded={!collapsed} onClick={() => store.toggleProject(section.title)}>
+        <ChevronDown size={14} className={cx("project__chevron", collapsed && "is-folded")} aria-hidden />
+        <span className="project__name">{section.title}</span>
+        <span className="project__count num">{section.topics.length}</span>
+        {pinned && <Pin size={11} className="project__pin" aria-label="Pinned" />}
+        {attention > 0 && (
+          <span className="project__attention num" aria-label={`${attention} need attention`}>
+            {attention}
+          </span>
+        )}
+      </button>
+      <button type="button" className="icon-button project__more" onClick={menu.fromButton} aria-label={`Actions for ${section.title}`} aria-haspopup="menu">
+        <MoreHorizontal size={15} />
+      </button>
+      {menu.at && (
+        <Menu
+          at={menu.at}
+          onClose={menu.close}
+          items={[
+            { label: pinned ? "Unpin project" : "Pin project", icon: pinned ? <PinOff size={15} /> : <Pin size={15} />, onSelect: () => store.pinProject(section.title, !pinned) },
+            { label: "New agent here", icon: <Plus size={15} />, onSelect: () => onNewAgent(section.title) },
+          ]}
+        />
+      )}
+    </div>
+  );
+}
+
+function HistoryRow({ entry, onResume, query }: { entry: HistoryEntry; onResume: (e: HistoryEntry) => void; query: string }) {
+  const live = useApp((s) => !!entry.topic && !!s.state.topics[entry.topic]);
+  const open = () => {
+    if (entry.exited) onResume(entry);
+    else if (entry.topic && live) store.show({ kind: "topic", topic: entry.topic });
+  };
+  return (
+    <div className={cx("row", "row--history", entry.exited && "is-exited")}>
+      <button type="button" className="row__link" onClick={open} disabled={!entry.exited && !live} title={entry.exited ? "Resume this conversation" : live ? "Open its chat" : "No chat in the app"}>
+        <Avatar name={entry.title} state={entry.state} size={40} dim={entry.exited} />
+        <span className="row__body">
+          <span className="row__top">
+            <span className="row__title">{highlight(entry.title, query)}</span>
+            <span className="row__time num">{relative(entry.updatedMs)}</span>
+          </span>
+          <span className="row__bottom">
+            <span className="row__subtitle">
+              {highlight(entry.project, query)}
+              {entry.provider && <span className="row__provider">{PROVIDER_NAMES[entry.provider] ?? entry.provider}</span>}
+            </span>
+            {entry.exited ? <Play size={14} className="row__resume" aria-label="Resume" /> : <StateDot state={entry.state} size={8} />}
+          </span>
+        </span>
+      </button>
+    </div>
+  );
+}
+
+function HistoryList({ query, onResume }: { query: string; onResume: (e: HistoryEntry) => void }) {
+  const history = useApp((s) => s.history);
+  const error = useApp((s) => s.historyError);
+  const loading = useApp((s) => s.historyLoading);
+  const online = useApp((s) => s.link.kind === "online");
+  useEffect(() => {
+    if (online) store.refreshHistory();
+  }, [online]);
+  const entries = (history ?? []).filter((e) => historyMatches(e, query));
+  const live = entries.filter((e) => !e.exited);
+  const exited = entries.filter((e) => e.exited);
+  if (!history) return error ? <Empty title="History unavailable">{error}</Empty> : <SkeletonRows count={6} />;
+  return (
+    <div className="list" aria-busy={loading}>
+      {!entries.length && <Empty title={query ? "No matches" : "No history yet"}>{query ? `Nothing in history matches "${query}".` : "Conversations appear here once Muxscope sees them."}</Empty>}
+      {live.length > 0 && <div className="list__label">Live</div>}
+      {live.map((e) => (
+        <HistoryRow key={e.id} entry={e} onResume={onResume} query={query} />
+      ))}
+      {exited.length > 0 && <div className="list__label">Exited</div>}
+      {exited.map((e) => (
+        <HistoryRow key={e.id} entry={e} onResume={onResume} query={query} />
+      ))}
+    </div>
+  );
+}
+
+function ChatsList({ query, scope, onNewAgent, onResume, onStop }: { query: string; scope: SearchScope; onNewAgent: (p?: string) => void; onResume: (e: HistoryEntry) => void; onStop: (t: Topic) => void }) {
+  const s = useVersion();
+  const state = s.state;
+  const route = s.route;
+  const selected = route.kind === "topic" ? route.topic : undefined;
+  const searching = query.trim().length >= 2;
+  const titles = !searching || scope !== "messages";
+  const tree = useMemo(() => arrange(chat.tree(state, titles ? query : ""), s.pins), [state, titles, query, s.pins]);
+  const hits = useMemo(() => (searching && scope !== "titles" ? chat.search(state, query) : []), [searching, scope, state, query]);
+  const exited = searching ? (s.history ?? []).filter((e) => e.exited && historyMatches(e, query)).slice(0, 20) : [];
+  useEffect(() => {
+    // Searching also finds exited conversations, such as a paused coach.
+    if (searching && !s.history && s.isOnline) store.refreshHistory();
+  }, [searching, s]);
+  const empty = !tree.master && !tree.sections.length && !query;
+  return (
+    <div className="list">
+      {hits.length > 0 && (
+        <>
+          <div className="list__label">Messages</div>
+          {hits.map((hit) => (
+            <a key={`${hit.topic}-${hit.message.id}`} className="hit" href={hit.topic ? `#/topic/${encodeURIComponent(hit.topic)}` : "#/root"}>
+              <span className="hit__top">
+                <span className="hit__chat">{hit.topic && state.topics[hit.topic]?.master ? "Master" : chat.displayName(state, hit.topic)}</span>
+                <span className="num muted">{relative(hit.message.ts)}</span>
+              </span>
+              <span className="hit__text">{highlight(snippet(hit.message.text || hit.message.transcript || "", query), query)}</span>
+            </a>
+          ))}
+        </>
+      )}
+      {titles && tree.master && (
+        <TopicRow topic={tree.master} title="Master" pinned={false} selected={selected === tree.master.id} onStop={onStop} query={query} />
+      )}
+      {titles &&
+        tree.sections.map((section) => {
+          const folded = !query && s.collapsedProjects.includes(section.title);
+          return (
+            <section key={section.id} className="group" aria-label={section.title}>
+              <ProjectHeader section={section} collapsed={folded} pinned={s.pins.projects.includes(section.title)} onNewAgent={onNewAgent} />
+              {!folded &&
+                section.topics.map((topic) => (
+                  <TopicRow key={topic.id} topic={topic} title={topicTitle(topic, section.title)} pinned={s.pins.chats.includes(topic.id)} selected={selected === topic.id} onStop={onStop} query={query} />
+                ))}
+            </section>
+          );
+        })}
+      {exited.length > 0 && (
+        <>
+          <div className="list__label">Exited</div>
+          {exited.map((e) => (
+            <HistoryRow key={e.id} entry={e} onResume={onResume} query={query} />
+          ))}
+        </>
+      )}
+      {searching && !hits.length && !exited.length && !tree.master && !tree.sections.length && <Empty title="No matches">Nothing matches "{query}".</Empty>}
+      {empty &&
+        (!state.epoch && s.link.kind !== "online" ? (
+          <SkeletonRows count={5} />
+        ) : (
+          <Empty
+            title="No agents yet"
+            action={
+              <Button variant="primary" icon={<Plus size={16} />} onClick={() => onNewAgent()}>
+                New agent
+              </Button>
+            }
+          >
+            Start one, or resume one from History.
+          </Empty>
+        ))}
+    </div>
+  );
+}
+
+function snippet(text: string, query: string): string {
+  const flat = text.replace(/\s+/g, " ");
+  const at = flat.toLowerCase().indexOf(query.trim().toLowerCase());
+  if (at < 40) return flat.slice(0, 140);
+  return "…" + flat.slice(at - 30, at + 110);
+}
+
+/** Starts an agent in any project, including ones without agents right now. */
+export function NewAgentDialog({ project, onClose }: { project?: string; onClose: () => void }) {
+  const projects = useApp((s) => s.projects);
+  const live = useApp((s) => s.state);
+  const [query, setQuery] = useState(project ?? "");
+  const [provider, setProvider] = useState<string>(() => readLocal("newAgentProvider", ""));
+  const [starting, setStarting] = useState<string | null>(null);
+  useEffect(() => {
+    store.refreshProjects();
+  }, []);
+  const counts = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const section of chat.tree(live).sections) map.set(section.title, section.topics.length);
+    return map;
+  }, [live]);
+  const shown = (projects ?? []).filter((p) => !query.trim() || p.name.toLowerCase().includes(query.trim().toLowerCase()));
+  return (
+    <Dialog title="new agent" onClose={onClose}>
+      <label className="field">
+        <span className="field__label">Provider</span>
+        <Segmented
+          label="Provider"
+          value={provider}
+          onChange={(value) => {
+            setProvider(value);
+            writeLocal("newAgentProvider", value);
+          }}
+          options={["", ...LAUNCHABLE_PROVIDERS].map((p) => ({ value: p, label: PROVIDER_NAMES[p] ?? p }))}
+        />
+      </label>
+      <label className="field">
+        <span className="field__label">Project</span>
+        <span className="search">
+          <Search size={15} aria-hidden />
+          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Find a project" aria-label="Find a project" autoFocus />
+        </span>
+      </label>
+      <div className="project-picker" role="list">
+        {!projects && (
+          <div className="center">
+            <Spinner />
+          </div>
+        )}
+        {projects && !shown.length && <p className="muted">No project matches.</p>}
+        {shown.map((p) => (
+          <button
+            type="button"
+            role="listitem"
+            key={p.name}
+            className="project-option"
+            disabled={starting !== null}
+            onClick={async () => {
+              setStarting(p.name);
+              const outcome = await store.createAgent({ project: p.name, cwd: p.cwd, provider: provider || undefined });
+              setStarting(null);
+              if (outcome.kind === "done") onClose();
+            }}
+          >
+            <Folder size={18} aria-hidden />
+            <span className="project-option__text">
+              <span>{p.name}</span>
+              <span className="mono muted">{p.cwd.replace(/^\/home\/[^/]+/, "~")}</span>
+            </span>
+            {starting === p.name ? <Spinner /> : counts.get(p.name) ? <span className="muted small num">{counts.get(p.name)} live</span> : null}
+          </button>
+        ))}
+      </div>
+      <p className="muted small">New agents open in the project's Agents window. Approvals still need you at the terminal.</p>
+    </Dialog>
+  );
+}
+
+/** Pinned projects and chats: reorder and unpin. */
+export function PinsDialog({ onClose }: { onClose: () => void }) {
+  const pins = useApp((s) => s.pins);
+  const state = useApp((s) => s.state);
+  const move = (list: string[], index: number, step: number) => {
+    const next = list.slice();
+    const [item] = next.splice(index, 1);
+    next.splice(index + step, 0, item);
+    return next;
+  };
+  const block = (kind: "projects" | "chats", label: (id: string) => string, empty: string) => (
+    <section className="pins">
+      <h3>{kind}</h3>
+      {pins[kind].length === 0 && <p className="muted small">{empty}</p>}
+      <ol>
+        {pins[kind].map((id, index) => (
+          <li key={id} className="pins__item">
+            {kind === "projects" ? <Folder size={15} aria-hidden /> : <Pin size={15} aria-hidden />}
+            <span className="pins__name">{label(id)}</span>
+            <Button variant="ghost" size="sm" label="Move up" icon={<ChevronUp size={15} />} disabled={index === 0} onClick={() => store.setPins({ ...pins, [kind]: move(pins[kind], index, -1) })} />
+            <Button variant="ghost" size="sm" label="Move down" icon={<ChevronDown size={15} />} disabled={index === pins[kind].length - 1} onClick={() => store.setPins({ ...pins, [kind]: move(pins[kind], index, 1) })} />
+            <Button variant="ghost" size="sm" label="Unpin" icon={<X size={15} />} onClick={() => store.setPins({ ...pins, [kind]: pins[kind].filter((x) => x !== id) })} />
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
+  return (
+    <Dialog title="pinned" onClose={onClose}>
+      {block("projects", (id) => id, "Pin a project from its menu.")}
+      {block("chats", (id) => (state.topics[id] ? chat.displayName(state, id) : "A removed chat"), "Pin a chat from its menu.")}
+    </Dialog>
+  );
+}
+
+export function Sidebar() {
+  const personalHub = useApp((s) => s.state.personalHub);
+  const link = useApp((s) => s.link);
+  const [query, setQuery] = useState("");
+  const [scope, setScope] = useState<SearchScope>("all");
+  const [tab, setTabState] = useState<Tab>(() => readLocal("homeTab", "chats"));
+  const [newAgent, setNewAgent] = useState<{ project?: string } | null>(null);
+  const [pins, setPins] = useState(false);
+  const [confirm, setConfirm] = useState<Confirmation>();
+  const search = useRef<HTMLInputElement>(null);
+  const more = useMenu();
+  const setTab = (value: Tab) => {
+    setTabState(value);
+    writeLocal("homeTab", value);
+  };
+  useEffect(() => {
+    const key = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        search.current?.focus();
+        search.current?.select();
+      }
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, []);
+  const onResume = (entry: HistoryEntry) =>
+    setConfirm({
+      title: `Resume ${entry.title}?`,
+      message: `Restores the conversation in a new pane of ${entry.project || "its project"}'s Agents window.`,
+      confirm: "Resume",
+      onConfirm: () => store.resumeAgent(entry),
+    });
+  const onStop = (topic: Topic) =>
+    setConfirm({
+      title: `Stop ${chat.displayName(store.state, topic.id)}?`,
+      message: "The agent process exits; its conversation is kept and can be resumed from History.",
+      confirm: "Stop agent",
+      danger: true,
+      onConfirm: () => store.send("/stop", topic.id),
+    });
+  return (
+    <nav className="sidebar" aria-label="Chats">
+      <header className="sidebar__head">
+        <a className="wordmark" href="#/" aria-label="Muxscope home">
+          muxscope
+        </a>
+        <span className={cx("link-dot", `link-${link.kind}`)} title={link.kind === "online" ? "Connected" : link.kind === "refused" ? link.message : "Not connected"} role="img" aria-label={link.kind === "online" ? "Connected" : "Not connected"} />
+        <div className="sidebar__actions">
+          <Button variant="ghost" label="Talk to Master" icon={<AudioLines size={18} />} onClick={() => store.startVoiceMode(store.masterTopic)} />
+          {personalHub && (
+            <Button
+              variant="ghost"
+              label="Calendar"
+              icon={<CalendarDays size={18} />}
+              onClick={() => {
+                writeLocal("tasksCalendar", true);
+                store.show({ kind: "tasks" });
+              }}
+            />
+          )}
+          <Button variant="ghost" label="New agent" icon={<SquarePen size={18} />} onClick={() => setNewAgent({})} />
+          <Button variant="ghost" label="More" icon={<MoreHorizontal size={18} />} onClick={more.fromButton} />
+        </div>
+        {more.at && (
+          <Menu
+            at={more.at}
+            onClose={more.close}
+            items={[
+              ...(personalHub ? [{ label: "Tasks", icon: <ListChecks size={15} />, onSelect: () => store.show({ kind: "tasks" }) }] : []),
+              { label: "Schedules", icon: <Clock size={15} />, onSelect: () => store.show({ kind: "schedules" }) },
+              { label: "Edit pins", icon: <Pin size={15} />, onSelect: () => setPins(true) },
+              separator,
+              { label: "Settings", icon: <Settings size={15} />, onSelect: () => store.show({ kind: "settings" }) },
+            ]}
+          />
+        )}
+      </header>
+      <div className="sidebar__search">
+        <span className="search">
+          <Search size={15} aria-hidden />
+          <input
+            ref={search}
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => e.key === "Escape" && setQuery("")}
+            placeholder={tab === "chats" ? "Chats and messages" : "History"}
+            aria-label={tab === "chats" ? "Search chats and messages" : "Search history"}
+          />
+          {query ? (
+            <button type="button" className="search__clear" onClick={() => setQuery("")} aria-label="Clear search">
+              <X size={14} />
+            </button>
+          ) : (
+            <kbd className="kbd">{mod} K</kbd>
+          )}
+        </span>
+        {tab === "chats" && query && (
+          <Segmented
+            size="sm"
+            label="Search in"
+            value={scope}
+            onChange={setScope}
+            options={[
+              { value: "all", label: "All" },
+              { value: "titles", label: "Titles" },
+              { value: "messages", label: "Messages" },
+            ]}
+          />
+        )}
+        <Segmented
+          label="View"
+          value={tab}
+          onChange={setTab}
+          options={[
+            { value: "chats", label: "Chats" },
+            { value: "history", label: "History" },
+          ]}
+        />
+      </div>
+      <div className="sidebar__list">{tab === "chats" ? <ChatsList query={query} scope={scope} onNewAgent={(project) => setNewAgent({ project })} onResume={onResume} onStop={onStop} /> : <HistoryList query={query} onResume={onResume} />}</div>
+      {newAgent && <NewAgentDialog project={newAgent.project} onClose={() => setNewAgent(null)} />}
+      {pins && <PinsDialog onClose={() => setPins(false)} />}
+      {confirm && <ConfirmDialog confirmation={confirm} onClose={() => setConfirm(undefined)} />}
+    </nav>
+  );
+}
+
+export { Trash2 };

@@ -1,0 +1,277 @@
+// One message in a chat: its bubble, media, question card, and actions.
+import { AlertCircle, Check, CheckCheck, CircleCheck, CircleX, Clock, Copy, CornerUpLeft, History, MoreHorizontal, RotateCw, ScrollText, Trash2, Volume2 } from "lucide-react";
+import { memo } from "react";
+import { speakable } from "../kit/markdown";
+import { type Blob, type Message, images } from "../kit/models";
+import { planDone, planSummary, questionCard } from "../kit/question";
+import { formatTime } from "../kit/time";
+import { store, useApp } from "../model/store";
+import { type MenuItem, Menu, Spinner, cx, separator, useMenu } from "./common";
+import { type LinkHandler, Markdown, MoreButton, StyledText } from "./Markdown";
+import { AudioBubble, DocumentBubble, ImageGrid, PageCard } from "./Media";
+import { ChoiceButtons, QuestionCard } from "./QuestionCard";
+
+/** Collapsed long messages show about this much; they start expanded. */
+export const EXCERPT = 1200;
+const PROGRESS_EXCERPT = 500;
+
+function isPage(blob: Blob) {
+  return blob.mime === "text/html";
+}
+
+function DeliveryMark({ message }: { message: Message }) {
+  switch (message.delivery) {
+    case "sending":
+      return <Clock size={12} aria-label="Sending" />;
+    case "queued":
+      return <Check size={13} aria-label="Sent" />;
+    case "delivered":
+      return <CheckCheck size={13} aria-label="Delivered" />;
+    case "accepted":
+      return <CircleCheck size={13} className="tone-live-text" aria-label="Accepted" />;
+    case "rejected":
+      return <CircleX size={13} className="tone-alarm-text" aria-label="Rejected" />;
+    case "failed":
+      return (
+        <button type="button" className="failed-mark" onClick={() => store.resend(message)} title="Send again">
+          <AlertCircle size={13} aria-hidden />
+          {message.error ?? "Not sent"}
+          <span className="failed-mark__retry">Retry</span>
+        </button>
+      );
+    default:
+      return null;
+  }
+}
+
+export function ReplyQuote({ message, onClick }: { message: Message; onClick?: () => void }) {
+  const text = message.transcript ?? message.text;
+  const short = speakable(text) || text || (message.kind === "voice" ? "Voice message" : message.kind === "image" || message.kind === "album" ? "Photo" : "Message");
+  return (
+    <button type="button" className="reply-quote" onClick={onClick} disabled={!onClick}>
+      <span className="reply-quote__who">{message.from === "owner" ? "You" : "Agent"}</span>
+      <span className="reply-quote__text">{short}</span>
+    </button>
+  );
+}
+
+/** Live commentary and reasoning with the plan as a checklist, for progress outside the working bar. */
+function ProgressContent({ message, active, collapsed, onToggle, onLink }: { message: Message; active: boolean; collapsed: boolean; onToggle?: () => void; onLink?: LinkHandler }) {
+  const plan = message.footer ? planSummary(message.footer.text) : undefined;
+  return (
+    <div className="progress">
+      <span className={cx("progress__label", active && "is-active")}>{active ? "Working" : "Progress"}</span>
+      {message.text && <Markdown text={message.text} dimQuotes limit={PROGRESS_EXCERPT} tail collapsed={collapsed} onToggle={onToggle} onLink={onLink} />}
+      {plan ? <PlanView plan={plan} /> : message.footer && <p className="progress__footer"><StyledText text={message.footer.text} bold={message.footer.bold} /></p>}
+    </div>
+  );
+}
+
+export function PlanView({ plan }: { plan: NonNullable<ReturnType<typeof planSummary>> }) {
+  const done = planDone(plan);
+  return (
+    <div className="plan">
+      <div className="plan__head">
+        <span>{plan.title}</span>
+        <span className="num muted">
+          {done}/{plan.items.length}
+        </span>
+      </div>
+      <div className="plan__bar" role="progressbar" aria-valuemin={0} aria-valuemax={plan.items.length} aria-valuenow={done}>
+        <span style={{ transform: `scaleX(${done / Math.max(plan.items.length, 1)})` }} />
+      </div>
+      <ul className="plan__items">
+        {plan.items.map((item) => (
+          <li key={item.id} className={cx("plan__item", `is-${item.status}`)}>
+            <span className="plan__mark" aria-label={item.status} role="img" />
+            <span>{item.title}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function Long({ text, collapsed, onToggle, children }: { text: string; collapsed: boolean; onToggle?: () => void; children: (text: string) => React.ReactNode }) {
+  if (!onToggle || text.length <= EXCERPT + 200) return <>{children(text)}</>;
+  return (
+    <>
+      {children(collapsed ? text.slice(0, EXCERPT) + "…" : text)}
+      <MoreButton expand={collapsed} onClick={onToggle}>
+        {collapsed ? "Show more" : "Show less"}
+      </MoreButton>
+    </>
+  );
+}
+
+function VoiceTranscript({ text, collapsed, onToggle }: { text: string; collapsed: boolean; onToggle?: () => void }) {
+  const long = !!onToggle && text.length > 340;
+  return (
+    <div className="transcript" aria-label={`Transcription: ${text}`}>
+      <p>{long && collapsed ? text.slice(0, 280) + "…" : text}</p>
+      {long && (
+        <MoreButton expand={collapsed} onClick={onToggle!}>
+          {collapsed ? "Show more" : "Show less"}
+        </MoreButton>
+      )}
+    </div>
+  );
+}
+
+export function MessageContent({ message, active, collapsed, onToggle, gallery, onLink }: { message: Message; active: boolean; collapsed: boolean; onToggle?: () => void; gallery: Blob[]; onLink?: LinkHandler }) {
+  const pages = message.blobs.filter(isPage);
+  const files = message.blobs.filter((b) => !isPage(b) && !b.mime.startsWith("image/"));
+  const text = () => {
+    switch (message.format) {
+      case "markdown":
+        return <Markdown text={message.text} limit={EXCERPT} collapsed={collapsed} onToggle={onToggle} onLink={onLink} />;
+      case "progress":
+        return <ProgressContent message={message} active={active} collapsed={collapsed} onToggle={onToggle} onLink={onLink} />;
+      case "styled":
+        return <Long text={message.text} collapsed={collapsed} onToggle={onToggle}>{(t) => <p className="plain"><StyledText text={t} bold={message.bold} /></p>}</Long>;
+      case "question":
+        return questionCard(message) ? null : <Long text={message.text} collapsed={collapsed} onToggle={onToggle}>{(t) => <p className="plain">{t}</p>}</Long>;
+      default:
+        return <Long text={message.text} collapsed={collapsed} onToggle={onToggle}>{(t) => <p className="plain">{t}</p>}</Long>;
+    }
+  };
+  return (
+    <div className="content">
+      {(message.kind === "image" || message.kind === "album") && <ImageGrid blobs={message.blobs} gallery={gallery} />}
+      {(message.kind === "audio" || message.kind === "voice") && message.blobs[0] && <AudioBubble blob={message.blobs[0]} owner={message.from === "owner"} />}
+      {message.transcript && <VoiceTranscript text={message.transcript} collapsed={collapsed} onToggle={onToggle} />}
+      {message.kind === "document" && message.blobs[0] && !isPage(message.blobs[0]) && <DocumentBubble blob={message.blobs[0]} />}
+      {message.kind === "album" && files.map((b) => <DocumentBubble key={b.id} blob={b} />)}
+      {message.text && (message.kind === "text" ? text() : <p className="plain">{message.text}</p>)}
+      {pages.map((b) => (
+        <PageCard key={b.id} blob={b} topic={message.topic} />
+      ))}
+    </div>
+  );
+}
+
+export const MessageRow = memo(function MessageRow({
+  message,
+  target,
+  latest,
+  running,
+  lastInRun,
+  firstInRun,
+  gallery,
+  highlighted,
+  onReply,
+  onRead,
+  onJump,
+  preview,
+}: {
+  message: Message;
+  target?: Message;
+  latest: boolean;
+  running: boolean;
+  lastInRun: boolean;
+  firstInRun: boolean;
+  gallery: Blob[];
+  highlighted?: boolean;
+  onReply?: (m: Message) => void;
+  onRead?: (m: Message) => void;
+  onJump?: (id: string) => void;
+  preview?: boolean;
+}) {
+  const collapsed = useApp((s) => s.collapsed.includes(message.id));
+  const speaking = useApp((s) => s.speaker.current?.id === message.id);
+  const loading = useApp((s) => s.speaker.current?.id === message.id && s.speaker.loading);
+  const paused = useApp((s) => s.speaker.paused);
+  const menu = useMenu();
+  const owner = message.from === "owner";
+  const card = message.format === "question" ? questionCard(message) : undefined;
+  const imagesOnly = (message.kind === "image" || message.kind === "album") && !message.text && images(message).length === message.blobs.length;
+  const canListen = !owner && !!speakable(message.text);
+  const toggle = preview ? undefined : () => store.toggleCollapsed(message.id);
+  const onLink: LinkHandler = (href) => {
+    if (!href.startsWith("file:")) return false;
+    // A page link opens the page the reply carries; other local paths go nowhere.
+    const name = decodeURIComponent(href.split("/").pop() ?? "");
+    const page = message.blobs.find((b) => isPage(b) && (b.fileName === name || !b.fileName));
+    if (page) window.dispatchEvent(new CustomEvent("muxscope-open-page", { detail: page.id }));
+    return true;
+  };
+
+  const items: MenuItem[] = [
+    { label: "Reply", icon: <CornerUpLeft size={15} />, onSelect: () => onReply?.(message), disabled: !onReply },
+    ...(canListen ? [{ label: "Listen", icon: <Volume2 size={15} />, onSelect: () => store.speaker.speak(message) }] : []),
+    ...(message.text
+      ? [
+          { label: "Open in reader", icon: <ScrollText size={15} />, onSelect: () => onRead?.(message), disabled: !onRead },
+          { label: "Copy text", icon: <Copy size={15} />, onSelect: () => navigator.clipboard?.writeText(message.text) },
+        ]
+      : []),
+    ...(message.delivery === "failed"
+      ? [separator, { label: "Send again", icon: <RotateCw size={15} />, onSelect: () => store.resend(message) }, { label: "Discard", icon: <Trash2 size={15} />, danger: true, onSelect: () => store.discard(message) }]
+      : []),
+  ];
+
+  let bubble = null;
+  if (!card) {
+    const content = <MessageContent message={message} active={latest && running} collapsed={collapsed} onToggle={toggle} gallery={gallery} onLink={onLink} />;
+    bubble = imagesOnly ? (
+      <div className="bubble bubble--bare">{content}</div>
+    ) : (
+      <div className={cx("bubble", owner ? "bubble--owner" : "bubble--agent", message.format === "progress" && "bubble--progress", lastInRun && "has-tail", highlighted && "is-found")}>{content}</div>
+    );
+  }
+
+  return (
+    <div
+      className={cx("message", owner ? "message--owner" : "message--agent", firstInRun && "is-first", highlighted && "is-found")}
+      data-message={message.id}
+      onContextMenu={preview ? undefined : menu.fromContext}
+      onDoubleClick={(event) => {
+        if (!preview && onReply && !(event.target as HTMLElement).closest("button, a, input, iframe, pre, .md-table")) onReply(message);
+      }}
+    >
+      <div className="message__stack">
+        {target && <ReplyQuote message={target} onClick={onJump ? () => onJump(target.id) : undefined} />}
+        {bubble}
+        {message.buttons.length > 0 && (card ? <QuestionCard card={card} message={message} /> : <ChoiceButtons message={message} />)}
+        {message.replyPrompt && onReply && (
+          <button type="button" className="btn btn--secondary btn--sm reply-prompt" onClick={() => onReply(message)}>
+            <CornerUpLeft size={14} aria-hidden /> Reply
+          </button>
+        )}
+        {lastInRun && (
+          <div className="message__meta">
+            {message.history && <History size={12} aria-label="From the transcript" />}
+            {message.edited !== undefined && message.format !== "progress" && <span>edited</span>}
+            <time className="num" dateTime={new Date(message.ts).toISOString()}>
+              {formatTime(new Date(message.ts))}
+            </time>
+            {owner && <DeliveryMark message={message} />}
+          </div>
+        )}
+      </div>
+      {speaking && (
+        <span className="message__listening" aria-label={loading ? "Preparing to read aloud" : "Reading aloud"} role="status">
+          {loading ? <Spinner size={14} label="Preparing to read aloud" /> : <span className={cx("eq", paused && "is-paused")} aria-hidden><span /><span /><span /></span>}
+        </span>
+      )}
+      {!preview && (
+        <div className="message__actions">
+          {onReply && (
+            <button type="button" className="icon-button" onClick={() => onReply(message)} aria-label="Reply" title="Reply">
+              <CornerUpLeft size={15} />
+            </button>
+          )}
+          {canListen && (
+            <button type="button" className="icon-button" onClick={() => store.speaker.speak(message)} aria-label="Listen" title="Listen">
+              <Volume2 size={15} />
+            </button>
+          )}
+          <button type="button" className="icon-button" onClick={menu.fromButton} aria-label="More actions" title="More" aria-haspopup="menu">
+            <MoreHorizontal size={15} />
+          </button>
+        </div>
+      )}
+      {menu.at && <Menu items={items} at={menu.at} onClose={menu.close} />}
+    </div>
+  );
+});
