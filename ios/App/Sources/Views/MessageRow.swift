@@ -9,10 +9,15 @@ struct MessageRow: View {
     var target: Message?
     var latest: Bool
     var running: Bool
+    /// The last of a run from the same sender: it carries the tail and the time.
+    var lastInRun = true
     var reply: (Message) -> Void
     var open: (Message) -> Void
 
     var owner: Bool { message.from == .owner }
+
+    /// Question menus render as their own card, without a text bubble.
+    private var cardOnly: Bool { message.format == .question && QuestionCard(message: message) != nil }
 
     var body: some View {
         HStack(alignment: .bottom, spacing: 0) {
@@ -21,7 +26,7 @@ struct MessageRow: View {
                 if let target {
                     ReplyQuote(message: target)
                 }
-                bubble
+                if !cardOnly { bubble }
                 if !message.buttons.isEmpty {
                     if let card = QuestionCard(message: message) {
                         QuestionCardView(card: card, message: message)
@@ -39,7 +44,7 @@ struct MessageRow: View {
                     .buttonStyle(.bordered)
                     .accessibilityIdentifier("reply-prompt")
                 }
-                footer
+                if lastInRun { footer }
             }
             if !owner { Spacer(minLength: 32) }
         }
@@ -71,12 +76,26 @@ struct MessageRow: View {
         let content = MessageContent(message: message, active: latest && running) { open(message) }
         if message.kind == .image || message.kind == .album, message.text.isEmpty {
             content
+        } else if message.format == .progress {
+            content
+                .padding(12)
+                .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .strokeBorder(Color.accentColor.opacity(latest && running ? 0.45 : 0.15), lineWidth: 1)
+                )
         } else {
             content
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(owner ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(Color(uiColor: .secondarySystemBackground)),
-                            in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .padding(.horizontal, 13)
+                .padding(.vertical, 9)
+                .background(
+                    owner
+                        ? AnyShapeStyle(LinearGradient(
+                            colors: [Color.accentColor.opacity(0.85), Color.accentColor],
+                            startPoint: .top, endPoint: .bottom))
+                        : AnyShapeStyle(Color(uiColor: .secondarySystemBackground)),
+                    in: BubbleShape(owner: owner, tail: lastInRun)
+                )
                 .foregroundStyle(owner ? Color.white : Color.primary)
                 .tint(owner ? .white : .accentColor)
         }
@@ -85,6 +104,10 @@ struct MessageRow: View {
     @ViewBuilder
     var footer: some View {
         HStack(spacing: 4) {
+            if message.isHistory {
+                Image(systemName: "clock.arrow.circlepath")
+                    .accessibilityLabel("From the transcript")
+            }
             if message.edited != nil && message.format != .progress { Text("edited") }
             Text(message.date, format: .dateTime.hour().minute())
             if owner { DeliveryMark(message: message) }
@@ -222,31 +245,59 @@ extension UIFont {
     }
 }
 
-/// Live commentary and reasoning, with the todo footer.
+/// Live commentary and reasoning, with the plan as a checklist.
 struct ProgressContent: View {
     let message: Message
     var active: Bool
     var more: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if active {
-                Label("Working", systemImage: "ellipsis")
-                    .symbolEffect(.variableColor.iterative, options: .repeating)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                if active {
+                    WorkingDots()
+                    Text("Working").font(.caption.weight(.semibold))
+                } else {
+                    Image(systemName: "checkmark.circle").font(.caption.weight(.semibold))
+                    Text("Progress").font(.caption.weight(.semibold))
+                }
             }
+            .foregroundStyle(active ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
             if !message.text.isEmpty {
                 MarkdownView(text: message.text, dimQuotes: true, limit: MessageContent.progressExcerpt, tail: true, more: more)
             }
             if let footer = message.footer {
-                Text(styled(footer.text, bold: footer.bold))
-                    .font(.callout)
-                    .padding(10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color(uiColor: .tertiarySystemBackground), in: RoundedRectangle(cornerRadius: 10))
+                if let plan = PlanSummary(footer.text) {
+                    PlanView(plan: plan)
+                } else {
+                    Text(styled(footer.text, bold: footer.bold))
+                        .font(.callout)
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color(uiColor: .tertiarySystemBackground), in: RoundedRectangle(cornerRadius: 10))
+                }
             }
         }
+    }
+}
+
+/// Three dots that rise in turn while an agent works.
+struct WorkingDots: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 0.12, paused: reduceMotion)) { context in
+            let phase = context.date.timeIntervalSinceReferenceDate * 3
+            HStack(spacing: 3) {
+                ForEach(0..<3) { index in
+                    Circle()
+                        .frame(width: 5, height: 5)
+                        .offset(y: reduceMotion ? 0 : -2.5 * max(0, sin(phase - Double(index) * 0.8)))
+                }
+            }
+        }
+        .frame(height: 10)
+        .accessibilityHidden(true)
     }
 }
 

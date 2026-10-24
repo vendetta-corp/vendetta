@@ -123,21 +123,34 @@ struct AudioBubble: View {
 
     var body: some View {
         BlobLoader(blob: blob) { url, finished in
+            let playing = playback.playing == blob.id
             HStack(spacing: 10) {
                 Button {
-                    if let url { playback.toggle(id: blob.id, url: url) }
+                    if let url {
+                        Haptics.select()
+                        playback.toggle(id: blob.id, url: url)
+                    }
                 } label: {
-                    Image(systemName: playback.playing == blob.id ? "pause.circle.fill" : "play.circle.fill")
-                        .font(.system(size: 34))
-                        .contentTransition(.symbolEffect(.replace))
+                    ZStack {
+                        Circle().fill(owner ? Color.white : Color.accentColor)
+                        if url == nil && !finished {
+                            ProgressView().controlSize(.small).tint(owner ? .accentColor : .white)
+                        } else {
+                            Image(systemName: playing ? "pause.fill" : "play.fill")
+                                .font(.system(size: 16, weight: .bold))
+                                .foregroundStyle(owner ? Color.accentColor : Color.white)
+                                .offset(x: playing ? 0 : 1.5)
+                                .contentTransition(.symbolEffect(.replace))
+                        }
+                    }
+                    .frame(width: 40, height: 40)
                 }
                 .buttonStyle(.plain)
                 .disabled(url == nil)
-                .accessibilityLabel(playback.playing == blob.id ? "Pause" : "Play")
+                .accessibilityLabel(playing ? "Pause" : "Play")
                 VStack(alignment: .leading, spacing: 4) {
-                    ProgressView(value: playback.playing == blob.id ? playback.progress : 0)
-                        .tint(owner ? .white : .accentColor)
-                        .frame(width: 140)
+                    VoiceWaveform(seed: blob.id, progress: playing ? playback.progress : 0, owner: owner)
+                        .frame(width: 150, height: 24)
                     Group {
                         if url == nil && finished {
                             Text("Unavailable")
@@ -151,8 +164,50 @@ struct AudioBubble: View {
                     .opacity(0.8)
                 }
             }
+            .padding(.vertical, 2)
         }
         .accessibilityIdentifier("audio-\(blob.id)")
+    }
+}
+
+/// Bars that fill as the note plays. Notes carry no levels, so the shape is a
+/// stable pattern per message rather than the recording's loudness.
+struct VoiceWaveform: View {
+    var seed: String
+    var progress: Double
+    var owner: Bool
+    static let count = 30
+
+    private var heights: [CGFloat] {
+        var value: UInt64 = 0xcbf2_9ce4_8422_2325
+        for byte in seed.utf8 { value = (value ^ UInt64(byte)) &* 0x100_0000_01b3 }
+        return (0..<Self.count).map { index in
+            value = value &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            let noise = CGFloat((value >> 33) % 1000) / 1000
+            let envelope = 0.45 + 0.55 * sin(CGFloat(index) / CGFloat(Self.count) * .pi)
+            return max(0.15, noise * envelope)
+        }
+    }
+
+    var body: some View {
+        let heights = heights
+        let base = owner ? Color.white : Color.accentColor
+        Canvas { context, size in
+            let step = size.width / CGFloat(heights.count)
+            let width = max(2, step * 0.55)
+            for (index, height) in heights.enumerated() {
+                let barHeight = max(3, height * size.height)
+                let rect = CGRect(
+                    x: CGFloat(index) * step + (step - width) / 2, y: (size.height - barHeight) / 2,
+                    width: width, height: barHeight)
+                let played = Double(index) / Double(heights.count) < progress
+                context.fill(
+                    Path(roundedRect: rect, cornerRadius: width / 2),
+                    with: .color(base.opacity(played ? 1 : 0.4)))
+            }
+        }
+        .animation(.linear(duration: 0.1), value: progress)
+        .accessibilityHidden(true)
     }
 }
 

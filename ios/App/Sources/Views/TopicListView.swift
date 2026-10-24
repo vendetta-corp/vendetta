@@ -25,9 +25,12 @@ struct TopicListView: View {
             Section {
                 if let master = tree.master {
                     NavigationLink(value: Route.topic(master.id)) {
-                        TopicRow(topic: master, title: "Master", icon: "crown.fill")
+                        MasterCard(topic: master)
                     }
                     .accessibilityIdentifier("topic-master")
+                    .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12))
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
                 }
                 if query.isEmpty || "muxscope".contains(query.lowercased()) {
                     NavigationLink(value: Route.topic(nil)) {
@@ -66,7 +69,7 @@ struct TopicListView: View {
                     .listRowBackground(Color.clear)
             }
         }
-        .listStyle(.sidebar)
+        .listStyle(.insetGrouped)
         .searchable(text: $query, prompt: "Agents and messages")
         .navigationTitle("Muxscope")
         .toolbar {
@@ -106,22 +109,75 @@ struct ProjectHeader: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Image(systemName: "folder.fill")
-                .foregroundStyle(.secondary)
             Text(section.title)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.primary)
+                .textCase(nil)
+            Text("\(section.topics.count)")
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
             Spacer()
             let attention = section.topics.filter(\.state.needsAttention).count
             if attention > 0 {
-                Text("\(attention)")
-                    .font(.caption2.bold())
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Color.orange.opacity(0.2), in: Capsule())
+                Label("\(attention)", systemImage: "exclamationmark.circle.fill")
+                    .font(.caption.weight(.semibold))
                     .foregroundStyle(.orange)
                     .accessibilityLabel("\(attention) need attention")
             }
         }
+        .textCase(nil)
         .accessibilityIdentifier("project-\(section.title)")
+    }
+}
+
+/// Master, above the projects: the conversation that oversees the rest.
+struct MasterCard: View {
+    @Environment(AppModel.self) private var model
+    var topic: Topic
+
+    var body: some View {
+        let latest = model.state.latest(topic.id)
+        let unread = model.state.unread(topic.id)
+        HStack(spacing: 14) {
+            AgentAvatar(name: "Master", state: topic.state, symbol: "crown.fill", colors: Theme.master, size: 52)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text("Master").font(.headline)
+                    Spacer(minLength: 4)
+                    if let latest {
+                        Text(latest.date, format: .relative(presentation: .numeric, unitsStyle: .narrow))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                HStack(alignment: .firstTextBaseline) {
+                    if topic.state.needsAttention {
+                        StateChip(state: topic.state)
+                    } else {
+                        Text(latest?.preview ?? topic.state.label)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                    }
+                    Spacer(minLength: 4)
+                    UnreadBadge(count: unread)
+                }
+            }
+        }
+        .padding(14)
+        .background(
+            LinearGradient(
+                colors: [Theme.master.0.opacity(0.16), Theme.master.1.opacity(0.08)],
+                startPoint: .topLeading, endPoint: .bottomTrailing),
+            in: RoundedRectangle(cornerRadius: 20, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .strokeBorder(Theme.master.0.opacity(0.35), lineWidth: 1)
+        )
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Master")
+        .accessibilityValue("\(topic.state.label)\(unread > 0 ? ", \(unread) unread" : "")")
     }
 }
 
@@ -135,30 +191,34 @@ struct TopicRow: View {
         let latest = model.state.latest(topic.id)
         let unread = model.state.unread(topic.id)
         HStack(spacing: 12) {
-            StateBadge(state: topic.state, icon: icon)
-            VStack(alignment: .leading, spacing: 2) {
+            AgentAvatar(name: title, state: topic.state, symbol: icon)
+            VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline) {
                     Text(title)
-                        .font(.body.weight(unread > 0 ? .semibold : .regular))
+                        .font(.body.weight(unread > 0 ? .semibold : .medium))
                         .lineLimit(1)
                     Spacer(minLength: 4)
                     if let latest {
                         Text(latest.date, format: .relative(presentation: .numeric, unitsStyle: .narrow))
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(unread > 0 ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
                     }
                 }
-                HStack {
-                    Text(subtitle(latest))
-                        .font(.subheadline)
-                        .foregroundStyle(topic.state.needsAttention ? AnyShapeStyle(topic.state.color) : AnyShapeStyle(.secondary))
-                        .lineLimit(1)
+                HStack(alignment: .firstTextBaseline) {
+                    if topic.state.needsAttention {
+                        StateChip(state: topic.state)
+                    } else {
+                        Text(subtitle(latest))
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                    }
                     Spacer(minLength: 4)
                     UnreadBadge(count: unread)
                 }
             }
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, 4)
         .accessibilityElement(children: .combine)
         .accessibilityValue("\(topic.state.label)\(unread > 0 ? ", \(unread) unread" : "")")
     }
@@ -175,13 +235,11 @@ struct RootRow: View {
     var body: some View {
         let unread = model.state.unread(nil)
         HStack(spacing: 12) {
-            ZStack {
-                Circle().fill(Color.accentColor.opacity(0.15))
-                Image(systemName: "terminal.fill").foregroundStyle(.tint)
-            }
-            .frame(width: 34, height: 34)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Muxscope").font(.body)
+            AgentAvatar(
+                name: "Muxscope", state: nil, symbol: "terminal.fill",
+                colors: (Color.accentColor.opacity(0.85), Color.accentColor))
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Muxscope").font(.body.weight(.medium))
                 Text(model.state.latest(nil)?.preview ?? "Commands and notices")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
