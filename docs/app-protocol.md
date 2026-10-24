@@ -45,6 +45,8 @@ Optional fields: `bold` (UTF-16 ranges), `footer` `{text,bold}`, `buttons`
 (rows of `{text,data}`), `reply_prompt`, `reply_to`, `blob`/`blobs`
 `{id,mime,size,width?,height?,file_name?,duration?}`, `client_id`, `outcome`, `edited`,
 `transcript` (an owner voice note's confirmed transcription, added by an `edit`).
+In `progress` text, U+2029 begins each separate agent response, so a client can
+show them as separate messages.
 
 When the plugin first sees a conversation, it adds that conversation's recent
 prompts and final replies from the agent transcript as messages with

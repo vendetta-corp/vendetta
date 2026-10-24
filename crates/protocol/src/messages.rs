@@ -69,6 +69,9 @@ pub struct ProgressContent {
     /// One line per tool call, like Claude Code shows it: the tool and a short
     /// summary of its input. Tool output never appears. Off by default.
     pub tool_calls: bool,
+    /// Begin each separate assistant response with U+2029 so a client can
+    /// show them as separate messages, as the provider's own interface does.
+    pub separate_responses: bool,
 }
 
 impl Default for ProgressContent {
@@ -77,6 +80,7 @@ impl Default for ProgressContent {
             commentary: true,
             reasoning: true,
             tool_calls: false,
+            separate_responses: false,
         }
     }
 }
