@@ -196,6 +196,20 @@ include_title = false # Opt in to sending conversation titles, which may be priv
 # New owner messages recover after downtime; first scans baseline existing history.
 # Grant Read Message History. Deleted messages and offline button clicks cannot recover.
 # Discord progress/replies fit 2,000 UTF-16 units; mentions and previews suppressed.
+# Optional native iOS app, alone or alongside Telegram/Discord. Listens on loopback only;
+# publish it privately, e.g. `tailscale serve --bg --https=8743 http://127.0.0.1:8743`.
+# Pair with `muxscope-messaging app pair`; manage with `app devices` and `app revoke ID`.
+# Messages and media stay in memory; only topic names, read markers, and token digests persist.
+# [plugins.messaging.app]
+# listen = "127.0.0.1:8743"
+# public_url = "wss://workstation.your-tailnet.ts.net:8743/v1"
+# Optional push through APNs (requires curl with HTTP/2). The .p8 key is read on demand.
+# [plugins.messaging.app.apns]
+# team_id = "ABCDE12345"
+# key_id = "KEY1234567"
+# topic = "dev.example.muxscope" # The app's bundle identifier.
+# key = { command = ["pass-cli", "item", "view", "pass://SHARE_ID/ITEM_ID/note"] }
+# preview = true # Include up to 150 characters of each message.
 # Optional voice-to-text, shared across messaging transports. Requires ffmpeg.
 # Uses a configured ChatGPT subscription token source, never paid OpenAI API credentials.
 # Confirmed voice submissions echo their transcription into the originating history.

@@ -1,6 +1,6 @@
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand};
-use muxscope_messaging::{Options, Runtime, config, router::recovery};
+use muxscope_messaging::{Options, Runtime, app_pairing, config, router::recovery};
 use muxscope_protocol::{Client, SOCKET_ENV};
 use std::{
     path::PathBuf,
@@ -13,7 +13,7 @@ use std::{
 #[command(
     name = "muxscope-messaging",
     version,
-    about = "Telegram and Discord messaging for Muxscope; started by the notification worker"
+    about = "Telegram, Discord, and native app messaging for Muxscope; started by the notification worker"
 )]
 struct Cli {
     /// Config file; defaults to $MUXSCOPE_CONFIG, then the Muxscope config path.
@@ -30,6 +30,21 @@ enum Command {
         #[command(subcommand)]
         command: RecoveryCommand,
     },
+    /// Pair and manage native app devices.
+    App {
+        #[command(subcommand)]
+        command: AppCommand,
+    },
+}
+
+#[derive(Subcommand)]
+enum AppCommand {
+    /// Show a one-time pairing code and QR for a new device.
+    Pair,
+    /// List paired devices as JSON.
+    Devices,
+    /// Revoke one paired device; its connections close within seconds.
+    Revoke { id: String },
 }
 
 #[derive(Subcommand)]
@@ -66,6 +81,7 @@ fn run() -> Result<()> {
     let cli = Cli::parse();
     match cli.command {
         Some(Command::Recovery { command }) => recover(command),
+        Some(Command::App { command }) => app(cli.config, command),
         None => serve(cli.config),
     }
 }
@@ -96,6 +112,86 @@ fn recover(command: RecoveryCommand) -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn app(config: Option<PathBuf>, command: AppCommand) -> Result<()> {
+    let directory = muxscope_protocol::notifications_directory();
+    muxscope_protocol::private_state_directory(&directory)?;
+    match command {
+        AppCommand::Pair => {
+            let loaded = config::load(config)?;
+            let app = loaded
+                .settings
+                .app
+                .context("Configure [plugins.messaging.app] before pairing a device")?;
+            let code = app_pairing::begin(&directory)?;
+            let link = format!(
+                "muxscope://pair?url={}&code={code}",
+                percent_encode(&app.public_url)
+            );
+            let shown = qr(&link);
+            if !shown {
+                println!("{link}");
+            }
+            let grouped: Vec<String> = code
+                .as_bytes()
+                .chunks(5)
+                .map(|chunk| String::from_utf8_lossy(chunk).into_owned())
+                .collect();
+            println!("Server: {}", app.public_url);
+            println!("Pairing code: {}", grouped.join("-"));
+            println!(
+                "Scan this in the Muxscope app within {} minutes. The code works once.",
+                app_pairing::ttl_minutes()
+            );
+        }
+        AppCommand::Devices => {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&app_pairing::devices(&directory)?)?
+            );
+        }
+        AppCommand::Revoke { id } => {
+            ensure!(
+                app_pairing::revoke(&directory, &id)?,
+                "No paired device has that ID"
+            );
+            println!("Revoked {id}");
+        }
+    }
+    Ok(())
+}
+
+fn percent_encode(value: &str) -> String {
+    value
+        .bytes()
+        .map(|byte| match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                (byte as char).to_string()
+            }
+            _ => format!("%{byte:02X}"),
+        })
+        .collect()
+}
+
+/// Render a terminal QR with `qrencode`, passing the secret link on stdin.
+fn qr(link: &str) -> bool {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let Ok(mut child) = Command::new("qrencode")
+        .args(["-t", "ANSIUTF8", "-m", "2"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::inherit())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return false;
+    };
+    let written = child
+        .stdin
+        .take()
+        .is_some_and(|mut stdin| stdin.write_all(link.as_bytes()).is_ok());
+    child.wait().is_ok_and(|status| status.success()) && written
 }
 
 /// Run until the supervising worker closes our stdin, or we are terminated.

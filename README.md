@@ -766,6 +766,28 @@ Discord layout and behavior:
 - After downtime, missed messages are recovered from channel history, in order.
 - Slash commands are typed as ordinary message text.
 
+### Native app
+
+The Muxscope iOS app shows Master and each project's conversations as a tree,
+with live state, questions, voice, photos, and push notifications. The plugin
+serves it on a loopback port; publish that port privately, for example on your
+tailnet:
+
+```toml
+[plugins.messaging.app]
+public_url = "wss://workstation.your-tailnet.ts.net:8743/v1"
+```
+
+```sh
+tailscale serve --bg --https=8743 http://127.0.0.1:8743
+muxscope-messaging app pair      # scan the QR in the app; the code works once
+muxscope-messaging app devices   # list paired devices
+muxscope-messaging app revoke ID # disconnect a device
+```
+
+Every connection needs a paired device token. Messages and media stay in the
+worker's memory; the app keeps its own history.
+
 ### Commands
 
 | Command | Effect |

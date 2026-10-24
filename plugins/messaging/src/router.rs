@@ -902,7 +902,7 @@ impl State {
                 Some(destination) => ensure!(
                     valid_destination(destination)
                         && (destination.thread.is_some()
-                            || (self.platform == "telegram"
+                            || (crate::owner_chat(&self.platform)
                                 && self
                                     .root_session_binding(destination, &topic.conversation_key)))
                         && destinations
@@ -959,7 +959,7 @@ impl State {
                     pane,
                     candidate,
                 }) => ensure!(
-                    self.platform == "telegram"
+                    crate::owner_chat(&self.platform)
                         && topic.provider == Provider::Omp
                         && topic.session_known
                         && !topic.closed
@@ -1221,7 +1221,7 @@ impl Router {
     }
 
     fn personal_destination(&self, destination: &Destination) -> bool {
-        if self.transport.platform() != "telegram"
+        if !crate::owner_chat(self.transport.platform())
             || !self.personal_hub
             || self.master_project.is_empty()
         {
@@ -1306,7 +1306,7 @@ impl Router {
     }
 
     fn queue_speech(&mut self, index: usize, destination: &Destination) -> Result<()> {
-        if self.transport.platform() != "telegram" || destination.thread.is_none() {
+        if !crate::owner_chat(self.transport.platform()) || destination.thread.is_none() {
             return self.notice(
                 destination,
                 "Use /transcribe inside an exact bound Telegram agent topic.",
@@ -3750,7 +3750,7 @@ impl Router {
             );
         }
         if initial.is_none()
-            && self.transport.platform() == "telegram"
+            && crate::owner_chat(self.transport.platform())
             && commands::new_command(text)
         {
             let agents = self.discover();
@@ -3787,7 +3787,7 @@ impl Router {
             }
             return self.confirm_delete(index, update.sequence);
         }
-        if command == Some("/stop") && self.transport.platform() == "telegram" {
+        if command == Some("/stop") && crate::owner_chat(self.transport.platform()) {
             if self.terminate_topic(index, update.sequence)? {
                 self.archive(index)?;
                 return self.notice(&update.destination, "Agent exit confirmed. The conversation and topic are preserved; send a new prompt here to restore it.");
@@ -4423,7 +4423,7 @@ impl Router {
             // owner's accepted retry, never on rejection or uncertain submission.
             self.retire_lost_inputs(&update.destination);
         }
-        if self.transport.platform() != "telegram" {
+        if !crate::owner_chat(self.transport.platform()) {
             return self.save();
         }
         // The outcome is final even if displaying it fails. Commit consumption
@@ -9601,6 +9601,17 @@ mod tests {
         master: &str,
         stop: Arc<AtomicBool>,
     ) -> Router {
+        let transport = Box::new(FakeTransport(harness.clone()));
+        open_with(path, harness, master, stop, transport)
+    }
+
+    fn open_with(
+        path: PathBuf,
+        harness: Arc<Mutex<Harness>>,
+        master: &str,
+        stop: Arc<AtomicBool>,
+        transport: Box<dyn Transport>,
+    ) -> Router {
         let control_harness = harness.clone();
         let backend = Backend::script(move |name, args| {
             let mut harness = control_harness.lock();
@@ -9873,15 +9884,7 @@ mod tests {
                 _ => bail!("Unexpected control operation"),
             }
         });
-        Router::open(
-            path,
-            backend,
-            Box::new(FakeTransport(harness)),
-            master.into(),
-            stop,
-            None,
-        )
-        .unwrap()
+        Router::open(path, backend, transport, master.into(), stop, None).unwrap()
     }
 
     fn fixture(state: &str) -> (TempDir, Arc<Mutex<Harness>>, Router) {
@@ -18563,4 +18566,5 @@ mod tests {
     }
 
     include!("router_speech_tests.rs");
+    include!("app_router_tests.rs");
 }

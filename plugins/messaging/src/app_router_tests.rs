@@ -1,0 +1,316 @@
+// Router integration through the native app transport. Included by `router::tests`.
+
+fn app_fixture(state: &str) -> (TempDir, Arc<Mutex<Harness>>, Arc<crate::app::Hub>, Router) {
+    let directory = tempfile::tempdir().unwrap();
+    fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    let harness = Arc::new(Mutex::new(Harness {
+        agents: vec![agent(state)],
+        ..Harness::default()
+    }));
+    let hub = Arc::new(crate::app::Hub::open(directory.path().to_path_buf()).unwrap());
+    let stop = Arc::new(AtomicBool::new(false));
+    let transport = Box::new(crate::app::App::with_hub(hub.clone(), stop.clone()));
+    let router = open_with(
+        directory.path().join("state.json"),
+        harness.clone(),
+        "",
+        stop,
+        transport,
+    );
+    (directory, harness, hub, router)
+}
+
+fn app_topic(hub: &crate::app::Hub) -> Value {
+    let snapshot = hub.lock().snapshot();
+    let topics = snapshot["topics"].as_array().unwrap();
+    assert_eq!(topics.len(), 1, "{snapshot}");
+    topics[0].clone()
+}
+
+fn app_messages(hub: &crate::app::Hub) -> Vec<Value> {
+    let state = hub.lock();
+    let mut messages: Vec<Value> = state.messages.values().flatten().cloned().collect();
+    messages.sort_by_key(|message| message["id"].as_str().unwrap().parse::<u64>().unwrap());
+    messages
+}
+
+fn app_text(hub: &crate::app::Hub, topic: &str, text: &str) -> String {
+    hub.submit(crate::app::OwnerInput {
+        client_id: format!("client-{text}"),
+        topic: Some(topic.into()),
+        text: Some(text.into()),
+        reply_to: None,
+        attachments: Vec::new(),
+    })
+    .unwrap()
+}
+
+fn app_press(hub: &crate::app::Hub, topic: &str, label: &str) -> bool {
+    let target = app_messages(hub).into_iter().rev().find_map(|message| {
+        let data = message["buttons"]
+            .as_array()?
+            .iter()
+            .flat_map(|row| row.as_array().into_iter().flatten())
+            .find(|button| button["text"] == label)?["data"]
+            .as_str()?
+            .to_owned();
+        Some((message["id"].as_str()?.to_owned(), data))
+    });
+    let Some((message, data)) = target else {
+        return false;
+    };
+    hub.press(7, Some(topic.into()), &message, &data).unwrap();
+    true
+}
+
+#[test]
+fn app_topics_are_grouped_by_project_and_carry_agent_state() {
+    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    router.tick().unwrap();
+    let topic = app_topic(&hub);
+    assert_eq!(topic["name"], "project / Worker");
+    assert_eq!(topic["state"], "idle");
+    let snapshot = hub.lock().snapshot();
+    assert_eq!(snapshot["groups"][0]["name"], "project");
+    assert_eq!(topic["group"], snapshot["groups"][0]["id"]);
+
+    harness.lock().agents[0]["state"] = json!("running");
+    router.tick().unwrap();
+    assert_eq!(app_topic(&hub)["state"], "running");
+}
+
+#[test]
+fn app_owner_text_reaches_the_exact_agent_and_is_acknowledged() {
+    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    router.tick().unwrap();
+    let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
+    let id = app_text(&hub, &topic, "hello from the app");
+    router.tick().unwrap();
+    let calls = harness.lock().calls.clone();
+    let send = calls
+        .iter()
+        .find(|(name, _)| name == "send_message")
+        .expect("send_message");
+    assert_eq!(send.1["id"], "live-a");
+    assert_eq!(send.1["text"], "hello from the app");
+    let owner = app_messages(&hub)
+        .into_iter()
+        .find(|message| message["id"] == id)
+        .unwrap();
+    assert_eq!(owner["outcome"], "accepted");
+    assert_eq!(owner["from"], "owner");
+    // The consumed update is not handed out again.
+    router.tick().unwrap();
+    assert_eq!(
+        harness
+            .lock()
+            .calls
+            .iter()
+            .filter(|(name, _)| name == "send_message")
+            .count(),
+        1
+    );
+    assert!(hub.lock().incoming.is_empty());
+}
+
+#[test]
+fn app_finals_render_as_markdown_messages() {
+    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    router.tick().unwrap();
+    harness.lock().batches.insert(
+        Some("baseline".into()),
+        batch("next", &[("m1", "**Done** with `code`\n\n```rust\nfn main() {}\n```")], false),
+    );
+    for _ in 0..3 {
+        router.tick().unwrap();
+    }
+    let finals: Vec<Value> = app_messages(&hub)
+        .into_iter()
+        .filter(|message| message["format"] == "markdown")
+        .collect();
+    assert_eq!(finals.len(), 1, "{:?}", app_messages(&hub));
+    assert!(finals[0]["text"].as_str().unwrap().contains("```rust"));
+    assert_eq!(finals[0]["from"], "agent");
+}
+
+#[test]
+fn app_questions_use_native_buttons_and_answer_exactly() {
+    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    router.tick().unwrap();
+    let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
+    pending_question(&harness);
+    router.tick().unwrap();
+    assert_eq!(app_topic(&hub)["state"], "question");
+    assert!(app_press(&hub, &topic, "1"), "{:?}", app_messages(&hub));
+    router.tick().unwrap();
+    // Single-question menus may offer a review step before submitting.
+    for label in ["Submit", "Send", "Done"] {
+        if harness
+            .lock()
+            .calls
+            .iter()
+            .any(|(name, _)| name == "answer_agent_question")
+        {
+            break;
+        }
+        if app_press(&hub, &topic, label) {
+            router.tick().unwrap();
+        }
+    }
+    let calls = harness.lock().calls.clone();
+    let answer = calls
+        .iter()
+        .find(|(name, _)| name == "answer_agent_question")
+        .unwrap_or_else(|| panic!("{:?}", app_messages(&hub)));
+    assert_eq!(answer.1["id"], "live-a");
+    assert_eq!(answer.1["question_id"], "0123456789abcdef0123456789abcdef");
+    // Stale buttons are gone and an answer receipt follows.
+    router.tick().unwrap();
+    assert!(!app_press(&hub, &topic, "1"));
+}
+
+#[test]
+fn app_approvals_surface_without_any_approval_control() {
+    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    let (sender, receiver) = std::sync::mpsc::sync_channel(8);
+    hub.lock().push = Some(sender);
+    router.tick().unwrap();
+    harness.lock().agents[0]["state"] = json!("approval");
+    router.tick().unwrap();
+    assert_eq!(app_topic(&hub)["state"], "approval");
+    let notice = receiver.try_recv().expect("approval push");
+    assert!(notice.body.contains("Approval required"), "{notice:?}");
+    for message in app_messages(&hub) {
+        assert!(message.get("buttons").is_none(), "{message}");
+    }
+    assert!(
+        !harness
+            .lock()
+            .calls
+            .iter()
+            .any(|(name, _)| name.contains("approve"))
+    );
+}
+
+#[test]
+fn app_pushes_are_suppressed_while_the_topic_is_open() {
+    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    let (sender, receiver) = std::sync::mpsc::sync_channel(8);
+    hub.lock().push = Some(sender);
+    router.tick().unwrap();
+    let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
+    hub.lock().foreground.insert(1, Some(topic));
+    harness
+        .lock()
+        .batches
+        .insert(Some("baseline".into()), batch("next", &[("m1", "visible reply")], false));
+    for _ in 0..3 {
+        router.tick().unwrap();
+    }
+    assert!(
+        app_messages(&hub)
+            .iter()
+            .any(|message| message["text"] == "visible reply")
+    );
+    assert!(receiver.try_recv().is_err());
+}
+
+#[test]
+fn app_voice_notes_are_transcribed_and_echoed() {
+    let (_directory, harness, hub, mut router) = app_fixture("running");
+    router.tick().unwrap();
+    router.transcriber = Some(Box::new(FakeTranscriber {
+        harness: harness.clone(),
+        text: "spoken app prompt".into(),
+    }));
+    let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
+    let wav = STANDARD
+        .decode("UklGRiYAAABXQVZFZm10IBAAAAABAAEAwF0AAIC7AAACABAAZGF0YQIAAAAAAA==")
+        .unwrap();
+    hub.submit(crate::app::OwnerInput {
+        client_id: "voice".into(),
+        topic: Some(topic),
+        text: None,
+        reply_to: None,
+        attachments: vec![crate::app::Attachment {
+            kind: crate::app::AttachmentKind::Voice,
+            mime: "audio/wav".into(),
+            bytes: wav,
+            file_name: None,
+            duration: Some(1),
+        }],
+    })
+    .unwrap();
+    for _ in 0..4 {
+        router.tick().unwrap();
+        if harness
+            .lock()
+            .calls
+            .iter()
+            .any(|(name, _)| name == "send_message")
+        {
+            break;
+        }
+    }
+    let calls = harness.lock().calls.clone();
+    let send = calls
+        .iter()
+        .find(|(name, _)| name == "send_message")
+        .unwrap_or_else(|| panic!("{:?}", app_messages(&hub)));
+    assert!(send.1["text"].as_str().unwrap().contains("spoken app prompt"));
+    router.tick().unwrap();
+    assert!(
+        app_messages(&hub)
+            .iter()
+            .any(|message| message["text"].as_str().is_some_and(|text| text
+                .starts_with("Voice message sent to agent")
+                && text.contains("spoken app prompt"))),
+        "{:?}",
+        app_messages(&hub)
+    );
+}
+
+#[test]
+fn app_photos_reach_native_image_providers() {
+    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    harness.lock().native_images.insert("live-a".into());
+    router.tick().unwrap();
+    let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
+    let mut png = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut png, 1, 1);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&[255, 0, 0, 255]).unwrap();
+    }
+    hub.submit(crate::app::OwnerInput {
+        client_id: "photo".into(),
+        topic: Some(topic),
+        text: Some("what is this?".into()),
+        reply_to: None,
+        attachments: vec![crate::app::Attachment {
+            kind: crate::app::AttachmentKind::Photo,
+            mime: "image/png".into(),
+            bytes: png.clone(),
+            file_name: None,
+            duration: None,
+        }],
+    })
+    .unwrap();
+    for _ in 0..4 {
+        router.tick().unwrap();
+    }
+    let calls = harness.lock().calls.clone();
+    let send = calls
+        .iter()
+        .find(|(name, _)| name == "send_image")
+        .unwrap_or_else(|| panic!("{:?} {:?}", calls, app_messages(&hub)));
+    assert_eq!(send.1["text"], "what is this?");
+    assert_eq!(
+        STANDARD
+            .decode(send.1["images"][0]["data"].as_str().unwrap())
+            .unwrap(),
+        png
+    );
+}

@@ -1,0 +1,405 @@
+//! Apple Push Notification delivery for paired devices. The provider JWT is
+//! signed in-process and handed to curl's HTTP/2 client through stdin, so
+//! neither the key nor the token appears in process arguments.
+use anyhow::{Context, Result, bail, ensure};
+use base64::{
+    Engine as _,
+    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
+};
+use muxscope_credentials::TokenSource;
+use ring::{
+    rand::SystemRandom,
+    signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair},
+};
+use serde::Deserialize;
+use serde_json::json;
+use std::{
+    io::Write,
+    process::{Command, Stdio},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel},
+    },
+    thread,
+    time::{Duration, Instant},
+};
+
+const PREVIEW_CHARS: usize = 150;
+const TOKEN_LIFETIME: Duration = Duration::from_secs(40 * 60);
+const REQUEST_TIMEOUT: &str = "15";
+
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ApnsSettings {
+    pub team_id: String,
+    pub key_id: String,
+    /// The app's bundle identifier.
+    pub topic: String,
+    /// The `.p8` provider key in PEM form.
+    pub key: TokenSource,
+    /// Include a short message preview; otherwise only the topic and kind.
+    #[serde(default = "preview_default")]
+    pub preview: bool,
+}
+
+fn preview_default() -> bool {
+    true
+}
+
+pub(crate) fn validate(settings: &ApnsSettings) -> Result<()> {
+    for (field, value, len) in [
+        ("team_id", &settings.team_id, 10),
+        ("key_id", &settings.key_id, 10),
+    ] {
+        ensure!(
+            value.len() == len && value.bytes().all(|byte| byte.is_ascii_alphanumeric()),
+            "plugins.messaging.app.apns.{field} must be a {len}-character Apple identifier"
+        );
+    }
+    ensure!(
+        !settings.topic.is_empty()
+            && settings.topic.len() <= 155
+            && settings
+                .topic
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'.' || byte == b'-'),
+        "plugins.messaging.app.apns.topic must be the app's bundle identifier"
+    );
+    settings.key.validate()
+}
+
+/// One agent message, approval, or question to announce.
+#[derive(Clone, Debug)]
+pub(crate) struct Notice {
+    pub title: String,
+    pub body: String,
+    pub topic: Option<String>,
+    pub question: bool,
+    pub badge: usize,
+}
+
+pub(crate) fn start(
+    settings: ApnsSettings,
+    store: crate::app_devices::Store,
+    stop: Arc<AtomicBool>,
+) -> Result<SyncSender<Notice>> {
+    validate(&settings)?;
+    let (sender, receiver) = sync_channel(64);
+    thread::Builder::new()
+        .name("app-push".into())
+        .spawn(move || worker(settings, store, stop, receiver))?;
+    Ok(sender)
+}
+
+struct Signer {
+    key: Option<EcdsaKeyPair>,
+    cached: Option<(Instant, String)>,
+}
+
+fn worker(
+    settings: ApnsSettings,
+    store: crate::app_devices::Store,
+    stop: Arc<AtomicBool>,
+    receiver: Receiver<Notice>,
+) {
+    let mut signer = Signer {
+        key: None,
+        cached: None,
+    };
+    while !stop.load(Ordering::Acquire) {
+        let notice = match receiver.recv_timeout(Duration::from_millis(500)) {
+            Ok(notice) => notice,
+            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Disconnected) => return,
+        };
+        let Ok(devices) = store.read() else {
+            continue;
+        };
+        let targets: Vec<_> = devices
+            .devices
+            .iter()
+            .filter_map(|device| device.push.clone().map(|push| (device.id.clone(), push)))
+            .collect();
+        if targets.is_empty() {
+            continue;
+        }
+        let Ok(jwt) = signer.token(&settings, &stop) else {
+            eprintln!("App push unavailable: the APNs provider key could not be loaded");
+            continue;
+        };
+        let payload = payload(&settings, &notice);
+        for (device, push) in targets {
+            match deliver(&settings, &jwt, &push, &payload) {
+                Ok(Delivery::Sent) => {}
+                Ok(Delivery::Unregistered) => {
+                    let _ = store.update(|devices| {
+                        if let Some(record) = devices.devices.iter_mut().find(|d| d.id == device)
+                            && record.push.as_ref() == Some(&push)
+                        {
+                            record.push = None;
+                        }
+                        Ok(())
+                    });
+                }
+                Ok(Delivery::Rejected(status)) => {
+                    if status == 403 {
+                        signer.cached = None;
+                    }
+                    eprintln!("App push rejected by APNs (HTTP {status})");
+                }
+                Err(_) => eprintln!("App push delivery failed; it is not retried"),
+            }
+        }
+    }
+}
+
+impl Signer {
+    fn token(&mut self, settings: &ApnsSettings, stop: &AtomicBool) -> Result<String> {
+        if let Some((at, token)) = &self.cached
+            && at.elapsed() < TOKEN_LIFETIME
+        {
+            return Ok(token.clone());
+        }
+        if self.key.is_none() {
+            let pem = settings.key.load_with_limits(
+                stop,
+                Instant::now() + Duration::from_secs(8),
+                4096,
+            )?;
+            self.key = Some(parse_key(&pem)?);
+        }
+        let token = jwt(
+            self.key.as_ref().expect("loaded"),
+            &settings.team_id,
+            &settings.key_id,
+        )?;
+        self.cached = Some((Instant::now(), token.clone()));
+        Ok(token)
+    }
+}
+
+pub(crate) fn parse_key(pem: &str) -> Result<EcdsaKeyPair> {
+    let body: String = pem
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.starts_with("-----") && !line.is_empty())
+        .collect();
+    let der = STANDARD.decode(body).context("Invalid APNs key encoding")?;
+    EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &der, &SystemRandom::new())
+        .map_err(|_| anyhow::anyhow!("Invalid APNs provider key"))
+}
+
+pub(crate) fn jwt(key: &EcdsaKeyPair, team_id: &str, key_id: &str) -> Result<String> {
+    let header = URL_SAFE_NO_PAD.encode(json!({"alg":"ES256","kid":key_id}).to_string());
+    let claims = URL_SAFE_NO_PAD
+        .encode(json!({"iss":team_id,"iat":crate::app_devices::now_ms() / 1000}).to_string());
+    let message = format!("{header}.{claims}");
+    let signature = key
+        .sign(&SystemRandom::new(), message.as_bytes())
+        .map_err(|_| anyhow::anyhow!("APNs token signing failed"))?;
+    Ok(format!(
+        "{message}.{}",
+        URL_SAFE_NO_PAD.encode(signature.as_ref())
+    ))
+}
+
+fn truncate(text: &str, limit: usize) -> String {
+    let text = text.trim();
+    let mut out: String = text.chars().take(limit).collect();
+    if out.len() < text.len() {
+        out.push('…');
+    }
+    out
+}
+
+pub(crate) fn payload(settings: &ApnsSettings, notice: &Notice) -> String {
+    let body = if settings.preview && !notice.body.trim().is_empty() {
+        truncate(&notice.body, PREVIEW_CHARS)
+    } else if notice.question {
+        "Question waiting".into()
+    } else {
+        "New message".into()
+    };
+    let mut aps = json!({
+        "alert": {"title": truncate(&notice.title, 80), "body": body},
+        "sound": "default",
+        "badge": notice.badge,
+        "thread-id": notice.topic.clone().unwrap_or_else(|| "root".into()),
+    });
+    if notice.question {
+        aps["category"] = json!("QUESTION");
+        aps["interruption-level"] = json!("time-sensitive");
+    }
+    json!({"aps": aps, "topic": notice.topic}).to_string()
+}
+
+enum Delivery {
+    Sent,
+    Unregistered,
+    Rejected(u16),
+}
+
+/// Quote a value for curl's `--config` syntax.
+fn quoted(value: &str) -> String {
+    let mut out = String::from("\"");
+    for ch in value.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            _ => out.push(ch),
+        }
+    }
+    out.push('"');
+    out
+}
+
+fn deliver(
+    settings: &ApnsSettings,
+    jwt: &str,
+    push: &crate::app_devices::PushToken,
+    payload: &str,
+) -> Result<Delivery> {
+    ensure!(
+        crate::app_devices::valid_push_token(&push.token),
+        "Invalid push token"
+    );
+    let host = if push.sandbox {
+        "api.sandbox.push.apple.com"
+    } else {
+        "api.push.apple.com"
+    };
+    let config = [
+        format!(
+            "url = {}",
+            quoted(&format!("https://{host}/3/device/{}", push.token))
+        ),
+        format!(
+            "header = {}",
+            quoted(&format!("authorization: bearer {jwt}"))
+        ),
+        format!(
+            "header = {}",
+            quoted(&format!("apns-topic: {}", settings.topic))
+        ),
+        format!("header = {}", quoted("apns-push-type: alert")),
+        format!("header = {}", quoted("apns-priority: 10")),
+        format!("data-binary = {}", quoted(payload)),
+    ]
+    .join("\n");
+    let mut child = Command::new("curl")
+        .args([
+            "--http2",
+            "--silent",
+            "--max-time",
+            REQUEST_TIMEOUT,
+            "--output",
+            "/dev/null",
+            "--write-out",
+            "%{http_code}",
+            "--config",
+            "-",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .context("curl is required for app push notifications")?;
+    child
+        .stdin
+        .take()
+        .context("curl stdin")?
+        .write_all(config.as_bytes())?;
+    let output = child.wait_with_output()?;
+    let status: u16 = String::from_utf8_lossy(&output.stdout)
+        .trim()
+        .parse()
+        .unwrap_or(0);
+    match status {
+        200 => Ok(Delivery::Sent),
+        410 => Ok(Delivery::Unregistered),
+        0 => bail!("APNs request failed"),
+        status => Ok(Delivery::Rejected(status)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ring::signature::{ECDSA_P256_SHA256_FIXED, KeyPair, UnparsedPublicKey};
+
+    fn key() -> (String, Vec<u8>) {
+        let rng = SystemRandom::new();
+        let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &rng).unwrap();
+        let pem = format!(
+            "-----BEGIN PRIVATE KEY-----\n{}\n-----END PRIVATE KEY-----\n",
+            STANDARD.encode(pkcs8.as_ref())
+        );
+        let public = parse_key(&pem).unwrap().public_key().as_ref().to_vec();
+        (pem, public)
+    }
+
+    #[test]
+    fn provider_tokens_are_valid_es256_jwts() {
+        let (pem, public) = key();
+        let token = jwt(&parse_key(&pem).unwrap(), "TEAM123456", "KEY1234567").unwrap();
+        let parts: Vec<_> = token.split('.').collect();
+        assert_eq!(parts.len(), 3);
+        let header: serde_json::Value =
+            serde_json::from_slice(&URL_SAFE_NO_PAD.decode(parts[0]).unwrap()).unwrap();
+        assert_eq!(header, json!({"alg":"ES256","kid":"KEY1234567"}));
+        let claims: serde_json::Value =
+            serde_json::from_slice(&URL_SAFE_NO_PAD.decode(parts[1]).unwrap()).unwrap();
+        assert_eq!(claims["iss"], "TEAM123456");
+        UnparsedPublicKey::new(&ECDSA_P256_SHA256_FIXED, public)
+            .verify(
+                format!("{}.{}", parts[0], parts[1]).as_bytes(),
+                &URL_SAFE_NO_PAD.decode(parts[2]).unwrap(),
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn payloads_respect_preview_settings_and_mark_questions() {
+        let mut settings = ApnsSettings {
+            team_id: "TEAM123456".into(),
+            key_id: "KEY1234567".into(),
+            topic: "dev.example.muxscope".into(),
+            key: TokenSource::Env {
+                env: "UNUSED".into(),
+            },
+            preview: true,
+        };
+        validate(&settings).unwrap();
+        let notice = Notice {
+            title: "muxscope / tests".into(),
+            body: "x".repeat(400),
+            topic: Some("t1".into()),
+            question: true,
+            badge: 3,
+        };
+        let value: serde_json::Value = serde_json::from_str(&payload(&settings, &notice)).unwrap();
+        assert_eq!(value["aps"]["category"], "QUESTION");
+        assert_eq!(value["aps"]["badge"], 3);
+        assert_eq!(value["aps"]["thread-id"], "t1");
+        assert!(
+            value["aps"]["alert"]["body"]
+                .as_str()
+                .unwrap()
+                .chars()
+                .count()
+                <= PREVIEW_CHARS + 1
+        );
+        settings.preview = false;
+        let value: serde_json::Value = serde_json::from_str(&payload(&settings, &notice)).unwrap();
+        assert_eq!(value["aps"]["alert"]["body"], "Question waiting");
+    }
+
+    #[test]
+    fn curl_config_values_are_escaped() {
+        assert_eq!(quoted("a\"b\\c\nd"), "\"a\\\"b\\\\c\\nd\"");
+    }
+}
