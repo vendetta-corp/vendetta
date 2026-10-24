@@ -221,6 +221,10 @@ struct MessageContent: View {
                 if !message.text.isEmpty { Text(message.text) }
             case .text:
                 text
+                // Interactive pages the agent linked travel with its reply.
+                ForEach(message.blobs.filter { $0.mime == "text/html" }) { page in
+                    PageCard(blob: page, topic: message.topic)
+                }
             }
         }
     }
