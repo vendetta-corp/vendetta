@@ -346,6 +346,8 @@ struct TableBlock: View {
             }
             .padding(10)
         }
+        // As tall as the table, not as tall as the space offered.
+        .fixedSize(horizontal: false, vertical: true)
         .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 10))
     }
 }
