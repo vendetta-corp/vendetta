@@ -9,6 +9,8 @@ public enum MarkdownBlock: Equatable, Sendable {
     case list([ListItem])
     case table(header: [String], rows: [[String]])
     case rule
+    /// A tool call, as Claude Code shows it: `⏺ Bash(cargo test)`.
+    case tool(name: String, detail: String?)
 
     public struct ListItem: Equatable, Sendable {
         public var marker: String
@@ -19,6 +21,17 @@ public enum MarkdownBlock: Equatable, Sendable {
 }
 
 public enum Markdown {
+    static func tool(_ line: String) -> MarkdownBlock? {
+        guard line.hasPrefix("⏺ ") else { return nil }
+        let rest = line.dropFirst(2)
+        guard let open = rest.firstIndex(of: "("), rest.hasSuffix(")") else {
+            return rest.isEmpty || rest.contains(" ") ? nil : .tool(name: String(rest), detail: nil)
+        }
+        let name = rest[..<open]
+        guard !name.isEmpty, !name.contains(" ") else { return nil }
+        return .tool(name: String(name), detail: String(rest[rest.index(after: open)..<rest.index(before: rest.endIndex)]))
+    }
+
     public static func blocks(_ text: String) -> [MarkdownBlock] {
         var blocks: [MarkdownBlock] = []
         var paragraph: [String] = []
@@ -67,6 +80,12 @@ public enum Markdown {
             if let heading = Self.heading(trimmed) {
                 flush()
                 blocks.append(heading)
+                index += 1
+                continue
+            }
+            if let tool = Self.tool(trimmed) {
+                flush()
+                blocks.append(tool)
                 index += 1
                 continue
             }
