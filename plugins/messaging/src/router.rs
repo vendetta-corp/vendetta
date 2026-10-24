@@ -2158,12 +2158,23 @@ impl Router {
                 muxscope_protocol::trim_progress(&mut live.text);
             }
         }
-        if self.state.topics[index]
-            .running
-            .as_ref()
-            .is_some_and(|running| running.uncertain)
+        if let Some(running) = &self.state.topics[index].running
+            && running.uncertain
         {
-            return Ok(()); // Final delivery remains independent of uncertain progress edits.
+            // An uncertain edit is never replayed. Once its turn is over, nothing more
+            // will be written to that message, so its receipt retires and the next
+            // turn starts a new one; until then, final delivery stays independent.
+            let over = agent.state != AgentState::Running
+                || running.process_key != agent.process_key
+                || live
+                    .turn_id
+                    .as_ref()
+                    .is_some_and(|turn| running.turn_id.as_ref() != Some(turn));
+            if !over {
+                return Ok(());
+            }
+            self.state.topics[index].running = None;
+            self.save()?;
         }
         let topic = &self.state.topics[index];
         let observed_start =
@@ -15394,6 +15405,33 @@ mod tests {
     }
 
     #[test]
+    fn uncertain_progress_retires_without_replay_once_its_turn_is_over() {
+        let (_directory, harness, mut router) = fixture("running");
+        router.tick().unwrap();
+        router.state.topics[0].running = Some(RunningMessage {
+            process_key: "process-a".into(),
+            turn_id: Some("turn-1".into()),
+            message_id: Some("progress-1".into()),
+            additional_message_ids: Vec::new(),
+            uncertain: true,
+        });
+        router.save().unwrap();
+        let before = {
+            let h = harness.lock();
+            (h.send_attempts, h.edits.len())
+        };
+        // While the turn runs, the receipt stays uncertain and nothing is replayed.
+        assert!(router.tick().is_err());
+        assert!(router.state.topics[0].running.as_ref().unwrap().uncertain);
+        harness.lock().agents[0]["state"] = json!("idle");
+        let _ = router.tick();
+        assert!(router.state.topics[0].running.is_none());
+        router.tick().unwrap();
+        let h = harness.lock();
+        assert_eq!((h.send_attempts, h.edits.len()), before);
+    }
+
+    #[test]
     fn running_page_receipts_are_additive_bounded_and_unique() {
         let (_directory, harness, mut router) = fixture("running");
         router.tick().unwrap();
@@ -15932,7 +15970,9 @@ mod tests {
             Arc::new(AtomicBool::new(false)),
         );
         assert!(router.tick().is_err());
-        assert!(router.tick().is_err());
+        // The turn is over: the receipt retires without replay and routing recovers.
+        router.tick().unwrap();
+        assert!(router.state.topics[0].running.is_none());
         let harness = harness.lock();
         assert_eq!(harness.edits.len(), 1);
         assert_eq!(harness.tracked.len(), 1);
