@@ -91,7 +91,7 @@ pub(super) fn validate_receipt(state: &State, topic: &Topic) -> Result<()> {
     let mut previous_offset = None;
     for receipt in &topic.retired_operations {
         ensure!(
-            state.platform == "telegram"
+            crate::owner_chat(&state.platform)
                 && muxscope_protocol::Provider::parse(&receipt.provider).is_some()
                 && receipt.provider == topic.provider
                 && bounded(&receipt.conversation_key, 8192)

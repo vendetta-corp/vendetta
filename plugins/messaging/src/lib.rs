@@ -1,6 +1,10 @@
 //! Telegram and Discord messaging for Muxscope agents. The plugin reaches the
 //! core only through its control socket.
 
+mod apns;
+mod app;
+mod app_devices;
+mod app_server;
 mod backend;
 pub mod config;
 mod discord;
@@ -92,6 +96,12 @@ fn utf16_tail(text: &str, limit: usize) -> std::borrow::Cow<'_, str> {
     .into()
 }
 
+/// Private owner chats with per-conversation topics: Telegram and the native
+/// app share owner-chat features such as resets, `/stop`, and the personal hub.
+pub(crate) fn owner_chat(platform: &str) -> bool {
+    matches!(platform, "telegram" | "app")
+}
+
 pub(crate) const MAX_DOCUMENT_BYTES: usize = 20 * 1024 * 1024;
 
 /// The plugin-owned `[plugins.messaging]` table. `command` and `enabled` are
@@ -101,6 +111,7 @@ pub(crate) const MAX_DOCUMENT_BYTES: usize = 20 * 1024 * 1024;
 pub struct Settings {
     pub telegram: Option<TelegramSettings>,
     pub discord: Option<DiscordSettings>,
+    pub app: Option<AppSettings>,
     pub(crate) transcription: Option<crate::transcription::Settings>,
     pub(crate) speech: Option<crate::speech::Settings>,
     pub(crate) progress: muxscope_protocol::ProgressContent,
@@ -152,9 +163,24 @@ pub struct DiscordSettings {
     pub token: TokenSource,
 }
 
+/// `[plugins.messaging.app]`: the native app endpoint on a loopback address.
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AppSettings {
+    #[serde(default = "app_listen")]
+    pub listen: std::net::SocketAddr,
+    /// The private `wss://` URL devices use, shown when pairing.
+    pub public_url: String,
+    pub apns: Option<apns::ApnsSettings>,
+}
+
+fn app_listen() -> std::net::SocketAddr {
+    ([127, 0, 0, 1], 8743).into()
+}
+
 impl Settings {
     pub(crate) fn enabled(&self) -> bool {
-        self.telegram.is_some() || self.discord.is_some()
+        self.telegram.is_some() || self.discord.is_some() || self.app.is_some()
     }
 }
 
@@ -194,7 +220,58 @@ pub fn validate(settings: &Settings, master: &muxscope_protocol::Master) -> Resu
         );
         discord.token.validate()?;
     }
+    if let Some(app) = &settings.app {
+        ensure!(
+            app.listen.ip().is_loopback(),
+            "plugins.messaging.app.listen must be a loopback address; publish it privately with a proxy"
+        );
+        ensure!(
+            app.public_url.starts_with("wss://")
+                && app.public_url.len() <= 512
+                && !app.public_url.contains(char::is_whitespace),
+            "plugins.messaging.app.public_url must be a wss:// URL"
+        );
+        if let Some(apns) = &app.apns {
+            apns::validate(apns)?;
+        }
+    }
     Ok(())
+}
+
+/// Offline management of paired app devices.
+pub mod app_pairing {
+    use anyhow::Result;
+    use serde_json::{Value, json};
+    use std::path::Path;
+
+    /// Start a pairing and return its one-time code.
+    pub fn begin(directory: &Path) -> Result<String> {
+        crate::app_devices::store_for(directory).begin_pairing()
+    }
+
+    pub fn ttl_minutes() -> u64 {
+        crate::app_devices::PAIRING_TTL.as_secs() / 60
+    }
+
+    pub fn devices(directory: &Path) -> Result<Value> {
+        let devices = crate::app_devices::store_for(directory).read()?;
+        Ok(Value::Array(
+            devices
+                .devices
+                .iter()
+                .map(|device| {
+                    json!({
+                        "id": device.id, "name": device.name, "created_ms": device.created_ms,
+                        "last_seen_ms": device.last_seen_ms, "push": device.push.is_some(),
+                    })
+                })
+                .collect(),
+        ))
+    }
+
+    pub fn revoke(directory: &Path, id: &str) -> Result<bool> {
+        crate::app_devices::store_for(directory).revoke(id)
+    }
 }
 
 pub(crate) use muxscope_protocol::Destination;
@@ -459,6 +536,7 @@ struct Worker {
 enum Platform {
     Telegram(TelegramSettings),
     Discord(DiscordSettings),
+    App(AppSettings, Arc<app_server::Options>),
 }
 
 impl Platform {
@@ -466,6 +544,7 @@ impl Platform {
         match self {
             Self::Telegram(_) => "telegram",
             Self::Discord(_) => "discord",
+            Self::App(..) => "app",
         }
     }
 
@@ -473,6 +552,7 @@ impl Platform {
         match self {
             Self::Telegram(config) => Ok(Box::new(telegram::Telegram::connect(config, stop)?)),
             Self::Discord(config) => Ok(Box::new(discord::Discord::connect(config, stop)?)),
+            Self::App(config, options) => Ok(Box::new(app::App::connect(config, options, stop)?)),
         }
     }
 }
@@ -511,7 +591,17 @@ impl Runtime {
             .telegram
             .map(Platform::Telegram)
             .into_iter()
-            .chain(settings.discord.map(Platform::Discord));
+            .chain(settings.discord.map(Platform::Discord))
+            .chain(settings.app.map(|config| {
+                Platform::App(
+                    config,
+                    Arc::new(app_server::Options {
+                        directory: directory.clone(),
+                        control: control.clone(),
+                        personal_hub,
+                    }),
+                )
+            }));
         for platform in platforms {
             let health = Arc::new(AtomicU8::new(0));
             let shutdown = runtime.stop.clone();

@@ -94,7 +94,7 @@ impl State {
                     && bounded(&stop.process_key, 8192)
                     && bounded(&stop.provider, 64)
                     && conversations.insert(&stop.conversation_key)
-                    && self.platform == "telegram"
+                    && crate::owner_chat(&self.platform)
                     && self.topics.iter().any(|topic| {
                         topic.conversation_key == stop.conversation_key
                             && topic.provider == stop.provider
@@ -144,8 +144,8 @@ impl Router {
         if !self.idle_timeout.enabled {
             return Some("disabled");
         }
-        if self.transport.platform() != "telegram" {
-            return Some("excluded: only Telegram-bound conversations are in scope");
+        if !crate::owner_chat(self.transport.platform()) {
+            return Some("excluded: only Telegram- and app-bound conversations are in scope");
         }
         if !self.master_project.is_empty() && agent.project == self.master_project {
             return Some("excluded: configured Master is protected");
@@ -278,7 +278,7 @@ impl Router {
         self.idle_timeout.validate()?;
         // Recovery observes only; even disabling the feature must not erase prior intent.
         self.confirm_idle_exits()?;
-        if !self.idle_timeout.enabled || self.transport.platform() != "telegram" {
+        if !self.idle_timeout.enabled || !crate::owner_chat(self.transport.platform()) {
             self.idle_observations.clear();
             return Ok(());
         }

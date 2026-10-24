@@ -309,7 +309,7 @@ impl Router {
         if self.initial_session_update(update)? {
             return Ok(true);
         }
-        if self.transport.platform() != "telegram" {
+        if !crate::owner_chat(self.transport.platform()) {
             return Ok(false);
         }
         let command = matches!(

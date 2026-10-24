@@ -1,0 +1,252 @@
+use super::*;
+use std::os::unix::fs::PermissionsExt;
+
+fn hub() -> (tempfile::TempDir, Arc<Hub>, App) {
+    let directory = tempfile::tempdir().unwrap();
+    fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    let hub = Arc::new(Hub::open(directory.path().to_path_buf()).unwrap());
+    let app = App::with_hub(hub.clone(), Arc::new(AtomicBool::new(false)));
+    (directory, hub, app)
+}
+
+fn topic(app: &mut App) -> Destination {
+    let group = app.create_group("muxscope").unwrap();
+    app.create("▶ muxscope / tests", Some(&group)).unwrap()
+}
+
+fn rendered(payload: Value) -> Rendered {
+    Rendered { payload }
+}
+
+#[test]
+fn names_split_into_state_and_display_text() {
+    assert_eq!(parse_name("⚠ p / t"), (TopicState::Approval, "p / t"));
+    assert_eq!(parse_name("? Master"), (TopicState::Question, "Master"));
+    assert_eq!(parse_name("■ p / t"), (TopicState::Exited, "p / t"));
+    assert_eq!(
+        parse_name("plain name"),
+        (TopicState::Unknown, "plain name")
+    );
+}
+
+#[test]
+fn long_markdown_splits_on_lines_and_keeps_fences_balanced() {
+    let text = format!("intro\n```rust\n{}```\nafter\n", "let x = 1;\n".repeat(50));
+    let parts = chunks(&text, 120);
+    assert!(parts.len() > 1);
+    for part in &parts {
+        assert!(part.encode_utf16().count() <= 120 + 8, "{part}");
+        assert_eq!(part.matches("```").count() % 2, 0, "{part}");
+    }
+    assert_eq!(chunks("short", 120), vec!["short".to_owned()]);
+}
+
+#[test]
+fn topics_persist_metadata_but_not_messages() {
+    let (directory, hub, mut app) = hub();
+    let destination = topic(&mut app);
+    app.send(
+        &destination,
+        &rendered(json!({"text":"secret reply","format":"markdown"})),
+    )
+    .unwrap();
+    let raw = fs::read_to_string(directory.path().join(TOPICS_FILE)).unwrap();
+    assert!(raw.contains("muxscope / tests") && !raw.contains("secret reply"));
+    let reopened = Hub::open(directory.path().to_path_buf()).unwrap();
+    let snapshot = reopened.lock().snapshot();
+    assert_eq!(snapshot["topics"][0]["state"], "running");
+    assert!(snapshot["messages"].as_array().unwrap().is_empty());
+    assert_ne!(snapshot["epoch"], hub.lock().snapshot()["epoch"]);
+}
+
+#[test]
+fn buttons_are_normalized_and_edits_replace_them() {
+    let (_directory, hub, mut app) = hub();
+    let destination = topic(&mut app);
+    let id = app
+        .send_tracked(
+            &destination,
+            &rendered(json!({"text":"pick","format":"question",
+                "reply_markup":{"inline_keyboard":[[{"text":"1","callback_data":"q:a:0:pick-0:0"}]]}})),
+        )
+        .unwrap();
+    let topic = destination.thread.clone();
+    assert_eq!(
+        hub.lock().message(&topic, &id).unwrap()["buttons"][0][0]["data"],
+        "q:a:0:pick-0:0"
+    );
+    app.edit(
+        &destination,
+        &id,
+        &rendered(json!({"text":"done","format":"plain"})),
+    )
+    .unwrap();
+    let state = hub.lock();
+    let message = state.message(&topic, &id).unwrap();
+    assert_eq!(message["text"], "done");
+    assert!(message.get("buttons").is_none() && message.get("edited").is_some());
+}
+
+#[test]
+fn presses_require_a_currently_offered_choice() {
+    let (_directory, hub, mut app) = hub();
+    let destination = topic(&mut app);
+    let id = app
+        .send_tracked(
+            &destination,
+            &rendered(json!({"text":"pick","format":"question",
+                "reply_markup":{"inline_keyboard":[[{"text":"Yes","callback_data":"x:1:yes"}]]}})),
+        )
+        .unwrap();
+    let topic = destination.thread.clone();
+    assert!(hub.press(1, topic.clone(), &id, "x:1:no").is_err());
+    hub.press(1, topic.clone(), &id, "x:1:yes").unwrap();
+    let update = hub.lock().incoming.pop_front().unwrap();
+    let callback = update.callback.unwrap();
+    assert_eq!(
+        (callback.data.as_str(), callback.message_id.as_str()),
+        ("x:1:yes", id.as_str())
+    );
+    app.clear_keyboard(&destination, &id).unwrap();
+    assert!(hub.press(1, topic, &id, "x:1:yes").is_err());
+    // The toast goes only to the pressing connection.
+    app.answer_callback(&callback.id, "Deleted").unwrap();
+    let direct = hub.lock().direct.pop().unwrap();
+    assert_eq!(direct.connection, 1);
+}
+
+#[test]
+fn replies_bind_only_to_prompts_and_media_in_the_same_topic() {
+    let (_directory, hub, mut app) = hub();
+    let destination = topic(&mut app);
+    let topic = destination.thread.clone();
+    let prompt = app.request_reply(&destination, "Type your answer").unwrap();
+    let plain = app
+        .send_tracked(&destination, &rendered(json!({"text":"fyi"})))
+        .unwrap();
+    for (target, bound) in [(prompt.clone(), true), (plain, false)] {
+        hub.submit(OwnerInput {
+            client_id: "c".into(),
+            topic: topic.clone(),
+            text: Some("answer".into()),
+            reply_to: Some(target),
+            attachments: Vec::new(),
+        })
+        .unwrap();
+        let update = hub.lock().incoming.pop_front().unwrap();
+        assert_eq!(update.reply_to.is_some(), bound);
+        assert!(update.authorized && update.message_id.is_some());
+    }
+    assert!(
+        hub.submit(OwnerInput {
+            client_id: "c".into(),
+            topic: None,
+            text: Some("answer".into()),
+            reply_to: Some(prompt),
+            attachments: Vec::new(),
+        })
+        .is_err()
+    );
+}
+
+#[test]
+fn resume_replays_missed_events_and_resyncs_otherwise() {
+    let (_directory, hub, mut app) = hub();
+    let destination = topic(&mut app);
+    let (epoch, seq) = {
+        let state = hub.lock();
+        (state.epoch.clone(), state.seq)
+    };
+    app.send(&destination, &rendered(json!({"text":"one"})))
+        .unwrap();
+    app.send(&destination, &rendered(json!({"text":"two"})))
+        .unwrap();
+    let state = hub.lock();
+    let events = state.events_after(&epoch, seq).unwrap();
+    assert_eq!(events.len(), 2);
+    assert!(events[1].contains("\"two\""));
+    assert!(state.events_after("other-epoch", seq).is_none());
+    assert!(state.events_after(&epoch, state.seq + 1).is_none());
+}
+
+#[test]
+fn read_markers_sync_and_drive_unread_counts() {
+    let (_directory, hub, mut app) = hub();
+    let destination = topic(&mut app);
+    let first = app
+        .send_tracked(&destination, &rendered(json!({"text":"one"})))
+        .unwrap();
+    app.send(&destination, &rendered(json!({"text":"two"})))
+        .unwrap();
+    assert_eq!(hub.lock().unread(), 2);
+    hub.lock()
+        .mark_read(destination.thread.as_deref(), first.parse().unwrap())
+        .unwrap();
+    assert_eq!(hub.lock().unread(), 1);
+}
+
+#[test]
+fn deleted_topics_reject_output_and_input() {
+    let (_directory, hub, mut app) = hub();
+    let destination = topic(&mut app);
+    app.delete_topic(&destination).unwrap();
+    assert!(
+        app.send(&destination, &rendered(json!({"text":"late"})))
+            .is_err()
+    );
+    assert!(
+        hub.submit(OwnerInput {
+            client_id: "c".into(),
+            topic: destination.thread.clone(),
+            text: Some("hi".into()),
+            reply_to: None,
+            attachments: Vec::new(),
+        })
+        .is_err()
+    );
+    assert!(app.delete_topic(&destination).is_err());
+}
+
+#[test]
+fn uploads_are_validated_before_queueing() {
+    assert!(validate_upload(AttachmentKind::Photo, "image/heic", b"not an image").is_err());
+    assert!(validate_upload(AttachmentKind::Voice, "audio/mp4", b"garbage").is_err());
+    assert!(validate_upload(AttachmentKind::Document, "text/plain", b"").is_err());
+    validate_upload(AttachmentKind::Document, "text/plain", b"notes").unwrap();
+}
+
+#[test]
+fn albums_share_a_group_and_exact_member_ids() {
+    let (_directory, hub, mut app) = hub();
+    let destination = topic(&mut app);
+    let document = |name: &str| Attachment {
+        kind: AttachmentKind::Document,
+        mime: "text/plain".into(),
+        bytes: name.as_bytes().to_vec(),
+        file_name: Some(name.into()),
+        duration: None,
+    };
+    let id = hub
+        .submit(OwnerInput {
+            client_id: "c".into(),
+            topic: destination.thread.clone(),
+            text: Some("two files".into()),
+            reply_to: None,
+            attachments: vec![document("a.txt"), document("b.txt")],
+        })
+        .unwrap();
+    let state = hub.lock();
+    let updates: Vec<_> = state.incoming.iter().collect();
+    assert_eq!(updates.len(), 2);
+    assert_eq!(updates[0].media_group_id, updates[1].media_group_id);
+    assert!(updates[0].media_group_id.is_some());
+    assert_eq!(updates[0].message_id.as_deref(), Some(id.as_str()));
+    assert_ne!(updates[0].message_id, updates[1].message_id);
+    assert!(updates[0].sequence < updates[1].sequence);
+    assert_eq!(updates[0].text.as_deref(), Some("two files"));
+    assert!(updates[1].text.is_none());
+    assert_eq!(
+        state.message(&destination.thread, &id).unwrap()["kind"],
+        "album"
+    );
+}
