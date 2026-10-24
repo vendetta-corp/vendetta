@@ -41,8 +41,11 @@ struct AgentAvatar: View {
     var symbol: String? = nil
     var colors: (Color, Color)? = nil
     var size: CGFloat = 44
+    /// Grows with the text size, up to twice the base size.
+    @ScaledMetric(relativeTo: .body) private var scale: CGFloat = 1
 
     var body: some View {
+        let size = size * min(scale, 2)
         let colors = colors ?? Theme.palette(for: name)
         ZStack(alignment: .bottomTrailing) {
             Circle()
@@ -114,13 +117,17 @@ struct StateChip: View {
     var state: AgentState
 
     var body: some View {
-        Label(state.label, systemImage: state.symbol)
-            .font(.caption.weight(.semibold))
-            .labelStyle(.titleAndIcon)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background(state.color.opacity(0.15), in: Capsule())
-            .foregroundStyle(state.color)
+        // Primary text keeps contrast on the tint; the colored icon carries the state.
+        Label {
+            Text(state.label).foregroundStyle(.primary)
+        } icon: {
+            Image(systemName: state.symbol).foregroundStyle(state.color)
+        }
+        .font(.caption.weight(.semibold))
+        .labelStyle(.titleAndIcon)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        .background(state.color.opacity(0.15), in: Capsule())
     }
 }
 
@@ -215,5 +222,20 @@ struct PlanView: View {
         .padding(12)
         .background(Color(uiColor: .tertiarySystemBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// Side by side at ordinary text sizes; stacked at accessibility sizes, so words never break.
+struct AdaptiveStack<Content: View>: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
+    var alignment: VerticalAlignment = .center
+    var spacing: CGFloat? = nil
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: spacing))
+            : AnyLayout(HStackLayout(alignment: alignment, spacing: spacing))
+        layout { content }
     }
 }

@@ -74,11 +74,12 @@ struct OptionRow: View {
                     .font(.title3)
                     .foregroundStyle(option.selected ? Color.accentColor : Color.secondary)
                 VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
+                    AdaptiveStack(spacing: 6) {
                         Text(option.label).font(.body.weight(.medium)).multilineTextAlignment(.leading)
                         if option.recommended {
                             Text("Recommended")
                                 .font(.caption2.bold())
+                                .fixedSize()
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 2)
                                 .background(Color.green.opacity(0.18), in: Capsule())

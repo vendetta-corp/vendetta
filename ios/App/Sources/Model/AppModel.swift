@@ -9,6 +9,33 @@ enum Route: Hashable {
     case topic(String?)
     case tasks
     case settings
+
+    /// A compact form for scene storage and links: `topic/<id>`, `root`, `tasks`, `settings`.
+    var path: String {
+        switch self {
+        case .topic(let id?): return "topic/\(id)"
+        case .topic(nil): return "root"
+        case .tasks: return "tasks"
+        case .settings: return "settings"
+        }
+    }
+
+    init?(path: String) {
+        let parts = path.split(separator: "/", maxSplits: 1).map(String.init)
+        switch parts.first {
+        case "topic" where parts.count == 2 && !parts[1].isEmpty: self = .topic(parts[1])
+        case "root": self = .topic(nil)
+        case "tasks": self = .tasks
+        case "settings": self = .settings
+        default: return nil
+        }
+    }
+
+    /// `muxscope://topic/<id>`, `muxscope://root`, and the other routes as links.
+    init?(url: URL) {
+        guard url.scheme == "muxscope", let host = url.host() else { return nil }
+        self.init(path: ([host] + url.pathComponents.filter { $0 != "/" }).joined(separator: "/"))
+    }
 }
 
 /// An attachment prepared for upload.
@@ -28,7 +55,25 @@ final class AppModel {
     private(set) var link: LinkState = .idle
     private(set) var server: URL?
     private(set) var hasCredentials = false
+    /// The phone's navigation stack.
     var path: [Route] = []
+    /// The detail shown beside the list on wide screens.
+    var selection: Route?
+    /// The list and detail sit side by side; the root view keeps this in step with the size class.
+    var wide = false {
+        didSet {
+            guard wide != oldValue else { return }
+            // Carry the open screen across the layout change.
+            if wide {
+                selection = path.last
+                path = []
+            } else {
+                path = selection.map { [$0] } ?? []
+            }
+        }
+    }
+    /// What the owner is looking at, in the active layout.
+    var current: Route? { wide ? selection : path.last }
     var toast: Toast?
     private(set) var tasks: TaskList?
     private(set) var tasksLoading = false
@@ -113,6 +158,7 @@ final class AppModel {
         hasCredentials = false
         link = .idle
         path = []
+        selection = nil
         UNUserNotificationCenter.current().setBadgeCount(0)
     }
 
@@ -403,7 +449,7 @@ final class AppModel {
     // MARK: Reading and presence
 
     func isViewing(_ topic: String?) -> Bool {
-        guard foreground, case .topic(let open)? = path.last else { return false }
+        guard foreground, case .topic(let open)? = current else { return false }
         return open == topic
     }
 
@@ -422,7 +468,7 @@ final class AppModel {
 
     func sendPresence() {
         var frame: [String: JSON] = ["type": "presence", "foreground": .bool(foreground)]
-        if case .topic(let topic)? = path.last {
+        if case .topic(let topic)? = current {
             frame["topic"] = topic.map(JSON.string) ?? .null
         }
         send(.object(frame))
@@ -481,6 +527,12 @@ final class AppModel {
     }
 
     func open(topic: String?) {
-        path = [.topic(topic)]
+        show(.topic(topic))
+    }
+
+    /// Opens a route in whichever layout is active; unknown topics are ignored.
+    func show(_ route: Route) {
+        if case .topic(let id?) = route, state.topics[id] == nil { return }
+        if wide { selection = route } else { path = [route] }
     }
 }

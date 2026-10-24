@@ -61,8 +61,10 @@ struct Composer: View {
                         Button { showFiles = true } label: { Label("File", systemImage: "doc") }
                     } label: {
                         Image(systemName: "plus.circle.fill")
-                            .font(.system(size: 28))
+                            .font(.title)
                             .symbolRenderingMode(.hierarchical)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
                     }
                     .accessibilityLabel("Attach")
                     .accessibilityIdentifier("attach")
@@ -77,7 +79,9 @@ struct Composer: View {
                 if canSend && !recorder.active {
                     Button(action: send) {
                         Image(systemName: "arrow.up.circle.fill")
-                            .font(.system(size: 32))
+                            .font(.largeTitle)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
                     }
                     .accessibilityLabel("Send")
                     .accessibilityIdentifier("send")
@@ -216,28 +220,30 @@ struct VoiceButton: View {
     }
 
     private var holding: Bool { press != nil && !(press?.sendsLocked ?? false) && !recorder.locked }
+    @ScaledMetric(relativeTo: .title) private var base: CGFloat = 34
 
     var body: some View {
+        let base = min(base, 56)
         ZStack {
             if holding {
                 Circle()
                     .fill(cancelling ? Color.red.opacity(0.18) : Color.accentColor.opacity(0.18))
-                    .frame(width: 64, height: 64)
+                    .frame(width: base * 1.9, height: base * 1.9)
                     .scaleEffect(1 + CGFloat(recorder.level) * 0.5)
                     .animation(.easeOut(duration: 0.1), value: recorder.level)
                 LockHint()
-                    .offset(y: -78)
+                    .offset(y: -base * 2.3)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
             Circle()
                 .fill(cancelling ? Color.red : Color.accentColor)
-                .frame(width: holding ? 52 : 34, height: holding ? 52 : 34)
+                .frame(width: holding ? base * 1.5 : base, height: holding ? base * 1.5 : base)
             Image(systemName: recorder.locked ? "arrow.up" : "mic.fill")
-                .font(.system(size: holding ? 22 : 16, weight: .semibold))
+                .font(.system(size: (holding ? 0.65 : 0.47) * base, weight: .semibold))
                 .foregroundStyle(.white)
                 .contentTransition(.symbolEffect(.replace))
         }
-        .frame(width: 34, height: 34)
+        .frame(width: max(44, base), height: max(44, base))
         .animation(.spring(response: 0.3, dampingFraction: 0.7), value: holding)
         .animation(.snappy, value: recorder.locked)
         .contentShape(Circle().inset(by: -8))
@@ -342,9 +348,10 @@ struct RecordingBar: View {
             if recorder.locked {
                 Button(role: .destructive, action: discard) {
                     Image(systemName: "trash")
-                        .font(.system(size: 20))
+                        .font(.title3)
                         .foregroundStyle(.red)
-                        .frame(width: 34, height: 34)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .accessibilityLabel("Delete recording")
                 .accessibilityIdentifier("discard-recording")
@@ -366,7 +373,7 @@ struct RecordingBar: View {
             }
         }
         .padding(.horizontal, 12)
-        .frame(height: 38)
+        .frame(minHeight: 44)
         .background(Color(uiColor: .secondarySystemBackground), in: Capsule())
         .animation(.snappy, value: recorder.locked)
         .accessibilityElement(children: .contain)
@@ -378,6 +385,7 @@ struct RecordingBar: View {
 struct Waveform: View {
     var levels: [Float]
     var tint: Color
+    @ScaledMetric(relativeTo: .body) private var height: CGFloat = 22
 
     var body: some View {
         Canvas { context, size in
@@ -394,7 +402,7 @@ struct Waveform: View {
                 context.fill(Path(roundedRect: rect, cornerRadius: width / 2), with: .color(tint.opacity(fade)))
             }
         }
-        .frame(height: 22)
+        .frame(height: height)
         .accessibilityHidden(true)
     }
 }

@@ -9,6 +9,7 @@ struct ChatView: View {
     @State private var confirmStop = false
     @State private var confirmDelete = false
     @State private var reading: Message?
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     private var info: Topic? { topic.flatMap { model.state.topics[$0] } }
     private var messages: [Message] { model.state.messages[ChatState.key(topic)] ?? [] }
@@ -78,8 +79,8 @@ struct ChatView: View {
         .toolbar {
             ToolbarItem(placement: .principal) {
                 VStack(spacing: 0) {
-                    Text(model.state.displayName(topic)).font(.headline).lineLimit(1)
-                    if let info {
+                    Text(model.state.displayName(topic)).font(.headline).lineLimit(1).minimumScaleFactor(0.7)
+                    if let info, !typeSize.isAccessibilitySize {
                         HStack(spacing: 4) {
                             Circle().fill(info.state.color).frame(width: 7, height: 7)
                             Text(info.state.label)
@@ -89,6 +90,8 @@ struct ChatView: View {
                         .contentTransition(.opacity)
                     }
                 }
+                // Like system bars, the title stops growing before accessibility sizes.
+                .dynamicTypeSize(...DynamicTypeSize.xLarge)
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("chat-title")
             }
@@ -163,7 +166,7 @@ struct JumpButton: View {
         Button(action: action) {
             Image(systemName: "chevron.down")
                 .font(.body.weight(.semibold))
-                .frame(width: 40, height: 40)
+                .frame(width: 44, height: 44)
                 .background(.regularMaterial, in: Circle())
                 .overlay(alignment: .topTrailing) {
                     if unread > 0 { UnreadBadge(count: unread).offset(x: 6, y: -6) }
