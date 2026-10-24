@@ -14,6 +14,8 @@ struct ChatView: View {
     @State private var confirmDelete = false
     @State private var reading: Message?
     @State private var photos = false
+    /// Sends go to the queue; shared by the composer and the working line.
+    @State private var queueMode = false
     @Environment(\.dynamicTypeSize) private var typeSize
 
     private var info: Topic? { topic.flatMap { model.state.topics[$0] } }
@@ -121,14 +123,18 @@ struct ChatView: View {
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
                     if running {
-                        WorkingBar(plan: status?.footer)
+                        WorkingBar(plan: status?.footer) {
+                            if model.voiceMode?.topic != topic {
+                                ComposerModes(topic: topic, queueMode: $queueMode, compact: true)
+                            }
+                        }
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
                     if let voice = model.voiceMode, voice.topic == topic {
                         VoiceModeBar(voice: voice)
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     } else {
-                        Composer(topic: topic, replyTo: $replyTo)
+                        Composer(topic: topic, replyTo: $replyTo, queueMode: $queueMode, showsModes: !running)
                     }
                 }
                 .animation(.snappy, value: running)
@@ -297,13 +303,16 @@ struct ApprovalBanner: View {
 
 /// The agent's working state above the composer: one line with the plan's
 /// progress, expanding to the whole plan. The choice is remembered.
-struct WorkingBar: View {
+struct WorkingBar<Accessory: View>: View {
     var plan: Styled?
+    /// Shown on the right of the line, such as the composer's modes.
+    @ViewBuilder var accessory: Accessory
     @AppStorage("workingBarExpanded") private var expanded = false
 
     var body: some View {
         let summary = plan.flatMap { PlanSummary($0.text) }
         VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
             Button {
                 Haptics.select()
                 withAnimation(.snappy) { expanded.toggle() }
@@ -338,6 +347,8 @@ struct WorkingBar: View {
             .disabled(plan == nil)
             .accessibilityHint(plan == nil ? "" : expanded ? "Hides the plan" : "Shows the plan")
             .accessibilityIdentifier("working-bar")
+            accessory
+            }
             if expanded, let plan {
                 ScrollView {
                     if let summary {

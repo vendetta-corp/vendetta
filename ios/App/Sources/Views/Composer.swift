@@ -17,7 +17,9 @@ struct Composer: View {
     @State private var cancelRecording = false
     @FocusState private var focused: Bool
     /// Sends go to the chat's queue, for after the agent's turn.
-    @State private var queueMode = false
+    @Binding var queueMode: Bool
+    /// The modes row shows above the field unless the working line carries it.
+    var showsModes = true
     /// Icons stop growing before they crowd out the text.
     @ScaledMetric(relativeTo: .title) private var iconSize: CGFloat = 28
 
@@ -47,7 +49,7 @@ struct Composer: View {
                 AttachmentTray(attachments: $attachments)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
-            if !recorder.active {
+            if !recorder.active && showsModes {
                 ComposerModes(topic: topic, queueMode: $queueMode)
             }
             // The voice button keeps its place while recording, so its gesture
@@ -500,32 +502,47 @@ struct ComposerModes: View {
     @Environment(AppModel.self) private var model
     let topic: String?
     @Binding var queueMode: Bool
+    /// Icon-only, for the working line.
+    var compact = false
 
     var body: some View {
-        HStack(spacing: 8) {
-            Button {
-                Haptics.select()
-                model.startVoiceMode(topic: topic)
-            } label: {
-                Label("Voice", systemImage: "waveform")
+        if compact {
+            HStack(spacing: 6) { buttons }
+                .labelStyle(.iconOnly)
+                .font(.footnote.weight(.medium))
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+        } else {
+            HStack(spacing: 8) {
+                buttons
+                Spacer()
             }
-            .accessibilityHint("Talk with the agent and hear its replies")
-            .accessibilityIdentifier("voice-mode")
-            if topic != nil {
-                Toggle(isOn: $queueMode) {
-                    Label(queueMode ? "Queue on" : "Queue", systemImage: "clock.arrow.circlepath")
-                }
-                .toggleStyle(.button)
-                .tint(queueMode ? .orange : nil)
-                .accessibilityHint("Sends wait until the agent's turn ends")
-                .accessibilityIdentifier("queue-mode")
-            }
-            Spacer()
+            .font(.footnote.weight(.medium))
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .padding(.horizontal, 12)
+            .padding(.top, 8)
         }
-        .font(.footnote.weight(.medium))
-        .buttonStyle(.bordered)
-        .controlSize(.small)
-        .padding(.horizontal, 12)
-        .padding(.top, 8)
+    }
+
+    @ViewBuilder
+    private var buttons: some View {
+        Button {
+            Haptics.select()
+            model.startVoiceMode(topic: topic)
+        } label: {
+            Label("Voice", systemImage: "waveform")
+        }
+        .accessibilityHint("Talk with the agent and hear its replies")
+        .accessibilityIdentifier("voice-mode")
+        if topic != nil {
+            Toggle(isOn: $queueMode) {
+                Label(queueMode ? "Queue on" : "Queue", systemImage: "clock.arrow.circlepath")
+            }
+            .toggleStyle(.button)
+            .tint(queueMode ? .orange : nil)
+            .accessibilityHint("Sends wait until the agent's turn ends")
+            .accessibilityIdentifier("queue-mode")
+        }
     }
 }
