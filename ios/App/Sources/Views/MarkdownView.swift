@@ -68,6 +68,8 @@ struct MarkdownView: View {
             TableBlock(header: header, rows: rows)
         case .rule:
             Divider()
+        case .tool(let name, let detail):
+            ToolCallLine(name: name, detail: detail)
         }
     }
 }
@@ -112,6 +114,7 @@ final class RenderedMarkdown {
         case list([Item])
         case table(header: [AttributedString], rows: [[AttributedString]])
         case rule
+        case tool(name: String, detail: String?)
     }
 
     struct Item {
@@ -166,6 +169,8 @@ final class RenderedMarkdown {
                     length: rows.reduce(header.joined().count) { $0 + $1.joined().count })
             case .rule:
                 return Block(id: index, kind: .rule, length: 1)
+            case .tool(let name, let detail):
+                return Block(id: index, kind: .tool(name: name, detail: detail), length: name.count + (detail?.count ?? 0))
             }
         }
     }
@@ -349,5 +354,26 @@ struct TableBlock: View {
         // As tall as the table, not as tall as the space offered.
         .fixedSize(horizontal: false, vertical: true)
         .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 10))
+    }
+}
+
+/// A tool call line in Claude Code's style: a dot, the tool, and what it was given.
+struct ToolCallLine: View {
+    let name: String
+    let detail: String?
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text("⏺").font(.caption).foregroundStyle(.green)
+            (Text(name).font(.callout.weight(.semibold))
+                // Paths have no spaces; let them wrap after each slash.
+                + Text(detail.map { "(\($0.replacingOccurrences(of: "/", with: "/\u{200B}")))" } ?? "")
+                .font(.callout.monospaced()).foregroundColor(.secondary))
+                .lineLimit(2)
+                .truncationMode(.middle)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(detail.map { "\(name): \($0)" } ?? name)
     }
 }

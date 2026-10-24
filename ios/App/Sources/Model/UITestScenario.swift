@@ -205,7 +205,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         messages.append(message(1, "t-master", "agent", 1, "Good morning. Two agents need you.", ["format": "markdown"]))
         messages.append(message(2, "t-running", "owner", 2, "Run the suite and fix flakes"))
         messages.append(message(3, "t-running", "agent", 3, findings, ["format": "markdown"]))
-        messages.append(message(4, "t-running", "agent", 4, "> Checking the scheduler\nRunning tests now", ["format": "progress", "footer": footer]))
+        messages.append(message(4, "t-running", "agent", 4, "> Checking the scheduler\n\nRunning tests now\n\n⏺ Bash(swift test --filter SchedulerTests)\n\n⏺ Read(~/projects/muxscope/Sources/Scheduler/RetryPolicy.swift)", ["format": "progress", "footer": footer]))
         messages.append(message(5, "t-question", "agent", 5, question, ["format": "question", "buttons": .array(buttons)]))
         messages.append(message(6, "t-approval", "agent", 6, "Agent needs approval. Review and approve only in its provider terminal; messaging cannot approve or bypass it."))
         messages.append(message(7, "t-running", "agent", 7, "", ["kind": "image", "blob": chart]))

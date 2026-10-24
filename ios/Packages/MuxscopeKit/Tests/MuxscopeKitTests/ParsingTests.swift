@@ -98,6 +98,15 @@ final class ParsingTests: XCTestCase {
             ])
     }
 
+    func testToolCallLinesBecomeToolBlocks() {
+        XCTAssertEqual(
+            Markdown.blocks("Checking\n\n⏺ Bash(cargo test (all))\n\n⏺ TodoWrite\n⏺ not a tool line"),
+            [
+                .paragraph("Checking"), .tool(name: "Bash", detail: "cargo test (all)"), .tool(name: "TodoWrite", detail: nil),
+                .paragraph("⏺ not a tool line"),
+            ])
+    }
+
     func testUnterminatedFenceStillRenders() {
         XCTAssertEqual(Markdown.blocks("```\ncode"), [.code(language: nil, text: "code")])
     }
