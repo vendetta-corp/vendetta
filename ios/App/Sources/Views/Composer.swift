@@ -43,10 +43,16 @@ struct Composer: View {
                 AttachmentTray(attachments: $attachments)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
-            if recorder.recording {
-                RecordingBar(recorder: recorder, cancelling: cancelRecording)
-            } else {
-                HStack(alignment: .bottom, spacing: 8) {
+            // The voice button keeps its place while recording, so its gesture
+            // survives the bar replacing the text field.
+            HStack(alignment: .bottom, spacing: 8) {
+                if recorder.active {
+                    RecordingBar(recorder: recorder, cancelling: cancelRecording) {
+                        _ = recorder.finish(cancel: true)
+                        Haptics.select()
+                    }
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
+                } else {
                     Menu {
                         Button { showPhotos = true } label: { Label("Photo Library", systemImage: "photo.on.rectangle") }
                         if UIImagePickerController.isSourceTypeAvailable(.camera) {
@@ -67,30 +73,37 @@ struct Composer: View {
                         .padding(.vertical, 8)
                         .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
                         .accessibilityIdentifier("composer")
-                    if canSend {
-                        Button(action: send) {
-                            Image(systemName: "arrow.up.circle.fill")
-                                .font(.system(size: 32))
-                        }
-                        .accessibilityLabel("Send")
-                        .accessibilityIdentifier("send")
-                        .transition(.scale.combined(with: .opacity))
-                    } else {
-                        VoiceButton(recorder: recorder, cancelling: $cancelRecording) { note in
-                            model.send(text: "", topic: topic, replyTo: replyTo?.id, attachments: [note])
-                            replyTo = nil
-                        }
-                        .transition(.scale.combined(with: .opacity))
-                    }
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
+                if canSend && !recorder.active {
+                    Button(action: send) {
+                        Image(systemName: "arrow.up.circle.fill")
+                            .font(.system(size: 32))
+                    }
+                    .accessibilityLabel("Send")
+                    .accessibilityIdentifier("send")
+                    .transition(.scale.combined(with: .opacity))
+                } else {
+                    VoiceButton(recorder: recorder, cancelling: $cancelRecording) { note in
+                        model.send(text: "", topic: topic, replyTo: replyTo?.id, attachments: [note])
+                        replyTo = nil
+                    }
+                    .transition(.scale.combined(with: .opacity))
+                }
             }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
         }
         .background(.bar)
         .animation(.snappy(duration: 0.2), value: canSend)
+        .animation(.snappy(duration: 0.25), value: recorder.active)
         .animation(.snappy, value: replyTo?.id)
         .animation(.snappy, value: attachments.count)
+        .onChange(of: recorder.limitReached) { _, reached in
+            guard reached, let note = recorder.finish() else { return }
+            model.send(text: "", topic: topic, replyTo: replyTo?.id, attachments: [note])
+            replyTo = nil
+        }
+        .onDisappear { _ = recorder.finish(cancel: true) }
         .photosPicker(isPresented: $showPhotos, selection: $picked, maxSelectionCount: 10, matching: .images)
         .onChange(of: picked) { _, items in load(items) }
         .fullScreenCover(isPresented: $showCamera) {
@@ -180,90 +193,209 @@ struct AttachmentTray: View {
     }
 }
 
-/// Hold to record, slide left to cancel, release to send.
+/// Hold to record and release to send; slide left to cancel or up to lock.
+/// A tap starts a locked recording, and in a locked recording the button sends.
 struct VoiceButton: View {
     let recorder: VoiceRecorder
     @Binding var cancelling: Bool
     var send: (OutgoingAttachment) -> Void
-    @State private var holding = false
+    @State private var press: Press?
     @Environment(AppModel.self) private var model
 
+    static let cancelDistance: CGFloat = 90
+    static let lockDistance: CGFloat = 70
+    static let tapDuration: TimeInterval = 0.3
+
+    /// One finger-down to finger-up.
+    struct Press {
+        var began = Date()
+        /// The press started on a locked recording: releasing sends it.
+        var sendsLocked = false
+        /// Cancelled or locked mid-gesture: releasing does nothing more.
+        var settled = false
+    }
+
+    private var holding: Bool { press != nil && !(press?.sendsLocked ?? false) && !recorder.locked }
+
     var body: some View {
-        Image(systemName: "mic.circle.fill")
-            .font(.system(size: 32))
-            .foregroundStyle(holding ? Color.red : Color.accentColor)
-            .scaleEffect(holding ? 1.25 : 1)
-            .animation(.spring(response: 0.25, dampingFraction: 0.6), value: holding)
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { value in
-                        if !holding {
-                            holding = true
-                            Haptics.select()
-                            Task {
-                                if await !recorder.start() {
-                                    holding = false
-                                    model.toast = .init(text: "Microphone access is needed for voice notes.", isError: true)
-                                }
-                            }
-                        }
-                        let cancel = value.translation.width < -80
-                        if cancel != cancelling {
-                            cancelling = cancel
-                            Haptics.select()
-                        }
-                    }
-                    .onEnded { _ in
-                        holding = false
-                        let note = recorder.finish(cancel: cancelling)
-                        cancelling = false
-                        if let note { send(note) }
-                    }
-            )
-            .accessibilityLabel("Hold to record a voice message")
-            .accessibilityIdentifier("record")
+        ZStack {
+            if holding {
+                Circle()
+                    .fill(cancelling ? Color.red.opacity(0.18) : Color.accentColor.opacity(0.18))
+                    .frame(width: 64, height: 64)
+                    .scaleEffect(1 + CGFloat(recorder.level) * 0.5)
+                    .animation(.easeOut(duration: 0.1), value: recorder.level)
+                LockHint()
+                    .offset(y: -78)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+            Circle()
+                .fill(cancelling ? Color.red : Color.accentColor)
+                .frame(width: holding ? 52 : 34, height: holding ? 52 : 34)
+            Image(systemName: recorder.locked ? "arrow.up" : "mic.fill")
+                .font(.system(size: holding ? 22 : 16, weight: .semibold))
+                .foregroundStyle(.white)
+                .contentTransition(.symbolEffect(.replace))
+        }
+        .frame(width: 34, height: 34)
+        .animation(.spring(response: 0.3, dampingFraction: 0.7), value: holding)
+        .animation(.snappy, value: recorder.locked)
+        .contentShape(Circle().inset(by: -8))
+        .gesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged(changed)
+                .onEnded { _ in ended() }
+        )
+        .accessibilityElement()
+        .accessibilityLabel(recorder.locked ? "Send voice message" : "Record a voice message")
+        .accessibilityHint(recorder.locked ? "" : "Hold to record, or double-tap to start hands-free.")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { recorder.locked ? sendLocked() : begin(locked: true) }
+        .accessibilityIdentifier("record")
+    }
+
+    private func changed(_ value: DragGesture.Value) {
+        guard var current = press else {
+            press = Press(sendsLocked: recorder.locked)
+            if !recorder.locked { begin(locked: false) }
+            return
+        }
+        guard !current.sendsLocked, !current.settled, recorder.active else { return }
+        let cancel = value.translation.width < -Self.cancelDistance / 2
+        if cancel != cancelling {
+            cancelling = cancel
+            Haptics.select()
+        }
+        if value.translation.width < -Self.cancelDistance {
+            current.settled = true
+            cancelling = false
+            _ = recorder.finish(cancel: true)
+            Haptics.error()
+        } else if value.translation.height < -Self.lockDistance {
+            current.settled = true
+            recorder.locked = true
+            Haptics.success()
+        }
+        press = current
+    }
+
+    private func ended() {
+        guard let current = press else { return }
+        press = nil
+        cancelling = false
+        if current.sendsLocked {
+            sendLocked()
+        } else if current.settled {
+            return
+        } else if Date().timeIntervalSince(current.began) < Self.tapDuration {
+            // A tap records hands-free.
+            recorder.locked = true
+        } else if let note = recorder.finish() {
+            send(note)
+        }
+    }
+
+    private func begin(locked: Bool) {
+        Haptics.select()
+        Task {
+            if await !recorder.start() {
+                press?.settled = true
+                model.toast = .init(text: "Microphone access is needed for voice notes.", isError: true)
+            } else if locked {
+                recorder.locked = true
+            }
+        }
+    }
+
+    private func sendLocked() {
+        if let note = recorder.finish() {
+            send(note)
+        } else {
+            model.toast = .init(text: "Too short to send.", isError: true)
+        }
+    }
+}
+
+/// Shown above the button while holding: slide up to keep recording hands-free.
+struct LockHint: View {
+    var body: some View {
+        VStack(spacing: 4) {
+            Image(systemName: "lock.fill").font(.footnote)
+            Image(systemName: "chevron.up").font(.caption2.weight(.bold))
+        }
+        .foregroundStyle(.secondary)
+        .padding(.vertical, 10)
+        .frame(width: 36)
+        .background(.regularMaterial, in: Capsule())
+        .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
+        .accessibilityHidden(true)
     }
 }
 
 struct RecordingBar: View {
     let recorder: VoiceRecorder
     var cancelling: Bool
+    var discard: () -> Void
 
     var body: some View {
-        HStack(spacing: 12) {
-            Circle().fill(.red).frame(width: 10, height: 10)
-                .opacity(Int(recorder.elapsed * 2) % 2 == 0 ? 1 : 0.3)
+        HStack(spacing: 10) {
+            if recorder.locked {
+                Button(role: .destructive, action: discard) {
+                    Image(systemName: "trash")
+                        .font(.system(size: 20))
+                        .foregroundStyle(.red)
+                        .frame(width: 34, height: 34)
+                }
+                .accessibilityLabel("Delete recording")
+                .accessibilityIdentifier("discard-recording")
+                .transition(.scale.combined(with: .opacity))
+            }
+            Circle().fill(.red).frame(width: 8, height: 8)
+                .opacity(recorder.phase == .recording && Int(recorder.elapsed * 2) % 2 == 0 ? 1 : 0.35)
             Text(Duration.seconds(recorder.elapsed), format: .time(pattern: .minuteSecond))
                 .font(.body.monospacedDigit())
-            Waveform(level: recorder.level)
-            Spacer()
-            Label(cancelling ? "Release to cancel" : "Slide to cancel", systemImage: "chevron.left")
-                .font(.footnote)
-                .foregroundStyle(cancelling ? Color.red : Color.secondary)
+                .foregroundStyle(.primary)
+            Waveform(levels: recorder.levels, tint: cancelling ? .red : .accentColor)
+                .frame(maxWidth: .infinity)
+            if !recorder.locked {
+                Label("Cancel", systemImage: "chevron.left")
+                    .labelStyle(.titleAndIcon)
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(cancelling ? Color.red : Color.secondary)
+                    .fixedSize()
+            }
         }
-        .padding(.horizontal, 16)
-        .frame(height: 52)
-        .accessibilityElement(children: .combine)
+        .padding(.horizontal, 12)
+        .frame(height: 38)
+        .background(Color(uiColor: .secondarySystemBackground), in: Capsule())
+        .animation(.snappy, value: recorder.locked)
+        .accessibilityElement(children: .contain)
         .accessibilityLabel("Recording")
     }
 }
 
+/// The recent input levels as bars, newest on the right.
 struct Waveform: View {
-    var level: Float
-    @State private var history: [Float] = Array(repeating: 0, count: 24)
+    var levels: [Float]
+    var tint: Color
 
     var body: some View {
-        HStack(spacing: 2) {
-            ForEach(Array(history.enumerated()), id: \.offset) { _, value in
-                Capsule().fill(Color.red.opacity(0.7))
-                    .frame(width: 3, height: 4 + CGFloat(value) * 22)
+        Canvas { context, size in
+            let count = levels.count
+            guard count > 0 else { return }
+            let step = size.width / CGFloat(count)
+            let width = max(1.5, step * 0.55)
+            for (index, level) in levels.enumerated() {
+                let height = max(3, CGFloat(level) * size.height)
+                let rect = CGRect(
+                    x: CGFloat(index) * step + (step - width) / 2, y: (size.height - height) / 2,
+                    width: width, height: height)
+                let fade = 0.35 + 0.65 * Double(index) / Double(count)
+                context.fill(Path(roundedRect: rect, cornerRadius: width / 2), with: .color(tint.opacity(fade)))
             }
         }
-        .frame(height: 28)
-        .onChange(of: level) { _, level in
-            history.removeFirst()
-            history.append(level)
-        }
+        .frame(height: 22)
+        .accessibilityHidden(true)
     }
 }
 

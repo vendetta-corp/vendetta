@@ -74,27 +74,51 @@ enum DocumentPreparation {
     }
 }
 
-/// Hold-to-record voice notes as AAC in an M4A container, which the server
-/// transcribes as-is.
+/// Voice notes as AAC in an M4A container, which the server transcribes as-is.
+/// Recording starts asynchronously (permission, audio session); a stop that
+/// arrives before it has started abandons it instead of leaving it running.
 @MainActor
 @Observable
 final class VoiceRecorder: NSObject, AVAudioRecorderDelegate {
     static let maxDuration: TimeInterval = 300
+    static let minDuration: TimeInterval = 0.6
+    static let levelCount = 48
     static let settings: [String: Any] = [
         AVFormatIDKey: Int(kAudioFormatMPEG4AAC), AVSampleRateKey: 24_000, AVNumberOfChannelsKey: 1,
         AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue, AVEncoderBitRateKey: 48_000,
     ]
 
-    private(set) var recording = false
+    enum Phase: Equatable { case idle, starting, recording }
+
+    private(set) var phase: Phase = .idle
+    /// Hands-free: the finger is up and the note waits for Send or Delete.
+    var locked = false
+    /// The 5-minute limit stopped the recorder; the note is ready to send.
+    private(set) var limitReached = false
     private(set) var elapsed: TimeInterval = 0
     private(set) var level: Float = 0
+    /// Recent levels, oldest first, for the live waveform.
+    private(set) var levels: [Float] = Array(repeating: 0, count: VoiceRecorder.levelCount)
+    var active: Bool { phase != .idle }
     @ObservationIgnored private var recorder: AVAudioRecorder?
     @ObservationIgnored private var timer: Timer?
+    @ObservationIgnored private var abandoned = false
+    @ObservationIgnored private var ticks = 0
 
     var url: URL { FileManager.default.temporaryDirectory.appendingPathComponent("voice-note.m4a") }
 
+    /// Returns false when the microphone is unavailable or permission is denied.
     func start() async -> Bool {
-        guard await AVAudioApplication.requestRecordPermission() else { return false }
+        guard phase == .idle else { return false }
+        phase = .starting
+        abandoned = false
+        limitReached = false
+        elapsed = 0
+        levels = Array(repeating: 0, count: Self.levelCount)
+        guard await AVAudioApplication.requestRecordPermission(), !abandoned else {
+            reset()
+            return abandoned
+        }
         do {
             let audio = AVAudioSession.sharedInstance()
             try audio.setCategory(.playAndRecord, mode: .spokenAudio, options: [.defaultToSpeaker, .allowBluetooth])
@@ -103,15 +127,18 @@ final class VoiceRecorder: NSObject, AVAudioRecorderDelegate {
             let recorder = try AVAudioRecorder(url: url, settings: Self.settings)
             recorder.isMeteringEnabled = true
             recorder.delegate = self
-            guard recorder.record(forDuration: Self.maxDuration) else { return false }
+            guard !abandoned, recorder.record(forDuration: Self.maxDuration) else {
+                reset()
+                return abandoned
+            }
             self.recorder = recorder
-            recording = true
-            elapsed = 0
+            phase = .recording
             timer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
                 Task { @MainActor in self?.tick() }
             }
             return true
         } catch {
+            reset()
             return false
         }
     }
@@ -122,23 +149,43 @@ final class VoiceRecorder: NSObject, AVAudioRecorderDelegate {
         elapsed = recorder.currentTime
         let power = recorder.averagePower(forChannel: 0)
         level = max(0, min(1, (power + 50) / 50))
+        ticks += 1
+        if ticks % 2 == 0 {
+            levels.removeFirst()
+            levels.append(level)
+        }
     }
 
-    /// Stop and return the note, or nil when cancelled or too short.
+    /// Stop and return the note, or nil when cancelled, too short, or not yet started.
     func finish(cancel: Bool = false) -> OutgoingAttachment? {
-        guard let recorder else { return nil }
-        let duration = recorder.currentTime
+        guard let recorder else {
+            if phase == .starting { abandoned = true }
+            return nil
+        }
+        let duration = limitReached ? Self.maxDuration : recorder.currentTime
         recorder.stop()
-        timer?.invalidate()
-        timer = nil
-        self.recorder = nil
-        recording = false
-        level = 0
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-        guard !cancel, duration >= 0.6, let data = try? Data(contentsOf: url) else { return nil }
+        reset()
+        guard !cancel, duration >= Self.minDuration, let data = try? Data(contentsOf: url) else { return nil }
         return OutgoingAttachment(
             kind: .voice, mime: "audio/mp4", data: data, fileName: "voice-note.m4a",
             duration: max(1, Int(duration.rounded())))
+    }
+
+    private func reset() {
+        timer?.invalidate()
+        timer = nil
+        recorder = nil
+        phase = .idle
+        locked = false
+        level = 0
+        ticks = 0
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+
+    nonisolated func audioRecorderDidFinishRecording(_ recorder: AVAudioRecorder, successfully flag: Bool) {
+        Task { @MainActor in
+            if self.recorder === recorder, self.phase == .recording { self.limitReached = true }
+        }
     }
 }
 
