@@ -543,6 +543,16 @@ pub(crate) trait Transport: Send {
         anyhow::bail!("Private dashboard views are not supported by this transport")
     }
     fn request_reply(&mut self, destination: &Destination, text: &str) -> Result<String>;
+    /// Shows a confirmed voice transcription on the owner's own voice message.
+    /// False means the transport has no place for it and the router sends a notice.
+    fn show_transcription(
+        &mut self,
+        _destination: &Destination,
+        _message_id: &str,
+        _text: &str,
+    ) -> Result<bool> {
+        Ok(false)
+    }
     /// Whether progress after an owner prompt starts a new message below it,
     /// rather than editing the one above.
     fn progress_follows_input(&self) -> bool {

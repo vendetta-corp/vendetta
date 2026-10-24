@@ -1054,6 +1054,28 @@ impl Transport for App {
         true
     }
 
+    fn show_transcription(
+        &mut self,
+        destination: &Destination,
+        message_id: &str,
+        text: &str,
+    ) -> Result<bool> {
+        let mut state = self.hub.lock();
+        let topic = Self::check(&state, destination)?;
+        let Some(message) = state.message_mut(&topic, message_id) else {
+            return Ok(false);
+        };
+        if message["from"] != "owner" || message["kind"] != "voice" {
+            return Ok(false);
+        }
+        message["transcript"] = json!(text);
+        let message = message.clone();
+        state.emit(json!({"type": "edit", "message": message}));
+        drop(state);
+        self.hub.changed.notify_all();
+        Ok(true)
+    }
+
     fn show_history(
         &mut self,
         destination: &Destination,
