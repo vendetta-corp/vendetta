@@ -1,0 +1,89 @@
+import MuxscopeKit
+import SwiftUI
+import UIKit
+import UserNotifications
+
+@main
+struct MuxscopeApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+    @Environment(\.scenePhase) private var phase
+    @State private var model: AppModel
+    @State private var playback = AudioPlayback()
+
+    init() {
+        let model: AppModel
+        if let scenario = UITestScenario.current {
+            model = scenario.makeModel()
+        } else {
+            model = AppModel(
+                factory: URLSessionSocketFactory(), keychain: KeychainStore(),
+                persistence: .standard(), blobs: .standard())
+        }
+        _model = State(initialValue: model)
+        AppDelegate.model = model
+    }
+
+    var body: some Scene {
+        WindowGroup {
+            RootView()
+                .environment(model)
+                .environment(playback)
+                .onAppear { model.start() }
+                .onOpenURL { url in
+                    if let link = PairingLink(url.absoluteString), !model.hasCredentials {
+                        model.pair(link, deviceName: UIDevice.current.name)
+                    }
+                }
+        }
+        .onChange(of: phase) { _, phase in
+            model.setForeground(phase == .active)
+        }
+    }
+}
+
+final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+    @MainActor static var model: AppModel?
+
+    func application(
+        _ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil
+    ) -> Bool {
+        let center = UNUserNotificationCenter.current()
+        center.delegate = self
+        let open = UNNotificationAction(identifier: "OPEN", title: "Answer", options: [.foreground])
+        center.setNotificationCategories([
+            UNNotificationCategory(identifier: "QUESTION", actions: [open], intentIdentifiers: [])
+        ])
+        if UITestScenario.current == nil {
+            Task { @MainActor in await Self.requestNotifications() }
+        }
+        return true
+    }
+
+    @MainActor
+    static func requestNotifications() async {
+        let granted = (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge, .sound])) ?? false
+        if granted { UIApplication.shared.registerForRemoteNotifications() }
+    }
+
+    func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken token: Data) {
+        #if DEBUG
+            let sandbox = true
+        #else
+            let sandbox = false
+        #endif
+        Task { @MainActor in Self.model?.registerPush(token: token, sandbox: sandbox) }
+    }
+
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter, willPresent notification: UNNotification
+    ) async -> UNNotificationPresentationOptions {
+        let topic = notification.request.content.userInfo["topic"] as? String
+        let viewing = await MainActor.run { Self.model?.isViewing(topic) ?? false }
+        return viewing ? [] : [.banner, .list, .sound]
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        let topic = response.notification.request.content.userInfo["topic"] as? String
+        await MainActor.run { Self.model?.open(topic: topic) }
+    }
+}

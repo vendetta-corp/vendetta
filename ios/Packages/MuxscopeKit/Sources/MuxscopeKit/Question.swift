@@ -8,7 +8,7 @@ public struct QuestionCard: Equatable, Sendable {
         public var detail: String?
         public var recommended: Bool
         public var selected: Bool
-        public var button: Button
+        public var button: Choice
         public var id: Int { number }
     }
 
@@ -20,7 +20,7 @@ public struct QuestionCard: Equatable, Sendable {
     public var freeform: Bool
     public var options: [Option]
     /// Custom, note, done, back, submit, and cancel, in the router's order.
-    public var actions: [Button]
+    public var actions: [Choice]
     public var extras: [String]
 
     static let single = "Choose one option."
@@ -119,10 +119,10 @@ public struct QuestionCard: Equatable, Sendable {
 }
 
 /// Generic Yes/No and wizard buttons outside question menus.
-public enum ButtonRole: Sendable {
+public enum ChoiceRole: Sendable {
     case destructive, cancel, normal
 
-    public init(_ button: Button) {
+    public init(_ button: Choice) {
         let text = button.text.lowercased()
         if button.data.hasPrefix("x:") && button.data.hasSuffix(":yes") {
             self = .destructive

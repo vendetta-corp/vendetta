@@ -6,7 +6,7 @@ final class ParsingTests: XCTestCase {
     func question(_ text: String, _ buttons: [[(String, String)]]) -> Message {
         Message(
             id: "1", topic: "t", from: .agent, ts: 0, text: text, format: .question,
-            buttons: buttons.map { $0.map { Button(text: $0.0, data: $0.1) } })
+            buttons: buttons.map { $0.map { Choice(text: $0.0, data: $0.1) } })
     }
 
     func testSingleChoiceQuestionMapsNumberedButtonsToLabels() throws {
@@ -55,8 +55,8 @@ final class ParsingTests: XCTestCase {
         XCTAssertEqual(card.prompt, "1. Scope: src")
         XCTAssertEqual(card.actions.map(\.text), ["Back", "Submit", "Cancel"])
         XCTAssertNil(QuestionCard(message: question("Delete?", [[("Yes", "x:1:yes")]])))
-        XCTAssertEqual(ButtonRole(Button(text: "Yes", data: "x:1:yes")), .destructive)
-        XCTAssertEqual(ButtonRole(Button(text: "No", data: "x:1:no")), .cancel)
+        XCTAssertEqual(ChoiceRole(Choice(text: "Yes", data: "x:1:yes")), .destructive)
+        XCTAssertEqual(ChoiceRole(Choice(text: "No", data: "x:1:no")), .cancel)
     }
 
     func testMarkdownBlocks() {

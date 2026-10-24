@@ -118,7 +118,7 @@ public struct Blob: Codable, Equatable, Sendable, Identifiable {
     }
 }
 
-public struct Button: Codable, Equatable, Sendable, Hashable {
+public struct Choice: Codable, Equatable, Sendable, Hashable {
     public var text: String
     public var data: String
 
@@ -163,7 +163,7 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
     public var format: MessageFormat
     public var bold: [[Int]]
     public var footer: Styled?
-    public var buttons: [[Button]]
+    public var buttons: [[Choice]]
     public var replyPrompt: Bool
     public var replyTo: String?
     public var blobs: [Blob]
@@ -175,7 +175,7 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
     public init(
         id: String, topic: String?, from: Sender, ts: Int64, kind: MessageKind = .text,
         text: String, format: MessageFormat = .plain, bold: [[Int]] = [], footer: Styled? = nil,
-        buttons: [[Button]] = [], replyPrompt: Bool = false, replyTo: String? = nil,
+        buttons: [[Choice]] = [], replyPrompt: Bool = false, replyTo: String? = nil,
         blobs: [Blob] = [], clientId: String? = nil, edited: Int64? = nil,
         delivery: Delivery? = nil, error: String? = nil
     ) {
@@ -210,12 +210,12 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
         else { return nil }
         var blobs = (json["blobs"].array ?? []).compactMap(Blob.init(json:))
         if let blob = Blob(json: json["blob"]) { blobs.insert(blob, at: 0) }
-        let buttons: [[Button]] = (json["buttons"].array ?? []).map { row in
+        let buttons: [[Choice]] = (json["buttons"].array ?? []).map { row in
             (row.array ?? []).compactMap { button in
                 guard let text = button["text"].string, let data = button["data"].string else {
                     return nil
                 }
-                return Button(text: text, data: data)
+                return Choice(text: text, data: data)
             }
         }
         var delivery: Delivery?
