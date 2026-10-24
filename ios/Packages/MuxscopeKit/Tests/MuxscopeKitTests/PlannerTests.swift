@@ -239,4 +239,52 @@ final class PlannerTests: XCTestCase {
         XCTAssertNil(today[0].time)
         XCTAssertFalse(list.agenda(on: day, now: later).contains { $0.kind == .start }, "no longer on the past day")
     }
+
+    func testHistoryListsLiveFirstThenExitedNewestFirst() {
+        let entries = HistoryEntry.list([
+            "entries": [
+                ["id": "h1", "title": "✳ Personal coach", "provider": "claude", "project": "coach", "exited": true, "updated_ms": 3000, "topic": "t9"],
+                ["id": "h2", "title": "Refactor", "provider": "omp", "project": "mux", "exited": false, "state": "idle", "updated_ms": 5000],
+                ["id": "h3", "title": "", "provider": "codex", "project": "mux", "exited": false, "state": "running", "updated_ms": 1000],
+                ["id": "h4", "title": "Old", "provider": "omp", "tmux_session": "shop", "exited": true, "updated_ms": 1000],
+            ]
+        ])
+        XCTAssertEqual(entries.map(\.id), ["h3", "h2", "h1", "h4"])
+        XCTAssertEqual(entries[2].title, "Personal coach", "terminal markers dropped")
+        XCTAssertEqual(entries[2].state, .exited)
+        XCTAssertEqual(entries[2].topic, "t9")
+        XCTAssertEqual(entries[0].title, "Codex")
+        XCTAssertEqual(entries[3].project, "shop")
+        XCTAssertTrue(entries[2].matches("coach"))
+        XCTAssertFalse(entries[2].matches("shop"))
+    }
+
+    func testProjectsAreUniqueAndSorted() {
+        let projects = ProjectSession.list([
+            "sessions": [
+                ["tmux_session_name": "zeta", "cwd": "/z"], ["tmux_session_name": "alpha", "cwd": "/a"],
+                ["tmux_session_name": "alpha", "cwd": "/a2"], ["tmux_session_name": "", "cwd": "/x"],
+            ]
+        ])
+        XCTAssertEqual(projects, [ProjectSession(name: "alpha", cwd: "/a"), ProjectSession(name: "zeta", cwd: "/z")])
+    }
+
+    func testPinsPutPinnedProjectsAndChatsFirstInPinOrder() {
+        let topic = { (id: String) in Topic(id: id, name: id) }
+        let tree = Tree(master: nil, sections: [
+            TreeSection(id: "g1", title: "alpha", topics: [topic("a1"), topic("a2"), topic("a3")]),
+            TreeSection(id: "g2", title: "beta", topics: [topic("b1")]),
+            TreeSection(id: "g3", title: "gamma", topics: [topic("c1")]),
+        ])
+        var pins = Pins()
+        pins.toggle(project: "gamma")
+        pins.toggle(project: "beta")
+        pins.toggle(chat: "a3")
+        pins.toggle(chat: "a2")
+        let arranged = pins.arrange(tree)
+        XCTAssertEqual(arranged.sections.map(\.title), ["gamma", "beta", "alpha"])
+        XCTAssertEqual(arranged.sections[2].topics.map(\.id), ["a3", "a2", "a1"])
+        pins.toggle(project: "gamma")
+        XCTAssertEqual(pins.arrange(tree).sections.map(\.title), ["beta", "alpha", "gamma"])
+    }
 }

@@ -164,7 +164,7 @@ public struct ChatState: Codable, Equatable, Sendable {
         case "queue_result":
             guard let request = frame["request"].string else { return [] }
             return [.result(RequestResult(request: request, ok: true, value: frame))]
-        case "schedule_result", "task_result":
+        case "schedule_result", "task_result", "agents_result":
             guard let request = frame["request"].string else { return [] }
             let ok = frame["ok"].bool == true
             return [
