@@ -5656,7 +5656,10 @@ impl Router {
             return;
         }
         let result = self
-            .call("read_agent_history", json!({"id": agent.id}))
+            .call(
+                "read_agent_history",
+                json!({"id": agent.id, "responses": true}),
+            )
             .and_then(|value| {
                 Ok(serde_json::from_value::<Vec<super::HistoryEntry>>(
                     value["messages"].clone(),

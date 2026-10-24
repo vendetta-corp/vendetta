@@ -95,7 +95,7 @@ Additional methods for plugins:
 | `send_image {id, text, images:[{mime_type, data}]}` | One to ten base64 images, validated before any reaches the agent. |
 | `read_agent_progress`, `read_agent_todos`, `read_agent_question`, `answer_agent_question`, `prepare_agent_messages` | Live progress and native questions. |
 | `read_final {reference}` | The exact final reply a `FinalReference` names. |
-| `read_agent_history {id, limit?}` | Up to 60 of the newest user prompts and exact final replies, oldest first: `{supported, messages:[{owner, text, ts_ms, key}]}`. Reads a bounded transcript tail; tool text never appears. |
+| `read_agent_history {id, limit?, responses?}` | Up to 60 of the newest user prompts and exact final replies, oldest first: `{supported, messages:[{owner, text, ts_ms, key}]}`. With `responses`, the agent's text between steps too. Reads a bounded transcript tail; reasoning and tool text never appear. |
 | `process_replaced {previous, current}` | Whether the core proves `previous` exited and `current` replaced it. |
 | `idle_agent_status`, `close_idle_agent` | Inactivity checks and the guarded stop. |
 | `start_master`, `confirm_master_start` | The configured Master's guarded launch. |

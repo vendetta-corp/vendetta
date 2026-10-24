@@ -232,6 +232,7 @@ pub(crate) fn history(
     session_id: &str,
     hint: Option<&Path>,
     limit: usize,
+    responses: bool,
 ) -> Result<Option<Vec<HistoryEntry>>> {
     let Some(provider) = Provider::parse(provider).filter(|p| providers::supports_transcripts(*p))
     else {
@@ -257,7 +258,9 @@ pub(crate) fn history(
     let mut entries = Vec::new();
     for window in HISTORY_SCAN_BYTES {
         let start = end.saturating_sub(window);
-        entries = scan_history(&mut file, provider, session_id, start, end, limit)?;
+        entries = scan_history(
+            &mut file, provider, session_id, start, end, limit, responses,
+        )?;
         if entries.len() >= limit || start == 0 {
             break;
         }
@@ -282,6 +285,7 @@ fn scan_history(
     mut start: u64,
     end: u64,
     limit: usize,
+    responses: bool,
 ) -> Result<Vec<HistoryEntry>> {
     file.seek(SeekFrom::Start(start))?;
     let mut reader = BufReader::new(file.take(end - start));
@@ -335,6 +339,13 @@ fn scan_history(
                     ts_ms,
                     key,
                 })
+        } else if responses {
+            history_response(provider, &value).map(|text| HistoryEntry {
+                owner: false,
+                text,
+                ts_ms,
+                key,
+            })
         } else {
             None
         };
@@ -347,6 +358,24 @@ fn scan_history(
         }
     }
     Ok(entries)
+}
+
+/// What the agent wrote between steps: commentary text only, never reasoning or tools.
+fn history_response(provider: Provider, value: &Value) -> Option<String> {
+    let blocks = providers::progress_blocks(provider, value)?;
+    if !blocks.commentary || blocks.text_type.is_empty() {
+        return None;
+    }
+    let text = blocks
+        .blocks
+        .iter()
+        .filter(|block| block["type"] == blocks.text_type)
+        .filter_map(|block| block["text"].as_str())
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    (!text.is_empty()).then_some(text)
 }
 
 /// The text of a real user prompt; command wrappers, reminders, and empty input are not prompts.
@@ -1596,7 +1625,8 @@ mod tests {
                 "tool",
                 "assistant",
                 "tool_use",
-                json!([{"type":"tool_use","id":"t","name":"Bash","input":{"command":"PRIVATE_TOOL"}}]),
+                json!([{"type":"thinking","thinking":"PRIVATE_STEP_REASONING"},{"type":"text","text":"Checking first"},
+                    {"type":"tool_use","id":"t","name":"Bash","input":{"command":"PRIVATE_TOOL"}}]),
             ),
             claude_record(
                 dir.path(),
@@ -1623,7 +1653,7 @@ mod tests {
         for record in &records {
             writeln!(file, "{record}").unwrap();
         }
-        let entries = history("claude", CLAUDE_SESSION, Some(&path), 10)
+        let entries = history("claude", CLAUDE_SESSION, Some(&path), 10, false)
             .unwrap()
             .unwrap();
         let shown: Vec<_> = entries
@@ -1639,15 +1669,32 @@ mod tests {
             ]
         );
         assert_eq!(entries[1].ts_ms, 1_791_912_686_830);
-        let again = history("claude", CLAUDE_SESSION, Some(&path), 10)
+        let again = history("claude", CLAUDE_SESSION, Some(&path), 10, false)
             .unwrap()
             .unwrap();
         assert_eq!(again, entries);
-        let newest = history("claude", CLAUDE_SESSION, Some(&path), 2)
+        let newest = history("claude", CLAUDE_SESSION, Some(&path), 2, false)
             .unwrap()
             .unwrap();
         assert_eq!(newest, entries[1..]);
-        assert!(history("aider", "x", None, 10).unwrap().is_none());
+        assert!(history("aider", "x", None, 10, false).unwrap().is_none());
+        let full = history("claude", CLAUDE_SESSION, Some(&path), 10, true)
+            .unwrap()
+            .unwrap();
+        let shown: Vec<_> = full
+            .iter()
+            .map(|entry| (entry.owner, entry.text.as_str()))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                (true, "PRIVATE_INPUT"),
+                (false, "Checking first"),
+                (false, "Done **here**"),
+                (true, "Ship it")
+            ],
+            "responses between steps, never reasoning or tools"
+        );
     }
 
     #[test]
@@ -1679,7 +1726,7 @@ mod tests {
             )
         )
         .unwrap();
-        let entries = history("codex", "hist", Some(file.path()), 10)
+        let entries = history("codex", "hist", Some(file.path()), 10, false)
             .unwrap()
             .unwrap();
         let shown: Vec<_> = entries
