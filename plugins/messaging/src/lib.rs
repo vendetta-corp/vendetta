@@ -389,6 +389,30 @@ pub(crate) enum RenameOutcome {
     Uncertain,
 }
 
+/// The platform explicitly refused a request: nothing was delivered, so a later
+/// attempt is not a replay. Rate limits carry the platform's requested delay.
+#[derive(Debug)]
+pub(crate) struct Refused {
+    pub(crate) retry_after: Option<Duration>,
+}
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("the platform refused the request; nothing was delivered")
+    }
+}
+
+impl std::error::Error for Refused {}
+
+/// A bounded single-line journal form of an internal error chain.
+pub(crate) fn diagnostic(error: &anyhow::Error) -> String {
+    format!("{error:#}")
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .take(300)
+        .collect()
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum StatusCreateOutcome {
     Created(String),
@@ -665,9 +689,12 @@ impl Runtime {
                                 // a fresh router, which reloads its durable checkpoint.
                                 while !shutdown.load(Ordering::Acquire) && !backend.closed() {
                                     heartbeat.beat();
-                                    let next = if router.tick().is_ok() { 1 } else { 2 };
-                                    if status.swap(next, Ordering::Release) != next && next == 2 {
-                                        eprintln!("{name} messaging unavailable or blocked; preserving delivery checkpoints");
+                                    let ticked = router.tick();
+                                    let next = if ticked.is_ok() { 1 } else { 2 };
+                                    if status.swap(next, Ordering::Release) != next
+                                        && let Err(error) = &ticked
+                                    {
+                                        eprintln!("{name} messaging unavailable or blocked ({}); preserving delivery checkpoints", diagnostic(error));
                                     }
                                     // Core changes wake at once; local deadlines use the bound.
                                     let seen = inbox.generation();

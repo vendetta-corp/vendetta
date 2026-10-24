@@ -896,6 +896,9 @@ it**:
 - After 15 minutes the operation is retired with a notice asking you to check the
   agent terminal.
 - An uncertain deletion counts as done.
+- An unconfirmed tool image is skipped at once, so the final answer still arrives.
+- A send the platform refuses is not uncertain: a rate-limited reply waits and is
+  sent later; any other refused part is skipped. The journal names the reason.
 
 To retire one sooner, stop the worker, then:
 
