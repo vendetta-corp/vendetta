@@ -34,8 +34,22 @@ struct TasksView: View {
                     .frame(width: 120)
                     .accessibilityIdentifier("tasks-view")
                 }
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        editing = .new
+                    } label: {
+                        Image(systemName: "plus")
+                    }
+                    .accessibilityLabel("New Task")
+                    .accessibilityIdentifier("task-new")
+                }
             }
         }
+        // Both views edit through the same sheet and stay fresh.
+        .sheet(item: $editing) { target in
+            TaskEditor(target: target, zone: model.tasks?.timezone ?? TimeZone.current.identifier)
+        }
+        .onAppear { model.refreshTasks() }
     }
 
     private var list: some View {
@@ -57,27 +71,10 @@ struct TasksView: View {
                 ProgressView().frame(maxWidth: .infinity)
             }
         }
-        .toolbar {
-            if model.tasks?.available == true {
-                ToolbarItem(placement: .primaryAction) {
-                    Button {
-                        editing = .new
-                    } label: {
-                        Image(systemName: "plus")
-                    }
-                    .accessibilityLabel("New Task")
-                    .accessibilityIdentifier("task-new")
-                }
-            }
-        }
-        .sheet(item: $editing) { target in
-            TaskEditor(target: target, zone: model.tasks?.timezone ?? TimeZone.current.identifier)
-        }
         .refreshable {
             model.refreshTasks()
             try? await Task.sleep(nanoseconds: 600_000_000)
         }
-        .onAppear { model.refreshTasks() }
         .overlay {
             if model.tasksLoading && model.tasks != nil {
                 ProgressView().controlSize(.small).padding().frame(maxHeight: .infinity, alignment: .top)
