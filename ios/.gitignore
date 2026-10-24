@@ -4,3 +4,6 @@ DerivedData/
 *.xcuserstate
 xcuserdata/
 .build/
+.swiftpm/
+*.ipa
+*.xcresult

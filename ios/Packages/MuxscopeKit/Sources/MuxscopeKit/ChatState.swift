@@ -1,0 +1,396 @@
+import Foundation
+
+/// Side effects of applying a server frame, for the UI layer to act on.
+public enum Effect: Equatable, Sendable {
+    case paired(device: String, token: String)
+    case rejected(code: String, message: String)
+    case toast(String)
+    case sendFailed(clientId: String, message: String)
+    case sent(clientId: String, id: String)
+    case incoming(Message)
+    case blob(id: String, mime: String, data: Data, fileName: String?)
+    case tasks(TaskList)
+    case requestFailed(request: String, message: String)
+    case pushRegistered
+    case resynced
+}
+
+public struct TreeSection: Equatable, Sendable, Identifiable {
+    public var id: String
+    public var title: String
+    public var topics: [Topic]
+}
+
+public struct Tree: Equatable, Sendable {
+    public var master: Topic?
+    public var sections: [TreeSection]
+}
+
+public struct SearchHit: Equatable, Sendable, Identifiable {
+    public var topic: String?
+    public var message: Message
+    public var id: String { message.id }
+}
+
+/// The app's synchronized view of the server, merged into local history.
+public struct ChatState: Codable, Equatable, Sendable {
+    public static let rootKey = ""
+    public static let maxMessages = 1500
+
+    public var epoch = ""
+    public var seq: UInt64 = 0
+    public var groups: [String: ProjectGroup] = [:]
+    public var topics: [String: Topic] = [:]
+    public var messages: [String: [Message]] = [:]
+    public var rootRead: UInt64 = 0
+    public var personalHub = false
+    public var device: String?
+
+    public init() {}
+
+    static func key(_ topic: String?) -> String { topic ?? rootKey }
+
+    // MARK: Server frames
+
+    public mutating func apply(_ frame: JSON) -> [Effect] {
+        switch frame["type"].string {
+        case "paired":
+            guard let device = frame["device"].string, let token = frame["token"].string else {
+                return []
+            }
+            self.device = device
+            return [.paired(device: device, token: token)]
+        case "snapshot":
+            applySnapshot(frame)
+            return [.resynced]
+        case "welcome":
+            epoch = frame["epoch"].string ?? epoch
+            device = frame["device"].string ?? device
+            personalHub = frame["personal_hub"].bool ?? personalHub
+            return []
+        case "error":
+            let code = frame["code"].string ?? "error"
+            let message = frame["message"].string ?? "Request failed"
+            if code == "request" {
+                return [.requestFailed(request: frame["request"].string ?? "", message: message)]
+            }
+            return [.rejected(code: code, message: message)]
+        case "sent":
+            guard let client = frame["client_id"].string, let id = frame["id"].id else { return [] }
+            confirmSent(clientId: client, id: id)
+            return [.sent(clientId: client, id: id)]
+        case "send_failed":
+            guard let client = frame["client_id"].string else { return [] }
+            let message = frame["message"].string ?? "Not sent"
+            updateLocal(clientId: client) {
+                $0.delivery = .failed
+                $0.error = message
+            }
+            return [.sendFailed(clientId: client, message: message)]
+        case "toast":
+            return frame["text"].string.map { [.toast($0)] } ?? []
+        case "blob":
+            guard let id = frame["blob"].string, let encoded = frame["data"].string,
+                let data = Data(base64Encoded: encoded)
+            else { return [] }
+            return [
+                .blob(
+                    id: id, mime: frame["mime"].string ?? "application/octet-stream", data: data,
+                    fileName: frame["file_name"].string)
+            ]
+        case "tasks":
+            return [.tasks(TaskList(frame: frame))]
+        case "push_registered":
+            return [.pushRegistered]
+        case "pong":
+            return []
+        default:
+            guard let seq = frame["seq"].number.map({ UInt64($0) }) else { return [] }
+            if seq <= self.seq { return [] }
+            self.seq = seq
+            return applyEvent(frame)
+        }
+    }
+
+    mutating func applySnapshot(_ frame: JSON) {
+        epoch = frame["epoch"].string ?? ""
+        seq = frame["seq"].number.map { UInt64($0) } ?? 0
+        device = frame["device"].string ?? device
+        personalHub = frame["personal_hub"].bool ?? personalHub
+        groups = [:]
+        for group in frame["groups"].array ?? [] {
+            if let id = group["id"].string, let name = group["name"].string {
+                groups[id] = ProjectGroup(id: id, name: name)
+            }
+        }
+        var topics: [String: Topic] = [:]
+        for value in frame["topics"].array ?? [] {
+            guard var topic = Topic(json: value) else { continue }
+            topic.read = max(topic.read, self.topics[topic.id]?.read ?? 0)
+            topics[topic.id] = topic
+        }
+        // Topics missing from a snapshot were deleted on the server.
+        for key in messages.keys where key != Self.rootKey && topics[key] == nil {
+            messages[key] = nil
+        }
+        self.topics = topics
+        rootRead = max(rootRead, UInt64(frame["root_read"].id ?? "0") ?? 0)
+        for value in frame["messages"].array ?? [] {
+            if let message = Message(json: value) { upsert(message) }
+        }
+    }
+
+    mutating func applyEvent(_ frame: JSON) -> [Effect] {
+        switch frame["type"].string {
+        case "group":
+            if let id = frame["group"]["id"].string, let name = frame["group"]["name"].string {
+                groups[id] = ProjectGroup(id: id, name: name)
+            }
+        case "topic":
+            if var topic = Topic(json: frame["topic"]) {
+                topic.read = max(topic.read, topics[topic.id]?.read ?? 0)
+                topics[topic.id] = topic
+            }
+        case "topic_deleted":
+            if let id = frame["topic"].string {
+                topics[id] = nil
+                messages[id] = nil
+            }
+        case "message":
+            guard let message = Message(json: frame["message"]) else { return [] }
+            let isNew = find(message.topic, id: message.id) == nil
+            upsert(message)
+            if message.from == .agent && isNew { return [.incoming(message)] }
+        case "edit":
+            if let message = Message(json: frame["message"]) { upsert(message) }
+        case "buttons_cleared":
+            if let id = frame["id"].id {
+                update(frame["topic"].string, id: id) { $0.buttons = [] }
+            }
+        case "outcome":
+            if let id = frame["id"].id, let outcome = Outcome(rawValue: frame["outcome"].string ?? "") {
+                update(frame["topic"].string, id: id) {
+                    $0.delivery = outcome == .accepted ? .accepted : .rejected
+                }
+            }
+        case "delivered":
+            if let id = frame["id"].id {
+                for key in Array(messages.keys) {
+                    guard let index = messages[key]?.firstIndex(where: { $0.id == id }) else {
+                        continue
+                    }
+                    if messages[key]![index].delivery == .queued || messages[key]![index].delivery == .sending {
+                        messages[key]![index].delivery = .delivered
+                    }
+                }
+            }
+        case "read":
+            if let upto = frame["upto"].id.flatMap(UInt64.init) {
+                markRead(frame["topic"].string, upto: upto)
+            }
+        default:
+            break
+        }
+        return []
+    }
+
+    // MARK: Messages
+
+    public func find(_ topic: String?, id: String) -> Message? {
+        messages[Self.key(topic)]?.first { $0.id == id }
+    }
+
+    mutating func update(_ topic: String?, id: String, _ change: (inout Message) -> Void) {
+        let key = Self.key(topic)
+        guard let index = messages[key]?.firstIndex(where: { $0.id == id }) else { return }
+        change(&messages[key]![index])
+    }
+
+    mutating func updateLocal(clientId: String, _ change: (inout Message) -> Void) {
+        for key in Array(messages.keys) {
+            if let index = messages[key]?.firstIndex(where: { $0.clientId == clientId && $0.from == .owner }) {
+                change(&messages[key]![index])
+                return
+            }
+        }
+    }
+
+    static func sortKey(_ message: Message) -> UInt64 {
+        message.numericId > 0 ? message.numericId : UInt64(max(message.ts, 0)) * 1000 + 999
+    }
+
+    /// Insert or replace by ID; owner echoes replace their local placeholder.
+    public mutating func upsert(_ incoming: Message) {
+        let key = Self.key(incoming.topic)
+        var list = messages[key] ?? []
+        var message = incoming
+        if let index = list.firstIndex(where: { $0.id == message.id }) {
+            let previous = list[index]
+            if message.from == .owner {
+                message.delivery = Self.later(previous.delivery, message.delivery)
+            }
+            list[index] = message
+        } else if message.from == .owner, let client = message.clientId,
+            let index = list.firstIndex(where: { $0.clientId == client && $0.from == .owner })
+        {
+            message.delivery = Self.later(list[index].delivery, message.delivery)
+            list.remove(at: index)
+            list.append(message)
+        } else {
+            list.append(message)
+        }
+        list.sort { Self.sortKey($0) < Self.sortKey($1) }
+        if list.count > Self.maxMessages { list.removeFirst(list.count - Self.maxMessages) }
+        messages[key] = list
+    }
+
+    static func rank(_ delivery: Delivery?) -> Int {
+        switch delivery {
+        case .none: return 0
+        case .sending: return 1
+        case .queued: return 2
+        case .delivered: return 3
+        case .failed: return 4
+        case .accepted, .rejected: return 5
+        }
+    }
+
+    static func later(_ left: Delivery?, _ right: Delivery?) -> Delivery? {
+        rank(left) >= rank(right) ? left : right
+    }
+
+    /// A local placeholder for a message being sent.
+    public mutating func addOutgoing(
+        clientId: String, topic: String?, text: String, kind: MessageKind = .text,
+        blobs: [Blob] = [], replyTo: String? = nil, now: Date = Date()
+    ) {
+        upsert(
+            Message(
+                id: "local-\(clientId)", topic: topic, from: .owner,
+                ts: Int64(now.timeIntervalSince1970 * 1000), kind: kind, text: text,
+                replyTo: replyTo, blobs: blobs, clientId: clientId, delivery: .sending))
+    }
+
+    mutating func confirmSent(clientId: String, id: String) {
+        for key in Array(messages.keys) {
+            guard var list = messages[key],
+                let index = list.firstIndex(where: { $0.clientId == clientId && $0.from == .owner })
+            else { continue }
+            if list.contains(where: { $0.id == id && $0.clientId != clientId }) { return }
+            if list[index].id.hasPrefix("local-") { list[index].id = id }
+            list[index].delivery = Self.later(list[index].delivery, .queued)
+            list.sort { Self.sortKey($0) < Self.sortKey($1) }
+            messages[key] = list
+            return
+        }
+    }
+
+    /// A failed message is only ever resent by the owner, never automatically.
+    public mutating func discard(clientId: String) {
+        for key in Array(messages.keys) {
+            messages[key]?.removeAll { $0.clientId == clientId && $0.delivery == .failed }
+        }
+    }
+
+    // MARK: Reading
+
+    public func readMarker(_ topic: String?) -> UInt64 {
+        topic.map { topics[$0]?.read ?? 0 } ?? rootRead
+    }
+
+    public mutating func markRead(_ topic: String?, upto: UInt64) {
+        if let topic {
+            if let current = topics[topic]?.read, upto > current { topics[topic]?.read = upto }
+        } else if upto > rootRead {
+            rootRead = upto
+        }
+    }
+
+    /// Mark everything read and return the server marker to send, if it advanced.
+    public mutating func markAllRead(_ topic: String?) -> UInt64? {
+        guard let newest = messages[Self.key(topic)]?.last(where: { $0.from == .agent && $0.numericId > 0 })
+        else { return nil }
+        guard newest.numericId > readMarker(topic) else { return nil }
+        markRead(topic, upto: newest.numericId)
+        return newest.numericId
+    }
+
+    public func unread(_ topic: String?) -> Int {
+        let read = readMarker(topic)
+        return messages[Self.key(topic)]?.filter { $0.from == .agent && $0.numericId > read }.count ?? 0
+    }
+
+    public var totalUnread: Int {
+        unread(nil) + topics.keys.reduce(0) { $0 + unread($1) }
+    }
+
+    public func latest(_ topic: String?) -> Message? {
+        messages[Self.key(topic)]?.last
+    }
+
+    public func activity(_ topic: Topic) -> Int64 {
+        latest(topic.id)?.ts ?? topic.createdMs
+    }
+
+    // MARK: Tree and search
+
+    static func priority(_ state: AgentState) -> Int {
+        switch state {
+        case .approval: return 0
+        case .question: return 1
+        case .running: return 2
+        case .idle: return 3
+        case .unknown: return 4
+        case .exited: return 5
+        }
+    }
+
+    public func tree(filter: String = "") -> Tree {
+        let query = filter.trimmingCharacters(in: .whitespaces).lowercased()
+        let visible = topics.values.filter { topic in
+            query.isEmpty || topic.name.lowercased().contains(query)
+                || (topic.group.flatMap { groups[$0]?.name.lowercased().contains(query) } ?? false)
+        }
+        let master = visible.filter(\.master).max { activity($0) < activity($1) }
+        let others = visible.filter { !$0.master }
+        let byGroup = Dictionary(grouping: others) { $0.group ?? "" }
+        var sections = byGroup.map { group, topics -> TreeSection in
+            let sorted = topics.sorted { left, right in
+                let (lp, rp) = (Self.priority(left.state), Self.priority(right.state))
+                if lp != rp { return lp < rp }
+                let (la, ra) = (activity(left), activity(right))
+                if la != ra { return la > ra }
+                return left.id < right.id
+            }
+            return TreeSection(
+                id: group.isEmpty ? "ungrouped" : group,
+                title: groups[group]?.name ?? "Other", topics: sorted)
+        }
+        sections.sort { left, right in
+            let la = left.topics.map(activity).max() ?? 0
+            let ra = right.topics.map(activity).max() ?? 0
+            if la != ra { return la > ra }
+            return left.title < right.title
+        }
+        return Tree(master: master, sections: sections)
+    }
+
+    public func search(_ query: String, limit: Int = 50) -> [SearchHit] {
+        let query = query.trimmingCharacters(in: .whitespaces)
+        guard query.count >= 2 else { return [] }
+        var hits: [SearchHit] = []
+        for (key, list) in messages {
+            if key != Self.rootKey && topics[key] == nil { continue }
+            for message in list where message.text.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) != nil {
+                hits.append(SearchHit(topic: key.isEmpty ? nil : key, message: message))
+            }
+        }
+        hits.sort { $0.message.ts > $1.message.ts }
+        return Array(hits.prefix(limit))
+    }
+
+    public func displayName(_ topic: String?) -> String {
+        guard let topic, let value = topics[topic] else { return "Muxscope" }
+        return value.title(in: value.group.flatMap { groups[$0]?.name })
+    }
+}
