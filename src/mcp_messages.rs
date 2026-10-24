@@ -208,6 +208,160 @@ pub(crate) fn read_final(reference: &FinalReference) -> Result<String> {
 
 /// Reserve a reply baseline before input when OMP/Claude has no transcript yet.
 /// A later file must contain a new real user record before any replies are exported.
+/// How far back recent history looks, from the transcript's last complete line.
+const HISTORY_SCAN_BYTES: u64 = 4 * 1024 * 1024;
+pub(crate) const MAX_HISTORY_ENTRIES: usize = 60;
+const MAX_HISTORY_TEXT_BYTES: usize = 32 * 1024;
+const MAX_HISTORY_TOTAL_BYTES: usize = 512 * 1024;
+
+/// One user prompt or final assistant reply from a transcript.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub(crate) struct HistoryEntry {
+    pub owner: bool,
+    pub text: String,
+    pub ts_ms: i64,
+    /// Stable for the same record, so repeated reads identify it.
+    pub key: u64,
+}
+
+/// The newest user prompts and exact final replies, oldest first. Records that do
+/// not validate as this conversation's are skipped; tool text never appears.
+pub(crate) fn history(
+    provider: &str,
+    session_id: &str,
+    hint: Option<&Path>,
+    limit: usize,
+) -> Result<Option<Vec<HistoryEntry>>> {
+    let Some(provider) = Provider::parse(provider).filter(|p| providers::supports_transcripts(*p))
+    else {
+        return Ok(None);
+    };
+    ensure!(
+        !session_id.is_empty(),
+        "Transcript requires an exact session ID"
+    );
+    let limit = limit.clamp(1, MAX_HISTORY_ENTRIES);
+    let Some(path) = tmux::resolve_session_file(provider, session_id, hint)? else {
+        return Ok(Some(Vec::new()));
+    };
+    let mut file = File::open(&path).context("Exact transcript is temporarily unavailable")?;
+    let header = providers::session_metadata_file(&mut file, provider, session_id)
+        .context("Transcript header does not match this conversation")?;
+    ensure!(
+        header.0 == session_id,
+        "Transcript header does not match this conversation"
+    );
+    let len = file.metadata()?.len();
+    let end = complete_end(&mut file, len)?;
+    let mut start = end.saturating_sub(HISTORY_SCAN_BYTES);
+    file.seek(SeekFrom::Start(start))?;
+    let mut reader = BufReader::new((&mut file).take(end - start));
+    if start > 0 {
+        // Resume at the first whole line inside the window.
+        let mut partial = Vec::new();
+        start += reader.read_until(b'\n', &mut partial)? as u64;
+    }
+    let mut entries = Vec::new();
+    let mut line = Vec::new();
+    let mut offset = start;
+    loop {
+        line.clear();
+        let read = reader.read_until(b'\n', &mut line)?;
+        if read == 0 {
+            break;
+        }
+        let line_start = offset;
+        offset += read as u64;
+        let Ok(value) = serde_json::from_slice::<Value>(&line) else {
+            continue;
+        };
+        if providers::validate_record(provider, Some(&value), session_id).is_err() {
+            continue;
+        }
+        let ts_ms = value["timestamp"]
+            .as_str()
+            .and_then(|stamp| chrono::DateTime::parse_from_rfc3339(stamp).ok())
+            .map_or(0, |stamp| stamp.timestamp_millis());
+        let key = hash_bytes(&line);
+        let entry = if let Some(text) = history_prompt(provider, &value) {
+            Some(HistoryEntry {
+                owner: true,
+                text,
+                ts_ms,
+                key,
+            })
+        } else if providers::is_final_record(provider, &value) {
+            let context = providers::ParseContext {
+                line_start,
+                line_hash: key,
+                blob_root: None,
+                text_end: usize::MAX,
+            };
+            providers::parse_final(provider, &value, &context)?
+                .map(|message| message.text)
+                .filter(|text| !text.trim().is_empty())
+                .map(|text| HistoryEntry {
+                    owner: false,
+                    text,
+                    ts_ms,
+                    key,
+                })
+        } else {
+            None
+        };
+        if let Some(mut entry) = entry {
+            truncate_history(&mut entry.text);
+            entries.push(entry);
+            if entries.len() > limit {
+                entries.remove(0);
+            }
+        }
+    }
+    // Keep the newest entries within the total bound.
+    let mut total = 0;
+    let keep = entries
+        .iter()
+        .rev()
+        .take_while(|entry| {
+            total += entry.text.len();
+            total <= MAX_HISTORY_TOTAL_BYTES
+        })
+        .count();
+    Ok(Some(entries.split_off(entries.len() - keep)))
+}
+
+/// The text of a real user prompt; command wrappers, reminders, and empty input are not prompts.
+fn history_prompt(provider: Provider, value: &Value) -> Option<String> {
+    // Codex logs each prompt twice; the event is the one without injected context.
+    if provider == Provider::Codex && value["type"] != "event_msg" {
+        return None;
+    }
+    let content = providers::reminder_content(provider, value)?;
+    let text = match content {
+        Value::String(text) => text.clone(),
+        Value::Array(blocks) => blocks
+            .iter()
+            .filter(|block| block["type"] == "text" || block["type"] == "input_text")
+            .filter_map(|block| block["text"].as_str())
+            .collect::<Vec<_>>()
+            .join("\n"),
+        _ => return None,
+    };
+    let text = text.trim();
+    (!text.is_empty() && !text.starts_with('<')).then(|| text.to_owned())
+}
+
+fn truncate_history(text: &mut String) {
+    if text.len() > MAX_HISTORY_TEXT_BYTES {
+        let mut end = MAX_HISTORY_TEXT_BYTES;
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        text.truncate(end);
+        text.push('…');
+    }
+}
+
 pub(crate) fn prepare_input(
     provider: &str,
     session_id: &str,
@@ -1299,6 +1453,116 @@ mod tests {
         )
         .unwrap();
         (path, file)
+    }
+
+    #[test]
+    fn history_lists_prompts_and_finals_without_tool_text_or_wrappers() {
+        let dir = tempfile::tempdir().unwrap();
+        let (path, mut file) = claude_file(dir.path());
+        let records = [
+            claude_record(
+                dir.path(),
+                "wrapper",
+                "user",
+                "",
+                json!("<command-name>/clear</command-name>"),
+            ),
+            claude_record(
+                dir.path(),
+                "tool",
+                "assistant",
+                "tool_use",
+                json!([{"type":"tool_use","id":"t","name":"Bash","input":{"command":"PRIVATE_TOOL"}}]),
+            ),
+            claude_record(
+                dir.path(),
+                "result",
+                "user",
+                "",
+                json!([{"type":"tool_result","tool_use_id":"t","content":"PRIVATE_RESULT"}]),
+            ),
+            claude_record(
+                dir.path(),
+                "final",
+                "assistant",
+                "end_turn",
+                json!([{"type":"thinking","thinking":"PRIVATE_REASONING"},{"type":"text","text":"Done **here**"}]),
+            ),
+            claude_record(
+                dir.path(),
+                "next",
+                "user",
+                "",
+                json!([{"type":"text","text":"  Ship it  "}]),
+            ),
+        ];
+        for record in &records {
+            writeln!(file, "{record}").unwrap();
+        }
+        let entries = history("claude", CLAUDE_SESSION, Some(&path), 10)
+            .unwrap()
+            .unwrap();
+        let shown: Vec<_> = entries
+            .iter()
+            .map(|entry| (entry.owner, entry.text.as_str()))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                (true, "PRIVATE_INPUT"),
+                (false, "Done **here**"),
+                (true, "Ship it")
+            ]
+        );
+        assert_eq!(entries[1].ts_ms, 1_791_912_686_830);
+        let again = history("claude", CLAUDE_SESSION, Some(&path), 10)
+            .unwrap()
+            .unwrap();
+        assert_eq!(again, entries);
+        let newest = history("claude", CLAUDE_SESSION, Some(&path), 2)
+            .unwrap()
+            .unwrap();
+        assert_eq!(newest, entries[1..]);
+        assert!(history("aider", "x", None, 10).unwrap().is_none());
+    }
+
+    #[test]
+    fn codex_history_uses_the_prompt_event_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+        write!(file, "{}", codex_header("hist", dir.path())).unwrap();
+        writeln!(
+            file,
+            "{}",
+            json!({"timestamp":"2026-10-13T17:31:26.830Z","type":"response_item","payload":{
+            "type":"message","role":"user","content":[{"type":"input_text","text":"<environment_context>x</environment_context>\nFix it"}]}})
+        )
+        .unwrap();
+        writeln!(
+            file,
+            "{}",
+            json!({"timestamp":"2026-10-13T17:31:26.830Z","type":"event_msg","payload":{
+            "type":"user_message","message":"Fix it"}})
+        )
+        .unwrap();
+        write!(
+            file,
+            "{}",
+            codex_message(
+                Some("final"),
+                "final_answer",
+                json!([{"type":"output_text","text":"Fixed"}])
+            )
+        )
+        .unwrap();
+        let entries = history("codex", "hist", Some(file.path()), 10)
+            .unwrap()
+            .unwrap();
+        let shown: Vec<_> = entries
+            .iter()
+            .map(|entry| (entry.owner, entry.text.as_str()))
+            .collect();
+        assert_eq!(shown, [(true, "Fix it"), (false, "Fixed")]);
     }
 
     #[test]
