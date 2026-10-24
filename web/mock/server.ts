@@ -12,7 +12,7 @@ const now = Date.now();
 const minute = 60_000;
 let nextId = 1000;
 const newId = () => String(++nextId);
-const epoch = "mock-" + now.toString(36);
+let epoch = "mock-" + now.toString(36);
 let seq = 0;
 const log: { seq: number; frame: string }[] = [];
 
@@ -129,6 +129,9 @@ add({ topic: "t3", from: "agent", ts: now - 25 * minute, text: "I drafted the no
 const voice = blob("audio/wav", tone(3.2), { duration: 3 });
 add({ topic: "t4", from: "owner", ts: now - 300 * minute, kind: "voice", text: "", format: "plain", blob: voice, transcript: "Make the checkout copy shorter and friendlier.", outcome: "accepted" });
 add({ topic: "t4", from: "agent", ts: now - 290 * minute, text: "Done. The checkout now says **\"Almost yours\"** above the summary, and the button reads *Pay securely*.", format: "markdown" });
+const pageHtml = `<!doctype html><html><head><meta charset="utf-8"><title>HUD anchor options</title><style>:root{--bg:#fff;--fg:#111}@media (prefers-color-scheme: dark){:root{--bg:#111;--fg:#eee}}body{margin:0;padding:16px;background:var(--bg);color:var(--fg);font:16px system-ui}button{min-height:44px;padding:0 16px}</style></head><body><h1>HUD anchor</h1><p>Pick where the panel sits.</p><button id="pick" onclick="reply('Use the top right anchor')">Top right</button><script>function reply(t){const b=window.webkit?.messageHandlers?.muxscope;if(b)b.postMessage({reply:t});fetch('https://example.com').then(()=>document.body.dataset.net='open').catch(()=>document.body.dataset.net='blocked')}</script></body></html>`;
+add({ topic: "t2", from: "agent", ts: now - 36 * minute, text: "I drew the options as a page.\n\n[HUD anchor options](file:///home/me/.local/state/muxscope/pages/2026-10-25-hud-anchor.html)", blobs: [blob("text/html", Buffer.from(pageHtml).toString("base64"), { file_name: "2026-10-25-hud-anchor.html" })] });
+add({ topic: "t4", from: "agent", ts: now - 280 * minute, text: "## Copy audit\n\n" + Array.from({ length: 30 }, (_, i) => `Paragraph ${i + 1}: the checkout copy should stay short, warm, and specific about what happens next.`).join("\n\n") });
 add({ topic: "t5", from: "agent", ts: now - 480 * minute, kind: "album", text: "", format: "plain", blobs: [0, 1, 2, 3, 4].map((i) => blob("image/svg+xml", svg(i * 60, `Photo ${i + 1}`, 900, 900), { width: 900, height: 900 })) });
 add({ topic: "t5", from: "agent", ts: now - 470 * minute, kind: "document", text: "", format: "plain", blob: blob("text/plain", Buffer.from("SKU,Name\n1,Mug\n").toString("base64"), { file_name: "products.csv" }) });
 
@@ -149,6 +152,25 @@ let schedules: J[] = [
   { schedule: { id: "weekly-review", at: new Date(now - 86_400_000).toISOString(), new: false, provider: "omp", session_id: "omp-123", cwd: "/home/me/projects/personal-hub", tmux_session: "personal-hub", prompt: "Weekly review.", enabled: true }, last_claimed_at: new Date(now - 86_400_000).toISOString(), recovery_needed: false },
 ];
 let schedulerRunning = true;
+
+// Tests start each case from the same fixtures: GET /reset restores them and drops connections.
+const initial = structuredClone({ groups, topics, messages, blobs, tasks, schedules });
+function reset() {
+  groups.splice(0, groups.length, ...structuredClone(initial.groups));
+  for (const k of Object.keys(topics)) delete topics[k];
+  Object.assign(topics, structuredClone(initial.topics));
+  messages.splice(0, messages.length, ...structuredClone(initial.messages));
+  for (const k of Object.keys(blobs)) delete blobs[k];
+  Object.assign(blobs, structuredClone(initial.blobs));
+  for (const k of Object.keys(queues)) delete queues[k];
+  tasks = structuredClone(initial.tasks);
+  schedules = structuredClone(initial.schedules);
+  schedulerRunning = true;
+  epoch = "mock-" + Date.now().toString(36);
+  log.length = 0;
+  seq = 0;
+  for (const ws of sockets) ws.close();
+}
 
 const historyEntries = (): J[] => [
   ...Object.values(topics)
@@ -320,7 +342,7 @@ function handle(ws: any, frame: J) {
     case "presence":
       return;
     case "tasks":
-      return setTimeout(() => ws.send(JSON.stringify({ type: "tasks", available: true, tasks, timezone: tasksZone, as_of: new Date().toISOString(), pending: 1 })), 300);
+      return setTimeout(() => ws.send(JSON.stringify({ type: "tasks", available: true, tasks: tasks.filter((t) => t.status !== "done" && t.status !== "canceled"), timezone: tasksZone, as_of: new Date().toISOString(), pending: 1 })), 300);
     case "task": {
       const { id: taskId, expected_hash, patch } = frame.args ?? {};
       let task = tasks.find((t) => t.id === taskId);
@@ -334,7 +356,6 @@ function handle(ws: any, frame: J) {
       Object.assign(task, patch);
       for (const k of Object.keys(patch)) if (patch[k] === null) delete task[k];
       task.hash = "h" + newId();
-      if (task.status === "done" || task.status === "canceled") tasks = tasks.filter((t) => t !== task);
       return setTimeout(() => ws.send(JSON.stringify({ type: "task_result", request: frame.request, action: "mutate", ok: true, value: { id: task!.id, hash: task!.hash } })), 300);
     }
     case "schedule": {
@@ -468,6 +489,10 @@ Bun.serve({
   port,
   hostname: "127.0.0.1",
   fetch(request, server) {
+    if (new URL(request.url).pathname === "/reset") {
+      reset();
+      return new Response("reset");
+    }
     if (new URL(request.url).pathname === "/v1" && server.upgrade(request, { data: { authed: false } })) return undefined;
     return new Response("Not found", { status: 404 });
   },
@@ -514,8 +539,8 @@ Bun.serve({
   },
 });
 
-// Keep the list alive: Master pings now and then, and the running agent finishes its turn.
-setTimeout(() => {
+// Keep the list alive: the running agent finishes its turn a little later.
+if (!process.env.MOCK_QUIET) setTimeout(() => {
   emit({ type: "message", message: add({ topic: "t1", from: "agent", ts: Date.now(), text: "The composer is wired. Voice notes record as WAV and send in one tap." }) });
   setState("t1", "idle");
 }, 45_000);

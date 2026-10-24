@@ -1,12 +1,12 @@
 // One message in a chat: its bubble, media, question card, and actions.
-import { AlertCircle, Check, CheckCheck, CircleCheck, CircleX, Clock, Copy, CornerUpLeft, History, MoreHorizontal, RotateCw, ScrollText, Trash2, Volume2 } from "lucide-react";
+import { AlertCircle, Loader2, Check, CheckCheck, CircleCheck, CircleX, Clock, Copy, CornerUpLeft, History, MoreHorizontal, RotateCw, ScrollText, Trash2, Volume2 } from "lucide-react";
 import { memo } from "react";
 import { speakable } from "../kit/markdown";
 import { type Blob, type Message, images } from "../kit/models";
 import { planDone, planSummary, questionCard } from "../kit/question";
 import { formatTime } from "../kit/time";
 import { store, useApp } from "../model/store";
-import { type MenuItem, Menu, Spinner, cx, separator, useMenu } from "./common";
+import { type MenuItem, Menu, cx, separator, useMenu } from "./common";
 import { type LinkHandler, Markdown, MoreButton, StyledText } from "./Markdown";
 import { AudioBubble, DocumentBubble, ImageGrid, PageCard } from "./Media";
 import { ChoiceButtons, QuestionCard } from "./QuestionCard";
@@ -251,7 +251,7 @@ export const MessageRow = memo(function MessageRow({
       </div>
       {speaking && (
         <span className="message__listening" aria-label={loading ? "Preparing to read aloud" : "Reading aloud"} role="status">
-          {loading ? <Spinner size={14} label="Preparing to read aloud" /> : <span className={cx("eq", paused && "is-paused")} aria-hidden><span /><span /><span /></span>}
+          {loading ? <Loader2 className="spin" size={14} aria-hidden /> : <span className={cx("eq", paused && "is-paused")} aria-hidden><span /><span /><span /></span>}
         </span>
       )}
       {!preview && (
