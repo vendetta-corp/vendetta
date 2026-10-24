@@ -1,8 +1,8 @@
 // One message in a chat: its bubble, media, question card, and actions.
-import { AlertCircle, Loader2, Check, CheckCheck, CircleCheck, CircleX, Clock, Copy, CornerUpLeft, History, MoreHorizontal, RotateCw, ScrollText, Trash2, Volume2 } from "lucide-react";
+import { AlertCircle, Link, Loader2, Check, CheckCheck, CircleCheck, CircleX, Clock, Copy, CornerUpLeft, History, MoreHorizontal, RotateCw, ScrollText, Trash2, Volume2 } from "lucide-react";
 import { memo } from "react";
 import { speakable } from "../kit/markdown";
-import { type Blob, type Message, images } from "../kit/models";
+import { type Blob, type Message, images, links } from "../kit/models";
 import { planDone, planSummary, questionCard } from "../kit/question";
 import { formatTime } from "../kit/time";
 import { store, useApp } from "../model/store";
@@ -150,6 +150,17 @@ export function MessageContent({ message, active, collapsed, onToggle, gallery, 
   );
 }
 
+/** Copy Link for each web link: one entry, or a list when there are several. */
+function copyLinks(urls: string[]): MenuItem[] {
+  const copy = (url: string) => {
+    navigator.clipboard?.writeText(url);
+    store.showToast("Link copied");
+  };
+  if (urls.length === 1) return [{ label: "Copy link", icon: <Link size={15} />, onSelect: () => copy(urls[0]) }];
+  if (urls.length > 1) return [{ label: "Copy link", icon: <Link size={15} />, items: urls.map((url) => ({ label: url, onSelect: () => copy(url) })) }];
+  return [];
+}
+
 export const MessageRow = memo(function MessageRow({
   message,
   target,
@@ -205,6 +216,7 @@ export const MessageRow = memo(function MessageRow({
           { label: "Copy text", icon: <Copy size={15} />, onSelect: () => navigator.clipboard?.writeText(message.text) },
         ]
       : []),
+    ...copyLinks(links(message)),
     ...(message.delivery === "failed"
       ? [separator, { label: "Send again", icon: <RotateCw size={15} />, onSelect: () => store.resend(message) }, { label: "Discard", icon: <Trash2 size={15} />, danger: true, onSelect: () => store.discard(message) }]
       : []),

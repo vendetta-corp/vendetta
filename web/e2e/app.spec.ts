@@ -419,3 +419,11 @@ test("attaches photos by dropping or pasting files", async ({ page }) => {
   await page.getByRole("button", { name: "Send" }).click();
   await expect(page.locator(".message--owner .images .tile")).toHaveCount(2);
 });
+
+test("copies a link from a message's menu", async ({ page }) => {
+  await open(page, "#/topic/t1");
+  await page.locator(".message--agent", { hasText: "the protocol" }).getByRole("link", { name: "the protocol" }).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Copy link" }).click();
+  await expect(page.locator(".toast")).toHaveText("Link copied");
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("https://example.com/docs/app-protocol.md");
+});
