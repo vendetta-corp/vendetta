@@ -1,0 +1,15 @@
+name: probe
+on: [push, workflow_dispatch]
+jobs:
+  probe:
+    runs-on: [self-hosted, macos, ios, arm64]
+    steps:
+      - run: |
+          sw_vers; uname -m; xcodebuild -version; xcode-select -p
+          xcrun simctl list runtimes; xcrun simctl list devicetypes | grep -i iphone | tail -8
+          xcrun simctl list devices available | grep -i iphone | head -20
+          for t in xcodegen tuist xcbeautify brew swift fastlane ruby; do printf '%s: ' $t; command -v $t || echo missing; done
+          swift --version
+          security find-identity -v -p codesigning | sed 's/[0-9A-F]\{40\}/<sha>/' | tail -5
+          ls ~/Library/MobileDevice/Provisioning\ Profiles 2>/dev/null | wc -l
+          df -h ~ | tail -1; sysctl -n hw.memsize hw.ncpu
