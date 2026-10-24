@@ -567,7 +567,7 @@ fn handle(shared: &Arc<Shared>, connection: u64, device: &str, value: &Value) ->
     match result {
         Ok(reply) => reply,
         Err(error) => Some(
-            json!({"type":"error","code":"request","request":kind,"message":error.to_string()}),
+            json!({"type":"error","code":"request","request":kind,"id":value["request"],"message":error.to_string()}),
         ),
     }
 }

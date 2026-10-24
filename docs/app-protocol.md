@@ -97,3 +97,4 @@ hub reminders are neither listed nor reachable.
 `ok: true` with `value`, or `ok: false` with `message` and `uncertain`. An
 uncertain result means the request reached the core but its outcome is unknown;
 neither the server nor the app resends it.
+A request refused before it runs replies `error` with `code: "request"` and its `id`.

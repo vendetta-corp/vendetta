@@ -380,7 +380,9 @@ fn schedules_reach_the_scheduler_tools_once_and_lost_replies_stay_uncertain() {
         &mut socket,
         json!({"type":"schedule","request":"5","action":"stop"}),
     );
-    assert_eq!(next_of(&mut socket, "error")["request"], "schedule");
+    let refused = next_of(&mut socket, "error");
+    assert_eq!(refused["request"], "schedule");
+    assert_eq!(refused["id"], "5", "a refusal names the request it settles");
     let calls = calls.lock().unwrap();
     let methods: Vec<&str> = calls.iter().map(|(method, _)| method.as_str()).collect();
     assert_eq!(
