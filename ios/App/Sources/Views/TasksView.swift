@@ -11,7 +11,34 @@ struct TasksView: View {
     /// Completed here this session, kept visible so they can be reopened.
     @State private var finished: [PersonalTask] = []
 
+    /// List or calendar, remembered.
+    @AppStorage("tasksCalendar") private var calendar = false
+
     var body: some View {
+        Group {
+            if calendar, let tasks = model.tasks, tasks.available {
+                TaskCalendar(tasks: tasks) { editing = .edit($0) }
+            } else {
+                list
+            }
+        }
+        .navigationTitle("Tasks")
+        .toolbar {
+            if model.tasks?.available == true {
+                ToolbarItem(placement: .principal) {
+                    Picker("View", selection: $calendar) {
+                        Image(systemName: "list.bullet").tag(false).accessibilityLabel("List")
+                        Image(systemName: "calendar").tag(true).accessibilityLabel("Calendar")
+                    }
+                    .pickerStyle(.segmented)
+                    .frame(width: 120)
+                    .accessibilityIdentifier("tasks-view")
+                }
+            }
+        }
+    }
+
+    private var list: some View {
         List {
             if let tasks = model.tasks {
                 if !tasks.available {
@@ -30,7 +57,6 @@ struct TasksView: View {
                 ProgressView().frame(maxWidth: .infinity)
             }
         }
-        .navigationTitle("Tasks")
         .toolbar {
             if model.tasks?.available == true {
                 ToolbarItem(placement: .primaryAction) {
@@ -508,5 +534,235 @@ struct TaskEditor: View {
             saving = false
             if applied != nil { dismiss() }
         }
+    }
+}
+
+/// To-dos across a week and through the hours of the chosen day, in the hub's
+/// time zone. Starts are blue, deadlines red; whole-day dates sit on top.
+struct TaskCalendar: View {
+    let tasks: TaskList
+    var edit: (PersonalTask) -> Void
+    @State private var day = Date()
+    static let hourHeight: CGFloat = 56
+
+    var body: some View {
+        let calendar = tasks.calendar
+        let agenda = tasks.agenda(on: day)
+        let allDay = agenda.filter { $0.time == nil }
+        let timed = agenda.filter { $0.time != nil }
+        VStack(spacing: 0) {
+            WeekStrip(tasks: tasks, day: $day)
+            Divider()
+            // Overdue and whole-day items stay in view above the hours.
+            let overdueCount = calendar.isDateInToday(day) ? tasks.tasks.filter { $0.overdue(at: Date()) }.count : 0
+            if overdueCount > 0 || !allDay.isEmpty {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 8) {
+                        if calendar.isDateInToday(day) {
+                            let overdue = tasks.ordered(at: Date()).filter { $0.overdue(at: Date()) }
+                            if !overdue.isEmpty {
+                                Label("\(overdue.count) overdue", systemImage: "exclamationmark.circle.fill")
+                                    .font(.subheadline.weight(.semibold)).foregroundStyle(.red)
+                                    .padding(.horizontal, 16).padding(.top, 8)
+                                ForEach(overdue) { task in
+                                    EntryChip(entry: AgendaEntry(task: task, kind: .deadline, time: nil), zone: tasks.timezone) { edit(task) }
+                                        .padding(.horizontal, 16)
+                                }
+                            }
+                        }
+                        if !allDay.isEmpty {
+                            Text("All day").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                                .padding(.horizontal, 16).padding(.top, 8)
+                            ForEach(allDay) { entry in
+                                EntryChip(entry: entry, zone: tasks.timezone) { edit(entry.task) }.padding(.horizontal, 16)
+                            }
+                        }
+                    }
+                    .padding(.bottom, 8)
+                }
+                .frame(maxHeight: 180)
+                .fixedSize(horizontal: false, vertical: true)
+                Divider()
+            }
+            ScrollViewReader { proxy in
+                ScrollView {
+                    timeline(timed, calendar: calendar)
+                }
+                .onAppear { scroll(proxy, timed, calendar) }
+                .onChange(of: day) { _, _ in scroll(proxy, tasks.agenda(on: day).filter { $0.time != nil }, calendar) }
+            }
+        }
+        .environment(\.timeZone, calendar.timeZone)
+        .gesture(
+            DragGesture(minimumDistance: 40).onEnded { value in
+                guard abs(value.translation.width) > abs(value.translation.height) * 2 else { return }
+                withAnimation(.snappy) {
+                    day = calendar.date(byAdding: .day, value: value.translation.width < 0 ? 1 : -1, to: day) ?? day
+                }
+            })
+    }
+
+    private func timeline(_ entries: [AgendaEntry], calendar: Calendar) -> some View {
+        let columns = Self.columns(entries, calendar: calendar)
+        return ZStack(alignment: .topLeading) {
+            VStack(spacing: 0) {
+                ForEach(0..<24, id: \.self) { hour in
+                    HStack(alignment: .top, spacing: 8) {
+                        Text(String(format: "%02d:00", hour))
+                            .font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+                            .frame(width: 42, alignment: .trailing)
+                        VStack { Divider() }
+                    }
+                    .frame(height: Self.hourHeight, alignment: .top)
+                    .id(hour)
+                }
+            }
+            if calendar.isDateInToday(day) {
+                let now = Date()
+                Rectangle().fill(Color.red).frame(height: 1.5)
+                    .padding(.leading, 50)
+                    .offset(y: Self.offset(now, calendar))
+                    .accessibilityHidden(true)
+            }
+            GeometryReader { geometry in
+                let width = geometry.size.width - 58
+                ForEach(entries) { entry in
+                    let (column, count) = columns[entry.id] ?? (0, 1)
+                    EntryChip(entry: entry, zone: tasks.timezone, compact: true) { edit(entry.task) }
+                        .frame(width: width / CGFloat(count) - 4, height: Self.hourHeight * 0.8)
+                        .offset(x: 54 + width / CGFloat(count) * CGFloat(column), y: Self.offset(entry.time!, calendar))
+                }
+            }
+        }
+        .frame(height: Self.hourHeight * 24)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 8)
+    }
+
+    static func offset(_ time: Date, _ calendar: Calendar) -> CGFloat {
+        let parts = calendar.dateComponents([.hour, .minute], from: time)
+        return (CGFloat(parts.hour ?? 0) + CGFloat(parts.minute ?? 0) / 60) * hourHeight
+    }
+
+    /// Side-by-side columns for entries less than an hour apart.
+    static func columns(_ entries: [AgendaEntry], calendar: Calendar) -> [String: (Int, Int)] {
+        var groups: [[AgendaEntry]] = []
+        for entry in entries {
+            if let last = groups.last?.last, let a = last.time, let b = entry.time, b.timeIntervalSince(a) < 3600 {
+                groups[groups.count - 1].append(entry)
+            } else {
+                groups.append([entry])
+            }
+        }
+        var result: [String: (Int, Int)] = [:]
+        for group in groups {
+            for (index, entry) in group.enumerated() { result[entry.id] = (index, group.count) }
+        }
+        return result
+    }
+
+    private func scroll(_ proxy: ScrollViewProxy, _ timed: [AgendaEntry], _ calendar: Calendar) {
+        let hour = timed.first?.time.map { calendar.component(.hour, from: $0) }
+            ?? (calendar.isDateInToday(day) ? calendar.component(.hour, from: Date()) : 8)
+        proxy.scrollTo(max(0, hour - 1), anchor: .top)
+    }
+}
+
+/// Seven days with how much each holds; arrows and swipes move by week.
+struct WeekStrip: View {
+    let tasks: TaskList
+    @Binding var day: Date
+
+    var body: some View {
+        let calendar = tasks.calendar
+        let week = calendar.dateInterval(of: .weekOfYear, for: day)?.start ?? calendar.startOfDay(for: day)
+        let load = tasks.load(from: week, days: 7)
+        VStack(spacing: 8) {
+            HStack {
+                Button { move(-7) } label: { Image(systemName: "chevron.left") }.accessibilityLabel("Previous week")
+                Spacer()
+                Text(day.formatted(.dateTime.month(.wide).year())).font(.headline)
+                Spacer()
+                if !calendar.isDateInToday(day) {
+                    Button("Today") { withAnimation(.snappy) { day = Date() } }.font(.subheadline)
+                }
+                Button { move(7) } label: { Image(systemName: "chevron.right") }.accessibilityLabel("Next week")
+            }
+            .buttonStyle(.borderless)
+            HStack(spacing: 4) {
+                ForEach(0..<7, id: \.self) { offset in
+                    let date = calendar.date(byAdding: .day, value: offset, to: week) ?? week
+                    let selected = calendar.isDate(date, inSameDayAs: day)
+                    let today = calendar.isDateInToday(date)
+                    Button {
+                        Haptics.select()
+                        withAnimation(.snappy) { day = date }
+                    } label: {
+                        VStack(spacing: 4) {
+                            Text(date.formatted(.dateTime.weekday(.narrow))).font(.caption2).foregroundStyle(.secondary)
+                            Text(date.formatted(.dateTime.day()))
+                                .font(.body.weight(today || selected ? .bold : .regular).monospacedDigit())
+                                .foregroundStyle(selected ? Color.white : today ? Color.accentColor : Color.primary)
+                                .frame(width: 36, height: 36)
+                                .background(selected ? Color.accentColor : Color.clear, in: Circle())
+                            HStack(spacing: 2) {
+                                ForEach(0..<min(load[offset], 3), id: \.self) { _ in
+                                    Circle().fill(Color.secondary).frame(width: 4, height: 4)
+                                }
+                            }
+                            .frame(height: 4)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(date.formatted(date: .complete, time: .omitted)), \(load[offset]) items")
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+    }
+
+    private func move(_ days: Int) {
+        Haptics.select()
+        withAnimation(.snappy) { day = tasks.calendar.date(byAdding: .day, value: days, to: day) ?? day }
+    }
+}
+
+/// One task on the calendar: what kind of date it is, its time, and its title.
+struct EntryChip: View {
+    let entry: AgendaEntry
+    let zone: String
+    var compact = false
+    var action: () -> Void
+
+    var body: some View {
+        let color: Color = entry.kind == .deadline ? .red : .accentColor
+        Button(action: action) {
+            HStack(alignment: .top, spacing: 6) {
+                RoundedRectangle(cornerRadius: 2).fill(color).frame(width: 3)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(entry.task.title).font(.subheadline.weight(.medium)).lineLimit(compact ? 2 : 3)
+                        .foregroundStyle(Color.primary)
+                    HStack(spacing: 4) {
+                        Image(systemName: entry.kind == .deadline ? "flag.fill" : "calendar")
+                        if let time = entry.time {
+                            Text(time.formatted(Date.FormatStyle(timeZone: TimeZone(identifier: zone) ?? .current).hour().minute()))
+                        }
+                        Text(entry.kind == .deadline ? "Due" : "Start")
+                    }
+                    .font(.caption2).foregroundStyle(color)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(6)
+            .frame(maxWidth: .infinity, maxHeight: compact ? .infinity : nil, alignment: .topLeading)
+            .background(color.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
     }
 }
