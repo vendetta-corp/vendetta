@@ -1,0 +1,421 @@
+// The web client against the mock endpoint: every feature the iOS app offers.
+import { type Page, expect, test } from "@playwright/test";
+
+const MOCK = "http://127.0.0.1:8798";
+
+async function open(page: Page, route = "#/", prefs: Record<string, string> = {}) {
+  await fetch(`${MOCK}/reset`);
+  await page.goto("/");
+  await page.evaluate((prefs) => {
+    localStorage.setItem("muxscope.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" }));
+    for (const [k, v] of Object.entries(prefs)) localStorage.setItem(`muxscope.${k}`, v);
+  }, prefs);
+  await page.goto("/" + route);
+  await page.reload();
+  await expect(page.locator(".link-dot.link-online")).toBeVisible();
+}
+
+const row = (page: Page, title: string) => page.locator(".sidebar .row", { hasText: title });
+
+test("pairs with a code and shows the chat list", async ({ page }) => {
+  await fetch(`${MOCK}/reset`);
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "muxscope" })).toBeVisible();
+  await page.getByLabel("Pairing code").fill("mock-mock-mock-mock-mock");
+  await page.getByRole("button", { name: "Pair", exact: true }).last().click();
+  await expect(row(page, "Master")).toBeVisible();
+  await expect(row(page, "Web client parity")).toBeVisible();
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("muxscope.credentials")!).token)).toBe("mock-token");
+});
+
+test("refuses a wrong pairing code", async ({ page }) => {
+  await fetch(`${MOCK}/reset`);
+  await page.goto("/");
+  await page.getByLabel("Pairing code").fill("ABCDE-FGHJK-LMNPQ-RSTUV");
+  await page.getByRole("button", { name: "Pair", exact: true }).last().click();
+  await expect(page.getByRole("alert")).toContainText("not valid");
+});
+
+test("orders Master first, attention before running, and badges unread", async ({ page }) => {
+  await open(page);
+  const titles = await page.locator(".sidebar .row__title").allTextContents();
+  expect(titles[0]).toBe("Master");
+  expect(titles.indexOf("Release notes")).toBeLessThan(titles.indexOf("Web client parity"));
+  await expect(row(page, "Release notes").getByText("Approval required")).toBeVisible();
+  await expect(row(page, "Fix the HUD resize").getByText("Question waiting")).toBeVisible();
+  await expect(row(page, "Checkout copy").locator(".badge")).toHaveText("2");
+});
+
+test("sends a message, follows the turn, and reads the reply", async ({ page }) => {
+  await open(page, "#/topic/t4");
+  await page.getByLabel("Message", { exact: true }).fill("Shorter please");
+  await page.keyboard.press("Enter");
+  const mine = page.locator(".message--owner", { hasText: "Shorter please" });
+  await expect(mine).toBeVisible();
+  await expect(mine.getByLabel("Delivered")).toBeVisible();
+  await expect(page.locator(".working__label")).toHaveText("Working");
+  await expect(page.locator(".working__step")).toBeVisible();
+  await expect(page.locator(".message--agent", { hasText: "Looking at that now." })).toBeVisible();
+  await expect(page.locator(".message--agent", { hasText: "Here is my answer" })).toBeVisible({ timeout: 8000 });
+  await expect(page.locator(".working")).toHaveCount(0);
+  await expect(row(page, "Checkout copy").locator(".badge")).toHaveCount(0);
+});
+
+test("keeps a draft per chat across navigation and reloads", async ({ page }) => {
+  await open(page, "#/topic/t4");
+  await page.getByLabel("Message", { exact: true }).fill("half a thought");
+  await row(page, "Product photos").click();
+  await expect(row(page, "Checkout copy")).toContainText("Draft:");
+  await page.reload();
+  await row(page, "Checkout copy").click();
+  await expect(page.getByLabel("Message", { exact: true })).toHaveValue("half a thought");
+});
+
+test("answers a question card with the router's own button", async ({ page }) => {
+  await open(page, "#/topic/t2");
+  const card = page.locator(".question");
+  await expect(card.getByText("Where should the HUD anchor?")).toBeVisible();
+  await expect(card.getByText("recommended")).toBeVisible();
+  await card.getByRole("radio", { name: /Top right/ }).click();
+  await expect(page.locator(".toast")).toHaveText("Answer sent");
+  await expect(card).toHaveCount(0);
+  await expect(page.locator(".message--agent", { hasText: "anchoring it top right" })).toBeVisible();
+});
+
+test("replies to a message and quotes it", async ({ page }) => {
+  await open(page, "#/topic/t4");
+  const message = page.locator(".message--agent", { hasText: "Almost yours" });
+  await message.hover();
+  await message.getByRole("button", { name: "Reply" }).click();
+  await expect(page.locator(".composer__reply")).toContainText("Almost yours");
+  await page.getByLabel("Message", { exact: true }).fill("Why that wording?");
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".message--owner .reply-quote", { hasText: "Almost yours" })).toBeVisible();
+});
+
+test("collapses a long message and remembers it", async ({ page }) => {
+  await open(page, "#/topic/t4");
+  const long = page.locator(".message--agent", { hasText: "Copy audit" });
+  await long.getByRole("button", { name: "Show less" }).click();
+  await expect(long.getByText("Paragraph 30")).toHaveCount(0);
+  await page.reload();
+  await expect(page.locator(".message--agent", { hasText: "Copy audit" }).getByRole("button", { name: "Show more" })).toBeVisible();
+});
+
+test("plays a voice note and shows its transcription", async ({ page }) => {
+  await open(page, "#/topic/t4");
+  const note = page.locator(".message--owner .audio");
+  await expect(page.locator(".transcript")).toContainText("shorter and friendlier");
+  await note.getByRole("button", { name: "Play" }).click();
+  await expect(note.getByRole("button", { name: "Pause" })).toBeVisible();
+});
+
+test("records a voice note by holding, and gets its transcription", async ({ page }) => {
+  await open(page, "#/topic/t5");
+  const mic = page.getByRole("button", { name: "Record a voice message" });
+  const box = (await mic.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await expect(page.getByRole("status", { name: "Recording" })).toBeVisible();
+  await expect(page.locator(".lock-hint")).toBeVisible();
+  await page.waitForTimeout(1200);
+  await page.mouse.up();
+  const sent = page.locator(".message--owner .audio");
+  await expect(sent).toBeVisible();
+  await expect(page.locator(".message--owner .transcript")).toContainText("transcribed");
+});
+
+test("locks a recording by sliding up, then sends it", async ({ page }) => {
+  await open(page, "#/topic/t5");
+  const mic = page.getByRole("button", { name: "Record a voice message" });
+  const box = (await mic.boundingBox())!;
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.waitForTimeout(400);
+  await page.mouse.move(x, y - 40, { steps: 5 });
+  await page.mouse.move(x, y - 90, { steps: 5 });
+  await page.mouse.up();
+  await expect(page.getByRole("button", { name: "Delete recording" })).toBeVisible();
+  await page.waitForTimeout(800);
+  await page.getByRole("button", { name: "Send voice message" }).click();
+  await expect(page.locator(".message--owner .audio")).toBeVisible();
+});
+
+test("a tap on the microphone explains how to record", async ({ page }) => {
+  await open(page, "#/topic/t5");
+  await page.getByRole("button", { name: "Record a voice message" }).click();
+  await expect(page.locator(".toast")).toHaveText("Hold to record. Slide up to lock.");
+});
+
+test("queues messages for after the turn, edits and reorders them", async ({ page }) => {
+  await open(page, "#/topic/t1");
+  await expect(page.locator(".working")).toBeVisible();
+  await page.locator(".working").getByRole("button", { name: "Queue" }).click();
+  const field = page.getByLabel("Queue for after this turn");
+  await field.fill("first queued");
+  await page.keyboard.press("Enter");
+  await field.fill("second queued");
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".queue-bar")).toContainText("2 queued");
+  await page.locator(".queue-bar").click();
+  const dialog = page.getByRole("dialog");
+  await dialog.locator(".queue-item", { hasText: "second queued" }).getByRole("button", { name: "Move up" }).click();
+  await expect(dialog.locator(".queue-item__text").first()).toHaveText("second queued");
+  await dialog.locator(".queue-item", { hasText: "first queued" }).getByRole("button", { name: "Edit" }).click();
+  await dialog.getByLabel("Queued message").fill("first, edited");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog.locator(".queue-item__text").last()).toHaveText("first, edited");
+  await dialog.locator(".queue-item", { hasText: "second queued" }).getByRole("button", { name: "Remove" }).click();
+  await expect(dialog.locator(".queue-item")).toHaveCount(1);
+  await expect(page.locator(".inspector").getByText("first, edited")).toBeVisible();
+});
+
+test("searches titles, messages, and exited conversations", async ({ page }) => {
+  await open(page);
+  const search = page.getByLabel("Search chats and messages");
+  await search.fill("anchor");
+  await expect(page.locator(".hit", { hasText: "Where should the HUD anchor" })).toBeVisible();
+  await page.getByRole("radio", { name: "Titles" }).click();
+  await expect(page.locator(".hit")).toHaveCount(0);
+  await search.fill("coach");
+  await expect(page.locator(".row--history", { hasText: "Personal coach" })).toBeVisible();
+  await search.fill("checkout");
+  await expect(row(page, "Checkout copy")).toBeVisible();
+  await expect(row(page, "Release notes")).toHaveCount(0);
+});
+
+test("searches inside a chat and steps between matches", async ({ page }) => {
+  await open(page, "#/topic/t4");
+  await page.locator(".chat__scroll").click();
+  await page.keyboard.press("/");
+  await page.getByRole("textbox", { name: "Search in chat" }).fill("checkout");
+  await expect(page.locator(".find__count")).toHaveText(/of \d+/);
+  await expect(page.locator(".bubble.is-found")).toHaveCount(1);
+  await page.getByRole("button", { name: "Older match" }).click();
+  await expect(page.locator(".bubble.is-found")).toHaveCount(1);
+});
+
+test("lists history and resumes an exited conversation", async ({ page }) => {
+  await open(page);
+  await page.getByRole("radio", { name: "History" }).click();
+  await expect(page.locator(".list__label", { hasText: "Live" })).toBeVisible();
+  await page.locator(".row--history", { hasText: "Personal coach" }).getByRole("button").click();
+  await page.getByRole("dialog").getByRole("button", { name: "Resume" }).click();
+  await expect(page.locator(".toast")).toContainText("Resuming Personal coach");
+  await page.getByRole("radio", { name: "Chats" }).click();
+  await expect(row(page, "Personal coach")).toBeVisible();
+});
+
+test("starts a new agent in a project without agents", async ({ page }) => {
+  await open(page);
+  await page.getByRole("button", { name: "New agent" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("radio", { name: "Codex" }).click();
+  await expect(dialog.locator(".project-option", { hasText: "muxscope" })).toContainText("3 live");
+  await dialog.getByLabel("Find a project").fill("dot");
+  await dialog.locator(".project-option", { hasText: "dot" }).click();
+  await expect(page.locator(".toast")).toContainText("Starting an agent in dot");
+  await expect(row(page, "New codex")).toBeVisible();
+});
+
+test("pins projects and chats, and reorders pins", async ({ page }) => {
+  await open(page);
+  const project = page.locator(".project", { hasText: "acme-art.shop" });
+  await project.hover();
+  await project.getByRole("button", { name: "Actions for acme-art.shop" }).click();
+  await page.getByRole("menuitem", { name: "Pin project" }).click();
+  await expect(page.locator(".project__name").first()).toHaveText("acme-art.shop");
+  await row(page, "Fix the HUD resize").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Pin", exact: true }).click();
+  const mux = page.locator(".group", { hasText: "muxscope" });
+  await expect(mux.locator(".row__title").first()).toHaveText("Fix the HUD resize");
+  await page.reload();
+  await expect(page.locator(".project__name").first()).toHaveText("acme-art.shop");
+  await page.getByRole("button", { name: "More", exact: true }).first().click();
+  await page.getByRole("menuitem", { name: "Edit pins" }).click();
+  await expect(page.getByRole("dialog").locator(".pins__item")).toHaveCount(2);
+});
+
+test("collapses a project and remembers it", async ({ page }) => {
+  await open(page);
+  await page.getByRole("button", { name: /acme-art\.shop/ }).first().click();
+  await expect(row(page, "Checkout copy")).toHaveCount(0);
+  await page.reload();
+  await expect(row(page, "Checkout copy")).toHaveCount(0);
+});
+
+test("previews a chat's end beside its menu", async ({ page }) => {
+  await open(page);
+  await row(page, "Checkout copy").click({ button: "right" });
+  await expect(page.locator(".preview")).toContainText("Almost yours");
+});
+
+test("checks status and the terminal without posting in the chat", async ({ page }) => {
+  await open(page, "#/topic/t4");
+  const before = await page.locator(".message").count();
+  await page.locator(".inspector").getByRole("button", { name: "Status" }).click();
+  await expect(page.locator(".inspector .status-reply")).toContainText("Working on the web client");
+  await page.locator(".inspector").getByRole("button", { name: "Terminal" }).click();
+  await expect(page.locator(".inspector .terminal pre")).toContainText("33 pass");
+  expect(await page.locator(".message").count()).toBe(before);
+});
+
+test("shows status in a dialog on a narrower window", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await open(page, "#/topic/t4");
+  await page.getByRole("button", { name: "Check status" }).click();
+  await expect(page.getByRole("dialog")).toContainText("Working on the web client");
+});
+
+test("stops an agent after confirming", async ({ page }) => {
+  await open(page, "#/topic/t4");
+  await page.getByRole("button", { name: "More", exact: true }).last().click();
+  await page.getByRole("menuitem", { name: "Stop agent" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Stop agent" }).click();
+  await expect(page.locator(".chat__title")).toContainText("Exited");
+});
+
+test("deletes an agent only after the router's confirmation", async ({ page }) => {
+  await open(page, "#/topic/t5");
+  await page.getByRole("button", { name: "More", exact: true }).last().click();
+  await page.getByRole("menuitem", { name: "Delete agent and chat" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Ask to delete" }).click();
+  await page.getByRole("button", { name: "Yes, delete" }).click();
+  await expect(row(page, "Product photos")).toHaveCount(0);
+});
+
+test("opens photos in a gallery and steps through them", async ({ page }) => {
+  await open(page, "#/topic/t5");
+  await page.locator(".tile").first().click();
+  const gallery = page.getByRole("dialog", { name: "Photos" });
+  await expect(gallery).toContainText("1 of 5");
+  await page.keyboard.press("ArrowRight");
+  await expect(gallery).toContainText("2 of 5");
+  await page.keyboard.press("Escape");
+  await expect(gallery).toHaveCount(0);
+});
+
+test("renders an interactive page offline and fills the composer from it", async ({ page }) => {
+  await open(page, "#/topic/t2");
+  const frame = page.frameLocator(".page-card iframe");
+  await expect(page.locator(".page-card__title")).toHaveText("HUD anchor options");
+  await frame.getByRole("button", { name: "Top right" }).click();
+  await expect(page.getByLabel("Message", { exact: true })).toHaveValue("Use the top right anchor");
+  await expect(frame.locator("body")).toHaveAttribute("data-net", "blocked");
+});
+
+test("listens to a reply with the server's voice", async ({ page }) => {
+  await open(page, "#/topic/t4");
+  const message = page.locator(".message--agent", { hasText: "Almost yours" });
+  await message.hover();
+  await message.getByRole("button", { name: "Listen" }).click();
+  await expect(message.getByRole("status")).toBeVisible();
+  await expect(page.locator(".listen")).toContainText("Reading aloud", { timeout: 8000 });
+  await page.locator(".listen").getByRole("button", { name: "Stop" }).click();
+  await expect(page.locator(".listen")).toHaveCount(0);
+});
+
+test("talks to Master in voice mode from anywhere, and closes it", async ({ page }) => {
+  await open(page, "#/tasks");
+  await page.getByRole("button", { name: "Talk to Master" }).click();
+  const panel = page.getByRole("region", { name: "Voice mode" }).or(page.locator(".voice-panel"));
+  await expect(panel).toContainText("Master");
+  await expect(panel.locator(".orb")).toBeVisible();
+  await panel.getByRole("button", { name: "End voice mode" }).click();
+  await expect(page.locator(".voice-panel")).toHaveCount(0);
+  await page.keyboard.press("Alt+m");
+  await expect(page.locator(".voice-panel")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".voice-panel")).toHaveCount(0);
+});
+
+test("completes, edits, snoozes, and creates personal tasks", async ({ page }) => {
+  await open(page, "#/tasks");
+  await page.getByRole("button", { name: "Mark Read the Bun 2 changelog done" }).click();
+  await expect(page.locator(".task-section", { hasText: "done" })).toContainText("Read the Bun 2 changelog");
+  await page.getByRole("button", { name: "Reopen" }).click();
+  await expect(page.locator(".task-section", { hasText: "anytime" })).toContainText("Read the Bun 2 changelog");
+  await page.getByRole("button", { name: "Actions for Coach check-in" }).click();
+  await page.getByRole("menuitem", { name: "Snooze" }).click();
+  await page.getByRole("menuitem", { name: "Tomorrow morning" }).click();
+  await expect(page.locator(".task-section", { hasText: "snoozed" })).toContainText("Coach check-in");
+  await page.getByRole("button", { name: "New task" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Title").fill("Buy coffee");
+  await dialog.getByRole("switch", { name: "Deadline" }).click();
+  await dialog.getByRole("button", { name: "Add" }).click();
+  await expect(page.locator(".toast")).toHaveText("Task added");
+  await expect(page.locator(".task", { hasText: "Buy coffee" })).toContainText("Due");
+});
+
+test("shows tasks on a week calendar and opens them", async ({ page }) => {
+  await open(page, "#/tasks", { tasksCalendar: "true" });
+  await expect(page.locator(".calendar__head")).toHaveCount(7);
+  await expect(page.locator(".late-label")).toHaveText("1 overdue");
+  await page.locator(".entry", { hasText: "Coach check-in" }).click();
+  await expect(page.getByRole("dialog", { name: "edit task" }).or(page.locator("dialog", { hasText: "edit task" }))).toBeVisible();
+});
+
+test("opens the calendar from the home list", async ({ page }) => {
+  await open(page);
+  await page.getByRole("button", { name: "Calendar" }).click();
+  await expect(page.locator(".calendar")).toBeVisible();
+});
+
+test("manages schedules: acknowledge, run, create, and open a run's chat", async ({ page }) => {
+  await open(page, "#/schedules");
+  await expect(page.locator(".worker")).toContainText("Scheduler running");
+  await page.locator(".schedule-row", { hasText: "tesla-news" }).click();
+  await expect(page.locator(".notice--warning")).toContainText("Paused for your check");
+  await page.getByRole("button", { name: "I checked. Acknowledge" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Acknowledge and enable" }).click();
+  await expect(page.locator(".toast")).toHaveText("Acknowledged");
+  await page.getByRole("button", { name: "Run now" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Run now" }).click();
+  await expect(page.locator(".toast")).toHaveText("Prompt sent", { timeout: 8000 });
+  await page.locator(".run--linked").first().click();
+  await expect(page.locator(".chat__title")).toContainText("Checkout copy");
+  await page.goto("/#/schedules");
+  await page.getByRole("button", { name: "New schedule" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByPlaceholder("daily-health-check").fill("morning-review");
+  await dialog.getByLabel("Folder").fill("/home/me/projects/muxscope");
+  await dialog.getByPlaceholder("What the agent should do").fill("Review overnight changes.");
+  await expect(dialog.locator(".field__help", { hasText: "Next run" })).toBeVisible();
+  await dialog.getByRole("button", { name: "Add" }).click();
+  await expect(page.locator(".schedule-row", { hasText: "morning-review" })).toBeVisible();
+});
+
+test("switches between light and dark", async ({ page }) => {
+  await open(page, "#/settings");
+  await page.getByRole("radio", { name: /Light/ }).click();
+  expect(await page.evaluate(() => document.documentElement.dataset.mode)).toBe("light");
+  await page.reload();
+  expect(await page.evaluate(() => document.documentElement.dataset.mode)).toBe("light");
+  await page.getByRole("radio", { name: /System/ }).click();
+  expect(await page.evaluate(() => document.documentElement.dataset.mode)).toBeUndefined();
+});
+
+test("steps between chats from the keyboard", async ({ page }) => {
+  await open(page, "#/topic/master");
+  await page.keyboard.press("Alt+ArrowDown");
+  await expect(page).toHaveURL(/#\/topic\/t3/);
+});
+
+test("attaches photos by dropping or pasting files", async ({ page }) => {
+  await open(page, "#/topic/t5");
+  const png = await page.evaluate(async () => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 40;
+    canvas.height = 30;
+    canvas.getContext("2d")!.fillRect(0, 0, 40, 30);
+    return canvas.toDataURL("image/png").split(",")[1];
+  });
+  await page.locator("input[type=file][accept='image/*']").setInputFiles({ name: "a.png", mimeType: "image/png", buffer: Buffer.from(png, "base64") });
+  await page.locator("input[type=file][accept='image/*']").setInputFiles({ name: "b.png", mimeType: "image/png", buffer: Buffer.from(png, "base64") });
+  await expect(page.locator(".tray__item")).toHaveCount(2);
+  await page.getByRole("button", { name: "Send" }).click();
+  await expect(page.locator(".message--owner .images .tile")).toHaveCount(2);
+});

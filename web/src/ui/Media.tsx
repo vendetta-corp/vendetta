@@ -407,6 +407,12 @@ export function PageCard({ blob, topic }: { blob: Blob; topic?: string }) {
   const [full, setFull] = useState(false);
   const mode = useMode();
   useEffect(() => {
+    // A link to this page in the reply opens it full size.
+    const open = (event: Event) => (event as CustomEvent<string>).detail === blob.id && setFull(true);
+    window.addEventListener("muxscope-open-page", open);
+    return () => window.removeEventListener("muxscope-open-page", open);
+  }, [blob.id]);
+  useEffect(() => {
     if (!url) return;
     let alive = true;
     fetch(url)
