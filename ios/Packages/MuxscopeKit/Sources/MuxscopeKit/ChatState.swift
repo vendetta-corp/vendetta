@@ -64,8 +64,33 @@ public struct ChatState: Codable, Equatable, Sendable {
     public var rootRead: UInt64 = 0
     public var personalHub = false
     public var device: String?
+    /// Messages queued per agent chat for after the agent's turn, as the server holds them.
+    public var queues: [String: MessageQueue] = [:]
+    /// Queued messages a server restart dropped before they were sent, kept so
+    /// the owner can choose to queue them again.
+    public var droppedQueues: [String: [MessageQueue.Item]] = [:]
 
     public init() {}
+
+    enum CodingKeys: String, CodingKey {
+        case epoch, seq, groups, topics, messages, rootRead, personalHub, device, queues, droppedQueues
+    }
+
+    /// Saved state from an older version lacks newer fields; they start empty
+    /// instead of discarding the device's history.
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        epoch = try values.decodeIfPresent(String.self, forKey: .epoch) ?? ""
+        seq = try values.decodeIfPresent(UInt64.self, forKey: .seq) ?? 0
+        groups = try values.decodeIfPresent([String: ProjectGroup].self, forKey: .groups) ?? [:]
+        topics = try values.decodeIfPresent([String: Topic].self, forKey: .topics) ?? [:]
+        messages = try values.decodeIfPresent([String: [Message]].self, forKey: .messages) ?? [:]
+        rootRead = try values.decodeIfPresent(UInt64.self, forKey: .rootRead) ?? 0
+        personalHub = try values.decodeIfPresent(Bool.self, forKey: .personalHub) ?? false
+        device = try values.decodeIfPresent(String.self, forKey: .device)
+        queues = try values.decodeIfPresent([String: MessageQueue].self, forKey: .queues) ?? [:]
+        droppedQueues = try values.decodeIfPresent([String: [MessageQueue.Item]].self, forKey: .droppedQueues) ?? [:]
+    }
 
     public static func key(_ topic: String?) -> String { topic ?? rootKey }
 
@@ -123,6 +148,9 @@ public struct ChatState: Codable, Equatable, Sendable {
             ]
         case "tasks":
             return [.tasks(TaskList(frame: frame))]
+        case "queue_result":
+            guard let request = frame["request"].string else { return [] }
+            return [.result(RequestResult(request: request, ok: true, value: frame))]
         case "schedule_result", "task_result":
             guard let request = frame["request"].string else { return [] }
             let ok = frame["ok"].bool == true
@@ -146,6 +174,18 @@ public struct ChatState: Codable, Equatable, Sendable {
     }
 
     mutating func applySnapshot(_ frame: JSON) {
+        let restarted = frame["epoch"].string != epoch
+        var queues: [String: MessageQueue] = [:]
+        for value in frame["queues"].array ?? [] {
+            if let queue = MessageQueue(json: value) { queues[queue.topic] = queue }
+        }
+        if restarted {
+            // Items the old server still held were never sent: it would have removed them.
+            for (topic, old) in self.queues where !old.items.isEmpty && queues[topic] == nil {
+                droppedQueues[topic, default: []] += old.items
+            }
+        }
+        self.queues = queues
         epoch = frame["epoch"].string ?? ""
         seq = frame["seq"].number.map { UInt64($0) } ?? 0
         device = frame["device"].string ?? device
@@ -175,6 +215,10 @@ public struct ChatState: Codable, Equatable, Sendable {
 
     mutating func applyEvent(_ frame: JSON) -> [Effect] {
         switch frame["type"].string {
+        case "queue":
+            if let queue = MessageQueue(json: frame) {
+                queues[queue.topic] = queue.items.isEmpty && queue.sending == nil && !queue.paused ? nil : queue
+            }
         case "group":
             if let id = frame["group"]["id"].string, let name = frame["group"]["name"].string {
                 groups[id] = ProjectGroup(id: id, name: name)
@@ -454,5 +498,36 @@ public struct ChatState: Codable, Equatable, Sendable {
     public func displayName(_ topic: String?) -> String {
         guard let topic, let value = topics[topic] else { return "Muxscope" }
         return value.title(in: value.group.flatMap { groups[$0]?.name })
+    }
+}
+
+/// An agent chat's messages waiting for the end of the agent's turn.
+public struct MessageQueue: Codable, Equatable, Sendable {
+    public struct Item: Codable, Equatable, Sendable, Identifiable {
+        public var id: String
+        public var text: String
+
+        public init(id: String, text: String) {
+            self.id = id
+            self.text = text
+        }
+    }
+
+    public var topic: String
+    public var items: [Item]
+    /// The item handed to the agent whose turn is still going.
+    public var sending: String?
+    /// A refused message stopped the queue until the owner resumes it.
+    public var paused: Bool
+
+    init?(json: JSON) {
+        guard let topic = json["topic"].string else { return nil }
+        self.topic = topic
+        items = (json["items"].array ?? []).compactMap { item in
+            guard let id = item["id"].string, let text = item["text"].string else { return nil }
+            return Item(id: id, text: text)
+        }
+        sending = json["sending"].string
+        paused = json["paused"].bool ?? false
     }
 }

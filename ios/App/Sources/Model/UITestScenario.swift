@@ -40,6 +40,13 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
     private var closed = false
     private var seq: UInt64 = 10
     private var nextId: UInt64 = 2_000_000
+    nonisolated(unsafe) static var queues: [String: [[String: JSON]]] = [
+        "t-running": [
+            ["id": "1", "text": "Then run the full suite on CI"],
+            ["id": "2", "text": "Update the changelog with the retry fix"],
+        ]
+    ]
+    nonisolated(unsafe) static var queueId = 2
 
     func send(_ text: String) async throws {
         guard let frame = try? JSON.parse(text) else { return }
@@ -124,6 +131,29 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             push(MockPlanner.shared.task(frame))
         case "schedule":
             push(MockPlanner.shared.schedule(frame))
+        case "queue":
+            let topic = frame["topic"].string ?? ""
+            var items = MockSocket.queues[topic] ?? []
+            switch frame["action"].string {
+            case "add":
+                MockSocket.queueId += 1
+                items.append(["id": .string(String(MockSocket.queueId)), "text": frame["text"]])
+            case "remove": items.removeAll { $0["id"] == frame["id"] }
+            case "edit":
+                if let index = items.firstIndex(where: { $0["id"] == frame["id"] }) {
+                    items[index] = ["id": frame["id"], "text": frame["text"]]
+                }
+            case "move":
+                if let index = items.firstIndex(where: { $0["id"] == frame["id"] }) {
+                    let item = items.remove(at: index)
+                    items.insert(item, at: min(frame["index"].int ?? 0, items.count))
+                }
+            case "clear": items = []
+            default: break
+            }
+            MockSocket.queues[topic] = items
+            push(["type": "queue_result", "request": frame["request"], "ok": true])
+            event(["type": "queue", "topic": .string(topic), "items": .array(items.map(JSON.object)), "paused": false])
         case "ping":
             push(["type": "pong"])
         default:
@@ -217,6 +247,9 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         messages.append(message(7, "t-running", "agent", 7, "", ["kind": "image", "blob": chart]))
         messages.append(message(8, nil, "agent", 8, "Muxscope is connected."))
         var snapshot: [String: JSON] = ["type": "snapshot", "epoch": "mock", "device": "mock-device", "personal_hub": true]
+        snapshot["queues"] = .array(MockSocket.queues.map { topic, items in
+            ["topic": .string(topic), "items": .array(items.map(JSON.object)), "paused": false]
+        })
         snapshot["seq"] = .number(Double(seq))
         snapshot["groups"] = .array(groups)
         snapshot["topics"] = .array(topics)

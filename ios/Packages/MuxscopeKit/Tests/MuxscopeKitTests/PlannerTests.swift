@@ -182,4 +182,35 @@ final class PlannerTests: XCTestCase {
             state.apply(["type": "error", "code": "request", "request": "schedule", "id": "r3", "message": "busy"]),
             [.result(RequestResult(request: "r3", ok: false, message: "busy"))])
     }
+
+    func testQueuesFollowEventsAndRestartsKeepUnsentItemsForTheOwner() {
+        var state = ChatState()
+        _ = state.apply(["type": "snapshot", "epoch": "e1", "seq": 1, "queues": [
+            ["topic": "t", "items": [["id": "1", "text": "first"], ["id": "2", "text": "second"]], "paused": false],
+        ]])
+        XCTAssertEqual(state.queues["t"]?.items.map(\.text), ["first", "second"])
+        _ = state.apply(["type": "queue", "seq": 2, "topic": "t", "items": [["id": "2", "text": "second"]], "sending": "1", "paused": false])
+        XCTAssertEqual(state.queues["t"]?.sending, "1")
+        XCTAssertEqual(state.queues["t"]?.items.map(\.id), ["2"])
+        // The same server resyncing keeps nothing aside.
+        _ = state.apply(["type": "snapshot", "epoch": "e1", "seq": 3, "queues": []])
+        XCTAssertTrue(state.droppedQueues.isEmpty)
+        _ = state.apply(["type": "snapshot", "epoch": "e1", "seq": 4, "queues": [
+            ["topic": "t", "items": [["id": "2", "text": "second"]], "paused": false],
+        ]])
+        // A restarted server lost the queue; only unsent items are kept aside.
+        _ = state.apply(["type": "snapshot", "epoch": "e2", "seq": 1, "queues": []])
+        XCTAssertNil(state.queues["t"])
+        XCTAssertEqual(state.droppedQueues["t"]?.map(\.text), ["second"])
+        _ = state.apply(["type": "queue", "seq": 2, "topic": "t", "items": [], "paused": false])
+        XCTAssertNil(state.queues["t"])
+    }
+
+    func testStateSavedByAnOlderVersionStillLoads() throws {
+        let old = #"{"epoch":"e","seq":5,"groups":{},"topics":{},"messages":{"":[]},"rootRead":2,"personalHub":true}"#
+        let state = try JSONDecoder().decode(ChatState.self, from: Data(old.utf8))
+        XCTAssertEqual(state.seq, 5)
+        XCTAssertTrue(state.personalHub)
+        XCTAssertTrue(state.queues.isEmpty)
+    }
 }

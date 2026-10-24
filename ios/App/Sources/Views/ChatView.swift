@@ -116,6 +116,10 @@ struct ChatView: View {
                         ListenBar(text: current.text)
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
+                    if let topic, model.state.queues[topic] != nil || model.state.droppedQueues[topic] != nil {
+                        QueueBar(topic: topic)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
                     if running {
                         WorkingBar(plan: status?.footer)
                             .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -477,5 +481,142 @@ struct VoiceModeBar: View {
         case .paused, .needsScreen: return "Tap to listen again."
         case .sending, .waiting: return "Its reply will be read aloud."
         }
+    }
+}
+
+/// Messages waiting for the end of the agent's turn: one line that opens the queue.
+struct QueueBar: View {
+    @Environment(AppModel.self) private var model
+    let topic: String
+    @State private var open = false
+
+    var body: some View {
+        let queue = model.state.queues[topic]
+        let dropped = model.state.droppedQueues[topic]?.count ?? 0
+        Button {
+            Haptics.select()
+            open = true
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: queue?.paused == true ? "pause.circle.fill" : "clock.arrow.circlepath")
+                    .foregroundStyle(queue?.paused == true || dropped > 0 ? Color.orange : Color.accentColor)
+                Text(summary(queue, dropped: dropped)).font(.subheadline.weight(.medium)).lineLimit(1)
+                if let next = queue?.items.first {
+                    Text(next.text).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.up").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            }
+            .frame(minHeight: 28)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .background(.bar)
+        .overlay(alignment: .top) { Divider() }
+        .accessibilityIdentifier("queue-bar")
+        .sheet(isPresented: $open) { QueueSheet(topic: topic) }
+    }
+
+    private func summary(_ queue: MessageQueue?, dropped: Int) -> String {
+        if dropped > 0 && (queue?.items.isEmpty ?? true) { return "\(dropped) queued lost in a restart" }
+        let count = queue?.items.count ?? 0
+        if queue?.paused == true { return "Queue paused · \(count)" }
+        if count == 0 { return "Sending the last queued message" }
+        return count == 1 ? "1 queued" : "\(count) queued"
+    }
+}
+
+/// The chat's queue: reorder by dragging, swipe to delete, tap to edit.
+struct QueueSheet: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let topic: String
+    @State private var editing: MessageQueue.Item?
+    @State private var draft = ""
+
+    var body: some View {
+        let queue = model.state.queues[topic]
+        let dropped = model.state.droppedQueues[topic] ?? []
+        NavigationStack {
+            List {
+                if queue?.paused == true {
+                    Section {
+                        Label("A queued message was refused, so the queue stopped.", systemImage: "pause.circle.fill")
+                            .foregroundStyle(.orange)
+                        Button("Resume Queue") { Task { await model.queue("resume", topic: topic) } }
+                    }
+                }
+                if queue?.sending != nil {
+                    Section {
+                        Label("A queued message is with the agent; the next waits for its turn to end.", systemImage: "paperplane")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    }
+                }
+                Section {
+                    ForEach(queue?.items ?? []) { item in
+                        Button {
+                            draft = item.text
+                            editing = item
+                        } label: {
+                            Text(item.text).lineLimit(4).foregroundStyle(Color.primary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                    .onMove { from, to in
+                        guard let source = from.first, let item = queue?.items[source] else { return }
+                        // The index after removing the moved item, as the server expects.
+                        let index = to > source ? to - 1 : to
+                        Task { await model.queue("move", topic: topic, id: item.id, index: index) }
+                    }
+                    .onDelete { offsets in
+                        for offset in offsets {
+                            if let item = queue?.items[offset] {
+                                Task { await model.queue("remove", topic: topic, id: item.id) }
+                            }
+                        }
+                    }
+                } header: {
+                    Text("Sent in order, each after the agent's turn ends")
+                } footer: {
+                    if (queue?.items ?? []).isEmpty { Text("Nothing is waiting.") }
+                }
+                if !dropped.isEmpty {
+                    Section {
+                        ForEach(dropped) { Text($0.text).lineLimit(3).foregroundStyle(.secondary) }
+                        Button("Queue Them Again") { model.restoreDropped(topic, queue: true) }
+                        Button("Discard", role: .destructive) { model.restoreDropped(topic, queue: false) }
+                    } header: {
+                        Text("Lost when Muxscope restarted")
+                    } footer: {
+                        Text("These were never sent.")
+                    }
+                }
+            }
+            .navigationTitle("Queue")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
+                ToolbarItem(placement: .primaryAction) { EditButton() }
+                if !(queue?.items ?? []).isEmpty {
+                    ToolbarItem(placement: .bottomBar) {
+                        Button("Clear Queue", role: .destructive) { Task { await model.queue("clear", topic: topic) } }
+                    }
+                }
+            }
+            .alert("Edit Queued Message", isPresented: Binding(get: { editing != nil }, set: { if !$0 { editing = nil } })) {
+                TextField("Message", text: $draft, axis: .vertical)
+                Button("Save") {
+                    if let item = editing {
+                        let text = draft
+                        Task { await model.queue("edit", topic: topic, id: item.id, text: text) }
+                    }
+                    editing = nil
+                }
+                Button("Cancel", role: .cancel) { editing = nil }
+            }
+        }
+        .presentationDetents([.medium, .large])
     }
 }
