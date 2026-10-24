@@ -34,6 +34,8 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
     @ObservationIgnored var onFinish: (() -> Void)?
     /// Asks the server to read text aloud; nil when it has no voice service.
     @ObservationIgnored var narrate: ((String) async -> Data?)?
+    /// The server rewrites replies for listening and wants them whole.
+    @ObservationIgnored var serverRewrites: () -> Bool = { false }
     @ObservationIgnored private let synthesizer = AVSpeechSynthesizer()
     @ObservationIgnored private var player: AVAudioPlayer?
     @ObservationIgnored private var timer: Timer?
@@ -61,11 +63,15 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
     func speak(_ message: Message) -> Bool {
         let text = Speakable.text(message.text)
         guard !text.isEmpty else { return false }
-        speak(id: message.id, topic: message.topic, text: text)
+        // A rewriting server reads the reply whole, tables included; the
+        // phone's voice gets the cleaned-up text.
+        let whole = message.text.replacingOccurrences(of: "\u{2029}", with: "\n\n")
+        speak(id: message.id, topic: message.topic, text: text, server: serverRewrites() ? whole : text)
         return true
     }
 
-    func speak(id: String, topic: String?, text: String) {
+    func speak(id: String, topic: String?, text: String, server: String? = nil) {
+        let server = server ?? text
         stop(notify: false)
         generation += 1
         let attempt = generation
@@ -77,9 +83,9 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
         }
         loading = true
         Task {
-            var audio = await Self.cached(text)
-            if audio == nil, let data = await narrate(text) {
-                audio = Self.store(data, for: text)
+            var audio = await Self.cached(server)
+            if audio == nil, let data = await narrate(server) {
+                audio = Self.store(data, for: server)
             }
             guard attempt == generation, current?.id == id else { return }
             loading = false

@@ -65,6 +65,8 @@ public struct ChatState: Codable, Equatable, Sendable {
     public var personalHub = false
     /// The server reads replies aloud with a voice service.
     public var narration = false
+    /// The server rewrites replies for listening, so it wants them whole.
+    public var narrationRewrite = false
     public var device: String?
     /// Messages queued per agent chat for after the agent's turn, as the server holds them.
     public var queues: [String: MessageQueue] = [:]
@@ -75,7 +77,8 @@ public struct ChatState: Codable, Equatable, Sendable {
     public init() {}
 
     enum CodingKeys: String, CodingKey {
-        case epoch, seq, groups, topics, messages, rootRead, personalHub, narration, device, queues, droppedQueues
+        case epoch, seq, groups, topics, messages, rootRead, personalHub, narration, narrationRewrite, device, queues
+        case droppedQueues
     }
 
     /// Saved state from an older version lacks newer fields; they start empty
@@ -90,6 +93,7 @@ public struct ChatState: Codable, Equatable, Sendable {
         rootRead = try values.decodeIfPresent(UInt64.self, forKey: .rootRead) ?? 0
         personalHub = try values.decodeIfPresent(Bool.self, forKey: .personalHub) ?? false
         narration = try values.decodeIfPresent(Bool.self, forKey: .narration) ?? false
+        narrationRewrite = try values.decodeIfPresent(Bool.self, forKey: .narrationRewrite) ?? false
         device = try values.decodeIfPresent(String.self, forKey: .device)
         queues = try values.decodeIfPresent([String: MessageQueue].self, forKey: .queues) ?? [:]
         droppedQueues = try values.decodeIfPresent([String: [MessageQueue.Item]].self, forKey: .droppedQueues) ?? [:]
@@ -115,6 +119,7 @@ public struct ChatState: Codable, Equatable, Sendable {
             device = frame["device"].string ?? device
             personalHub = frame["personal_hub"].bool ?? personalHub
             narration = frame["narration"].bool ?? false
+            narrationRewrite = frame["narration_rewrite"].bool ?? false
             return []
         case "error":
             let code = frame["code"].string ?? "error"
@@ -199,6 +204,7 @@ public struct ChatState: Codable, Equatable, Sendable {
         device = frame["device"].string ?? device
         personalHub = frame["personal_hub"].bool ?? personalHub
         narration = frame["narration"].bool ?? false
+        narrationRewrite = frame["narration_rewrite"].bool ?? false
         groups = [:]
         for group in frame["groups"].array ?? [] {
             if let id = group["id"].string, let name = group["name"].string {
