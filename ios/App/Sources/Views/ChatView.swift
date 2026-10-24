@@ -410,7 +410,10 @@ struct VoiceModeBar: View {
 
     var body: some View {
         VStack(spacing: 14) {
-            Button { voice.tap() } label: {
+            Button {
+                Haptics.select()
+                model.endVoiceMode()
+            } label: {
                 ZStack {
                     Circle()
                         .fill(color.opacity(0.18))
@@ -424,7 +427,7 @@ struct VoiceModeBar: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(status)
-            .accessibilityHint(hint)
+            .accessibilityHint("Ends voice mode")
             .accessibilityIdentifier("voice-orb")
             Text(status).font(.headline)
             Text(hint).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
@@ -437,14 +440,6 @@ struct VoiceModeBar: View {
                 .buttonStyle(.borderedProminent)
                 .accessibilityIdentifier("voice-send")
             }
-            Button(role: .destructive) {
-                Haptics.select()
-                model.endVoiceMode()
-            } label: {
-                Label("End Voice Mode", systemImage: "xmark.circle.fill")
-            }
-            .buttonStyle(.bordered)
-            .accessibilityIdentifier("voice-end")
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 18)
@@ -486,11 +481,10 @@ struct VoiceModeBar: View {
     private var hint: String {
         switch voice.phase {
         case .listening:
-            return voice.heard
-                ? "Pause when you're done, or tap to send now."
-                : "Start talking. Tap to pause listening."
-        case .speaking: return "Tap to interrupt and speak."
-        case .paused, .needsScreen: return "Tap to listen again."
+            return voice.heard ? "Pause when you're done; it sends by itself." : "Start talking."
+        case .speaking: return "Tap the microphone to stop."
+        case .paused: return "Allow the microphone to talk."
+        case .needsScreen: return "Answer on screen; tap the microphone to stop."
         case .sending, .waiting: return "Its reply will be read aloud."
         }
     }

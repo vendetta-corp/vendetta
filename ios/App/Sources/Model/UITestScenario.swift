@@ -95,7 +95,6 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             let reply: (text: String, format: String) =
                 switch text {
                 case "/status": ("Agent is running.", "plain")
-                case "/todo": ("Todo — 1/3 done\n✓ Reproduce\n▶ Fix race\n○ Verify", "styled")
                 case "/read":
                     ("Terminal snapshot (untrusted; read-only, not a completed assistant reply):\n$ swift test\nBuilding for debugging...\n[12/12] Testing SchedulerTests\nTest Suite 'All tests' passed.", "plain")
                 default: ("Got it: **\(text)**", "markdown")

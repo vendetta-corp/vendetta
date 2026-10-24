@@ -208,26 +208,6 @@ final class VoiceMode {
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
-    /// Pause or resume listening; a tap while the agent speaks interrupts it.
-    func tap() {
-        switch phase {
-        case .speaking:
-            speaker.stop()
-            listen()
-        case .listening where heard:
-            // Done talking: send now rather than wait for the pause.
-            sendNow()
-        case .listening:
-            _ = recorder.finish(cancel: true)
-            timer?.invalidate()
-            phase = .paused
-        case .paused, .needsScreen:
-            listen()
-        case .sending, .waiting:
-            break
-        }
-    }
-
     private func listen() {
         phase = .listening
         heard = false

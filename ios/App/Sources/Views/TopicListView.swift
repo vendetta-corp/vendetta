@@ -43,17 +43,6 @@ struct TopicListView: View {
                         colors: [Theme.master.0.opacity(0.14), Theme.master.1.opacity(0.05)],
                         startPoint: .leading, endPoint: .trailing))
             }
-            if query.isEmpty || "muxscope".contains(query.lowercased()) {
-                RouteLink(route: .topic(nil)) {
-                    RootRow()
-                }
-                .accessibilityIdentifier("topic-root")
-                .contextMenu {
-                    Button { model.show(.topic(nil)) } label: { Label("Open", systemImage: "bubble.left") }
-                } preview: {
-                    ChatPreview(topic: nil).environment(model)
-                }
-            }
         }
         ForEach(tree.sections) { section in
             let folded = query.isEmpty && collapsed.contains(section.title)
@@ -144,6 +133,20 @@ struct TopicListChrome: ViewModifier {
                 }
                 .accessibilityLabel("Talk to Master")
                 .accessibilityIdentifier("voice-master")
+            }
+            if state.personalHub {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        Haptics.select()
+                        // Tasks opens in its calendar view.
+                        UserDefaults.standard.set(true, forKey: "tasksCalendar")
+                        model.show(.tasks)
+                    } label: {
+                        Image(systemName: "calendar")
+                    }
+                    .accessibilityLabel("Calendar")
+                    .accessibilityIdentifier("calendar")
+                }
             }
             ToolbarItem(placement: .topBarTrailing) {
                 RouteLink(route: .schedules) {
@@ -389,32 +392,6 @@ struct TopicRow: View {
     }
 }
 
-struct RootRow: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        let unread = model.state.unread(nil)
-        AdaptiveStack(spacing: 12) {
-            AgentAvatar(
-                name: "Muxscope", state: nil, symbol: "terminal.fill",
-                colors: (Color.accentColor.opacity(0.85), Color.accentColor))
-            VStack(alignment: .leading, spacing: 3) {
-                Text("Muxscope").font(.body.weight(.medium))
-                if let draft = model.drafts[ChatState.rootKey] {
-                    DraftPreview(text: draft)
-                } else {
-                    Text(model.state.latest(nil)?.preview ?? "Commands like /agents, and notices")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-            }
-            Spacer()
-            UnreadBadge(count: unread)
-        }
-    }
-}
-
 struct UnreadBadge: View {
     var count: Int
 
@@ -521,9 +498,6 @@ struct QuickActions: View {
         if let topic {
             Button { model.inspect(.status, topic: topic) } label: {
                 Label("Check Status", systemImage: "info.circle")
-            }
-            Button { model.inspect(.plan, topic: topic) } label: {
-                Label("Show Plan", systemImage: "list.bullet.clipboard")
             }
             Button { model.inspect(.terminal, topic: topic) } label: {
                 Label("View Terminal", systemImage: "apple.terminal")
