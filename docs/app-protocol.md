@@ -69,6 +69,7 @@ one that repeats a message it already has.
 | `schedule {request, action, args?}` | later `schedule_result` |
 | `queue {request, topic, action, id?, text?, index?}` | `queue_result {request, ok, id?}` and a `queue` event |
 | `narrate {request, text}` | later `narration_result {request, ok, mime?, data?, message?}` |
+| `agents {request, action, args?}` | later `agents_result` |
 | `ping` | `pong` |
 
 Attachments are base64. Photos must be JPEG, PNG, or WebP up to 8 MiB; voice
@@ -125,3 +126,10 @@ characters aloud and replies with base64 audio (`audio/mpeg`). Recent texts are
 cached in memory, so replaying one does not call the service again. With
 `narration_rewrite: true`, a small model first rewrites the text for listening, so
 clients send the reply whole, Markdown included.
+
+### Agents
+
+`agents` actions map to the agent tools: `projects` (`list_tmux_sessions`),
+`history` (`list_history`: live and exited conversations, each history entry
+with an app chat carries it as `topic`), `create` (`create_agent`), and `resume`
+(`resume_agent` with a history `id` from this server's latest `history`).
