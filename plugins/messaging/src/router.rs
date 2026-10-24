@@ -2164,7 +2164,13 @@ impl Router {
             // An uncertain edit is never replayed. Once its turn is over, nothing more
             // will be written to that message, so its receipt retires and the next
             // turn starts a new one; until then, final delivery stays independent.
-            let over = agent.state != AgentState::Running
+            // Questions and approvals pause a turn; only an idle agent has finished it.
+            let finished = match agent.state {
+                AgentState::Idle => true,
+                AgentState::Input => !agent.question_pending,
+                _ => false,
+            };
+            let over = finished
                 || running.process_key != agent.process_key
                 || live
                     .turn_id
@@ -15420,8 +15426,11 @@ mod tests {
             let h = harness.lock();
             (h.send_attempts, h.edits.len())
         };
-        // While the turn runs, the receipt stays uncertain and nothing is replayed.
+        // While the turn runs or waits for approval, the receipt stays uncertain
+        // and nothing is replayed.
         assert!(router.tick().is_err());
+        harness.lock().agents[0]["state"] = json!("approval");
+        let _ = router.tick();
         assert!(router.state.topics[0].running.as_ref().unwrap().uncertain);
         harness.lock().agents[0]["state"] = json!("idle");
         let _ = router.tick();
