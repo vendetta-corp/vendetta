@@ -16,6 +16,8 @@ struct Composer: View {
     @State private var recorder = VoiceRecorder()
     @State private var cancelRecording = false
     @FocusState private var focused: Bool
+    /// Icons stop growing before they crowd out the text.
+    @ScaledMetric(relativeTo: .title) private var iconSize: CGFloat = 28
 
     private var canSend: Bool {
         !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty
@@ -61,7 +63,7 @@ struct Composer: View {
                         Button { showFiles = true } label: { Label("File", systemImage: "doc") }
                     } label: {
                         Image(systemName: "plus.circle.fill")
-                            .font(.title)
+                            .font(.system(size: min(iconSize, 40)))
                             .symbolRenderingMode(.hierarchical)
                             .frame(minWidth: 44, minHeight: 44)
                             .contentShape(Rectangle())
@@ -70,6 +72,7 @@ struct Composer: View {
                     .accessibilityIdentifier("attach")
                     TextField(placeholder, text: $text, axis: .vertical)
                         .lineLimit(1...8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         .focused($focused)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 8)
@@ -79,7 +82,7 @@ struct Composer: View {
                 if canSend && !recorder.active {
                     Button(action: send) {
                         Image(systemName: "arrow.up.circle.fill")
-                            .font(.largeTitle)
+                            .font(.system(size: min(iconSize * 1.25, 50)))
                             .frame(minWidth: 44, minHeight: 44)
                             .contentShape(Rectangle())
                     }
