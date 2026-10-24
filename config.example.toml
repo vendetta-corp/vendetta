@@ -138,7 +138,8 @@ include_title = false # Opt in to sending conversation titles, which may be priv
 # [plugins.messaging.progress]
 # commentary = true # Include provider commentary in edited progress messages.
 # reasoning = true # Forward provider-recorded reasoning; may contain sensitive context.
-# Both default on. Disable both to hide edited progress; final replies/images stay unchanged.
+# tool_calls = false # One line per tool call, like Claude Code: "⏺ Bash(cargo test)". Never output.
+# Commentary and reasoning default on. Disable both to hide edited progress; final replies/images stay unchanged.
 # A first message in an unbound Telegram chat/topic opens the session chooser.
 # Choose a tracked project/session (or type a path), provider (OMP/Claude), profile, Start.
 # Projects follow TUI agent-history order, including Telegram activity.
@@ -208,6 +209,7 @@ include_title = false # Opt in to sending conversation titles, which may be priv
 # [plugins.messaging.app]
 # listen = "127.0.0.1:8743"
 # public_url = "wss://workstation.your-tailnet.ts.net:8743/v1"
+# tool_calls = true # The app's progress shows tool calls like Claude Code; overrides [plugins.messaging.progress].
 # Optional push through APNs (requires curl with HTTP/2). The .p8 key is read on demand.
 # [plugins.messaging.app.apns]
 # team_id = "ABCDE12345"

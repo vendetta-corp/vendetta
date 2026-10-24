@@ -121,7 +121,9 @@ credentials, or network is required. Optional messaging is explicitly configured
   commentary and provider-recorded reasoning; both default on in
   `[messaging.progress]`. Keep the newest 4,000 rendered UTF-16 units and throttle edits.
   OMP/Claude thinking text and readable Codex reasoning summaries are eligible; never
-  export encrypted/redacted reasoning, signatures, tool text, or arguments.
+  export encrypted/redacted reasoning, signatures, or tool output. Tool calls appear
+  only with opt-in `tool_calls` (off by default; the app may override it), as one
+  shortened `⏺ Tool(summary)` line each.
   Render reasoning in quote blocks without a heading; keep commentary outside them.
   Do not emit tool start/finish/failure notices. Final answers stay separate.
   Baseline restarts without replay; recover late transcripts only for observed

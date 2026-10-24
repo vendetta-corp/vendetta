@@ -407,6 +407,20 @@ pub(super) fn progress_blocks(value: &Value) -> Option<ProgressBlocks<'_>> {
     })
 }
 
+/// The root agent's tool calls; a subagent's stay with the subagent.
+pub(super) fn tool_calls(value: &Value) -> Vec<(&str, &Value)> {
+    if !(root(value) && value["type"] == "assistant" && value["message"]["role"] == "assistant") {
+        return Vec::new();
+    }
+    value["message"]["content"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|block| block["type"] == "tool_use")
+        .filter_map(|block| Some((block["name"].as_str()?, &block["input"])))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

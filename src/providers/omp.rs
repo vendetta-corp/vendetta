@@ -447,7 +447,31 @@ pub(super) fn turn_event(value: &Value, offset: u64) -> TurnEvent {
     }
 }
 
-/// Assistant reasoning and tool-turn commentary; tool text and arguments are never exported.
+/// Tool calls of an assistant record, summarized by their stated intent when
+/// there is one.
+pub(super) fn tool_calls(value: &Value) -> Vec<(&str, &Value)> {
+    let message = &value["message"];
+    if value["type"] != "message" || message["role"] != "assistant" {
+        return Vec::new();
+    }
+    message["content"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|block| block["type"] == "toolCall")
+        .filter_map(|block| {
+            let input = if block["intent"].is_string() {
+                &block["intent"]
+            } else {
+                &block["arguments"]
+            };
+            Some((block["name"].as_str()?, input))
+        })
+        .collect()
+}
+
+/// Assistant reasoning and tool-turn commentary. Tool calls appear only when
+/// selected, and only as one-line summaries; tool output never does.
 pub(super) fn progress_blocks(value: &Value) -> Option<ProgressBlocks<'_>> {
     if value["type"] != "message" {
         return None;
