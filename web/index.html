@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="Muxscope: your coding agents, their chats, tasks, and schedules." />
+    <meta name="color-scheme" content="dark light" />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2315111f'/%3E%3Cpath d='M8 22V10l8 7 8-7v12' fill='none' stroke='%23f2a84b' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+    <title>Muxscope</title>
+    <script>
+      try {
+        const mode = localStorage.getItem("muxscope.appearance");
+        if (mode === "light" || mode === "dark") document.documentElement.dataset.mode = mode;
+      } catch {}
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <noscript>Muxscope needs JavaScript to talk to your agents.</noscript>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
