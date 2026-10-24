@@ -273,3 +273,68 @@ public struct TaskChange: Equatable, Sendable {
         return .object(value)
     }
 }
+
+/// A task on a calendar day: when it starts or when it is due, at an hour or
+/// for the whole day.
+public struct AgendaEntry: Equatable, Sendable, Identifiable {
+    public enum Kind: String, Sendable { case start, deadline }
+
+    public var task: PersonalTask
+    public var kind: Kind
+    /// Nil for a whole-day date.
+    public var time: Date?
+
+    public var id: String { "\(task.id)-\(kind.rawValue)" }
+
+    public init(task: PersonalTask, kind: Kind, time: Date?) {
+        self.task = task
+        self.kind = kind
+        self.time = time
+    }
+}
+
+extension TaskList {
+    public var calendar: Calendar { Calendar.gregorian(TimeZone(identifier: timezone) ?? .current) }
+
+    /// The tasks on the day containing `day`, in the hub's time zone: whole-day
+    /// dates first, then timed ones in order.
+    public func agenda(on day: Date) -> [AgendaEntry] {
+        let calendar = self.calendar
+        var entries: [AgendaEntry] = []
+        for task in tasks {
+            for (kind, time) in [(AgendaEntry.Kind.start, task.scheduled), (.deadline, task.deadline)] {
+                guard let time, let start = time.start else { continue }
+                // A whole day is a date in its own zone; compare dates, not instants.
+                if case .day(let date, _) = time {
+                    if date == Self.dateString(day, calendar) {
+                        entries.append(AgendaEntry(task: task, kind: kind, time: nil))
+                    }
+                } else if calendar.isDate(start, inSameDayAs: day) {
+                    entries.append(AgendaEntry(task: task, kind: kind, time: start))
+                }
+            }
+        }
+        return entries.sorted { a, b in
+            switch (a.time, b.time) {
+            case (nil, .some): return true
+            case (.some, nil): return false
+            case (let x?, let y?) where x != y: return x < y
+            default: return a.task.title < b.task.title
+            }
+        }
+    }
+
+    /// How many entries fall on each of `count` days from the day of `start`.
+    public func load(from start: Date, days count: Int) -> [Int] {
+        let calendar = self.calendar
+        let first = calendar.startOfDay(for: start)
+        return (0..<count).map { offset in
+            calendar.date(byAdding: .day, value: offset, to: first).map { agenda(on: $0).count } ?? 0
+        }
+    }
+
+    static func dateString(_ date: Date, _ calendar: Calendar) -> String {
+        let parts = calendar.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
+    }
+}

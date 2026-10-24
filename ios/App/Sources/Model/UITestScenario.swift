@@ -275,6 +275,10 @@ final class MockPlanner: @unchecked Sendable {
             ["id": "task-trip", "title": "Plan the team trip", "status": "in_progress", "priority": "normal",
              "scheduled": ["instant": stamp(2 * day), "zone": "Europe/Athens"]],
             ["id": "task-dentist", "title": "Call the dentist", "status": "open", "priority": "normal"],
+            ["id": "task-standup", "title": "Write standup notes", "status": "open", "priority": "normal",
+             "scheduled": ["instant": stamp(3600), "zone": "Europe/Athens"]],
+            ["id": "task-invoice", "title": "Send the October invoice", "status": "open", "priority": "high",
+             "deadline": ["instant": stamp(3 * 3600), "zone": "Europe/Athens"]],
         ]
     }()
     private var schedules: [[String: JSON]] = [

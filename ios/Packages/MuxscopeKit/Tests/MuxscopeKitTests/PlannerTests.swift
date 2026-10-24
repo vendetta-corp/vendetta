@@ -213,4 +213,20 @@ final class PlannerTests: XCTestCase {
         XCTAssertTrue(state.personalHub)
         XCTAssertTrue(state.queues.isEmpty)
     }
+
+    func testAgendaPlacesTasksOnTheirLocalDaysAndHours() {
+        let list = TaskList(available: true, tasks: [
+            PersonalTask(id: "a", hash: "h", title: "Call", scheduled: .moment(date("2026-10-26T07:30:00Z"), zone: athens)),
+            PersonalTask(id: "b", hash: "h", title: "Taxes", deadline: .day("2026-10-26", zone: athens)),
+            // 23:30 UTC on the 25th is already the 26th in Athens.
+            PersonalTask(id: "c", hash: "h", title: "Early", scheduled: .moment(date("2026-10-25T23:30:00Z"), zone: athens),
+                         deadline: .moment(date("2026-10-27T15:00:00Z"), zone: athens)),
+            PersonalTask(id: "d", hash: "h", title: "Someday"),
+        ], timezone: athens)
+        let day = date("2026-10-26T10:00:00Z")
+        let agenda = list.agenda(on: day)
+        XCTAssertEqual(agenda.map(\.id), ["b-deadline", "c-start", "a-start"])
+        XCTAssertNil(agenda[0].time)
+        XCTAssertEqual(list.load(from: date("2026-10-25T12:00:00Z"), days: 3), [0, 3, 1])
+    }
 }
