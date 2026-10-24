@@ -92,8 +92,9 @@ final class MuxscopeUITests: XCTestCase {
             alert.buttons.element(boundBy: 1).tap()
             return true
         }
-        // A tap records hands-free; the bar offers Delete and the button sends.
-        record.tap()
+        // Hold and slide up to lock; the bar offers Delete and the button sends.
+        let start = record.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.6, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -120)))
         let discard = app.buttons["discard-recording"]
         if !discard.waitForExistence(timeout: 3) { app.tap() }
         XCTAssertTrue(discard.waitForExistence(timeout: 5))

@@ -107,14 +107,24 @@ final class VoiceRecorder: NSObject, AVAudioRecorderDelegate {
 
     var url: URL { FileManager.default.temporaryDirectory.appendingPathComponent("voice-note.m4a") }
 
-    /// Returns false when the microphone is unavailable or permission is denied.
-    func start() async -> Bool {
-        guard phase == .idle else { return false }
+    /// Marks a recording as starting, synchronously, so a release that comes
+    /// before `start` runs still abandons it.
+    func prepare() {
+        guard phase == .idle else { return }
         phase = .starting
         abandoned = false
         limitReached = false
         elapsed = 0
         levels = Array(repeating: 0, count: Self.levelCount)
+    }
+
+    /// Returns false when the microphone is unavailable or permission is denied.
+    func start() async -> Bool {
+        if phase == .idle { prepare() }
+        guard phase == .starting, !abandoned else {
+            reset()
+            return true
+        }
         guard await AVAudioApplication.requestRecordPermission(), !abandoned else {
             reset()
             return abandoned

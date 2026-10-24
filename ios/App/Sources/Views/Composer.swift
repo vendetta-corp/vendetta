@@ -199,8 +199,8 @@ struct AttachmentTray: View {
     }
 }
 
-/// Hold to record and release to send; slide left to cancel or up to lock.
-/// A tap starts a locked recording, and in a locked recording the button sends.
+/// Hold to record and release to send; slide left to cancel, or up to lock and
+/// keep recording without holding. In a locked recording the button sends.
 struct VoiceButton: View {
     let recorder: VoiceRecorder
     @Binding var cancelling: Bool
@@ -256,7 +256,7 @@ struct VoiceButton: View {
         )
         .accessibilityElement()
         .accessibilityLabel(recorder.locked ? "Send voice message" : "Record a voice message")
-        .accessibilityHint(recorder.locked ? "" : "Hold to record, or double-tap to start hands-free.")
+        .accessibilityHint(recorder.locked ? "" : "Double-tap to start recording hands-free.")
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { recorder.locked ? sendLocked() : begin(locked: true) }
         .accessibilityIdentifier("record")
@@ -296,8 +296,9 @@ struct VoiceButton: View {
         } else if current.settled {
             return
         } else if Date().timeIntervalSince(current.began) < Self.tapDuration {
-            // A tap records hands-free.
-            recorder.locked = true
+            // Too short to be a hold: drop it and say how recording works.
+            _ = recorder.finish(cancel: true)
+            model.toast = .init(text: "Hold to record. Slide up to lock.")
         } else if let note = recorder.finish() {
             send(note)
         }
@@ -305,6 +306,7 @@ struct VoiceButton: View {
 
     private func begin(locked: Bool) {
         Haptics.select()
+        recorder.prepare()
         Task {
             if await !recorder.start() {
                 press?.settled = true
