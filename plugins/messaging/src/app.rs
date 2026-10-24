@@ -1050,6 +1050,10 @@ impl Transport for App {
         true
     }
 
+    fn progress_follows_input(&self) -> bool {
+        true
+    }
+
     fn show_history(
         &mut self,
         destination: &Destination,

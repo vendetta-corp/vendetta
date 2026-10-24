@@ -389,3 +389,35 @@ fn app_topics_show_transcript_history_once_per_process() {
     assert_eq!(history[1]["format"], "markdown");
     assert!(history.iter().all(|message| message["topic"] == topic.as_str()));
 }
+
+#[test]
+fn app_progress_after_an_owner_prompt_starts_below_it() {
+    let (_directory, harness, hub, mut router) = app_fixture("running");
+    commentary(&harness, "turn-1", "");
+    router.tick().unwrap();
+    commentary(&harness, "turn-1", "First update");
+    router.tick().unwrap();
+    let progress = |hub: &crate::app::Hub| -> Vec<Value> {
+        app_messages(hub)
+            .into_iter()
+            .filter(|message| message["format"] == "progress")
+            .collect()
+    };
+    let first = progress(&hub);
+    assert_eq!(first.len(), 1, "{first:?}");
+    let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
+    let prompt = app_text(&hub, &topic, "also check the cache");
+    router.tick().unwrap();
+    commentary(&harness, "turn-1", "Second update");
+    allow_progress_edit(&mut router);
+    router.tick().unwrap();
+    let after = progress(&hub);
+    assert_eq!(after.len(), 2, "{after:?}");
+    assert_eq!(after[0]["id"], first[0]["id"]);
+    assert!(after[0]["text"].as_str().unwrap().contains("First update"));
+    let newer = &after[1];
+    assert!(newer["text"].as_str().unwrap().contains("Second update"));
+    assert!(!newer["text"].as_str().unwrap().contains("First update"));
+    let id = |value: &Value| value["id"].as_str().unwrap().parse::<u64>().unwrap();
+    assert!(id(newer) > prompt.parse::<u64>().unwrap());
+}
