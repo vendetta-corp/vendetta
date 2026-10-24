@@ -1,5 +1,6 @@
 // Pairing links, reconnect timing, and the agents tools' results.
-import { arr, bool, num, obj, str } from "./models";
+import { type AgentState, agentState, arr, bool, num, obj, str, topicTitle } from "./models";
+import type { Tree } from "./chatState";
 
 export interface PairingLink {
   url: string;
@@ -83,49 +84,85 @@ export function parseProjects(value: unknown): ProjectSession[] {
 
 /** One live or exited conversation from the TUI's activity history. */
 export interface HistoryEntry {
+  /** A handle valid until the server lists history again. */
   id: string;
   provider: string;
   project: string;
-  tab: string;
   title: string;
   cwd: string;
-  state: string;
-  activity?: string;
-  detail: string;
+  state: AgentState;
   updatedMs: number;
   exited: boolean;
-  resumed: boolean;
-  sessionId: string;
-  conversationKey?: string;
   /** The app chat of this conversation, when it has one. */
   topic?: string;
 }
 
+/** Live first, running before the rest like the TUI's history, then exited newest first. */
 export function parseHistory(value: unknown): HistoryEntry[] {
-  return arr(obj(value).entries).flatMap((item) => {
+  const entries = arr(obj(value).entries).flatMap((item) => {
     const e = obj(item);
     const entryId = str(e.id);
     if (!entryId) return [];
+    const provider = str(e.provider) ?? "";
+    const exited = bool(e.exited) ?? false;
+    const raw = str(e.state) ?? "";
+    // Titles come from terminal titles: drop provider markers and glyphs.
+    const clean = topicTitle({ id: entryId, name: str(e.title) ?? "", state: "unknown", master: false, read: 0, createdMs: 0 });
     return [
       {
         id: entryId,
-        provider: str(e.provider) ?? "",
-        project: str(e.project) ?? str(e.tmux_session) ?? "",
-        tab: str(e.tab) ?? "",
-        title: str(e.title) ?? "",
+        provider,
+        project: str(e.project) || str(e.tmux_session) || "",
+        title: clean || (provider ? provider[0].toUpperCase() + provider.slice(1) : "Agent"),
         cwd: str(e.cwd) ?? "",
-        state: str(e.state) ?? "unknown",
-        activity: str(e.activity),
-        detail: str(e.detail) ?? "",
+        state: exited ? "exited" : raw === "input" ? "idle" : agentState(raw),
         updatedMs: num(e.updated_ms) ?? 0,
-        exited: bool(e.exited) ?? false,
-        resumed: bool(e.resumed) ?? false,
-        sessionId: str(e.session_id) ?? "",
-        conversationKey: str(e.conversation_key),
+        exited,
         topic: str(e.topic),
-      },
+      } satisfies HistoryEntry,
     ];
   });
+  return entries.sort((a, b) => {
+    if (a.exited !== b.exited) return a.exited ? 1 : -1;
+    if (!a.exited && (a.state === "running") !== (b.state === "running")) return a.state === "running" ? -1 : 1;
+    return b.updatedMs - a.updatedMs;
+  });
+}
+
+export function historyMatches(entry: HistoryEntry, query: string): boolean {
+  const q = query.trim().toLowerCase();
+  return !q || entry.title.toLowerCase().includes(q) || entry.project.toLowerCase().includes(q);
+}
+
+/** What a search looks through. */
+export type SearchScope = "all" | "titles" | "messages";
+
+/** Pinned projects and chats, in the owner's order. */
+export interface Pins {
+  projects: string[];
+  chats: string[];
+}
+
+/** Pinned projects first in pin order, then the rest; inside each, pinned chats first in pin order. */
+export function arrange(tree: Tree, pins: Pins): Tree {
+  const rank = (id: string, order: string[]) => {
+    const index = order.indexOf(id);
+    return index < 0 ? Number.MAX_SAFE_INTEGER : index;
+  };
+  const sections = tree.sections.map((section) => {
+    const pinned = section.topics.filter((t) => pins.chats.includes(t.id)).sort((a, b) => rank(a.id, pins.chats) - rank(b.id, pins.chats));
+    return { ...section, topics: [...pinned, ...section.topics.filter((t) => !pins.chats.includes(t.id))] };
+  });
+  const top = sections.filter((s) => pins.projects.includes(s.title)).sort((a, b) => rank(a.title, pins.projects) - rank(b.title, pins.projects));
+  return { master: tree.master, sections: [...top, ...sections.filter((s) => !pins.projects.includes(s.title))] };
+}
+
+/** Projects a new agent can start in, one per name, sorted. */
+export function uniqueProjects(projects: ProjectSession[]): ProjectSession[] {
+  const seen = new Set<string>();
+  return projects
+    .filter((p) => p.name && !seen.has(p.name) && seen.add(p.name))
+    .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
 }
 
 export const LAUNCHABLE_PROVIDERS = ["claude", "codex", "omp", "opencode"];

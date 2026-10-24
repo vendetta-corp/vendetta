@@ -9,7 +9,7 @@
     <title>Muxscope</title>
     <script>
       try {
-        const mode = localStorage.getItem("muxscope.appearance");
+        const mode = JSON.parse(localStorage.getItem("muxscope.appearance") || "null");
         if (mode === "light" || mode === "dark") document.documentElement.dataset.mode = mode;
       } catch {}
     </script>

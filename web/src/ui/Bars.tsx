@@ -1,0 +1,324 @@
+// Lines around the chat: connection, approval, find, working state and plan,
+// the queue, and the listening player.
+import { ChevronDown, ChevronUp, GripVertical, Hand, ListOrdered, Pause, Pencil, Play, RotateCcw, RotateCw, Search, SkipBack, Trash2, WifiOff, X } from "lucide-react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
+import type { MessageQueue, QueueItem } from "../kit/chatState";
+import type { Styled } from "../kit/models";
+import { planDone, planSummary } from "../kit/question";
+import { clock } from "../kit/time";
+import { Speaker } from "../model/speech";
+import { readLocal, writeLocal } from "../model/storage";
+import { store, useApp } from "../model/store";
+import { Button, Dialog, Spinner, cx } from "./common";
+import { StyledText } from "./Markdown";
+import { PlanView } from "./MessageRow";
+
+export function ConnectionBanner() {
+  const link = useApp((s) => s.link);
+  if (link.kind === "online" || link.kind === "idle") return null;
+  if (link.kind === "connecting")
+    return (
+      <div className="banner" role="status">
+        <Spinner size={14} /> Connecting
+      </div>
+    );
+  if (link.kind === "waiting")
+    return (
+      <button type="button" className="banner banner--button" onClick={() => store.reconnectNow()}>
+        <WifiOff size={14} aria-hidden /> {link.seconds < 2 ? "Reconnecting" : "Offline. Retry now"}
+      </button>
+    );
+  return (
+    <div className="banner banner--error" role="alert">
+      {link.message}
+    </div>
+  );
+}
+
+/** Approvals are human-only and happen in the provider terminal. */
+export function ApprovalBanner() {
+  return (
+    <div className="approval" role="alert">
+      <Hand size={18} aria-hidden />
+      <div>
+        <strong>Approval required</strong>
+        <p>Review it in the agent's terminal. Muxscope never approves provider dialogs.</p>
+      </div>
+    </div>
+  );
+}
+
+/** Search within one chat: how many messages match, and stepping between them. */
+export function FindBar({ query, setQuery, count, index, move, done }: { query: string; setQuery: (q: string) => void; count: number; index: number; move: (step: number) => void; done: () => void }) {
+  const field = useRef<HTMLInputElement>(null);
+  useEffect(() => field.current?.focus(), []);
+  return (
+    <div className="find" role="search">
+      <Search size={15} aria-hidden />
+      <input
+        ref={field}
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+        placeholder="Search in chat"
+        aria-label="Search in chat"
+        onKeyDown={(e) => {
+          if (e.key === "Enter") move(e.shiftKey ? 1 : -1);
+          if (e.key === "Escape") done();
+        }}
+      />
+      <span className="find__count num" aria-live="polite">
+        {query.trim().length >= 2 ? (count ? `${index + 1} of ${count}` : "No matches") : ""}
+      </span>
+      <Button variant="ghost" size="sm" label="Older match" icon={<ChevronUp size={16} />} onClick={() => move(-1)} disabled={!count} />
+      <Button variant="ghost" size="sm" label="Newer match" icon={<ChevronDown size={16} />} onClick={() => move(1)} disabled={!count} />
+      <Button variant="ghost" size="sm" label="Close search" icon={<X size={16} />} onClick={done} />
+    </div>
+  );
+}
+
+function Dots() {
+  return (
+    <span className="dots" aria-hidden>
+      <span />
+      <span />
+      <span />
+    </span>
+  );
+}
+
+/** The agent's working state: one line with the plan's progress, expanding to the whole plan. */
+export function WorkingBar({ plan, accessory }: { plan?: Styled; accessory?: ReactNode }) {
+  const [expanded, setExpanded] = useState<boolean>(() => readLocal("workingBarExpanded", false));
+  const summary = plan ? planSummary(plan.text) : undefined;
+  const current = summary?.items.find((i) => i.status === "active") ?? summary?.items.find((i) => i.status === "pending");
+  return (
+    <div className="working">
+      <div className="working__line">
+        <button
+          type="button"
+          className="working__toggle"
+          disabled={!plan}
+          aria-expanded={plan ? expanded : undefined}
+          onClick={() => {
+            setExpanded(!expanded);
+            writeLocal("workingBarExpanded", !expanded);
+          }}
+        >
+          <Dots />
+          <span className="working__label">Working</span>
+          {summary && summary.items.length > 0 && (
+            <>
+              <span className="num muted">
+                {planDone(summary)}/{summary.items.length}
+              </span>
+              {current && <span className="working__step">{current.title}</span>}
+            </>
+          )}
+          {plan && <ChevronUp size={14} className={cx("working__chevron", expanded && "is-open")} aria-hidden />}
+        </button>
+        {accessory}
+      </div>
+      {expanded && plan && <div className="working__plan">{summary ? <PlanView plan={summary} /> : <p><StyledText text={plan.text} bold={plan.bold} /></p>}</div>}
+    </div>
+  );
+}
+
+/** Messages waiting for the end of the agent's turn: one line that opens the queue. */
+export function QueueBar({ topic }: { topic: string }) {
+  const queue = useApp((s) => s.state.queues[topic]);
+  const dropped = useApp((s) => s.state.droppedQueues[topic]?.length ?? 0);
+  const [open, setOpen] = useState(false);
+  const count = queue?.items.length ?? 0;
+  let summary = count === 1 ? "1 queued" : `${count} queued`;
+  if (dropped && !count) summary = `${dropped} queued lost in a restart`;
+  else if (queue?.paused) summary = `Queue paused, ${count} waiting`;
+  else if (!count) summary = "Sending the last queued message";
+  return (
+    <>
+      <button type="button" className={cx("queue-bar", (queue?.paused || dropped > 0) && "is-warning")} onClick={() => setOpen(true)}>
+        {queue?.paused ? <Pause size={15} aria-hidden /> : <ListOrdered size={15} aria-hidden />}
+        <span className="queue-bar__summary">{summary}</span>
+        {queue?.items[0] && <span className="queue-bar__next">{queue.items[0].text}</span>}
+        <ChevronUp size={14} aria-hidden />
+      </button>
+      {open && <QueueDialog topic={topic} onClose={() => setOpen(false)} />}
+    </>
+  );
+}
+
+/** The chat's queue: drag to reorder, edit in place, remove, resume, or clear. */
+export function QueueDialog({ topic, onClose }: { topic: string; onClose: () => void }) {
+  const queue = useApp((s) => s.state.queues[topic]) as MessageQueue | undefined;
+  const dropped = useApp((s) => s.state.droppedQueues[topic]) as QueueItem[] | undefined;
+  const [editing, setEditing] = useState<string | null>(null);
+  const [draft, setDraft] = useState("");
+  const [dragging, setDragging] = useState<string | null>(null);
+  const items = queue?.items ?? [];
+  return (
+    <Dialog
+      title="queue"
+      onClose={onClose}
+      footer={
+        items.length > 0 ? (
+          <Button variant="danger" icon={<Trash2 size={15} />} onClick={() => store.queue("clear", topic)}>
+            Clear queue
+          </Button>
+        ) : undefined
+      }
+    >
+      {queue?.paused && (
+        <div className="notice notice--warning">
+          <p>A queued message was refused, so the queue stopped.</p>
+          <Button size="sm" onClick={() => store.queue("resume", topic)}>
+            Resume queue
+          </Button>
+        </div>
+      )}
+      {queue?.sending && <p className="muted small">A queued message is with the agent; the next waits for its turn to end.</p>}
+      <p className="section-label">Sent in order, each after the agent's turn ends</p>
+      {items.length === 0 && <p className="muted">Nothing is waiting.</p>}
+      <ol className="queue-list">
+        {items.map((item, index) => (
+          <li
+            key={item.id}
+            className={cx("queue-item", dragging === item.id && "is-dragging")}
+            draggable={editing !== item.id}
+            onDragStart={(e) => {
+              setDragging(item.id);
+              e.dataTransfer.effectAllowed = "move";
+            }}
+            onDragEnd={() => setDragging(null)}
+            onDragOver={(e) => e.preventDefault()}
+            onDrop={(e) => {
+              e.preventDefault();
+              if (dragging && dragging !== item.id) store.queue("move", topic, { id: dragging, index });
+              setDragging(null);
+            }}
+          >
+            <GripVertical size={15} className="queue-item__grip" aria-hidden />
+            {editing === item.id ? (
+              <form
+                className="queue-item__edit"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (draft.trim()) store.queue("edit", topic, { id: item.id, text: draft.trim() });
+                  setEditing(null);
+                }}
+              >
+                <textarea value={draft} onChange={(e) => setDraft(e.target.value)} autoFocus rows={3} aria-label="Queued message" />
+                <div className="row-actions">
+                  <Button size="sm" onClick={() => setEditing(null)}>
+                    Cancel
+                  </Button>
+                  <Button size="sm" variant="primary" type="submit">
+                    Save
+                  </Button>
+                </div>
+              </form>
+            ) : (
+              <>
+                <span className="queue-item__text">{item.text}</span>
+                <span className="row-actions">
+                  <Button variant="ghost" size="sm" label="Move up" icon={<ChevronUp size={15} />} disabled={index === 0} onClick={() => store.queue("move", topic, { id: item.id, index: index - 1 })} />
+                  <Button variant="ghost" size="sm" label="Move down" icon={<ChevronDown size={15} />} disabled={index === items.length - 1} onClick={() => store.queue("move", topic, { id: item.id, index: index + 1 })} />
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    label="Edit"
+                    icon={<Pencil size={15} />}
+                    onClick={() => {
+                      setDraft(item.text);
+                      setEditing(item.id);
+                    }}
+                  />
+                  <Button variant="ghost" size="sm" label="Remove" icon={<Trash2 size={15} />} onClick={() => store.queue("remove", topic, { id: item.id })} />
+                </span>
+              </>
+            )}
+          </li>
+        ))}
+      </ol>
+      {dropped && dropped.length > 0 && (
+        <div className="notice">
+          <p className="section-label">Lost when Muxscope restarted. These were never sent.</p>
+          <ul className="dropped">
+            {dropped.map((item) => (
+              <li key={item.id}>{item.text}</li>
+            ))}
+          </ul>
+          <div className="row-actions">
+            <Button size="sm" variant="primary" onClick={() => store.restoreDropped(topic, true)}>
+              Queue them again
+            </Button>
+            <Button size="sm" variant="danger" onClick={() => store.restoreDropped(topic, false)}>
+              Discard
+            </Button>
+          </div>
+        </div>
+      )}
+    </Dialog>
+  );
+}
+
+/** The response being read aloud: what it reads, where it is, and the controls. */
+export function ListenBar() {
+  const s = useApp((x) => x.version);
+  void s;
+  const speaker = store.speaker;
+  const current = speaker.current;
+  const [scrub, setScrub] = useState<number | null>(null);
+  if (!current) return null;
+  const progress = scrub ?? speaker.progress;
+  return (
+    <div className="listen" role="region" aria-label="Reading aloud">
+      <div className="listen__head">
+        <span className={cx("eq", (speaker.paused || speaker.loading) && "is-paused")} aria-hidden>
+          <span />
+          <span />
+          <span />
+        </span>
+        <div className="listen__titles">
+          <strong>{speaker.loading ? "Preparing the voice" : "Reading aloud"}</strong>
+          <span>{current.text}</span>
+        </div>
+        <Button variant="ghost" size="sm" label="Stop" icon={<X size={16} />} onClick={() => speaker.stop()} />
+      </div>
+      {speaker.seekable && speaker.duration ? (
+        <div className="listen__scrub">
+          <input
+            type="range"
+            min={0}
+            max={1000}
+            value={Math.round(progress * 1000)}
+            aria-label="Position"
+            onChange={(e) => setScrub(Number(e.target.value) / 1000)}
+            onPointerUp={() => {
+              if (scrub !== null) speaker.seek(scrub);
+              setScrub(null);
+            }}
+            onKeyUp={() => {
+              if (scrub !== null) speaker.seek(scrub);
+              setScrub(null);
+            }}
+          />
+          <span className="num">{clock(progress * speaker.duration)}</span>
+          <span className="num">-{clock(speaker.duration * (1 - progress))}</span>
+        </div>
+      ) : (
+        <div className="listen__progress" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(progress * 100)}>
+          <span className={cx(speaker.loading && "is-loading")} style={{ transform: `scaleX(${speaker.loading ? 1 : progress})` }} />
+        </div>
+      )}
+      <div className="listen__controls">
+        <Button variant="ghost" label={speaker.seekable ? "Back 15 seconds" : "From the start"} icon={speaker.seekable ? <RotateCcw size={18} /> : <SkipBack size={18} />} onClick={() => (speaker.seekable ? speaker.skip(-15) : speaker.replay())} />
+        <Button variant="primary" className="listen__play" label={speaker.paused ? "Play" : "Pause"} icon={speaker.paused ? <Play size={18} /> : <Pause size={18} />} onClick={() => speaker.togglePause()} disabled={speaker.loading} />
+        <Button variant="ghost" label="Forward 15 seconds" icon={<RotateCw size={18} />} onClick={() => speaker.skip(15)} disabled={!speaker.seekable} />
+        <button type="button" className="rate num" onClick={() => speaker.cycleRate()} aria-label={`Speed ${speaker.rate} times`}>
+          {speaker.rate}×
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export { Speaker };
