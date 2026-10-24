@@ -39,6 +39,8 @@ fn long_markdown_splits_on_lines_and_keeps_fences_balanced() {
         assert_eq!(part.matches("```").count() % 2, 0, "{part}");
     }
     assert_eq!(chunks("short", 120), vec!["short".to_owned()]);
+    assert!(chunks("", 120).is_empty());
+    assert!(chunks(" \n", 120).is_empty());
 }
 
 #[test]
