@@ -63,6 +63,8 @@ public struct ChatState: Codable, Equatable, Sendable {
     public var messages: [String: [Message]] = [:]
     public var rootRead: UInt64 = 0
     public var personalHub = false
+    /// The server reads replies aloud with a voice service.
+    public var narration = false
     public var device: String?
     /// Messages queued per agent chat for after the agent's turn, as the server holds them.
     public var queues: [String: MessageQueue] = [:]
@@ -73,7 +75,7 @@ public struct ChatState: Codable, Equatable, Sendable {
     public init() {}
 
     enum CodingKeys: String, CodingKey {
-        case epoch, seq, groups, topics, messages, rootRead, personalHub, device, queues, droppedQueues
+        case epoch, seq, groups, topics, messages, rootRead, personalHub, narration, device, queues, droppedQueues
     }
 
     /// Saved state from an older version lacks newer fields; they start empty
@@ -87,6 +89,7 @@ public struct ChatState: Codable, Equatable, Sendable {
         messages = try values.decodeIfPresent([String: [Message]].self, forKey: .messages) ?? [:]
         rootRead = try values.decodeIfPresent(UInt64.self, forKey: .rootRead) ?? 0
         personalHub = try values.decodeIfPresent(Bool.self, forKey: .personalHub) ?? false
+        narration = try values.decodeIfPresent(Bool.self, forKey: .narration) ?? false
         device = try values.decodeIfPresent(String.self, forKey: .device)
         queues = try values.decodeIfPresent([String: MessageQueue].self, forKey: .queues) ?? [:]
         droppedQueues = try values.decodeIfPresent([String: [MessageQueue.Item]].self, forKey: .droppedQueues) ?? [:]
@@ -111,6 +114,7 @@ public struct ChatState: Codable, Equatable, Sendable {
             epoch = frame["epoch"].string ?? epoch
             device = frame["device"].string ?? device
             personalHub = frame["personal_hub"].bool ?? personalHub
+            narration = frame["narration"].bool ?? false
             return []
         case "error":
             let code = frame["code"].string ?? "error"
@@ -148,6 +152,10 @@ public struct ChatState: Codable, Equatable, Sendable {
             ]
         case "tasks":
             return [.tasks(TaskList(frame: frame))]
+        case "narration_result":
+            guard let request = frame["request"].string else { return [] }
+            let ok = frame["ok"].bool == true
+            return [.result(RequestResult(request: request, ok: ok, value: frame, message: ok ? nil : frame["message"].string))]
         case "queue_result":
             guard let request = frame["request"].string else { return [] }
             return [.result(RequestResult(request: request, ok: true, value: frame))]
@@ -190,6 +198,7 @@ public struct ChatState: Codable, Equatable, Sendable {
         seq = frame["seq"].number.map { UInt64($0) } ?? 0
         device = frame["device"].string ?? device
         personalHub = frame["personal_hub"].bool ?? personalHub
+        narration = frame["narration"].bool ?? false
         groups = [:]
         for group in frame["groups"].array ?? [] {
             if let id = group["id"].string, let name = group["name"].string {

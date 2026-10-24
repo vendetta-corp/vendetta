@@ -1,29 +1,44 @@
 import AVFoundation
+import CryptoKit
 import MuxscopeKit
 import NaturalLanguage
 import Observation
 
-/// Reads responses aloud on the device. While it speaks, other audio such as
+/// Reads responses aloud: with the server's voice service when it has one,
+/// otherwise with the phone's own voice. While it speaks, other audio such as
 /// music or a podcast pauses, and resumes when it stops.
 @MainActor
 @Observable
-final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
+final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegate {
     static let rates: [Float] = [1, 1.25, 1.5, 2]
 
     /// The message being read, in its chat.
     private(set) var current: (id: String, topic: String?, text: String)?
+    /// Waiting for the voice service's audio.
+    private(set) var loading = false
     private(set) var paused = false
     /// How much of the message has been read, 0 to 1.
     private(set) var progress: Double = 0
+    /// Elapsed and total seconds of server audio; nil for the phone's voice.
+    private(set) var elapsed: TimeInterval = 0
+    private(set) var duration: TimeInterval?
     var rate: Float = 1 {
-        didSet { UserDefaults.standard.set(rate, forKey: "speechRate") }
+        didSet {
+            UserDefaults.standard.set(rate, forKey: "speechRate")
+            player?.rate = rate
+        }
     }
     /// Voice mode keeps the audio session between turns, so other audio does
     /// not resume in the gaps.
     var holdsSession = false
     @ObservationIgnored var onFinish: (() -> Void)?
+    /// Asks the server to read text aloud; nil when it has no voice service.
+    @ObservationIgnored var narrate: ((String) async -> Data?)?
     @ObservationIgnored private let synthesizer = AVSpeechSynthesizer()
+    @ObservationIgnored private var player: AVAudioPlayer?
+    @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var spoken = ""
+    @ObservationIgnored private var generation = 0
 
     override init() {
         super.init()
@@ -36,6 +51,8 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
     }
 
     var speaking: Bool { current != nil }
+    /// Server audio can be scrubbed; the phone's voice cannot.
+    var seekable: Bool { player != nil }
 
     func isSpeaking(_ id: String) -> Bool { current?.id == id }
 
@@ -50,24 +67,73 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
 
     func speak(id: String, topic: String?, text: String) {
         stop(notify: false)
+        generation += 1
+        let attempt = generation
+        current = (id, topic, text)
+        activate()
+        guard let narrate else {
+            speakOnDevice(text)
+            return
+        }
+        loading = true
+        Task {
+            var audio = await Self.cached(text)
+            if audio == nil, let data = await narrate(text) {
+                audio = Self.store(data, for: text)
+            }
+            guard attempt == generation, current?.id == id else { return }
+            loading = false
+            if let audio, play(audio) { return }
+            // The voice service failed: the phone's voice still reads it.
+            speakOnDevice(text)
+        }
+    }
+
+    private func activate() {
         let audio = AVAudioSession.sharedInstance()
         if !holdsSession {
             // Not mixed with others: music and podcasts pause while the agent speaks.
             try? audio.setCategory(.playback, mode: .spokenAudio)
         }
         try? audio.setActive(true)
+    }
+
+    private func play(_ url: URL) -> Bool {
+        guard let player = try? AVAudioPlayer(contentsOf: url) else { return false }
+        player.delegate = self
+        player.enableRate = true
+        player.rate = rate
+        guard player.play() else { return false }
+        self.player = player
+        duration = player.duration
+        paused = false
+        timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.tick() }
+        }
+        return true
+    }
+
+    private func tick() {
+        guard let player else { return }
+        elapsed = player.currentTime
+        progress = player.duration > 0 ? player.currentTime / player.duration : 0
+    }
+
+    private func speakOnDevice(_ text: String) {
         let utterance = AVSpeechUtterance(string: text)
         utterance.voice = Self.voice(for: text)
         utterance.rate = min(AVSpeechUtteranceMaximumSpeechRate, AVSpeechUtteranceDefaultSpeechRate * rate)
         spoken = text
-        current = (id, topic, text)
         paused = false
         progress = 0
+        duration = nil
         synthesizer.speak(utterance)
     }
 
     func togglePause() {
-        if paused {
+        if let player {
+            if paused { player.play() } else { player.pause() }
+        } else if paused {
             synthesizer.continueSpeaking()
         } else {
             synthesizer.pauseSpeaking(at: .word)
@@ -77,33 +143,55 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
 
     /// From the start again.
     func replay() {
-        guard let current else { return }
-        speak(id: current.id, topic: current.topic, text: current.text)
+        if let player {
+            player.currentTime = 0
+            if paused { togglePause() }
+            tick()
+        } else if let current {
+            speak(id: current.id, topic: current.topic, text: current.text)
+        }
+    }
+
+    func skip(_ seconds: TimeInterval) {
+        guard let player else { return }
+        player.currentTime = min(max(0, player.currentTime + seconds), player.duration)
+        tick()
+    }
+
+    func seek(to fraction: Double) {
+        guard let player else { return }
+        player.currentTime = player.duration * min(max(fraction, 0), 1)
+        tick()
     }
 
     func cycleRate() {
         let index = Self.rates.firstIndex(of: rate) ?? 0
         rate = Self.rates[(index + 1) % Self.rates.count]
-        if current != nil, !paused { replayFromHere() }
-    }
-
-    /// Applies a new rate by restarting at the current word.
-    private func replayFromHere() {
-        guard let current else { return }
-        let offset = spoken.index(spoken.startIndex, offsetBy: Int(Double(spoken.count) * progress))
-        let rest = String(spoken[offset...])
-        let start = progress
-        speak(id: current.id, topic: current.topic, text: rest)
-        self.current = current
-        spoken = current.text
-        progress = start
+        // The phone's voice applies a new rate from the current word.
+        if player == nil, let current, !paused {
+            let offset = spoken.index(spoken.startIndex, offsetBy: Int(Double(spoken.count) * progress))
+            let start = progress
+            synthesizer.stopSpeaking(at: .immediate)
+            speakOnDevice(String(spoken[offset...]))
+            self.current = current
+            spoken = current.text
+            progress = start
+        }
     }
 
     func stop(notify: Bool = false) {
         let wasSpeaking = current != nil
+        generation += 1
         current = nil
+        loading = false
         paused = false
         progress = 0
+        elapsed = 0
+        duration = nil
+        timer?.invalidate()
+        timer = nil
+        player?.stop()
+        player = nil
         if synthesizer.isSpeaking { synthesizer.stopSpeaking(at: .immediate) }
         if wasSpeaking { finished(notify: notify) }
     }
@@ -115,6 +203,27 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
         if notify { onFinish?() }
     }
 
+    // MARK: Narration cache
+
+    /// Narrated audio on this device by text, so a replay never asks again.
+    static func file(for text: String) -> URL {
+        let directory = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("narration", isDirectory: true)
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let name = SHA256Hex.of(text)
+        return directory.appendingPathComponent("\(name).mp3")
+    }
+
+    static func cached(_ text: String) async -> URL? {
+        let url = file(for: text)
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    }
+
+    static func store(_ audio: Data, for text: String) -> URL? {
+        let url = file(for: text)
+        return (try? audio.write(to: url, options: .atomic)) == nil ? nil : url
+    }
+
     /// The best installed voice for the text's language; enhanced and premium
     /// voices downloaded in Settings win.
     static func voice(for text: String) -> AVSpeechSynthesisVoice? {
@@ -123,6 +232,18 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
         let preferred = voices.filter { $0.language == Locale.current.identifier.replacingOccurrences(of: "_", with: "-") }
         return (preferred.isEmpty ? voices : preferred).max { $0.quality.rawValue < $1.quality.rawValue }
             ?? AVSpeechSynthesisVoice(language: language)
+    }
+
+    nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        Task { @MainActor in
+            guard self.player === player else { return }
+            self.timer?.invalidate()
+            self.timer = nil
+            self.player = nil
+            self.current = nil
+            self.progress = 0
+            self.finished(notify: true)
+        }
     }
 
     nonisolated func speechSynthesizer(
@@ -140,11 +261,18 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
         Task { @MainActor in
-            guard self.current != nil, !synthesizer.isSpeaking else { return }
+            guard self.current != nil, self.player == nil, !synthesizer.isSpeaking else { return }
             self.current = nil
             self.progress = 0
             self.finished(notify: true)
         }
+    }
+}
+
+/// Hex SHA-256 for cache names.
+enum SHA256Hex {
+    static func of(_ text: String) -> String {
+        SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 }
 
