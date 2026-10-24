@@ -27,6 +27,8 @@ public enum LinkState: Equatable, Sendable {
 
 public struct SessionError: Error, Equatable {
     public var message: String
+
+    public init(message: String) { self.message = message }
 }
 
 /// Keeps one authenticated connection alive with reconnect and resume.
