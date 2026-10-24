@@ -499,3 +499,71 @@ fn schedule_runs_link_to_the_chat_they_started() {
     assert_eq!(runs[0]["topic"], thread);
     assert!(runs[1].get("topic").is_none());
 }
+
+#[test]
+fn agent_history_projects_create_and_resume_reach_their_tools() {
+    let directory = tempfile::tempdir().unwrap();
+    let socket_path = directory.path().join("control.sock");
+    let calls = fake_control(socket_path.clone(), |method, _| match method {
+        "list_history" => Some(Ok(json!({"entries":[
+            {"id":"history-1","exited":true,"title":"Personal coach","conversation_key":"conv-coach"}
+        ]}))),
+        _ => Some(Ok(json!({"ok":true}))),
+    });
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()), false);
+    let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
+    let group = app.create_group("coach").unwrap();
+    let thread = app
+        .create("■ coach / Personal coach", Some(&group))
+        .unwrap()
+        .thread
+        .unwrap();
+    std::fs::write(
+        fixture.directory.join("messaging-app-native-owner.json"),
+        json!({"topics":[{"conversation_key":"conv-coach","destination":{"channel":"app","thread":thread}}]})
+            .to_string(),
+    )
+    .unwrap();
+    let (mut socket, _, _) = pair(&fixture);
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"h","action":"history"}),
+    );
+    let history = next_of(&mut socket, "agents_result");
+    assert_eq!(history["value"]["entries"][0]["topic"], thread);
+    for (request, action, args) in [
+        ("p", "projects", json!(null)),
+        (
+            "c",
+            "create",
+            json!({"project":"coach","cwd":"/home/me/coach","provider":"claude"}),
+        ),
+        ("r", "resume", json!({"id":"history-1"})),
+    ] {
+        write(
+            &mut socket,
+            json!({"type":"agents","request":request,"action":action,"args":args}),
+        );
+        assert_eq!(next_of(&mut socket, "agents_result")["ok"], true);
+    }
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"x","action":"close"}),
+    );
+    assert_eq!(next_of(&mut socket, "error")["id"], "x");
+    let methods: Vec<String> = calls
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(method, _)| method.clone())
+        .collect();
+    assert_eq!(
+        methods,
+        [
+            "list_history",
+            "list_tmux_sessions",
+            "create_agent",
+            "resume_agent"
+        ]
+    );
+}

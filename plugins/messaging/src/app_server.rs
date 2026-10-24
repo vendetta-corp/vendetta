@@ -595,7 +595,7 @@ fn handle(shared: &Arc<Shared>, connection: u64, device: &str, value: &Value) ->
                                "id":added.map(|id| id.to_string())}),
                 ))
             }
-            "schedule" | "task" => {
+            "schedule" | "task" | "agents" => {
                 let request = value["request"]
                     .as_str()
                     .filter(|id| !id.is_empty() && id.len() <= 64)
@@ -604,6 +604,8 @@ fn handle(shared: &Arc<Shared>, connection: u64, device: &str, value: &Value) ->
                 let action = value["action"].as_str().unwrap_or_default();
                 let (method, arguments) = if kind == "schedule" {
                     schedule_call(action, &value["args"])?
+                } else if kind == "agents" {
+                    agents_call(action, &value["args"])?
                 } else {
                     ensure!(shared.personal_hub, "The personal hub is not configured");
                     ensure!(action == "mutate", "Unsupported task action");
@@ -668,6 +670,25 @@ fn schedule_call(action: &str, args: &Value) -> Result<(&'static str, Value)> {
     Ok((method, arguments))
 }
 
+/// The agent tool behind an app action: projects to start in, history of live
+/// and exited conversations, starting a new agent, and resuming an exited one.
+/// History handles stay valid on this plugin's shared control connection.
+fn agents_call(action: &str, args: &Value) -> Result<(&'static str, Value)> {
+    let method = match action {
+        "projects" => "list_tmux_sessions",
+        "history" => "list_history",
+        "create" => "create_agent",
+        "resume" => "resume_agent",
+        _ => bail!("Unsupported agent action"),
+    };
+    let arguments = match args {
+        Value::Null => json!({}),
+        Value::Object(_) => args.clone(),
+        _ => bail!("Agent arguments must be an object"),
+    };
+    Ok((method, arguments))
+}
+
 /// Runs one scheduler or hub call off the connection thread and answers that
 /// connection alone. A call is sent once: a reply lost after the request went
 /// out is reported as uncertain, and the owner decides what happens next.
@@ -700,7 +721,17 @@ fn spawn_call(
             match result {
                 Ok(mut value) => {
                     if method == "schedule_history" {
-                        link_runs(&worker, &mut value);
+                        link_chats(
+                            &worker,
+                            &mut value["history"],
+                            |run| &run["receipt"]["conversation_key"],
+                        );
+                    } else if method == "list_history" {
+                        link_chats(
+                            &worker,
+                            &mut value["entries"],
+                            |entry| &entry["conversation_key"],
+                        );
                     }
                     payload["ok"] = json!(true);
                     payload["value"] = value;
@@ -731,9 +762,9 @@ fn spawn_call(
     Ok(())
 }
 
-/// Adds `topic` to each run whose conversation has a chat in the app, from the
-/// app router's own bindings, so a run opens the chat it started.
-fn link_runs(shared: &Shared, value: &mut Value) {
+/// Adds `topic` to each item whose conversation has a chat in the app, from the
+/// app router's own bindings, so a schedule run or history entry opens its chat.
+fn link_chats(shared: &Shared, items: &mut Value, key: impl Fn(&Value) -> &Value) {
     const MAX_STATE_BYTES: u64 = 16 * 1024 * 1024;
     let mut chats = std::collections::HashMap::new();
     let entries = std::fs::read_dir(&shared.directory)
@@ -769,14 +800,14 @@ fn link_runs(shared: &Shared, value: &mut Value) {
         }
     }
     let hub = shared.hub.lock();
-    for run in value["history"].as_array_mut().into_iter().flatten() {
-        let chat = run["receipt"]["conversation_key"]
+    for item in items.as_array_mut().into_iter().flatten() {
+        let chat = key(item)
             .as_str()
             .and_then(|key| chats.get(key))
             .filter(|thread| hub.topic(thread).is_some())
             .cloned();
         if let Some(chat) = chat {
-            run["topic"] = json!(chat);
+            item["topic"] = json!(chat);
         }
     }
 }
