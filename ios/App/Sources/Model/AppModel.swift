@@ -125,6 +125,7 @@ final class AppModel {
         self.blobs = blobs
         state = persistence.load() ?? ChatState()
         speaker.narrate = { [weak self] text in await self?.narrate(text) }
+        speaker.serverRewrites = { [weak self] in self?.state.narrationRewrite ?? false }
         if let credentials = keychain.load() {
             server = credentials.server
             hasCredentials = true
