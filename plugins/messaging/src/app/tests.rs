@@ -393,3 +393,59 @@ fn a_queued_message_stops_sending_however_the_turn_ends() {
     app.poll(Some(offset), &[], &[]).unwrap();
     assert!(hub.lock().queue_json(&id)["sending"].is_null());
 }
+
+#[test]
+fn replies_carry_linked_pages_from_the_pages_folder_only() {
+    let (directory, hub, app) = hub();
+    let pages = directory.path().join("pages");
+    std::fs::create_dir_all(&pages).unwrap();
+    std::fs::write(
+        pages.join("tcp handshake.html"),
+        "<html><body>TCP</body></html>",
+    )
+    .unwrap();
+    std::fs::write(directory.path().join("outside.html"), "<html>secret</html>").unwrap();
+    std::fs::write(pages.join("notes.txt"), "text").unwrap();
+    std::os::unix::fs::symlink(
+        directory.path().join("outside.html"),
+        pages.join("escape.html"),
+    )
+    .unwrap();
+    let mut app = app.with_pages(pages.clone());
+    let destination = topic(&mut app);
+    let reply = format!(
+        "Here it is: [TCP](file://{}) and [also](<{}>), not [this]({}), [that]({}), or [escape]({}).",
+        pages.join("tcp%20handshake.html").display(),
+        pages.join("tcp handshake.html").display(),
+        directory.path().join("outside.html").display(),
+        pages.join("notes.txt").display(),
+        pages.join("escape.html").display(),
+    );
+    let rendered = app.render(&reply, Format::Markdown).unwrap();
+    let linked = rendered.last().unwrap().payload["pages"]
+        .as_array()
+        .unwrap()
+        .clone();
+    assert_eq!(linked.len(), 1, "{linked:?}");
+    assert!(
+        !rendered[0].payload.to_string().contains("<html>"),
+        "only paths reach the router"
+    );
+    app.send(&destination, rendered.last().unwrap()).unwrap();
+    let state = hub.lock();
+    let message = state.messages.values().flatten().last().unwrap().clone();
+    let blob = &message["blobs"][0];
+    assert_eq!(blob["mime"], "text/html");
+    assert_eq!(blob["file_name"], "tcp handshake");
+    let stored = state.blobs.get(blob["id"].as_str().unwrap()).unwrap();
+    assert_eq!(stored.bytes.as_slice(), b"<html><body>TCP</body></html>");
+    assert!(!stored.owner);
+    // Plain replies never look for pages.
+    drop(state);
+    assert!(
+        app.render(&reply, Format::Plain).unwrap()[0]
+            .payload
+            .get("pages")
+            .is_none()
+    );
+}

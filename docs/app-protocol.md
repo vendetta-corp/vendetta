@@ -133,3 +133,13 @@ clients send the reply whole, Markdown included.
 `history` (`list_history`: live and exited conversations, each history entry
 with an app chat carries it as `topic`), `create` (`create_agent`), and `resume`
 (`resume_agent` with a history `id` from this server's latest `history`).
+
+### Pages
+
+Muxscope installs the `muxscope-pages` skill, which has agents write small
+self-contained HTML pages to `~/.local/state/muxscope/pages/` and link them at
+the end of a reply. A final reply's links to `.html` files inside that folder
+(at most three, up to 2 MiB each, rechecked when sent) arrive as blobs with
+`mime: "text/html"` on the message; other transports keep the link. Clients
+render pages without network access and may offer the page a `muxscope`
+script message handler whose `{reply: text}` fills the composer.

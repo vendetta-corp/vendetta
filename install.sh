@@ -38,6 +38,24 @@ install_schedule_service() (
     printf 'Restarted muxscope-schedule.service on the installed binary.\n'
 )
 
+# Install a Muxscope skill into the shared skills folder and link it for agents
+# that read their own; existing entries that are not ours are left alone.
+install_skill() (
+    set -euo pipefail
+    local source="$1" name shared link
+    name="$(basename -- "$source")"
+    shared="$HOME/.agents/skills/$name"
+    mkdir -p -- "$shared"
+    install -m 644 -- "$source/SKILL.md" "$shared/SKILL.md"
+    for folder in "$HOME/.claude/skills" "$HOME/.codex/skills"; do
+        [[ -d "$folder" ]] || continue
+        link="$folder/$name"
+        if [[ ! -e "$link" && ! -L "$link" ]]; then
+            ln -s -- "$shared" "$link"
+        fi
+    done
+)
+
 main() {
     set -euo pipefail
     local project_dir config_path
@@ -52,6 +70,7 @@ main() {
     install -m 755 integrations/muxscope-aider "$HOME/.local/bin/muxscope-aider"
     install -m 755 integrations/claude-master "$HOME/.local/bin/claude-master"
     install_schedule_service integrations/muxscope-schedule.service
+    install_skill integrations/skills/muxscope-pages
     config_path="${XDG_CONFIG_HOME:-$HOME/.config}/muxscope/config.toml"
     if [ ! -e "$config_path" ]; then
         install -m 644 config.example.toml "$config_path"
