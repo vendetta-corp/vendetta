@@ -9,6 +9,7 @@ struct MuxscopeApp: App {
     @Environment(\.scenePhase) private var phase
     @State private var model: AppModel
     @State private var playback = AudioPlayback()
+    @AppStorage(Appearance.key) private var appearance = Appearance.system
 
     init() {
         let model: AppModel
@@ -28,6 +29,7 @@ struct MuxscopeApp: App {
             RootView()
                 .environment(model)
                 .environment(playback)
+                .preferredColorScheme(appearance.scheme)
                 .onAppear { model.start() }
                 .onOpenURL { url in
                     if let link = PairingLink(url.absoluteString), !model.hasCredentials {

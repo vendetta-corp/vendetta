@@ -6,6 +6,7 @@ struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @State private var confirmUnpair = false
     @State private var notifications: UNAuthorizationStatus = .notDetermined
+    @AppStorage(Appearance.key) private var appearance = Appearance.system
 
     var body: some View {
         Form {
@@ -31,6 +32,14 @@ struct SettingsView: View {
                 } label: {
                     SettingsLabel("Reconnect", symbol: "arrow.triangle.2.circlepath", color: .blue)
                 }
+            }
+            Section {
+                Picker(selection: $appearance) {
+                    ForEach(Appearance.allCases) { Text($0.title).tag($0) }
+                } label: {
+                    SettingsLabel("Appearance", symbol: "circle.lefthalf.filled", color: .indigo)
+                }
+                .accessibilityIdentifier("appearance")
             }
             Section {
                 switch notifications {
@@ -110,6 +119,30 @@ struct SettingsLabel: View {
                 .foregroundStyle(.white)
                 .frame(width: tile, height: tile)
                 .background(color, in: RoundedRectangle(cornerRadius: tile / 4, style: .continuous))
+        }
+    }
+}
+
+/// The app's color scheme: the system's, or always light or dark.
+enum Appearance: String, CaseIterable, Identifiable {
+    case system, light, dark
+
+    static let key = "appearance"
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .system: return "System"
+        case .light: return "Light"
+        case .dark: return "Dark"
+        }
+    }
+
+    var scheme: ColorScheme? {
+        switch self {
+        case .system: return nil
+        case .light: return .light
+        case .dark: return .dark
         }
     }
 }
