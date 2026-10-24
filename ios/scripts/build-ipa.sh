@@ -12,7 +12,7 @@ if ! xcodebuild archive -project Muxscope.xcodeproj -scheme Muxscope -configurat
   -destination generic/platform=iOS -archivePath "$WORK/Muxscope.xcarchive" \
   -derivedDataPath "$WORK/DerivedData" \
   CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
-  ${BUILD:+CURRENT_PROJECT_VERSION=$BUILD} > "$WORK/archive.log" 2>&1; then
+  ${BUILD:+CURRENT_PROJECT_VERSION=$BUILD MARKETING_VERSION=$(cat VERSION).$BUILD} > "$WORK/archive.log" 2>&1; then
   grep -E "error:|\*\* " "$WORK/archive.log" | tail -40 || true
   tail -40 "$WORK/archive.log"
   exit 1
