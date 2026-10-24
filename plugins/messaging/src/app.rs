@@ -577,6 +577,14 @@ fn notify(state: &mut State, message: &Value) {
 }
 
 /// Split long Markdown at line boundaries, never inside a code fence.
+/// Transcript entries keep one ID across restarts, ordered by their time. Live
+/// IDs are a millisecond times 1000 plus a small count, so the upper half is free.
+fn history_id(entry: &crate::HistoryEntry) -> u64 {
+    (entry.ts_ms.max(0) as u64)
+        .saturating_mul(1000)
+        .saturating_add(500 + entry.key % 500)
+}
+
 fn chunks(text: &str, limit: usize) -> Vec<String> {
     // Like the other transports, empty text renders to no message at all.
     if text.trim().is_empty() {
@@ -1000,6 +1008,31 @@ impl Transport for App {
             connection,
             payload: json!({"type": "toast", "callback": id, "text": text}),
         });
+        drop(state);
+        self.hub.changed.notify_all();
+        Ok(())
+    }
+
+    fn wants_history(&self) -> bool {
+        true
+    }
+
+    fn show_history(
+        &mut self,
+        destination: &Destination,
+        entries: &[crate::HistoryEntry],
+    ) -> Result<()> {
+        let mut state = self.hub.lock();
+        let topic = Self::check(&state, destination)?;
+        for entry in entries {
+            let message = json!({
+                "id": history_id(entry).to_string(), "topic": topic,
+                "from": if entry.owner { "owner" } else { "agent" }, "ts": entry.ts_ms,
+                "kind": "text", "text": entry.text,
+                "format": if entry.owner { "plain" } else { "markdown" }, "history": true,
+            });
+            state.push_message(message);
+        }
         drop(state);
         self.hub.changed.notify_all();
         Ok(())

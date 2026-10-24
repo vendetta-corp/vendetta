@@ -45,6 +45,12 @@ Optional fields: `bold` (UTF-16 ranges), `footer` `{text,bold}`, `buttons`
 (rows of `{text,data}`), `reply_prompt`, `reply_to`, `blob`/`blobs`
 `{id,mime,size,width?,height?,file_name?,duration?}`, `client_id`, `outcome`, `edited`.
 
+When the plugin first sees a conversation, it adds that conversation's recent
+prompts and final replies from the agent transcript as messages with
+`history: true`. Their IDs follow their transcript time and stay the same across
+restarts. They never count as unread and never trigger a push; a client may drop
+one that repeats a message it already has.
+
 ## Requests
 
 | Request | Reply |

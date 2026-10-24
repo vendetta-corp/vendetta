@@ -425,6 +425,15 @@ pub(crate) trait AudioSender: Send {
     fn send(&mut self, destination: &Destination, audio: &crate::speech::Audio) -> Result<()>;
 }
 
+/// A prompt or final reply read back from an agent's transcript.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub(crate) struct HistoryEntry {
+    pub owner: bool,
+    pub text: String,
+    pub ts_ms: i64,
+    pub key: u64,
+}
+
 pub(crate) trait Transport: Send {
     fn platform(&self) -> &str;
     fn account(&self) -> &str;
@@ -534,6 +543,18 @@ pub(crate) trait Transport: Send {
         anyhow::bail!("Private dashboard views are not supported by this transport")
     }
     fn request_reply(&mut self, destination: &Destination, text: &str) -> Result<String>;
+    /// Whether the transport shows earlier conversation from transcripts, because it keeps none.
+    fn wants_history(&self) -> bool {
+        false
+    }
+    /// Best-effort display of earlier prompts and replies; never input, never replayed.
+    fn show_history(
+        &mut self,
+        _destination: &Destination,
+        _entries: &[HistoryEntry],
+    ) -> Result<()> {
+        Ok(())
+    }
 }
 
 use backend::Backend;
