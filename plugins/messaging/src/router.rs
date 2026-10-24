@@ -1090,6 +1090,8 @@ pub(crate) struct Router {
     master_start_timeout: Duration,
     stop: Arc<AtomicBool>,
     handles: HashMap<String, Agent>,
+    /// Conversations whose transcript history this process already showed.
+    history_shown: HashSet<String>,
     next_topic: usize,
     next_agent: usize,
     questions: HashMap<String, Draft>,
@@ -1172,6 +1174,7 @@ impl Router {
             master_start_timeout: Duration::from_secs(30),
             stop,
             handles: HashMap::new(),
+            history_shown: HashSet::new(),
             next_topic: 0,
             next_agent: 0,
             questions: HashMap::new(),
@@ -5590,6 +5593,28 @@ impl Router {
         self.active()
     }
 
+    /// Once per conversation and process, for transports without their own history.
+    /// Failures only cost the backfill; routing never depends on it.
+    fn show_history(&mut self, destination: &Destination, agent: &Agent) {
+        if !self.transport.wants_history()
+            || !agent.provider().is_some_and(Provider::has_transcripts)
+            || !self.history_shown.insert(agent.conversation_key.clone())
+        {
+            return;
+        }
+        let result = self
+            .call("read_agent_history", json!({"id": agent.id}))
+            .and_then(|value| {
+                Ok(serde_json::from_value::<Vec<super::HistoryEntry>>(
+                    value["messages"].clone(),
+                )?)
+            })
+            .and_then(|entries| self.transport.show_history(destination, &entries));
+        if let Err(error) = result {
+            eprintln!("Conversation history unavailable for an app topic: {error:#}");
+        }
+    }
+
     fn sync_topic(&mut self, index: usize, agent: &Agent, master: bool) -> Result<()> {
         ensure!(
             self.state.topics[index].provider == agent.provider,
@@ -5601,6 +5626,7 @@ impl Router {
             .destination
             .clone()
             .context("Agent topic is unbound")?;
+        self.show_history(&destination, agent);
         if self.state.topics[index].closed {
             self.state.topics[index].closed = false;
             self.state.topics[index].closing = false;
@@ -7512,6 +7538,8 @@ mod tests {
         fail_interrupt: bool,
         agents: Vec<Value>,
         history: Vec<Value>,
+        transcript_history: Vec<Value>,
+        history_reads: usize,
         resumed_agents: Option<Vec<Value>>,
         fail_resume: bool,
         resume_state_path: Option<PathBuf>,
@@ -9739,6 +9767,10 @@ mod tests {
                     args["previous"].as_str().unwrap().to_owned(),
                     args["current"].as_str().unwrap().to_owned(),
                 ))})),
+                "read_agent_history" => {
+                    harness.history_reads += 1;
+                    Ok(json!({"supported":true,"messages":harness.transcript_history}))
+                }
                 "read_final" => Ok(json!({"text":harness.finals
                     .get(args["reference"]["record_id"].as_str().unwrap())
                     .context("Exact final record is unavailable")?})),

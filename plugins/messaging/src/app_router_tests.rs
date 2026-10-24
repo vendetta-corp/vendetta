@@ -363,3 +363,29 @@ fn app_root_commands_reply_in_the_root_chat() {
             .any(|(name, _)| name == "send_message")
     );
 }
+
+#[test]
+fn app_topics_show_transcript_history_once_per_process() {
+    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    harness.lock().transcript_history = vec![
+        json!({"owner":true,"text":"Fix the race","ts_ms":1_700_000_000_000_i64,"key":7}),
+        json!({"owner":false,"text":"Fixed **it**","ts_ms":1_700_000_001_000_i64,"key":508}),
+    ];
+    router.tick().unwrap();
+    router.tick().unwrap();
+    assert_eq!(harness.lock().history_reads, 1);
+    let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
+    let history: Vec<_> = app_messages(&hub)
+        .into_iter()
+        .filter(|message| message["history"] == true)
+        .collect();
+    assert_eq!(history.len(), 2, "{history:?}");
+    assert_eq!(history[0]["id"], "1700000000000507");
+    assert_eq!(history[0]["from"], "owner");
+    assert_eq!(history[0]["format"], "plain");
+    assert_eq!(history[1]["id"], "1700000001000508");
+    assert_eq!(history[1]["from"], "agent");
+    assert_eq!(history[1]["text"], "Fixed **it**");
+    assert_eq!(history[1]["format"], "markdown");
+    assert!(history.iter().all(|message| message["topic"] == topic.as_str()));
+}
