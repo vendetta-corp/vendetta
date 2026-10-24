@@ -77,6 +77,12 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             event(["type": "message", "message": .object(message)])
             event(["type": "delivered", "id": .string(id)])
             event(["type": "outcome", "topic": topic, "id": .string(id), "outcome": "accepted"])
+            if message["kind"] == "voice" {
+                // Like the server: the confirmed transcription lands on the voice note.
+                message["transcript"] = "Please check why the scheduler retries twice"
+                message["outcome"] = "accepted"
+                event(["type": "edit", "message": .object(message)])
+            }
             let text = frame["text"].string ?? "voice"
             // Router commands answer with notices, like the real server.
             let reply: (text: String, format: String) =

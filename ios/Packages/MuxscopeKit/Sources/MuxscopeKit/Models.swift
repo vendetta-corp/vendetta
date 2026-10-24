@@ -191,6 +191,8 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
     public var error: String?
     /// Read back from the agent's transcript: never unread, and a live copy wins.
     public var history: Bool?
+    /// What an owner voice note said, once transcribed and submitted.
+    public var transcript: String?
 
     public var isHistory: Bool { history == true }
 
@@ -199,7 +201,7 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
         text: String, format: MessageFormat = .plain, bold: [[Int]] = [], footer: Styled? = nil,
         buttons: [[Choice]] = [], replyPrompt: Bool = false, replyTo: String? = nil,
         blobs: [Blob] = [], clientId: String? = nil, edited: Int64? = nil,
-        delivery: Delivery? = nil, error: String? = nil, history: Bool? = nil
+        delivery: Delivery? = nil, error: String? = nil, history: Bool? = nil, transcript: String? = nil
     ) {
         self.id = id
         self.topic = topic
@@ -219,6 +221,7 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
         self.delivery = delivery
         self.error = error
         self.history = history
+        self.transcript = transcript
     }
 
     static func ranges(_ json: JSON) -> [[Int]] {
@@ -257,7 +260,7 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
             buttons: buttons.filter { !$0.isEmpty }, replyPrompt: json["reply_prompt"].bool ?? false,
             replyTo: json["reply_to"].id, blobs: blobs, clientId: json["client_id"].string,
             edited: json["edited"].number.map { Int64($0) }, delivery: delivery,
-            history: json["history"].bool == true ? true : nil)
+            history: json["history"].bool == true ? true : nil, transcript: json["transcript"].string)
     }
 
     public var numericId: UInt64 { UInt64(id) ?? 0 }
@@ -270,7 +273,7 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
         case .image: return text.isEmpty ? "Photo" : "Photo · \(text)"
         case .album: return text.isEmpty ? "\(blobs.count) attachments" : text
         case .audio: return "Spoken reply"
-        case .voice: return "Voice message"
+        case .voice: return transcript.map { "🎤 \($0)" } ?? "Voice message"
         case .document: return blobs.first?.fileName ?? "Document"
         case .text:
             let line = text.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
