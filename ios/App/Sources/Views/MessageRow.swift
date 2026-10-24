@@ -13,6 +13,7 @@ struct MessageRow: View {
     var lastInRun = true
     var reply: (Message) -> Void
     var open: (Message) -> Void
+    var toggle: (() -> Void)? = nil
 
     var owner: Bool { message.from == .owner }
 
@@ -51,6 +52,7 @@ struct MessageRow: View {
         .contextMenu {
             Button { reply(message) } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") }
             if !message.text.isEmpty {
+                Button { open(message) } label: { Label("Open in Reader", systemImage: "doc.text.magnifyingglass") }
                 Button { UIPasteboard.general.string = message.text } label: { Label("Copy", systemImage: "doc.on.doc") }
                 ShareLink(item: message.text) { Label("Share", systemImage: "square.and.arrow.up") }
             }
@@ -73,7 +75,9 @@ struct MessageRow: View {
 
     @ViewBuilder
     var bubble: some View {
-        let content = MessageContent(message: message, active: latest && running) { open(message) }
+        let content = MessageContent(
+            message: message, active: latest && running, collapsed: model.isCollapsed(message.id),
+            toggle: toggle ?? { model.toggleCollapsed(message.id) })
         if message.kind == .image || message.kind == .album, message.text.isEmpty {
             content
         } else if message.format == .progress {
@@ -168,13 +172,15 @@ struct ReplyQuote: View {
 }
 
 struct MessageContent: View {
-    /// Longer messages show an excerpt and open in the reader.
+    /// Collapsed long messages show about this much; they start expanded.
     static let excerpt = 1_200
     static let progressExcerpt = 500
 
     let message: Message
     var active: Bool
-    var more: () -> Void
+    var collapsed = false
+    /// Nil where a message cannot collapse, such as the reader and sheets.
+    var toggle: (() -> Void)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -198,9 +204,9 @@ struct MessageContent: View {
     var text: some View {
         switch message.format {
         case .markdown:
-            MarkdownView(text: message.text, limit: Self.excerpt, more: more)
+            MarkdownView(text: message.text, limit: Self.excerpt, collapsed: collapsed, toggle: toggle)
         case .progress:
-            ProgressContent(message: message, active: active, more: more)
+            ProgressContent(message: message, active: active, collapsed: collapsed, toggle: toggle)
         case .styled:
             long { Text(styled($0, bold: message.bold)) }
         case .question:
@@ -215,10 +221,10 @@ struct MessageContent: View {
     /// The start of a long plain message, with a control that opens all of it.
     @ViewBuilder
     func long(_ content: (String) -> Text) -> some View {
-        if message.text.count > Self.excerpt + 200 {
+        if let toggle, message.text.count > Self.excerpt + 200 {
             VStack(alignment: .leading, spacing: 8) {
-                content(String(message.text.prefix(Self.excerpt)) + "…")
-                MoreButton(title: "Show more", action: more)
+                content(collapsed ? String(message.text.prefix(Self.excerpt)) + "…" : message.text)
+                MoreButton(title: collapsed ? "Show more" : "Show less", expand: collapsed, action: toggle)
             }
         } else {
             content(message.text)
@@ -249,7 +255,8 @@ extension UIFont {
 struct ProgressContent: View {
     let message: Message
     var active: Bool
-    var more: () -> Void
+    var collapsed = false
+    var toggle: (() -> Void)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -264,7 +271,9 @@ struct ProgressContent: View {
             }
             .foregroundStyle(active ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
             if !message.text.isEmpty {
-                MarkdownView(text: message.text, dimQuotes: true, limit: MessageContent.progressExcerpt, tail: true, more: more)
+                MarkdownView(
+                    text: message.text, dimQuotes: true, limit: MessageContent.progressExcerpt, tail: true,
+                    collapsed: collapsed, toggle: toggle)
             }
             if let footer = message.footer {
                 if let plan = PlanSummary(footer.text) {

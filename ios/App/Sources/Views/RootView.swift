@@ -155,7 +155,7 @@ struct InspectionSheet: View {
                 }
             case .plan:
                 ScrollView {
-                    MessageContent(message: reply, active: false) {}
+                    MessageContent(message: reply, active: false, toggle: nil)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding()
                 }

@@ -76,28 +76,14 @@ struct ImageViewer: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     let blob: Blob
-    @State private var scale: CGFloat = 1
-    @State private var offset: CGSize = .zero
 
     var body: some View {
         NavigationStack {
             ZStack {
                 Color.black.ignoresSafeArea()
                 if let url = model.blobs.url(blob.id), let image = UIImage(contentsOfFile: url.path) {
-                    Image(uiImage: image)
-                        .resizable()
-                        .scaledToFit()
-                        .scaleEffect(scale)
-                        .offset(offset)
-                        .gesture(MagnifyGesture().onChanged { scale = max(1, $0.magnification) }.onEnded { _ in
-                            withAnimation(.snappy) { if scale < 1.1 { scale = 1; offset = .zero } }
-                        })
-                        .simultaneousGesture(DragGesture().onChanged { value in
-                            if scale > 1 { offset = value.translation }
-                        }.onEnded { value in
-                            if scale <= 1 && value.translation.height > 120 { dismiss() }
-                        })
-                        .onTapGesture(count: 2) { withAnimation(.snappy) { scale = scale > 1 ? 1 : 2.5; offset = .zero } }
+                    ZoomableImage(image: image) { dismiss() }
+                        .ignoresSafeArea()
                         .toolbar {
                             ToolbarItem(placement: .topBarTrailing) {
                                 ShareLink(item: Image(uiImage: image), preview: SharePreview("Image", image: Image(uiImage: image)))
@@ -113,6 +99,95 @@ struct ImageViewer: View {
             .toolbarBackground(.hidden, for: .navigationBar)
         }
         .preferredColorScheme(.dark)
+    }
+}
+
+/// The system's zooming: pinch where the fingers are, pan to every edge, and
+/// double-tap to zoom at the tapped point. A swipe down at full size closes.
+struct ZoomableImage: UIViewRepresentable {
+    let image: UIImage
+    var close: () -> Void
+
+    func makeUIView(context: Context) -> UIScrollView {
+        let scroll = UIScrollView()
+        scroll.delegate = context.coordinator
+        scroll.maximumZoomScale = 6
+        scroll.minimumZoomScale = 1
+        scroll.bouncesZoom = true
+        scroll.showsHorizontalScrollIndicator = false
+        scroll.showsVerticalScrollIndicator = false
+        scroll.contentInsetAdjustmentBehavior = .never
+        scroll.backgroundColor = .clear
+        let view = UIImageView(image: image)
+        view.contentMode = .scaleAspectFit
+        view.isUserInteractionEnabled = true
+        scroll.addSubview(view)
+        context.coordinator.imageView = view
+        let doubleTap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.doubleTap(_:)))
+        doubleTap.numberOfTapsRequired = 2
+        scroll.addGestureRecognizer(doubleTap)
+        let swipe = UISwipeGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.swipeDown(_:)))
+        swipe.direction = .down
+        scroll.addGestureRecognizer(swipe)
+        return scroll
+    }
+
+    func updateUIView(_ scroll: UIScrollView, context: Context) {
+        context.coordinator.close = close
+        context.coordinator.layout(scroll)
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(close: close) }
+
+    @MainActor
+    final class Coordinator: NSObject, UIScrollViewDelegate {
+        var close: () -> Void
+        weak var imageView: UIImageView?
+        private var laidOutFor: CGSize = .zero
+
+        init(close: @escaping () -> Void) { self.close = close }
+
+        /// Fits the image to the view at zoom 1; later zooms scale from there.
+        func layout(_ scroll: UIScrollView) {
+            guard let imageView, let image = imageView.image, scroll.bounds.size != .zero,
+                scroll.bounds.size != laidOutFor
+            else { return }
+            laidOutFor = scroll.bounds.size
+            scroll.zoomScale = 1
+            let bounds = scroll.bounds.size
+            let ratio = min(bounds.width / image.size.width, bounds.height / image.size.height)
+            imageView.frame = CGRect(origin: .zero, size: CGSize(width: image.size.width * ratio, height: image.size.height * ratio))
+            scroll.contentSize = imageView.frame.size
+            center(scroll)
+        }
+
+        func viewForZooming(in scrollView: UIScrollView) -> UIView? { imageView }
+
+        func scrollViewDidZoom(_ scrollView: UIScrollView) { center(scrollView) }
+
+        /// Keeps a smaller-than-screen image centered instead of pinned to a corner.
+        private func center(_ scroll: UIScrollView) {
+            let horizontal = max(0, (scroll.bounds.width - scroll.contentSize.width) / 2)
+            let vertical = max(0, (scroll.bounds.height - scroll.contentSize.height) / 2)
+            scroll.contentInset = UIEdgeInsets(top: vertical, left: horizontal, bottom: vertical, right: horizontal)
+        }
+
+        @objc func doubleTap(_ gesture: UITapGestureRecognizer) {
+            guard let scroll = gesture.view as? UIScrollView, let imageView else { return }
+            if scroll.zoomScale > 1.01 {
+                scroll.setZoomScale(1, animated: true)
+            } else {
+                let point = gesture.location(in: imageView)
+                let scale: CGFloat = 3
+                let size = CGSize(width: scroll.bounds.width / scale, height: scroll.bounds.height / scale)
+                scroll.zoom(to: CGRect(x: point.x - size.width / 2, y: point.y - size.height / 2, width: size.width, height: size.height), animated: true)
+            }
+        }
+
+        @objc func swipeDown(_ gesture: UISwipeGestureRecognizer) {
+            guard let scroll = gesture.view as? UIScrollView, scroll.zoomScale <= 1.01 else { return }
+            close()
+        }
     }
 }
 

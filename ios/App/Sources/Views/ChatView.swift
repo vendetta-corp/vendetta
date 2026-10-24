@@ -5,7 +5,11 @@ struct ChatView: View {
     @Environment(AppModel.self) private var model
     let topic: String?
     @State private var replyTo: Message?
-    @State private var atBottom = true
+    /// How many of the newest messages are laid out; earlier ones load on request.
+    @State private var shown = ChatView.page
+    /// The message at the bottom edge of the viewport.
+    @State private var position: String?
+    static let page = 60
     @State private var confirmStop = false
     @State private var confirmDelete = false
     @State private var reading: Message?
@@ -14,10 +18,29 @@ struct ChatView: View {
     private var info: Topic? { topic.flatMap { model.state.topics[$0] } }
     private var messages: [Message] { model.state.messages[ChatState.key(topic)] ?? [] }
 
+    private var atBottom: Bool {
+        position == nil || position == "bottom" || position == messages.last?.id
+    }
+
     var body: some View {
+        let all = messages
+        let start = max(0, all.count - shown)
+        let messages = Array(all[start...])
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(spacing: 2) {
+                // Eager, not lazy: exact heights keep the bottom anchor where it belongs.
+                VStack(spacing: 2) {
+                    if start > 0 {
+                        Button {
+                            shown += Self.page
+                        } label: {
+                            Label("Show earlier messages", systemImage: "arrow.up.circle")
+                                .font(.subheadline.weight(.medium))
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .padding(.vertical, 8)
+                    }
                     if messages.isEmpty {
                         ContentUnavailableView(
                             "No messages yet", systemImage: "bubble.left.and.bubble.right",
@@ -34,25 +57,33 @@ struct ChatView: View {
                         MessageRow(
                             message: message, target: message.replyTo.flatMap { byId[$0] },
                             latest: index == messages.count - 1, running: info?.state == .running,
-                            lastInRun: last, reply: { replyTo = $0 }, open: { reading = $0 }
+                            lastInRun: last, reply: { replyTo = $0 }, open: { reading = $0 },
+                            toggle: { toggleCollapsed(message.id, proxy) }
                         )
                         .padding(.top, first ? 8 : 0)
                         .id(message.id)
                     }
                     Color.clear.frame(height: 1).id("bottom")
-                        .onAppear { atBottom = true }
-                        .onDisappear { atBottom = false }
                 }
+                .scrollTargetLayout()
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
             }
+            .scrollPosition(id: $position, anchor: .bottom)
             .defaultScrollAnchor(.bottom)
+            .onAppear { proxy.scrollTo("bottom", anchor: .bottom) }
             .scrollDismissesKeyboard(.interactively)
-            .onChange(of: messages.last?.id) { _, _ in
-                if atBottom || messages.last?.from == .owner {
-                    withAnimation(.snappy) { proxy.scrollTo("bottom", anchor: .bottom) }
+            .onChange(of: messages.last?.id) { previous, _ in
+                // The position still names the old last message when a new one arrives.
+                let wasAtBottom = position == nil || position == "bottom" || position == previous
+                if wasAtBottom || messages.last?.from == .owner {
+                    follow(proxy)
                 }
                 if model.isViewing(topic) { model.markRead(topic) }
+            }
+            .onChange(of: messages.last?.text) { _, _ in
+                // A growing last message (live progress) keeps the bottom in view.
+                if atBottom { follow(proxy, animated: false) }
             }
             .overlay(alignment: .bottomTrailing) {
                 if !atBottom {
@@ -136,6 +167,29 @@ struct ChatView: View {
 }
 
 extension ChatView {
+    /// Collapsing shrinks the content under the reader; keep the message in view.
+    func toggleCollapsed(_ id: String, _ proxy: ScrollViewProxy) {
+        let collapsing = !model.isCollapsed(id)
+        model.toggleCollapsed(id)
+        guard collapsing else { return }
+        Task { @MainActor in
+            await Task.yield()
+            withAnimation(.snappy) { proxy.scrollTo(id, anchor: .center) }
+        }
+    }
+
+    /// Scrolls to the end once the new content is laid out.
+    func follow(_ proxy: ScrollViewProxy, animated: Bool = true) {
+        Task { @MainActor in
+            await Task.yield()
+            if animated {
+                withAnimation(.snappy) { proxy.scrollTo("bottom", anchor: .bottom) }
+            } else {
+                proxy.scrollTo("bottom", anchor: .bottom)
+            }
+        }
+    }
+
     /// Consecutive messages from one sender, a few minutes apart, on one day.
     static func sameRun(_ a: Message, _ b: Message) -> Bool {
         a.from == b.from && abs(b.ts - a.ts) < 5 * 60 * 1000

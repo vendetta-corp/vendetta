@@ -127,6 +127,8 @@ struct Composer: View {
             }
         }
         .onChange(of: replyTo?.id) { _, id in if id != nil { focused = true } }
+        .onAppear { if text.isEmpty { text = model.draft(topic) } }
+        .onChange(of: text) { _, text in model.setDraft(text, for: topic) }
     }
 
     private var placeholder: String {

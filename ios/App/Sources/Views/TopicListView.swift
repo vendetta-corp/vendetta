@@ -29,12 +29,13 @@ struct TopicListView: View {
         Section {
             if let master = tree.master {
                 RouteLink(route: .topic(master.id), highlight: false) {
-                    MasterCard(topic: master)
+                    TopicRow(topic: master, title: "Master", icon: "crown.fill", colors: Theme.master)
                 }
                 .accessibilityIdentifier("topic-master")
-                .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12))
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
+                .listRowBackground(
+                    LinearGradient(
+                        colors: [Theme.master.0.opacity(0.14), Theme.master.1.opacity(0.05)],
+                        startPoint: .leading, endPoint: .trailing))
             }
             if query.isEmpty || "muxscope".contains(query.lowercased()) {
                 RouteLink(route: .topic(nil)) {
@@ -122,6 +123,17 @@ struct TopicListChrome: ViewModifier {
     }
 }
 
+/// An unsent message, as the chat list shows it.
+struct DraftPreview: View {
+    var text: String
+
+    var body: some View {
+        (Text("Draft: ").foregroundStyle(.red) + Text(text).foregroundStyle(.secondary))
+            .font(.subheadline)
+            .lineLimit(2)
+    }
+}
+
 /// Pushes on the phone; on wide screens, shows the route in the detail column.
 struct RouteLink<Label: View>: View {
     @Environment(AppModel.self) private var model
@@ -202,63 +214,13 @@ struct ProjectHeader: View {
     }
 }
 
-/// Master, above the projects: the conversation that oversees the rest.
-struct MasterCard: View {
-    @Environment(AppModel.self) private var model
-    var topic: Topic
-
-    var body: some View {
-        let latest = model.state.latest(topic.id)
-        let unread = model.state.unread(topic.id)
-        AdaptiveStack(spacing: 14) {
-            AgentAvatar(name: "Master", state: topic.state, symbol: "crown.fill", colors: Theme.master, size: 52)
-            VStack(alignment: .leading, spacing: 3) {
-                AdaptiveStack(alignment: .firstTextBaseline) {
-                    Text("Master").font(.headline)
-                    Spacer(minLength: 4)
-                    if let latest {
-                        Text(latest.date, format: .relative(presentation: .numeric, unitsStyle: .narrow))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                HStack(alignment: .firstTextBaseline) {
-                    if topic.state.needsAttention {
-                        StateChip(state: topic.state)
-                    } else {
-                        Text(latest?.preview ?? topic.state.label)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(2)
-                    }
-                    Spacer(minLength: 4)
-                    UnreadBadge(count: unread)
-                }
-            }
-        }
-        .padding(14)
-        .background(
-            LinearGradient(
-                colors: [Theme.master.0.opacity(0.16), Theme.master.1.opacity(0.08)],
-                startPoint: .topLeading, endPoint: .bottomTrailing),
-            in: RoundedRectangle(cornerRadius: 20, style: .continuous)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .strokeBorder(Theme.master.0.opacity(0.35), lineWidth: 1)
-        )
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("Master")
-        .accessibilityValue("\(topic.state.label)\(unread > 0 ? ", \(unread) unread" : "")")
-    }
-}
-
 struct TopicRow: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dynamicTypeSize) private var typeSize
     var topic: Topic
     var title: String
     var icon: String?
+    var colors: (Color, Color)? = nil
 
     var body: some View {
         let latest = model.state.latest(topic.id)
@@ -267,7 +229,7 @@ struct TopicRow: View {
             // Very large text: one item per line instead of truncating side by side.
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 10) {
-                    AgentAvatar(name: title, state: topic.state, symbol: icon, size: 32)
+                    AgentAvatar(name: title, state: topic.state, symbol: icon, colors: colors, size: 32)
                     UnreadBadge(count: unread)
                 }
                 Text(title).font(.body.weight(unread > 0 ? .semibold : .medium))
@@ -292,7 +254,7 @@ struct TopicRow: View {
 
     func compact(latest: Message?, unread: Int) -> some View {
         HStack(spacing: 12) {
-            AgentAvatar(name: title, state: topic.state, symbol: icon)
+            AgentAvatar(name: title, state: topic.state, symbol: icon, colors: colors)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline) {
                     Text(title)
@@ -308,6 +270,8 @@ struct TopicRow: View {
                 HStack(alignment: .firstTextBaseline) {
                     if topic.state.needsAttention {
                         StateChip(state: topic.state)
+                    } else if let draft = model.drafts[topic.id] {
+                        DraftPreview(text: draft)
                     } else {
                         Text(subtitle(latest))
                             .font(.subheadline)
@@ -341,10 +305,14 @@ struct RootRow: View {
                 colors: (Color.accentColor.opacity(0.85), Color.accentColor))
             VStack(alignment: .leading, spacing: 3) {
                 Text("Muxscope").font(.body.weight(.medium))
-                Text(model.state.latest(nil)?.preview ?? "Commands and notices")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                if let draft = model.drafts[ChatState.rootKey] {
+                    DraftPreview(text: draft)
+                } else {
+                    Text(model.state.latest(nil)?.preview ?? "Commands like /agents, and notices")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
             }
             Spacer()
             UnreadBadge(count: unread)
