@@ -238,6 +238,8 @@ struct VoiceButton: View {
     @Binding var cancelling: Bool
     var send: (OutgoingAttachment) -> Void
     @State private var press: Press?
+    /// How far the finger has slid toward locking, 0 to 1.
+    @State private var lift: CGFloat = 0
     @Environment(AppModel.self) private var model
 
     static let cancelDistance: CGFloat = 90
@@ -265,8 +267,8 @@ struct VoiceButton: View {
                     .frame(width: base * 1.9, height: base * 1.9)
                     .scaleEffect(1 + CGFloat(recorder.level) * 0.5)
                     .animation(.easeOut(duration: 0.1), value: recorder.level)
-                LockHint()
-                    .offset(y: -base * 2.3)
+                LockHint(progress: lift)
+                    .offset(y: -base * 2.3 - lift * 28)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
             Circle()
@@ -301,6 +303,9 @@ struct VoiceButton: View {
             return
         }
         guard !current.sendsLocked, !current.settled, recorder.active else { return }
+        withAnimation(.interactiveSpring(response: 0.25, dampingFraction: 0.8)) {
+            lift = min(1, max(0, -value.translation.height / Self.lockDistance))
+        }
         let cancel = value.translation.width < -Self.cancelDistance / 2
         if cancel != cancelling {
             cancelling = cancel
@@ -313,7 +318,10 @@ struct VoiceButton: View {
             Haptics.error()
         } else if value.translation.height < -Self.lockDistance {
             current.settled = true
-            recorder.locked = true
+            withAnimation(.spring(response: 0.35, dampingFraction: 0.6)) {
+                recorder.locked = true
+                lift = 0
+            }
             Haptics.success()
         }
         press = current
@@ -321,6 +329,7 @@ struct VoiceButton: View {
 
     private func ended() {
         guard let current = press else { return }
+        withAnimation(.snappy) { lift = 0 }
         press = nil
         cancelling = false
         if current.sendsLocked {
@@ -359,13 +368,25 @@ struct VoiceButton: View {
 }
 
 /// Shown above the button while holding: slide up to keep recording hands-free.
+/// Slide up to lock: rises with the finger, and the lock closes as it nears.
 struct LockHint: View {
+    var progress: CGFloat = 0
+    @State private var nudge = false
+
     var body: some View {
         VStack(spacing: 4) {
-            Image(systemName: "lock.fill").font(.footnote)
+            Image(systemName: progress > 0.85 ? "lock.fill" : "lock.open.fill")
+                .font(.footnote)
+                .scaleEffect(1 + progress * 0.35)
+                .contentTransition(.symbolEffect(.replace))
             Image(systemName: "chevron.up").font(.caption2.weight(.bold))
+                .offset(y: nudge ? -3 : 2)
+                .opacity(1 - progress)
         }
-        .foregroundStyle(.secondary)
+        .foregroundStyle(progress > 0.85 ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+        .onAppear {
+            withAnimation(.easeInOut(duration: 0.6).repeatForever(autoreverses: true)) { nudge = true }
+        }
         .padding(.vertical, 10)
         .frame(width: 36)
         .background(.regularMaterial, in: Capsule())

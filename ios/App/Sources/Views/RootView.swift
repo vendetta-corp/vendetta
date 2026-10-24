@@ -16,8 +16,12 @@ struct RootView: View {
                 // Voice mode follows you around the app; its chat shows the full controls.
                 // Chats place it above their composer instead.
                 if let voice = model.voiceMode, !model.showingChat {
-                    VoicePill(voice: voice)
-                        .padding(.bottom, 70)
+                    // Outside any chat, the full panel, the same as in the chat.
+                    VoiceModeBar(voice: voice, showsChat: true)
+                        .background(Color(uiColor: .systemBackground))
+                        .clipShape(UnevenRoundedRectangle(topLeadingRadius: 24, topTrailingRadius: 24, style: .continuous))
+                        .shadow(color: .black.opacity(0.15), radius: 16, y: -2)
+                        .ignoresSafeArea(edges: .bottom)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
