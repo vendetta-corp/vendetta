@@ -32,6 +32,11 @@ struct TopicListView: View {
                     TopicRow(topic: master, title: "Master", icon: "crown.fill", colors: Theme.master)
                 }
                 .accessibilityIdentifier("topic-master")
+                .contextMenu {
+                    QuickActions(topic: master.id, state: master.state)
+                } preview: {
+                    ChatPreview(topic: master.id).environment(model)
+                }
                 .listRowBackground(
                     LinearGradient(
                         colors: [Theme.master.0.opacity(0.14), Theme.master.1.opacity(0.05)],
@@ -42,6 +47,11 @@ struct TopicListView: View {
                     RootRow()
                 }
                 .accessibilityIdentifier("topic-root")
+                .contextMenu {
+                    Button { model.show(.topic(nil)) } label: { Label("Open", systemImage: "bubble.left") }
+                } preview: {
+                    ChatPreview(topic: nil).environment(model)
+                }
             }
         }
         ForEach(tree.sections) { section in
@@ -61,7 +71,11 @@ struct TopicListView: View {
                             .tint(.blue)
                         }
                     }
-                    .contextMenu { QuickActions(topic: topic.id, state: topic.state) }
+                    .contextMenu {
+                        QuickActions(topic: topic.id, state: topic.state)
+                    } preview: {
+                        ChatPreview(topic: topic.id).environment(model)
+                    }
                 }
             } header: {
                 ProjectHeader(section: section, state: state)
@@ -120,6 +134,51 @@ struct TopicListChrome: ViewModifier {
         .safeAreaInset(edge: .top, spacing: 0) { ConnectionBanner() }
         .refreshable { model.reconnectNow() }
         .animation(.snappy, value: state.tree(filter: query))
+    }
+}
+
+/// The end of a conversation, shown when a row is held.
+struct ChatPreview: View {
+    @Environment(AppModel.self) private var model
+    let topic: String?
+    static let count = 12
+
+    var body: some View {
+        let messages = Array((model.state.messages[ChatState.key(topic)] ?? []).suffix(Self.count))
+        VStack(spacing: 0) {
+            Text(model.state.displayName(topic))
+                .font(.headline)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 10)
+                .background(.bar)
+            Group {
+                if messages.isEmpty {
+                    ContentUnavailableView("No messages yet", systemImage: "bubble.left.and.bubble.right")
+                } else {
+                    // Anchored to the bottom whatever height the menu allows: the newest show.
+                    ScrollView {
+                    VStack(spacing: 2) {
+                        ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
+                            let last = index == messages.count - 1 || !ChatView.sameRun(message, messages[index + 1])
+                            MessageRow(
+                                message: message, latest: false, running: false, lastInRun: last,
+                                reply: { _ in }, open: { _ in })
+                                .padding(.top, index == 0 || !ChatView.sameRun(messages[index - 1], message) ? 8 : 0)
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 10)
+                    }
+                    .defaultScrollAnchor(.bottom)
+                    .scrollDisabled(true)
+                }
+            }
+            .frame(maxHeight: .infinity)
+            .clipped()
+        }
+        .frame(width: 360, height: 520)
+        .background(Color(uiColor: .systemBackground))
     }
 }
 
