@@ -682,6 +682,47 @@ test('titled or concurrently typed sessions keep their names; model failure fall
   assert.equal(renames.length, 1);
 });
 
+test('a session started with /goal is named from it; titled sessions keep their names', { timeout: 2000 }, async () => {
+  const { bridge, $ } = fixture();
+  let stored = { value: undefined, version: 0 };
+  let turns = 0;
+  const renames = [];
+  $.titled = {
+    get: async () => stored,
+    set: async (value, version) => version === stored.version ? (stored = { value, version: version + 1 }, { isSet: true }) : { isSet: false },
+  };
+  $.session.turns = async () => turns;
+  $.model = { complete: async ({ prompt }) => ({ isAnswered: true, text: `Title: ${prompt.split(' ')[0]} goal` }) };
+  $.command = { run: async input => { renames.push(input); return {}; } };
+  const goal = args => ({ text: `/goal ${args}`, command: { name: 'goal', args }, origin: { kind: 'composer' } });
+  // Local commands neither title nor mark the session.
+  await bridge.goalTitle($, { text: '/effort high', command: { name: 'effort', args: 'high' } }, bridge.epoch);
+  await bridge.goalTitle($, goal('Build the web app'), bridge.epoch);
+  assert.deepEqual(renames, [{ command: 'rename', args: 'Build goal' }]);
+  await bridge.goalTitle($, goal('Second goal'), bridge.epoch);
+  assert.equal(renames.length, 1);
+
+  // Claude titles an ordinary first prompt itself; a later goal keeps that name.
+  stored = { value: 'other-session', version: 3 };
+  await bridge.goalTitle($, { text: 'Fix the bug', origin: { kind: 'composer' } }, bridge.epoch);
+  assert.equal(stored.value, 'session');
+  await bridge.goalTitle($, goal('Ship it'), bridge.epoch);
+  assert.equal(renames.length, 1);
+
+  // A session that already had prompts when the mod started is never renamed.
+  stored = { value: undefined, version: 0 }; turns = 3;
+  await bridge.markTitled($);
+  await bridge.goalTitle($, goal('Resumed goal'), bridge.epoch);
+  assert.equal(renames.length, 1);
+  stored = { value: undefined, version: 0 }; turns = 0;
+  await bridge.markTitled($);
+  assert.equal(stored.value, undefined);
+  // An invalidated bridge does not apply a late title.
+  const epoch = bridge.epoch; bridge.invalidate();
+  await bridge.goalTitle($, goal('Stale goal'), epoch);
+  assert.equal(renames.length, 1);
+});
+
 test('generated titles are single bounded lines with a prompt fallback', () => {
   assert.equal(cleanTitle('Title: Kubernetes health check\nextra'), 'Kubernetes health check');
   assert.equal(cleanTitle('x'.repeat(61)), '');

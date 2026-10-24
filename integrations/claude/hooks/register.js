@@ -22,6 +22,10 @@ function nativeApi($) {
       get: () => $.state.get({ plugin: 'muxscope', key: 'held' }),
       set: (value, version) => $.state.set({ plugin: 'muxscope', key: 'held' }, value, { ifVersion: version }),
     },
+    titled: {
+      get: () => $.state.get({ plugin: 'muxscope', key: 'titled' }),
+      set: (value, version) => $.state.set({ plugin: 'muxscope', key: 'titled' }, value, { ifVersion: version }),
+    },
   };
 }
 
@@ -42,6 +46,7 @@ export const register = on => {
     const api = nativeApi($);
     const result = await next(e);
     readiness.start(e.isInteractive);
+    await bridge.markTitled(api);
     await bind(api);
     await bridge.flushHeld(api);
     // Only the Muxscope Master is started with the Muxscope MCP server.
@@ -88,7 +93,10 @@ export const register = on => {
         if (before.epoch === bridge.epoch && bridge.activePrompts === 1 &&
             readiness.rejected(generation, before.waiting)) bridge.state = before.state;
         void bridge.publish(api);
-      } else bridge.activity++;
+      } else {
+        bridge.activity++;
+        void bridge.goalTitle(api, e, before.epoch);
+      }
       return result;
     } catch (error) { bridge.activity++; bridge.state = 'unknown'; void bridge.publish(api); throw error; }
     finally { bridge.activePrompts--; }
