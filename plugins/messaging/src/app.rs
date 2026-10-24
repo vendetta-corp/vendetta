@@ -348,6 +348,25 @@ impl State {
             .find(|message| message["id"] == id)
     }
 
+    /// An ID this hub could have minted, in this process or an earlier one.
+    /// IDs follow the clock, and the last one is not saved for every message.
+    fn issued(&self, id: &str) -> Option<u64> {
+        let now = (crate::app_devices::now_ms().max(0) as u64).saturating_mul(1000) + 999;
+        id.parse::<u64>()
+            .ok()
+            .filter(|id| *id > 0 && *id <= self.persisted.last_id.max(now))
+    }
+
+    /// Stores a message without announcing it; the caller emits the change.
+    fn push_quiet(&mut self, message: Value) {
+        let topic = message["topic"].as_str().map(str::to_owned);
+        let messages = self.messages.entry(topic).or_default();
+        messages.push_back(message);
+        while messages.len() > MAX_TOPIC_MESSAGES {
+            messages.pop_front();
+        }
+    }
+
     pub(crate) fn push_message(&mut self, message: Value) {
         let topic = message["topic"].as_str().map(str::to_owned);
         let messages = self.messages.entry(topic).or_default();
@@ -898,6 +917,15 @@ impl Transport for App {
         let mut state = self.hub.lock();
         let topic = Self::check(&state, destination)?;
         let body = content(&message.payload)?;
+        if state.message_mut(&topic, message_id).is_none() {
+            // Messages live in memory, but the router's receipts survive restarts:
+            // an edit re-creates the message this hub issued under the same ID.
+            let id = state.issued(message_id).context("Unknown app message")?;
+            state.push_quiet(json!({
+                "id": message_id, "topic": topic, "from": "agent",
+                "ts": (id / 1000) as i64, "kind": "text", "text": "", "format": "plain",
+            }));
+        }
         let current = state
             .message_mut(&topic, message_id)
             .context("Unknown app message")?;
@@ -925,9 +953,14 @@ impl Transport for App {
     fn clear_keyboard(&mut self, destination: &Destination, message_id: &str) -> Result<()> {
         let mut state = self.hub.lock();
         let topic = Self::check(&state, destination)?;
-        let current = state
-            .message_mut(&topic, message_id)
-            .context("Unknown app message")?;
+        let Some(current) = state.message_mut(&topic, message_id) else {
+            // Issued before a restart: clients may still show its buttons.
+            state.issued(message_id).context("Unknown app message")?;
+            state.emit(json!({"type": "buttons_cleared", "topic": topic, "id": message_id}));
+            drop(state);
+            self.hub.changed.notify_all();
+            return Ok(());
+        };
         if current
             .as_object_mut()
             .expect("message")

@@ -62,6 +62,40 @@ fn topics_persist_metadata_but_not_messages() {
 }
 
 #[test]
+fn edits_after_a_restart_recreate_the_message_under_its_id() {
+    let (directory, _hub, mut app) = hub();
+    let destination = topic(&mut app);
+    let id = app
+        .send_tracked(
+            &destination,
+            &rendered(json!({"text":"working","format":"progress"})),
+        )
+        .unwrap();
+    let reopened = Arc::new(Hub::open(directory.path().to_path_buf()).unwrap());
+    let mut app = App::with_hub(reopened.clone(), Arc::new(AtomicBool::new(false)));
+    app.edit(
+        &destination,
+        &id,
+        &rendered(json!({"text":"still working","format":"progress"})),
+    )
+    .unwrap();
+    app.clear_keyboard(&destination, &id).unwrap();
+    let snapshot = reopened.lock().snapshot();
+    let messages = snapshot["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0]["id"], id.as_str());
+    assert_eq!(messages[0]["text"], "still working");
+    assert_eq!(messages[0]["format"], "progress");
+    assert_eq!(messages[0]["from"], "agent");
+    let future = format!("{}", u64::MAX / 2);
+    assert!(
+        app.edit(&destination, &future, &rendered(json!({"text":"x"})))
+            .is_err()
+    );
+    assert!(app.clear_keyboard(&destination, "not-an-id").is_err());
+}
+
+#[test]
 fn buttons_are_normalized_and_edits_replace_them() {
     let (_directory, hub, mut app) = hub();
     let destination = topic(&mut app);
