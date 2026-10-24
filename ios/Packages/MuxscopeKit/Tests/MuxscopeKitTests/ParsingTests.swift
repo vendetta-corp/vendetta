@@ -107,6 +107,22 @@ final class ParsingTests: XCTestCase {
             ])
     }
 
+    func testImagesSentInARowShareOneAlbum() {
+        func photo(_ id: String, from: Sender = .agent) -> Message {
+            Message(
+                id: id, topic: "t", from: from, ts: Int64(id)!, kind: .image, text: "",
+                blobs: [Blob(id: "b\(id)", mime: "image/png", size: 1)])
+        }
+        let text = Message(id: "4", topic: "t", from: .agent, ts: 4, text: "Here")
+        let grouped = Message.groupingImages([photo("1"), photo("2"), photo("3", from: .owner), text, photo("5"), photo("6")])
+        XCTAssertEqual(grouped.map(\.id), ["1", "3", "4", "5"])
+        XCTAssertEqual(grouped[0].blobs.map(\.id), ["b1", "b2"])
+        XCTAssertEqual(grouped[0].kind, .album)
+        XCTAssertEqual(grouped[0].ts, 2)
+        XCTAssertEqual(grouped[1].blobs.map(\.id), ["b3"])
+        XCTAssertEqual(grouped[3].blobs.map(\.id), ["b5", "b6"])
+    }
+
     func testProgressResponsesBecomeSeparateMessages() {
         let progress = Message(
             id: "9", topic: "t", from: .agent, ts: 0, text: "\u{2029}First look\n\n\u{2029}Then a fix\n\nwith detail",

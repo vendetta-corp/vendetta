@@ -13,10 +13,12 @@ struct ChatView: View {
     @State private var confirmStop = false
     @State private var confirmDelete = false
     @State private var reading: Message?
+    @State private var photos = false
     @Environment(\.dynamicTypeSize) private var typeSize
 
     private var info: Topic? { topic.flatMap { model.state.topics[$0] } }
     private var messages: [Message] { model.state.messages[ChatState.key(topic)] ?? [] }
+    private var chatImages: [Blob] { messages.flatMap(\.images) }
 
     private var atBottom: Bool {
         position == nil || position == "bottom" || position == messages.last?.id
@@ -28,9 +30,10 @@ struct ChatView: View {
         let running = info?.state == .running
         let expanded = all[start...].flatMap(\.displayed)
         // A finished turn's empty status says nothing; a running one shows it is working.
-        let messages = expanded.enumerated()
-            .filter { index, message in !message.isBareStatus || (running && index == expanded.count - 1) }
-            .map(\.element)
+        let messages = Message.groupingImages(
+            expanded.enumerated()
+                .filter { index, message in !message.isBareStatus || (running && index == expanded.count - 1) }
+                .map(\.element))
         ScrollViewReader { proxy in
             ScrollView {
                 // Eager, not lazy: exact heights keep the bottom anchor where it belongs.
@@ -110,6 +113,8 @@ struct ChatView: View {
             }
         }
         .sheet(item: $reading) { MessageReader(message: $0) }
+        .sheet(isPresented: $photos) { ChatPhotos(images: chatImages) }
+        .environment(\.chatImages, chatImages)
         .navigationTitle(model.state.displayName(topic))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -134,6 +139,7 @@ struct ChatView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     QuickActions(topic: topic, state: info?.state ?? .unknown)
+                    Button { photos = true } label: { Label("Photos", systemImage: "photo.on.rectangle") }
                     if topic == nil {
                         Button { model.send(text: "/agents", topic: nil) } label: { Label("Agents", systemImage: "person.3") }
                     }

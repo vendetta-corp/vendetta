@@ -25,9 +25,26 @@ struct BlobLoader<Content: View>: View {
     }
 }
 
+/// Every image in the open chat, oldest first, for the gallery.
+private struct ChatImagesKey: EnvironmentKey {
+    static let defaultValue: [Blob] = []
+}
+
+extension EnvironmentValues {
+    var chatImages: [Blob] {
+        get { self[ChatImagesKey.self] }
+        set { self[ChatImagesKey.self] = newValue }
+    }
+}
+
+/// Images in one block: a single image keeps its shape; more share the same
+/// box, so a long run of photos never takes more room than a few.
 struct ImageGrid: View {
+    @Environment(\.chatImages) private var chatImages
     let blobs: [Blob]
-    @State private var viewing: Blob?
+    @State private var viewing: GalleryStart?
+    static let width: CGFloat = 280
+    static let shown = 9
 
     var body: some View {
         let images = blobs.filter { $0.mime.hasPrefix("image/") }
@@ -35,37 +52,86 @@ struct ImageGrid: View {
             if images.count == 1, let blob = images.first {
                 tile(blob)
                     .aspectRatio(blob.aspectRatio ?? 4 / 3, contentMode: .fit)
-                    .frame(maxWidth: 280, maxHeight: 360)
+                    .frame(maxWidth: Self.width, maxHeight: 360)
             } else {
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 3), GridItem(.flexible(), spacing: 3)], spacing: 3) {
-                    ForEach(images) { blob in
-                        tile(blob).aspectRatio(1, contentMode: .fill)
-                    }
-                }
-                .frame(maxWidth: 280)
+                collage(images)
+                    .frame(width: Self.width, height: images.count <= 4 ? Self.width * 0.75 : Self.width)
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .fullScreenCover(item: $viewing) { blob in ImageViewer(blob: blob) }
+        .fullScreenCover(item: $viewing) { start in
+            GalleryViewer(images: chatImages.contains { $0.id == start.id } ? chatImages : images, start: start.id)
+        }
+    }
+
+    @ViewBuilder
+    private func collage(_ images: [Blob]) -> some View {
+        let spacing: CGFloat = 3
+        if images.count == 3 {
+            HStack(spacing: spacing) {
+                tile(images[0])
+                VStack(spacing: spacing) { tile(images[1]); tile(images[2]) }
+            }
+        } else {
+            VStack(spacing: spacing) {
+                ForEach(Array(Self.rows(images.count).enumerated()), id: \.offset) { _, row in
+                    HStack(spacing: spacing) {
+                        ForEach(row, id: \.self) { index in
+                            let hidden = images.count - Self.shown
+                            if index == Self.shown - 1 && hidden > 0 {
+                                tile(images[index])
+                                    .overlay {
+                                        ZStack {
+                                            Color.black.opacity(0.45)
+                                            Text("+\(hidden + 1)").font(.title2.bold()).foregroundStyle(.white)
+                                        }
+                                        .allowsHitTesting(false)
+                                    }
+                            } else {
+                                tile(images[index])
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Image indexes per row: two per row up to four, then rows of up to three.
+    static func rows(_ count: Int) -> [[Int]] {
+        let count = min(count, shown)
+        if count <= 4 { return stride(from: 0, to: count, by: 2).map { Array($0..<min($0 + 2, count)) } }
+        let rows = (count + 2) / 3
+        var result: [[Int]] = []
+        var next = 0
+        for row in 0..<rows {
+            // Fuller rows last, so the first row's photos are the largest.
+            let size = (count - next) / (rows - row)
+            result.append(Array(next..<next + size))
+            next += size
+        }
+        return result
     }
 
     func tile(_ blob: Blob) -> some View {
         BlobLoader(blob: blob) { url, finished in
-            ZStack {
-                Color(uiColor: .secondarySystemBackground)
-                if let url, let image = UIImage(contentsOfFile: url.path) {
-                    Image(uiImage: image).resizable().scaledToFill()
-                        .transition(.opacity)
-                } else if finished {
-                    Label("Unavailable", systemImage: "photo.badge.exclamationmark")
-                        .font(.caption).foregroundStyle(.secondary)
-                } else {
-                    ProgressView()
+            // The image fills an overlay, so its own size never widens the tile.
+            Color(uiColor: .secondarySystemBackground)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .overlay {
+                    if let url, let image = UIImage(contentsOfFile: url.path) {
+                        Image(uiImage: image).resizable().scaledToFill()
+                            .transition(.opacity)
+                    } else if finished {
+                        Label("Unavailable", systemImage: "photo.badge.exclamationmark")
+                            .font(.caption).foregroundStyle(.secondary)
+                    } else {
+                        ProgressView()
+                    }
                 }
-            }
-            .clipped()
+                .clipped()
             .contentShape(Rectangle())
-            .onTapGesture { if url != nil { viewing = blob } }
+            .onTapGesture { if url != nil { viewing = GalleryStart(id: blob.id) } }
         }
         .accessibilityLabel("Photo")
         .accessibilityAddTraits(.isImage)
@@ -73,33 +139,120 @@ struct ImageGrid: View {
     }
 }
 
-struct ImageViewer: View {
-    @Environment(AppModel.self) private var model
+struct GalleryStart: Identifiable {
+    let id: String
+}
+
+/// Swipe through a chat's images; each zooms and pans on its own.
+struct GalleryViewer: View {
     @Environment(\.dismiss) private var dismiss
-    let blob: Blob
+    let images: [Blob]
+    @State private var current: String
+
+    init(images: [Blob], start: String) {
+        self.images = images
+        _current = State(initialValue: start)
+    }
 
     var body: some View {
         NavigationStack {
             ZStack {
                 Color.black.ignoresSafeArea()
-                if let url = model.blobs.url(blob.id), let image = UIImage(contentsOfFile: url.path) {
-                    ZoomableImage(image: image) { dismiss() }
-                        .ignoresSafeArea()
-                        .toolbar {
-                            ToolbarItem(placement: .topBarTrailing) {
-                                ShareLink(item: Image(uiImage: image), preview: SharePreview("Image", image: Image(uiImage: image)))
-                            }
-                        }
+                TabView(selection: $current) {
+                    ForEach(images) { blob in
+                        GalleryPage(blob: blob) { dismiss() }
+                            .tag(blob.id)
+                    }
                 }
+                .tabViewStyle(.page(indexDisplayMode: .never))
+                .ignoresSafeArea()
             }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("Done") { dismiss() }
                 }
+                if images.count > 1, let index = images.firstIndex(where: { $0.id == current }) {
+                    ToolbarItem(placement: .principal) {
+                        Text("\(index + 1) of \(images.count)").font(.headline).foregroundStyle(.white)
+                    }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    GalleryShare(blob: images.first { $0.id == current })
+                }
             }
             .toolbarBackground(.hidden, for: .navigationBar)
         }
         .preferredColorScheme(.dark)
+    }
+}
+
+struct GalleryPage: View {
+    let blob: Blob
+    var close: () -> Void
+
+    var body: some View {
+        BlobLoader(blob: blob) { url, finished in
+            if let url, let image = UIImage(contentsOfFile: url.path) {
+                ZoomableImage(image: image, close: close)
+            } else if finished {
+                Label("Unavailable", systemImage: "photo.badge.exclamationmark").foregroundStyle(.secondary)
+            } else {
+                ProgressView()
+            }
+        }
+    }
+}
+
+struct GalleryShare: View {
+    @Environment(AppModel.self) private var model
+    let blob: Blob?
+
+    var body: some View {
+        if let blob, let url = model.blobs.url(blob.id), let image = UIImage(contentsOfFile: url.path) {
+            ShareLink(item: Image(uiImage: image), preview: SharePreview("Image", image: Image(uiImage: image)))
+        }
+    }
+}
+
+/// Every image in a chat as a grid; a tap opens the gallery there.
+struct ChatPhotos: View {
+    @Environment(\.dismiss) private var dismiss
+    let images: [Blob]
+    @State private var viewing: GalleryStart?
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                if images.isEmpty {
+                    ContentUnavailableView("No Photos", systemImage: "photo.on.rectangle", description: Text("Images sent in this chat appear here."))
+                        .padding(.top, 80)
+                }
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), spacing: 2)], spacing: 2) {
+                    ForEach(images.reversed()) { blob in
+                        BlobLoader(blob: blob) { url, _ in
+                            Color(uiColor: .secondarySystemBackground)
+                                .aspectRatio(1, contentMode: .fit)
+                                .overlay {
+                                    if let url, let image = UIImage(contentsOfFile: url.path) {
+                                        Image(uiImage: image).resizable().scaledToFill()
+                                    }
+                                }
+                                .clipped()
+                                .contentShape(Rectangle())
+                                .onTapGesture { if url != nil { viewing = GalleryStart(id: blob.id) } }
+                        }
+                        .accessibilityLabel("Photo")
+                        .accessibilityAddTraits(.isImage)
+                    }
+                }
+            }
+            .navigationTitle("Photos")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+            .fullScreenCover(item: $viewing) { GalleryViewer(images: images, start: $0.id) }
+        }
     }
 }
 
