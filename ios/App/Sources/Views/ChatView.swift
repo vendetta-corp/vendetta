@@ -8,6 +8,7 @@ struct ChatView: View {
     @State private var atBottom = true
     @State private var confirmStop = false
     @State private var confirmDelete = false
+    @State private var reading: Message?
 
     private var info: Topic? { topic.flatMap { model.state.topics[$0] } }
     private var messages: [Message] { model.state.messages[ChatState.key(topic)] ?? [] }
@@ -22,16 +23,17 @@ struct ChatView: View {
                             description: Text("Send a prompt to start."))
                             .padding(.top, 80)
                     }
+                    let byId = Dictionary(messages.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
                     ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
                         if index == 0 || !Calendar.current.isDate(messages[index - 1].date, inSameDayAs: message.date) {
                             DayHeader(date: message.date)
                         }
                         MessageRow(
-                            message: message, latest: index == messages.count - 1,
-                            running: info?.state == .running, reply: { replyTo = $0 }
+                            message: message, target: message.replyTo.flatMap { byId[$0] },
+                            latest: index == messages.count - 1, running: info?.state == .running,
+                            reply: { replyTo = $0 }, open: { reading = $0 }
                         )
                         .id(message.id)
-                        .transition(.asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity), removal: .opacity))
                     }
                     Color.clear.frame(height: 1).id("bottom")
                         .onAppear { atBottom = true }
@@ -39,7 +41,6 @@ struct ChatView: View {
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
-                .animation(.snappy(duration: 0.25), value: messages.map(\.id))
             }
             .defaultScrollAnchor(.bottom)
             .scrollDismissesKeyboard(.interactively)
@@ -68,6 +69,7 @@ struct ChatView: View {
                 Composer(topic: topic, replyTo: $replyTo)
             }
         }
+        .sheet(item: $reading) { MessageReader(message: $0) }
         .navigationTitle(model.state.displayName(topic))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

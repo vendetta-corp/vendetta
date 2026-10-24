@@ -3,39 +3,45 @@ import SwiftUI
 import UIKit
 
 /// Native rendering of agent Markdown: headings, lists, quotes, tables, and
-/// scrollable code blocks with copy.
+/// scrollable code blocks with copy. Long text shows a part (the start, or for
+/// live progress the end) with a control that opens the whole message.
 struct MarkdownView: View {
     let text: String
     var dimQuotes = false
+    /// Show about this many characters; nil shows everything.
+    var limit: Int? = nil
+    var tail = false
+    var more: (() -> Void)? = nil
 
     var body: some View {
-        let blocks = Markdown.blocks(text)
+        let rendered = RenderedMarkdown.of(text)
+        let shown = rendered.excerpt(limit: limit, tail: tail)
         VStack(alignment: .leading, spacing: 8) {
-            ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
+            if shown.clipped && tail { MoreButton(title: "Earlier updates", action: more) }
+            ForEach(shown.blocks) { block in
                 view(block)
             }
+            if shown.clipped && !tail { MoreButton(title: "Show more", action: more) }
         }
-        .textSelection(.enabled)
     }
 
     @ViewBuilder
-    func view(_ block: MarkdownBlock) -> some View {
-        switch block {
+    func view(_ block: RenderedMarkdown.Block) -> some View {
+        switch block.kind {
         case .heading(let level, let text):
-            Text(inline(text))
+            Text(text)
                 .font(level == 1 ? .title3.bold() : level == 2 ? .headline : .subheadline.bold())
                 .padding(.top, 2)
         case .paragraph(let text):
-            Text(inline(text)).fixedSize(horizontal: false, vertical: true)
-        case .code(let language, let code):
-            CodeBlock(language: language, code: code)
+            Text(text)
+        case .code(let language, let code, let highlighted):
+            CodeBlock(language: language, code: code, highlighted: highlighted)
         case .quote(let text):
             HStack(alignment: .top, spacing: 8) {
                 RoundedRectangle(cornerRadius: 1.5).fill(Color.secondary.opacity(0.5)).frame(width: 3)
-                Text(inline(text))
+                Text(text)
                     .font(dimQuotes ? .callout.italic() : .body)
                     .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
             }
         case .list(let items):
             VStack(alignment: .leading, spacing: 4) {
@@ -47,7 +53,7 @@ struct MarkdownView: View {
                         } else {
                             Text(item.marker).monospacedDigit().foregroundStyle(.secondary)
                         }
-                        Text(inline(item.text)).fixedSize(horizontal: false, vertical: true)
+                        Text(item.text)
                     }
                     .padding(.leading, CGFloat(item.depth) * 16)
                 }
@@ -58,8 +64,117 @@ struct MarkdownView: View {
             Divider()
         }
     }
+}
 
-    func inline(_ text: String) -> AttributedString {
+struct MoreButton: View {
+    var title: String
+    var action: (() -> Void)?
+
+    var body: some View {
+        if let action {
+            Button(action: action) {
+                HStack(spacing: 4) {
+                    Text(title)
+                    Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+                }
+                .font(.subheadline.weight(.semibold))
+            }
+            .buttonStyle(.borderless)
+            .accessibilityIdentifier("show-more")
+        }
+    }
+}
+
+/// Parsed and styled Markdown, cached by text: rows re-render often, and
+/// parsing, inline styling, and highlighting cost more than drawing.
+final class RenderedMarkdown {
+    struct Block: Identifiable {
+        let id: Int
+        let kind: Kind
+        let length: Int
+    }
+
+    enum Kind {
+        case heading(Int, AttributedString)
+        case paragraph(AttributedString)
+        case code(language: String?, code: String, highlighted: AttributedString)
+        case quote(AttributedString)
+        case list([Item])
+        case table(header: [String], rows: [[String]])
+        case rule
+    }
+
+    struct Item {
+        var marker: String
+        var depth: Int
+        var checked: Bool?
+        var text: AttributedString
+    }
+
+    struct Excerpt {
+        var blocks: ArraySlice<Block>
+        var clipped: Bool
+    }
+
+    let blocks: [Block]
+    private static let cache: NSCache<NSString, RenderedMarkdown> = {
+        let cache = NSCache<NSString, RenderedMarkdown>()
+        cache.countLimit = 400
+        return cache
+    }()
+
+    static func of(_ text: String) -> RenderedMarkdown {
+        if let hit = cache.object(forKey: text as NSString) { return hit }
+        let value = RenderedMarkdown(text)
+        cache.setObject(value, forKey: text as NSString)
+        return value
+    }
+
+    private init(_ text: String) {
+        blocks = Markdown.blocks(text).enumerated().map { index, block in
+            switch block {
+            case .heading(let level, let text):
+                return Block(id: index, kind: .heading(level, Self.inline(text)), length: text.count)
+            case .paragraph(let text):
+                return Block(id: index, kind: .paragraph(Self.inline(text)), length: text.count)
+            case .code(let language, let code):
+                return Block(
+                    id: index, kind: .code(language: language, code: code, highlighted: Highlighter.highlight(code, language: language)),
+                    length: code.count)
+            case .quote(let text):
+                return Block(id: index, kind: .quote(Self.inline(text)), length: text.count)
+            case .list(let items):
+                return Block(
+                    id: index,
+                    kind: .list(items.map { Item(marker: $0.marker, depth: $0.depth, checked: $0.checked, text: Self.inline($0.text)) }),
+                    length: items.reduce(0) { $0 + $1.text.count })
+            case .table(let header, let rows):
+                return Block(
+                    id: index, kind: .table(header: header, rows: rows),
+                    length: rows.reduce(header.joined().count) { $0 + $1.joined().count })
+            case .rule:
+                return Block(id: index, kind: .rule, length: 1)
+            }
+        }
+    }
+
+    /// Whole blocks from the start (or end) totalling about `limit` characters, at least one.
+    func excerpt(limit: Int?, tail: Bool) -> Excerpt {
+        guard let limit, blocks.reduce(0, { $0 + $1.length }) > limit else {
+            return Excerpt(blocks: blocks[...], clipped: false)
+        }
+        var total = 0
+        var count = 0
+        for block in tail ? blocks.reversed() : blocks {
+            if count > 0 && total + block.length > limit { break }
+            total += block.length
+            count += 1
+        }
+        let slice = tail ? blocks.suffix(count) : blocks.prefix(count)
+        return Excerpt(blocks: slice, clipped: count < blocks.count)
+    }
+
+    static func inline(_ text: String) -> AttributedString {
         let options = AttributedString.MarkdownParsingOptions(
             interpretedSyntax: .inlineOnlyPreservingWhitespace, failurePolicy: .returnPartiallyParsedIfPossible)
         guard var value = try? AttributedString(markdown: text, options: options) else {
@@ -76,6 +191,7 @@ struct MarkdownView: View {
 struct CodeBlock: View {
     let language: String?
     let code: String
+    let highlighted: AttributedString
     @State private var copied = false
 
     var body: some View {
@@ -98,7 +214,7 @@ struct CodeBlock: View {
             .padding(.vertical, 6)
             .background(Color(uiColor: .tertiarySystemFill))
             ScrollView(.horizontal, showsIndicators: false) {
-                Text(Highlighter.highlight(code, language: language))
+                Text(highlighted)
                     .font(.system(.footnote, design: .monospaced))
                     .padding(10)
                     .fixedSize(horizontal: true, vertical: false)
