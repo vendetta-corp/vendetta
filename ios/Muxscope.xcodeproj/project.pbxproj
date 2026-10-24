@@ -15,6 +15,7 @@
 		265E789F377AFA10B201426F /* Composer.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5E51705F9DE86B6C1FFCC0E /* Composer.swift */; };
 		296A855FD57D4640C591C3CD /* ChatView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 07DA5A796A5398430F004D60 /* ChatView.swift */; };
 		4EB89989D065FCDBC8F2D5B0 /* TopicListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC56923ECE9202866D0A11B2 /* TopicListView.swift */; };
+		92D6983C83D0E239B66DB3B4 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 77AF0E3A3CA47F661DB315C9 /* Theme.swift */; };
 		9387C8E7F340C89774B3D035 /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8896837EDC557B6434599A82 /* RootView.swift */; };
 		A6F86ACEA11D03E96ADE0C35 /* MuxscopeApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 138E462EF23EFE3C36FBC45B /* MuxscopeApp.swift */; };
 		C2A8E0E559BF54D558E7140E /* QuestionCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9F0BC58C5DA41571E5F50A1 /* QuestionCardView.swift */; };
@@ -56,6 +57,7 @@
 		3F35C793765A895806471AEC /* MuxscopeKit */ = {isa = PBXFileReference; lastKnownFileType = folder; name = MuxscopeKit; path = Packages/MuxscopeKit; sourceTree = SOURCE_ROOT; };
 		46AFF7C462168BABA2843C9E /* Media.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Media.swift; sourceTree = "<group>"; };
 		501EA88741B3CE4CC419D329 /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
+		77AF0E3A3CA47F661DB315C9 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
 		7E5E743493FE0D393176C193 /* MuxscopeUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MuxscopeUITests.swift; sourceTree = "<group>"; };
 		804387DE2E6BC41C101A4BE8 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		8896837EDC557B6434599A82 /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
@@ -121,6 +123,7 @@
 				A9F0BC58C5DA41571E5F50A1 /* QuestionCardView.swift */,
 				8896837EDC557B6434599A82 /* RootView.swift */,
 				ECDAAC3B1435ACF03B9A66AF /* TasksAndSettings.swift */,
+				77AF0E3A3CA47F661DB315C9 /* Theme.swift */,
 				CC56923ECE9202866D0A11B2 /* TopicListView.swift */,
 			);
 			path = Views;
@@ -311,6 +314,7 @@
 				9387C8E7F340C89774B3D035 /* RootView.swift in Sources */,
 				1064F1879AC6362F7A1F0304 /* Storage.swift in Sources */,
 				E3590A896BBBA8CBB6C4B0BA /* TasksAndSettings.swift in Sources */,
+				92D6983C83D0E239B66DB3B4 /* Theme.swift in Sources */,
 				4EB89989D065FCDBC8F2D5B0 /* TopicListView.swift in Sources */,
 				FD1F685640EDF9FCD20E89F4 /* UITestScenario.swift in Sources */,
 			);

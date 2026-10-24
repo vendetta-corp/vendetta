@@ -16,7 +16,7 @@ struct ChatView: View {
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(spacing: 6) {
+                LazyVStack(spacing: 2) {
                     if messages.isEmpty {
                         ContentUnavailableView(
                             "No messages yet", systemImage: "bubble.left.and.bubble.right",
@@ -28,11 +28,14 @@ struct ChatView: View {
                         if index == 0 || !Calendar.current.isDate(messages[index - 1].date, inSameDayAs: message.date) {
                             DayHeader(date: message.date)
                         }
+                        let first = index == 0 || !Self.sameRun(messages[index - 1], message)
+                        let last = index == messages.count - 1 || !Self.sameRun(message, messages[index + 1])
                         MessageRow(
                             message: message, target: message.replyTo.flatMap { byId[$0] },
                             latest: index == messages.count - 1, running: info?.state == .running,
-                            reply: { replyTo = $0 }, open: { reading = $0 }
+                            lastInRun: last, reply: { replyTo = $0 }, open: { reading = $0 }
                         )
+                        .padding(.top, first ? 8 : 0)
                         .id(message.id)
                     }
                     Color.clear.frame(height: 1).id("bottom")
@@ -126,6 +129,15 @@ struct ChatView: View {
         }
         .onDisappear { model.sendPresence() }
         .sensoryFeedback(.impact(weight: .light), trigger: messages.last?.id)
+    }
+}
+
+extension ChatView {
+    /// Consecutive messages from one sender, a few minutes apart, on one day.
+    static func sameRun(_ a: Message, _ b: Message) -> Bool {
+        a.from == b.from && abs(b.ts - a.ts) < 5 * 60 * 1000
+            && Calendar.current.isDate(a.date, inSameDayAs: b.date)
+            && a.format != .progress && b.format != .progress
     }
 }
 
