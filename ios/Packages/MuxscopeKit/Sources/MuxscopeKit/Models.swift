@@ -53,7 +53,9 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
 
     /// The title without the project prefix the server adds for grouped topics.
     public func title(in project: String?) -> String {
-        var title = Substring(name)
+        // Private-use icons (Nerd Font glyphs from terminal titles) have no glyph on iOS.
+        let visible = String(String.UnicodeScalarView(name.unicodeScalars.filter { !Self.isPrivateUse($0) }))
+        var title = Substring(visible.trimmingCharacters(in: .whitespaces))
         if let project, title.hasPrefix(project + " / ") {
             title = title.dropFirst(project.count + 3)
         }
@@ -63,7 +65,12 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
         {
             title = title.dropFirst(2)
         }
+        title = title.drop(while: { $0 == " " })
         return title.isEmpty ? name : String(title)
+    }
+
+    static func isPrivateUse(_ scalar: Unicode.Scalar) -> Bool {
+        (0xE000...0xF8FF).contains(scalar.value) || scalar.value >= 0xF0000
     }
 
     static func isTitleMarker(_ scalar: Unicode.Scalar) -> Bool {

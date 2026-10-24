@@ -154,6 +154,10 @@ final class AppModel {
         blobs.clear()
         state = ChatState()
         tasks = nil
+        drafts = [:]
+        collapsed = []
+        UserDefaults.standard.removeObject(forKey: Self.draftsKey)
+        UserDefaults.standard.removeObject(forKey: Self.collapsedKey)
         server = nil
         hasCredentials = false
         link = .idle
@@ -444,6 +448,41 @@ final class AppModel {
         where state.messages[ChatState.key(key)]?.contains(where: matches) == true {
             state.remove(key, where: matches)
         }
+    }
+
+    // MARK: Collapsed messages
+
+    static let collapsedKey = "collapsed"
+    static let maxCollapsed = 1_000
+    /// Messages the owner collapsed, oldest first, kept on this device.
+    private(set) var collapsed: [String] = UserDefaults.standard.array(forKey: AppModel.collapsedKey) as? [String] ?? []
+
+    func isCollapsed(_ id: String) -> Bool { collapsed.contains(id) }
+
+    func toggleCollapsed(_ id: String) {
+        if let index = collapsed.firstIndex(of: id) {
+            collapsed.remove(at: index)
+        } else {
+            collapsed.append(id)
+            if collapsed.count > Self.maxCollapsed { collapsed.removeFirst(collapsed.count - Self.maxCollapsed) }
+        }
+        UserDefaults.standard.set(collapsed, forKey: Self.collapsedKey)
+    }
+
+    // MARK: Drafts
+
+    static let draftsKey = "drafts"
+    /// Unsent text per chat, kept on this device across navigation and relaunches.
+    private(set) var drafts: [String: String] = UserDefaults.standard.dictionary(forKey: AppModel.draftsKey) as? [String: String] ?? [:]
+
+    func draft(_ topic: String?) -> String { drafts[ChatState.key(topic)] ?? "" }
+
+    func setDraft(_ text: String, for topic: String?) {
+        let key = ChatState.key(topic)
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text
+        guard drafts[key] != value else { return }
+        drafts[key] = value
+        UserDefaults.standard.set(drafts, forKey: Self.draftsKey)
     }
 
     // MARK: Reading and presence

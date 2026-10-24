@@ -71,7 +71,8 @@ final class ChatStateTests: XCTestCase {
         XCTAssertEqual(topic("✳ Native iOS app").title(in: nil), "Native iOS app")
         XCTAssertEqual(topic("muxscope / ⠐ Fix tests").title(in: "muxscope"), "Fix tests")
         XCTAssertEqual(topic("🚘AUDI: Search").title(in: nil), "🚘AUDI: Search")
-        XCTAssertEqual(topic("* ").title(in: nil), "* ")
+        XCTAssertEqual(topic("xdealer / \u{F010B} AUDI: Search").title(in: "xdealer"), "AUDI: Search")
+        XCTAssertEqual(topic("* ").title(in: nil), "*")
     }
 
     func testBlankMessagesAreDroppedAndBlankEditsRemove() {

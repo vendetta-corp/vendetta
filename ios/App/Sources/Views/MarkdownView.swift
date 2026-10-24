@@ -8,20 +8,26 @@ import UIKit
 struct MarkdownView: View {
     let text: String
     var dimQuotes = false
-    /// Show about this many characters; nil shows everything.
+    /// The excerpt length when collapsed; text this short never collapses.
     var limit: Int? = nil
+    /// Live progress keeps its newest part when collapsed.
     var tail = false
-    var more: (() -> Void)? = nil
+    var collapsed = false
+    /// Without a toggle the whole text shows and cannot collapse.
+    var toggle: (() -> Void)? = nil
 
     var body: some View {
         let rendered = RenderedMarkdown.of(text)
-        let shown = rendered.excerpt(limit: limit, tail: tail)
+        let collapsible = toggle != nil && limit.map { rendered.length > $0 + 200 } == true
+        let shown = rendered.excerpt(limit: collapsible && collapsed ? limit : nil, tail: tail)
         VStack(alignment: .leading, spacing: 8) {
-            if shown.clipped && tail { MoreButton(title: "Earlier updates", action: more) }
+            if collapsible && collapsed && tail { MoreButton(title: "Earlier updates", expand: true, action: toggle) }
             ForEach(shown.blocks) { block in
                 view(block)
             }
-            if shown.clipped && !tail { MoreButton(title: "Show more", action: more) }
+            if collapsible && !(collapsed && tail) {
+                MoreButton(title: collapsed ? "Show more" : "Show less", expand: collapsed, action: toggle)
+            }
         }
     }
 
@@ -68,14 +74,18 @@ struct MarkdownView: View {
 
 struct MoreButton: View {
     var title: String
+    var expand = true
     var action: (() -> Void)?
 
     var body: some View {
         if let action {
-            Button(action: action) {
+            Button {
+                Haptics.select()
+                withAnimation(.snappy) { action() }
+            } label: {
                 HStack(spacing: 4) {
                     Text(title)
-                    Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+                    Image(systemName: expand ? "chevron.down" : "chevron.up").font(.caption.weight(.semibold))
                 }
                 .font(.subheadline.weight(.semibold))
             }
@@ -100,7 +110,7 @@ final class RenderedMarkdown {
         case code(language: String?, code: String, highlighted: AttributedString)
         case quote(AttributedString)
         case list([Item])
-        case table(header: [String], rows: [[String]])
+        case table(header: [AttributedString], rows: [[AttributedString]])
         case rule
     }
 
@@ -117,6 +127,7 @@ final class RenderedMarkdown {
     }
 
     let blocks: [Block]
+    var length: Int { blocks.reduce(0) { $0 + $1.length } }
     private static let cache: NSCache<NSString, RenderedMarkdown> = {
         let cache = NSCache<NSString, RenderedMarkdown>()
         cache.countLimit = 400
@@ -150,7 +161,8 @@ final class RenderedMarkdown {
                     length: items.reduce(0) { $0 + $1.text.count })
             case .table(let header, let rows):
                 return Block(
-                    id: index, kind: .table(header: header, rows: rows),
+                    id: index,
+                    kind: .table(header: header.map(Self.inline), rows: rows.map { $0.map(Self.inline) }),
                     length: rows.reduce(header.joined().count) { $0 + $1.joined().count })
             case .rule:
                 return Block(id: index, kind: .rule, length: 1)
@@ -312,8 +324,8 @@ enum Highlighter {
 }
 
 struct TableBlock: View {
-    let header: [String]
-    let rows: [[String]]
+    let header: [AttributedString]
+    let rows: [[AttributedString]]
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
