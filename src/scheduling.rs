@@ -209,6 +209,9 @@ struct State {
     records: Vec<Record>,
     #[serde(default)]
     history: Vec<History>,
+    /// Pruned hub schedule IDs the hub still wants; they must not be recreated.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    retired: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -429,7 +432,7 @@ fn validate_id(id: &str) -> Result<()> {
     Ok(())
 }
 
-fn parse_at(value: &str) -> Result<chrono::DateTime<Utc>> {
+pub(crate) fn parse_at(value: &str) -> Result<chrono::DateTime<Utc>> {
     // Reject even zero-valued fractional notation rather than rounding it.
     ensure!(
         !value.contains(['.', ',']),
@@ -1009,6 +1012,11 @@ fn reconcile_hub(state: &mut State, desired: Vec<Schedule>, now: i64) -> Result<
     for schedule in &desired {
         validate(schedule)?;
     }
+    state.retired.retain(|id| wanted.contains(id));
+    let desired: Vec<_> = desired
+        .into_iter()
+        .filter(|schedule| !state.retired.contains(&schedule.id))
+        .collect();
     for record in &mut state.records {
         if record.schedule.hub.is_some() && !wanted.contains(&record.schedule.id) {
             record.schedule.enabled = false;
@@ -1047,6 +1055,58 @@ fn reconcile_hub(state: &mut State, desired: Vec<Schedule>, now: i64) -> Result<
             last_outcome: None,
             recovery_needed: false,
         });
+    }
+    Ok(())
+}
+
+/// Whether a one-time schedule is consumed and has nothing left to reconcile.
+fn prunable(record: &Record) -> bool {
+    record.schedule.at.is_some()
+        && record.schedule.at == record.last_claimed_at
+        && !record.recovery_needed
+        && record.schedule.hub.as_ref().is_none_or(|hub| {
+            hub.kind != "reminder"
+                || (hub.acknowledged
+                    && matches!(hub.delivery.as_deref(), Some("delivered" | "suppressed")))
+        })
+}
+
+/// Remove all but the newest `keep` completed one-time schedules.
+fn prune_finished(state: &mut State, keep: usize) -> bool {
+    let mut finished: Vec<(chrono::DateTime<Utc>, String)> = state
+        .records
+        .iter()
+        .filter(|record| prunable(record))
+        .filter_map(|record| {
+            let at = parse_at(record.schedule.at.as_deref()?).ok()?;
+            Some((at, record.schedule.id.clone()))
+        })
+        .collect();
+    if finished.len() <= keep {
+        return false;
+    }
+    finished.sort_by(|a, b| b.cmp(a));
+    let removed: std::collections::HashSet<_> = finished
+        .split_off(keep)
+        .into_iter()
+        .map(|(_, id)| id)
+        .collect();
+    for record in &state.records {
+        if record.schedule.hub.is_some() && removed.contains(&record.schedule.id) {
+            state.retired.push(record.schedule.id.clone());
+        }
+    }
+    state
+        .records
+        .retain(|record| !removed.contains(&record.schedule.id));
+    true
+}
+
+fn prune(paths: &Paths, keep: usize) -> Result<()> {
+    let _lock = paths.lock("state.lock")?;
+    let mut state = paths.state()?;
+    if prune_finished(&mut state, keep) {
+        paths.save("state.json", &state)?;
     }
     Ok(())
 }
@@ -1430,6 +1490,12 @@ fn run(paths: &Paths, socket: &Path, startup_id: Option<String>) -> Result<()> {
             // Check additions each second without replaying intervening cron minutes.
             let minute = now.div_euclid(60);
             execute(paths, socket, None, now, None, last_minute != Some(minute))?;
+            if last_minute != Some(minute) {
+                match crate::personal_hub::load_config() {
+                    Ok(config) => prune(paths, config.schedules.keep_finished)?,
+                    Err(error) => eprintln!("Schedule cleanup skipped: {error:#}"),
+                }
+            }
             last_minute = Some(minute);
             last_second = Some(now);
         }
@@ -1751,6 +1817,72 @@ mod tests {
     }
 
     #[test]
+    fn pruning_keeps_newest_finished_and_never_revives_or_drops_open_work() {
+        let (_root, paths) = setup();
+        let mut state = paths.state().unwrap();
+        let base = state.records[0].schedule.clone();
+        let done = |state: &mut State, key: &str, at: &str| {
+            let mut schedule = managed(&base, key);
+            schedule.at = Some(at.into());
+            let hub = schedule.hub.as_mut().unwrap();
+            hub.delivery = Some("delivered".into());
+            hub.acknowledged = true;
+            schedule.enabled = false;
+            state.records.push(Record {
+                schedule,
+                created_minute: 0,
+                last_claimed_minute: None,
+                last_claimed_at: Some(at.into()),
+                last_outcome: None,
+                recovery_needed: false,
+            });
+        };
+        done(&mut state, "old", "1970-01-01T01:00:00Z");
+        done(&mut state, "middle", "1970-01-01T02:00:00Z");
+        done(&mut state, "new", "1970-01-01T03:00:00Z");
+        // Unacknowledged receipts and recovery blocks are not finished.
+        done(&mut state, "receipt", "1970-01-01T00:10:00Z");
+        state.records[4].schedule.hub.as_mut().unwrap().delivery = Some("submitted".into());
+        done(&mut state, "recovery", "1970-01-01T00:20:00Z");
+        state.records[5].recovery_needed = true;
+        let ids: Vec<_> = state
+            .records
+            .iter()
+            .map(|r| r.schedule.id.clone())
+            .collect();
+
+        assert!(!prune_finished(&mut state, 3));
+        assert!(prune_finished(&mut state, 1));
+        let kept: Vec<_> = state
+            .records
+            .iter()
+            .map(|r| r.schedule.id.clone())
+            .collect();
+        assert_eq!(
+            kept,
+            [
+                ids[0].clone(),
+                ids[3].clone(),
+                ids[4].clone(),
+                ids[5].clone()
+            ]
+        );
+        assert_eq!(state.retired, [ids[1].clone(), ids[2].clone()]);
+
+        // A still-desired pruned intent stays gone; its tombstone ends with the intent.
+        let old = managed(&base, "old");
+        reconcile_hub(&mut state, vec![old.clone()], 9000).unwrap();
+        assert!(!state.records.iter().any(|r| r.schedule.id == old.id));
+        assert_eq!(state.retired, [ids[1].clone()]);
+        reconcile_hub(&mut state, vec![], 9001).unwrap();
+        assert!(state.retired.is_empty());
+
+        paths.save("state.json", &state).unwrap();
+        prune(&paths, 0).unwrap();
+        assert_eq!(paths.state().unwrap().records.len(), 3);
+    }
+
+    #[test]
     fn hub_submission_is_not_delivery_and_suppression_does_not_block_unrelated_work() {
         for (suppressed, expected) in [(false, "submitted"), (true, "suppressed")] {
             let (_root, paths) = setup();
@@ -1885,6 +2017,7 @@ mod tests {
                         recovery_needed: false,
                     }],
                     history: vec![],
+                    retired: vec![],
                 },
             )
             .unwrap();

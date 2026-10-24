@@ -624,6 +624,23 @@ fn tail_fitting(text: &str, width: usize) -> &str {
     }
     &text[start..]
 }
+fn completed(record: &Record) -> bool {
+    record.schedule.at.is_some() && record.schedule.at == record.last_claimed_at
+}
+
+/// One-time schedules that will not run again: completed, or paused past their time.
+pub(crate) fn finished(record: &Record, now: chrono::DateTime<chrono::Utc>) -> bool {
+    !record.recovery_needed
+        && (completed(record)
+            || (!record.schedule.enabled
+                && record
+                    .schedule
+                    .at
+                    .as_deref()
+                    .and_then(|at| scheduling::parse_at(at).ok())
+                    .is_some_and(|at| at <= now)))
+}
+
 pub(crate) fn row_label(record: &Record) -> String {
     format!(
         "{} {} · {}{} · {} · {}",
@@ -646,7 +663,7 @@ pub(crate) fn row_label(record: &Record) -> String {
         },
         if record.recovery_needed {
             "RECOVERY"
-        } else if record.schedule.at.is_some() && record.schedule.at == record.last_claimed_at {
+        } else if completed(record) {
             "completed"
         } else if record.schedule.enabled {
             "enabled"

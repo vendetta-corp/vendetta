@@ -563,6 +563,10 @@ submitted, not that the task is done.
 - **`s`** creates a schedule for the selection.
 - Schedules appear as `cron` or `once` rows under their project; **Enter** on one
   opens a menu for edit, history, enable/pause, run now, recovery, and the worker.
+- Completed one-time schedules, and paused ones past their time, fold under a
+  **Past schedules** row; **Enter** or **Right** expands it, and search opens it.
+  The scheduler keeps the newest `[schedules] keep_finished` completed ones
+  (default 20) and removes older ones; their history stays.
 - The timing field takes `0 9 * * * Europe/Athens` or `at 2027-01-15T09:00:00+02:00`.
 
 ## Master agent and MCP

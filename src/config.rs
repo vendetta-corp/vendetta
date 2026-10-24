@@ -24,6 +24,7 @@ pub struct Config {
     pub master: muxscope_protocol::Master,
     pub plugins: std::collections::BTreeMap<String, crate::plugins::Plugin>,
     pub personal_hub: crate::personal_hub::Settings,
+    pub schedules: Schedules,
     pub(crate) harnesses: crate::harnesses::Settings,
     pub(crate) launch: crate::terminal::Settings,
 }
@@ -142,6 +143,19 @@ impl Default for Preview {
 
 #[derive(Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
+pub struct Schedules {
+    /// Completed one-time schedules kept for browsing; older ones are removed.
+    pub keep_finished: usize,
+}
+
+impl Default for Schedules {
+    fn default() -> Self {
+        Self { keep_finished: 20 }
+    }
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct History {
     pub enabled: bool,
     pub height_percent: u16,
@@ -228,6 +242,7 @@ impl Default for Config {
             master: muxscope_protocol::Master::default(),
             plugins: std::collections::BTreeMap::new(),
             personal_hub: crate::personal_hub::Settings::default(),
+            schedules: Schedules::default(),
             harnesses: crate::harnesses::Settings::default(),
             launch: crate::terminal::Settings::default(),
         }
@@ -286,6 +301,10 @@ impl Config {
         ensure!(
             (1..=2000).contains(&config.history.max_entries),
             "history.max_entries must be 1..2000"
+        );
+        ensure!(
+            config.schedules.keep_finished <= 1000,
+            "schedules.keep_finished must be 0..1000"
         );
         ensure!(
             config.compact.width_threshold >= 35,
