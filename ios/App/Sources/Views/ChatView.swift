@@ -109,13 +109,24 @@ struct ChatView: View {
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 VStack(spacing: 0) {
+                    if let current = model.speaker.current, current.topic == topic, model.voiceMode == nil {
+                        ListenBar(text: current.text)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
                     if running {
                         WorkingBar(plan: status?.footer)
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
-                    Composer(topic: topic, replyTo: $replyTo)
+                    if let voice = model.voiceMode, voice.topic == topic {
+                        VoiceModeBar(voice: voice)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    } else {
+                        Composer(topic: topic, replyTo: $replyTo)
+                    }
                 }
                 .animation(.snappy, value: running)
+                .animation(.snappy, value: model.speaker.current?.id)
+                .animation(.snappy, value: model.voiceMode?.topic)
             }
         }
         .sheet(item: $reading) { MessageReader(message: $0) }
@@ -144,6 +155,9 @@ struct ChatView: View {
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
+                    Button { model.startVoiceMode(topic: topic) } label: {
+                        Label("Voice Mode", systemImage: "waveform")
+                    }
                     QuickActions(topic: topic, state: info?.state ?? .unknown)
                     Button { photos = true } label: { Label("Photos", systemImage: "photo.on.rectangle") }
                     if topic == nil {
@@ -332,5 +346,130 @@ struct WorkingBar: View {
         .padding(.vertical, 8)
         .background(.bar)
         .overlay(alignment: .top) { Divider() }
+    }
+}
+
+/// Controls for the response being read aloud.
+struct ListenBar: View {
+    @Environment(AppModel.self) private var model
+    let text: String
+
+    var body: some View {
+        let speaker = model.speaker
+        VStack(spacing: 8) {
+            HStack(spacing: 12) {
+                Image(systemName: "speaker.wave.2.fill").foregroundStyle(.tint)
+                Text(text).font(.subheadline).lineLimit(1).foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+            }
+            ProgressView(value: speaker.progress).tint(.accentColor)
+            HStack {
+                Button { speaker.replay() } label: { Image(systemName: "gobackward") }
+                    .accessibilityLabel("Play from the start")
+                Spacer()
+                Button { speaker.togglePause() } label: {
+                    Image(systemName: speaker.paused ? "play.fill" : "pause.fill").font(.title2)
+                }
+                .accessibilityLabel(speaker.paused ? "Play" : "Pause")
+                Spacer()
+                Button { speaker.cycleRate() } label: {
+                    Text(speaker.rate == 1 ? "1×" : String(format: "%g×", speaker.rate))
+                        .font(.subheadline.weight(.semibold).monospacedDigit())
+                }
+                .accessibilityLabel("Speed \(String(format: "%g", speaker.rate)) times")
+                Spacer()
+                Button { speaker.stop() } label: { Image(systemName: "xmark") }
+                    .accessibilityLabel("Stop")
+            }
+            .buttonStyle(.borderless)
+            .frame(minHeight: 44)
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 10)
+        .background(.bar)
+        .overlay(alignment: .top) { Divider() }
+        .accessibilityIdentifier("listen-bar")
+    }
+}
+
+/// Talking with the agent instead of typing: an orb that follows your voice,
+/// what is happening now, and controls to pause or leave.
+struct VoiceModeBar: View {
+    @Environment(AppModel.self) private var model
+    let voice: VoiceMode
+
+    var body: some View {
+        VStack(spacing: 14) {
+            Button { voice.tap() } label: {
+                ZStack {
+                    Circle()
+                        .fill(color.opacity(0.18))
+                        .frame(width: 112, height: 112)
+                        .scaleEffect(voice.phase == .listening ? 1 + CGFloat(voice.recorder.level) * 0.35 : 1)
+                        .animation(.easeOut(duration: 0.12), value: voice.recorder.level)
+                    Circle().fill(color.gradient).frame(width: 76, height: 76)
+                    Image(systemName: symbol).font(.system(size: 30, weight: .semibold)).foregroundStyle(.white)
+                        .contentTransition(.symbolEffect(.replace))
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(status)
+            .accessibilityHint(hint)
+            .accessibilityIdentifier("voice-orb")
+            Text(status).font(.headline)
+            Text(hint).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            Button(role: .destructive) {
+                Haptics.select()
+                model.endVoiceMode()
+            } label: {
+                Label("End Voice Mode", systemImage: "xmark.circle.fill")
+            }
+            .buttonStyle(.bordered)
+            .accessibilityIdentifier("voice-end")
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 18)
+        .background(.bar)
+        .overlay(alignment: .top) { Divider() }
+        .animation(.snappy, value: voice.phase)
+    }
+
+    private var color: Color {
+        switch voice.phase {
+        case .listening: return voice.heard ? .red : .accentColor
+        case .speaking: return .green
+        case .needsScreen: return .orange
+        default: return .gray
+        }
+    }
+
+    private var symbol: String {
+        switch voice.phase {
+        case .listening: return "mic.fill"
+        case .sending, .waiting: return "ellipsis"
+        case .speaking: return "speaker.wave.2.fill"
+        case .paused: return "mic.slash.fill"
+        case .needsScreen: return "hand.raised.fill"
+        }
+    }
+
+    private var status: String {
+        switch voice.phase {
+        case .listening: return voice.heard ? "Listening…" : "Speak now"
+        case .sending: return "Sending"
+        case .waiting: return "The agent is working"
+        case .speaking: return "The agent is speaking"
+        case .paused: return "Paused"
+        case .needsScreen: return "The agent needs you on screen"
+        }
+    }
+
+    private var hint: String {
+        switch voice.phase {
+        case .listening: return "Pause when you're done; it sends by itself. Tap to pause."
+        case .speaking: return "Tap to interrupt and speak."
+        case .paused, .needsScreen: return "Tap to listen again."
+        case .sending, .waiting: return "Its reply will be read aloud."
+        }
     }
 }

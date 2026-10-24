@@ -140,6 +140,28 @@ final class ParsingTests: XCTestCase {
         XCTAssertEqual(plain.displayed, [plain])
     }
 
+    func testSpeakableTextIsTheResponseAlone() {
+        let markdown = """
+            ## Done
+
+            The **retry** helper raced the [lease timer](https://example.com/x). See https://example.com/log
+            > thinking aloud
+            ```rust
+            fn main() {}
+            ```
+            | a | b |
+            |---|---|
+            | 1 | 2 |
+            - Fixed `retry_policy`
+            - Added a test
+
+            ⏺ Bash(cargo test)
+            """
+        XCTAssertEqual(
+            Speakable.text(markdown),
+            "Done. The retry helper raced the lease timer. See link. Fixed retry_policy. Added a test.")
+    }
+
     func testUnterminatedFenceStillRenders() {
         XCTAssertEqual(Markdown.blocks("```\ncode"), [.code(language: nil, text: "code")])
     }
