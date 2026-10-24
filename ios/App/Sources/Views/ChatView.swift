@@ -30,10 +30,9 @@ struct ChatView: View {
         let running = info?.state == .running
         let expanded = all[start...].flatMap(\.displayed)
         // A finished turn's empty status says nothing; a running one shows it is working.
-        let messages = Message.groupingImages(
-            expanded.enumerated()
-                .filter { index, message in !message.isBareStatus || (running && index == expanded.count - 1) }
-                .map(\.element))
+        // A turn's working state and plan live in a bar above the composer, not in the list.
+        let status = running ? expanded.last(where: \.isStatus) : nil
+        let messages = Message.groupingImages(expanded.filter { !$0.isStatus })
         ScrollViewReader { proxy in
             ScrollView {
                 // Eager, not lazy: exact heights keep the bottom anchor where it belongs.
@@ -109,7 +108,14 @@ struct ChatView: View {
                 }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                Composer(topic: topic, replyTo: $replyTo)
+                VStack(spacing: 0) {
+                    if running {
+                        WorkingBar(plan: status?.footer)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+                    Composer(topic: topic, replyTo: $replyTo)
+                }
+                .animation(.snappy, value: running)
             }
         }
         .sheet(item: $reading) { MessageReader(message: $0) }
@@ -265,5 +271,66 @@ struct ApprovalBanner: View {
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("approval-banner")
         .onAppear { Haptics.attention() }
+    }
+}
+
+/// The agent's working state above the composer: one line with the plan's
+/// progress, expanding to the whole plan. The choice is remembered.
+struct WorkingBar: View {
+    var plan: Styled?
+    @AppStorage("workingBarExpanded") private var expanded = false
+
+    var body: some View {
+        let summary = plan.flatMap { PlanSummary($0.text) }
+        VStack(alignment: .leading, spacing: 10) {
+            Button {
+                Haptics.select()
+                withAnimation(.snappy) { expanded.toggle() }
+            } label: {
+                HStack(spacing: 8) {
+                    WorkingDots()
+                    Text("Working").font(.subheadline.weight(.semibold)).foregroundStyle(.tint)
+                    if let summary, !summary.items.isEmpty {
+                        Text("\(summary.done)/\(summary.items.count)")
+                            .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                        if let current = summary.items.first(where: { $0.status == .active })
+                            ?? summary.items.first(where: { $0.status == .pending })
+                        {
+                            Text(current.title).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                    if plan != nil {
+                        Image(systemName: "chevron.up")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .rotationEffect(.degrees(expanded ? 180 : 0))
+                    }
+                }
+                .frame(minHeight: 28)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(plan == nil)
+            .accessibilityHint(plan == nil ? "" : expanded ? "Hides the plan" : "Shows the plan")
+            .accessibilityIdentifier("working-bar")
+            if expanded, let plan {
+                ScrollView {
+                    if let summary {
+                        PlanView(plan: summary)
+                    } else {
+                        Text(styled(plan.text, bold: plan.bold)).font(.callout)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+                .frame(maxHeight: 260)
+                .fixedSize(horizontal: false, vertical: true)
+                .transition(.opacity.combined(with: .move(edge: .bottom)))
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(.bar)
+        .overlay(alignment: .top) { Divider() }
     }
 }

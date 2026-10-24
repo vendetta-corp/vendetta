@@ -248,8 +248,8 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
         return grouped
     }
 
-    /// A progress status with nothing left to show once its turn is over.
-    public var isBareStatus: Bool { format == .progress && text.isEmpty && footer == nil }
+    /// The status and plan that remain of progress once its responses are shown.
+    public var isStatus: Bool { format == .progress && text.isEmpty }
 
     public init(
         id: String, topic: String?, from: Sender, ts: Int64, kind: MessageKind = .text,

@@ -133,7 +133,8 @@ final class ParsingTests: XCTestCase {
         XCTAssertEqual(shown[0].format, .markdown)
         XCTAssertNil(shown[0].footer)
         XCTAssertEqual(shown[2].footer?.text, "Todo")
-        XCTAssertFalse(shown[2].isBareStatus)
+        XCTAssertTrue(shown[2].isStatus)
+        XCTAssertFalse(shown[0].isStatus)
         var plain = progress
         plain.text = "No markers"
         XCTAssertEqual(plain.displayed, [plain])
