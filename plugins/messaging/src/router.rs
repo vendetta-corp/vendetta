@@ -6029,7 +6029,7 @@ fn strip_reminder_marker<'a>(text: &'a str, associated_key: Option<&str>) -> &'a
 }
 
 /// Validate the whole canonical snapshot before displaying any task.
-fn personal_projection(snapshot: Result<Value>) -> super::StyledText {
+pub(crate) fn personal_projection(snapshot: Result<Value>) -> super::StyledText {
     use chrono::Datelike;
 
     #[derive(Deserialize)]
