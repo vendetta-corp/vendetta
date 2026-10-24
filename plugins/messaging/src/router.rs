@@ -15422,9 +15422,10 @@ mod tests {
             uncertain: true,
         });
         router.save().unwrap();
+        // Progress goes out as tracked sends and edits; approval notices are plain sends.
         let before = {
             let h = harness.lock();
-            (h.send_attempts, h.edits.len())
+            (h.tracked.len(), h.edits.len())
         };
         // While the turn runs or waits for approval, the receipt stays uncertain
         // and nothing is replayed.
@@ -15437,7 +15438,7 @@ mod tests {
         assert!(router.state.topics[0].running.is_none());
         router.tick().unwrap();
         let h = harness.lock();
-        assert_eq!((h.send_attempts, h.edits.len()), before);
+        assert_eq!((h.tracked.len(), h.edits.len()), before);
     }
 
     #[test]
