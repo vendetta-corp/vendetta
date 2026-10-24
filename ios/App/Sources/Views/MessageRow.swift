@@ -47,7 +47,26 @@ struct MessageRow: View {
                 }
                 if lastInRun { footer }
             }
-            if !owner { Spacer(minLength: 32) }
+            if !owner {
+                // Beside the message being read aloud: a spinner while its
+                // voice is prepared, then a live waveform.
+                if model.speaker.isSpeaking(message.id) {
+                    Group {
+                        if model.speaker.loading {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Image(systemName: "waveform")
+                                .foregroundStyle(.tint)
+                                .symbolEffect(.variableColor.iterative, isActive: !model.speaker.paused)
+                        }
+                    }
+                    .padding(.leading, 6)
+                    .padding(.bottom, lastInRun ? 22 : 6)
+                    .transition(.scale.combined(with: .opacity))
+                    .accessibilityLabel(model.speaker.loading ? "Preparing to read aloud" : "Reading aloud")
+                }
+                Spacer(minLength: 32)
+            }
         }
         .contextMenu {
             Button { reply(message) } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") }
