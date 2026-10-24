@@ -53,10 +53,21 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
 
     /// The title without the project prefix the server adds for grouped topics.
     public func title(in project: String?) -> String {
-        if let project, name.hasPrefix(project + " / ") {
-            return String(name.dropFirst(project.count + 3))
+        var title = Substring(name)
+        if let project, title.hasPrefix(project + " / ") {
+            title = title.dropFirst(project.count + 3)
         }
-        return name
+        // Provider terminal-title markers (Claude's ✳ and spinner frames) are not part of the name.
+        while let first = title.unicodeScalars.first, Self.isTitleMarker(first),
+            title.dropFirst().first == " "
+        {
+            title = title.dropFirst(2)
+        }
+        return title.isEmpty ? name : String(title)
+    }
+
+    static func isTitleMarker(_ scalar: Unicode.Scalar) -> Bool {
+        (0x2800...0x28FF).contains(scalar.value) || "✳✱✶✻✽*·•".unicodeScalars.contains(scalar)
     }
 
     init?(json: JSON) {
