@@ -303,10 +303,13 @@ struct WorkingBar: View {
             } label: {
                 HStack(spacing: 8) {
                     WorkingDots()
+                    // The words never break; the current step gives way first.
                     Text("Working").font(.subheadline.weight(.semibold)).foregroundStyle(.tint)
+                        .fixedSize()
                     if let summary, !summary.items.isEmpty {
                         Text("\(summary.done)/\(summary.items.count)")
                             .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                            .fixedSize()
                         if let current = summary.items.first(where: { $0.status == .active })
                             ?? summary.items.first(where: { $0.status == .pending })
                         {
