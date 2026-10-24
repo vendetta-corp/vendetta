@@ -617,9 +617,16 @@ final class AppModel {
 
     /// Sends one request and waits for its own reply.
     func request(_ kind: String, _ action: String, _ args: JSON = .null, timeout: Double = 45) async -> RequestOutcome {
-        let id = UUID().uuidString
-        var frame: [String: JSON] = ["type": .string(kind), "request": .string(id), "action": .string(action)]
+        var frame: [String: JSON] = ["type": .string(kind), "action": .string(action)]
         if args != .null { frame["args"] = args }
+        return await request(frame, timeout: timeout)
+    }
+
+    /// Sends a frame under a fresh request ID and waits for its own reply.
+    func request(_ fields: [String: JSON], timeout: Double = 45) async -> RequestOutcome {
+        let id = UUID().uuidString
+        var frame = fields
+        frame["request"] = .string(id)
         return await withCheckedContinuation { continuation in
             requests[id] = continuation
             let sent = send(.object(frame))
@@ -672,6 +679,35 @@ final class AppModel {
         }
         refreshSchedules()
         return outcome
+    }
+
+    // MARK: Queued messages
+
+    /// One change to a chat's queue; the server's `queue` event updates the view.
+    @discardableResult
+    func queue(_ action: String, topic: String, id: String? = nil, text: String? = nil, index: Int? = nil) async -> Bool {
+        var frame: [String: JSON] = ["type": "queue", "action": .string(action), "topic": .string(topic)]
+        if let id { frame["id"] = .string(id) }
+        if let text { frame["text"] = .string(text) }
+        if let index { frame["index"] = .number(Double(index)) }
+        switch await request(frame) {
+        case .done:
+            return true
+        case .failed(let message), .uncertain(let message):
+            Haptics.error()
+            toast = Toast(text: message, isError: true)
+            return false
+        }
+    }
+
+    /// Queues messages a server restart dropped again, or forgets them.
+    func restoreDropped(_ topic: String, queue again: Bool) {
+        let items = state.droppedQueues.removeValue(forKey: topic) ?? []
+        scheduleSave()
+        guard again else { return }
+        Task {
+            for item in items { await queue("add", topic: topic, text: item.text) }
+        }
     }
 
     // MARK: Personal tasks

@@ -16,6 +16,8 @@ struct Composer: View {
     @State private var recorder = VoiceRecorder()
     @State private var cancelRecording = false
     @FocusState private var focused: Bool
+    /// Sends go to the chat's queue, for after the agent's turn.
+    @State private var queueMode = false
     /// Icons stop growing before they crowd out the text.
     @ScaledMetric(relativeTo: .title) private var iconSize: CGFloat = 28
 
@@ -61,6 +63,12 @@ struct Composer: View {
                             Button { showCamera = true } label: { Label("Camera", systemImage: "camera") }
                         }
                         Button { showFiles = true } label: { Label("File", systemImage: "doc") }
+                        if topic != nil {
+                            Divider()
+                            Toggle(isOn: $queueMode) {
+                                Label("Queue Mode", systemImage: "text.line.last.and.arrowtriangle.forward")
+                            }
+                        }
                     } label: {
                         Image(systemName: "plus.circle.fill")
                             .font(.system(size: min(iconSize, 40)))
@@ -80,14 +88,22 @@ struct Composer: View {
                         .accessibilityIdentifier("composer")
                 }
                 if canSend && !recorder.active {
-                    Button(action: send) {
-                        Image(systemName: "arrow.up.circle.fill")
+                    Button(action: queueMode && attachments.isEmpty ? enqueue : send) {
+                        Image(systemName: queueMode && attachments.isEmpty ? "clock.arrow.circlepath" : "arrow.up.circle.fill")
                             .font(.system(size: min(iconSize * 1.25, 50)))
                             .frame(minWidth: 44, minHeight: 44)
                             .contentShape(Rectangle())
                     }
-                    .accessibilityLabel("Send")
+                    .accessibilityLabel(queueMode && attachments.isEmpty ? "Add to Queue" : "Send")
                     .accessibilityIdentifier("send")
+                    .contextMenu {
+                        if topic != nil && attachments.isEmpty {
+                            Button(action: send) { Label("Send Now", systemImage: "arrow.up.circle") }
+                            Button(action: enqueue) {
+                                Label("Add to Queue", systemImage: "clock.arrow.circlepath")
+                            }
+                        }
+                    }
                     .transition(.scale.combined(with: .opacity))
                 } else {
                     VoiceButton(recorder: recorder, cancelling: $cancelRecording) { note in
@@ -136,7 +152,22 @@ struct Composer: View {
 
     private var placeholder: String {
         if replyTo?.replyPrompt == true { return "Your answer" }
+        if queueMode { return "Queue for after this turn" }
         return topic == nil ? "Message Muxscope" : "Message"
+    }
+
+    /// Adds the text to the chat's queue; it goes once the agent's turn ends.
+    private func enqueue() {
+        guard let topic else { return }
+        let queued = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !queued.isEmpty else { return }
+        Haptics.send()
+        text = ""
+        Task {
+            if await model.queue("add", topic: topic, text: queued) == false {
+                text = queued
+            }
+        }
     }
 
     private func send() {
