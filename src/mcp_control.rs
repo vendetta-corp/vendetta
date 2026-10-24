@@ -206,6 +206,18 @@ struct ReadFinal {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct ReadHistory {
+    id: String,
+    #[serde(default = "default_history_limit")]
+    limit: usize,
+}
+
+fn default_history_limit() -> usize {
+    mcp_messages::MAX_HISTORY_ENTRIES
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ProcessReplaced {
     previous: String,
     current: String,
@@ -1100,6 +1112,13 @@ impl Control {
             "read_final" => {
                 let args: ReadFinal = serde_json::from_value(arguments)?;
                 Ok(json!({"text":mcp_messages::read_final(&args.reference)?}))
+            }
+            "read_agent_history" => {
+                let args: ReadHistory = serde_json::from_value(arguments)?;
+                let (provider, session_id, _, hint) = self.message_target(&args.id)?;
+                let entries =
+                    mcp_messages::history(&provider, &session_id, hint.as_deref(), args.limit)?;
+                Ok(json!({"supported":entries.is_some(),"messages":entries.unwrap_or_default()}))
             }
             "process_replaced" => {
                 let args: ProcessReplaced = serde_json::from_value(arguments)?;
