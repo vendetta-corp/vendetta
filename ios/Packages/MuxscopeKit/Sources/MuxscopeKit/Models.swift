@@ -219,6 +219,35 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
         return shown
     }
 
+    /// Images alone, with nothing else to show.
+    public var isImagesOnly: Bool {
+        (kind == .image || kind == .album) && text.isEmpty && buttons.isEmpty && replyTo == nil
+            && !images.isEmpty && images.count == blobs.count
+    }
+
+    public var images: [Blob] { blobs.filter { $0.mime.hasPrefix("image/") } }
+
+    /// Runs of image-only messages from one sender become one album, so
+    /// photos sent one after another share a single block. Anything else in
+    /// between starts a new block.
+    public static func groupingImages(_ messages: [Message]) -> [Message] {
+        var grouped: [Message] = []
+        for message in messages {
+            if message.isImagesOnly, let last = grouped.last, last.isImagesOnly, last.from == message.from,
+                last.delivery == nil, message.delivery == nil
+            {
+                var album = last
+                album.kind = .album
+                album.blobs += message.blobs
+                album.ts = message.ts
+                grouped[grouped.count - 1] = album
+            } else {
+                grouped.append(message)
+            }
+        }
+        return grouped
+    }
+
     /// A progress status with nothing left to show once its turn is over.
     public var isBareStatus: Bool { format == .progress && text.isEmpty && footer == nil }
 
