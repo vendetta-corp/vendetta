@@ -428,6 +428,15 @@ struct VoiceModeBar: View {
             .accessibilityIdentifier("voice-orb")
             Text(status).font(.headline)
             Text(hint).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            if voice.phase == .listening {
+                Button {
+                    voice.sendNow()
+                } label: {
+                    Label("Send Now", systemImage: "arrow.up.circle.fill")
+                }
+                .buttonStyle(.borderedProminent)
+                .accessibilityIdentifier("voice-send")
+            }
             Button(role: .destructive) {
                 Haptics.select()
                 model.endVoiceMode()
@@ -476,7 +485,10 @@ struct VoiceModeBar: View {
 
     private var hint: String {
         switch voice.phase {
-        case .listening: return "Pause when you're done; it sends by itself. Tap to pause."
+        case .listening:
+            return voice.heard
+                ? "Pause when you're done, or tap to send now."
+                : "Start talking. Tap to pause listening."
         case .speaking: return "Tap to interrupt and speak."
         case .paused, .needsScreen: return "Tap to listen again."
         case .sending, .waiting: return "Its reply will be read aloud."
