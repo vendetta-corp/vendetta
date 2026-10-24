@@ -162,6 +162,13 @@ final class ParsingTests: XCTestCase {
             "Done. The retry helper raced the lease timer. See link. Fixed retry_policy. Added a test.")
     }
 
+    func testMessageLinksAreFoundOnceInOrder() {
+        let message = Message(
+            id: "1", topic: "t", from: .agent, ts: 0,
+            text: "See [the page](https://ipa.example.dev/a.html) and https://ipa.example.dev/a.html, or https://x.dev/b. Not file:///tmp/c.html")
+        XCTAssertEqual(message.links.map(\.absoluteString), ["https://ipa.example.dev/a.html", "https://x.dev/b"])
+    }
+
     func testUnterminatedFenceStillRenders() {
         XCTAssertEqual(Markdown.blocks("```\ncode"), [.code(language: nil, text: "code")])
     }

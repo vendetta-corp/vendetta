@@ -76,6 +76,19 @@ struct MessageRow: View {
             if !message.text.isEmpty {
                 Button { open(message) } label: { Label("Open in Reader", systemImage: "doc.text.magnifyingglass") }
                 Button { UIPasteboard.general.string = message.text } label: { Label("Copy", systemImage: "doc.on.doc") }
+                // Holding a link opens this menu, so its links can be copied here.
+                let links = message.links
+                if links.count == 1, let link = links.first {
+                    Button { UIPasteboard.general.url = link } label: { Label("Copy Link", systemImage: "link") }
+                } else if links.count > 1 {
+                    Menu {
+                        ForEach(links, id: \.self) { link in
+                            Button(link.absoluteString) { UIPasteboard.general.url = link }
+                        }
+                    } label: {
+                        Label("Copy Link", systemImage: "link")
+                    }
+                }
                 ShareLink(item: message.text) { Label("Share", systemImage: "square.and.arrow.up") }
             }
             if message.delivery == .failed {
