@@ -1248,6 +1248,12 @@ impl Router {
         masters.next().is_none() && master.destination.as_ref() == Some(destination)
     }
 
+    /// Whether Master's messages carry the personal task list. The app shows
+    /// tasks on their own screen, so its messages do not.
+    fn lists_tasks(&self, destination: &Destination) -> bool {
+        self.transport.platform() != "app" && self.personal_destination(destination)
+    }
+
     fn personal_footer(&self) -> super::StyledText {
         assert!(self.personal_hub, "configured hub");
         personal_projection(self.control.call("hub_projection", json!({})))
@@ -1996,7 +2002,7 @@ impl Router {
 
     fn notice_parts(&mut self, destination: &Destination, parts: &[super::Rendered]) -> Result<()> {
         let footer = self
-            .personal_destination(destination)
+            .lists_tasks(destination)
             .then(|| self.personal_footer());
         let extra = footer
             .as_ref()
@@ -2201,7 +2207,7 @@ impl Router {
         {
             return Ok(());
         }
-        let footer = if personal {
+        let footer = if personal && self.transport.platform() != "app" {
             Some(self.personal_footer())
         } else {
             live.todos.as_ref().map(TodoPlan::footer)
@@ -5923,7 +5929,7 @@ impl Router {
                     strip_reminder_marker(&message.text, reminder),
                     Format::Markdown,
                 )?;
-                if self.personal_destination(&destination) {
+                if self.lists_tasks(&destination) {
                     let key = (agent.conversation_key.clone(), message.id.clone());
                     if !self.personal_finals.contains_key(&key) {
                         let footer = self.personal_footer();

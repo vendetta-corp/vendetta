@@ -426,3 +426,27 @@ fn app_progress_after_an_owner_prompt_starts_below_it() {
     assert!(id(newer) > prompt.parse::<u64>().unwrap());
 }
 
+
+#[test]
+fn app_master_replies_leave_the_task_list_to_the_tasks_screen() {
+    let (directory, harness, hub, mut router) = app_fixture("idle");
+    router.tick().unwrap();
+    enable_hub(&directory, &harness, &mut router);
+    fs::write(
+        directory.path().join("snapshot.json"),
+        hub_snapshot("original", 2).to_string(),
+    )
+    .unwrap();
+    harness.lock().batches.insert(
+        Some("baseline".into()),
+        batch("finished", &[("final", "Answer")], false),
+    );
+    let agent: Agent = serde_json::from_value(agent("idle")).unwrap();
+    while !router.drain(0, &agent).unwrap() {}
+    let texts: Vec<String> = app_messages(&hub)
+        .iter()
+        .filter_map(|message| message["text"].as_str().map(str::to_owned))
+        .collect();
+    assert!(texts.iter().any(|text| text.contains("Answer")), "{texts:?}");
+    assert!(!texts.iter().any(|text| text.contains("Private task")), "{texts:?}");
+}
