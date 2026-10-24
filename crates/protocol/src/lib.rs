@@ -15,6 +15,11 @@ mod watchdog;
 mod wire;
 
 pub use agent::{AgentInfo, Placement, State};
+
+/// Marks a provider process Muxscope itself runs for a utility task, such as
+/// rewriting a reply for listening. Agent discovery skips such processes and
+/// their children.
+pub const INTERNAL_ENV: &str = "MUXSCOPE_INTERNAL";
 pub use client::{Client, Uncertain, uncertain};
 pub use config::{CONFIG_ENV, config_path};
 pub use keys::{conversation_key, process_identity, process_key, serialized_key};

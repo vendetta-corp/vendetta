@@ -204,9 +204,7 @@ pub struct Monitor {
 
 /// Parent and command name of every process, read from /proc in-process:
 /// spawning `ps` for this dominated the worker's CPU.
-/// Marks a provider process Muxscope itself runs for a utility task, such as
-/// rewriting a reply for listening. Such processes are never agents.
-pub const INTERNAL_ENV: &str = "MUXSCOPE_INTERNAL";
+use muxscope_protocol::INTERNAL_ENV;
 
 /// Whether a process carries [`INTERNAL_ENV`]=1, inherited by its children.
 fn internal(pid: u32) -> bool {
@@ -217,7 +215,9 @@ fn internal(pid: u32) -> bool {
     fs::File::open(format!("/proc/{pid}/environ"))
         .and_then(|file| file.take(256 * 1024).read_to_end(&mut environ))
         .is_ok()
-        && environ.split(|byte| *byte == 0).any(|entry| entry == marker.as_bytes())
+        && environ
+            .split(|byte| *byte == 0)
+            .any(|entry| entry == marker.as_bytes())
 }
 
 pub fn processes() -> HashMap<u32, (u32, String)> {
@@ -544,7 +544,10 @@ mod tests {
             .env(INTERNAL_ENV, "1")
             .spawn()
             .unwrap();
-        let mut plain = std::process::Command::new("sleep").arg("5").spawn().unwrap();
+        let mut plain = std::process::Command::new("sleep")
+            .arg("5")
+            .spawn()
+            .unwrap();
         assert!(internal(child.id()));
         assert!(!internal(plain.id()));
         let _ = child.kill();

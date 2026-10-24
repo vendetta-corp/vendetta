@@ -122,4 +122,6 @@ agent has run and stopped running again, however its turn ended. A refused messa
 `welcome` and `snapshot` carry `narration: true` when a voice service is
 configured (`[plugins.messaging.narration]`). `narrate` reads up to 20,000
 characters aloud and replies with base64 audio (`audio/mpeg`). Recent texts are
-cached in memory, so replaying one does not call the service again.
+cached in memory, so replaying one does not call the service again. With
+`narration_rewrite: true`, a small model first rewrites the text for listening, so
+clients send the reply whole, Markdown included.
