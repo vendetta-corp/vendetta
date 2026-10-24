@@ -47,6 +47,9 @@ struct Composer: View {
                 AttachmentTray(attachments: $attachments)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
+            if !recorder.active {
+                ComposerModes(topic: topic, queueMode: $queueMode)
+            }
             // The voice button keeps its place while recording, so its gesture
             // survives the bar replacing the text field.
             HStack(alignment: .bottom, spacing: 8) {
@@ -63,12 +66,7 @@ struct Composer: View {
                             Button { showCamera = true } label: { Label("Camera", systemImage: "camera") }
                         }
                         Button { showFiles = true } label: { Label("File", systemImage: "doc") }
-                        if topic != nil {
-                            Divider()
-                            Toggle(isOn: $queueMode) {
-                                Label("Queue Mode", systemImage: "text.line.last.and.arrowtriangle.forward")
-                            }
-                        }
+
                     } label: {
                         Image(systemName: "plus.circle.fill")
                             .font(.system(size: min(iconSize, 40)))
@@ -472,5 +470,41 @@ struct CameraPicker: UIViewControllerRepresentable {
         }
 
         func imagePickerControllerDidCancel(_ picker: UIImagePickerController) { parent.dismiss() }
+    }
+}
+
+/// Modes beside the message field: talk instead of typing, and, in agent
+/// chats, queue messages for after the agent's turn.
+struct ComposerModes: View {
+    @Environment(AppModel.self) private var model
+    let topic: String?
+    @Binding var queueMode: Bool
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Button {
+                Haptics.select()
+                model.startVoiceMode(topic: topic)
+            } label: {
+                Label("Voice", systemImage: "waveform")
+            }
+            .accessibilityHint("Talk with the agent and hear its replies")
+            .accessibilityIdentifier("voice-mode")
+            if topic != nil {
+                Toggle(isOn: $queueMode) {
+                    Label(queueMode ? "Queue on" : "Queue", systemImage: "clock.arrow.circlepath")
+                }
+                .toggleStyle(.button)
+                .tint(queueMode ? .orange : nil)
+                .accessibilityHint("Sends wait until the agent's turn ends")
+                .accessibilityIdentifier("queue-mode")
+            }
+            Spacer()
+        }
+        .font(.footnote.weight(.medium))
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .padding(.horizontal, 12)
+        .padding(.top, 8)
     }
 }

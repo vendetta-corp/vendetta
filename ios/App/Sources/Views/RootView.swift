@@ -153,7 +153,6 @@ struct InspectionSheet: View {
     private var title: String {
         switch current.kind {
         case .status: return "Status"
-        case .plan: return "Plan"
         case .terminal: return "Terminal"
         }
     }
@@ -177,12 +176,6 @@ struct InspectionSheet: View {
                     }
                     .frame(maxWidth: .infinity)
                     .padding(24)
-                }
-            case .plan:
-                ScrollView {
-                    MessageContent(message: reply, active: false, toggle: nil)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding()
                 }
             }
         } else if let failed = current.failed {
@@ -304,7 +297,10 @@ struct VoicePill: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Button { voice.tap() } label: {
+            Button {
+                Haptics.select()
+                model.endVoiceMode()
+            } label: {
                 ZStack {
                     Circle().fill(color.opacity(0.2)).frame(width: 40, height: 40)
                         .scaleEffect(voice.phase == .listening ? 1 + CGFloat(voice.recorder.level) * 0.3 : 1)
@@ -312,7 +308,7 @@ struct VoicePill: View {
                 }
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(title)
+            .accessibilityLabel("\(title). Ends voice mode")
             Button {
                 model.show(.topic(voice.topic))
             } label: {
@@ -323,13 +319,6 @@ struct VoicePill: View {
             }
             .buttonStyle(.plain)
             .accessibilityHint("Opens the conversation")
-            Button {
-                Haptics.select()
-                model.endVoiceMode()
-            } label: {
-                Image(systemName: "xmark.circle.fill").font(.title2).symbolRenderingMode(.hierarchical)
-            }
-            .accessibilityLabel("End Voice Mode")
         }
         .padding(.leading, 8)
         .padding(.trailing, 12)

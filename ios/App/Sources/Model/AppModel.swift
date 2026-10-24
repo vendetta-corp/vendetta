@@ -392,12 +392,11 @@ final class AppModel {
     /// A read-only router command whose reply the app shows in a sheet.
     struct Inspection: Identifiable, Equatable {
         enum Kind: Equatable {
-            case status, plan, terminal
+            case status, terminal
 
             var command: String {
                 switch self {
                 case .status: return "/status"
-                case .plan: return "/todo"
                 case .terminal: return "/read"
                 }
             }
@@ -425,7 +424,8 @@ final class AppModel {
     func inspect(_ kind: Inspection.Kind, topic: String?) {
         let request = Inspection(kind: kind, topic: topic)
         inspection = request
-        if kind == .terminal { suppressed.insert(request.clientId) }
+        // The request and its reply belong to the sheet, never the chat.
+        suppressed.insert(request.clientId)
         let frame: JSON = [
             "type": "send", "client_id": .string(request.clientId), "topic": topic.map(JSON.string) ?? .null,
             "text": .string(kind.command),
@@ -462,8 +462,8 @@ final class AppModel {
             if request.kind == .terminal {
                 // Only the exact snapshot reply; anything else stays an ordinary message.
                 guard message.text.hasPrefix(Self.terminalPrefix) else { return }
-                suppressed.insert(message.id)
             }
+            suppressed.insert(message.id)
             request.reply = message
         default:
             return

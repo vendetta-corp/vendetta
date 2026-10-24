@@ -423,8 +423,9 @@ public struct ChatState: Codable, Equatable, Sendable {
         return messages[Self.key(topic)]?.filter { $0.from == .agent && !$0.isHistory && $0.numericId > read }.count ?? 0
     }
 
+    /// Unread across agent chats and Master; the root command chat is not shown.
     public var totalUnread: Int {
-        unread(nil) + topics.keys.reduce(0) { $0 + unread($1) }
+        topics.keys.reduce(0) { $0 + unread($1) }
     }
 
     public func latest(_ topic: String?) -> Message? {
