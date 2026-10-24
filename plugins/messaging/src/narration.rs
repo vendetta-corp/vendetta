@@ -38,7 +38,121 @@ pub(crate) struct Settings {
     pub model: String,
     #[serde(default = "default_timeout")]
     pub timeout_seconds: u64,
+    /// A small model that first turns the reply into something made for listening.
+    pub rewrite: Option<RewriteSettings>,
 }
+
+/// Extra environment for a rewrite command.
+pub(crate) type Environment = Vec<(&'static str, &'static str)>;
+
+/// Which model rewrites replies for listening: a preset for a provider CLI,
+/// or a command that reads the instructions and reply on stdin and prints the
+/// rewritten text.
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RewriteSettings {
+    #[serde(default)]
+    pub provider: Option<RewriteProvider>,
+    pub model: Option<String>,
+    /// Reasoning effort for the presets; rewriting needs little.
+    #[serde(default = "default_effort")]
+    pub effort: String,
+    #[serde(default)]
+    pub command: Vec<String>,
+    #[serde(default = "default_rewrite_timeout")]
+    pub timeout_seconds: u64,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum RewriteProvider {
+    Claude,
+    Codex,
+    Omp,
+}
+
+fn default_effort() -> String {
+    "low".into()
+}
+
+fn default_rewrite_timeout() -> u64 {
+    30
+}
+
+impl RewriteSettings {
+    /// The command line, without loading the user's hooks, plugins, MCP
+    /// servers, rules, or sessions, which keeps each run quick and private.
+    pub(crate) fn argv(&self) -> Result<(Vec<String>, Environment)> {
+        let model = |flag: &str, args: &mut Vec<String>| {
+            if let Some(model) = &self.model {
+                args.extend([flag.to_owned(), model.clone()]);
+            }
+        };
+        let strings = |items: &[&str]| {
+            items
+                .iter()
+                .map(|item| (*item).to_owned())
+                .collect::<Vec<_>>()
+        };
+        match (self.provider, self.command.is_empty()) {
+            (Some(RewriteProvider::Claude), true) => {
+                let mut args = strings(&[
+                    "claude",
+                    "-p",
+                    "--no-session-persistence",
+                    "--tools",
+                    "",
+                    "--setting-sources",
+                    "",
+                    "--strict-mcp-config",
+                    "--disable-slash-commands",
+                ]);
+                model("--model", &mut args);
+                args.extend(["--effort".into(), self.effort.clone()]);
+                Ok((
+                    args,
+                    vec![("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")],
+                ))
+            }
+            (Some(RewriteProvider::Codex), true) => {
+                let mut args = strings(&[
+                    "codex",
+                    "exec",
+                    "--ephemeral",
+                    "--ignore-user-config",
+                    "--ignore-rules",
+                    "--skip-git-repo-check",
+                    "--sandbox",
+                    "read-only",
+                    "-c",
+                ]);
+                args.push(format!("model_reasoning_effort=\"{}\"", self.effort));
+                model("-m", &mut args);
+                args.push("-".into());
+                Ok((args, Vec::new()))
+            }
+            (Some(RewriteProvider::Omp), true) => {
+                let mut args = strings(&[
+                    "omp",
+                    "-p",
+                    "--no-session",
+                    "--no-tools",
+                    "--no-extensions",
+                    "--no-skills",
+                    "--no-rules",
+                ]);
+                model("--model", &mut args);
+                args.push(format!("--thinking={}", self.effort));
+                Ok((args, Vec::new()))
+            }
+            (None, false) => Ok((self.command.clone(), Vec::new())),
+            _ => anyhow::bail!("Set either a rewrite provider or a rewrite command"),
+        }
+    }
+}
+
+/// Instructions for the rewriting model; the reply follows.
+const REWRITE_PROMPT: &str = "Rewrite the reply below so it sounds natural when read aloud by a text-to-speech voice. Keep every fact, decision, and question the listener needs, and numbers that matter, such as counts, versions, and times. Leave out markdown, tables, code, links, file names and paths, line numbers, commit hashes, and other identifiers; where one matters, describe it briefly in plain words. Never say that something was left out, or why, and never mention the reply itself, reading aloud, or where a link is. Use short spoken sentences. Do not greet, comment, or add anything that is not in the reply. Answer with the rewritten text only.\n\nReply:\n";
 
 fn default_model() -> String {
     "eleven_multilingual_v2".into()
@@ -72,7 +186,140 @@ pub(crate) fn validate(settings: &Settings) -> Result<()> {
         (5..=300).contains(&settings.timeout_seconds),
         "Narration timeout must be 5 to 300 seconds"
     );
+    if let Some(rewrite) = &settings.rewrite {
+        let (argv, _) = rewrite.argv()?;
+        ensure!(
+            argv.first().is_some_and(|program| !program.is_empty())
+                && argv.iter().all(|argument| !argument.contains('\0')),
+            "Invalid rewrite command"
+        );
+        ensure!(
+            (5..=120).contains(&rewrite.timeout_seconds),
+            "Rewrite timeout must be 5 to 120 seconds"
+        );
+        ensure!(
+            matches!(
+                rewrite.effort.as_str(),
+                "minimal" | "low" | "medium" | "high"
+            ),
+            "Rewrite effort must be minimal, low, medium, or high"
+        );
+    }
     Ok(())
+}
+
+/// Web addresses as the words "a link": a model handed a raw URL tends to talk
+/// about not reading it.
+pub(crate) fn without_links(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = ["https://", "http://"]
+        .iter()
+        .filter_map(|scheme| rest.find(scheme))
+        .min()
+    {
+        out.push_str(&rest[..start]);
+        let tail = &rest[start..];
+        let mut end = tail
+            .find(|c: char| c.is_whitespace() || matches!(c, ')' | ']' | '>' | '"' | '\''))
+            .unwrap_or(tail.len());
+        // Sentence punctuation after an address belongs to the sentence.
+        while tail[..end].ends_with(['.', ',', ';', ':', '!', '?']) {
+            end -= 1;
+        }
+        out.push_str("a link");
+        rest = &tail[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Turns a reply into text made for listening with a small model. Any failure
+/// leaves the reply as it was, so reading aloud still works.
+pub(crate) struct Rewritten<N> {
+    inner: N,
+    argv: Vec<String>,
+    env: Environment,
+    timeout: Duration,
+    directory: std::path::PathBuf,
+}
+
+impl<N: Narrator> Rewritten<N> {
+    fn new(inner: N, settings: &RewriteSettings, directory: std::path::PathBuf) -> Result<Self> {
+        let (argv, env) = settings.argv()?;
+        Ok(Self {
+            inner,
+            argv,
+            env,
+            timeout: Duration::from_secs(settings.timeout_seconds),
+            directory,
+        })
+    }
+
+    fn rewrite(&self, text: &str, stop: &AtomicBool) -> Result<String> {
+        use std::io::Write;
+        use std::process::{Command, Stdio};
+        const MAX_OUTPUT: u64 = 64 * 1024;
+        std::fs::create_dir_all(&self.directory)?;
+        let mut command = Command::new(&self.argv[0]);
+        command
+            .args(&self.argv[1..])
+            // An empty private folder: no project files or instructions to pick up.
+            .current_dir(&self.directory)
+            // Never an agent: discovery skips processes carrying this marker.
+            .env(muxscope_protocol::INTERNAL_ENV, "1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        for (key, value) in &self.env {
+            command.env(key, value);
+        }
+        let mut child = command
+            .spawn()
+            .map_err(|_| anyhow!("The rewrite command could not start"))?;
+        let mut stdin = child.stdin.take().expect("piped");
+        let input = format!("{REWRITE_PROMPT}{}", without_links(text));
+        let writer = std::thread::spawn(move || {
+            let _ = stdin.write_all(input.as_bytes());
+        });
+        let stdout = child.stdout.take().expect("piped");
+        let reader = std::thread::spawn(move || {
+            let mut output = String::new();
+            let _ = stdout.take(MAX_OUTPUT).read_to_string(&mut output);
+            output
+        });
+        let deadline = Instant::now() + self.timeout;
+        let status = loop {
+            if let Some(status) = child.try_wait()? {
+                break status;
+            }
+            if Instant::now() >= deadline || stop.load(std::sync::atomic::Ordering::Acquire) {
+                let _ = child.kill();
+                let _ = child.wait();
+                anyhow::bail!("The rewrite took too long");
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        let _ = writer.join();
+        let output = reader.join().unwrap_or_default();
+        ensure!(status.success(), "The rewrite command failed");
+        let output = output.trim();
+        ensure!(!output.is_empty(), "The rewrite was empty");
+        Ok(output.to_owned())
+    }
+}
+
+impl<N: Narrator> Narrator for Rewritten<N> {
+    fn narrate(&self, text: &str, stop: &AtomicBool) -> Result<Audio> {
+        let spoken = match self.rewrite(text, stop) {
+            Ok(spoken) => spoken,
+            Err(error) => {
+                eprintln!("Listening rewrite skipped: {error}");
+                text.to_owned()
+            }
+        };
+        self.inner.narrate(&spoken, stop)
+    }
 }
 
 #[derive(Debug)]
@@ -86,11 +333,24 @@ pub(crate) trait Narrator: Send + Sync {
     fn narrate(&self, text: &str, stop: &AtomicBool) -> Result<Audio>;
 }
 
-pub(crate) fn create(settings: &Settings) -> Result<Box<dyn Narrator>> {
+/// The configured voice, behind the listening rewrite when there is one, and
+/// a cache keyed by the original reply so neither runs twice for it.
+pub(crate) fn create(
+    settings: &Settings,
+    directory: &std::path::Path,
+) -> Result<Box<dyn Narrator>> {
     validate(settings)?;
-    match settings.provider {
-        Provider::ElevenLabs => Ok(Box::new(Cached::new(ElevenLabs::new(settings, ENDPOINT)))),
-    }
+    let voice = match settings.provider {
+        Provider::ElevenLabs => ElevenLabs::new(settings, ENDPOINT),
+    };
+    Ok(match &settings.rewrite {
+        Some(rewrite) => Box::new(Cached::new(Rewritten::new(
+            voice,
+            rewrite,
+            directory.join("narration-rewrite"),
+        )?)),
+        None => Box::new(Cached::new(voice)),
+    })
 }
 
 /// A narrated text, its audio type, and the audio.
@@ -265,7 +525,115 @@ mod tests {
             voice: "JBFqnCBsd6RMkjVDRZzb".into(),
             model: default_model(),
             timeout_seconds: 10,
+            rewrite: None,
         }
+    }
+
+    /// Hands back what it was asked to read, to show what reached the voice.
+    struct Echo;
+
+    impl Narrator for Echo {
+        fn narrate(&self, text: &str, _: &AtomicBool) -> Result<Audio> {
+            Ok(Audio {
+                mime: "text/plain",
+                bytes: text.as_bytes().to_vec(),
+            })
+        }
+    }
+
+    fn rewriter(script: &str, timeout: u64) -> (tempfile::TempDir, Rewritten<Echo>) {
+        let directory = tempfile::tempdir().unwrap();
+        let settings = RewriteSettings {
+            provider: None,
+            model: None,
+            effort: default_effort(),
+            command: vec!["/bin/sh".into(), "-c".into(), script.into()],
+            timeout_seconds: timeout,
+        };
+        let rewritten = Rewritten::new(Echo, &settings, directory.path().join("rewrite")).unwrap();
+        (directory, rewritten)
+    }
+
+    #[test]
+    fn replies_are_rewritten_for_listening_in_a_private_folder_never_as_agents() {
+        let (directory, rewritten) = rewriter(
+            "input=$(cat); case \"$input\" in *'Reply:'*'**Done**'*) ;; *) exit 3;; esac; \
+             printf '%s' \"$MUXSCOPE_INTERNAL\" > marker; echo '  Done, spoken.  '",
+            10,
+        );
+        let audio = rewritten
+            .narrate("**Done**", &AtomicBool::new(false))
+            .unwrap();
+        assert_eq!(audio.bytes, b"Done, spoken.");
+        let marker = directory.path().join("rewrite/marker");
+        assert_eq!(std::fs::read_to_string(marker).unwrap(), "1");
+    }
+
+    #[test]
+    fn a_failed_or_slow_rewrite_reads_the_reply_as_it_was() {
+        let (_failed, failing) = rewriter("cat >/dev/null; exit 1", 10);
+        assert_eq!(
+            failing
+                .narrate("As is.", &AtomicBool::new(false))
+                .unwrap()
+                .bytes,
+            b"As is."
+        );
+        let (_slow, slow) = rewriter("sleep 30", 5);
+        let started = Instant::now();
+        let mut slow = slow;
+        slow.timeout = Duration::from_millis(200);
+        assert_eq!(
+            slow.narrate("As is.", &AtomicBool::new(false))
+                .unwrap()
+                .bytes,
+            b"As is."
+        );
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn links_become_words_before_the_rewrite() {
+        assert_eq!(
+            without_links("Ready: https://x.dev/a?b=1. See [log](http://y/z) and <https://q>"),
+            "Ready: a link. See [log](a link) and <a link>"
+        );
+        assert_eq!(without_links("no links"), "no links");
+    }
+
+    #[test]
+    fn rewrite_presets_skip_user_configuration_and_need_one_choice() {
+        let preset = |provider, model: Option<&str>| RewriteSettings {
+            provider: Some(provider),
+            model: model.map(str::to_owned),
+            effort: default_effort(),
+            command: Vec::new(),
+            timeout_seconds: 30,
+        };
+        let (claude, env) = preset(RewriteProvider::Claude, Some("haiku"))
+            .argv()
+            .unwrap();
+        assert_eq!(claude[..2], ["claude", "-p"]);
+        assert!(
+            claude
+                .windows(2)
+                .any(|pair| pair == ["--setting-sources", ""])
+        );
+        assert!(claude.contains(&"--strict-mcp-config".to_owned()));
+        assert!(claude.windows(2).any(|pair| pair == ["--model", "haiku"]));
+        assert!(claude.ends_with(&["--effort".to_owned(), "low".to_owned()]));
+        assert_eq!(env, [("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")]);
+        let (codex, _) = preset(RewriteProvider::Codex, None).argv().unwrap();
+        assert!(codex.contains(&"--ignore-user-config".to_owned()) && codex.last().unwrap() == "-");
+        assert!(codex.contains(&"model_reasoning_effort=\"low\"".to_owned()));
+        let (omp, _) = preset(RewriteProvider::Omp, Some("haiku")).argv().unwrap();
+        assert!(
+            omp.contains(&"--no-extensions".to_owned())
+                && omp.contains(&"--thinking=low".to_owned())
+        );
+        let mut both = preset(RewriteProvider::Claude, None);
+        both.command = vec!["x".into()];
+        assert!(both.argv().is_err());
     }
 
     #[test]

@@ -217,6 +217,13 @@ include_title = false # Opt in to sending conversation titles, which may be priv
 # token = { command = ["pass-cli", "item", "view", "pass://SHARE_ID/ITEM_ID/password"] }
 # voice = "JBFqnCBsd6RMkjVDRZzb" # ElevenLabs voice ID
 # model = "eleven_multilingual_v2"
+# A small model first rewrites each reply for listening. Presets run the
+# provider's CLI without user hooks, plugins, MCP servers, rules, or sessions:
+# provider = "claude" | "codex" | "omp", or command = [...] reading stdin.
+# [plugins.messaging.narration.rewrite]
+# provider = "claude"
+# model = "haiku"
+# effort = "low"
 # Optional push through APNs (requires curl with HTTP/2). The .p8 key is read on demand.
 # [plugins.messaging.app.apns]
 # team_id = "ABCDE12345"

@@ -55,6 +55,8 @@ pub(crate) struct Options {
 struct Shared {
     hub: Arc<Hub>,
     narrator: Option<Box<dyn crate::narration::Narrator>>,
+    /// Narration rewrites replies for listening, so the app sends them whole.
+    rewrites: bool,
     directory: PathBuf,
     store: Store,
     control: PathBuf,
@@ -92,11 +94,17 @@ pub(crate) fn start(
     let narrator = options
         .narration
         .as_ref()
-        .map(crate::narration::create)
+        .map(|settings| crate::narration::create(settings, &options.directory))
         .transpose()?;
+    let rewrites = narrator.is_some()
+        && options
+            .narration
+            .as_ref()
+            .is_some_and(|settings| settings.rewrite.is_some());
     let shared = Arc::new(Shared {
         hub,
         narrator,
+        rewrites,
         directory: options.directory.clone(),
         store: crate::app_devices::store_for(&options.directory),
         control: options.control.clone(),
@@ -299,7 +307,8 @@ fn session(
                 send(
                     socket,
                     &json!({"type":"welcome","epoch":state.epoch,"seq":state.seq,"device":device,
-                            "personal_hub":shared.personal_hub,"narration":shared.narrator.is_some()}),
+                            "personal_hub":shared.personal_hub,"narration":shared.narrator.is_some(),
+                            "narration_rewrite":shared.rewrites}),
                 )?;
                 for event in events {
                     socket.send(Message::text(event.as_str()))?;
@@ -310,6 +319,7 @@ fn session(
                 snapshot["device"] = json!(device);
                 snapshot["personal_hub"] = json!(shared.personal_hub);
                 snapshot["narration"] = json!(shared.narrator.is_some());
+                snapshot["narration_rewrite"] = json!(shared.rewrites);
                 send(socket, &snapshot)?;
             }
         }
