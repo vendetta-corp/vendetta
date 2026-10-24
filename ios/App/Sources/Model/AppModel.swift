@@ -1,0 +1,373 @@
+import Foundation
+import MuxscopeKit
+import Observation
+import SwiftUI
+import UserNotifications
+
+/// Where navigation can go. A nil topic is the root Muxscope chat.
+enum Route: Hashable {
+    case topic(String?)
+    case tasks
+    case settings
+}
+
+/// An attachment prepared for upload.
+struct OutgoingAttachment: Equatable {
+    enum Kind: String { case photo, voice, document }
+    var kind: Kind
+    var mime: String
+    var data: Data
+    var fileName: String?
+    var duration: Int?
+}
+
+@MainActor
+@Observable
+final class AppModel {
+    private(set) var state = ChatState()
+    private(set) var link: LinkState = .idle
+    private(set) var server: URL?
+    private(set) var hasCredentials = false
+    var path: [Route] = []
+    var toast: Toast?
+    private(set) var tasks: TaskList?
+    private(set) var tasksLoading = false
+    private(set) var lastIncoming: Message?
+    var pairingError: String?
+
+    @ObservationIgnored let blobs: BlobCache
+    @ObservationIgnored private let factory: SocketFactory
+    @ObservationIgnored private let keychain: CredentialStore
+    @ObservationIgnored private let persistence: StatePersistence
+    @ObservationIgnored private var session: Session?
+    @ObservationIgnored private var saveTask: Task<Void, Never>?
+    @ObservationIgnored private var blobWaiters: [String: [CheckedContinuation<URL?, Never>]] = [:]
+    @ObservationIgnored private var localUploads: [String: [OutgoingAttachment]] = [:]
+    @ObservationIgnored private var pushToken: (token: String, sandbox: Bool)?
+    @ObservationIgnored private(set) var foreground = true
+
+    struct Toast: Equatable, Identifiable {
+        let id = UUID()
+        var text: String
+        var isError = false
+    }
+
+    init(
+        factory: SocketFactory, keychain: CredentialStore, persistence: StatePersistence, blobs: BlobCache
+    ) {
+        self.factory = factory
+        self.keychain = keychain
+        self.persistence = persistence
+        self.blobs = blobs
+        state = persistence.load() ?? ChatState()
+        if let credentials = keychain.load() {
+            server = credentials.server
+            hasCredentials = true
+        }
+    }
+
+    // MARK: Connection
+
+    func start() {
+        guard session == nil, let credentials = keychain.load() else { return }
+        connect(url: credentials.server, credentials: .token(credentials.token))
+    }
+
+    func pair(_ link: PairingLink, deviceName: String) {
+        pairingError = nil
+        session.map { session in Task { await session.stop() } }
+        session = nil
+        server = link.url
+        connect(url: link.url, credentials: .pairing(code: link.code, deviceName: deviceName))
+    }
+
+    private func connect(url: URL, credentials: Credentials) {
+        let session = Session(
+            factory: factory, url: url, credentials: credentials,
+            resume: { [weak self] in
+                await MainActor.run { (self?.state.epoch ?? "", self?.state.seq ?? 0) }
+            },
+            onFrame: { [weak self] frame in await self?.handle(frame) },
+            onState: { [weak self] state in await self?.linkChanged(state) })
+        self.session = session
+        Task { await session.start() }
+    }
+
+    func reconnectNow() {
+        guard let session else {
+            start()
+            return
+        }
+        Task { await session.nudge() }
+    }
+
+    func unpair() {
+        session.map { session in Task { await session.stop() } }
+        session = nil
+        keychain.clear()
+        persistence.clear()
+        blobs.clear()
+        state = ChatState()
+        tasks = nil
+        server = nil
+        hasCredentials = false
+        link = .idle
+        path = []
+        UNUserNotificationCenter.current().setBadgeCount(0)
+    }
+
+    private func linkChanged(_ state: LinkState) {
+        link = state
+        switch state {
+        case .online:
+            sendPresence()
+            if let pushToken { send(["type": "push_token", "token": .string(pushToken.token), "sandbox": .bool(pushToken.sandbox)]) }
+        case .refused(let code, let message):
+            if code == "pairing" || !hasCredentials {
+                pairingError = message
+                session = nil
+            } else {
+                toast = Toast(text: message, isError: true)
+            }
+        default:
+            break
+        }
+    }
+
+    private func handle(_ frame: JSON) {
+        let effects = state.apply(frame)
+        if frame["type"] == "message", frame["message"]["from"] == "owner",
+            let client = frame["message"]["client_id"].string, let uploads = localUploads[client]
+        {
+            // Our own uploads are cached under their server IDs without a download.
+            let ids = (frame["message"]["blobs"].array ?? [frame["message"]["blob"]]).compactMap { $0["id"].string }
+            for (id, upload) in zip(ids, uploads) {
+                blobs.store(id: id, data: upload.data, mime: upload.mime)
+            }
+            localUploads[client] = nil
+        }
+        for effect in effects {
+            switch effect {
+            case .paired(let device, let token):
+                if let server {
+                    keychain.save(.init(server: server, token: token, device: device))
+                    hasCredentials = true
+                }
+            case .rejected(let code, let message):
+                if code != "unauthorized" && code != "pairing" { toast = Toast(text: message, isError: true) }
+            case .toast(let text):
+                toast = Toast(text: text)
+            case .sendFailed(_, let message):
+                toast = Toast(text: message, isError: true)
+                Haptics.error()
+            case .incoming(let message):
+                lastIncoming = message
+                if isViewing(message.topic) {
+                    markRead(message.topic)
+                }
+            case .blob(let id, let mime, let data, _):
+                let url = blobs.store(id: id, data: data, mime: mime)
+                blobWaiters.removeValue(forKey: id)?.forEach { $0.resume(returning: url) }
+            case .tasks(let list):
+                tasks = list
+                tasksLoading = false
+            case .requestFailed(let request, let message):
+                if request == "fetch" {
+                    // The server no longer holds this attachment.
+                    for (id, waiters) in blobWaiters where !blobs.has(id) {
+                        waiters.forEach { $0.resume(returning: nil) }
+                        blobWaiters[id] = nil
+                    }
+                } else if request == "tasks" {
+                    tasksLoading = false
+                    tasks = TaskList(available: false, message: message)
+                } else {
+                    toast = Toast(text: message, isError: true)
+                }
+            case .sent, .pushRegistered, .resynced:
+                break
+            }
+        }
+        updateBadge()
+        scheduleSave()
+    }
+
+    private func scheduleSave() {
+        saveTask?.cancel()
+        saveTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 800_000_000)
+            guard !Task.isCancelled, let self else { return }
+            self.persistence.save(self.state)
+        }
+    }
+
+    func flush() {
+        saveTask?.cancel()
+        persistence.save(state)
+    }
+
+    @discardableResult
+    private func send(_ frame: JSON) -> Task<Bool, Never> {
+        let session = session
+        return Task { await session?.send(frame) ?? false }
+    }
+
+    // MARK: Sending
+
+    var isOnline: Bool { link == .online }
+
+    func send(text: String, topic: String?, replyTo: String? = nil, attachments: [OutgoingAttachment] = []) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty || !attachments.isEmpty else { return }
+        let clientId = UUID().uuidString
+        let kind: MessageKind
+        switch (attachments.count, attachments.first?.kind) {
+        case (0, _): kind = .text
+        case (1, .photo): kind = .image
+        case (1, .voice): kind = .voice
+        case (1, .document): kind = .document
+        default: kind = .album
+        }
+        let local = attachments.enumerated().map { index, attachment in
+            let id = "local-\(clientId)-\(index)"
+            blobs.store(id: id, data: attachment.data, mime: attachment.mime)
+            return Blob(
+                id: id, mime: attachment.mime, size: attachment.data.count,
+                fileName: attachment.fileName, duration: attachment.duration)
+        }
+        state.addOutgoing(clientId: clientId, topic: topic, text: trimmed, kind: kind, blobs: local, replyTo: replyTo)
+        localUploads[clientId] = attachments.isEmpty ? nil : attachments
+        var frame: [String: JSON] = [
+            "type": "send", "client_id": .string(clientId), "topic": topic.map(JSON.string) ?? .null,
+        ]
+        if !trimmed.isEmpty { frame["text"] = .string(trimmed) }
+        if let replyTo { frame["reply_to"] = .string(replyTo) }
+        if !attachments.isEmpty {
+            frame["attachments"] = .array(
+                attachments.map { attachment in
+                    var value: [String: JSON] = [
+                        "kind": .string(attachment.kind.rawValue), "mime": .string(attachment.mime),
+                        "data": .string(attachment.data.base64EncodedString()),
+                    ]
+                    if let name = attachment.fileName { value["file_name"] = .string(name) }
+                    if let duration = attachment.duration { value["duration"] = .number(Double(duration)) }
+                    return .object(value)
+                })
+        }
+        Haptics.send()
+        let task = send(.object(frame))
+        Task { [weak self] in
+            if await task.value == false {
+                self?.failLocal(clientId: clientId, message: "Offline. Not sent.")
+            }
+        }
+        scheduleSave()
+    }
+
+    private func failLocal(clientId: String, message: String) {
+        _ = state.apply(.object(["type": "send_failed", "client_id": .string(clientId), "message": .string(message)]))
+        Haptics.error()
+    }
+
+    /// Resend a failed message as a new message; the old one is discarded.
+    func resend(_ message: Message) {
+        guard message.delivery == .failed, let client = message.clientId else { return }
+        let attachments = localUploads[client] ?? []
+        state.discard(clientId: client)
+        localUploads[client] = nil
+        send(text: message.text, topic: message.topic, replyTo: message.replyTo, attachments: attachments)
+    }
+
+    func discard(_ message: Message) {
+        guard let client = message.clientId else { return }
+        state.discard(clientId: client)
+        localUploads[client] = nil
+        scheduleSave()
+    }
+
+    func press(_ button: Choice, on message: Message) {
+        Haptics.select()
+        let frame: JSON = [
+            "type": "press", "topic": message.topic.map(JSON.string) ?? .null,
+            "message": .string(message.id), "data": .string(button.data),
+        ]
+        let task = send(frame)
+        Task { [weak self] in
+            if await task.value == false { self?.toast = Toast(text: "Offline. Choice not sent.", isError: true) }
+        }
+    }
+
+    // MARK: Reading and presence
+
+    func isViewing(_ topic: String?) -> Bool {
+        guard foreground, case .topic(let open)? = path.last else { return false }
+        return open == topic
+    }
+
+    func markRead(_ topic: String?) {
+        guard let upto = state.markAllRead(topic) else { return }
+        send(["type": "read", "topic": topic.map(JSON.string) ?? .null, "upto": .string(String(upto))])
+        updateBadge()
+        scheduleSave()
+    }
+
+    func setForeground(_ value: Bool) {
+        foreground = value
+        sendPresence()
+        if value { reconnectNow() } else { flush() }
+    }
+
+    func sendPresence() {
+        var frame: [String: JSON] = ["type": "presence", "foreground": .bool(foreground)]
+        if case .topic(let topic)? = path.last {
+            frame["topic"] = topic.map(JSON.string) ?? .null
+        }
+        send(.object(frame))
+    }
+
+    private func updateBadge() {
+        UNUserNotificationCenter.current().setBadgeCount(state.totalUnread)
+    }
+
+    // MARK: Media and tasks
+
+    func blobURL(_ id: String) async -> URL? {
+        if let url = blobs.url(id) { return url }
+        guard isOnline else { return nil }
+        return await withCheckedContinuation { continuation in
+            let first = blobWaiters[id] == nil
+            blobWaiters[id, default: []].append(continuation)
+            if first {
+                let task = send(["type": "fetch", "blob": .string(id)])
+                Task { [weak self] in
+                    if await task.value == false {
+                        self?.blobWaiters.removeValue(forKey: id)?.forEach { $0.resume(returning: nil) }
+                    }
+                }
+            }
+        }
+    }
+
+    func refreshTasks() {
+        tasksLoading = true
+        let task = send(["type": "tasks"])
+        Task { [weak self] in
+            if await task.value == false {
+                self?.tasksLoading = false
+                if self?.tasks == nil { self?.tasks = TaskList(available: false, message: "Offline") }
+            }
+        }
+    }
+
+    // MARK: Push
+
+    func registerPush(token: Data, sandbox: Bool) {
+        let hex = token.map { String(format: "%02x", $0) }.joined()
+        pushToken = (hex, sandbox)
+        if isOnline { send(["type": "push_token", "token": .string(hex), "sandbox": .bool(sandbox)]) }
+    }
+
+    func open(topic: String?) {
+        path = [.topic(topic)]
+    }
+}

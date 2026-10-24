@@ -1,0 +1,115 @@
+import XCTest
+
+final class MuxscopeUITests: XCTestCase {
+    override func setUp() {
+        continueAfterFailure = false
+    }
+
+    func launch(_ scenario: String = "paired", _ extra: [String] = []) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["-UITestScenario", scenario] + extra
+        app.launch()
+        return app
+    }
+
+    func screenshot(_ app: XCUIApplication, _ name: String) {
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    func testPairingWithACode() {
+        let app = launch("unpaired")
+        let server = app.textFields["server"]
+        XCTAssertTrue(server.waitForExistence(timeout: 5))
+        server.tap()
+        server.typeText("mock.invalid")
+        app.textFields["code"].tap()
+        app.textFields["code"].typeText("ABCDE-FGHJK-LMNPQ-RSTUV")
+        screenshot(app, "pairing")
+        app.buttons["pair"].tap()
+        XCTAssertTrue(app.buttons["topic-master"].waitForExistence(timeout: 5))
+    }
+
+    func testTreeShowsMasterFirstThenProjects() {
+        let app = launch()
+        let master = app.buttons["topic-master"]
+        XCTAssertTrue(master.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["muxscope"].exists)
+        XCTAssertTrue(app.staticTexts["shop"].exists)
+        XCTAssertLessThan(master.frame.minY, app.buttons["topic-t-running"].frame.minY)
+        // Attention first: the question sorts above the running agent.
+        XCTAssertLessThan(app.buttons["topic-t-question"].frame.minY, app.buttons["topic-t-running"].frame.minY)
+        screenshot(app, "tree")
+    }
+
+    func testSendingAMessageRoundTrips() {
+        let app = launch()
+        XCTAssertTrue(app.buttons["topic-t-running"].waitForExistence(timeout: 5))
+        app.buttons["topic-t-running"].tap()
+        let composer = app.textViews["composer"].exists ? app.textViews["composer"] : app.textFields["composer"]
+        XCTAssertTrue(composer.waitForExistence(timeout: 5))
+        composer.tap()
+        composer.typeText("Ship it")
+        app.buttons["send"].tap()
+        XCTAssertTrue(app.staticTexts["Ship it"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'Got it'")).firstMatch.waitForExistence(timeout: 5))
+        screenshot(app, "chat")
+    }
+
+    func testQuestionsAreAnsweredWithNativeChoices() {
+        let app = launch()
+        XCTAssertTrue(app.buttons["topic-t-question"].waitForExistence(timeout: 5))
+        app.buttons["topic-t-question"].tap()
+        let option = app.buttons["option-1"]
+        XCTAssertTrue(option.waitForExistence(timeout: 5))
+        XCTAssertEqual(option.label, "SQLite")
+        screenshot(app, "question")
+        option.tap()
+        XCTAssertTrue(app.staticTexts["Question answered"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["option-1"].exists)
+    }
+
+    func testApprovalsShowABannerWithoutAnApproveControl() {
+        let app = launch()
+        XCTAssertTrue(app.buttons["topic-t-approval"].waitForExistence(timeout: 5))
+        app.buttons["topic-t-approval"].tap()
+        XCTAssertTrue(app.otherElements["approval-banner"].waitForExistence(timeout: 5)
+            || app.staticTexts["Approval required"].waitForExistence(timeout: 2))
+        let approve = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'approve'"))
+        XCTAssertEqual(approve.count, 0)
+        screenshot(app, "approval")
+    }
+
+    func testSearchFindsMessages() {
+        let app = launch()
+        XCTAssertTrue(app.buttons["topic-master"].waitForExistence(timeout: 5))
+        app.swipeDown()
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        search.tap()
+        search.typeText("retry")
+        XCTAssertTrue(app.staticTexts["Messages"].waitForExistence(timeout: 5))
+        screenshot(app, "search")
+    }
+
+    func testTasksList() {
+        let app = launch()
+        let tasks = app.buttons["tasks"]
+        XCTAssertTrue(tasks.waitForExistence(timeout: 5))
+        tasks.tap()
+        XCTAssertTrue(app.staticTexts["Renew passport"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Overdue"].exists || app.staticTexts["OVERDUE"].exists)
+        screenshot(app, "tasks")
+    }
+
+    func testDarkModeAndLargestTextStayUsable() {
+        let app = launch("paired", ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"])
+        XCTAssertTrue(app.buttons["topic-master"].waitForExistence(timeout: 5))
+        screenshot(app, "large-text")
+        app.buttons["topic-t-question"].tap()
+        XCTAssertTrue(app.buttons["option-1"].waitForExistence(timeout: 5))
+        screenshot(app, "large-text-question")
+    }
+}
