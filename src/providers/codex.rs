@@ -158,6 +158,22 @@ pub(super) fn turn_event(value: &Value) -> TurnEvent {
     }
 }
 
+/// A record that is itself a tool call: function, custom tool, or local shell.
+pub(super) fn tool_calls(value: &Value) -> Vec<(&str, &Value)> {
+    let call = &value["payload"];
+    if value["type"] != "response_item" {
+        return Vec::new();
+    }
+    match call["type"].as_str() {
+        Some("function_call") => call["name"].as_str().map(|name| (name, &call["arguments"])),
+        Some("custom_tool_call") => call["name"].as_str().map(|name| (name, &call["input"])),
+        Some("local_shell_call") => Some(("shell", &call["action"]["command"])),
+        _ => None,
+    }
+    .into_iter()
+    .collect()
+}
+
 /// Readable reasoning summaries and commentary messages; encrypted reasoning is never eligible.
 pub(super) fn progress_blocks(value: &Value) -> Option<ProgressBlocks<'_>> {
     if value["type"] != "response_item" {

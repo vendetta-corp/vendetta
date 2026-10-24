@@ -66,6 +66,9 @@ pub const MAX_PROGRESS_TEXT_BYTES: usize = 16 * 1024;
 pub struct ProgressContent {
     pub commentary: bool,
     pub reasoning: bool,
+    /// One line per tool call, like Claude Code shows it: the tool and a short
+    /// summary of its input. Tool output never appears. Off by default.
+    pub tool_calls: bool,
 }
 
 impl Default for ProgressContent {
@@ -73,6 +76,7 @@ impl Default for ProgressContent {
         Self {
             commentary: true,
             reasoning: true,
+            tool_calls: false,
         }
     }
 }

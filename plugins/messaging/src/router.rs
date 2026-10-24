@@ -15675,6 +15675,7 @@ mod tests {
         router.configure_progress(muxscope_protocol::ProgressContent {
             commentary: false,
             reasoning: false,
+            tool_calls: false,
         });
         let plan = todo_plan(&"Long task 😀".repeat(300), "abandoned");
         harness.lock().todos = Some(plan.clone());
@@ -15769,6 +15770,7 @@ mod tests {
                 router.configure_progress(muxscope_protocol::ProgressContent {
                     commentary,
                     reasoning,
+                    tool_calls: false,
                 });
                 router.tick().unwrap();
                 harness.lock().agents[0]["state"] = json!("running");

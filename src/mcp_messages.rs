@@ -875,6 +875,9 @@ fn scan_progress(
             // Previously closed turns must never admit stray later records.
             if cursor.offset >= cursor.baseline_end && cursor.turn_id.is_some() && !cursor.closed {
                 append_progress(provider, &value, text, content);
+                if content.tool_calls {
+                    append_tool_calls(provider, &value, text);
+                }
             }
             if progress_turn(provider, &value, cursor.offset, cursor) {
                 text.clear();
@@ -1013,6 +1016,20 @@ fn append_progress(
             }
             append_progress_suffix(text, part);
         }
+    }
+}
+
+fn append_tool_calls(provider: Provider, value: &Value, text: &mut String) {
+    for (name, input) in providers::tool_calls(provider, value) {
+        // Codex function arguments arrive as JSON text.
+        let parsed = input
+            .as_str()
+            .filter(|_| provider == Provider::Codex)
+            .and_then(|text| serde_json::from_str::<Value>(text).ok())
+            .filter(Value::is_object);
+        let line = providers::tool_line(name, parsed.as_ref().unwrap_or(input));
+        append_progress_suffix(text, "\n\n");
+        append_progress_suffix(text, &line);
     }
 }
 
@@ -1963,6 +1980,7 @@ mod tests {
                 let selected = ProgressContent {
                     commentary,
                     reasoning,
+                    tool_calls: false,
                 };
                 let base = read_progress(
                     "claude",
@@ -2852,6 +2870,7 @@ mod tests {
                         ProgressContent {
                             commentary,
                             reasoning,
+                            tool_calls: false,
                         },
                     )
                     .unwrap();
@@ -3023,6 +3042,86 @@ mod tests {
     }
 
     #[test]
+    fn progress_tool_calls_are_one_line_summaries_and_never_output() {
+        let selected = ProgressContent {
+            commentary: true,
+            reasoning: false,
+            tool_calls: true,
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+        write!(
+            file,
+            "{}{}",
+            omp_header("tools", dir.path()),
+            progress_user()
+        )
+        .unwrap();
+        write!(file, "{}", omp_message(None, "toolUse", json!([
+            {"type":"text","text":"Checking"},
+            {"type":"toolCall","id":"a","name":"bash","arguments":{"command":"cargo test\n--locked"}},
+            {"type":"toolCall","id":"b","name":"read","intent":"Reading the router","arguments":{"path":"src/router.rs"}}
+        ]))).unwrap();
+        write!(
+            file,
+            "{}",
+            omp_tool_result("a", json!([{"type":"text","text":"PRIVATE_OUTPUT"}]))
+        )
+        .unwrap();
+        let omp = read_progress(
+            "omp",
+            "tools",
+            "conversation",
+            Some(file.path()),
+            None,
+            true,
+            selected,
+        )
+        .unwrap();
+        assert_eq!(
+            omp.text,
+            "\n\nChecking\n\n⏺ Bash(cargo test)\n\n⏺ Read(Reading the router)"
+        );
+        let hidden = read_progress(
+            "omp",
+            "tools",
+            "conversation",
+            Some(file.path()),
+            None,
+            true,
+            ProgressContent::default(),
+        )
+        .unwrap();
+        assert_eq!(hidden.text, "\n\nChecking", "off by default");
+
+        let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+        write!(file, "{}", codex_header("tools", dir.path())).unwrap();
+        for record in [
+            json!({"type":"event_msg","payload":{"type":"task_started","turn_id":"turn"}}),
+            json!({"type":"response_item","payload":{"type":"function_call","name":"shell","arguments":"{\"command\":[\"rg\",\"tool_line\"]}"}}),
+            json!({"type":"response_item","payload":{"type":"function_call_output","output":"PRIVATE_OUTPUT"}}),
+            json!({"type":"response_item","payload":{"type":"custom_tool_call","name":"apply_patch","input":"*** Begin Patch\n*** Update File: a.rs"}}),
+        ] {
+            writeln!(file, "{record}").unwrap();
+        }
+        let codex = read_progress(
+            "codex",
+            "tools",
+            "conversation",
+            Some(file.path()),
+            None,
+            true,
+            selected,
+        )
+        .unwrap();
+        assert_eq!(
+            codex.text,
+            "\n\n⏺ Shell(rg tool_line)\n\n⏺ Apply_patch(*** Begin Patch)"
+        );
+        assert!(!codex.text.contains("PRIVATE"));
+    }
+
+    #[test]
     fn progress_disabled_content_consumes_records_before_enabling() {
         let dir = tempfile::tempdir().unwrap();
         let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
@@ -3036,6 +3135,7 @@ mod tests {
         let disabled = ProgressContent {
             commentary: false,
             reasoning: false,
+            tool_calls: false,
         };
         let base = read_progress(
             "omp",
@@ -3134,6 +3234,7 @@ mod tests {
             ProgressContent {
                 commentary: true,
                 reasoning: false,
+                tool_calls: false,
             },
         )
         .unwrap();
@@ -3164,6 +3265,7 @@ mod tests {
             ProgressContent {
                 commentary: true,
                 reasoning: false,
+                tool_calls: false,
             },
         )
         .unwrap();
@@ -3201,6 +3303,7 @@ mod tests {
                 ProgressContent {
                     commentary: true,
                     reasoning: false,
+                    tool_calls: false,
                 },
             )
             .unwrap();
@@ -3232,6 +3335,7 @@ mod tests {
                 ProgressContent {
                     commentary: true,
                     reasoning: false,
+                    tool_calls: false,
                 },
             )
             .unwrap();
@@ -3301,6 +3405,7 @@ mod tests {
             ProgressContent {
                 commentary: true,
                 reasoning: false,
+                tool_calls: false,
             },
         )
         .unwrap();
@@ -3315,6 +3420,7 @@ mod tests {
             ProgressContent {
                 commentary: true,
                 reasoning: false,
+                tool_calls: false,
             },
         )
         .unwrap();
@@ -3330,6 +3436,7 @@ mod tests {
             ProgressContent {
                 commentary: true,
                 reasoning: false,
+                tool_calls: false,
             },
         )
         .unwrap();
@@ -3357,6 +3464,7 @@ mod tests {
             ProgressContent {
                 commentary: true,
                 reasoning: false,
+                tool_calls: false,
             },
         )
         .unwrap();
@@ -3371,6 +3479,7 @@ mod tests {
             ProgressContent {
                 commentary: true,
                 reasoning: false,
+                tool_calls: false,
             },
         )
         .unwrap();
@@ -3400,6 +3509,7 @@ mod tests {
             ProgressContent {
                 commentary: true,
                 reasoning: false,
+                tool_calls: false,
             },
         )
         .unwrap();
@@ -3416,6 +3526,7 @@ mod tests {
             ProgressContent {
                 commentary: true,
                 reasoning: false,
+                tool_calls: false,
             },
         )
         .unwrap();
@@ -3440,6 +3551,7 @@ mod tests {
             ProgressContent {
                 commentary: true,
                 reasoning: false,
+                tool_calls: false,
             },
         )
         .unwrap();
@@ -3472,6 +3584,7 @@ mod tests {
             ProgressContent {
                 commentary: true,
                 reasoning: false,
+                tool_calls: false,
             },
         )
         .unwrap();
@@ -3509,6 +3622,7 @@ mod tests {
             ProgressContent {
                 commentary: true,
                 reasoning: false,
+                tool_calls: false,
             },
         )
         .unwrap();
@@ -3523,6 +3637,7 @@ mod tests {
             ProgressContent {
                 commentary: true,
                 reasoning: false,
+                tool_calls: false,
             },
         )
         .unwrap();
@@ -3550,6 +3665,7 @@ mod tests {
             ProgressContent {
                 commentary: true,
                 reasoning: false,
+                tool_calls: false,
             },
         )
         .unwrap();
@@ -3592,6 +3708,7 @@ mod tests {
             ProgressContent {
                 commentary: true,
                 reasoning: false,
+                tool_calls: false,
             },
         )
         .unwrap();
@@ -3626,6 +3743,7 @@ mod tests {
             ProgressContent {
                 commentary: true,
                 reasoning: false,
+                tool_calls: false,
             },
         )
         .unwrap();
@@ -3656,6 +3774,7 @@ mod tests {
             ProgressContent {
                 commentary: true,
                 reasoning: false,
+                tool_calls: false,
             },
         )
         .unwrap();
@@ -3672,6 +3791,7 @@ mod tests {
             ProgressContent {
                 commentary: true,
                 reasoning: false,
+                tool_calls: false,
             },
         )
         .unwrap();
@@ -3688,6 +3808,7 @@ mod tests {
             ProgressContent {
                 commentary: true,
                 reasoning: false,
+                tool_calls: false,
             },
         )
         .unwrap();
@@ -3704,6 +3825,7 @@ mod tests {
             ProgressContent {
                 commentary: true,
                 reasoning: false,
+                tool_calls: false,
             },
         )
         .unwrap();
@@ -3731,6 +3853,7 @@ mod tests {
             ProgressContent {
                 commentary: true,
                 reasoning: false,
+                tool_calls: false,
             },
         )
         .unwrap();
@@ -3754,6 +3877,7 @@ mod tests {
             ProgressContent {
                 commentary: true,
                 reasoning: false,
+                tool_calls: false,
             },
         )
         .unwrap();
@@ -3770,6 +3894,7 @@ mod tests {
             ProgressContent {
                 commentary: true,
                 reasoning: false,
+                tool_calls: false,
             },
         )
         .unwrap();
@@ -3808,6 +3933,7 @@ mod tests {
             ProgressContent {
                 commentary: true,
                 reasoning: false,
+                tool_calls: false,
             },
         )
         .unwrap();
@@ -3859,6 +3985,7 @@ mod tests {
             ProgressContent {
                 commentary: true,
                 reasoning: false,
+                tool_calls: false,
             },
         )
         .unwrap();
@@ -3884,6 +4011,7 @@ mod tests {
             ProgressContent {
                 commentary: true,
                 reasoning: false,
+                tool_calls: false,
             },
         )
         .unwrap();
@@ -3914,6 +4042,7 @@ mod tests {
             ProgressContent {
                 commentary: true,
                 reasoning: false,
+                tool_calls: false,
             },
         )
         .unwrap();
@@ -3936,6 +4065,7 @@ mod tests {
             ProgressContent {
                 commentary: true,
                 reasoning: false,
+                tool_calls: false,
             },
         )
         .unwrap();
@@ -3963,6 +4093,7 @@ mod tests {
             ProgressContent {
                 commentary: true,
                 reasoning: false,
+                tool_calls: false,
             },
         )
         .unwrap();
@@ -3988,6 +4119,7 @@ mod tests {
             ProgressContent {
                 commentary: true,
                 reasoning: false,
+                tool_calls: false,
             },
         )
         .unwrap();
@@ -4010,6 +4142,7 @@ mod tests {
             ProgressContent {
                 commentary: true,
                 reasoning: false,
+                tool_calls: false,
             },
         )
         .unwrap();
@@ -4024,6 +4157,7 @@ mod tests {
             ProgressContent {
                 commentary: true,
                 reasoning: false,
+                tool_calls: false,
             },
         )
         .unwrap();
@@ -4046,6 +4180,7 @@ mod tests {
             ProgressContent {
                 commentary: true,
                 reasoning: false,
+                tool_calls: false,
             },
         )
         .unwrap();
@@ -4063,6 +4198,7 @@ mod tests {
             ProgressContent {
                 commentary: true,
                 reasoning: false,
+                tool_calls: false,
             },
         )
         .unwrap();
@@ -4103,7 +4239,8 @@ mod tests {
                 false,
                 ProgressContent {
                     commentary: true,
-                    reasoning: false
+                    reasoning: false,
+                    tool_calls: false,
                 },
             )
             .is_err()
@@ -4140,6 +4277,7 @@ mod tests {
             ProgressContent {
                 commentary: true,
                 reasoning: false,
+                tool_calls: false,
             },
         )
         .unwrap();
@@ -4161,6 +4299,7 @@ mod tests {
             ProgressContent {
                 commentary: true,
                 reasoning: false,
+                tool_calls: false,
             },
         )
         .unwrap();
@@ -4178,6 +4317,7 @@ mod tests {
             ProgressContent {
                 commentary: true,
                 reasoning: false,
+                tool_calls: false,
             },
         )
         .unwrap();
@@ -4206,6 +4346,7 @@ mod tests {
             ProgressContent {
                 commentary: true,
                 reasoning: false,
+                tool_calls: false,
             },
         )
         .unwrap();
@@ -4226,6 +4367,7 @@ mod tests {
             ProgressContent {
                 commentary: true,
                 reasoning: false,
+                tool_calls: false,
             },
         )
         .unwrap();
@@ -4249,6 +4391,7 @@ mod tests {
             ProgressContent {
                 commentary: true,
                 reasoning: false,
+                tool_calls: false,
             },
         )
         .unwrap();

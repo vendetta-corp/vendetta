@@ -34,6 +34,7 @@ fn fixture_with(control: Option<&str>, personal_hub: bool) -> Fixture {
         listen: ([127, 0, 0, 1], 0).into(),
         public_url: "wss://example.invalid/v1".into(),
         apns: None,
+        tool_calls: None,
     };
     let options = Options {
         directory: state.clone(),

@@ -172,6 +172,10 @@ pub struct AppSettings {
     /// The private `wss://` URL devices use, shown when pairing.
     pub public_url: String,
     pub apns: Option<apns::ApnsSettings>,
+    /// Show tool calls in the app's progress like Claude Code: one line per
+    /// call with a short summary of its input, never its output. Overrides
+    /// `[plugins.messaging.progress] tool_calls` for the app alone.
+    pub tool_calls: Option<bool>,
 }
 
 fn app_listen() -> std::net::SocketAddr {
@@ -670,7 +674,10 @@ impl Runtime {
             let control = control.clone();
             let transcription = settings.transcription.clone();
             let speech = settings.speech.clone();
-            let progress = settings.progress;
+            let mut progress = settings.progress;
+            if let Platform::App(config, _) = &platform {
+                progress.tool_calls = config.tool_calls.unwrap_or(progress.tool_calls);
+            }
             let master = master.clone();
             let idle_timeout = settings.idle_timeout;
             let name = platform.name();
