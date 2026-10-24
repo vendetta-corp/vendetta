@@ -5,6 +5,7 @@ mod apns;
 mod app;
 mod app_devices;
 mod app_server;
+mod app_web;
 mod backend;
 pub mod config;
 mod discord;
@@ -179,6 +180,9 @@ pub struct AppSettings {
     /// call with a short summary of its input, never its output. Overrides
     /// `[plugins.messaging.progress] tool_calls` for the app alone.
     pub tool_calls: Option<bool>,
+    /// The built web client's folder, served on the same port. Without it, the
+    /// default install location is served when it holds a built client.
+    pub web: Option<std::path::PathBuf>,
 }
 
 fn app_listen() -> std::net::SocketAddr {

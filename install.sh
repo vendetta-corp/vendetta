@@ -56,6 +56,30 @@ install_skill() (
     done
 )
 
+# Build the web client and swap it into the folder the app endpoint serves.
+# Without Bun the web client is skipped; the native app and Telegram still work.
+install_web() (
+    set -euo pipefail
+    local source="$1" destination="${XDG_DATA_HOME:-$HOME/.local/share}/muxscope/web" staging
+    if ! command -v bun >/dev/null 2>&1; then
+        printf 'Bun not found; skipping the web client.\n'
+        return 0
+    fi
+    (cd -- "$source" && bun install --frozen-lockfile --ignore-scripts >/dev/null && bun run build >/dev/null)
+    mkdir -p -- "$(dirname -- "$destination")"
+    staging="$(mktemp -d -- "${destination}.tmp.XXXXXXXX")"
+    trap 'rm -rf -- "$staging"' EXIT
+    cp -R -- "$source/dist/." "$staging/"
+    chmod -R u=rwX,go=rX -- "$staging"
+    if [[ -d "$destination" ]]; then
+        mv -T -- "$destination" "${destination}.old"
+        mv -T -- "$staging" "$destination"
+        rm -rf -- "${destination}.old"
+    else
+        mv -T -- "$staging" "$destination"
+    fi
+)
+
 main() {
     set -euo pipefail
     local project_dir config_path
@@ -71,6 +95,7 @@ main() {
     install -m 755 integrations/claude-master "$HOME/.local/bin/claude-master"
     install_schedule_service integrations/muxscope-schedule.service
     install_skill integrations/skills/muxscope-pages
+    install_web web
     config_path="${XDG_CONFIG_HOME:-$HOME/.config}/muxscope/config.toml"
     if [ ! -e "$config_path" ]; then
         install -m 644 config.example.toml "$config_path"

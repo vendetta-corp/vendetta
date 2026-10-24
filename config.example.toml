@@ -210,6 +210,8 @@ include_title = false # Opt in to sending conversation titles, which may be priv
 # listen = "127.0.0.1:8743"
 # public_url = "wss://workstation.your-tailnet.ts.net:8743/v1"
 # tool_calls = true # The app's progress shows tool calls like Claude Code; overrides [plugins.messaging.progress].
+# The same port serves the web client; install.sh builds it into ~/.local/share/muxscope/web.
+# web = "~/.local/share/muxscope/web"
 # Listen and voice mode in the app read replies with a voice service; without
 # this section the app uses the phone's own voice. The key is read on each use.
 # [plugins.messaging.narration]

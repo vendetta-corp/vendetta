@@ -5,8 +5,8 @@
   "scripts": {
     "dev": "vite",
     "mock": "bun mock/server.ts",
-    "build": "tsc -b && vite build",
-    "check": "tsc -b",
+    "build": "tsc -p . && vite build",
+    "check": "tsc -p .",
     "test": "vitest run",
     "e2e": "playwright test"
   },
