@@ -55,7 +55,7 @@ export function Pairing() {
             e.preventDefault();
             const parsed = parsePairingLink(paste);
             if (parsed) pair(parsed);
-            else store.pairingError = "That isn't a Muxscope pairing link.";
+            else store.pairingError = "That isn’t a Muxscope pairing link.";
             store.changed();
           }}
         >
@@ -169,7 +169,7 @@ export function Settings() {
                 <strong>Desktop notifications</strong>
                 <span className="small muted">
                   {permission === "denied"
-                    ? "Blocked in the browser's site settings."
+                    ? "Blocked in the browser’s site settings."
                     : permission === "unsupported"
                       ? "This browser has no notifications."
                       : "New agent messages while this tab is in the background or on another chat. A focused tab also quiets the phone."}
@@ -188,7 +188,7 @@ export function Settings() {
           </section>
           <section className="panel">
             <h2>listening</h2>
-            <p className="muted small">{narration ? "Replies are read with the server's voice, and cached in this browser so a replay is instant." : "The server has no voice service, so the browser's own voice reads replies."}</p>
+            <p className="muted small">{narration ? "Replies are read with the server’s voice, and cached in this browser so a replay is instant." : "The server has no voice service, so the browser’s own voice reads replies."}</p>
           </section>
           <section className="panel">
             <h2>this browser</h2>
@@ -208,6 +208,19 @@ export function Settings() {
                 Unpair
               </Button>
             </div>
+          </section>
+          <section className="panel">
+            <h2>about</h2>
+            <dl className="facts">
+              <div>
+                <dt>Version</dt>
+                <dd className="num">{__APP_VERSION__}</dd>
+              </div>
+              <div>
+                <dt>Build</dt>
+                <dd className="mono">{__APP_COMMIT__}</dd>
+              </div>
+            </dl>
           </section>
           <section className="panel">
             <h2>keyboard</h2>

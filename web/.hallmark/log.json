@@ -1,0 +1,32 @@
+[
+ {
+  "scope": "app",
+  "shape": "app screen",
+  "theme": "lumen",
+  "axes": "dark/roman-serif/warm",
+  "hero": "none",
+  "nav": "chat list sidebar",
+  "footer": "none",
+  "imagery": "product",
+  "photos": [],
+  "entry": "chat",
+  "fingerprint": "sidebar+chat+inspector",
+  "sections": [
+   "chat list",
+   "chat",
+   "inspector",
+   "tasks",
+   "schedules",
+   "settings"
+  ],
+  "signature": "the conversation with the working line and plan beneath it",
+  "waived": [
+   "24b",
+   "38iii",
+   "47c"
+  ],
+  "prompt": "Muxscope web client with the iOS app features",
+  "date": "2026-10-24",
+  "mode": "build"
+ }
+]

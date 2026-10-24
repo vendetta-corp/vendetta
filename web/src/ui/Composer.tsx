@@ -90,7 +90,7 @@ export function ComposerModes({ topic, queueMode, setQueueMode, compact }: { top
           pressed={queueMode}
           icon={<ListPlus size={15} />}
           onClick={() => setQueueMode(!queueMode)}
-          title="Sends wait until the agent's turn ends"
+          title="Sends wait until the agent’s turn ends"
           label={compact ? (queueMode ? "Queue on" : "Queue") : undefined}
         >
           {compact ? undefined : queueMode ? "Queue on" : "Queue"}

@@ -182,7 +182,7 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
   if (topic && !info) {
     return (
       <main className="chat chat--empty">
-        <Empty title="This chat is gone">The agent's chat was removed. Pick another from the list.</Empty>
+        <Empty title="This chat is gone">The agent’s chat was removed. Pick another from the list.</Empty>
       </main>
     );
   }

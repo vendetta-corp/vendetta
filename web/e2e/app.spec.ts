@@ -427,3 +427,19 @@ test("copies a link from a message's menu", async ({ page }) => {
   await expect(page.locator(".toast")).toHaveText("Link copied");
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("https://example.com/docs/app-protocol.md");
 });
+
+test("voice links start voice mode with Master or a chat", async ({ page }) => {
+  await open(page, "#/tasks");
+  await page.evaluate(() => (location.hash = "#/voice"));
+  await expect(page.locator(".voice-panel")).toContainText("Master");
+  await expect(page).toHaveURL(/#\/tasks$/);
+  await page.keyboard.press("Escape");
+  await page.evaluate(() => (location.hash = "#/voice/t4"));
+  await expect(page).toHaveURL(/#\/topic\/t4$/);
+  await expect(page.locator(".chat .voice-panel")).toBeVisible();
+});
+
+test("names its version and build in settings", async ({ page }) => {
+  await open(page, "#/settings");
+  await expect(page.locator(".facts", { hasText: "Version" })).toContainText("1.0.0");
+});

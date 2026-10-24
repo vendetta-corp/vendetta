@@ -22,7 +22,7 @@ export function TerminalView({ text }: { text: string }) {
   return (
     <div className="terminal">
       <p className="terminal__note">
-        <Eye size={13} aria-hidden /> Read-only snapshot of the agent's screen
+        <Eye size={13} aria-hidden /> Read-only snapshot of the agent’s screen
       </p>
       <pre ref={ref} tabIndex={0} aria-label="Terminal snapshot">
         {screen}
@@ -119,7 +119,7 @@ export function Inspector({ topic }: { topic?: string }) {
           <Avatar name="Muxscope" size={44} />
           <div>
             <h2>muxscope</h2>
-            <p className="muted small">The root chat takes Muxscope's own commands.</p>
+            <p className="muted small">The root chat takes Muxscope’s own commands.</p>
           </div>
         </div>
       </aside>

@@ -146,8 +146,10 @@ export class AppStore {
       this.loaded = true;
       this.changed();
       this.start();
+      this.voiceLink();
     });
     window.addEventListener("hashchange", () => {
+      if (this.voiceLink()) return;
       this.route = parseRoute(location.hash);
       this.sendPresence();
       if (this.route.kind === "topic") this.markRead(this.route.topic);
@@ -174,6 +176,18 @@ export class AppStore {
   }
 
   // MARK: Navigation
+
+  /** `#/voice` talks to Master from wherever you are; `#/voice/<topic>` opens that chat to talk there. */
+  voiceLink(): boolean {
+    const match = /^#\/voice(?:\/(.+))?$/.exec(location.hash);
+    if (!match || !this.hasCredentials) return false;
+    const topic = match[1] ? decodeURIComponent(match[1]) : undefined;
+    history.replaceState(null, "", topic ? `#/topic/${encodeURIComponent(topic)}` : location.pathname + location.search + (this.route.kind === "home" ? "#/" : "#/" + routePath(this.route)));
+    if (topic) this.route = { kind: "topic", topic };
+    this.startVoiceMode(topic ?? this.masterTopic);
+    this.changed();
+    return true;
+  }
 
   show(route: Route) {
     if (route.kind === "topic" && route.topic && !this.state.topics[route.topic]) return;
