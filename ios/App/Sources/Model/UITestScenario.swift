@@ -107,9 +107,15 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             event(["type": "topic", "topic": ["id": "t-question", "name": "muxscope / Refactor", "state": "running", "group": "g-mux"]])
         case "fetch":
             let blob = frame["blob"].string ?? ""
-            let png = UIGraphicsImageRenderer(size: CGSize(width: 64, height: 48)).pngData { context in
+            // Larger than the screen, like a phone photo, with a marker to judge the fit.
+            let size = CGSize(width: 3000, height: 2000)
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            let png = UIGraphicsImageRenderer(size: size, format: format).pngData { context in
                 UIColor.systemTeal.setFill()
-                context.fill(CGRect(x: 0, y: 0, width: 64, height: 48))
+                context.fill(CGRect(origin: .zero, size: size))
+                UIColor.white.setFill()
+                context.cgContext.fillEllipse(in: CGRect(x: 1000, y: 500, width: 1000, height: 1000))
             }
             push(["type": "blob", "blob": .string(blob), "mime": "image/png", "data": .string(png.base64EncodedString())])
         case "tasks":
@@ -199,7 +205,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         buttons.append([["text": "2", "data": "q:abc:0:pick-0:1"]])
         buttons.append([["text": "Other / custom", "data": "q:abc:0:custom-0"]])
         buttons.append([["text": "Cancel", "data": "q:abc:0:cancel-0"]])
-        let chart: JSON = ["id": "b-chart", "mime": "image/png", "size": 100, "width": 64, "height": 48]
+        let chart: JSON = ["id": "b-chart", "mime": "image/png", "size": 100, "width": 3000, "height": 2000]
         let findings = "## Findings\nThe `retry` helper races.\n\n```rust\nfn retry() -> Result<()> {\n    Ok(())\n}\n```\n- one\n- two"
         var messages: [JSON] = []
         messages.append(message(1, "t-master", "agent", 1, "Good morning. Two agents need you.", ["format": "markdown"]))

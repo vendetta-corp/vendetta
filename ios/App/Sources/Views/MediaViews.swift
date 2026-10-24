@@ -69,6 +69,7 @@ struct ImageGrid: View {
         }
         .accessibilityLabel("Photo")
         .accessibilityAddTraits(.isImage)
+        .accessibilityIdentifier("photo-\(blob.id)")
     }
 }
 
@@ -108,8 +109,20 @@ struct ZoomableImage: UIViewRepresentable {
     let image: UIImage
     var close: () -> Void
 
+    /// Fits the image whenever it gets its size. SwiftUI's first update comes
+    /// before layout, at zero size, so fitting there alone left full-size photos.
+    final class FittingScrollView: UIScrollView {
+        var onLayout: ((UIScrollView) -> Void)?
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            onLayout?(self)
+        }
+    }
+
     func makeUIView(context: Context) -> UIScrollView {
-        let scroll = UIScrollView()
+        let scroll = FittingScrollView()
+        scroll.onLayout = { [weak coordinator = context.coordinator] in coordinator?.layout($0) }
         scroll.delegate = context.coordinator
         scroll.maximumZoomScale = 6
         scroll.minimumZoomScale = 1
