@@ -14,7 +14,7 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Write},
     os::unix::fs::OpenOptionsExt,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc, Condvar, Mutex, MutexGuard, OnceLock,
         atomic::{AtomicBool, Ordering},
@@ -691,6 +691,8 @@ pub(crate) struct App {
     hub: Arc<Hub>,
     stop: Arc<AtomicBool>,
     inbox: Option<Arc<Inbox>>,
+    /// Where pages a reply links must live to travel with it.
+    pages: PathBuf,
 }
 
 impl App {
@@ -716,7 +718,14 @@ impl App {
             hub,
             stop,
             inbox: None,
+            pages: pages_directory(),
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_pages(mut self, directory: PathBuf) -> Self {
+        self.pages = directory;
+        self
     }
 
     fn topic_key(destination: &Destination) -> Result<Option<String>> {
@@ -739,6 +748,39 @@ impl App {
         let topic = Self::check(&state, destination)?;
         let id = state.next_id().to_string();
         let mut body = content(&message.payload)?;
+        let mut blobs = Vec::new();
+        for (index, path) in message.payload["pages"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .enumerate()
+        {
+            let Some(page) = path
+                .as_str()
+                .and_then(|path| read_page(Path::new(path), &self.pages))
+            else {
+                continue;
+            };
+            let blob = format!("p{id}-{index}");
+            let size = page.bytes.len();
+            state.add_blob(
+                blob.clone(),
+                Blob {
+                    bytes: Arc::new(page.bytes),
+                    mime: "text/html".into(),
+                    owner: false,
+                    topic: topic.clone(),
+                    file_name: Some(page.name.clone()),
+                    duration: None,
+                },
+            )?;
+            blobs.push(
+                json!({"id": blob, "mime": "text/html", "size": size, "file_name": page.name}),
+            );
+        }
+        if !blobs.is_empty() {
+            body["blobs"] = Value::Array(blobs);
+        }
         body["id"] = json!(id);
         body["topic"] = json!(topic);
         body["from"] = json!("agent");
@@ -749,6 +791,70 @@ impl App {
         self.hub.changed.notify_all();
         Ok(id)
     }
+}
+
+/// Where agents save pages for the app, as Muxscope's page skill tells them.
+pub(crate) fn pages_directory() -> PathBuf {
+    muxscope_protocol::state_directory().join("pages")
+}
+
+/// The most pages one reply carries, and the largest page.
+const MAX_PAGES: usize = 3;
+const MAX_PAGE_BYTES: u64 = 2 * 1024 * 1024;
+
+/// Links in a reply to HTML pages inside the pages folder, as canonical
+/// paths. Anything outside it, or not a regular `.html` file, is ignored.
+pub(crate) fn page_links(text: &str, directory: &Path) -> Vec<String> {
+    use pulldown_cmark::{Event, Parser, Tag};
+    let Ok(root) = std::fs::canonicalize(directory) else {
+        return Vec::new();
+    };
+    let mut pages = Vec::new();
+    for event in Parser::new(text) {
+        let Event::Start(Tag::Link { dest_url, .. }) = event else {
+            continue;
+        };
+        let target = dest_url.as_ref();
+        let raw = target.strip_prefix("file://").unwrap_or(target);
+        let decoded = raw.replace("%20", " ");
+        let path = Path::new(&decoded);
+        if !path.is_absolute() || path.extension().is_none_or(|ext| ext != "html") {
+            continue;
+        }
+        let Ok(path) = std::fs::canonicalize(path) else {
+            continue;
+        };
+        let Some(path) = path
+            .to_str()
+            .filter(|_| path.starts_with(&root))
+            .map(str::to_owned)
+        else {
+            continue;
+        };
+        if !pages.contains(&path) && pages.len() < MAX_PAGES {
+            pages.push(path);
+        }
+    }
+    pages
+}
+
+struct Page {
+    name: String,
+    bytes: Vec<u8>,
+}
+
+/// A page's bytes, rechecked at delivery: still inside the folder, a regular
+/// file, and within the size limit.
+fn read_page(path: &Path, directory: &Path) -> Option<Page> {
+    let root = std::fs::canonicalize(directory).ok()?;
+    let path = std::fs::canonicalize(path).ok()?;
+    let metadata = std::fs::metadata(&path).ok()?;
+    if !path.starts_with(&root) || !metadata.is_file() || metadata.len() > MAX_PAGE_BYTES {
+        return None;
+    }
+    let bytes = std::fs::read(&path).ok()?;
+    let name = path.file_stem()?.to_string_lossy().into_owned();
+    Some(Page { name, bytes })
 }
 
 /// Normalize a rendered payload, including router-injected buttons.
@@ -1105,17 +1211,31 @@ impl Transport for App {
     }
 
     fn render(&self, text: &str, format: Format) -> Result<Vec<Rendered>> {
+        let markdown = matches!(format, Format::Markdown);
         let format = match format {
             Format::Plain => "plain",
             Format::Markdown => "markdown",
             Format::Question => "question",
         };
-        Ok(chunks(text, MAX_CHUNK_UNITS)
+        let mut rendered: Vec<Rendered> = chunks(text, MAX_CHUNK_UNITS)
             .into_iter()
             .map(|text| Rendered {
                 payload: json!({"text": text, "format": format}),
             })
-            .collect())
+            .collect();
+        // Pages the reply links travel with its last part; only their paths
+        // enter the rendered payload, so delivery receipts stay small.
+        let pages = if markdown {
+            page_links(text, &self.pages)
+        } else {
+            Vec::new()
+        };
+        if let Some(last) = rendered.last_mut()
+            && !pages.is_empty()
+        {
+            last.payload["pages"] = json!(pages);
+        }
+        Ok(rendered)
     }
 
     fn render_progress(&self, text: &str) -> Result<Rendered> {
