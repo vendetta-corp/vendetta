@@ -167,7 +167,6 @@ export function Inspector({ topic }: { topic?: string }) {
         {info.state !== "exited" && (
           <Button
             size="sm"
-            variant="ghost"
             icon={<StopCircle size={15} />}
             onClick={() =>
               setConfirm({

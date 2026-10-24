@@ -222,6 +222,9 @@ h3 {
     box-shadow var(--dur-micro) var(--ease-out),
     transform var(--dur-micro) var(--ease-out);
 }
+.btn svg {
+  flex: none;
+}
 .btn::after {
   content: "";
   position: absolute;
@@ -379,6 +382,7 @@ button:focus-visible {
 }
 .switch.is-on .switch__thumb {
   transform: translateX(16px);
+  background: var(--color-photo-ink);
 }
 .switch:disabled {
   opacity: 0.55;
@@ -539,6 +543,9 @@ input[type="range"] {
   gap: var(--space-xs);
 }
 
+.row__bottom .badge {
+  margin-left: auto;
+}
 .badge {
   display: inline-grid;
   place-items: center;
@@ -559,8 +566,9 @@ input[type="range"] {
   font-weight: 500;
 }
 .tag--good {
-  background: color-mix(in oklab, var(--color-live) 16%, transparent);
-  color: var(--color-live);
+  background: var(--color-paper-3);
+  color: var(--color-ink-2);
+  box-shadow: inset 0 0 0 var(--rule-hair) var(--color-rule-2);
 }
 .chip {
   display: inline-flex;
@@ -1205,6 +1213,11 @@ input[type="range"] {
   font-size: 0.7rem;
 }
 .project__more {
+  position: absolute;
+  right: var(--space-2xs);
+  top: 50%;
+  transform: translateY(-50%);
+  background: var(--color-paper-2);
   transition: opacity var(--dur-micro) var(--ease-out);
 }
 :root.js .project__more {
@@ -1410,7 +1423,7 @@ input[type="range"] {
   display: flex;
   align-items: flex-end;
   gap: 6px;
-  padding: 1px 0;
+  padding: var(--space-3xs) 0;
 }
 .message.is-first {
   margin-top: var(--space-sm);
@@ -1478,6 +1491,19 @@ input[type="range"] {
 }
 .bubble--owner.has-tail {
   border-bottom-right-radius: 5px;
+}
+/* Within a run, the corners facing the next and previous bubble square off, so the run reads as one turn. */
+.bubble--agent:not(.has-tail) {
+  border-bottom-left-radius: 5px;
+}
+.bubble--owner:not(.has-tail) {
+  border-bottom-right-radius: 5px;
+}
+.bubble--agent.is-cont {
+  border-top-left-radius: 5px;
+}
+.bubble--owner.is-cont {
+  border-top-right-radius: 5px;
 }
 .bubble--bare {
   padding: 0;
@@ -2983,13 +3009,14 @@ input[type="range"] {
 }
 .inspector__who h2 {
   font-size: var(--text-xl);
+  text-transform: none;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .inspector__actions {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(80px, 1fr));
   gap: 6px;
 }
 .inspector__section {
@@ -3144,10 +3171,14 @@ input[type="range"] {
   grid-template-columns: minmax(300px, 420px) minmax(0, 1fr);
   overflow: hidden;
 }
+.home .screen__body {
+  display: grid;
+  align-items: center;
+}
 .home__inner {
-  max-width: 640px;
+  width: min(640px, 100%);
   margin: 0 auto;
-  padding: var(--space-2xl) var(--space-lg);
+  padding: var(--space-2xl) var(--space-lg) 12vh;
   display: grid;
   gap: var(--space-lg);
 }
@@ -3180,7 +3211,7 @@ input[type="range"] {
   min-width: 0;
 }
 .home__keys {
-  max-width: 320px;
+  width: 100%;
 }
 
 /* Tasks */
@@ -3483,6 +3514,7 @@ button.task__body:hover {
 }
 .calendar__hours {
   position: relative;
+  margin-top: var(--space-sm);
 }
 .calendar__hour {
   position: absolute;
@@ -3669,7 +3701,7 @@ button.task__body:hover {
   color: var(--color-accent);
 }
 .schedule-detail {
-  max-width: 760px;
+  max-width: 1200px;
   padding: var(--space-md) var(--space-lg) var(--space-2xl);
   display: grid;
   gap: var(--space-md);
@@ -3678,6 +3710,15 @@ button.task__body:hover {
   display: flex;
   align-items: center;
   gap: var(--space-sm);
+}
+@media (min-width: 1500px) {
+  .schedule-detail {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+  }
+  .schedule-detail > :not(.panel--half) {
+    grid-column: 1 / -1;
+  }
 }
 .schedule-detail__head h2 {
   flex: 1;
@@ -3888,9 +3929,15 @@ button.task__body:hover {
 }
 @media (min-width: 3200px) {
   :root {
-    --measure: 1080px;
-    --sidebar: 440px;
-    --inspector: 520px;
+    font-size: 112.5%;
+    --measure: 1320px;
+    --sidebar: 480px;
+    --inspector: 560px;
+  }
+  .shell {
+    max-width: 4000px;
+    margin-inline: auto;
+    border-inline: var(--rule-hair) solid var(--color-rule);
   }
 }
 @media (max-width: 1200px) {
@@ -3921,5 +3968,19 @@ button.task__body:hover {
   .project__more,
   .message__actions {
     opacity: 1;
+  }
+}
+@media (max-width: 600px) {
+  .chat__project {
+    display: none;
+  }
+  .composer .modes .btn {
+    width: var(--control-sm);
+    padding: 0;
+    font-size: 0;
+    gap: 0;
+  }
+  .chat__head {
+    padding-left: var(--space-md);
   }
 }
