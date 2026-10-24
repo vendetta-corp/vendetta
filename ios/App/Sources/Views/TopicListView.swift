@@ -4,7 +4,8 @@ import SwiftUI
 struct TopicListView: View {
     @Environment(AppModel.self) private var model
     @State private var query = ""
-    @State private var collapsed: Set<String> = []
+    /// Collapsed project names, one per line, remembered across launches.
+    @AppStorage("collapsedProjects") private var collapsedRaw = ""
 
     var body: some View {
         List { rows }.modifier(TopicListChrome(query: $query))
@@ -55,30 +56,40 @@ struct TopicListView: View {
             }
         }
         ForEach(tree.sections) { section in
-            Section(isExpanded: expansion(section.id)) {
-                ForEach(section.topics) { topic in
-                    RouteLink(route: .topic(topic.id)) {
-                        TopicRow(topic: topic, title: topic.title(in: section.title))
-                    }
-                    .accessibilityIdentifier("topic-\(topic.id)")
-                    .swipeActions(edge: .leading) {
-                        if state.unread(topic.id) > 0 {
-                            Button {
-                                model.markRead(topic.id)
-                            } label: {
-                                Label("Read", systemImage: "envelope.open")
-                            }
-                            .tint(.blue)
+            let folded = query.isEmpty && collapsed.contains(section.title)
+            Section {
+                if !folded {
+                    ForEach(section.topics) { topic in
+                        RouteLink(route: .topic(topic.id)) {
+                            TopicRow(topic: topic, title: topic.title(in: section.title))
                         }
-                    }
-                    .contextMenu {
-                        QuickActions(topic: topic.id, state: topic.state)
-                    } preview: {
-                        ChatPreview(topic: topic.id).environment(model)
+                        .accessibilityIdentifier("topic-\(topic.id)")
+                        .swipeActions(edge: .leading) {
+                            if state.unread(topic.id) > 0 {
+                                Button {
+                                    model.markRead(topic.id)
+                                } label: {
+                                    Label("Read", systemImage: "envelope.open")
+                                }
+                                .tint(.blue)
+                            }
+                        }
+                        .contextMenu {
+                            QuickActions(topic: topic.id, state: topic.state)
+                        } preview: {
+                            ChatPreview(topic: topic.id).environment(model)
+                        }
                     }
                 }
             } header: {
-                ProjectHeader(section: section, state: state)
+                Button {
+                    Haptics.select()
+                    withAnimation(.snappy) { toggle(section.title) }
+                } label: {
+                    ProjectHeader(section: section, state: state, collapsed: folded)
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint(folded ? "Shows this project's agents" : "Hides this project's agents")
             }
         }
         if tree.master == nil && tree.sections.isEmpty && query.isEmpty {
@@ -94,12 +105,14 @@ struct TopicListView: View {
         }
     }
 
-    private func expansion(_ id: String) -> Binding<Bool> {
-        Binding(
-            get: { !collapsed.contains(id) },
-            set: { expanded in
-                if expanded { collapsed.remove(id) } else { collapsed.insert(id) }
-            })
+    private var collapsed: Set<String> {
+        Set(collapsedRaw.split(separator: "\n").map(String.init))
+    }
+
+    private func toggle(_ project: String) {
+        var names = collapsed
+        if names.contains(project) { names.remove(project) } else { names.insert(project) }
+        collapsedRaw = names.sorted().joined(separator: "\n")
     }
 }
 
@@ -249,9 +262,14 @@ struct SkeletonRow: View {
 struct ProjectHeader: View {
     var section: TreeSection
     var state: ChatState
+    var collapsed = false
 
     var body: some View {
         AdaptiveStack(spacing: 6) {
+            Image(systemName: "chevron.down")
+                .font(.caption.weight(.bold))
+                .foregroundStyle(.secondary)
+                .rotationEffect(.degrees(collapsed ? -90 : 0))
             Text(section.title)
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.primary)
