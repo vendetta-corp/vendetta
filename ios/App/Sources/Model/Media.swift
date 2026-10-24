@@ -100,6 +100,8 @@ final class VoiceRecorder: NSObject, AVAudioRecorderDelegate {
     /// Recent levels, oldest first, for the live waveform.
     private(set) var levels: [Float] = Array(repeating: 0, count: VoiceRecorder.levelCount)
     var active: Bool { phase != .idle }
+    /// Voice mode keeps the audio session between recordings.
+    @ObservationIgnored var keepsSession = false
     @ObservationIgnored private var recorder: AVAudioRecorder?
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var abandoned = false
@@ -131,7 +133,9 @@ final class VoiceRecorder: NSObject, AVAudioRecorderDelegate {
         }
         do {
             let audio = AVAudioSession.sharedInstance()
-            try audio.setCategory(.playAndRecord, mode: .spokenAudio, options: [.defaultToSpeaker, .allowBluetooth])
+            try audio.setCategory(
+                .playAndRecord, mode: keepsSession ? .voiceChat : .spokenAudio,
+                options: [.defaultToSpeaker, .allowBluetooth, .allowBluetoothA2DP])
             try audio.setActive(true)
             try? FileManager.default.removeItem(at: url)
             let recorder = try AVAudioRecorder(url: url, settings: Self.settings)
@@ -189,7 +193,9 @@ final class VoiceRecorder: NSObject, AVAudioRecorderDelegate {
         locked = false
         level = 0
         ticks = 0
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        if !keepsSession {
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
     }
 
     nonisolated func audioRecorderDidFinishRecording(_ recorder: AVAudioRecorder, successfully flag: Bool) {

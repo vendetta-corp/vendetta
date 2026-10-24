@@ -21,6 +21,7 @@
 		B7F2302DC529F3567C455641 /* TasksView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 681ADABBC0EDB12B59791424 /* TasksView.swift */; };
 		C1C53D19A4FF9DC26467EDFA /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCBB5BD7F51918AAC8BC4D0C /* SettingsView.swift */; };
 		C2A8E0E559BF54D558E7140E /* QuestionCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9F0BC58C5DA41571E5F50A1 /* QuestionCardView.swift */; };
+		CE62699015367DA8A37B4E1F /* Speech.swift in Sources */ = {isa = PBXBuildFile; fileRef = A22EA8D1B019467094777513 /* Speech.swift */; };
 		DF1A4C37C5F114170AD20BCA /* AppTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 245A99635447638EECE9CD04 /* AppTests.swift */; };
 		E09C78E0DB86E60CA290E043 /* MediaViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = E86769D60DE221BCED5C0FAB /* MediaViews.swift */; };
 		E14E7494BF96AA253CE713AC /* MuxscopeKit in Frameworks */ = {isa = PBXBuildFile; productRef = 1BA88E75BCB4E782B67F0C76 /* MuxscopeKit */; };
@@ -66,6 +67,7 @@
 		8896837EDC557B6434599A82 /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
 		8BB234EE78110DE86A8B0099 /* SchedulesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SchedulesView.swift; sourceTree = "<group>"; };
 		9C431E702A970E67C0343002 /* MuxscopeUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = MuxscopeUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		A22EA8D1B019467094777513 /* Speech.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Speech.swift; sourceTree = "<group>"; };
 		A9F0BC58C5DA41571E5F50A1 /* QuestionCardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuestionCardView.swift; sourceTree = "<group>"; };
 		B18BDE941713A45EFF480E3B /* PairingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairingView.swift; sourceTree = "<group>"; };
 		B5E51705F9DE86B6C1FFCC0E /* Composer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Composer.swift; sourceTree = "<group>"; };
@@ -177,6 +179,7 @@
 			children = (
 				501EA88741B3CE4CC419D329 /* AppModel.swift */,
 				46AFF7C462168BABA2843C9E /* Media.swift */,
+				A22EA8D1B019467094777513 /* Speech.swift */,
 				1B25F514E3E9B7F424CBCC9D /* Storage.swift */,
 				10C9C5EA4F015741D8CA22F7 /* UITestScenario.swift */,
 			);
@@ -320,6 +323,7 @@
 				9387C8E7F340C89774B3D035 /* RootView.swift in Sources */,
 				F0ED8603FA8E0F68E7C72933 /* SchedulesView.swift in Sources */,
 				C1C53D19A4FF9DC26467EDFA /* SettingsView.swift in Sources */,
+				CE62699015367DA8A37B4E1F /* Speech.swift in Sources */,
 				1064F1879AC6362F7A1F0304 /* Storage.swift in Sources */,
 				B7F2302DC529F3567C455641 /* TasksView.swift in Sources */,
 				92D6983C83D0E239B66DB3B4 /* Theme.swift in Sources */,

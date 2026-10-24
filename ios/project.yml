@@ -44,6 +44,7 @@ targets:
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
         UIBackgroundModes:
+          - audio
           - remote-notification
         CFBundleURLTypes:
           - CFBundleURLName: dev.gngeorgiev.muxscope.pair

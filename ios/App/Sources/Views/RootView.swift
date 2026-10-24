@@ -22,7 +22,16 @@ struct RootView: View {
                 if restored { savedRoute = route?.path ?? "" }
             }
             .onOpenURL { url in
-                if let route = Route(url: url), model.hasCredentials { model.show(route) }
+                guard model.hasCredentials else { return }
+                if url.scheme == "muxscope", url.host() == "voice" {
+                    // muxscope://voice talks to Master; muxscope://voice/<topic> to that agent.
+                    let id = url.pathComponents.dropFirst().first
+                    let topic = id ?? model.state.tree(filter: "").master?.id
+                    model.show(.topic(topic))
+                    model.startVoiceMode(topic: topic)
+                } else if let route = Route(url: url) {
+                    model.show(route)
+                }
             }
     }
 

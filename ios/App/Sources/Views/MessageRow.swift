@@ -51,6 +51,9 @@ struct MessageRow: View {
         }
         .contextMenu {
             Button { reply(message) } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") }
+            if message.from == .agent, !Speakable.text(message.text).isEmpty {
+                Button { model.speaker.speak(message) } label: { Label("Listen", systemImage: "speaker.wave.2") }
+            }
             if !message.text.isEmpty {
                 Button { open(message) } label: { Label("Open in Reader", systemImage: "doc.text.magnifyingglass") }
                 Button { UIPasteboard.general.string = message.text } label: { Label("Copy", systemImage: "doc.on.doc") }

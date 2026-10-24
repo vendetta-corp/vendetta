@@ -90,6 +90,9 @@ final class AppModel {
     var pairingError: String?
 
     @ObservationIgnored let blobs: BlobCache
+    let speaker = Speaker()
+    /// Hands-free conversation with one chat, while it is on.
+    private(set) var voiceMode: VoiceMode?
     @ObservationIgnored private let factory: SocketFactory
     @ObservationIgnored private let keychain: CredentialStore
     @ObservationIgnored private let persistence: StatePersistence
@@ -165,6 +168,8 @@ final class AppModel {
         state = ChatState()
         tasks = nil
         schedules = nil
+        endVoiceMode()
+        speaker.stop()
         drafts = [:]
         collapsed = []
         UserDefaults.standard.removeObject(forKey: Self.draftsKey)
@@ -232,6 +237,7 @@ final class AppModel {
                 Haptics.error()
             case .incoming(let message):
                 lastIncoming = message
+                voiceMode?.received(message)
                 if isViewing(message.topic) {
                     markRead(message.topic)
                 }
@@ -262,6 +268,9 @@ final class AppModel {
             case .sent, .pushRegistered, .resynced:
                 break
             }
+        }
+        if let voiceMode, let topic = voiceMode.topic, let state = state.topics[topic]?.state {
+            voiceMode.agentState(state)
         }
         updateBadge()
         scheduleSave()
@@ -574,6 +583,20 @@ final class AppModel {
                 if self?.tasks == nil { self?.tasks = TaskList(available: false, message: "Offline") }
             }
         }
+    }
+
+    // MARK: Voice mode
+
+    func startVoiceMode(topic: String?) {
+        voiceMode?.end()
+        let mode = VoiceMode(topic: topic, model: self, speaker: speaker)
+        voiceMode = mode
+        mode.start()
+    }
+
+    func endVoiceMode() {
+        voiceMode?.end()
+        voiceMode = nil
     }
 
     // MARK: Requests
