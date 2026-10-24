@@ -123,7 +123,9 @@ export class Speaker {
     }
     const utterance = new SpeechSynthesisUtterance(text);
     utterance.rate = this.rate;
-    utterance.lang = navigator.language;
+    const voice = Speaker.voice(text);
+    utterance.lang = voice?.lang ?? navigator.language;
+    if (voice) utterance.voice = voice;
     const total = text.length;
     this.spoken = text;
     utterance.onboundary = (event) => {
@@ -143,6 +145,19 @@ export class Speaker {
     speechSynthesis.cancel();
     speechSynthesis.speak(utterance);
     this.changed();
+  }
+
+  /** The browser's best voice for the text's script: Cyrillic gets a Cyrillic voice, the rest the browser's language. */
+  static voice(text: string): SpeechSynthesisVoice | undefined {
+    const voices = speechSynthesis.getVoices();
+    const cyrillic = (text.match(/\p{Script=Cyrillic}/gu)?.length ?? 0) > text.length / 4;
+    const wanted = cyrillic ? ["bg", "ru", "uk", "sr", "mk"] : [navigator.language.split("-")[0]];
+    for (const language of wanted) {
+      const matches = voices.filter((v) => v.lang.toLowerCase().startsWith(language));
+      const local = matches.find((v) => v.lang === navigator.language) ?? matches.find((v) => !v.localService) ?? matches[0];
+      if (local) return local;
+    }
+    return undefined;
   }
 
   togglePause() {
