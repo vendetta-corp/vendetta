@@ -14,6 +14,9 @@ struct ChatView: View {
     @State private var confirmDelete = false
     @State private var reading: Message?
     @State private var photos = false
+    /// Searching inside this chat: the query and which match is shown.
+    @State private var finding: String?
+    @State private var match = 0
     /// Sends go to the queue; shared by the composer and the working line.
     @State private var queueMode = false
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -35,6 +38,7 @@ struct ChatView: View {
         // A turn's working state and plan live in a bar above the composer, not in the list.
         let status = running ? expanded.last(where: \.isStatus) : nil
         let messages = Message.groupingImages(expanded.filter { !$0.isStatus })
+        let found = matches(in: messages)
         ScrollViewReader { proxy in
             ScrollView {
                 // Eager, not lazy: exact heights keep the bottom anchor where it belongs.
@@ -70,6 +74,14 @@ struct ChatView: View {
                             toggle: { toggleCollapsed(message.id, proxy) }
                         )
                         .padding(.top, first ? 8 : 0)
+                        .overlay {
+                            if found.indices.contains(match), found[match] == message.id {
+                                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                                    .strokeBorder(Color.accentColor, lineWidth: 2)
+                                    .padding(.top, first ? 8 : 0)
+                                    .allowsHitTesting(false)
+                            }
+                        }
                         .id(message.id)
                     }
                     Color.clear.frame(height: 1).id("bottom")
@@ -82,6 +94,13 @@ struct ChatView: View {
             .defaultScrollAnchor(.bottom)
             .onAppear { proxy.scrollTo("bottom", anchor: .bottom) }
             .scrollDismissesKeyboard(.interactively)
+            .onChange(of: found) { _, found in
+                // A new search starts at the newest match.
+                match = max(0, found.count - 1)
+                if let newest = found.last {
+                    withAnimation(.snappy) { proxy.scrollTo(newest, anchor: .center) }
+                }
+            }
             .onChange(of: messages.last?.id) { previous, _ in
                 // The position still names the old last message when a new one arrives.
                 let wasAtBottom = position == nil || position == "bottom" || position == previous
@@ -105,6 +124,17 @@ struct ChatView: View {
             }
             .safeAreaInset(edge: .top, spacing: 0) {
                 VStack(spacing: 0) {
+                    if finding != nil {
+                        FindBar(
+                            query: Binding(get: { finding ?? "" }, set: { finding = $0 }),
+                            count: found.count, index: match,
+                            move: { step in
+                                guard !found.isEmpty else { return }
+                                match = (match + step + found.count) % found.count
+                                withAnimation(.snappy) { proxy.scrollTo(found[match], anchor: .center) }
+                            },
+                            done: { finding = nil })
+                    }
                     ConnectionBanner()
                     if let info, info.state == .approval { ApprovalBanner() }
                 }
@@ -173,6 +203,7 @@ struct ChatView: View {
                     }
                     QuickActions(topic: topic, state: info?.state ?? .unknown)
                     Button { photos = true } label: { Label("Photos", systemImage: "photo.on.rectangle") }
+                    Button { finding = "" } label: { Label("Search in Chat", systemImage: "magnifyingglass") }
                     if topic == nil {
                         Button { model.send(text: "/agents", topic: nil) } label: { Label("Agents", systemImage: "person.3") }
                     }
@@ -211,6 +242,15 @@ struct ChatView: View {
 }
 
 extension ChatView {
+    /// Messages matching the in-chat search, oldest first.
+    func matches(in messages: [Message]) -> [String] {
+        guard let finding, finding.trimmingCharacters(in: .whitespaces).count >= 2 else { return [] }
+        return messages.filter {
+            ($0.text + "\n" + ($0.transcript ?? "")).range(of: finding, options: [.caseInsensitive, .diacriticInsensitive]) != nil
+        }
+        .map(\.id)
+    }
+
     /// Collapsing shrinks the content under the reader; keep the message in view.
     func toggleCollapsed(_ id: String, _ proxy: ScrollViewProxy) {
         let collapsing = !model.isCollapsed(id)
@@ -738,5 +778,48 @@ struct QueueSheet: View {
             }
         }
         .presentationDetents([.medium, .large])
+    }
+}
+
+/// Search within one chat: a field, how many messages match, and stepping
+/// between them.
+struct FindBar: View {
+    @Binding var query: String
+    let count: Int
+    let index: Int
+    var move: (Int) -> Void
+    var done: () -> Void
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField("Search in chat", text: $query)
+                    .focused($focused)
+                    .submitLabel(.search)
+                    .onSubmit { move(1) }
+                    .accessibilityIdentifier("chat-find")
+                if query.count >= 2 {
+                    Text(count == 0 ? "None" : "\(index + 1) of \(count)")
+                        .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            Button { move(-1) } label: { Image(systemName: "chevron.up") }
+                .disabled(count == 0)
+                .accessibilityLabel("Earlier match")
+            Button { move(1) } label: { Image(systemName: "chevron.down") }
+                .disabled(count == 0)
+                .accessibilityLabel("Later match")
+            Button("Done", action: done)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(.bar)
+        .overlay(alignment: .bottom) { Divider() }
+        .onAppear { focused = true }
     }
 }
