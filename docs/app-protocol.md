@@ -1,0 +1,66 @@
+# Native app protocol
+
+The `app` messaging transport serves one WebSocket endpoint, `/v1`, on a
+loopback address. A private proxy (for example `tailscale serve`) provides TLS.
+Every frame is a JSON text message. IDs are decimal strings.
+
+## Authentication
+
+The first client frame must arrive within 10 seconds and is one of:
+
+| Frame | Reply |
+|---|---|
+| `{"type":"pair","code":"…","device_name":"…"}` | `{"type":"paired","device":"…","token":"…"}`, then a snapshot |
+| `{"type":"hello","token":"…","epoch":"…","cursor":"…"}` | `welcome` plus missed events, or a `snapshot` |
+
+`muxscope-messaging app pair` creates a single-use code valid for 10 minutes;
+five wrong codes discard it. The token is shown once and stored by the server
+only as a SHA-256 digest. Failures reply `{"type":"error","code":"unauthorized"|"pairing"|"busy"}`
+and close. Ten failures in a minute make every new attempt wait. Revoked devices
+are disconnected within seconds.
+
+## Synchronization
+
+`snapshot` carries `epoch`, `seq`, `groups`, `topics`, recent `messages`, and
+`root_read`. Every later change is an event with a strictly increasing `seq`.
+Reconnect with the last `epoch` and `seq`: the server replays missed events, or
+sends a new snapshot when the epoch changed (plugin restart) or the bounded log
+no longer reaches the cursor. Clients merge snapshots into their own history by
+message ID; the server keeps messages and media in memory only.
+
+Events (`type`):
+
+- `group` `{group:{id,name}}`: a project.
+- `topic` `{topic:{id,name,state,group,master,read}}`: created or renamed.
+  `state` is `running`, `idle`, `question`, `approval`, `unknown`, or `exited`.
+- `topic_deleted` `{topic}`.
+- `message` `{message}` and `edit` `{message}`: a full message replaces the old one.
+- `buttons_cleared` `{topic,id}`, `outcome` `{topic,id,outcome}` (`accepted`/`rejected`),
+  `delivered` `{id}` (the router consumed owner input), `read` `{topic,upto}`.
+
+A message has `id`, `topic` (null for the root chat), `from` (`agent`/`owner`),
+`ts` (ms), `kind` (`text`, `image`, `audio`, `voice`, `document`, `album`),
+`text`, and `format` (`plain`, `markdown`, `question`, `progress`, `styled`).
+Optional fields: `bold` (UTF-16 ranges), `footer` `{text,bold}`, `buttons`
+(rows of `{text,data}`), `reply_prompt`, `reply_to`, `blob`/`blobs`
+`{id,mime,size,width?,height?,file_name?,duration?}`, `client_id`, `outcome`, `edited`.
+
+## Requests
+
+| Request | Reply |
+|---|---|
+| `send {client_id, topic, text?, reply_to?, attachments?:[{kind,mime,data,file_name?,duration?}]}` | `sent {client_id,id}` or `send_failed {client_id,message}` |
+| `press {topic, message, data}` | later `toast {text}` and router output |
+| `read {topic, upto}` | `read` event |
+| `fetch {blob}` | `blob {blob,mime,data,…}` |
+| `presence {foreground, topic?}` | none; foreground devices suppress pushes |
+| `push_token {token, sandbox}` | `push_registered` |
+| `tasks` | `tasks {available, text, bold}` (Master personal hub) |
+| `ping` | `pong` |
+
+Attachments are base64. Photos must be JPEG, PNG, or WebP up to 8 MiB; voice
+notes are AAC `.m4a`, WAV, MP3, or Ogg Opus up to 5 minutes and must be sent alone;
+documents are up to 20 MiB. Several attachments form one album. A `press` is
+accepted only for a button currently on that exact message. Replies bind to
+question prompts and to media in the same topic. The app never approves
+provider dialogs: approvals appear only as topic state and a notice.

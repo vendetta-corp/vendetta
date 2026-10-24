@@ -558,7 +558,11 @@ fn tasks(shared: &Shared) -> Value {
             .call("hub_projection", json!({}))
     })();
     match result {
-        Ok(projection) => json!({"type":"tasks","available":true,"projection":projection}),
+        Ok(projection) => {
+            // The router's projection resolves dates in the hub's own time zone.
+            let rendered = crate::router::personal_projection(Ok(projection));
+            json!({"type":"tasks","available":true,"text":rendered.text,"bold":rendered.bold})
+        }
         Err(_) => {
             *client = None;
             json!({"type":"tasks","available":false,"message":"Personal tasks are unavailable right now"})
