@@ -219,6 +219,29 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
         return shown
     }
 
+    /// Web links in the text, Markdown or bare, in order and without repeats.
+    public var links: [URL] {
+        var found: [URL] = []
+        let markdown = try? NSRegularExpression(pattern: #"\]\((<?)([^)\s>]+)>?\)"#)
+        let range = NSRange(text.startIndex..., in: text)
+        for match in markdown?.matches(in: text, range: range) ?? [] {
+            if let target = Range(match.range(at: 2), in: text), let url = URL(string: String(text[target])),
+                ["http", "https"].contains(url.scheme?.lowercased() ?? "")
+            {
+                found.append(url)
+            }
+        }
+        let bare = try? NSRegularExpression(pattern: #"https?://[^\s<>()\[\]"']+"#, options: .caseInsensitive)
+        for match in bare?.matches(in: text, range: range) ?? [] {
+            guard let target = Range(match.range, in: text) else { continue }
+            // Sentence punctuation after a link is not part of it.
+            let raw = String(text[target]).trimmingCharacters(in: CharacterSet(charactersIn: ".,;:!?"))
+            if let url = URL(string: raw) { found.append(url) }
+        }
+        var seen = Set<String>()
+        return found.filter { seen.insert($0.absoluteString).inserted }
+    }
+
     /// Images alone, with nothing else to show.
     public var isImagesOnly: Bool {
         (kind == .image || kind == .album) && text.isEmpty && buttons.isEmpty && replyTo == nil
