@@ -210,6 +210,9 @@ struct ReadHistory {
     id: String,
     #[serde(default = "default_history_limit")]
     limit: usize,
+    /// Also the agent's responses between steps, not only its final answers.
+    #[serde(default)]
+    responses: bool,
 }
 
 fn default_history_limit() -> usize {
@@ -1116,8 +1119,13 @@ impl Control {
             "read_agent_history" => {
                 let args: ReadHistory = serde_json::from_value(arguments)?;
                 let (provider, session_id, _, hint) = self.message_target(&args.id)?;
-                let entries =
-                    mcp_messages::history(&provider, &session_id, hint.as_deref(), args.limit)?;
+                let entries = mcp_messages::history(
+                    &provider,
+                    &session_id,
+                    hint.as_deref(),
+                    args.limit,
+                    args.responses,
+                )?;
                 Ok(json!({"supported":entries.is_some(),"messages":entries.unwrap_or_default()}))
             }
             "process_replaced" => {

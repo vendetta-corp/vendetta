@@ -49,7 +49,7 @@ In `progress` text, U+2029 begins each separate agent response, so a client can
 show them as separate messages.
 
 When the plugin first sees a conversation, it adds that conversation's recent
-prompts and final replies from the agent transcript as messages with
+prompts, in-between responses, and final replies from the agent transcript as messages with
 `history: true`. Their IDs follow their transcript time and stay the same across
 restarts. They never count as unread and never trigger a push; a client may drop
 one that repeats a message it already has.
