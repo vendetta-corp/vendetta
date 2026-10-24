@@ -68,6 +68,7 @@ one that repeats a message it already has.
 | `task {request, action:"mutate", args}` | later `task_result` |
 | `schedule {request, action, args?}` | later `schedule_result` |
 | `queue {request, topic, action, id?, text?, index?}` | `queue_result {request, ok, id?}` and a `queue` event |
+| `narrate {request, text}` | later `narration_result {request, ok, mime?, data?, message?}` |
 | `ping` | `pong` |
 
 Attachments are base64. Photos must be JPEG, PNG, or WebP up to 8 MiB; voice
@@ -115,3 +116,10 @@ Once the agent has been idle for a few seconds with no other input pending,
 the first item is sent as an ordinary owner message; the next waits until the
 agent has run and stopped running again, however its turn ended. A refused message pauses the queue until
 `resume`. Queues live in memory only and are lost when the plugin restarts.
+
+### Narration
+
+`welcome` and `snapshot` carry `narration: true` when a voice service is
+configured (`[plugins.messaging.narration]`). `narrate` reads up to 20,000
+characters aloud and replies with base64 audio (`audio/mpeg`). Recent texts are
+cached in memory, so replaying one does not call the service again.

@@ -10,6 +10,7 @@ pub mod config;
 mod discord;
 mod discord_components;
 mod inbox;
+mod narration;
 use inbox::Inbox;
 mod photo_cache;
 mod presentation;
@@ -114,6 +115,8 @@ pub struct Settings {
     pub app: Option<AppSettings>,
     pub(crate) transcription: Option<crate::transcription::Settings>,
     pub(crate) speech: Option<crate::speech::Settings>,
+    /// The app's Listen voice; without it the app reads replies on the device.
+    pub(crate) narration: Option<crate::narration::Settings>,
     pub(crate) progress: muxscope_protocol::ProgressContent,
     pub idle_timeout: IdleTimeoutSettings,
     command: serde::de::IgnoredAny,
@@ -193,6 +196,9 @@ pub fn validate(settings: &Settings, master: &muxscope_protocol::Master) -> Resu
     settings.idle_timeout.validate()?;
     if let Some(transcription) = &settings.transcription {
         crate::transcription::validate(transcription)?;
+    }
+    if let Some(narration) = &settings.narration {
+        crate::narration::validate(narration)?;
     }
     if let Some(speech) = &settings.speech {
         crate::speech::validate(speech)?;
@@ -663,6 +669,7 @@ impl Runtime {
                         directory: directory.clone(),
                         control: control.clone(),
                         personal_hub,
+                        narration: settings.narration.clone(),
                     }),
                 )
             }));

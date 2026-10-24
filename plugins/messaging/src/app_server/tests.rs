@@ -40,6 +40,7 @@ fn fixture_with(control: Option<&str>, personal_hub: bool) -> Fixture {
         directory: state.clone(),
         control: state.join(control.unwrap_or("missing-control.sock")),
         personal_hub,
+        narration: None,
     };
     let address = start(&settings, &options, hub.clone(), stop.clone()).unwrap();
     Fixture {

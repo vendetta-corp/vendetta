@@ -49,10 +49,12 @@ pub(crate) struct Options {
     pub directory: PathBuf,
     pub control: PathBuf,
     pub personal_hub: bool,
+    pub narration: Option<crate::narration::Settings>,
 }
 
 struct Shared {
     hub: Arc<Hub>,
+    narrator: Option<Box<dyn crate::narration::Narrator>>,
     directory: PathBuf,
     store: Store,
     control: PathBuf,
@@ -87,8 +89,14 @@ pub(crate) fn start(
         )?;
         hub.lock().push = Some(sender);
     }
+    let narrator = options
+        .narration
+        .as_ref()
+        .map(crate::narration::create)
+        .transpose()?;
     let shared = Arc::new(Shared {
         hub,
+        narrator,
         directory: options.directory.clone(),
         store: crate::app_devices::store_for(&options.directory),
         control: options.control.clone(),
@@ -291,7 +299,7 @@ fn session(
                 send(
                     socket,
                     &json!({"type":"welcome","epoch":state.epoch,"seq":state.seq,"device":device,
-                            "personal_hub":shared.personal_hub}),
+                            "personal_hub":shared.personal_hub,"narration":shared.narrator.is_some()}),
                 )?;
                 for event in events {
                     socket.send(Message::text(event.as_str()))?;
@@ -301,6 +309,7 @@ fn session(
                 let mut snapshot = state.snapshot();
                 snapshot["device"] = json!(device);
                 snapshot["personal_hub"] = json!(shared.personal_hub);
+                snapshot["narration"] = json!(shared.narrator.is_some());
                 send(socket, &snapshot)?;
             }
         }
@@ -538,6 +547,21 @@ fn handle(shared: &Arc<Shared>, connection: u64, device: &str, value: &Value) ->
                 Ok(Some(json!({"type":"push_registered"})))
             }
             "tasks" => Ok(Some(tasks(shared))),
+            "narrate" => {
+                let request = value["request"]
+                    .as_str()
+                    .filter(|id| !id.is_empty() && id.len() <= 64)
+                    .context("Missing request ID")?
+                    .to_owned();
+                let text = value["text"].as_str().context("Missing text")?.to_owned();
+                ensure!(shared.narrator.is_some(), "No voice service is configured");
+                ensure!(
+                    text.chars().count() <= crate::narration::MAX_TEXT_CHARS,
+                    "This reply is too long to read aloud"
+                );
+                spawn_narration(shared, connection, request, text)?;
+                Ok(None)
+            }
             "queue" => {
                 let request = value["request"].as_str().unwrap_or_default().to_owned();
                 let topic = value["topic"]
@@ -745,6 +769,43 @@ fn link_runs(shared: &Shared, value: &mut Value) {
             run["topic"] = json!(chat);
         }
     }
+}
+
+/// Reads text aloud with the configured voice service, off the connection
+/// thread, and answers that connection alone with the audio.
+fn spawn_narration(
+    shared: &Arc<Shared>,
+    connection: u64,
+    request: String,
+    text: String,
+) -> Result<()> {
+    if shared.calls.fetch_add(1, Ordering::AcqRel) >= MAX_CALLS {
+        shared.calls.fetch_sub(1, Ordering::AcqRel);
+        bail!("Too many requests at once; try again shortly");
+    }
+    let worker = shared.clone();
+    let spawned = thread::Builder::new()
+        .name("app-narration".into())
+        .spawn(move || {
+            let narrator = worker.narrator.as_ref().expect("checked before spawning");
+            let payload = match narrator.narrate(&text, &worker.stop) {
+                Ok(audio) => json!({"type":"narration_result","request":request,"ok":true,
+                                    "mime":audio.mime,"data":STANDARD.encode(&audio.bytes)}),
+                Err(error) => json!({"type":"narration_result","request":request,"ok":false,
+                                     "message":error.to_string()}),
+            };
+            worker.hub.lock().direct.push(crate::app::Direct {
+                connection,
+                payload,
+            });
+            worker.hub.changed.notify_all();
+            worker.calls.fetch_sub(1, Ordering::AcqRel);
+        });
+    if spawned.is_err() {
+        shared.calls.fetch_sub(1, Ordering::AcqRel);
+        bail!("Could not start the request");
+    }
+    Ok(())
 }
 
 /// The personal hub's active tasks for the Master's task view, with each
