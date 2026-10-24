@@ -47,6 +47,23 @@ final class ChatStateTests: XCTestCase {
         XCTAssertEqual(state.messages["t1"]?.count, 2)
     }
 
+    func testTranscriptHistoryIsReadAndYieldsToLiveCopies() {
+        var state = loaded()
+        let history = #"{"type":"message","seq":6,"message":{"id":"500","topic":"t1","from":"agent","ts":500,"text":"cart done","format":"markdown","history":true}}"#
+        XCTAssertEqual(state.apply(frame(history)), [])
+        XCTAssertEqual(state.unread("t1"), 1)
+        XCTAssertTrue(state.find("t1", id: "500")?.isHistory == true)
+        let prompt = #"{"type":"message","seq":7,"message":{"id":"400","topic":"t1","from":"owner","ts":400,"text":"Fix it","history":true}}"#
+        _ = state.apply(frame(prompt))
+        XCTAssertNil(state.find("t1", id: "400")?.delivery)
+        // A live copy replaces its history twin, and a later history copy of a live message is dropped.
+        _ = state.apply(frame(#"{"type":"message","seq":8,"message":{"id":"600","topic":"t1","from":"agent","ts":600,"text":"cart done "}}"#))
+        XCTAssertNil(state.find("t1", id: "500"))
+        _ = state.apply(frame(#"{"type":"message","seq":9,"message":{"id":"700","topic":"t1","from":"agent","ts":700,"text":"cart done","history":true}}"#))
+        XCTAssertNil(state.find("t1", id: "700"))
+        XCTAssertEqual(state.messages["t1"]?.map(\.id), ["100", "400", "600"])
+    }
+
     func testTitlesDropProviderTerminalMarkers() {
         func topic(_ name: String) -> Topic {
             Topic(json: frame(#"{"id":"t","name":"\#(name)","state":"idle"}"#))!

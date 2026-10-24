@@ -160,7 +160,9 @@ public struct ChatState: Codable, Equatable, Sendable {
             guard let message = Message(json: frame["message"]) else { return [] }
             let isNew = find(message.topic, id: message.id) == nil
             upsert(message)
-            if message.from == .agent && isNew && !message.isBlank { return [.incoming(message)] }
+            if message.from == .agent && isNew && !message.isBlank && !message.isHistory {
+                return [.incoming(message)]
+            }
         case "edit":
             if let message = Message(json: frame["message"]) { upsert(message) }
         case "buttons_cleared":
@@ -215,6 +217,11 @@ public struct ChatState: Codable, Equatable, Sendable {
         }
     }
 
+    static func sameContent(_ a: Message, _ b: Message) -> Bool {
+        a.from == b.from && a.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            == b.text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     static func sortKey(_ message: Message) -> UInt64 {
         message.numericId > 0 ? message.numericId : UInt64(max(message.ts, 0)) * 1000 + 999
     }
@@ -229,6 +236,12 @@ public struct ChatState: Codable, Equatable, Sendable {
             list.removeAll { $0.id == message.id }
             messages[key] = list.isEmpty ? nil : list
             return
+        }
+        // Transcript history and live delivery can carry the same message.
+        if message.isHistory {
+            if list.contains(where: { !$0.isHistory && Self.sameContent($0, message) }) { return }
+        } else {
+            list.removeAll { $0.isHistory && Self.sameContent($0, message) }
         }
         if let index = list.firstIndex(where: { $0.id == message.id }) {
             let previous = list[index]
@@ -330,7 +343,7 @@ public struct ChatState: Codable, Equatable, Sendable {
 
     public func unread(_ topic: String?) -> Int {
         let read = readMarker(topic)
-        return messages[Self.key(topic)]?.filter { $0.from == .agent && $0.numericId > read }.count ?? 0
+        return messages[Self.key(topic)]?.filter { $0.from == .agent && !$0.isHistory && $0.numericId > read }.count ?? 0
     }
 
     public var totalUnread: Int {

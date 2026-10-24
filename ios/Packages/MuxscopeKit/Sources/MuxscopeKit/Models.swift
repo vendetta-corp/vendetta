@@ -182,13 +182,17 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
     public var edited: Int64?
     public var delivery: Delivery?
     public var error: String?
+    /// Read back from the agent's transcript: never unread, and a live copy wins.
+    public var history: Bool?
+
+    public var isHistory: Bool { history == true }
 
     public init(
         id: String, topic: String?, from: Sender, ts: Int64, kind: MessageKind = .text,
         text: String, format: MessageFormat = .plain, bold: [[Int]] = [], footer: Styled? = nil,
         buttons: [[Choice]] = [], replyPrompt: Bool = false, replyTo: String? = nil,
         blobs: [Blob] = [], clientId: String? = nil, edited: Int64? = nil,
-        delivery: Delivery? = nil, error: String? = nil
+        delivery: Delivery? = nil, error: String? = nil, history: Bool? = nil
     ) {
         self.id = id
         self.topic = topic
@@ -207,6 +211,7 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
         self.edited = edited
         self.delivery = delivery
         self.error = error
+        self.history = history
     }
 
     static func ranges(_ json: JSON) -> [[Int]] {
@@ -233,7 +238,7 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
         switch json["outcome"].string {
         case "accepted": delivery = .accepted
         case "rejected": delivery = .rejected
-        default: delivery = from == .owner ? .queued : nil
+        default: delivery = from == .owner && json["history"].bool != true ? .queued : nil
         }
         self.init(
             id: id, topic: json["topic"].string, from: from,
@@ -244,7 +249,8 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
             bold: Message.ranges(json["bold"]), footer: Styled(json: json["footer"]),
             buttons: buttons.filter { !$0.isEmpty }, replyPrompt: json["reply_prompt"].bool ?? false,
             replyTo: json["reply_to"].id, blobs: blobs, clientId: json["client_id"].string,
-            edited: json["edited"].number.map { Int64($0) }, delivery: delivery)
+            edited: json["edited"].number.map { Int64($0) }, delivery: delivery,
+            history: json["history"].bool == true ? true : nil)
     }
 
     public var numericId: UInt64 { UInt64(id) ?? 0 }
