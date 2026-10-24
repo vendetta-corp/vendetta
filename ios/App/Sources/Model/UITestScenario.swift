@@ -111,6 +111,24 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                 "format": "plain", "text": "Question answered", "edited": now(),
             ]])
             event(["type": "topic", "topic": ["id": "t-question", "name": "muxscope / Refactor", "state": "running", "group": "g-mux"]])
+        case "fetch" where (frame["blob"].string ?? "").hasPrefix("page"):
+            // A small interactive page, like the muxscope-pages skill writes.
+            let html = """
+                <!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
+                <style>:root{--bg:#fff;--fg:#1c1c1e;--card:#f4f4f6;--accent:#0a84ff}
+                @media (prefers-color-scheme:dark){:root{--bg:#000;--fg:#f2f2f7;--card:#1c1c1e}}
+                body{margin:0;padding:16px;background:var(--bg);color:var(--fg);font:16px -apple-system,system-ui}
+                .tabs button{min-height:44px;padding:0 14px;border:0;border-radius:10px;margin-right:6px;background:var(--card);color:var(--fg)}
+                .tabs button.on{background:var(--accent);color:#fff}.card{background:var(--card);border-radius:14px;padding:14px;margin-top:12px}</style></head>
+                <body><h2 style="margin:0">Retry race</h2><p style="opacity:.6;margin:4px 0 0">Why the scheduler retries twice</p>
+                <div class="tabs" style="margin-top:12px"><button class="on">Before</button><button>After</button></div>
+                <div class="card"><svg viewBox="0 0 300 90" width="100%"><rect x="10" y="20" width="110" height="44" rx="8" fill="#0a84ff"/>
+                <text x="65" y="47" fill="#fff" text-anchor="middle" font-size="14">Worker</text><rect x="180" y="20" width="110" height="44" rx="8" fill="#ff9f0a"/>
+                <text x="235" y="47" fill="#fff" text-anchor="middle" font-size="14">Lease</text><line x1="120" y1="42" x2="180" y2="42" stroke="currentColor" stroke-width="2"/></svg></div>
+                <button style="margin-top:12px;min-height:44px;border:0;border-radius:10px;padding:0 16px;background:var(--accent);color:#fff">Reply: ship the fix</button>
+                </body></html>
+                """
+            push(["type": "blob", "blob": frame["blob"], "mime": "text/html", "data": .string(Data(html.utf8).base64EncodedString())])
         case "fetch":
             let blob = frame["blob"].string ?? ""
             // Larger than the screen, like a phone photo, with a marker to judge the fit.
