@@ -82,6 +82,39 @@ final class MuxscopeUITests: XCTestCase {
         screenshot(app, "approval")
     }
 
+    func testVoiceRecordingLocksAndCanBeDeleted() {
+        let app = launch()
+        XCTAssertTrue(app.buttons["topic-master"].waitForExistence(timeout: 5))
+        app.buttons["topic-master"].tap()
+        let record = app.buttons["record"]
+        XCTAssertTrue(record.waitForExistence(timeout: 5))
+        addUIInterruptionMonitor(withDescription: "Microphone") { alert in
+            alert.buttons.element(boundBy: 1).tap()
+            return true
+        }
+        // A tap records hands-free; the bar offers Delete and the button sends.
+        record.tap()
+        let discard = app.buttons["discard-recording"]
+        if !discard.waitForExistence(timeout: 3) { app.tap() }
+        XCTAssertTrue(discard.waitForExistence(timeout: 5))
+        screenshot(app, "voice-locked")
+        discard.tap()
+        XCTAssertTrue(app.buttons["attach"].waitForExistence(timeout: 5))
+        XCTAssertFalse(discard.exists)
+    }
+
+    func testTerminalOpensInASheetAndStaysOutOfTheChat() {
+        let app = launch()
+        XCTAssertTrue(app.buttons["topic-t-running"].waitForExistence(timeout: 5))
+        app.buttons["topic-t-running"].tap()
+        app.buttons["chat-actions"].tap()
+        app.buttons["View Terminal"].tap()
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'swift test'")).firstMatch.waitForExistence(timeout: 5))
+        screenshot(app, "terminal")
+        app.buttons["Done"].tap()
+        XCTAssertFalse(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'Terminal snapshot'")).firstMatch.exists)
+    }
+
     func testSearchFindsMessages() {
         let app = launch()
         XCTAssertTrue(app.buttons["topic-master"].waitForExistence(timeout: 5))
