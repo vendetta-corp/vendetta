@@ -80,6 +80,12 @@ final class AppModel {
     }
     /// What the owner is looking at, in the active layout.
     var current: Route? { wide ? selection : path.last }
+
+    /// A chat is on screen, which shows voice mode within its own layout.
+    var showingChat: Bool {
+        if case .topic = current { return true }
+        return false
+    }
     var toast: Toast?
     private(set) var tasks: TaskList?
     private(set) var tasksLoading = false

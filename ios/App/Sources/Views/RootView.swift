@@ -12,6 +12,16 @@ struct RootView: View {
         content
             .sheet(item: inspection) { InspectionSheet(request: $0) }
             .overlay(alignment: .top) { ToastView() }
+            .overlay(alignment: .bottom) {
+                // Voice mode follows you around the app; its chat shows the full controls.
+                // Chats place it above their composer instead.
+                if let voice = model.voiceMode, !model.showingChat {
+                    VoicePill(voice: voice)
+                        .padding(.bottom, 70)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+            }
+            .animation(.snappy, value: model.voiceMode == nil)
             .animation(.snappy, value: model.hasCredentials)
             .onAppear {
                 model.wide = sizeClass == .regular
@@ -24,11 +34,14 @@ struct RootView: View {
             .onOpenURL { url in
                 guard model.hasCredentials else { return }
                 if url.scheme == "muxscope", url.host() == "voice" {
-                    // muxscope://voice talks to Master; muxscope://voice/<topic> to that agent.
-                    let id = url.pathComponents.dropFirst().first
-                    let topic = id ?? model.state.tree(filter: "").master?.id
-                    model.show(.topic(topic))
-                    model.startVoiceMode(topic: topic)
+                    // muxscope://voice talks to Master from wherever you are;
+                    // muxscope://voice/<topic> opens that agent's chat to talk there.
+                    if let id = url.pathComponents.dropFirst().first {
+                        model.show(.topic(id))
+                        model.startVoiceMode(topic: id)
+                    } else {
+                        model.startVoiceMode(topic: model.state.tree(filter: "").master?.id)
+                    }
                 } else if let route = Route(url: url) {
                     model.show(route)
                 }
@@ -280,5 +293,79 @@ struct ConnectionBanner: View {
         .padding(.vertical, 6)
         .background(.bar)
         .accessibilityIdentifier("connection-banner")
+    }
+}
+
+/// Voice mode while you are elsewhere in the app: its state, a tap to pause or
+/// interrupt, and buttons to open its chat or end it.
+struct VoicePill: View {
+    @Environment(AppModel.self) private var model
+    let voice: VoiceMode
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Button { voice.tap() } label: {
+                ZStack {
+                    Circle().fill(color.opacity(0.2)).frame(width: 40, height: 40)
+                        .scaleEffect(voice.phase == .listening ? 1 + CGFloat(voice.recorder.level) * 0.3 : 1)
+                    Image(systemName: symbol).foregroundStyle(color).font(.body.weight(.semibold))
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(title)
+            Button {
+                model.show(.topic(voice.topic))
+            } label: {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(model.state.displayName(voice.topic)).font(.subheadline.weight(.semibold)).lineLimit(1)
+                    Text(title).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Opens the conversation")
+            Button {
+                Haptics.select()
+                model.endVoiceMode()
+            } label: {
+                Image(systemName: "xmark.circle.fill").font(.title2).symbolRenderingMode(.hierarchical)
+            }
+            .accessibilityLabel("End Voice Mode")
+        }
+        .padding(.leading, 8)
+        .padding(.trailing, 12)
+        .padding(.vertical, 8)
+        .background(.regularMaterial, in: Capsule())
+        .shadow(color: .black.opacity(0.15), radius: 12, y: 4)
+        .accessibilityIdentifier("voice-pill")
+    }
+
+    private var color: Color {
+        switch voice.phase {
+        case .listening: return voice.heard ? .red : .accentColor
+        case .speaking: return .green
+        case .needsScreen: return .orange
+        default: return .gray
+        }
+    }
+
+    private var symbol: String {
+        switch voice.phase {
+        case .listening: return "mic.fill"
+        case .speaking: return "speaker.wave.2.fill"
+        case .paused: return "mic.slash.fill"
+        case .needsScreen: return "hand.raised.fill"
+        case .sending, .waiting: return "ellipsis"
+        }
+    }
+
+    private var title: String {
+        switch voice.phase {
+        case .listening: return voice.heard ? "Listening…" : "Speak now"
+        case .sending: return "Sending"
+        case .waiting: return "Working"
+        case .speaking: return "Speaking"
+        case .paused: return "Paused"
+        case .needsScreen: return "Needs you on screen"
+        }
     }
 }

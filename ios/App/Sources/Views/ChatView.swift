@@ -109,6 +109,9 @@ struct ChatView: View {
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 VStack(spacing: 0) {
+                    if let voice = model.voiceMode, voice.topic != topic {
+                        VoicePill(voice: voice).padding(.bottom, 8)
+                    }
                     if let current = model.speaker.current, current.topic == topic, model.voiceMode == nil {
                         ListenBar(text: current.text)
                             .transition(.move(edge: .bottom).combined(with: .opacity))

@@ -135,6 +135,17 @@ struct TopicListChrome: ViewModifier {
                 .accessibilityLabel("Settings")
             }
             ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    Haptics.select()
+                    // Talk to Master without leaving the screen you are on.
+                    model.startVoiceMode(topic: state.tree(filter: "").master?.id)
+                } label: {
+                    Image(systemName: "waveform")
+                }
+                .accessibilityLabel("Talk to Master")
+                .accessibilityIdentifier("voice-master")
+            }
+            ToolbarItem(placement: .topBarTrailing) {
                 RouteLink(route: .schedules) {
                     Image(systemName: "calendar.badge.clock")
                 }
