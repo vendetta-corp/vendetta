@@ -449,3 +449,10 @@ test("reads a schedule's history when opened straight from its address", async (
   await expect(page.locator(".run").first()).toBeVisible();
   await expect(page.locator(".run--linked")).toContainText("Prompt sent");
 });
+
+test("adds to the queue with Ctrl+Enter", async ({ page }) => {
+  await open(page, "#/topic/t1");
+  await page.getByLabel("Message", { exact: true }).fill("after this turn");
+  await page.keyboard.press("Control+Enter");
+  await expect(page.locator(".queue-bar")).toContainText("1 queued");
+});

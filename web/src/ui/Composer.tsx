@@ -363,7 +363,7 @@ export function Composer({
               onKeyDown={(event) => {
                 if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
                   event.preventDefault();
-                  if (queues || ((event.altKey || event.metaKey) && topic)) enqueue();
+                  if (queues || ((event.ctrlKey || event.metaKey) && topic)) enqueue();
                   else send();
                 }
                 if (event.key === "Escape" && replyTo) setReplyTo(undefined);
