@@ -124,6 +124,7 @@ final class AppModel {
         self.persistence = persistence
         self.blobs = blobs
         state = persistence.load() ?? ChatState()
+        speaker.narrate = { [weak self] text in await self?.narrate(text) }
         if let credentials = keychain.load() {
             server = credentials.server
             hasCredentials = true
@@ -589,6 +590,17 @@ final class AppModel {
                 if self?.tasks == nil { self?.tasks = TaskList(available: false, message: "Offline") }
             }
         }
+    }
+
+    // MARK: Narration
+
+    /// The server's voice service reading text aloud; nil without one, or on failure.
+    func narrate(_ text: String) async -> Data? {
+        guard state.narration else { return nil }
+        guard case .done(let value) = await request(["type": "narrate", "text": .string(text)], timeout: 90),
+            let data = value["data"].string.flatMap({ Data(base64Encoded: $0) })
+        else { return nil }
+        return data
     }
 
     // MARK: Voice mode

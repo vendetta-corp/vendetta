@@ -130,6 +130,16 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             push(MockPlanner.shared.task(frame))
         case "schedule":
             push(MockPlanner.shared.schedule(frame))
+        case "narrate":
+            // MUX_NARRATION names an MP3 for the mock voice service to return.
+            if let path = ProcessInfo.processInfo.environment["MUX_NARRATION"],
+                let audio = FileManager.default.contents(atPath: path)
+            {
+                push(["type": "narration_result", "request": frame["request"], "ok": true, "mime": "audio/mpeg",
+                      "data": .string(audio.base64EncodedString())])
+            } else {
+                push(["type": "narration_result", "request": frame["request"], "ok": false, "message": "No voice service"])
+            }
         case "queue":
             let topic = frame["topic"].string ?? ""
             var items = MockSocket.queues[topic] ?? []
@@ -246,6 +256,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         messages.append(message(7, "t-running", "agent", 7, "", ["kind": "image", "blob": chart]))
         messages.append(message(8, nil, "agent", 8, "Muxscope is connected."))
         var snapshot: [String: JSON] = ["type": "snapshot", "epoch": "mock", "device": "mock-device", "personal_hub": true]
+        snapshot["narration"] = .bool(ProcessInfo.processInfo.environment["MUX_NARRATION"] != nil)
         snapshot["queues"] = .array(MockSocket.queues.map { topic, items in
             ["topic": .string(topic), "items": .array(items.map(JSON.object)), "paused": false]
         })

@@ -359,46 +359,116 @@ struct WorkingBar: View {
     }
 }
 
-/// Controls for the response being read aloud.
+/// The response being read aloud, as a compact player: what it reads, where
+/// it is, and the controls to scrub, skip, pause, change speed, or stop.
 struct ListenBar: View {
     @Environment(AppModel.self) private var model
     let text: String
+    @State private var scrubbing: Double?
 
     var body: some View {
         let speaker = model.speaker
-        VStack(spacing: 8) {
-            HStack(spacing: 12) {
-                Image(systemName: "speaker.wave.2.fill").foregroundStyle(.tint)
-                Text(text).font(.subheadline).lineLimit(1).foregroundStyle(.secondary)
+        VStack(spacing: 10) {
+            HStack(spacing: 10) {
+                Image(systemName: "waveform")
+                    .font(.headline)
+                    .foregroundStyle(.white)
+                    .frame(width: 34, height: 34)
+                    .background(Color.accentColor.gradient, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    .symbolEffect(.variableColor.iterative, isActive: !speaker.paused && !speaker.loading)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(speaker.loading ? "Preparing the voice…" : "Reading aloud").font(.subheadline.weight(.semibold))
+                    Text(text).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
                 Spacer(minLength: 0)
-            }
-            ProgressView(value: speaker.progress).tint(.accentColor)
-            HStack {
-                Button { speaker.replay() } label: { Image(systemName: "gobackward") }
-                    .accessibilityLabel("Play from the start")
-                Spacer()
-                Button { speaker.togglePause() } label: {
-                    Image(systemName: speaker.paused ? "play.fill" : "pause.fill").font(.title2)
+                Button {
+                    Haptics.select()
+                    speaker.stop()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 30, height: 30)
+                        .background(Color(uiColor: .tertiarySystemFill), in: Circle())
                 }
+                .frame(minWidth: 44, minHeight: 44)
+                .accessibilityLabel("Stop")
+            }
+            if speaker.seekable, let duration = speaker.duration {
+                VStack(spacing: 2) {
+                    Slider(
+                        value: Binding(
+                            get: { scrubbing ?? speaker.progress },
+                            set: { scrubbing = $0 }),
+                        in: 0...1,
+                        onEditingChanged: { editing in
+                            if !editing, let fraction = scrubbing {
+                                speaker.seek(to: fraction)
+                                scrubbing = nil
+                            }
+                        })
+                    HStack {
+                        Text(Self.time((scrubbing ?? speaker.progress) * duration))
+                        Spacer()
+                        Text("-" + Self.time(duration * (1 - (scrubbing ?? speaker.progress))))
+                    }
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                }
+            } else {
+                ProgressView(value: speaker.loading ? nil : speaker.progress)
+                    .tint(.accentColor)
+            }
+            HStack(spacing: 28) {
+                Button { speaker.seekable ? speaker.skip(-15) : speaker.replay() } label: {
+                    Image(systemName: speaker.seekable ? "gobackward.15" : "backward.end.fill").font(.title3)
+                }
+                .accessibilityLabel(speaker.seekable ? "Back 15 seconds" : "From the start")
+                Button {
+                    Haptics.select()
+                    speaker.togglePause()
+                } label: {
+                    Image(systemName: speaker.paused ? "play.fill" : "pause.fill")
+                        .font(.title2)
+                        .foregroundStyle(.white)
+                        .frame(width: 52, height: 52)
+                        .background(Color.accentColor.gradient, in: Circle())
+                        .contentTransition(.symbolEffect(.replace))
+                }
+                .disabled(speaker.loading)
                 .accessibilityLabel(speaker.paused ? "Play" : "Pause")
-                Spacer()
-                Button { speaker.cycleRate() } label: {
-                    Text(speaker.rate == 1 ? "1×" : String(format: "%g×", speaker.rate))
-                        .font(.subheadline.weight(.semibold).monospacedDigit())
+                Button { speaker.skip(15) } label: {
+                    Image(systemName: "goforward.15").font(.title3)
                 }
-                .accessibilityLabel("Speed \(String(format: "%g", speaker.rate)) times")
-                Spacer()
-                Button { speaker.stop() } label: { Image(systemName: "xmark") }
-                    .accessibilityLabel("Stop")
+                .disabled(!speaker.seekable)
+                .accessibilityLabel("Forward 15 seconds")
             }
-            .buttonStyle(.borderless)
-            .frame(minHeight: 44)
+            .frame(maxWidth: .infinity)
+            .overlay(alignment: .trailing) {
+                Button { speaker.cycleRate() } label: {
+                    Text(String(format: "%g×", speaker.rate))
+                        .font(.caption.weight(.bold).monospacedDigit())
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
+                }
+                .frame(minWidth: 44, minHeight: 44)
+                .accessibilityLabel("Speed \(String(format: "%g", speaker.rate)) times")
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.primary)
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 10)
-        .background(.bar)
-        .overlay(alignment: .top) { Divider() }
+        .padding(14)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .shadow(color: .black.opacity(0.12), radius: 14, y: 4)
+        .padding(.horizontal, 10)
+        .padding(.bottom, 8)
         .accessibilityIdentifier("listen-bar")
+    }
+
+    static func time(_ seconds: TimeInterval) -> String {
+        let total = Int(max(0, seconds).rounded())
+        return String(format: "%d:%02d", total / 60, total % 60)
     }
 }
 
