@@ -292,6 +292,13 @@ public struct ChatState: Codable, Equatable, Sendable {
     }
 
     /// A failed message is only ever resent by the owner, never automatically.
+    /// Removes messages the app presents elsewhere, such as a terminal snapshot it showed in a sheet.
+    public mutating func remove(_ topic: String?, where matches: (Message) -> Bool) {
+        let key = Self.key(topic)
+        messages[key]?.removeAll(where: matches)
+        if messages[key]?.isEmpty == true { messages[key] = nil }
+    }
+
     public mutating func discard(clientId: String) {
         for key in Array(messages.keys) {
             messages[key]?.removeAll { $0.clientId == clientId && $0.delivery == .failed }

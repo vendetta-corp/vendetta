@@ -22,8 +22,134 @@ struct RootView: View {
                 PairingView()
             }
         }
+        .sheet(item: inspection) { InspectionSheet(request: $0) }
         .overlay(alignment: .top) { ToastView() }
         .animation(.snappy, value: model.hasCredentials)
+    }
+}
+
+extension RootView {
+    var inspection: Binding<AppModel.Inspection?> {
+        Binding(get: { model.inspection }, set: { model.inspection = $0 })
+    }
+}
+
+/// The reply to a status, plan, or terminal request.
+struct InspectionSheet: View {
+    @Environment(AppModel.self) private var model
+    let request: AppModel.Inspection
+
+    /// The live request, which fills in after the sheet opens.
+    private var current: AppModel.Inspection { model.inspection?.id == request.id ? model.inspection! : request }
+
+    var body: some View {
+        NavigationStack {
+            content
+                .navigationTitle(title)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Done") { model.inspection = nil }
+                    }
+                    ToolbarItem(placement: .primaryAction) {
+                        Button {
+                            Haptics.select()
+                            model.inspect(current.kind, topic: current.topic)
+                        } label: {
+                            Image(systemName: "arrow.clockwise")
+                        }
+                        .accessibilityLabel("Refresh")
+                        .disabled(current.reply == nil && current.failed == nil)
+                    }
+                }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+    }
+
+    private var title: String {
+        switch current.kind {
+        case .status: return "Status"
+        case .plan: return "Plan"
+        case .terminal: return "Terminal"
+        }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        if let reply = current.reply {
+            switch current.kind {
+            case .terminal:
+                TerminalView(text: reply.text)
+            case .status:
+                ScrollView {
+                    VStack(spacing: 14) {
+                        if let topic = current.topic.flatMap({ model.state.topics[$0] }) {
+                            StateBadge(state: topic.state, size: 64)
+                            Text(topic.state.label).font(.title3.weight(.semibold))
+                        }
+                        Text(reply.text)
+                            .multilineTextAlignment(.center)
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(24)
+                }
+            case .plan:
+                ScrollView {
+                    MessageContent(message: reply, active: false) {}
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding()
+                }
+            }
+        } else if let failed = current.failed {
+            ContentUnavailableView {
+                Label(failed, systemImage: "exclamationmark.triangle")
+            } actions: {
+                Button("Try Again") { model.inspect(current.kind, topic: current.topic) }
+                    .buttonStyle(.bordered)
+            }
+        } else {
+            VStack(spacing: 12) {
+                ProgressView()
+                Text("Asking Muxscope…").font(.subheadline).foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+}
+
+/// A read-only copy of an agent's terminal screen.
+struct TerminalView: View {
+    let text: String
+
+    private var screen: String {
+        // The first line is the router's label for the snapshot.
+        guard text.hasPrefix(AppModel.terminalPrefix), let newline = text.firstIndex(of: "\n") else { return text }
+        return String(text[text.index(after: newline)...])
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Label("Read-only snapshot of the agent's screen", systemImage: "eye")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal)
+                .padding(.vertical, 8)
+            ScrollView([.vertical, .horizontal]) {
+                Text(screen)
+                    .font(.system(.caption, design: .monospaced))
+                    .foregroundStyle(Color(white: 0.9))
+                    .textSelection(.enabled)
+                    .fixedSize()
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .defaultScrollAnchor(.bottomLeading)
+            .background(Color(white: 0.08))
+            .environment(\.colorScheme, .dark)
+        }
     }
 }
 

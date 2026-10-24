@@ -289,15 +289,23 @@ struct SearchHitRow: View {
     }
 }
 
-/// Quick commands, sent as literal text exactly like typing them.
+/// Read-only looks at an agent; the replies open in a sheet.
 struct QuickActions: View {
     @Environment(AppModel.self) private var model
     var topic: String?
     var state: AgentState
 
     var body: some View {
-        Button { model.send(text: "/status", topic: topic) } label: { Label("Status", systemImage: "waveform.path.ecg") }
-        Button { model.send(text: "/todo", topic: topic) } label: { Label("Todo", systemImage: "checklist") }
-        Button { model.send(text: "/read", topic: topic) } label: { Label("Read terminal", systemImage: "terminal") }
+        if let topic {
+            Button { model.inspect(.status, topic: topic) } label: {
+                Label("Check Status", systemImage: "info.circle")
+            }
+            Button { model.inspect(.plan, topic: topic) } label: {
+                Label("Show Plan", systemImage: "list.bullet.clipboard")
+            }
+            Button { model.inspect(.terminal, topic: topic) } label: {
+                Label("View Terminal", systemImage: "apple.terminal")
+            }
+        }
     }
 }
