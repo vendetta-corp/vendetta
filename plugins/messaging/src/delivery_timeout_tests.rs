@@ -238,3 +238,95 @@ fn pending_delivery_timeout_never_retires_agent_mutations() {
         assert!(mutations(&harness).is_empty());
     }
 }
+
+fn refused_delivery_fixture(retry_after: Option<Duration>) -> (TempDir, Arc<Mutex<Harness>>, Router) {
+    let (directory, harness, mut router) = fixture("idle");
+    router.tick().unwrap();
+    {
+        let mut h = harness.lock();
+        h.batches.insert(
+            Some("baseline".into()),
+            batch(
+                "finished",
+                &[("reply", "first|refused|remainder"), ("later", "NEXT REPLY")],
+                false,
+            ),
+        );
+        h.refuse_send_at = Some((h.send_attempts + 2, retry_after));
+    }
+    (directory, harness, router)
+}
+
+#[test]
+fn rate_limited_reply_waits_then_sends_without_uncertainty() {
+    let (_directory, harness, mut router) = refused_delivery_fixture(Some(Duration::from_secs(60)));
+    router.tick().unwrap();
+    assert!(router.state.topics[0].pending.is_none());
+    assert_eq!(replies(&harness), ["first"]);
+    // Within the platform's delay nothing is attempted.
+    let attempts = harness.lock().send_attempts;
+    router.tick().unwrap();
+    assert_eq!(harness.lock().send_attempts, attempts);
+    for until in router.reply_retry.values_mut() {
+        *until = Instant::now();
+    }
+    router.tick().unwrap();
+    assert_eq!(replies(&harness), ["first", "refused", "remainder", "NEXT REPLY"]);
+    assert!(router.state.notices.is_empty());
+    assert_eq!(router.state.topics[0].cursor.as_deref(), Some("finished"));
+}
+
+#[test]
+fn refused_chunk_is_skipped_once_and_later_replies_continue() {
+    let (directory, harness, mut router) = refused_delivery_fixture(None);
+    router.tick().unwrap();
+    assert!(router.state.topics[0].pending.is_none());
+    assert_eq!(replies(&harness), ["first", "remainder", "NEXT REPLY"]);
+    drop(router);
+    let mut resumed = open(
+        directory.path().join("state.json"),
+        harness.clone(),
+        "",
+        Arc::new(AtomicBool::new(false)),
+    );
+    resumed.tick().unwrap();
+    assert_eq!(replies(&harness), ["first", "remainder", "NEXT REPLY"]);
+}
+
+#[test]
+fn unconfirmed_tool_image_does_not_hold_back_the_final_reply() {
+    let (_directory, harness, mut router) = fixture("idle");
+    router.tick().unwrap();
+    {
+        let mut h = harness.lock();
+        let mut tool = batch("finished", &[("final", "DONE")], false);
+        tool["messages"].as_array_mut().unwrap().insert(
+            0,
+            json!({"id":"tool-image","text":"",
+                "images":[{"mime_type":"image/png","data":STANDARD.encode(image_bytes())},
+                          {"mime_type":"image/png","data":STANDARD.encode(image_bytes())}]}),
+        );
+        h.batches.insert(Some("baseline".into()), tool);
+        // The fake renders the empty text as one part; fail the first image.
+        h.fail_send_at = Some(h.send_attempts + 2);
+    }
+    router.tick().unwrap();
+    assert!(router.state.topics[0].pending.is_none());
+    let h = harness.lock();
+    // Neither the unconfirmed image nor the rest of its message is replayed.
+    assert!(h.sent_images.is_empty());
+    drop(h);
+    assert_eq!(replies(&harness), ["", "DONE"]);
+    router.tick().unwrap();
+    assert!(harness.lock().sent_images.is_empty());
+    assert_eq!(replies(&harness), ["", "DONE"]);
+}
+
+#[test]
+fn unconfirmed_final_text_still_pauses_without_replay() {
+    let (_directory, harness, mut router) = uncertain_delivery_fixture();
+    let attempts = harness.lock().send_attempts;
+    assert!(router.tick().is_err());
+    assert!(router.state.topics[0].pending.is_some());
+    assert_eq!(harness.lock().send_attempts, attempts);
+}

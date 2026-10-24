@@ -1113,6 +1113,8 @@ pub(crate) struct Router {
     personal_master: Option<(String, String)>,
     // Immutable per-final projection across drain budgets; never persisted as task text.
     personal_finals: HashMap<(String, String), super::StyledText>,
+    /// Rate-limited reply sends, by conversation; nothing was delivered.
+    reply_retry: HashMap<String, Instant>,
     idle_timeout: super::IdleTimeoutSettings,
     idle_observations: HashMap<String, idle_timeout::Observation>,
     /// When each live process was first seen in the Unknown state.
@@ -1192,6 +1194,7 @@ impl Router {
             personal_hub: false,
             personal_master: None,
             personal_finals: HashMap::new(),
+            reply_retry: HashMap::new(),
             idle_timeout: super::IdleTimeoutSettings::default(),
             idle_observations: HashMap::new(),
             unknown_since: HashMap::new(),
@@ -5730,6 +5733,13 @@ impl Router {
         if agent.session_id.is_empty() {
             return Ok(true);
         }
+        let key = &self.state.topics[index].conversation_key;
+        if let Some(until) = self.reply_retry.get(key) {
+            if Instant::now() < *until {
+                return Ok(false);
+            }
+            self.reply_retry.remove(key);
+        }
         let mut sent = 0;
         for _ in 0..PAGES_PER_TICK {
             self.active()?;
@@ -5911,18 +5921,52 @@ impl Router {
                         self.transport
                             .send_image(&destination, &images[chunk - parts.len()], None)
                     };
-                    if delivery.is_err()
-                        && let Some(key) = reminder
-                    {
-                        // The durable Pending::Reply remains authoritative even
-                        // if recording the independent hub receipt also fails.
-                        let _ = self.reminder_receipt(key, "uncertain", agent);
+                    if let Err(error) = delivery {
+                        eprintln!(
+                            "{} reply delivery failed ({})",
+                            self.transport.platform(),
+                            crate::diagnostic(&error)
+                        );
+                        let refused = error
+                            .downcast_ref::<crate::Refused>()
+                            .map(|refused| refused.retry_after);
+                        if let Some(Some(delay)) = refused {
+                            // Nothing was delivered, so sending it later is not a replay.
+                            self.state.topics[index].pending = None;
+                            self.save()?;
+                            self.reply_retry.insert(
+                                self.state.topics[index].conversation_key.clone(),
+                                Instant::now() + delay,
+                            );
+                            return Ok(false);
+                        }
+                        if let Some(key) = reminder {
+                            // The durable Pending::Reply remains authoritative even
+                            // if recording the independent hub receipt also fails.
+                            let _ = self.reminder_receipt(key, "uncertain", agent);
+                        }
+                        // Refused outright, a chunk would fail again: skip it alone.
+                        // An unconfirmed tool image must not hold the final answer
+                        // back: consume its whole message now, never replaying it.
+                        let skipped = if refused.is_some() {
+                            chunk + 1
+                        } else if message.final_reference.is_none()
+                            && message.text.trim().is_empty()
+                        {
+                            total_chunks
+                        } else {
+                            bail!(
+                                "Agent reply delivery outcome is uncertain; it will not be replayed"
+                            );
+                        };
+                        self.state.topics[index].progress[progress_index].chunks = skipped;
+                        self.state.topics[index].pending = None;
+                        self.save()?;
+                        if skipped == total_chunks {
+                            break;
+                        }
+                        continue;
                     }
-                    delivery.map_err(|_| {
-                        anyhow::anyhow!(
-                            "Agent reply delivery outcome is uncertain; it will not be replayed"
-                        )
-                    })?;
                     if parts.is_empty()
                         && message.final_reference.is_some()
                         && self.transport.status_root().is_some()
@@ -7489,6 +7533,7 @@ mod tests {
         group_state_path: Option<PathBuf>,
         stop_after_group: Option<Arc<AtomicBool>>,
         fail_send_at: Option<usize>,
+        refuse_send_at: Option<(usize, Option<Duration>)>,
         stop_on_read: Option<Arc<AtomicBool>>,
         stop_after_input: Option<Arc<AtomicBool>>,
         break_store_after_input: Option<PathBuf>,
@@ -7916,6 +7961,11 @@ mod tests {
                 harness.fail_send_at != Some(harness.send_attempts),
                 "lost delivery receipt"
             );
+            if let Some((attempt, retry_after)) = harness.refuse_send_at
+                && attempt == harness.send_attempts
+            {
+                return Err(crate::Refused { retry_after }.into());
+            }
             harness.sent.push(message.payload.clone());
             if let Some(stop) = &harness.stop_after_send {
                 stop.store(true, Ordering::Release);
@@ -7976,6 +8026,11 @@ mod tests {
                 harness.fail_send_at != Some(harness.send_attempts),
                 "lost image receipt"
             );
+            if let Some((attempt, retry_after)) = harness.refuse_send_at
+                && attempt == harness.send_attempts
+            {
+                return Err(crate::Refused { retry_after }.into());
+            }
             harness.sent_images.push((
                 destination.clone(),
                 image.bytes().to_vec(),

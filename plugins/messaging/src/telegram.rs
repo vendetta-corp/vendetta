@@ -263,17 +263,24 @@ impl Telegram {
                 && envelope["ok"] == false
                 && envelope["error_code"] == 429
             {
-                let delay = envelope["parameters"]["retry_after"].as_u64();
-                let delay = match delay {
+                let requested = envelope["parameters"]["retry_after"].as_u64();
+                // A rate limit is an explicit refusal: nothing was sent.
+                let refused = || {
+                    let retry_after = Duration::from_secs(requested.unwrap_or(1).clamp(1, 300));
+                    anyhow::Error::new(super::Refused {
+                        retry_after: Some(retry_after),
+                    })
+                    .context(format!("Telegram {method} rate limited; not retried"))
+                };
+                let delay = match requested {
                     Some(delay) if allow_retry && delay <= MAX_RETRY_AFTER && !retried => {
                         Duration::from_secs(delay)
                     }
-                    _ => bail!("Telegram {method} rate limited; not retried"),
+                    _ => return Err(refused()),
                 };
-                ensure!(
-                    Instant::now() + delay < deadline,
-                    "Telegram {method} rate limited beyond operation deadline"
-                );
+                if Instant::now() + delay >= deadline {
+                    return Err(refused());
+                }
                 wait_until(Instant::now() + delay, &self.stop)?;
                 retried = true;
                 continue;
@@ -291,6 +298,23 @@ impl Telegram {
                 )
             {
                 return Err(MessageNotModified.into());
+            }
+            if (400..500).contains(&status)
+                && envelope["ok"] == false
+                && envelope["error_code"].as_u64() == Some(u64::from(status))
+            {
+                let description: String = envelope["description"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .chars()
+                    .filter(|c| c.is_ascii_graphic() || *c == ' ')
+                    .take(120)
+                    .collect();
+                return Err(
+                    anyhow::Error::new(super::Refused { retry_after: None }).context(format!(
+                        "Telegram {method} refused ({status}): {description}"
+                    )),
+                );
             }
             ensure!(
                 (200..300).contains(&status),
@@ -2480,6 +2504,38 @@ mod tests {
         assert!(bot.create("topic", None).is_err());
         assert!(start.elapsed() < Duration::from_secs(2));
         assert_eq!(server.requests().len(), 2);
+    }
+
+    #[test]
+    fn explicit_refusals_are_distinguished_from_uncertain_outcomes() {
+        let refused = |error: &anyhow::Error| {
+            error
+                .downcast_ref::<crate::Refused>()
+                .map(|refused| refused.retry_after)
+        };
+        let server = Server::new(vec![
+            identity(),
+            Reply::json(
+                429,
+                json!({"ok": false, "error_code": 429, "parameters": {"retry_after": 60}}),
+            ),
+            Reply::json(
+                400,
+                json!({"ok": false, "error_code": 400, "description": "Bad Request: IMAGE_PROCESS_FAILED\n"}),
+            ),
+            Reply::json(502, json!({"ok": false, "error_code": 502})),
+        ]);
+        let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
+        let rendered = bot.render("message", Format::Plain).unwrap().remove(0);
+        let error = bot.send(&destination(), &rendered).unwrap_err();
+        assert_eq!(refused(&error), Some(Some(Duration::from_secs(60))));
+        let error = bot.send(&destination(), &rendered).unwrap_err();
+        assert_eq!(refused(&error), Some(None));
+        let line = crate::diagnostic(&error);
+        assert!(line.contains("IMAGE_PROCESS_FAILED") && !line.contains('\n'));
+        let error = bot.send(&destination(), &rendered).unwrap_err();
+        assert_eq!(refused(&error), None);
+        assert_eq!(server.requests().len(), 4);
     }
 
     #[test]
