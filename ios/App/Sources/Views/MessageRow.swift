@@ -5,9 +5,12 @@ import UIKit
 struct MessageRow: View {
     @Environment(AppModel.self) private var model
     let message: Message
+    /// The message this one replies to, when it is still in the chat.
+    var target: Message?
     var latest: Bool
     var running: Bool
     var reply: (Message) -> Void
+    var open: (Message) -> Void
 
     var owner: Bool { message.from == .owner }
 
@@ -15,7 +18,7 @@ struct MessageRow: View {
         HStack(alignment: .bottom, spacing: 0) {
             if owner { Spacer(minLength: 48) }
             VStack(alignment: owner ? .trailing : .leading, spacing: 4) {
-                if let target = message.replyTo.flatMap({ model.state.find(message.topic, id: $0) }) {
+                if let target {
                     ReplyQuote(message: target)
                 }
                 bubble
@@ -65,7 +68,7 @@ struct MessageRow: View {
 
     @ViewBuilder
     var bubble: some View {
-        let content = MessageContent(message: message, active: latest && running)
+        let content = MessageContent(message: message, active: latest && running) { open(message) }
         if message.kind == .image || message.kind == .album, message.text.isEmpty {
             content
         } else {
@@ -142,8 +145,13 @@ struct ReplyQuote: View {
 }
 
 struct MessageContent: View {
+    /// Longer messages show an excerpt and open in the reader.
+    static let excerpt = 1_200
+    static let progressExcerpt = 500
+
     let message: Message
     var active: Bool
+    var more: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -167,17 +175,30 @@ struct MessageContent: View {
     var text: some View {
         switch message.format {
         case .markdown:
-            MarkdownView(text: message.text)
+            MarkdownView(text: message.text, limit: Self.excerpt, more: more)
         case .progress:
-            ProgressContent(message: message, active: active)
+            ProgressContent(message: message, active: active, more: more)
         case .styled:
-            Text(styled(message.text, bold: message.bold)).textSelection(.enabled)
+            long { Text(styled($0, bold: message.bold)) }
         case .question:
             if QuestionCard(message: message) == nil {
-                Text(message.text).textSelection(.enabled)
+                long { Text($0) }
             }
         case .plain:
-            Text(message.text).textSelection(.enabled)
+            long { Text($0) }
+        }
+    }
+
+    /// The start of a long plain message, with a control that opens all of it.
+    @ViewBuilder
+    func long(_ content: (String) -> Text) -> some View {
+        if message.text.count > Self.excerpt + 200 {
+            VStack(alignment: .leading, spacing: 8) {
+                content(String(message.text.prefix(Self.excerpt)) + "…")
+                MoreButton(title: "Show more", action: more)
+            }
+        } else {
+            content(message.text)
         }
     }
 }
@@ -205,6 +226,7 @@ extension UIFont {
 struct ProgressContent: View {
     let message: Message
     var active: Bool
+    var more: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -214,7 +236,9 @@ struct ProgressContent: View {
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
             }
-            if !message.text.isEmpty { MarkdownView(text: message.text, dimQuotes: true) }
+            if !message.text.isEmpty {
+                MarkdownView(text: message.text, dimQuotes: true, limit: MessageContent.progressExcerpt, tail: true, more: more)
+            }
             if let footer = message.footer {
                 Text(styled(footer.text, bold: footer.bold))
                     .font(.callout)
@@ -223,7 +247,43 @@ struct ProgressContent: View {
                     .background(Color(uiColor: .tertiarySystemBackground), in: RoundedRectangle(cornerRadius: 10))
             }
         }
-        .animation(.easeInOut(duration: 0.2), value: message.text)
+    }
+}
+
+/// A whole message, selectable, for text too long for its bubble.
+struct MessageReader: View {
+    let message: Message
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                Group {
+                    switch message.format {
+                    case .markdown, .progress:
+                        MarkdownView(text: message.text, dimQuotes: message.format == .progress)
+                    case .styled:
+                        Text(styled(message.text, bold: message.bold))
+                    case .plain, .question:
+                        Text(message.text)
+                    }
+                }
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding()
+            }
+            .navigationTitle(message.format == .progress ? "Progress" : "Message")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Done") { dismiss() }
+                }
+                ToolbarItem(placement: .primaryAction) {
+                    ShareLink(item: message.text)
+                }
+            }
+        }
+        .presentationDragIndicator(.visible)
     }
 }
 

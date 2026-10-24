@@ -118,6 +118,10 @@ final class AppModel {
 
     private func linkChanged(_ state: LinkState) {
         link = state
+        if state != .online {
+            // Replies to fetches on the old connection will not arrive.
+            for id in Array(blobWaiters.keys) { failFetch(id) }
+        }
         switch state {
         case .online:
             sendPresence()
@@ -341,11 +345,21 @@ final class AppModel {
                 let task = send(["type": "fetch", "blob": .string(id)])
                 Task { [weak self] in
                     if await task.value == false {
-                        self?.blobWaiters.removeValue(forKey: id)?.forEach { $0.resume(returning: nil) }
+                        self?.failFetch(id)
+                        return
                     }
+                    // A reply lost to a reconnect must not leave a spinner forever.
+                    try? await Task.sleep(nanoseconds: Self.fetchTimeout)
+                    self?.failFetch(id)
                 }
             }
         }
+    }
+
+    static let fetchTimeout: UInt64 = 20_000_000_000
+
+    private func failFetch(_ id: String) {
+        blobWaiters.removeValue(forKey: id)?.forEach { $0.resume(returning: nil) }
     }
 
     func refreshTasks() {
