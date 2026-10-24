@@ -339,3 +339,16 @@ export function sameRun(a: Message, b: Message): boolean {
     b.format !== "progress"
   );
 }
+
+/** Web links in the text, Markdown or bare, in order and without repeats. */
+export function links(message: Message): string[] {
+  const found: string[] = [];
+  for (const match of message.text.matchAll(/\]\((<?)([^)\s>]+)>?\)/g)) {
+    if (/^https?:\/\//i.test(match[2])) found.push(match[2]);
+  }
+  for (const match of message.text.matchAll(/https?:\/\/[^\s<>()[\]"']+/gi)) {
+    // Sentence punctuation after a link is not part of it.
+    found.push(match[0].replace(/[.,;:!?]+$/, ""));
+  }
+  return [...new Set(found)];
+}

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import * as chat from "./chatState";
 import { blocks, speakable } from "./markdown";
-import { type Message, displayed, groupingImages, isStatus, parseMessage, parseTopic, preview, topicTitle } from "./models";
+import { type Message, displayed, groupingImages, isStatus, links, parseMessage, parseTopic, preview, topicTitle } from "./models";
 import { choiceRole, planSummary, questionCard, submitsOnPick } from "./question";
 import { describeCron, parseCron, parseRuns, parseStatus } from "./schedules";
 import { Backoff, pairing, parsePairingLink } from "./support";
@@ -353,6 +353,11 @@ describe("parsing", () => {
     expect(Array.from({ length: 9 }, () => backoff.next(1))).toEqual([0.5, 1, 2, 4, 8, 15, 30, 30, 30]);
     backoff.reset();
     expect(backoff.next(1)).toBe(0.5);
+  });
+
+  it("finds a message's web links once, in order", () => {
+    const message = parseMessage({ id: "1", topic: "t", from: "agent", ts: 0, text: "See [the page](https://ipa.example.dev/a.html) and https://ipa.example.dev/a.html, or https://x.dev/b. Not file:///tmp/c.html" })!;
+    expect(links(message)).toEqual(["https://ipa.example.dev/a.html", "https://x.dev/b"]);
   });
 
   it("reads the plan footer", () => {
