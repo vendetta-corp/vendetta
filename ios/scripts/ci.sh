@@ -30,6 +30,15 @@ step "toolchain"
   sw_vers
   bounded 30 xcode-select -p
   bounded 60 xcodebuild -version
+  # simctl blocks on an authorization prompt until a new Xcode's first launch is done.
+  if ! bounded 120 xcodebuild -checkFirstLaunchStatus; then
+    if sudo -n true 2>/dev/null; then
+      bounded 900 sudo -n xcodebuild -runFirstLaunch
+      killall com.apple.CoreSimulator.CoreSimulatorService 2>/dev/null || true
+    else
+      echo "!! Xcode first launch is pending and needs: sudo xcodebuild -runFirstLaunch" | tee -a "$OUT/summary.txt"
+    fi
+  fi
   bounded 180 xcrun simctl list runtimes
 } 2>&1 | tee "$OUT/toolchain.txt"
 
@@ -58,8 +67,8 @@ print(best[1] if best else "")
 print(best[2] if best else "", file=sys.stderr)
 ' 2>>"$OUT/summary.txt")
 if [ -z "$UDID" ]; then
-  echo "no iPhone simulator available" | tee -a "$OUT/summary.txt"; exit 1
-fi
+  echo "no iPhone simulator available; skipping app tests" | tee -a "$OUT/summary.txt"; status=1
+else
 echo "simulator: $UDID" | tee -a "$OUT/summary.txt"
 bounded 120 xcrun simctl boot "$UDID" 2>/dev/null || true
 bounded 300 xcrun simctl bootstatus "$UDID" -b > /dev/null 2>&1 || true
@@ -95,6 +104,7 @@ if [ -n "$APP" ]; then
   xcrun simctl ui "$UDID" appearance light
 fi
 rm -rf "$OUT/tests.xcresult"
+fi
 
 step "unsigned ipa"
 if bounded 1800 scripts/build-ipa.sh "$OUT/Muxscope.ipa" "${RUN:-}"; then
