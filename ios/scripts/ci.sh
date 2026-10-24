@@ -4,6 +4,7 @@ set -uo pipefail
 OUT="$PWD/ci-out"
 rm -rf "$OUT" && mkdir -p "$OUT"
 status=0
+simulators=1
 step() { echo "== $1" | tee -a "$OUT/summary.txt"; }
 # Run a command with a deadline; on expiry show what the toolchain is doing.
 bounded() {
@@ -37,10 +38,12 @@ step "toolchain"
       killall com.apple.CoreSimulator.CoreSimulatorService 2>/dev/null || true
     else
       echo "!! Xcode first launch is pending and needs: sudo xcodebuild -runFirstLaunch" | tee -a "$OUT/summary.txt"
+      touch "$OUT/.no-simulators"
     fi
   fi
-  bounded 180 xcrun simctl list runtimes
+  [ -e "$OUT/.no-simulators" ] || bounded 180 xcrun simctl list runtimes
 } 2>&1 | tee "$OUT/toolchain.txt"
+[ -e "$OUT/.no-simulators" ] && simulators=0 && rm "$OUT/.no-simulators"
 
 step "MuxscopeKit tests"
 if bounded 900 swift test --package-path Packages/MuxscopeKit > "$OUT/kit.log" 2>&1; then
@@ -50,7 +53,7 @@ else
 fi
 tail -5 "$OUT/kit.log"
 
-UDID=$(bounded 120 xcrun simctl list devices available -j | /usr/bin/python3 -c '
+UDID=$([ $simulators = 1 ] && bounded 120 xcrun simctl list devices available -j | /usr/bin/python3 -c '
 import json, sys
 devices = json.load(sys.stdin)["devices"]
 best = None
