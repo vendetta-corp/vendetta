@@ -136,10 +136,10 @@ export function App() {
       screen = <Tasks />;
       break;
     case "schedules":
-      screen = <Schedules />;
+      screen = <Schedules key={route.project} project={route.project} />;
       break;
     case "schedule":
-      screen = <Schedules selected={route.id} />;
+      screen = <Schedules key={route.project} selected={route.id} project={route.project} />;
       break;
     case "settings":
       screen = <Settings />;

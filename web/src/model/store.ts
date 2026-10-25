@@ -16,8 +16,8 @@ export type Route =
   | { kind: "home" }
   | { kind: "topic"; topic?: string }
   | { kind: "tasks" }
-  | { kind: "schedules" }
-  | { kind: "schedule"; id: string }
+  | { kind: "schedules"; project?: string }
+  | { kind: "schedule"; id: string; project?: string }
   | { kind: "history" }
   | { kind: "settings" };
 
@@ -27,8 +27,10 @@ export function routePath(route: Route): string {
       return "";
     case "topic":
       return route.topic ? `topic/${encodeURIComponent(route.topic)}` : "root";
+    case "schedules":
+      return route.project ? `schedules/${encodeURIComponent(route.project)}` : "schedules";
     case "schedule":
-      return `schedule/${encodeURIComponent(route.id)}`;
+      return route.project ? `schedules/${encodeURIComponent(route.project)}/${encodeURIComponent(route.id)}` : `schedule/${encodeURIComponent(route.id)}`;
     default:
       return route.kind;
   }
@@ -42,8 +44,13 @@ export function parseRoute(hash: string): Route {
       return tail ? { kind: "topic", topic: tail } : { kind: "home" };
     case "root":
       return { kind: "topic" };
+    case "schedules": {
+      // `schedules/<project>[/<id>]`: one project's schedules, and one of them open.
+      const [project, id] = rest.map(decodeURIComponent);
+      if (!project) return { kind: "schedules" };
+      return id ? { kind: "schedule", id, project } : { kind: "schedules", project };
+    }
     case "tasks":
-    case "schedules":
     case "history":
     case "settings":
       return { kind: head };

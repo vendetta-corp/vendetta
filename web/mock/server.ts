@@ -147,9 +147,9 @@ let tasks: J[] = [
 ];
 
 let schedules: J[] = [
-  { schedule: { id: "daily-health-check", cron: "0 9 * * *", timezone: tasksZone, new: true, provider: "claude", cwd: "/home/me/projects/dot", tmux_session: "dot", prompt: "Check the cluster and report anything unusual.", enabled: true }, recovery_needed: false, last_outcome: { status: "succeeded", at_ms: now - 5 * 3_600_000, occurrence: "minute:1" } },
+  { schedule: { id: "daily-health-check", cron: "0 9 * * *", timezone: tasksZone, new: true, provider: "claude", cwd: "/home/me/projects/muxscope", tmux_session: "muxscope", prompt: "Check the cluster and report anything unusual.", enabled: true }, recovery_needed: false, last_outcome: { status: "succeeded", at_ms: now - 5 * 3_600_000, occurrence: "minute:1" } },
   { schedule: { id: "tesla-news", cron: "30 7 * * 1-5", timezone: tasksZone, new: true, cwd: "/home/me/projects/xdealer", tmux_session: "xdealer", prompt: "Research Tesla news.", enabled: true }, recovery_needed: true, last_outcome: { status: "uncertain", at_ms: now - 26 * 3_600_000, occurrence: "minute:2" } },
-  { schedule: { id: "weekly-review", at: new Date(now - 86_400_000).toISOString(), new: false, provider: "omp", session_id: "omp-123", cwd: "/home/me/projects/personal-hub", tmux_session: "personal-hub", prompt: "Weekly review.", enabled: true }, last_claimed_at: new Date(now - 86_400_000).toISOString(), recovery_needed: false },
+  { schedule: { id: "weekly-review", at: new Date(now - 86_400_000).toISOString(), new: false, provider: "omp", session_id: "omp-123", cwd: "/home/me/projects/muxscope", tmux_session: "muxscope", prompt: "Weekly review.", enabled: true }, last_claimed_at: new Date(now - 86_400_000).toISOString(), recovery_needed: false },
 ];
 let schedulerRunning = true;
 
@@ -368,7 +368,7 @@ function handle(ws: any, frame: J) {
         case "history":
           return ok({
             history: [
-              { id: args.id, occurrence: "minute:1", status: "succeeded", started_ms: now - 30 * 3_600_000, finished_ms: now - 30 * 3_600_000 + 4000, receipt: { tmux_session: "dot" }, topic: "t4" },
+              { id: args.id, occurrence: "minute:1", status: "succeeded", started_ms: now - 30 * 3_600_000, finished_ms: now - 30 * 3_600_000 + 4000, receipt: { tmux_session: "muxscope" }, topic: "t4" },
               { id: args.id, occurrence: "manual-1", status: "failed", started_ms: now - 6 * 3_600_000, finished_ms: now - 6 * 3_600_000 + 2000, error: "The project session is gone" },
             ],
           });

@@ -1,13 +1,13 @@
 // The home list: Master, projects and their agents, history, search, and the
 // new-agent and pin dialogs.
-import { AudioLines, CalendarDays, ChevronDown, ChevronUp, Clock, Folder, Info, ListChecks, MailOpen, MoreHorizontal, Pin, PinOff, Play, Plus, Search, Settings, SquarePen, SquareTerminal, StopCircle, Trash2, X } from "lucide-react";
+import { AudioLines, CalendarClock, CalendarDays, ChevronDown, ChevronUp, Clock, Folder, Info, ListChecks, MailOpen, MoreHorizontal, Pin, PinOff, Play, Plus, Search, Settings, SquarePen, SquareTerminal, StopCircle, Trash2, X } from "lucide-react";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import * as chat from "../kit/chatState";
 import { type Topic, needsAttention, preview, stateLabel, topicTitle } from "../kit/models";
 import { type HistoryEntry, type SearchScope, LAUNCHABLE_PROVIDERS, arrange, historyMatches } from "../kit/support";
 import { relative } from "../kit/time";
 import { readLocal, writeLocal } from "../model/storage";
-import { store, useApp, useVersion } from "../model/store";
+import { routePath, store, useApp, useVersion } from "../model/store";
 import { Avatar, Button, type Confirmation, ConfirmDialog, Dialog, Empty, Menu, type MenuItem, Segmented, SkeletonRows, Spinner, StateDot, UnreadBadge, cx, mod, separator, useMenu } from "./common";
 import { MessageRow } from "./MessageRow";
 
@@ -121,8 +121,9 @@ const TopicRow = memo(function TopicRow({
 function ProjectHeader({ section, collapsed, pinned, onNewAgent }: { section: chat.TreeSection; collapsed: boolean; pinned: boolean; onNewAgent: (project: string) => void }) {
   const menu = useMenu();
   const attention = section.topics.filter((t) => needsAttention(t.state)).length;
+  const scheduled = useApp((s) => s.schedules?.schedules.filter((x) => x.tmuxSession === section.title).length ?? 0);
   return (
-    <div className="project" onContextMenu={menu.fromContext}>
+    <div className={cx("project", scheduled > 0 && "has-schedules")} onContextMenu={menu.fromContext}>
       <button type="button" className="project__toggle" aria-expanded={!collapsed} onClick={() => store.toggleProject(section.title)}>
         <ChevronDown size={14} className={cx("project__chevron", collapsed && "is-folded")} aria-hidden />
         <span className="project__name">{section.title}</span>
@@ -134,6 +135,17 @@ function ProjectHeader({ section, collapsed, pinned, onNewAgent }: { section: ch
           </span>
         )}
       </button>
+      {scheduled > 0 && (
+        <a
+          className="project__schedules num"
+          href={`#/${routePath({ kind: "schedules", project: section.title })}`}
+          aria-label={`${section.title} schedules, ${scheduled}`}
+          title={`${section.title} schedules`}
+        >
+          <CalendarClock size={14} aria-hidden />
+          {scheduled}
+        </a>
+      )}
       <button type="button" className="icon-button project__more" onClick={menu.fromButton} aria-label={`Actions for ${section.title}`} aria-haspopup="menu">
         <MoreHorizontal size={15} />
       </button>
@@ -406,6 +418,11 @@ export function Sidebar() {
   const [confirm, setConfirm] = useState<Confirmation>();
   const search = useRef<HTMLInputElement>(null);
   const more = useMenu();
+  const online = link.kind === "online";
+  useEffect(() => {
+    // Project headers show a schedules button when a project has any.
+    if (online && !store.schedules) store.refreshSchedules();
+  }, [online]);
   const setTab = (value: Tab) => {
     setTabState(value);
     writeLocal("homeTab", value);
