@@ -345,7 +345,7 @@ const PAGE_POLICY = "default-src 'none'; script-src 'unsafe-inline'; style-src '
  * The shim offers the `muxscope` handler the skill uses, and reports the height.
  */
 function pageDocument(html: string, token: string): string {
-  const head = `<meta http-equiv="Content-Security-Policy" content="${PAGE_POLICY}"><script>(function(){var t=${JSON.stringify(token)};function post(m){parent.postMessage({muxscopePage:t,payload:m},"*")}window.webkit=window.webkit||{};window.webkit.messageHandlers=window.webkit.messageHandlers||{};window.webkit.messageHandlers.muxscope={postMessage:function(m){post({kind:"message",message:m})}};function size(){post({kind:"height",height:Math.ceil(document.documentElement.scrollHeight)})}addEventListener("load",function(){size();new ResizeObserver(size).observe(document.documentElement)})})();</script>`;
+  const head = `<meta http-equiv="Content-Security-Policy" content="${PAGE_POLICY}"><script>(function(){var t=${JSON.stringify(token)};function post(m){parent.postMessage({muxscopePage:t,payload:m},"*")}window.webkit=window.webkit||{};window.webkit.messageHandlers=window.webkit.messageHandlers||{};window.webkit.messageHandlers.muxscope={postMessage:function(m){post({kind:"message",message:m})}};function size(){post({kind:"height",height:Math.ceil(document.documentElement.scrollHeight)})}document.addEventListener("click",function(e){var a=e.target&&e.target.closest&&e.target.closest("a[href]");if(a&&a.getAttribute("href").charAt(0)!=="#")e.preventDefault()},true);document.addEventListener("submit",function(e){e.preventDefault()},true);addEventListener("load",function(){size();new ResizeObserver(size).observe(document.documentElement)})})();</script>`;
   if (/<head[^>]*>/i.test(html)) return html.replace(/<head[^>]*>/i, (m) => m + head);
   if (/<html[^>]*>/i.test(html)) return html.replace(/<html[^>]*>/i, (m) => `${m}<head>${head}</head>`);
   return `<!doctype html><html><head>${head}</head><body>${html}</body></html>`;
@@ -357,7 +357,7 @@ function pageTitle(html: string, fallback: string): string {
   return title || fallback.replace(/\.html?$/i, "").replace(/^\d{4}-\d{2}-\d{2}-/, "").replace(/-/g, " ");
 }
 
-function PageFrame({ html, topic, full, mode }: { html: string; topic?: string; full?: boolean; mode: "light" | "dark" }) {
+function PageFrame({ html, topic, full, mode, onReply }: { html: string; topic?: string; full?: boolean; mode: "light" | "dark"; onReply?: () => void }) {
   const ref = useRef<HTMLIFrameElement>(null);
   const token = useMemo(() => crypto.randomUUID(), []);
   const [height, setHeight] = useState(360);
@@ -370,17 +370,19 @@ function PageFrame({ html, topic, full, mode }: { html: string; topic?: string; 
       else if (payload?.kind === "message" && typeof payload.message?.reply === "string") {
         // The page's answer goes into the message box; the owner still sends it.
         store.insertIntoComposer(topic, payload.message.reply);
+        store.showToast("The page’s reply is in the message box");
+        onReply?.();
       }
     };
     window.addEventListener("message", listen);
     return () => window.removeEventListener("message", listen);
-  }, [token, topic]);
+  }, [token, topic, onReply]);
   return (
     <iframe
       ref={ref}
       className={cx("page-frame", full && "page-frame--full")}
       title="Interactive page"
-      sandbox="allow-scripts allow-forms allow-modals"
+      sandbox="allow-scripts allow-modals"
       referrerPolicy="no-referrer"
       srcDoc={srcDoc}
       style={{ height: full ? undefined : Math.min(height, 520), colorScheme: mode }}
@@ -438,7 +440,7 @@ export function PageCard({ blob, topic }: { blob: Blob; topic?: string }) {
       {html ? <PageFrame html={html} topic={topic} mode={mode} /> : done && !url ? <p className="muted page-card__missing">This page is no longer available.</p> : <div className="page-card__loading"><Spinner /></div>}
       {full && html && (
         <Dialog title={title} onClose={() => setFull(false)} wide="full" className="dialog--page">
-          <PageFrame html={html} topic={topic} full mode={mode} />
+          <PageFrame html={html} topic={topic} full mode={mode} onReply={() => setFull(false)} />
         </Dialog>
       )}
     </div>
