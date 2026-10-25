@@ -16,7 +16,7 @@ function nativeApi($) {
     prompt: { submit: input => $.prompt.submit(input) },
     turn: { abort: input => $.turn.abort(input) },
     mcp: { call: (server, tool, args) => $.mcp.call(server, tool, args) },
-    command: { run: input => $.command.run(input) },
+    command: { run: input => $.command.run(input), list: () => $.command.list() },
     model: { complete: request => $.model.complete(request) },
     held: {
       get: () => $.state.get({ plugin: 'muxscope', key: 'held' }),
