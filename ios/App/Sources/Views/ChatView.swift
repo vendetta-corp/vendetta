@@ -92,7 +92,7 @@ struct ChatView: View {
             }
             .scrollPosition(id: $position, anchor: .bottom)
             .defaultScrollAnchor(.bottom)
-            .onAppear { proxy.scrollTo("bottom", anchor: .bottom) }
+            .onAppear { settle(proxy) }
             .scrollDismissesKeyboard(.interactively)
             .onChange(of: found) { _, found in
                 // A new search starts at the newest match.
@@ -170,6 +170,10 @@ struct ChatView: View {
                 .animation(.snappy, value: running)
                 .animation(.snappy, value: model.speaker.current?.id)
                 .animation(.snappy, value: model.voiceMode?.topic)
+                // The bars and message box growing must not cover the newest message.
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { _ in
+                    if atBottom { proxy.scrollTo("bottom", anchor: .bottom) }
+                }
             }
         }
         .sheet(item: $reading) { MessageReader(message: $0) }
@@ -259,6 +263,19 @@ extension ChatView {
         Task { @MainActor in
             await Task.yield()
             withAnimation(.snappy) { proxy.scrollTo(id, anchor: .center) }
+        }
+    }
+
+    /// Opens at the very end, again as rich content and the bars below finish
+    /// laying out, unless the reader has scrolled away meanwhile.
+    func settle(_ proxy: ScrollViewProxy) {
+        proxy.scrollTo("bottom", anchor: .bottom)
+        Task { @MainActor in
+            for delay: UInt64 in [100, 250, 450] {
+                try? await Task.sleep(nanoseconds: delay * 1_000_000)
+                guard atBottom else { return }
+                proxy.scrollTo("bottom", anchor: .bottom)
+            }
         }
     }
 
