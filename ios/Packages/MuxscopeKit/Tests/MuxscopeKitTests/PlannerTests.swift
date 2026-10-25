@@ -42,6 +42,16 @@ final class PlannerTests: XCTestCase {
         XCTAssertEqual(list.tasks.first { $0.id == "a" }?.priority, .urgent)
     }
 
+    func testPushedTaskListsAdvanceTheEventCursor() {
+        var state = ChatState()
+        state.seq = 10
+        let pushed: JSON = ["type": "tasks", "seq": 11, "available": true, "tasks": []]
+        XCTAssertEqual(state.apply(pushed).count, 1)
+        XCTAssertEqual(state.seq, 11)
+        XCTAssertTrue(state.apply(pushed).isEmpty, "a replay is ignored")
+        XCTAssertEqual(state.apply(["type": "tasks", "available": true, "tasks": []]).count, 1, "replies always apply")
+    }
+
     func testUnavailableTasksAreNeverAnEmptyList() {
         var state = ChatState()
         let effects = state.apply(["type": "tasks", "available": false, "message": "Some personal tasks could not be read"])
