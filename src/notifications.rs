@@ -971,24 +971,32 @@ impl Message {
             Activity::Error => "reported an error",
             _ => return None,
         };
-        let mut body = String::new();
         // Master is a role, not private text, and its terminal title is often a
         // stale task name: name it, never its title.
-        if settings.include_title && !master {
-            body.extend(
-                title
-                    .trim()
-                    .chars()
-                    .filter(|character| visible(*character))
-                    .take(120),
-            );
-        }
-        if let Some(reply) = reply.filter(|_| activity == Activity::Completed) {
-            if !body.is_empty() {
-                body.push('\n');
-            }
-            body.push_str(reply);
-        }
+        let name = if master {
+            Some("Master".to_owned())
+        } else if settings.include_title {
+            // Terminal titles lead with provider status glyphs such as ✳.
+            let name: String = title
+                .chars()
+                .filter(|character| visible(*character))
+                .skip_while(|character| !character.is_alphanumeric())
+                .take(120)
+                .collect();
+            Some(name.trim().to_owned()).filter(|name| !name.is_empty())
+        } else {
+            None
+        };
+        // The agent is the heading; a finished turn needs no more than its name.
+        let heading = match (&name, activity) {
+            (Some(name), Activity::Completed) => name.clone(),
+            (Some(name), _) => format!("{name} · {event}"),
+            (None, _) => format!("Muxscope · {provider} {event}"),
+        };
+        let mut body = reply
+            .filter(|_| activity == Activity::Completed)
+            .unwrap_or_default()
+            .to_owned();
         if body.trim().is_empty() {
             body.clear();
             body.push_str("Open Muxscope to view the session.");
@@ -998,10 +1006,7 @@ impl Message {
             body.push_str(settings.label.trim());
         }
         Some(Self {
-            title: format!(
-                "Muxscope · {} {event}",
-                if master { "Master" } else { provider }
-            ),
+            title: heading,
             body,
             chat: Some(chat_link(key)),
         })
@@ -1563,14 +1568,16 @@ mod tests {
             include_title: true,
             ..Settings::default()
         };
-        event.title = format!("A\r\n\t\u{202e}{}", "z".repeat(200));
+        event.title = format!("✳ A\r\n\t\u{202e}{}", "z".repeat(200));
         let message = Message::from_entry(&event, "", &settings).unwrap();
         assert!(!message.title.contains(&settings.label));
-        let (title, label) = message.body.split_once('\n').unwrap();
+        let (_, label) = message.body.split_once('\n').unwrap();
         assert_eq!(label, settings.label);
+        let (title, event) = message.title.split_once(" · ").unwrap();
+        assert_eq!(event, "needs approval");
         assert_eq!(title.chars().count(), 120);
         assert!(title.chars().all(visible));
-        assert!(title.starts_with('A'));
+        assert!(title.starts_with('A'), "status glyphs dropped");
         assert!(!message.body.contains("PRIVATE"));
     }
 
@@ -1701,7 +1708,10 @@ mod tests {
             &settings,
         )
         .unwrap();
-        assert_eq!(finished.body, "Refactor\nAll set.");
+        assert_eq!(
+            (finished.title.as_str(), finished.body.as_str()),
+            ("Refactor", "All set.")
+        );
         let asked = Message::from_parts(
             "claude",
             Activity::Input,
@@ -1712,7 +1722,11 @@ mod tests {
             &settings,
         )
         .unwrap();
-        assert_eq!(asked.body, "Refactor", "only finished turns carry a reply");
+        assert_eq!(asked.title, "Refactor · needs input");
+        assert!(
+            !asked.body.contains("All set."),
+            "only finished turns carry a reply"
+        );
         let master = Message::from_parts(
             "claude",
             Activity::Completed,
@@ -1723,7 +1737,7 @@ mod tests {
             &settings,
         )
         .unwrap();
-        assert_eq!(master.title, "Muxscope · Master finished");
+        assert_eq!(master.title, "Master");
         assert_eq!(
             master.body, "I started a new agent.",
             "never Master's stale title"
