@@ -51,6 +51,10 @@ struct TopicListView: View {
                 Button("Resume") { Task { await model.resume(entry) } }
             }
         }
+        .task {
+            // Project headers show a schedules button when a project has any.
+            if model.schedules == nil { model.refreshSchedules() }
+        }
         .task(id: query.isEmpty) {
             // Searching also finds exited conversations, such as a paused coach.
             if !query.isEmpty && model.history.isEmpty { await model.refreshHistory() }
@@ -100,16 +104,35 @@ struct TopicListView: View {
                         }
                     }
                 } header: {
-                    Button {
-                        Haptics.select()
-                        withAnimation(.snappy) { toggle(section.title) }
-                    } label: {
-                        ProjectHeader(
-                            section: section, state: state, collapsed: folded,
-                            pinned: model.pins.pinned(project: section.title))
+                    HStack(spacing: 4) {
+                        Button {
+                            Haptics.select()
+                            withAnimation(.snappy) { toggle(section.title) }
+                        } label: {
+                            ProjectHeader(
+                                section: section, state: state, collapsed: folded,
+                                pinned: model.pins.pinned(project: section.title))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityHint(folded ? "Shows this project's agents" : "Hides this project's agents")
+                        let scheduled = model.schedules?.schedules.filter { $0.tmuxSession == section.title }.count ?? 0
+                        if scheduled > 0 {
+                            Button {
+                                Haptics.select()
+                                model.show(.projectSchedules(section.title))
+                            } label: {
+                                Label("\(scheduled)", systemImage: "calendar.badge.clock")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.tint)
+                                    .frame(minWidth: 44, minHeight: 32, alignment: .trailing)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .textCase(nil)
+                            .accessibilityLabel("\(section.title) schedules, \(scheduled)")
+                            .accessibilityIdentifier("project-schedules-\(section.title)")
+                        }
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityHint(folded ? "Shows this project's agents" : "Hides this project's agents")
                     .contextMenu {
                         Button {
                             model.updatePins { $0.toggle(project: section.title) }
