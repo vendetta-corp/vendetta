@@ -5,6 +5,8 @@ import SwiftUI
 /// hub's own mutation, so Telegram's task list shows the same thing.
 struct TasksView: View {
     @Environment(AppModel.self) private var model
+    /// Only this project's tasks, when set; new tasks are filed under it.
+    var project: String? = nil
     @State private var editing: TaskEditor.Target?
     /// Tasks with a change on its way, shown with a spinner.
     @State private var working: Set<String> = []
@@ -16,13 +18,13 @@ struct TasksView: View {
 
     var body: some View {
         Group {
-            if calendar, let tasks = model.tasks, tasks.available {
+            if calendar, let tasks = shown, tasks.available {
                 TaskCalendar(tasks: tasks) { editing = .edit($0) }
             } else {
                 list
             }
         }
-        .navigationTitle("Tasks")
+        .navigationTitle(project ?? "Tasks")
         .toolbar {
             if model.tasks?.available == true {
                 ToolbarItem(placement: .principal) {
@@ -36,7 +38,7 @@ struct TasksView: View {
                 }
                 ToolbarItem(placement: .primaryAction) {
                     Button {
-                        editing = .new
+                        editing = .new(project)
                     } label: {
                         Image(systemName: "plus")
                     }
@@ -52,9 +54,16 @@ struct TasksView: View {
         .onAppear { model.refreshTasks() }
     }
 
+    /// The hub's tasks, or one project's.
+    private var shown: TaskList? {
+        guard var tasks = model.tasks else { return nil }
+        if let project { tasks.tasks = tasks.tasks.filter { $0.projectIds.contains(project) } }
+        return tasks
+    }
+
     private var list: some View {
         List {
-            if let tasks = model.tasks {
+            if let tasks = shown {
                 if !tasks.available {
                     ContentUnavailableView {
                         Label("Tasks Unavailable", systemImage: "checklist")
@@ -97,14 +106,39 @@ struct TasksView: View {
             ContentUnavailableView {
                 Label("All Clear", systemImage: "checkmark.seal")
             } description: {
-                Text("No active tasks.")
+                Text(project.map { "No active tasks in \($0)." } ?? "No active tasks.")
             } actions: {
-                Button("New Task") { editing = .new }.buttonStyle(.borderedProminent)
+                Button("New Task") { editing = .new(project) }.buttonStyle(.borderedProminent)
             }
         }
-        if !overdue.isEmpty { Section("Overdue") { rows(overdue) } }
-        if !dated.isEmpty { Section(overdue.isEmpty ? "Upcoming" : "Later") { rows(dated) } }
-        if !anytime.isEmpty { Section("Anytime") { rows(anytime) } }
+        if project == nil {
+            // Every task, by project: personal first, snoozed ones apart.
+            let unsnoozed = TaskList(available: true, tasks: ordered.filter { !snoozed.contains($0) }, timezone: tasks.timezone)
+            ForEach(unsnoozed.grouped(at: now), id: \.project) { group in
+                Section {
+                    rows(group.tasks)
+                } header: {
+                    if let name = group.project {
+                        Button {
+                            model.show(.projectTasks(name))
+                        } label: {
+                            HStack(spacing: 4) {
+                                Label(name, systemImage: "folder")
+                                Image(systemName: "chevron.right").font(.caption2.weight(.bold))
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityHint("Shows only this project's tasks")
+                    } else {
+                        Label("Personal", systemImage: "person")
+                    }
+                }
+            }
+        } else {
+            if !overdue.isEmpty { Section("Overdue") { rows(overdue) } }
+            if !dated.isEmpty { Section(overdue.isEmpty ? "Upcoming" : "Later") { rows(dated) } }
+            if !anytime.isEmpty { Section("Anytime") { rows(anytime) } }
+        }
         if !snoozed.isEmpty { Section("Snoozed") { rows(snoozed) } }
         if !finished.isEmpty {
             Section("Done") {
@@ -371,7 +405,8 @@ enum HubTimeText {
 /// Creates a task or edits one's title, dates, priority, and status.
 struct TaskEditor: View {
     enum Target: Identifiable {
-        case new
+        /// A new task, filed under a project when given.
+        case new(String?)
         case edit(PersonalTask)
 
         var id: String {
@@ -394,6 +429,8 @@ struct TaskEditor: View {
     @State private var status = PersonalTask.Status.open
     @State private var start = DateChoice()
     @State private var deadline = DateChoice()
+    /// The project it's filed under; empty is personal.
+    @State private var project = ""
     @State private var saving = false
     @FocusState private var titleFocused: Bool
 
@@ -436,6 +473,11 @@ struct TaskEditor: View {
                     Picker("Priority", selection: $priority) {
                         ForEach(PersonalTask.Priority.allCases, id: \.self) { Text($0.label).tag($0) }
                     }
+                    Picker("Project", selection: $project) {
+                        Text("Personal").tag("")
+                        ForEach(projectChoices, id: \.self) { Text($0).tag($0) }
+                    }
+                    .accessibilityIdentifier("task-project")
                     if target.task != nil {
                         Picker("Status", selection: $status) {
                             ForEach([PersonalTask.Status.open, .inProgress, .blocked], id: \.self) { Text($0.label).tag($0) }
@@ -500,21 +542,40 @@ struct TaskEditor: View {
 
     private var trimmed: String { title.trimmingCharacters(in: .whitespacesAndNewlines) }
 
+    /// Projects with agents or sessions, and any a task already names.
+    private var projectChoices: [String] {
+        let names = model.state.tree(filter: "").sections.map(\.title) + model.projects.map(\.name)
+            + (model.tasks?.tasks.flatMap(\.projectIds) ?? []) + [project]
+        return Set(names.filter { !$0.isEmpty && $0 != "Master" }).sorted {
+            $0.localizedCaseInsensitiveCompare($1) == .orderedAscending
+        }
+    }
+
+    private var projects: [String] {
+        guard let task = target.task else { return project.isEmpty ? [] : [project] }
+        // Changing the project keeps any further ones the task names.
+        let rest = task.projectIds.dropFirst().filter { $0 != project }
+        return project.isEmpty ? Array(rest) : [project] + rest
+    }
+
     private var canSave: Bool {
         guard !trimmed.isEmpty, !saving else { return false }
         guard let task = target.task else { return true }
-        return trimmed != task.title || priority != task.priority || status != task.status
+        return trimmed != task.title || priority != task.priority || status != task.status || projects != task.projectIds
             || start.value(zone: zone) != task.scheduled || deadline.value(zone: zone) != task.deadline
     }
 
     private func load() {
+        Task { if model.projects.isEmpty { await model.refreshProjects() } }
         guard let task = target.task else {
+            if case .new(let filed?) = target { project = filed }
             titleFocused = true
             start = DateChoice(zone: zone)
             deadline = DateChoice(defaultHour: 17, zone: zone)
             return
         }
         title = task.title
+        project = task.project ?? ""
         priority = task.priority
         status = task.status
         start = DateChoice(task.scheduled, zone: zone)
@@ -525,7 +586,7 @@ struct TaskEditor: View {
         saving = true
         let change = TaskChange.details(
             target.task, title: trimmed, scheduled: start.value(zone: zone), deadline: deadline.value(zone: zone),
-            priority: priority, status: target.task == nil ? nil : status)
+            priority: priority, status: target.task == nil ? nil : status, projects: projects)
         Task {
             let applied = await model.changeTask(change, success: target.task == nil ? "Task added" : nil)
             saving = false

@@ -20,7 +20,7 @@ final class PlannerTests: XCTestCase {
                 [
                     "id": "c", "hash": "hc", "title": "Call", "status": "in_progress",
                     "scheduled": ["instant": "2026-10-25T07:00:00Z", "zone": .string(athens), "local": "x"],
-                    "snoozed_until": "2026-10-24T21:00:00.123456Z",
+                    "snoozed_until": "2026-10-24T21:00:00.123456Z", "project_ids": ["xdealer"],
                 ],
             ],
         ])
@@ -36,6 +36,7 @@ final class PlannerTests: XCTestCase {
         XCTAssertTrue(taxes.overdue(at: night))
         let call = try XCTUnwrap(list.tasks.first { $0.id == "c" })
         XCTAssertEqual(call.status, .inProgress)
+        XCTAssertEqual(call.project, "xdealer")
         XCTAssertTrue(call.snoozed(at: evening))
         XCTAssertFalse(call.snoozed(at: date("2026-10-24T21:00:01Z")))
         XCTAssertEqual(list.tasks.first { $0.id == "a" }?.priority, .urgent)
@@ -74,6 +75,24 @@ final class PlannerTests: XCTestCase {
         let edit = TaskChange.details(task, title: "Taxes", scheduled: nil, deadline: task.deadline, priority: .normal).args
         XCTAssertEqual(edit["patch"]["deadline"], ["date": "2026-10-30", "zone": .string(athens)])
         XCTAssertTrue(edit["patch"]["priority"].isNull, "unchanged priority is not sent")
+        XCTAssertTrue(edit["patch"]["project_ids"].isNull, "no project change is not sent")
+        let filed = TaskChange.details(task, title: "Taxes", scheduled: nil, deadline: nil, projects: ["xdealer"]).args
+        XCTAssertEqual(filed["patch"]["project_ids"], ["xdealer"])
+    }
+
+    func testTasksGroupByProjectWithPersonalFirst() {
+        let list = TaskList(available: true, tasks: [
+            PersonalTask(id: "a", hash: "h", title: "Leads", projectIds: ["xdealer"]),
+            PersonalTask(id: "b", hash: "h", title: "Milk"),
+            PersonalTask(id: "c", hash: "h", title: "Ship", projectIds: ["muxscope"]),
+            PersonalTask(id: "d", hash: "h", title: "Done", status: .done, projectIds: ["xdealer"]),
+            PersonalTask(id: "e", hash: "h", title: "Ads", projectIds: ["xdealer"]),
+        ])
+        let groups = list.grouped(at: date("2026-10-25T09:00:00Z"))
+        XCTAssertEqual(groups.map(\.project), [nil, "muxscope", "xdealer"])
+        XCTAssertEqual(groups[2].tasks.map(\.id), ["e", "d", "a"])
+        XCTAssertEqual(list.count(in: "xdealer"), 2, "done tasks don't count")
+        XCTAssertEqual(list.count(in: "dot"), 0)
     }
 
     func testHubTimesParseFractionsAndDays() {
