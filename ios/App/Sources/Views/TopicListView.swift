@@ -53,9 +53,11 @@ struct TopicListView: View {
         }
         .task(id: model.isOnline) {
             // Project headers show task and schedule buttons when a project has any.
+            // Each connection reloads them: changes made while away arrive
+            // only this way; while connected, the server pushes task changes.
             guard model.isOnline else { return }
-            if model.schedules == nil { model.refreshSchedules() }
-            if model.tasks == nil && model.state.personalHub { model.refreshTasks() }
+            model.refreshSchedules()
+            if model.state.personalHub { model.refreshTasks() }
         }
         .task(id: query.isEmpty) {
             // Searching also finds exited conversations, such as a paused coach.
