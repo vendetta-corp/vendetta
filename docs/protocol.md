@@ -59,6 +59,7 @@ methods below.
 | `transcript {process_key}` | That agent's transcript grew or was replaced. |
 | `history` | The lifecycle history changed. |
 | `deletions` | A local deletion request changed. |
+| `tasks` | The personal hub's tasks or captures changed. |
 | `resync` | Events were lost; reread everything. |
 
 Subscribe before the first full read. `seq` counts from 1 per connection; the

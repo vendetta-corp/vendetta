@@ -90,8 +90,8 @@ provider dialogs: approvals appear only as topic state and a notice.
 `status`, `priority`, `scheduled`, `deadline`, `snoozed_until`, `next_reminder`,
 `reminder_times`, `project_ids`, and `updated_at`. A vault that cannot be read
 completely replies `available: false`, never a shorter list. While a device is
-connected, the server checks the hub every 5 seconds and sends a changed list
-as a `tasks` event, so changes made elsewhere appear without asking.
+connected, the server sends a changed list as a `tasks` event as soon as the
+core reports a vault change, so changes made elsewhere appear without asking.
 
 `task` `mutate` takes `{id?, expected_hash?, mutation_id, patch}`, the core's
 `hub_task_mutate`: an edit names the task's current `hash` and conflicts if the

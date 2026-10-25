@@ -534,7 +534,12 @@ fn run(
     let supervision = Supervision::default();
     let plugins_enabled = crate::plugins::enabled_plugins(&config).next().is_some();
     let control = match Server::start(config.master.tmux_socket(), supervision.clone()) {
-        Ok(server) => Some(server),
+        Ok(server) => {
+            if crate::personal_hub::configured(&config) {
+                server.watch_tasks(config.personal_hub.vault.clone());
+            }
+            Some(server)
+        }
         Err(error) if plugins_enabled => {
             return Err(error.context("Start the control socket that plugins need"));
         }

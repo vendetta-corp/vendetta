@@ -104,6 +104,8 @@ struct Hub {
     next: u64,
     subscribers: HashMap<u64, Subscriber>,
     watchers: Vec<SyncSender<Listing>>,
+    /// The personal hub vault whose task changes are published, when enabled.
+    vault: Option<PathBuf>,
 }
 
 impl Hub {
@@ -155,6 +157,11 @@ impl Server {
 
     pub(crate) fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// Publish `tasks` events when this personal hub vault's tasks or inbox change.
+    pub(crate) fn watch_tasks(&self, vault: PathBuf) {
+        self.hub.lock().unwrap().vault = Some(vault);
     }
 
     /// Agent listings as they change, keeping the scan running without plugins.
@@ -570,6 +577,7 @@ struct Observed {
     transcripts: HashMap<String, Transcript>,
     history: Option<u64>,
     deletions: Option<u64>,
+    tasks: Option<u64>,
     statuses: Option<u64>,
     scanned: Option<Instant>,
 }
@@ -589,7 +597,8 @@ fn publish_loop(tmux_socket: &Path, hub: &Mutex<Hub>, stop: &AtomicBool) {
                     .map(|host| (Control::new(host.clone()), host));
             }
             if let Some((control, host)) = control.as_mut() {
-                for event in scan(control, host.as_ref(), &mut observed) {
+                let vault = hub.lock().unwrap().vault.clone();
+                for event in scan(control, host.as_ref(), vault.as_deref(), &mut observed) {
                     hub.lock().unwrap().publish(&event);
                 }
                 if let Some(listing) = observed.listing.take() {
@@ -659,7 +668,12 @@ fn status_stamp(path: &Path) -> u64 {
     fingerprint(&entries)
 }
 
-fn scan(control: &mut Control, host: &dyn Host, observed: &mut Observed) -> Vec<Event> {
+fn scan(
+    control: &mut Control,
+    host: &dyn Host,
+    vault: Option<&Path>,
+    observed: &mut Observed,
+) -> Vec<Event> {
     let mut events = Vec::new();
     let statuses = changed(
         &mut observed.statuses,
@@ -698,6 +712,18 @@ fn scan(control: &mut Control, host: &dyn Host, observed: &mut Observed) -> Vec<
         directory_stamp(&crate::lifecycle::directory().join("lifecycle")),
     ) {
         events.push(Event::Deletions);
+    }
+    // Tasks are files in the vault; the inbox holds captures awaiting Master.
+    if let Some(vault) = vault {
+        let inbox = fs::metadata(vault.join("Inbox.md"))
+            .ok()
+            .map(|meta| (meta.len(), meta.mtime(), meta.mtime_nsec()));
+        if changed(
+            &mut observed.tasks,
+            fingerprint(&(directory_stamp(&vault.join("Tasks")), inbox)),
+        ) {
+            events.push(Event::Tasks);
+        }
     }
     events
 }
