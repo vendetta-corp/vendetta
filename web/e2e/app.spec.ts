@@ -303,6 +303,7 @@ test("renders an interactive page offline and fills the composer from it", async
   await expect(page.locator(".page-card__title")).toHaveText("HUD anchor options");
   await frame.getByRole("button", { name: "Top right" }).click();
   await expect(page.getByLabel("Message", { exact: true })).toHaveValue("Use the top right anchor");
+  await expect(page.locator(".toast")).toHaveText("The page’s reply is in the message box");
   await expect(frame.locator("body")).toHaveAttribute("data-net", "blocked");
 });
 
@@ -455,4 +456,18 @@ test("adds to the queue with Ctrl+Enter", async ({ page }) => {
   await page.getByLabel("Message", { exact: true }).fill("after this turn");
   await page.keyboard.press("Control+Enter");
   await expect(page.locator(".queue-bar")).toContainText("1 queued");
+});
+
+test("a page's reply from full size closes it and replaces the draft", async ({ page }) => {
+  await open(page, "#/topic/t2");
+  await page.getByLabel("Message", { exact: true }).fill("old draft");
+  await page.getByRole("button", { name: "Open full size" }).click();
+  const frame = page.frameLocator("dialog iframe");
+  await expect(frame.getByRole("button", { name: "Top right" })).toBeVisible();
+  // The page's own script, at the end of its body, defines what the button calls.
+  await page.waitForTimeout(300);
+  expect((await page.locator("dialog iframe").boundingBox())!.height).toBeGreaterThan(400);
+  await frame.getByRole("button", { name: "Top right" }).click();
+  await expect(page.locator("dialog[open]")).toHaveCount(0);
+  await expect(page.getByLabel("Message", { exact: true })).toHaveValue("Use the top right anchor");
 });

@@ -294,7 +294,8 @@ export function Composer({
   useEffect(() => {
     if (!insert || insert.seq === insertSeq.current || insert.topic !== topic) return;
     insertSeq.current = insert.seq;
-    setText((current) => (current.trim() ? `${current.trimEnd()}\n${insert.text}` : insert.text));
+    // Like the app, the page's reply becomes the draft.
+    setText(insert.text);
     field.current?.focus();
   }, [insert, topic]);
   useLayoutEffect(() => {

@@ -2126,6 +2126,11 @@ input[type="range"] {
 }
 .dialog--page .dialog__body {
   overflow: hidden;
+  display: flex;
+}
+.dialog--page .page-frame--full {
+  flex: 1;
+  height: auto;
 }
 
 /* Question cards */
