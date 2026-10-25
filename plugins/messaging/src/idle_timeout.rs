@@ -1,10 +1,14 @@
 use super::*;
 
-/// Only observations are volatile: every worker restart grants a full new grace.
+/// Durable so that worker restarts keep elapsed inactivity. The activity key is
+/// rebuilt from the transcript and pane on every check, so activity during
+/// downtime still restarts the grace.
+#[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct Observation {
     pub(super) activity_key: String,
     process_key: String,
-    pub(super) since: Instant,
+    pub(super) since_ms: i64,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -70,6 +74,15 @@ impl State {
             self.held_inputs.len() <= MAX_TOPICS,
             "Too many held input receipts"
         );
+        ensure!(
+            self.idle_observations.len() <= MAX_TOPICS
+                && self.idle_observations.iter().all(|(key, observation)| {
+                    bounded(key, 8192)
+                        && bounded(&observation.activity_key, 8192)
+                        && bounded(&observation.process_key, 8192)
+                }),
+            "Invalid inactivity observations"
+        );
         let mut held_keys = HashSet::new();
         for receipt in &self.held_inputs {
             ensure!(
@@ -109,10 +122,10 @@ impl State {
 
 impl Router {
     pub(crate) fn configure_idle_timeout(&mut self, settings: super::super::IdleTimeoutSettings) {
-        if self.idle_timeout.enabled != settings.enabled
-            || self.idle_timeout.timeout_secs != settings.timeout_secs
-        {
-            self.idle_observations.clear();
+        // Elapsed inactivity is independent of the limit, and every open applies
+        // the configured settings over the defaults.
+        if self.idle_timeout.enabled != settings.enabled {
+            self.state.idle_observations.clear();
         }
         self.idle_timeout = settings;
     }
@@ -120,9 +133,17 @@ impl Router {
     pub(super) fn touch_idle_destination(&mut self, destination: &Destination) {
         for topic in &self.state.topics {
             if topic.destination.as_ref() == Some(destination) {
-                self.idle_observations.remove(&topic.conversation_key);
+                self.state.idle_observations.remove(&topic.conversation_key);
             }
         }
+    }
+
+    pub(super) fn forget_idle_observations(&mut self) -> Result<()> {
+        if self.state.idle_observations.is_empty() {
+            return Ok(());
+        }
+        self.state.idle_observations.clear();
+        self.save()
     }
 
     pub(super) fn idle_stop_requested(&self, key: &str, process: &str) -> bool {
@@ -203,7 +224,7 @@ impl Router {
             return "Inactivity auto-stop: disabled.".into();
         }
         format!(
-            "Inactivity auto-stop: {} seconds of observed inactivity, Telegram-bound managed resumable OMP/Codex agents only. Unbound/unsupported agents and Master/controllers are excluded. Working, approval, question, unknown, or uncertain states cannot expire. Restart grants a full new grace period.",
+            "Inactivity auto-stop: {} seconds of observed inactivity, Telegram-bound managed resumable OMP/Codex/Claude agents only. Unbound/unsupported agents and Master/controllers are excluded. Working, approval, question, unknown, or uncertain states cannot expire. Worker restarts keep the elapsed time.",
             self.idle_timeout.timeout_secs
         )
     }
@@ -279,49 +300,52 @@ impl Router {
         // Recovery observes only; even disabling the feature must not erase prior intent.
         self.confirm_idle_exits()?;
         if !self.idle_timeout.enabled || !crate::owner_chat(self.transport.platform()) {
-            self.idle_observations.clear();
-            return Ok(());
+            return self.forget_idle_observations();
         }
         let agents = match self.discover_observed() {
             Ok(agents) => agents,
             Err(error) => {
-                self.idle_observations.clear();
+                self.forget_idle_observations()?;
                 return Err(error);
             }
         };
-        self.idle_observations
+        let before = self.state.idle_observations.clone();
+        self.state
+            .idle_observations
             .retain(|key, _| agents.iter().any(|agent| &agent.conversation_key == key));
+        let timeout_ms = self.idle_timeout.timeout_secs as i64 * 1000;
         for agent in &agents {
             if !unique(&agents, agent) || self.idle_exclusion(agent).is_some() {
-                self.idle_observations.remove(&agent.conversation_key);
+                self.state.idle_observations.remove(&agent.conversation_key);
                 continue;
             }
             let status = match self.idle_status(agent) {
                 Ok(status) if status.eligible => status,
                 _ => {
-                    self.idle_observations.remove(&agent.conversation_key);
+                    self.state.idle_observations.remove(&agent.conversation_key);
                     continue;
                 }
             };
-            let now = Instant::now();
+            let now = chrono::Utc::now().timestamp_millis();
             let observation = self
+                .state
                 .idle_observations
                 .entry(agent.conversation_key.clone())
                 .or_insert_with(|| Observation {
                     activity_key: status.activity_key.clone(),
                     process_key: agent.process_key.clone(),
-                    since: now,
+                    since_ms: now,
                 });
+            // A clock that moved backwards cannot vouch for elapsed inactivity.
             if observation.activity_key != status.activity_key
                 || observation.process_key != agent.process_key
+                || observation.since_ms > now
             {
                 observation.activity_key.clone_from(&status.activity_key);
                 observation.process_key.clone_from(&agent.process_key);
-                observation.since = now;
+                observation.since_ms = now;
             }
-            if now.duration_since(observation.since)
-                < Duration::from_secs(self.idle_timeout.timeout_secs)
-            {
+            if now.saturating_sub(observation.since_ms) < timeout_ms {
                 continue;
             }
             let destination = self
@@ -341,8 +365,8 @@ impl Router {
                 destination,
                 phase: StopPhase::Requested,
             });
+            self.state.idle_observations.remove(&agent.conversation_key);
             self.save()?;
-            self.idle_observations.remove(&agent.conversation_key);
             // A lost or malformed receipt leaves Requested durable. Never re-signal it.
             let receipt = self.call(
                 "close_idle_agent",
@@ -367,6 +391,9 @@ impl Router {
                     "Inactivity stop outcome unresolved; exact process will not be signaled again"
                 );
             }
+        }
+        if self.state.idle_observations != before {
+            self.save()?;
         }
         self.confirm_idle_exits()
     }
