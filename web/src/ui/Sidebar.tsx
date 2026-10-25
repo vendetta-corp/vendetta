@@ -1,6 +1,6 @@
 // The home list: Master, projects and their agents, history, search, and the
 // new-agent and pin dialogs.
-import { AudioLines, CalendarClock, CalendarDays, ChevronDown, ChevronUp, Clock, Folder, Info, ListChecks, MailOpen, MoreHorizontal, Pin, PinOff, Play, Plus, Search, Settings, SquarePen, SquareTerminal, StopCircle, Trash2, X } from "lucide-react";
+import { AudioLines, CalendarClock, Eye, EyeOff, Layers, CalendarDays, ChevronDown, ChevronUp, Clock, Folder, Info, ListChecks, MailOpen, MoreHorizontal, Pin, PinOff, Play, Plus, Search, Settings, SquarePen, SquareTerminal, StopCircle, Trash2, X } from "lucide-react";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import * as chat from "../kit/chatState";
 import { type Topic, needsAttention, preview, stateLabel, topicTitle } from "../kit/models";
@@ -55,7 +55,25 @@ function ChatPreview({ topic }: { topic: string }) {
   );
 }
 
-const TopicRow = memo(function TopicRow({
+/** Chats a project shows in the list before "See all". */
+const PROJECT_LIMIT = 5;
+
+export const stopConfirmation = (topic: Topic): Confirmation => ({
+  title: `Stop ${chat.displayName(store.state, topic.id)}?`,
+  message: "The agent process exits; its conversation is kept and can be resumed from History.",
+  confirm: "Stop agent",
+  danger: true,
+  onConfirm: () => store.send("/stop", topic.id),
+});
+
+export const resumeConfirmation = (entry: HistoryEntry): Confirmation => ({
+  title: `Resume ${entry.title}?`,
+  message: `Restores the conversation in a new pane of ${entry.project || "its project"}'s Agents window.`,
+  confirm: "Resume",
+  onConfirm: () => store.resumeAgent(entry),
+});
+
+export const TopicRow = memo(function TopicRow({
   topic,
   title,
   pinned,
@@ -127,8 +145,16 @@ function ProjectHeader({ section, collapsed, pinned, onNewAgent }: { section: ch
   const personalHub = useApp((s) => s.state.personalHub);
   return (
     <div className={cx("project", (scheduled > 0 || todos > 0) && "has-counts")} onContextMenu={menu.fromContext}>
-      <button type="button" className="project__toggle" aria-expanded={!collapsed} onClick={() => store.toggleProject(section.title)}>
+      <button
+        type="button"
+        className="icon-button project__fold"
+        aria-expanded={!collapsed}
+        aria-label={collapsed ? `Show ${section.title}'s agents` : `Hide ${section.title}'s agents`}
+        onClick={() => store.toggleProject(section.title)}
+      >
         <ChevronDown size={14} className={cx("project__chevron", collapsed && "is-folded")} aria-hidden />
+      </button>
+      <a className="project__toggle" href={`#/${routePath({ kind: "project", project: section.title })}`} title="Open the project with all its agents">
         <span className="project__name">{section.title}</span>
         <span className="project__count num">{section.topics.length}</span>
         {pinned && <Pin size={11} className="project__pin" aria-label="Pinned" />}
@@ -137,7 +163,7 @@ function ProjectHeader({ section, collapsed, pinned, onNewAgent }: { section: ch
             {attention}
           </span>
         )}
-      </button>
+      </a>
       {todos > 0 && (
         <a className="project__link num" href={`#/${routePath({ kind: "tasks", project: section.title })}`} aria-label={`${section.title} tasks, ${todos}`} title={`${section.title} tasks`}>
           <ListChecks size={14} aria-hidden />
@@ -163,6 +189,7 @@ function ProjectHeader({ section, collapsed, pinned, onNewAgent }: { section: ch
           at={menu.at}
           onClose={menu.close}
           items={[
+            { label: "Open project", icon: <Folder size={15} />, onSelect: () => store.show({ kind: "project", project: section.title }) },
             { label: pinned ? "Unpin project" : "Pin project", icon: pinned ? <PinOff size={15} /> : <Pin size={15} />, onSelect: () => store.pinProject(section.title, !pinned) },
             { label: "New agent here", icon: <Plus size={15} />, onSelect: () => onNewAgent(section.title) },
             ...(personalHub ? [{ label: "Project tasks", icon: <ListChecks size={15} />, onSelect: () => store.show({ kind: "tasks", project: section.title }) }] : []),
@@ -173,7 +200,7 @@ function ProjectHeader({ section, collapsed, pinned, onNewAgent }: { section: ch
   );
 }
 
-function HistoryRow({ entry, onResume, query }: { entry: HistoryEntry; onResume: (e: HistoryEntry) => void; query: string }) {
+export function HistoryRow({ entry, onResume, query }: { entry: HistoryEntry; onResume: (e: HistoryEntry) => void; query: string }) {
   const live = useApp((s) => !!entry.topic && !!s.state.topics[entry.topic]);
   const open = () => {
     if (entry.exited) onResume(entry);
@@ -235,7 +262,8 @@ function ChatsList({ query, scope, onNewAgent, onResume, onStop }: { query: stri
   const selected = route.kind === "topic" ? route.topic : undefined;
   const searching = query.trim().length >= 2;
   const titles = !searching || scope !== "messages";
-  const tree = useMemo(() => arrange(chat.tree(state, titles ? query : ""), s.pins), [state, titles, query, s.pins]);
+  const tree = useMemo(() => arrange(chat.tree(state, titles ? query : "", s.showExited || searching), s.pins), [state, titles, query, s.pins, s.showExited, searching]);
+  const exitedCount = Object.values(state.topics).filter((t) => t.state === "exited" && !t.master).length;
   const hits = useMemo(() => (searching && scope !== "titles" ? chat.search(state, query) : []), [searching, scope, state, query]);
   const exited = searching ? (s.history ?? []).filter((e) => e.exited && historyMatches(e, query)).slice(0, 20) : [];
   useEffect(() => {
@@ -269,12 +297,25 @@ function ChatsList({ query, scope, onNewAgent, onResume, onStop }: { query: stri
             <section key={section.id} className="group" aria-label={section.title}>
               <ProjectHeader section={section} collapsed={folded} pinned={s.pins.projects.includes(section.title)} onNewAgent={onNewAgent} />
               {!folded &&
-                section.topics.map((topic) => (
-                  <TopicRow key={topic.id} topic={topic} title={topicTitle(topic, section.title)} pinned={s.pins.chats.includes(topic.id)} selected={selected === topic.id} onStop={onStop} query={query} />
-                ))}
+                section.topics
+                  .slice(0, searching ? undefined : PROJECT_LIMIT)
+                  .map((topic) => (
+                    <TopicRow key={topic.id} topic={topic} title={topicTitle(topic, section.title)} pinned={s.pins.chats.includes(topic.id)} selected={selected === topic.id} onStop={onStop} query={query} />
+                  ))}
+              {!folded && !searching && section.topics.length > PROJECT_LIMIT && (
+                <a className="see-all" href={`#/${routePath({ kind: "project", project: section.title })}`}>
+                  <Layers size={15} aria-hidden /> See all {section.topics.length} agents
+                </a>
+              )}
             </section>
           );
         })}
+      {titles && !searching && exitedCount > 0 && (
+        <button type="button" className="exited-toggle" onClick={() => store.setShowExited(!s.showExited)}>
+          {s.showExited ? <EyeOff size={15} aria-hidden /> : <Eye size={15} aria-hidden />}
+          {s.showExited ? "Hide exited agents" : `Show ${exitedCount} exited agent${exitedCount === 1 ? "" : "s"}`}
+        </button>
+      )}
       {exited.length > 0 && (
         <>
           <div className="list__label">Exited</div>
@@ -450,21 +491,9 @@ export function Sidebar() {
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   }, []);
-  const onResume = (entry: HistoryEntry) =>
-    setConfirm({
-      title: `Resume ${entry.title}?`,
-      message: `Restores the conversation in a new pane of ${entry.project || "its project"}'s Agents window.`,
-      confirm: "Resume",
-      onConfirm: () => store.resumeAgent(entry),
-    });
-  const onStop = (topic: Topic) =>
-    setConfirm({
-      title: `Stop ${chat.displayName(store.state, topic.id)}?`,
-      message: "The agent process exits; its conversation is kept and can be resumed from History.",
-      confirm: "Stop agent",
-      danger: true,
-      onConfirm: () => store.send("/stop", topic.id),
-    });
+  const showExited = useApp((s) => s.showExited);
+  const onResume = (entry: HistoryEntry) => setConfirm(resumeConfirmation(entry));
+  const onStop = (topic: Topic) => setConfirm(stopConfirmation(topic));
   return (
     <nav className="sidebar" aria-label="Chats">
       <header className="sidebar__head">
@@ -505,6 +534,7 @@ export function Sidebar() {
             onClose={more.close}
             items={[
               { label: "Schedules", icon: <Clock size={15} />, onSelect: () => store.show({ kind: "schedules" }) },
+              { label: "Show exited agents", icon: <Eye size={15} />, checked: showExited, onSelect: () => store.setShowExited(!showExited) },
               { label: "Edit pins", icon: <Pin size={15} />, onSelect: () => setPins(true) },
               separator,
               { label: "Settings", icon: <Settings size={15} />, onSelect: () => store.show({ kind: "settings" }) },

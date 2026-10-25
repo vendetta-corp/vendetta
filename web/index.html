@@ -12,6 +12,12 @@
       try {
         const mode = JSON.parse(localStorage.getItem("muxscope.appearance") || "null");
         if (mode === "light" || mode === "dark") document.documentElement.dataset.mode = mode;
+        const accent = JSON.parse(localStorage.getItem("muxscope.accent") || "null");
+        if (typeof accent === "string" && accent !== "default") {
+          document.documentElement.dataset.accent = accent;
+          const custom = JSON.parse(localStorage.getItem("muxscope.accentCustom") || "null");
+          if (accent === "custom" && typeof custom === "string") document.documentElement.style.setProperty("--accent-base", custom);
+        }
       } catch {}
     </script>
   </head>

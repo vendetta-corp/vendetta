@@ -8,6 +8,7 @@ import { Chat } from "./ui/Chat";
 import { Avatar, Empty, Kbd, cx, mod } from "./ui/common";
 import { InspectionDialog, Inspector } from "./ui/Inspector";
 import { Schedules } from "./ui/Schedules";
+import { Project } from "./ui/Project";
 import { Pairing, Settings } from "./ui/Settings";
 import { Sidebar } from "./ui/Sidebar";
 import { Tasks } from "./ui/Tasks";
@@ -91,7 +92,7 @@ function Home() {
 
 /** Chats in the list's order, for stepping with the keyboard. */
 function orderedTopics(): string[] {
-  const tree = chat.tree(store.state);
+  const tree = chat.tree(store.state, "", store.showExited);
   return [...(tree.master ? [tree.master.id] : []), ...tree.sections.flatMap((s) => (store.collapsedProjects.includes(s.title) ? [] : s.topics.map((t) => t.id)))];
 }
 
@@ -131,6 +132,9 @@ export function App() {
   switch (route.kind) {
     case "topic":
       screen = <Chat key={route.topic ?? "root"} topic={route.topic} inspector={inspector} />;
+      break;
+    case "project":
+      screen = <Project key={route.project} project={route.project} />;
       break;
     case "tasks":
       screen = <Tasks key={route.project} project={route.project} />;

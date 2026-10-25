@@ -16,11 +16,21 @@ import { BlobCache, base64ToBlob, blobToBase64, credentials, persistence, readLo
 export type Route =
   | { kind: "home" }
   | { kind: "topic"; topic?: string }
+  | { kind: "project"; project: string }
   | { kind: "tasks"; project?: string }
   | { kind: "schedules"; project?: string }
   | { kind: "schedule"; id: string; project?: string }
   | { kind: "history" }
   | { kind: "settings" };
+
+/** Recolors buttons, links, the owner's bubbles, and highlights; index.html applies it before the first paint too. */
+export function applyAccent(choice: string, custom: string) {
+  const root = document.documentElement;
+  if (choice === "default") delete root.dataset.accent;
+  else root.dataset.accent = choice;
+  if (choice === "custom") root.style.setProperty("--accent-base", custom);
+  else root.style.removeProperty("--accent-base");
+}
 
 export function routePath(route: Route): string {
   switch (route.kind) {
@@ -28,6 +38,8 @@ export function routePath(route: Route): string {
       return "";
     case "topic":
       return route.topic ? `topic/${encodeURIComponent(route.topic)}` : "root";
+    case "project":
+      return `project/${encodeURIComponent(route.project)}`;
     case "tasks":
       return route.project ? `tasks/${encodeURIComponent(route.project)}` : "tasks";
     case "schedules":
@@ -47,6 +59,8 @@ export function parseRoute(hash: string): Route {
       return tail ? { kind: "topic", topic: tail } : { kind: "home" };
     case "root":
       return { kind: "topic" };
+    case "project":
+      return rest[0] ? { kind: "project", project: decodeURIComponent(rest[0]) } : { kind: "home" };
     case "schedules": {
       // `schedules/<project>[/<id>]`: one project's schedules, and one of them open.
       const [project, id] = rest.map(decodeURIComponent);
@@ -126,6 +140,8 @@ export class AppStore {
   drafts: Record<string, string> = readLocal("drafts", {});
   collapsed: string[] = readLocal("collapsed", []);
   collapsedProjects: string[] = readLocal("collapsedProjects", []);
+  /** Chats of exited agents show in the list too; searching always finds them. */
+  showExited: boolean = readLocal("showExited", false);
   pins: Pins = readLocal("pins", { projects: [], chats: [] });
   notificationsEnabled: boolean = readLocal("notifications", false);
   appearance: "system" | "light" | "dark" = readLocal("appearance", "system");
@@ -569,9 +585,28 @@ export class AppStore {
     this.changed();
   }
 
+  setShowExited(value: boolean) {
+    this.showExited = value;
+    writeLocal("showExited", value);
+    this.changed();
+  }
+
   toggleProject(name: string) {
     this.collapsedProjects = this.collapsedProjects.includes(name) ? this.collapsedProjects.filter((x) => x !== name) : [...this.collapsedProjects, name].sort();
     writeLocal("collapsedProjects", this.collapsedProjects);
+    this.changed();
+  }
+
+  /** The app's color: a preset, the theme's own (`default`), or `custom`. */
+  accent: string = readLocal("accent", "default");
+  accentCustom: string = readLocal("accentCustom", "#3fb8af");
+
+  setAccent(choice: string, custom?: string) {
+    this.accent = choice;
+    if (custom) this.accentCustom = custom;
+    writeLocal("accent", choice === "default" ? null : choice);
+    writeLocal("accentCustom", this.accentCustom);
+    applyAccent(choice, this.accentCustom);
     this.changed();
   }
 

@@ -53,6 +53,30 @@ describe("chat state", () => {
     expect(chat.tree(state, "cart").sections.map((s) => s.title)).toEqual(["shop"]);
   });
 
+  it("can leave out exited chats", () => {
+    const state = loaded();
+    state.topics.t3 = { ...state.topics.t3, state: "exited" };
+    state.topics.t1 = { ...state.topics.t1, state: "exited" };
+    expect(chat.tree(state).sections.flatMap((s) => s.topics)).toHaveLength(3);
+    const live = chat.tree(state, "", false);
+    expect(live.sections.map((s) => s.title)).toEqual(["muxscope"]);
+    expect(live.sections[0].topics.map((t) => t.id)).toEqual(["t2"]);
+    expect(live.master?.id).toBe("tm");
+  });
+
+  it("drops delivery notes and retires a corrected history copy's twin", () => {
+    let state = loaded();
+    state = step(state, { type: "message", seq: 10, message: { id: "800", topic: "t1", from: "owner", ts: 800, text: "Look" } });
+    state.messages.t1 = [...state.messages.t1, { ...state.messages.t1.at(-1)!, id: "900", ts: 790, text: "Look\nAlbum member 2", history: true }];
+    state = step(state, { type: "message", seq: 11, message: { id: "900", topic: "t1", from: "owner", ts: 790, text: "Look", history: true } });
+    expect(chat.find(state, "t1", "900")).toBeUndefined();
+    state = step(state, { type: "message", seq: 12, message: { id: "950", topic: "t1", from: "owner", ts: 950, text: "Messaging photo delivered as a private local image file (not a native attachment): x", history: true } });
+    expect(chat.find(state, "t1", "950")).toBeUndefined();
+    const framed = { ...state.messages.t1[0], id: "960", from: "owner" as const, history: true, text: "Messaging photo delivered as a private local image file: y" };
+    const restored = chat.restoreState({ ...state, messages: { t1: [...state.messages.t1, framed] } });
+    expect(chat.find(restored, "t1", "960")).toBeUndefined();
+  });
+
   it("advances the sequence and ignores replays", () => {
     let state = loaded();
     const event = { type: "message", seq: 6, message: { id: "300", topic: "t1", from: "agent", ts: 4000, text: "next" } };
