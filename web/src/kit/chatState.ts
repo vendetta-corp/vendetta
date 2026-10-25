@@ -91,7 +91,18 @@ export function emptyState(): ChatState {
 
 /** Saved state from an older version lacks newer fields; they start empty. */
 export function restoreState(saved: unknown): ChatState {
-  return { ...emptyState(), ...(obj(saved) as Partial<ChatState>) };
+  const state = { ...emptyState(), ...(obj(saved) as Partial<ChatState>) };
+  const messages: Record<string, Message[]> = {};
+  for (const [k, list] of Object.entries(state.messages)) {
+    const kept = list.filter((m) => !deliveryFraming(m));
+    if (kept.length) messages[k] = kept;
+  }
+  return { ...state, messages };
+}
+
+/** An owner prompt from transcript history still carrying the file delivery notes Muxscope adds for agents, as older servers sent it. */
+export function deliveryFraming(message: Message): boolean {
+  return !!message.history && message.from === "owner" && message.text.includes("Messaging photo delivered as a private local image file");
 }
 
 /** The reply to a schedule, task, agents, queue, or narration request. */
@@ -429,9 +440,17 @@ export function upsert(state: ChatState, incoming: Message): ChatState {
     else delete messages[k];
     return { ...state, messages };
   }
+  if (deliveryFraming(message)) return state;
   // Transcript history and live delivery can carry the same message.
   if (message.history) {
-    if (list.some((m) => !m.history && sameContent(m, message))) return state;
+    if (list.some((m) => !m.history && sameContent(m, message))) {
+      // A corrected copy of a history message that matches a live one also retires the earlier copy.
+      if (!list.some((m) => m.id === message.id && m.history)) return state;
+      list = list.filter((m) => !(m.id === message.id && m.history));
+      if (list.length) messages[k] = list;
+      else delete messages[k];
+      return { ...state, messages };
+    }
   } else {
     list = list.filter((m) => !(m.history && sameContent(m, message)));
   }
@@ -574,13 +593,15 @@ export interface Tree {
 
 const PRIORITY: Record<AgentState, number> = { approval: 0, question: 1, running: 2, idle: 3, unknown: 4, exited: 5 };
 
-export function tree(state: ChatState, filter = ""): Tree {
+/** Chats by project. Without `exited`, chats of exited agents are left out, and so are projects that only have those. */
+export function tree(state: ChatState, filter = "", exited = true): Tree {
   const query = filter.trim().toLowerCase();
   const visible = Object.values(state.topics).filter(
     (topic) =>
-      !query ||
+      (exited || topic.state !== "exited" || topic.master) &&
+      (!query ||
       topic.name.toLowerCase().includes(query) ||
-      (topic.group ? state.groups[topic.group]?.name.toLowerCase().includes(query) ?? false : false),
+      (topic.group ? state.groups[topic.group]?.name.toLowerCase().includes(query) ?? false : false)),
   );
   const masters = visible.filter((t) => t.master);
   const master = masters.reduce<Topic | undefined>((best, t) => (!best || activity(state, t) > activity(state, best) ? t : best), undefined);

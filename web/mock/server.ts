@@ -493,6 +493,26 @@ Bun.serve({
       reset();
       return new Response("reset");
     }
+    const url = new URL(request.url);
+    if (url.pathname === "/topics") {
+      // More agents in one project, as if started elsewhere.
+      const group = url.searchParams.get("group") ?? "g-shop";
+      const name = groups.find((g) => g.id === group)?.name ?? "project";
+      for (let i = 0; i < Number(url.searchParams.get("n") ?? 1); i++) {
+        const id = "t" + newId();
+        topics[id] = { id, name: `${name} / Extra agent ${i + 1}`, state: "idle", group, master: false, read: "0", created_ms: Date.now() - i * 1000 };
+        emit({ type: "topic", topic: topics[id] });
+      }
+      return new Response("added");
+    }
+    if (url.pathname === "/exit") {
+      // An agent exits on its own.
+      const topic = topics[url.searchParams.get("topic") ?? ""];
+      if (!topic) return new Response("no such topic", { status: 404 });
+      topic.state = "exited";
+      emit({ type: "topic", topic });
+      return new Response("exited");
+    }
     if (new URL(request.url).pathname === "/hub-task") {
       // A task added elsewhere (Telegram, Master): the server's hub watch sends the changed list.
       tasks.push({ id: `task-${tasks.length + 1}`, hash: "hx", title: "Answer the supplier", status: "open", priority: "normal", project_ids: ["acme-art.shop"] });

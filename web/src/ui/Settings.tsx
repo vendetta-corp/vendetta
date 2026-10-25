@@ -1,5 +1,5 @@
 // Settings and pairing.
-import { Bell, BellOff, Link2, Monitor, Moon, RotateCw, Server, Sun, Unlink } from "lucide-react";
+import { Bell, BellOff, Check, Link2, Palette, Monitor, Moon, RotateCw, Server, Sun, Unlink } from "lucide-react";
 import { useEffect, useState } from "react";
 import { pairing, parsePairingLink, sameOriginServer } from "../kit/support";
 import { store, useApp } from "../model/store";
@@ -100,6 +100,42 @@ export function Pairing() {
   );
 }
 
+const ACCENTS = ["default", "teal", "blue", "indigo", "purple", "pink", "red", "orange", "green", "graphite"];
+
+/** Swatches for the theme's color, each preset, and any other color. */
+function AccentPicker() {
+  const accent = useApp((s) => s.accent);
+  const custom = useApp((s) => s.accentCustom);
+  return (
+    <div className="setting setting--stacked">
+      <span className="setting__text">
+        <strong>App color</strong>
+        <span className="small muted">Buttons, links, your message bubbles, and highlights.</span>
+      </span>
+      <div className="swatches" role="radiogroup" aria-label="App color">
+        {ACCENTS.map((choice) => (
+          <button
+            key={choice}
+            type="button"
+            role="radio"
+            aria-checked={accent === choice}
+            aria-label={choice === "default" ? "Default" : choice[0].toUpperCase() + choice.slice(1)}
+            title={choice === "default" ? "Default" : choice[0].toUpperCase() + choice.slice(1)}
+            className={cx("swatch", `swatch--${choice}`, accent === choice && "is-selected")}
+            onClick={() => store.setAccent(choice)}
+          >
+            {accent === choice && <Check size={14} strokeWidth={3} aria-hidden />}
+          </button>
+        ))}
+        <label className={cx("swatch", "swatch--custom", accent === "custom" && "is-selected")} title="Custom color" style={{ ["--accent-base" as string]: custom }}>
+          <input type="color" value={custom} aria-label="Custom color" onChange={(e) => store.setAccent("custom", e.target.value)} />
+          {accent === "custom" ? <Check size={14} strokeWidth={3} aria-hidden /> : <Palette size={16} aria-hidden />}
+        </label>
+      </div>
+    </div>
+  );
+}
+
 export function Settings() {
   const server = useApp((s) => s.server);
   const link = useApp((s) => s.link);
@@ -160,6 +196,10 @@ export function Settings() {
                 ]}
               />
             </div>
+          </section>
+          <section className="panel">
+            <h2>color</h2>
+            <AccentPicker />
           </section>
           <section className="panel">
             <h2>notifications</h2>

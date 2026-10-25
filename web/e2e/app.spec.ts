@@ -473,6 +473,61 @@ test("shows project task counts at once and follows task changes from elsewhere"
   await expect(page.locator(".task", { hasText: "Answer the supplier" })).toBeVisible();
 });
 
+test("hides exited agents until asked, and search still finds them", async ({ page }) => {
+  await open(page);
+  await expect(row(page, "Product photos")).toHaveCount(1);
+  await fetch(`${MOCK}/exit?topic=t5`);
+  await expect(row(page, "Product photos")).toHaveCount(0);
+  const toggle = page.getByRole("button", { name: "Show 1 exited agent" });
+  await toggle.click();
+  await expect(row(page, "Product photos")).toHaveCount(1);
+  await page.getByRole("button", { name: "Hide exited agents" }).click();
+  await expect(row(page, "Product photos")).toHaveCount(0);
+  await page.getByRole("button", { name: "More" }).click();
+  await page.getByRole("menuitem", { name: "Show exited agents" }).click();
+  await expect(row(page, "Product photos")).toHaveCount(1);
+  await page.getByRole("button", { name: "Hide exited agents" }).click();
+  await page.getByPlaceholder(/Search|Chats and messages/).fill("product");
+  await expect(row(page, "Product photos")).toHaveCount(1);
+});
+
+test("opens a project with all its agents from its header", async ({ page }) => {
+  await open(page);
+  await fetch(`${MOCK}/topics?group=g-shop&n=4`);
+  const group = page.locator(".sidebar .group", { hasText: "acme-art.shop" });
+  await expect(group.getByRole("link", { name: "See all 6 agents" })).toBeVisible();
+  await expect(group.locator(".row")).toHaveCount(5);
+  await page.locator(".project__toggle", { hasText: "acme-art.shop" }).click();
+  await expect(page).toHaveURL(/#\/project\/acme-art\.shop$/);
+  const screen = page.getByRole("main", { name: "acme-art.shop" });
+  await expect(screen.locator(".screen__head h1")).toHaveText("acme-art.shop");
+  await expect(screen.getByRole("region", { name: "Agents" }).locator(".row")).toHaveCount(6);
+  await expect(screen.getByRole("region", { name: "Resume" })).toContainText("Old pricing experiment");
+  await expect(screen.getByRole("link", { name: /Tasks 1/ })).toBeVisible();
+  await screen.getByRole("button", { name: "Pin project" }).click();
+  await expect(screen.getByRole("button", { name: "Unpin project" })).toBeVisible();
+  await screen.getByRole("link", { name: /Schedules/ }).click();
+  await expect(page).toHaveURL(/#\/schedules\/acme-art\.shop$/);
+  await page.getByRole("button", { name: "Hide acme-art.shop's agents" }).click();
+  await expect(group.locator(".row")).toHaveCount(0);
+});
+
+test("recolors the app from Settings and keeps the choice", async ({ page }) => {
+  await open(page, "#/settings");
+  const accent = () => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--color-accent").trim());
+  const original = await accent();
+  await page.getByRole("radio", { name: "Teal" }).click();
+  expect(await page.evaluate(() => document.documentElement.dataset.accent)).toBe("teal");
+  expect(await accent()).not.toBe(original);
+  await page.reload();
+  expect(await page.evaluate(() => document.documentElement.dataset.accent)).toBe("teal");
+  await page.getByLabel("Custom color").fill("#cc3366");
+  expect(await page.evaluate(() => document.documentElement.dataset.accent)).toBe("custom");
+  await page.getByRole("radio", { name: "Default" }).click();
+  expect(await page.evaluate(() => document.documentElement.dataset.accent)).toBeUndefined();
+  expect(await accent()).toBe(original);
+});
+
 test("switches between light and dark", async ({ page }) => {
   await open(page, "#/settings");
   await page.getByRole("radio", { name: /Light/ }).click();
