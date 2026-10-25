@@ -156,6 +156,11 @@ public struct ChatState: Codable, Equatable, Sendable {
                     fileName: frame["file_name"].string)
             ]
         case "tasks":
+            // Pushed lists are events; a replayed one is already applied.
+            if let seq = frame["seq"].number.map({ UInt64($0) }) {
+                if seq <= self.seq { return [] }
+                self.seq = seq
+            }
             return [.tasks(TaskList(frame: frame))]
         case "narration_result":
             guard let request = frame["request"].string else { return [] }
