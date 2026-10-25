@@ -215,20 +215,36 @@ export class AppStore {
   }
 
   async openConversation(hash: string) {
-    for (let i = 0; i < 60 && !this.isOnline; i++) await new Promise((r) => setTimeout(r, 250));
-    await this.refreshHistory();
-    let topic: string | undefined;
-    let found = false;
-    for (const entry of this.history ?? []) {
-      if (entry.conversationKey && (await conversationHash(entry.conversationKey)) === hash) {
-        found = true;
-        topic = entry.topic;
-        break;
+    const match = async (entries: HistoryEntry[]) => {
+      for (const entry of entries) if (entry.conversationKey && (await conversationHash(entry.conversationKey)) === hash) return entry;
+      return undefined;
+    };
+    const open = (entry: HistoryEntry) => {
+      if (entry.topic && this.state.topics[entry.topic]) this.show({ kind: "topic", topic: entry.topic });
+      else this.showToast("That conversation has no chat in the app", true);
+    };
+    // The history already loaded may know it, even before the connection is back.
+    const known = await match(this.history ?? []);
+    if (known) return open(known);
+    // Otherwise load it; an empty or failed load must not read as "gone".
+    const deadline = Date.now() + 30_000;
+    let loaded: HistoryEntry[] | undefined;
+    while (!loaded && Date.now() < deadline) {
+      if (this.isOnline) {
+        const outcome = await this.call("agents", "history", undefined, 8);
+        if (outcome.kind === "done") loaded = parseHistory(outcome.value);
       }
+      if (!loaded) await new Promise((r) => setTimeout(r, 500));
     }
-    if (topic && this.state.topics[topic]) this.show({ kind: "topic", topic });
-    else this.showToast(found ? "That conversation has no chat in the app" : "That conversation is no longer in Muxscope’s history", true);
+    if (!loaded) return this.showToast("Couldn’t reach Muxscope to open that conversation", true);
+    this.history = loaded;
+    this.historyError = undefined;
+    this.changed();
+    const entry = await match(loaded);
+    if (entry) open(entry);
+    else this.showToast("That conversation is no longer in Muxscope’s history", true);
   }
+
 
   /** `#/voice` talks to Master from wherever you are; `#/voice/<topic>` opens that chat to talk there. */
   voiceLink(): boolean {

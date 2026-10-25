@@ -540,6 +540,29 @@ test("shows a task's notes and edits them", async ({ page }) => {
   await expect(trip.locator(".task__notes")).toHaveText(/Flights booked\s+- Hotel near the venue$/);
 });
 
+test("opens a chat fully scrolled to its newest message", async ({ page }) => {
+  await open(page, "#/topic/t1");
+  await expect(page.locator(".message").last()).toBeVisible();
+  await page.waitForTimeout(1000);
+  const gap = await page.locator(".chat__scroll").evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
+  expect(gap).toBeLessThan(2);
+  const last = await page.locator(".message").last().boundingBox();
+  const composer = await page.locator(".composer").boundingBox();
+  expect(last!.y + last!.height).toBeLessThanOrEqual(composer!.y);
+});
+
+test("opens a conversation link that arrives before the connection", async ({ page }) => {
+  await open(page, "#/tasks");
+  const hash = await page.evaluate(async () => {
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("k-t4"));
+    return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("").slice(0, 32);
+  });
+  // A fresh load with the link: no history yet and the connection still coming up.
+  await page.goto("about:blank");
+  await page.goto(`/#/conversation/${hash}`);
+  await expect(page).toHaveURL(/#\/topic\/t4$/);
+});
+
 test("switches between light and dark", async ({ page }) => {
   await open(page, "#/settings");
   await page.getByRole("radio", { name: /Light/ }).click();

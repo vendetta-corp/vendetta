@@ -57,6 +57,7 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
   const [pending, setPending] = useState<Outgoing[]>([]);
   const [dropping, setDropping] = useState(false);
   const [atBottom, setAtBottom] = useState(true);
+  const column = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const bottom = useRef(true);
   const menu = useMenu();
@@ -103,14 +104,20 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
   useEffect(() => {
     if (store.isViewing(topic)) store.markRead(topic);
   }, [lastId, topic]);
-  // The bars beneath can change height; keep the bottom in view.
+  // The bars beneath and late content (images, code, fonts) change heights; keep the bottom in view.
   useEffect(() => {
     const el = scroller.current;
     if (!el) return;
     const observer = new ResizeObserver(() => bottom.current && scrollToBottom());
     observer.observe(el);
+    if (column.current) observer.observe(column.current);
     return () => observer.disconnect();
   }, [scrollToBottom]);
+  // Opening settles over a moment; follow it while still at the bottom.
+  useEffect(() => {
+    const timers = [100, 350, 800].map((ms) => setTimeout(() => bottom.current && scrollToBottom(), ms));
+    return () => timers.forEach(clearTimeout);
+  }, [topic, scrollToBottom]);
 
   const jumpTo = useCallback((id: string) => {
     const el = scroller.current?.querySelector(`[data-message="${CSS.escape(id)}"]`);
@@ -262,7 +269,7 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
           if (near !== atBottom) setAtBottom(near);
         }}
       >
-        <div className="chat__column">
+        <div className="chat__column" ref={column}>
           {start > 0 && (
             <button type="button" className="btn btn--secondary btn--sm earlier" onClick={() => setShown((n) => n + PAGE)}>
               Show earlier messages
