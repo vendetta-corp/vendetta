@@ -139,6 +139,11 @@ clients send the reply whole, Markdown included.
 with an app chat carries it as `topic`), `create` (`create_agent`), and `resume`
 (`resume_agent` with a history `id` from this server's latest `history`).
 
+With `[notifications.ntfy] app_links = true`, an alert's tap target is
+`muxscope://conversation/HASH`: the first 32 lowercase hex digits of SHA-256
+over the conversation's `conversation_key`. Clients match it against `history`
+entries and open that entry's `topic`.
+
 ### Pages
 
 Muxscope installs the `muxscope-pages` skill, which has agents write small

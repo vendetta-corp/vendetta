@@ -63,6 +63,7 @@ include_title = false # Opt in to sending conversation titles, which may be priv
 # [notifications.ntfy]
 # url = "https://ntfy.example.com/my-protected-topic"
 # token_env = "MUXSCOPE_NTFY_TOKEN" # Export this before starting the worker.
+# app_links = false # Tapping opens the chat in the Muxscope app; sends only a hash.
 
 # Optional agent messaging: the muxscope-messaging plugin, supervised by the existing
 # `muxscope notify start` worker. The core owns [master]; the plugin owns
