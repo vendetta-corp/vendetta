@@ -14,7 +14,7 @@ final class PlannerTests: XCTestCase {
             "tasks": [
                 ["id": "a", "hash": "ha", "title": "Someday", "status": "open", "priority": "urgent"],
                 [
-                    "id": "b", "hash": "hb", "title": "Taxes", "priority": "high",
+                    "id": "b", "hash": "hb", "title": "Taxes", "details": "- receipts\n- forms", "priority": "high",
                     "deadline": ["date": "2026-10-24", "zone": .string(athens)],
                 ],
                 [
@@ -32,6 +32,7 @@ final class PlannerTests: XCTestCase {
         XCTAssertEqual(list.ordered(at: evening).map(\.id), ["b", "c", "a"])
         let night = date("2026-10-24T21:00:00Z")
         let taxes = try XCTUnwrap(list.tasks.first { $0.id == "b" })
+        XCTAssertEqual(taxes.details, "- receipts\n- forms")
         XCTAssertFalse(taxes.overdue(at: evening))
         XCTAssertTrue(taxes.overdue(at: night))
         let call = try XCTUnwrap(list.tasks.first { $0.id == "c" })
@@ -88,6 +89,13 @@ final class PlannerTests: XCTestCase {
         XCTAssertTrue(edit["patch"]["project_ids"].isNull, "no project change is not sent")
         let filed = TaskChange.details(task, title: "Taxes", scheduled: nil, deadline: nil, projects: ["xdealer"]).args
         XCTAssertEqual(filed["patch"]["project_ids"], ["xdealer"])
+        XCTAssertTrue(filed["patch"]["details"].isNull, "no notes change is not sent")
+        let noted = TaskChange.details(task, title: "Taxes", notes: "- receipts\n- forms\n", scheduled: nil, deadline: nil).args
+        XCTAssertEqual(noted["patch"]["details"], "- receipts\n- forms")
+        var listed = task
+        listed.details = "- receipts"
+        let cleared = TaskChange.details(listed, title: "Taxes", notes: " ", scheduled: nil, deadline: nil).args
+        XCTAssertEqual(cleared["patch"]["details"], "")
     }
 
     func testTasksGroupByProjectWithPersonalFirst() {

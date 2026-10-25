@@ -334,6 +334,9 @@ struct TaskRow: View {
             Button(action: edit) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(task.title).font(.body).foregroundStyle(Color.primary)
+                    if !task.details.isEmpty {
+                        Text(task.details).font(.subheadline).foregroundStyle(.secondary).lineLimit(6)
+                    }
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: 10) { details(overdue: overdue, now: now) }
                         VStack(alignment: .leading, spacing: 3) { details(overdue: overdue, now: now) }
@@ -402,7 +405,7 @@ enum HubTimeText {
     }
 }
 
-/// Creates a task or edits one's title, dates, priority, and status.
+/// Creates a task or edits one's title, notes, dates, priority, and status.
 struct TaskEditor: View {
     enum Target: Identifiable {
         /// A new task, filed under a project when given.
@@ -425,6 +428,7 @@ struct TaskEditor: View {
     let target: Target
     let zone: String
     @State private var title = ""
+    @State private var notes = ""
     @State private var priority = PersonalTask.Priority.normal
     @State private var status = PersonalTask.Status.open
     @State private var start = DateChoice()
@@ -484,6 +488,11 @@ struct TaskEditor: View {
                         }
                     }
                 }
+                Section("Notes") {
+                    TextField("Notes", text: $notes, axis: .vertical)
+                        .lineLimit(3...16)
+                        .accessibilityIdentifier("task-notes")
+                }
                 dateSection("Start", systemImage: "calendar", choice: $start)
                 dateSection("Deadline", systemImage: "flag", choice: $deadline)
                 if let task = target.task, let snoozed = task.snoozedUntil, snoozed > Date() {
@@ -541,6 +550,7 @@ struct TaskEditor: View {
     }
 
     private var trimmed: String { title.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var trimmedNotes: String { notes.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     /// Projects with agents or sessions, and any a task already names.
     private var projectChoices: [String] {
@@ -561,7 +571,7 @@ struct TaskEditor: View {
     private var canSave: Bool {
         guard !trimmed.isEmpty, !saving else { return false }
         guard let task = target.task else { return true }
-        return trimmed != task.title || priority != task.priority || status != task.status || projects != task.projectIds
+        return trimmed != task.title || trimmedNotes != task.details || priority != task.priority || status != task.status || projects != task.projectIds
             || start.value(zone: zone) != task.scheduled || deadline.value(zone: zone) != task.deadline
     }
 
@@ -575,6 +585,7 @@ struct TaskEditor: View {
             return
         }
         title = task.title
+        notes = task.details
         project = task.project ?? ""
         priority = task.priority
         status = task.status
@@ -585,7 +596,7 @@ struct TaskEditor: View {
     private func save() {
         saving = true
         let change = TaskChange.details(
-            target.task, title: trimmed, scheduled: start.value(zone: zone), deadline: deadline.value(zone: zone),
+            target.task, title: trimmed, notes: notes, scheduled: start.value(zone: zone), deadline: deadline.value(zone: zone),
             priority: priority, status: target.task == nil ? nil : status, projects: projects)
         Task {
             let applied = await model.changeTask(change, success: target.task == nil ? "Task added" : nil)
