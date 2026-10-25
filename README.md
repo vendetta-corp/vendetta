@@ -337,8 +337,8 @@ no pending question or approval. It never stops:
 - agents you started by hand;
 - agents that are attached to a terminal, running, or in an unknown state.
 
-Typing in the preview counts as activity. Status polling does not. A worker restart
-starts a fresh grace period. `/agents` in Telegram shows each agent's eligibility.
+Typing in the preview counts as activity. Status polling does not. Worker restarts
+keep the elapsed time. `/agents` in Telegram shows each agent's eligibility.
 
 Stopping is silent, and the conversation and topic stay. Send a message in the
 topic to restore the same conversation and deliver the message. While a restored

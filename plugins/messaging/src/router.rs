@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     fs::{self, File, OpenOptions},
     io::{Read, Write},
     os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
@@ -466,6 +466,8 @@ struct State {
     idle_stops: Vec<idle_timeout::Stop>,
     #[serde(default)]
     held_inputs: Vec<idle_timeout::HeldReceipt>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    idle_observations: BTreeMap<String, idle_timeout::Observation>,
 }
 
 #[derive(PartialEq, Eq)]
@@ -1118,7 +1120,6 @@ pub(crate) struct Router {
     /// Rate-limited reply sends, by conversation; nothing was delivered.
     reply_retry: HashMap<String, Instant>,
     idle_timeout: super::IdleTimeoutSettings,
-    idle_observations: HashMap<String, idle_timeout::Observation>,
     /// When each live process was first seen in the Unknown state.
     unknown_since: HashMap<String, Instant>,
     held_prompts: HashMap<String, idle_timeout::HeldPrompt>,
@@ -1158,6 +1159,7 @@ impl Router {
             albums: Vec::new(),
             idle_stops: Vec::new(),
             held_inputs: Vec::new(),
+            idle_observations: BTreeMap::new(),
         });
         state.validate(transport.as_ref())?;
         Ok(Self {
@@ -1199,7 +1201,6 @@ impl Router {
             personal_finals: HashMap::new(),
             reply_retry: HashMap::new(),
             idle_timeout: super::IdleTimeoutSettings::default(),
-            idle_observations: HashMap::new(),
             unknown_since: HashMap::new(),
             observed: events::Observed::default(),
             fence_seen: HashMap::new(),
@@ -2829,7 +2830,7 @@ impl Router {
         if !input_backlog && discovery.is_ok() {
             self.check_idle_timeouts()?;
         } else {
-            self.idle_observations.clear();
+            self.forget_idle_observations()?;
             self.confirm_idle_exits()?;
         }
         // Display operations never preempt input or final delivery, and their
@@ -4827,7 +4828,7 @@ impl Router {
                 .is_err()
             {
                 failed = true;
-                self.idle_observations.remove(&agent.conversation_key);
+                self.state.idle_observations.remove(&agent.conversation_key);
             }
         }
         if !agents.is_empty() {
@@ -4873,8 +4874,8 @@ impl Router {
             };
             if result.is_err() {
                 failed = true;
-                self.idle_observations
-                    .remove(&self.state.topics[index].conversation_key);
+                let key = self.state.topics[index].conversation_key.clone();
+                self.state.idle_observations.remove(&key);
             }
         }
         if count > 0 {

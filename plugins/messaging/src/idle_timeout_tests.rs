@@ -12,10 +12,11 @@ fn idle_fixture() -> (TempDir, Arc<Mutex<Harness>>, Router) {
 
 fn age_idle(router: &mut Router) {
     router
+        .state
         .idle_observations
         .get_mut("conversation-a")
         .unwrap()
-        .since = Instant::now() - Duration::from_secs(11);
+        .since_ms = chrono::Utc::now().timestamp_millis() - 11_000;
 }
 
 fn idle_close_calls(harness: &Arc<Mutex<Harness>>) -> Vec<Value> {
@@ -60,7 +61,7 @@ fn idle_timeout_disabled_and_reenabled_start_a_full_observation_grace() {
     });
     router.check_idle_timeouts().unwrap();
     assert!(idle_close_calls(&harness).is_empty());
-    assert!(router.idle_observations.is_empty());
+    assert!(router.state.idle_observations.is_empty());
     router.configure_idle_timeout(super::super::IdleTimeoutSettings {
         enabled: true,
         timeout_secs: 10,
@@ -130,7 +131,7 @@ fn idle_timeout_uncertain_running_delivery_blocks_only_its_conversation() {
     age_idle(&mut router);
     router.check_idle_timeouts().unwrap();
     assert!(idle_close_calls(&harness).is_empty());
-    assert!(!router.idle_observations.contains_key("conversation-a"));
+    assert!(!router.state.idle_observations.contains_key("conversation-a"));
 }
 
 #[test]
@@ -158,7 +159,7 @@ fn idle_timeout_excludes_protected_unbound_unsafe_and_uncertain_conversations() 
         }
         router.check_idle_timeouts().unwrap();
         assert!(idle_close_calls(&harness).is_empty(), "{guard}");
-        assert!(router.idle_observations.is_empty(), "{guard}");
+        assert!(router.state.idle_observations.is_empty(), "{guard}");
     }
 }
 
@@ -173,23 +174,67 @@ fn idle_timeout_unsafe_observation_discards_previously_elapsed_grace() {
     assert!(idle_close_calls(&harness).is_empty());
 }
 
-#[test]
-fn idle_timeout_restart_restarts_grace_without_retrospective_process_age() {
-    let (directory, harness, mut router) = idle_fixture();
-    age_idle(&mut router);
-    drop(router);
+fn reopen(directory: &TempDir, harness: &Arc<Mutex<Harness>>) -> Router {
     let mut router = open(
         directory.path().join("state.json"),
         harness.clone(),
         "",
         Arc::new(AtomicBool::new(false)),
     );
+    router.configure_idle_timeout(super::super::IdleTimeoutSettings {
+        enabled: true,
+        timeout_secs: 10,
+    });
+    router
+}
+
+#[test]
+fn idle_timeout_restart_keeps_elapsed_inactivity() {
+    let (directory, harness, mut router) = idle_fixture();
+    age_idle(&mut router);
+    router.save().unwrap();
+    drop(router);
+    let mut router = reopen(&directory, &harness);
     router.check_idle_timeouts().unwrap();
-    assert!(idle_close_calls(&harness).is_empty());
     assert_eq!(
-        router.idle_observations["conversation-a"].activity_key,
-        "baseline"
+        idle_close_calls(&harness),
+        [json!({"id":"live-a","activity_key":"baseline"})]
     );
+}
+
+#[test]
+fn idle_timeout_activity_or_a_new_process_during_downtime_restarts_grace() {
+    for change in ["activity", "process", "clock"] {
+        let (directory, harness, mut router) = idle_fixture();
+        age_idle(&mut router);
+        if change == "clock" {
+            router
+                .state
+                .idle_observations
+                .get_mut("conversation-a")
+                .unwrap()
+                .since_ms = i64::MAX;
+        }
+        router.save().unwrap();
+        drop(router);
+        match change {
+            "activity" => harness.lock().idle_activity = Some("turn while stopped".into()),
+            "process" => harness.lock().agents[0]["process_key"] = json!("process-b"),
+            _ => {}
+        }
+        let mut router = reopen(&directory, &harness);
+        if change == "process" {
+            // Process promotion rebinds the topic; the observation keeps the old process.
+            router.state.topics[0].process_key = "process-b".into();
+        }
+        router.check_idle_timeouts().unwrap();
+        assert!(idle_close_calls(&harness).is_empty(), "{change}");
+        let since = router.state.idle_observations["conversation-a"].since_ms;
+        assert!(
+            chrono::Utc::now().timestamp_millis() - since < 5_000,
+            "{change}"
+        );
+    }
 }
 
 #[test]

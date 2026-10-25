@@ -33,7 +33,7 @@ impl Router {
             // final reference is fabricated for the skipped remainder.
             progress.chunks = progress.total_chunks;
             topic.pending = None;
-            self.idle_observations.remove(&topic.conversation_key);
+            self.state.idle_observations.remove(&topic.conversation_key);
             changed = true;
         }
         if changed {

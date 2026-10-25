@@ -77,7 +77,7 @@ impl Router {
             let key = topic.conversation_key.clone();
             let destination = topic.destination.clone();
             recovery::retire_fence(&mut self.state, index, recovery::Disposition::Expired)?;
-            self.idle_observations.remove(&key);
+            self.state.idle_observations.remove(&key);
             if deleting {
                 self.questions.remove(&key);
                 self.handles.remove(&key);
