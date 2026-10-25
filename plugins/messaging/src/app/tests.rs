@@ -449,3 +449,26 @@ fn replies_carry_linked_pages_from_the_pages_folder_only() {
             .is_none()
     );
 }
+
+#[test]
+fn history_shows_owner_prompts_as_written() {
+    let album = "Album member 1 caption (quoted): \"Add these in a new XDealer Todo\"\nAlbum member 2 caption (quoted): \"\"\n\n\nMessaging photo delivered as a private local image file (not a native attachment): \"/tmp/a.jpg\"\nRead it with your image/file tool. The file expires after 24 hours; native provider permissions still apply.\n\nMessaging photo delivered as a private local image file (not a native attachment): \"/tmp/b.jpg\"\nRead it with your image/file tool. The file expires after 24 hours; native provider permissions still apply.";
+    assert_eq!(
+        owner_text(album).as_deref(),
+        Some("Add these in a new XDealer Todo")
+    );
+    let photo = "Messaging photo delivered as a private local image file (not a native attachment): \"/tmp/a.jpg\"\nRead it with your image/file tool. The file expires after 24 hours; native provider permissions still apply.";
+    assert_eq!(
+        owner_text(photo),
+        None,
+        "a photo alone is already shown as the photo"
+    );
+    let captioned = format!("What is this?\n\n{photo}");
+    assert_eq!(owner_text(&captioned).as_deref(), Some("What is this?"));
+    let reply = "Replied-to voice message (transcribed, quoted context):\n\"call me\"\n\nCurrent message:\nDone?";
+    assert_eq!(owner_text(reply).as_deref(), Some("Done?"));
+    assert_eq!(
+        owner_text("Plain\n\nprompt").as_deref(),
+        Some("Plain\n\nprompt")
+    );
+}
