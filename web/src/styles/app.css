@@ -3523,6 +3523,20 @@ button.task__body:hover {
 .task__title {
   font-size: var(--text-body);
 }
+.task__notes {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 6;
+  overflow: hidden;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  font-size: var(--text-sm);
+  color: var(--color-muted);
+}
+.field__notes {
+  min-height: 6.5em;
+  resize: vertical;
+}
 .task.is-done .task__title {
   color: var(--color-muted);
   text-decoration: line-through;

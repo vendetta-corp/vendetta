@@ -6,6 +6,7 @@ import {
   type AgendaEntry,
   type HubTime,
   type PersonalTask,
+  MAX_NOTES,
   PRIORITIES,
   SNOOZES,
   type TaskChange,
@@ -70,6 +71,7 @@ function TaskRow({ task, zone, busy, complete, edit, apply }: { task: PersonalTa
       </button>
       <button type="button" className="task__body" onClick={edit}>
         <span className="task__title">{task.title}</span>
+        {task.details && <span className="task__notes">{task.details}</span>}
         <span className="task__details">
           {task.deadline && (
             <span className={cx("detail", late && "is-late")}>
@@ -154,6 +156,8 @@ function projectChoices(current: string): string[] {
 /** Creates a task, filed under `project` when given, or edits one. */
 export function TaskEditor({ task, project: filed, zone, onClose }: { task?: PersonalTask; project?: string; zone: string; onClose: () => void }) {
   const [title, setTitle] = useState(task?.title ?? "");
+  const [notes, setNotes] = useState(task?.details ?? "");
+  const notesTooLong = new TextEncoder().encode(notes.trim()).length > MAX_NOTES;
   // The project it's filed under; empty is personal.
   const [project, setProject] = useState(task ? (task.projectIds[0] ?? "") : (filed ?? ""));
   useApp((s) => s.projects);
@@ -169,13 +173,13 @@ export function TaskEditor({ task, project: filed, zone, onClose }: { task?: Per
   const [deadline, setDeadline] = useState(() => choice(task?.deadline, 17, zone));
   const [saving, setSaving] = useState(false);
   const trimmed = title.trim();
-  const changed = !task || trimmed !== task.title || priority !== task.priority || status !== task.status || projects.join("\n") !== task.projectIds.join("\n") || !sameHubTime(value(start, zone), task.scheduled) || !sameHubTime(value(deadline, zone), task.deadline);
-  const canSave = !!trimmed && !saving && changed;
+  const changed = !task || trimmed !== task.title || notes.trim() !== task.details || priority !== task.priority || status !== task.status || projects.join("\n") !== task.projectIds.join("\n") || !sameHubTime(value(start, zone), task.scheduled) || !sameHubTime(value(deadline, zone), task.deadline);
+  const canSave = !!trimmed && !saving && changed && !notesTooLong;
   const save = async () => {
     if (!canSave) return;
     setSaving(true);
     const applied = await store.changeTask(
-      changeDetails(task, { title: trimmed, scheduled: value(start, zone), deadline: value(deadline, zone), priority, status: task ? status : undefined, projects }),
+      changeDetails(task, { title: trimmed, notes, scheduled: value(start, zone), deadline: value(deadline, zone), priority, status: task ? status : undefined, projects }),
       task ? undefined : "Task added",
     );
     setSaving(false);
@@ -207,6 +211,11 @@ export function TaskEditor({ task, project: filed, zone, onClose }: { task?: Per
         <label className="field">
           <span className="field__label">Title</span>
           <textarea value={title} onChange={(e) => setTitle(e.target.value)} rows={2} autoFocus={!task} name="title" />
+        </label>
+        <label className="field">
+          <span className="field__label">Notes</span>
+          <textarea className="field__notes" value={notes} onChange={(e) => setNotes(e.target.value)} rows={4} name="notes" />
+          {notesTooLong && <span className="field__help is-error">Notes can be at most 16 KB.</span>}
         </label>
         <div className="field-row">
           <label className="field">

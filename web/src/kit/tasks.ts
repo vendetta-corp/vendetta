@@ -60,6 +60,8 @@ export interface PersonalTask {
   /** The version this view is based on; an edit naming an older one conflicts. */
   hash: string;
   title: string;
+  /** Multiline notes under the title, such as a list. */
+  details: string;
   status: TaskStatus;
   priority: TaskPriority;
   scheduled?: HubTime;
@@ -82,6 +84,7 @@ function parseTask(value: unknown, zone: string): PersonalTask | undefined {
     id,
     hash,
     title,
+    details: str(json.details) ?? "",
     status: statusLabel[status] ? status : "open",
     priority: PRIORITIES.includes(priority) ? priority : "normal",
     scheduled: parseHubTime(json.scheduled, zone),
@@ -182,10 +185,13 @@ export const changePriority = (task: PersonalTask, priority: TaskPriority) => ta
 /** Snoozing changes only the snooze; deadlines and starts stay where they are. */
 export const changeSnooze = (task: PersonalTask, until?: Date) => taskChange(task, { snoozed_until: until ? stamp(until) : null });
 
-/** A new task, or a task's title and dates. Dates are explicit, so words in the title are never read as dates. */
+/** The hub keeps at most this many bytes of notes. */
+export const MAX_NOTES = 16 * 1024;
+
+/** A new task, or a task's title, notes, and dates. Dates are explicit, so words in the title are never read as dates. */
 export function changeDetails(
   task: PersonalTask | undefined,
-  fields: { title: string; scheduled?: HubTime; deadline?: HubTime; priority?: TaskPriority; status?: TaskStatus; projects?: string[] },
+  fields: { title: string; notes?: string; scheduled?: HubTime; deadline?: HubTime; priority?: TaskPriority; status?: TaskStatus; projects?: string[] },
 ): TaskChange {
   const patch: Record<string, unknown> = {
     title: fields.title.trim(),
@@ -194,6 +200,8 @@ export function changeDetails(
   };
   if (fields.priority && fields.priority !== task?.priority) patch.priority = fields.priority;
   if (fields.status && fields.status !== task?.status) patch.status = fields.status;
+  const notes = fields.notes?.trim();
+  if (notes !== undefined && notes !== (task?.details ?? "")) patch.details = notes;
   if (fields.projects && fields.projects.join("\n") !== (task?.projectIds ?? []).join("\n")) patch.project_ids = fields.projects;
   return taskChange(task, patch);
 }
