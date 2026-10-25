@@ -6,6 +6,7 @@ import { displayName } from "../kit/chatState";
 import { type Blob as WireBlob, type Choice, type Message, type MessageKind, isBlank, parseMessage, preview } from "../kit/models";
 import { type SchedulerStatus, parseStatus } from "../kit/schedules";
 import { type HistoryEntry, type Pins, type ProjectSession, conversationHash, parseHistory, parseProjects, uniqueProjects } from "../kit/support";
+import { type Mention, agentMention, taskMention } from "../kit/mentions";
 import { type TaskChange, type TaskList, changeArgs } from "../kit/tasks";
 import type { VoiceNote } from "./recorder";
 import { type Credentials, type LinkState, Session } from "./session";
@@ -15,7 +16,7 @@ import { BlobCache, base64ToBlob, blobToBase64, credentials, persistence, readLo
 export type Route =
   | { kind: "home" }
   | { kind: "topic"; topic?: string }
-  | { kind: "tasks" }
+  | { kind: "tasks"; project?: string }
   | { kind: "schedules"; project?: string }
   | { kind: "schedule"; id: string; project?: string }
   | { kind: "history" }
@@ -27,6 +28,8 @@ export function routePath(route: Route): string {
       return "";
     case "topic":
       return route.topic ? `topic/${encodeURIComponent(route.topic)}` : "root";
+    case "tasks":
+      return route.project ? `tasks/${encodeURIComponent(route.project)}` : "tasks";
     case "schedules":
       return route.project ? `schedules/${encodeURIComponent(route.project)}` : "schedules";
     case "schedule":
@@ -51,6 +54,7 @@ export function parseRoute(hash: string): Route {
       return id ? { kind: "schedule", id, project } : { kind: "schedules", project };
     }
     case "tasks":
+      return rest[0] ? { kind: "tasks", project: decodeURIComponent(rest[0]) } : { kind: "tasks" };
     case "history":
     case "settings":
       return { kind: head };
@@ -855,6 +859,26 @@ export class AppStore {
   }
 
   // MARK: Agents
+
+  /** Agents and open tasks the message box can @mention. History supplies each chat's conversation key. */
+  mentions(): Mention[] {
+    const tree = chat.tree(this.state);
+    const entries = new Map<string, HistoryEntry>();
+    for (const entry of this.history ?? []) if (entry.topic && !entries.has(entry.topic)) entries.set(entry.topic, entry);
+    const found: Mention[] = [];
+    if (tree.master) {
+      const entry = entries.get(tree.master.id);
+      found.push(agentMention(tree.master.id, "Master", undefined, entry?.provider, entry?.conversationKey));
+    }
+    for (const section of tree.sections) {
+      for (const topic of section.topics) {
+        const entry = entries.get(topic.id);
+        found.push(agentMention(topic.id, displayName(this.state, topic.id), section.title, entry?.provider, entry?.conversationKey));
+      }
+    }
+    for (const task of this.tasks?.tasks ?? []) if (task.status !== "done" && task.status !== "canceled") found.push(taskMention(task));
+    return found;
+  }
 
   async refreshProjects(): Promise<void> {
     const outcome = await this.call("agents", "projects");

@@ -66,6 +66,8 @@ export interface PersonalTask {
   deadline?: HubTime;
   snoozedUntil?: Date;
   nextReminder?: Date;
+  /** The Muxscope projects this task belongs to; none makes it personal. The first is where it groups. */
+  projectIds: string[];
 }
 
 function parseTask(value: unknown, zone: string): PersonalTask | undefined {
@@ -86,6 +88,7 @@ function parseTask(value: unknown, zone: string): PersonalTask | undefined {
     deadline: parseHubTime(json.deadline, zone),
     snoozedUntil: parseInstant(json.snoozed_until),
     nextReminder: parseInstant(json.next_reminder),
+    projectIds: arr(json.project_ids).filter((p): p is string => typeof p === "string"),
   };
 }
 
@@ -142,6 +145,21 @@ export function ordered(list: TaskList, now = new Date()): PersonalTask[] {
   });
 }
 
+/** Tasks by project: personal ones first, then projects by name, each ordered. */
+export function grouped(list: TaskList, now = new Date()): { project?: string; tasks: PersonalTask[] }[] {
+  const all = ordered(list, now);
+  const projects = [...new Set(all.flatMap((t) => (t.projectIds[0] ? [t.projectIds[0]] : [])))].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }));
+  return [undefined, ...projects].flatMap((project) => {
+    const tasks = all.filter((t) => t.projectIds[0] === project);
+    return tasks.length ? [{ project, tasks }] : [];
+  });
+}
+
+/** Open tasks filed under a project. */
+export function countIn(list: TaskList | undefined, project: string): number {
+  return list?.tasks.filter((t) => t.projectIds.includes(project) && t.status !== "done" && t.status !== "canceled").length ?? 0;
+}
+
 /**
  * One owner edit to a personal task, sent once under its own mutation ID. Edits
  * carry the hash they were based on, so a change made elsewhere conflicts instead
@@ -167,7 +185,7 @@ export const changeSnooze = (task: PersonalTask, until?: Date) => taskChange(tas
 /** A new task, or a task's title and dates. Dates are explicit, so words in the title are never read as dates. */
 export function changeDetails(
   task: PersonalTask | undefined,
-  fields: { title: string; scheduled?: HubTime; deadline?: HubTime; priority?: TaskPriority; status?: TaskStatus },
+  fields: { title: string; scheduled?: HubTime; deadline?: HubTime; priority?: TaskPriority; status?: TaskStatus; projects?: string[] },
 ): TaskChange {
   const patch: Record<string, unknown> = {
     title: fields.title.trim(),
@@ -176,6 +194,7 @@ export function changeDetails(
   };
   if (fields.priority && fields.priority !== task?.priority) patch.priority = fields.priority;
   if (fields.status && fields.status !== task?.status) patch.status = fields.status;
+  if (fields.projects && fields.projects.join("\n") !== (task?.projectIds ?? []).join("\n")) patch.project_ids = fields.projects;
   return taskChange(task, patch);
 }
 

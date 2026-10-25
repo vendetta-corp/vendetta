@@ -1,6 +1,7 @@
 // The message box: text with drafts, attachments, queue mode, and voice notes.
-import { ArrowUp, AudioLines, ChevronLeft, ChevronUp, FileText, ImagePlus, ListPlus, Lock, LockOpen, Mic, Paperclip, Plus, Trash2, X } from "lucide-react";
+import { ArrowUp, AudioLines, ChevronLeft, ChevronUp, CircleUser, FileText, ListChecks, ImagePlus, ListPlus, Lock, LockOpen, Mic, Paperclip, Plus, Trash2, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type Mention, expandMentions, insertMention, mentionMatches, typingMention } from "../kit/mentions";
 import type { Message } from "../kit/models";
 import { clock } from "../kit/time";
 import { Recorder } from "../model/recorder";
@@ -208,6 +209,59 @@ function VoiceButton({ recorder, onNote, cancelling, setCancelling }: { recorder
   );
 }
 
+/** Agents and tasks matching the @ word being typed. */
+function MentionPicker({ term, active, setActive, pick }: { term: string; active: number; setActive: (i: number) => void; pick: (m: Mention) => void }) {
+  useApp((s) => s.state);
+  useApp((s) => s.history);
+  useApp((s) => s.tasks);
+  const personalHub = useApp((s) => s.state.personalHub);
+  useEffect(() => {
+    // Chats' conversation keys come from history; tasks from the hub.
+    if (!store.history) store.refreshHistory();
+    if (!store.tasks && personalHub) store.refreshTasks();
+  }, [personalHub]);
+  const matches = mentionMatchesFor(term);
+  const list = useRef<HTMLUListElement>(null);
+  useEffect(() => {
+    list.current?.querySelector(".is-active")?.scrollIntoView({ block: "nearest" });
+  }, [active]);
+  if (!matches.length) return <p className="mentions mentions--empty muted small">{term ? `Nothing matches “${term}”` : "No agents or tasks to mention"}</p>;
+  return (
+    <ul className="mentions" role="listbox" aria-label="Mention" id="mention-list" ref={list}>
+      {matches.map((m, i) => (
+        <li
+          key={`${m.kind}:${m.id}`}
+          id={`mention-${i}`}
+          role="option"
+          aria-selected={i === active}
+          className={cx("mention", i === active && "is-active")}
+          onPointerDown={(e) => e.preventDefault()}
+          onPointerEnter={() => setActive(i)}
+          onClick={() => pick(m)}
+        >
+          {m.kind === "agent" ? <CircleUser size={16} className="mention__icon" aria-hidden /> : <ListChecks size={16} className="mention__icon" aria-hidden />}
+          <span className="mention__name">{m.name}</span>
+          {m.details.map((d) => (
+            <span key={d} className="mention__detail">
+              {d}
+            </span>
+          ))}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** The picked mentions with what the app knows now, such as a conversation key that loaded after the pick. */
+function current(mentioned: Mention[]): Mention[] {
+  const fresh = store.mentions();
+  return mentioned.map((m) => fresh.find((f) => f.kind === m.kind && f.id === m.id && f.name === m.name) ?? m);
+}
+
+function mentionMatchesFor(term: string): Mention[] {
+  return store.mentions().filter((m) => mentionMatches(m, term)).slice(0, 30);
+}
+
 function RecordingBar({ recorder, cancelling }: { recorder: Recorder; cancelling: boolean }) {
   const elapsed = useApp(() => recorder.elapsed);
   const levels = useApp(() => recorder.levels);
@@ -271,10 +325,36 @@ export function Composer({
   const photos = useRef<HTMLInputElement>(null);
   const attachMenu = useMenu();
   const sendMenu = useMenu();
+  // Agents and tasks picked with @, referenced when the message goes.
+  const [mentioned, setMentioned] = useState<Mention[]>([]);
+  const [caret, setCaret] = useState<number | null>(null);
+  const [activeMention, setActiveMention] = useState(0);
+  const [dismissed, setDismissed] = useState<string | null>(null);
+  const before = caret === null ? null : text.slice(0, caret);
+  const term = before !== null && !recording && dismissed !== text ? typingMention(before) : undefined;
+  useEffect(() => setActiveMention(0), [term]);
+  const pickMention = (mention: Mention) => {
+    const head = insertMention(mention, before ?? text);
+    const tail = caret === null ? "" : text.slice(caret);
+    setText(head + tail);
+    setMentioned((m) => [...m, mention]);
+    setCaret(head.length);
+    placeCaret.current = head.length;
+  };
+  // After a pick the caret goes right after the inserted name, before anything else is typed.
+  const placeCaret = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    if (placeCaret.current === null || !field.current) return;
+    field.current.focus();
+    field.current.setSelectionRange(placeCaret.current, placeCaret.current);
+    placeCaret.current = null;
+  });
+  const trackCaret = (el: HTMLTextAreaElement) => setCaret(el.selectionStart === el.selectionEnd ? el.selectionStart : null);
 
   useEffect(() => {
     setText(store.draft(topic));
     setAttachments([]);
+    setMentioned([]);
     return () => {
       recorder.finish(true);
     };
@@ -323,17 +403,20 @@ export function Composer({
 
   const send = () => {
     if (!canSend) return;
-    store.send(text, topic, replyTo?.id, attachments);
+    store.send(expandMentions(text, current(mentioned)), topic, replyTo?.id, attachments);
     setText("");
+    setMentioned([]);
     setAttachments([]);
     setReplyTo(undefined);
   };
   const enqueue = async () => {
     if (!topic) return;
-    const queued = text.trim();
-    if (!queued) return;
+    const typed = text.trim();
+    if (!typed) return;
+    const queued = expandMentions(typed, current(mentioned));
     setText("");
-    if (!(await store.queue("add", topic, { text: queued }))) setText(queued);
+    setMentioned([]);
+    if (!(await store.queue("add", topic, { text: queued }))) setText(typed);
   };
 
   const placeholder = replyTo?.replyPrompt ? "Your answer" : queueMode ? "Queue for after this turn" : topic ? "Message" : "Message Muxscope";
@@ -346,6 +429,7 @@ export function Composer({
           <Button variant="ghost" size="sm" label="Cancel reply" icon={<X size={15} />} onClick={() => setReplyTo(undefined)} />
         </div>
       )}
+      {term !== undefined && <MentionPicker term={term} active={activeMention} setActive={setActiveMention} pick={pickMention} />}
       {attachments.length > 0 && <AttachmentTray attachments={attachments} onRemove={(i) => setAttachments((a) => a.filter((_, j) => j !== i))} />}
       <div className="composer__row">
         {recording ? (
@@ -360,8 +444,38 @@ export function Composer({
               value={text}
               placeholder={placeholder}
               aria-label={placeholder}
-              onChange={(event) => setText(event.target.value)}
+              aria-controls={term !== undefined ? "mention-list" : undefined}
+              aria-activedescendant={term !== undefined ? `mention-${activeMention}` : undefined}
+              onChange={(event) => {
+                setText(event.target.value);
+                trackCaret(event.target);
+              }}
+              onSelect={(event) => trackCaret(event.currentTarget)}
+              onFocus={(event) => {
+                trackCaret(event.currentTarget);
+                // Conversation keys for @ mentions come from history; have them before a pick.
+                if (!store.history && !store.historyLoading) store.refreshHistory();
+              }}
+              onBlur={() => setCaret(null)}
               onKeyDown={(event) => {
+                if (term !== undefined) {
+                  const count = mentionMatchesFor(term).length;
+                  if (event.key === "Escape") {
+                    event.preventDefault();
+                    setDismissed(text);
+                    return;
+                  }
+                  if (count && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+                    event.preventDefault();
+                    setActiveMention((activeMention + (event.key === "ArrowDown" ? 1 : count - 1)) % count);
+                    return;
+                  }
+                  if (count && (event.key === "Tab" || (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing))) {
+                    event.preventDefault();
+                    pickMention(mentionMatchesFor(term)[Math.min(activeMention, count - 1)]);
+                    return;
+                  }
+                }
                 if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
                   event.preventDefault();
                   if (queues || ((event.ctrlKey || event.metaKey) && topic)) enqueue();

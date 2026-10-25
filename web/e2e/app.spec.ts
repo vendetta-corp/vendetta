@@ -337,7 +337,7 @@ test("completes, edits, snoozes, and creates personal tasks", async ({ page }) =
   await page.getByRole("button", { name: "Mark Read the Bun 2 changelog done" }).click();
   await expect(page.locator(".task-section", { hasText: "done" })).toContainText("Read the Bun 2 changelog");
   await page.getByRole("button", { name: "Reopen" }).click();
-  await expect(page.locator(".task-section", { hasText: "anytime" })).toContainText("Read the Bun 2 changelog");
+  await expect(page.locator(".task-section", { hasText: "personal" })).toContainText("Read the Bun 2 changelog");
   await page.getByRole("button", { name: "Actions for Coach check-in" }).click();
   await page.getByRole("menuitem", { name: "Snooze" }).click();
   await page.getByRole("menuitem", { name: "Tomorrow morning" }).click();
@@ -393,7 +393,7 @@ test("opens a project's schedules from its header", async ({ page }) => {
   await open(page);
   const button = page.getByRole("link", { name: "muxscope schedules, 2" });
   await expect(button).toBeVisible();
-  await expect(page.locator(".project__schedules")).toHaveCount(1);
+  await expect(page.locator('.project__link[href^="#/schedules"]')).toHaveCount(1);
   await button.click();
   await expect(page).toHaveURL(/#\/schedules\/muxscope$/);
   await expect(page.locator(".screen__head h1")).toHaveText("muxscope");
@@ -404,6 +404,64 @@ test("opens a project's schedules from its header", async ({ page }) => {
   await expect(page.locator(".schedule-row")).toHaveCount(2);
   await page.getByRole("button", { name: "All schedules" }).click();
   await expect(page.locator(".schedule-row")).toHaveCount(3);
+});
+
+test("files tasks under projects and opens a project's tasks", async ({ page }) => {
+  await open(page);
+  await page.getByRole("link", { name: "muxscope tasks, 1" }).click();
+  await expect(page).toHaveURL(/#\/tasks\/muxscope$/);
+  await expect(page.locator(".screen__head h1")).toHaveText("muxscope");
+  await expect(page.locator(".task")).toHaveCount(1);
+  await expect(page.locator(".task")).toContainText("Review the iOS build");
+  await page.getByRole("button", { name: "New task" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByLabel("Project")).toHaveValue("muxscope");
+  await dialog.getByLabel("Title").fill("Ship the web client");
+  await dialog.getByRole("button", { name: "Add" }).click();
+  await expect(page.locator(".task", { hasText: "Ship the web client" })).toBeVisible();
+  await page.getByRole("button", { name: "All tasks" }).click();
+  await expect(page.locator(".task-section__project")).toHaveText(["personal", "acme-art.shop", "muxscope"]);
+  await page.locator(".task", { hasText: "Read the Bun 2 changelog" }).locator(".task__body").click();
+  await page.getByRole("dialog").getByLabel("Project").selectOption("muxscope");
+  await page.getByRole("dialog").getByRole("button", { name: "Save" }).click();
+  await expect(page.locator(".task-section", { hasText: "muxscope" })).toContainText("Read the Bun 2 changelog");
+  await page.locator(".task-section__project a", { hasText: "acme-art.shop" }).click();
+  await expect(page).toHaveURL(/#\/tasks\/acme-art\.shop$/);
+  await page.locator(".project", { hasText: "acme-art.shop" }).click({ button: "right" });
+  await expect(page.getByRole("menuitem", { name: "Project tasks" })).toBeVisible();
+});
+
+test("opens tasks from the toolbar", async ({ page }) => {
+  await open(page, "#/", { tasksCalendar: "true" });
+  await page.getByRole("button", { name: "More" }).click();
+  await expect(page.getByRole("menuitem", { name: "Tasks" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Tasks", exact: true }).click();
+  await expect(page).toHaveURL(/#\/tasks$/);
+  await expect(page.locator(".tasks")).toBeVisible();
+});
+
+test("mentions agents and tasks with @ and sends their references", async ({ page }) => {
+  await open(page, "#/topic/t4");
+  const field = page.getByLabel("Message", { exact: true });
+  await field.fill("@");
+  await expect(page.getByRole("listbox", { name: "Mention" })).toBeVisible();
+  await field.press("Escape");
+  await expect(page.getByRole("listbox", { name: "Mention" })).toHaveCount(0);
+  await field.fill("Ask @fix");
+  await expect(page.getByRole("option")).toHaveCount(1);
+  // The provider shows once history, which carries the conversation key, has loaded.
+  await expect(page.getByRole("option")).toContainText(/muxscope(Claude|Codex|Omp)/);
+  await field.press("Enter");
+  await expect(field).toHaveValue("Ask @Fix the HUD resize ");
+  await field.pressSequentially("about @renew");
+  await page.getByRole("option", { name: /Renew the domain/ }).click();
+  await expect(field).toHaveValue("Ask @Fix the HUD resize about @Renew the domain ");
+  await field.press("Enter");
+  const sent = page.locator(".message", { hasText: "Muxscope references:" }).last();
+  await expect(sent).toContainText("@Fix the HUD resize: Muxscope agent in project muxscope");
+  await expect(sent).toContainText("conversation_key k-t2");
+  await expect(sent).toContainText("@Renew the domain: personal hub task task-1 in project acme-art.shop");
 });
 
 test("switches between light and dark", async ({ page }) => {
