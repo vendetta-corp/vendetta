@@ -306,7 +306,12 @@ export class AppStore {
       for (const id of [...this.blobWaiters.keys()]) this.failFetch(id);
       for (const id of [...this.requests.keys()]) this.settle(id, { kind: "uncertain", message: "The connection dropped before Muxscope replied." });
     }
-    if (state.kind === "online") this.sendPresence();
+    if (state.kind === "online") {
+      this.sendPresence();
+      // Changes made while disconnected aren't replayed, so lists shown before are reread.
+      this.refreshSchedules();
+      if (this.state.personalHub || this.tasks) this.refreshTasks();
+    }
     if (state.kind === "refused") {
       if (state.code === "pairing" || !this.hasCredentials) {
         this.pairingError = state.message;

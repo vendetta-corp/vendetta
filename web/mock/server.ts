@@ -493,6 +493,12 @@ Bun.serve({
       reset();
       return new Response("reset");
     }
+    if (new URL(request.url).pathname === "/hub-task") {
+      // A task added elsewhere (Telegram, Master): the server's hub watch sends the changed list.
+      tasks.push({ id: `task-${tasks.length + 1}`, hash: "hx", title: "Answer the supplier", status: "open", priority: "normal", project_ids: ["acme-art.shop"] });
+      emit({ type: "tasks", available: true, tasks: tasks.filter((t) => t.status !== "done" && t.status !== "canceled"), timezone: tasksZone, as_of: new Date().toISOString(), pending: 0 });
+      return new Response("added");
+    }
     if (new URL(request.url).pathname === "/v1" && server.upgrade(request, { data: { authed: false } })) return undefined;
     return new Response("Not found", { status: 404 });
   },

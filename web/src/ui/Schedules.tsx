@@ -467,7 +467,8 @@ export function Schedules({ selected, project }: { selected?: string; project?: 
   const [creating, setCreating] = useState(false);
   const [confirm, setConfirm] = useState<Confirmation>();
   useEffect(() => {
-    if (online) store.refreshSchedules();
+    // Reconnects already reread the list.
+    if (online && !store.schedulesLoading) store.refreshSchedules();
   }, [online]);
   const schedules = status?.schedules.filter((s) => project === undefined || s.tmuxSession === project) ?? [];
   const attention = schedules.filter((s) => s.recoveryNeeded);

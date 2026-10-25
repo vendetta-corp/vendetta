@@ -183,8 +183,12 @@ export function apply(state: ChatState, frame: unknown): [ChatState, Effect[]] {
       if (!blobId || data === undefined) return [state, []];
       return [state, [{ type: "blob", id: blobId, mime: str(f.mime) ?? "application/octet-stream", data, fileName: str(f.file_name) }]];
     }
-    case "tasks":
-      return [state, [{ type: "tasks", list: parseTaskList(f) }]];
+    case "tasks": {
+      // A reply has no seq; the server's change event does, and a replayed one is already applied.
+      const seq = num(f.seq);
+      if (seq !== undefined && seq <= state.seq) return [state, []];
+      return [seq === undefined ? state : { ...state, seq }, [{ type: "tasks", list: parseTaskList(f) }]];
+    }
     case "narration_result":
     case "queue_result":
     case "schedule_result":
