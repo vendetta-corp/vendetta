@@ -29,6 +29,10 @@ use std::{
 
 const POLL: Duration = Duration::from_secs(1);
 const EXPIRY: Duration = Duration::from_secs(60);
+/// How long an observed transition waits for a hook alert to supersede it.
+const HOLD: Duration = Duration::from_secs(3);
+/// One alert per conversation within this window, whichever source saw it first.
+const REPEAT: Duration = Duration::from_secs(20);
 const QUEUE_LIMIT: usize = 32;
 const MAX_FILES: usize = 4096;
 const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
@@ -547,6 +551,8 @@ fn run(
         None => None,
     };
     let mut scanner = Scanner::new(state.started_ms);
+    let mut transitions = Transitions::default();
+    let listings = control.as_ref().map(Server::watch_agents);
     let directory = history::directory();
     let heartbeat =
         muxscope_protocol::Heartbeat::new("Notification worker", Duration::from_secs(120));
@@ -563,10 +569,25 @@ fn run(
             chrono::Utc::now().timestamp_millis(),
             |entry, remaining| {
                 if let Some(message) = Message::from_entry(&entry, &settings) {
+                    transitions.alerted(message.chat.clone(), Instant::now());
                     dispatcher.enqueue(Arc::new(message), Instant::now() + remaining, None);
                 }
             },
         )?;
+        for listing in listings.iter().flat_map(Receiver::try_iter) {
+            transitions.observe(&listing, Instant::now());
+        }
+        for alert in transitions.due(Instant::now()) {
+            if let Some(message) = Message::from_parts(
+                &alert.provider,
+                alert.activity,
+                &alert.title,
+                &alert.key,
+                &settings,
+            ) {
+                dispatcher.enqueue(Arc::new(message), Instant::now() + EXPIRY, None);
+            }
+        }
         let plugins = supervisor
             .as_ref()
             .map(Supervisor::states)
@@ -777,6 +798,110 @@ impl Scanner {
     }
 }
 
+/// Alerts from observed agent state, for providers whose turns record no hook
+/// activity (Claude Code, Codex). A hook alert for the same conversation wins.
+#[derive(Default)]
+struct Transitions {
+    /// The previous listing's state and pending question, by process.
+    states: Option<HashMap<String, (String, bool)>>,
+    pending: Vec<(Instant, Observed)>,
+    /// The latest alert by app link hash.
+    recent: HashMap<String, Instant>,
+}
+
+struct Observed {
+    process: String,
+    provider: String,
+    activity: Activity,
+    title: String,
+    key: String,
+}
+
+impl Transitions {
+    fn observe(&mut self, listing: &[serde_json::Value], now: Instant) {
+        let mut states = HashMap::new();
+        for agent in listing {
+            let (Some(process), Some(provider), Some(key)) = (
+                agent["process_key"].as_str(),
+                agent["provider"].as_str(),
+                agent["conversation_key"].as_str(),
+            ) else {
+                continue;
+            };
+            if !Provider::parse(provider)
+                .is_some_and(|provider| crate::providers::LAUNCHABLE.contains(&provider))
+            {
+                continue;
+            }
+            let state = agent["state"].as_str().unwrap_or("").to_owned();
+            let question = agent["question_pending"].as_bool().unwrap_or(false);
+            let previous = self.states.as_ref().and_then(|states| states.get(process));
+            if let Some((was, asked)) = previous {
+                let detail = agent["detail"].as_str().unwrap_or("");
+                let activity = match state.as_str() {
+                    "approval" if was != "approval" => Some(Activity::Approval),
+                    "input" if question && !(was == "input" && *asked) => Some(Activity::Input),
+                    "idle" | "input" if was == "running" && detail != "Interrupted" => {
+                        Some(if detail.starts_with("Agent error") {
+                            Activity::Error
+                        } else {
+                            Activity::Completed
+                        })
+                    }
+                    _ => None,
+                };
+                if let Some(activity) = activity {
+                    self.pending.push((
+                        now + HOLD,
+                        Observed {
+                            process: process.to_owned(),
+                            provider: provider.to_owned(),
+                            activity,
+                            title: agent["title"].as_str().unwrap_or("").to_owned(),
+                            key: key.to_owned(),
+                        },
+                    ));
+                }
+            }
+            states.insert(process.to_owned(), (state, question));
+        }
+        // The first listing is a baseline: a restart never replays old turns.
+        self.states = Some(states);
+    }
+
+    fn alerted(&mut self, chat: Option<String>, now: Instant) {
+        if let Some(chat) = chat {
+            self.recent.insert(chat, now);
+        }
+    }
+
+    fn due(&mut self, now: Instant) -> Vec<Observed> {
+        self.recent
+            .retain(|_, at| now.saturating_duration_since(*at) < REPEAT);
+        let (due, held): (Vec<_>, Vec<_>) = std::mem::take(&mut self.pending)
+            .into_iter()
+            .partition(|(at, _)| *at <= now);
+        self.pending = held;
+        let mut alerts = Vec::new();
+        for (_, observed) in due {
+            let chat = chat_link(&observed.key);
+            // A turn that resumed or ended within the hold was a flicker, not an alert.
+            let current = self
+                .states
+                .as_ref()
+                .and_then(|states| states.get(&observed.process));
+            if self.recent.contains_key(&chat)
+                || current.is_none_or(|(state, _)| state == "running")
+            {
+                continue;
+            }
+            self.recent.insert(chat, now);
+            alerts.push(observed);
+        }
+        alerts
+    }
+}
+
 struct Message {
     title: String,
     body: String,
@@ -786,14 +911,37 @@ struct Message {
 
 impl Message {
     fn from_entry(entry: &Entry, settings: &Settings) -> Option<Self> {
-        let provider = match Provider::parse(&entry.provider)? {
+        let key = muxscope_protocol::conversation_key(
+            &entry.boot,
+            &entry.provider,
+            entry.pid,
+            &entry.process_start,
+            &entry.session_id,
+        );
+        Self::from_parts(
+            &entry.provider,
+            entry.activity?,
+            &entry.title,
+            &key,
+            settings,
+        )
+    }
+
+    fn from_parts(
+        provider: &str,
+        activity: Activity,
+        title: &str,
+        key: &str,
+        settings: &Settings,
+    ) -> Option<Self> {
+        let provider = match Provider::parse(provider)? {
             Provider::Codex => "Codex",
             Provider::Claude => "Claude Code",
             Provider::Omp => "omp",
             Provider::OpenCode => "OpenCode",
             _ => return None,
         };
-        let event = match entry.activity? {
+        let event = match activity {
             Activity::Input => "needs input",
             Activity::Approval => "needs approval",
             Activity::Completed => "finished",
@@ -803,8 +951,7 @@ impl Message {
         let mut body = String::new();
         if settings.include_title {
             body.extend(
-                entry
-                    .title
+                title
                     .trim()
                     .chars()
                     .filter(|character| visible(*character))
@@ -819,17 +966,10 @@ impl Message {
             body.push('\n');
             body.push_str(settings.label.trim());
         }
-        let key = muxscope_protocol::conversation_key(
-            &entry.boot,
-            &entry.provider,
-            entry.pid,
-            &entry.process_start,
-            &entry.session_id,
-        );
         Some(Self {
             title: format!("Muxscope · {provider} {event}"),
             body,
-            chat: Some(chat_link(&key)),
+            chat: Some(chat_link(key)),
         })
     }
 }
@@ -1361,6 +1501,109 @@ mod tests {
         assert!(title.chars().all(visible));
         assert!(title.starts_with('A'));
         assert!(!message.body.contains("PRIVATE"));
+    }
+
+    fn listing(agents: &[(&str, &str, bool, &str)]) -> Vec<serde_json::Value> {
+        agents
+            .iter()
+            .map(|(process, state, question, detail)| {
+                serde_json::json!({"process_key": process, "provider": "claude",
+                    "conversation_key": format!("conversation-{process}"), "state": state,
+                    "question_pending": question, "detail": detail, "title": "Refactor"})
+            })
+            .collect()
+    }
+
+    fn kinds(alerts: Vec<Observed>) -> Vec<(String, u8)> {
+        alerts
+            .into_iter()
+            .map(|alert| (alert.process, alert.activity as u8))
+            .collect()
+    }
+
+    #[test]
+    fn observed_turns_alert_once_after_the_hold_unless_a_hook_did() {
+        let start = Instant::now();
+        let mut transitions = Transitions::default();
+        transitions.observe(
+            &listing(&[("a", "idle", false, ""), ("b", "running", false, "")]),
+            start,
+        );
+        assert!(
+            transitions.pending.is_empty(),
+            "the first listing is a baseline"
+        );
+        transitions.observe(
+            &listing(&[("a", "running", false, ""), ("b", "idle", false, "")]),
+            start,
+        );
+        assert!(
+            transitions.due(start + HOLD / 2).is_empty(),
+            "held for hooks"
+        );
+        transitions.observe(
+            &listing(&[("a", "idle", false, ""), ("b", "idle", false, "")]),
+            start + HOLD / 2,
+        );
+        transitions.alerted(Some(chat_link("conversation-a")), start + HOLD / 2);
+        assert_eq!(
+            kinds(transitions.due(start + HOLD)),
+            [("b".to_owned(), Activity::Completed as u8)]
+        );
+        assert!(
+            transitions.due(start + HOLD * 2).is_empty(),
+            "a's hook alert won"
+        );
+    }
+
+    #[test]
+    fn observed_questions_approvals_and_flickers() {
+        let start = Instant::now();
+        let mut transitions = Transitions::default();
+        transitions.observe(
+            &listing(&[
+                ("a", "running", false, ""),
+                ("b", "running", false, ""),
+                ("c", "running", false, ""),
+                ("d", "running", false, ""),
+            ]),
+            start,
+        );
+        transitions.observe(
+            &listing(&[
+                ("a", "input", true, ""),
+                ("b", "approval", false, ""),
+                ("c", "idle", false, ""),
+                ("d", "idle", false, "Interrupted"),
+            ]),
+            start,
+        );
+        transitions.observe(
+            &listing(&[
+                ("a", "input", true, ""),
+                ("b", "approval", false, ""),
+                ("c", "running", false, ""),
+                ("d", "idle", false, ""),
+            ]),
+            start,
+        );
+        assert_eq!(
+            kinds(transitions.due(start + HOLD)),
+            [
+                ("a".to_owned(), Activity::Input as u8),
+                ("b".to_owned(), Activity::Approval as u8)
+            ],
+            "c resumed within the hold and d was interrupted"
+        );
+        let mut codex = listing(&[("e", "running", false, "")]);
+        codex[0]["provider"] = "aider".into();
+        transitions.observe(&codex, start);
+        codex[0]["state"] = "idle".into();
+        transitions.observe(&codex, start);
+        assert!(
+            transitions.pending.is_empty(),
+            "only launchable providers alert"
+        );
     }
 
     #[test]
