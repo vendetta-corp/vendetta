@@ -570,7 +570,9 @@ fn run(
             &directory,
             chrono::Utc::now().timestamp_millis(),
             |entry, remaining| {
-                if let Some(message) = Message::from_entry(&entry, &settings) {
+                if let Some(message) =
+                    Message::from_entry(&entry, &config.master.project, &settings)
+                {
                     transitions.alerted(message.chat.clone(), Instant::now());
                     dispatcher.enqueue(Arc::new(message), Instant::now() + remaining, None);
                 }
@@ -589,6 +591,7 @@ fn run(
                 &alert.title,
                 &alert.key,
                 reply.as_deref(),
+                !config.master.project.is_empty() && alert.project == config.master.project,
                 &settings,
             ) {
                 dispatcher.enqueue(Arc::new(message), Instant::now() + EXPIRY, None);
@@ -819,6 +822,7 @@ struct Observed {
     process: String,
     provider: String,
     session: String,
+    project: String,
     activity: Activity,
     title: String,
     key: String,
@@ -864,6 +868,7 @@ impl Transitions {
                             process: process.to_owned(),
                             provider: provider.to_owned(),
                             session: agent["session_id"].as_str().unwrap_or("").to_owned(),
+                            project: agent["project"].as_str().unwrap_or("").to_owned(),
                             activity,
                             title: agent["title"].as_str().unwrap_or("").to_owned(),
                             key: key.to_owned(),
@@ -918,7 +923,7 @@ struct Message {
 }
 
 impl Message {
-    fn from_entry(entry: &Entry, settings: &Settings) -> Option<Self> {
+    fn from_entry(entry: &Entry, master: &str, settings: &Settings) -> Option<Self> {
         let key = muxscope_protocol::conversation_key(
             &entry.boot,
             &entry.provider,
@@ -938,6 +943,7 @@ impl Message {
             &entry.title,
             &key,
             reply.as_deref(),
+            !master.is_empty() && entry.project == master,
             settings,
         )
     }
@@ -948,6 +954,7 @@ impl Message {
         title: &str,
         key: &str,
         reply: Option<&str>,
+        master: bool,
         settings: &Settings,
     ) -> Option<Self> {
         let provider = match Provider::parse(provider)? {
@@ -965,7 +972,9 @@ impl Message {
             _ => return None,
         };
         let mut body = String::new();
-        if settings.include_title {
+        // Master is a role, not private text, and its terminal title is often a
+        // stale task name: name it, never its title.
+        if settings.include_title && !master {
             body.extend(
                 title
                     .trim()
@@ -989,7 +998,10 @@ impl Message {
             body.push_str(settings.label.trim());
         }
         Some(Self {
-            title: format!("Muxscope · {provider} {event}"),
+            title: format!(
+                "Muxscope · {} {event}",
+                if master { "Master" } else { provider }
+            ),
             body,
             chat: Some(chat_link(key)),
         })
@@ -1543,7 +1555,7 @@ mod tests {
     #[test]
     fn payload_is_private_by_default_and_title_is_explicitly_sanitized() {
         let mut event = entry(Some(Activity::Approval), 1001);
-        let message = Message::from_entry(&event, &Settings::default()).unwrap();
+        let message = Message::from_entry(&event, "", &Settings::default()).unwrap();
         assert!(!message.title.contains("PRIVATE"));
         assert!(!message.body.contains("PRIVATE"));
         let settings = Settings {
@@ -1552,7 +1564,7 @@ mod tests {
             ..Settings::default()
         };
         event.title = format!("A\r\n\t\u{202e}{}", "z".repeat(200));
-        let message = Message::from_entry(&event, &settings).unwrap();
+        let message = Message::from_entry(&event, "", &settings).unwrap();
         assert!(!message.title.contains(&settings.label));
         let (title, label) = message.body.split_once('\n').unwrap();
         assert_eq!(label, settings.label);
@@ -1685,6 +1697,7 @@ mod tests {
             "Refactor",
             "k",
             Some("All set."),
+            false,
             &settings,
         )
         .unwrap();
@@ -1695,17 +1708,33 @@ mod tests {
             "Refactor",
             "k",
             Some("All set."),
+            false,
             &settings,
         )
         .unwrap();
         assert_eq!(asked.body, "Refactor", "only finished turns carry a reply");
+        let master = Message::from_parts(
+            "claude",
+            Activity::Completed,
+            "✳ Daily Kubernetes cluster health check",
+            "k",
+            Some("I started a new agent."),
+            true,
+            &settings,
+        )
+        .unwrap();
+        assert_eq!(master.title, "Muxscope · Master finished");
+        assert_eq!(
+            master.body, "I started a new agent.",
+            "never Master's stale title"
+        );
     }
 
     #[test]
     fn app_links_name_the_conversation_by_hash_alone() {
         let mut event = entry(Some(Activity::Completed), 1001);
         event.session_id = "019a-session".into();
-        let chat = Message::from_entry(&event, &Settings::default())
+        let chat = Message::from_entry(&event, "", &Settings::default())
             .unwrap()
             .chat
             .unwrap();
@@ -1720,7 +1749,7 @@ mod tests {
         );
         event.pid += 1;
         assert_eq!(
-            Message::from_entry(&event, &Settings::default())
+            Message::from_entry(&event, "", &Settings::default())
                 .unwrap()
                 .chat,
             Some(chat),
