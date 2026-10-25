@@ -760,9 +760,9 @@ struct WeekStrip: View {
                             Text(date.formatted(.dateTime.weekday(.narrow))).font(.caption2).foregroundStyle(.secondary)
                             Text(date.formatted(.dateTime.day()))
                                 .font(.body.weight(today || selected ? .bold : .regular).monospacedDigit())
-                                .foregroundStyle(selected ? Color.white : today ? Color.accentColor : Color.primary)
+                                .foregroundStyle(selected ? Color.white : today ? Color.app : Color.primary)
                                 .frame(width: 36, height: 36)
-                                .background(selected ? Color.accentColor : Color.clear, in: Circle())
+                                .background(selected ? Color.app : Color.clear, in: Circle())
                             HStack(spacing: 2) {
                                 ForEach(0..<min(load[offset], 3), id: \.self) { _ in
                                     Circle().fill(Color.secondary).frame(width: 4, height: 4)
@@ -797,7 +797,7 @@ struct EntryChip: View {
     var action: () -> Void
 
     var body: some View {
-        let color: Color = entry.kind == .deadline ? .red : .accentColor
+        let color: Color = entry.kind == .deadline ? .red : .app
         Button(action: action) {
             HStack(alignment: .top, spacing: 6) {
                 RoundedRectangle(cornerRadius: 2).fill(color).frame(width: 3)

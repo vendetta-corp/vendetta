@@ -343,7 +343,7 @@ struct VoiceButton: View {
         ZStack {
             if holding {
                 Circle()
-                    .fill(cancelling ? Color.red.opacity(0.18) : Color.accentColor.opacity(0.18))
+                    .fill(cancelling ? Color.red.opacity(0.18) : Color.app.opacity(0.18))
                     .frame(width: base * 1.9, height: base * 1.9)
                     .scaleEffect(1 + CGFloat(recorder.level) * 0.5)
                     .animation(.easeOut(duration: 0.1), value: recorder.level)
@@ -352,7 +352,7 @@ struct VoiceButton: View {
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
             Circle()
-                .fill(cancelling ? Color.red : Color.accentColor)
+                .fill(cancelling ? Color.red : Color.app)
                 .frame(width: holding ? base * 1.5 : base, height: holding ? base * 1.5 : base)
             Image(systemName: recorder.locked ? "arrow.up" : "mic.fill")
                 .font(.system(size: (holding ? 0.65 : 0.47) * base, weight: .semibold))
@@ -499,7 +499,7 @@ struct RecordingBar: View {
             Text(Duration.seconds(recorder.elapsed), format: .time(pattern: .minuteSecond))
                 .font(.body.monospacedDigit())
                 .foregroundStyle(.primary)
-            Waveform(levels: recorder.levels, tint: cancelling ? .red : .accentColor)
+            Waveform(levels: recorder.levels, tint: cancelling ? .red : .app)
                 .frame(maxWidth: .infinity)
             if !recorder.locked {
                 Label("Cancel", systemImage: "chevron.left")
@@ -618,7 +618,7 @@ struct ComposerModes: View {
                 Label(queueMode ? "Queue on" : "Queue", systemImage: "clock.arrow.circlepath")
             }
             .toggleStyle(.button)
-            .tint(queueMode ? .orange : nil)
+            .tint(queueMode ? .orange : Color.app)
             .accessibilityHint("Sends wait until the agent's turn ends")
             .accessibilityIdentifier("queue-mode")
         }

@@ -10,6 +10,9 @@ struct RootView: View {
 
     var body: some View {
         content
+            .tint(Color.app)
+            .onChange(of: AccentStore.shared.choice, initial: true) { _, _ in AccentStore.shared.applyToWindows() }
+            .onChange(of: AccentStore.shared.custom) { _, _ in AccentStore.shared.applyToWindows() }
             .sheet(item: inspection) { InspectionSheet(request: $0) }
             .overlay(alignment: .top) { ToastView() }
             .overlay(alignment: .bottom) {
@@ -101,6 +104,7 @@ struct RouteDestination: View {
     var body: some View {
         switch route {
         case .topic(let topic): ChatView(topic: topic)
+        case .project(let project): ProjectView(project: project)
         case .tasks: TasksView()
         case .projectTasks(let project): TasksView(project: project)
         case .schedules: SchedulesView()
@@ -341,7 +345,7 @@ struct VoicePill: View {
 
     private var color: Color {
         switch voice.phase {
-        case .listening: return voice.heard ? .red : .accentColor
+        case .listening: return voice.heard ? .red : .app
         case .speaking: return .green
         case .needsScreen: return .orange
         default: return .gray

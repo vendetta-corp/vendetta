@@ -7,6 +7,8 @@ import UserNotifications
 /// Where navigation can go. A nil topic is the root Muxscope chat.
 enum Route: Hashable {
     case topic(String?)
+    /// One project with all of its agents.
+    case project(String)
     case tasks
     /// The tasks filed under one project.
     case projectTasks(String)
@@ -21,6 +23,7 @@ enum Route: Hashable {
         switch self {
         case .topic(let id?): return "topic/\(id)"
         case .topic(nil): return "root"
+        case .project(let project): return "project/\(project)"
         case .tasks: return "tasks"
         case .projectTasks(let project): return "tasks/\(project)"
         case .schedules: return "schedules"
@@ -35,6 +38,7 @@ enum Route: Hashable {
         switch parts.first {
         case "topic" where parts.count == 2 && !parts[1].isEmpty: self = .topic(parts[1])
         case "root": self = .topic(nil)
+        case "project" where parts.count == 2 && !parts[1].isEmpty: self = .project(parts[1])
         case "tasks" where parts.count == 2 && !parts[1].isEmpty: self = .projectTasks(parts[1])
         case "tasks": self = .tasks
         case "schedules" where parts.count == 2 && !parts[1].isEmpty: self = .projectSchedules(parts[1])

@@ -77,7 +77,7 @@ struct ChatView: View {
                         .overlay {
                             if found.indices.contains(match), found[match] == message.id {
                                 RoundedRectangle(cornerRadius: 20, style: .continuous)
-                                    .strokeBorder(Color.accentColor, lineWidth: 2)
+                                    .strokeBorder(Color.app, lineWidth: 2)
                                     .padding(.top, first ? 8 : 0)
                                     .allowsHitTesting(false)
                             }
@@ -425,7 +425,7 @@ struct ListenBar: View {
                     .font(.headline)
                     .foregroundStyle(.white)
                     .frame(width: 34, height: 34)
-                    .background(Color.accentColor.gradient, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    .background(Color.app.gradient, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                     .symbolEffect(.variableColor.iterative, isActive: !speaker.paused && !speaker.loading)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(speaker.loading ? "Preparing the voice…" : "Reading aloud").font(.subheadline.weight(.semibold))
@@ -468,7 +468,7 @@ struct ListenBar: View {
                 }
             } else {
                 ProgressView(value: speaker.loading ? nil : speaker.progress)
-                    .tint(.accentColor)
+                    .tint(.app)
             }
             HStack(spacing: 28) {
                 Button { speaker.seekable ? speaker.skip(-15) : speaker.replay() } label: {
@@ -483,7 +483,7 @@ struct ListenBar: View {
                         .font(.title2)
                         .foregroundStyle(.white)
                         .frame(width: 52, height: 52)
-                        .background(Color.accentColor.gradient, in: Circle())
+                        .background(Color.app.gradient, in: Circle())
                         .contentTransition(.symbolEffect(.replace))
                 }
                 .disabled(speaker.loading)
@@ -604,7 +604,7 @@ struct VoiceModeBar: View {
 
     private var color: Color {
         switch voice.phase {
-        case .listening: return voice.heard ? .red : .accentColor
+        case .listening: return voice.heard ? .red : .app
         case .speaking: return .green
         case .needsScreen: return .orange
         default: return .gray
@@ -659,7 +659,7 @@ struct QueueBar: View {
         } label: {
             HStack(spacing: 8) {
                 Image(systemName: queue?.paused == true ? "pause.circle.fill" : "clock.arrow.circlepath")
-                    .foregroundStyle(queue?.paused == true || dropped > 0 ? Color.orange : Color.accentColor)
+                    .foregroundStyle(queue?.paused == true || dropped > 0 ? Color.orange : Color.app)
                 Text(summary(queue, dropped: dropped)).font(.subheadline.weight(.medium)).lineLimit(1)
                 if let next = queue?.items.first {
                     Text(next.text).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)

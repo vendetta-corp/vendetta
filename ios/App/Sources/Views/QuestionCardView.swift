@@ -94,7 +94,7 @@ struct OptionRow: View {
                     ? (selected ? "checkmark.square.fill" : "square")
                     : (selected ? "largecircle.fill.circle" : "circle"))
                     .font(.title3)
-                    .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+                    .foregroundStyle(selected ? Color.app : Color.secondary)
                 VStack(alignment: .leading, spacing: 3) {
                     AdaptiveStack(spacing: 6) {
                         Text(option.label).font(.body.weight(.medium)).multilineTextAlignment(.leading)
