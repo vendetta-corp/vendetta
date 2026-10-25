@@ -94,6 +94,8 @@ completely replies `available: false`, never a shorter list.
 `task` `mutate` takes `{id?, expected_hash?, mutation_id, patch}`, the core's
 `hub_task_mutate`: an edit names the task's current `hash` and conflicts if the
 task changed; a snooze sets `snoozed_until` alone and never moves a deadline.
+`project_ids` lists Muxscope project names (hub project IDs where the hub has
+that project); a task without one is personal.
 Reusing a `mutation_id` with the same change returns the first result.
 
 ### Schedules

@@ -145,13 +145,14 @@ pub fn snapshot(config: &Config) -> Result<Value> {
 /// dates so the hub never reads dates out of its words. Edits name the task's
 /// current hash, so a stale view conflicts instead of overwriting.
 pub(crate) fn plugin_mutation(request: &Value) -> Result<Value> {
-    const FIELDS: [&str; 6] = [
+    const FIELDS: [&str; 7] = [
         "title",
         "status",
         "priority",
         "scheduled",
         "deadline",
         "snoozed_until",
+        "project_ids",
     ];
     let object = request
         .as_object()
@@ -178,7 +179,7 @@ pub(crate) fn plugin_mutation(request: &Value) -> Result<Value> {
         .context("Task change needs a patch")?;
     ensure!(
         patch.keys().all(|key| FIELDS.contains(&key.as_str())),
-        "Task changes may only edit title, status, priority, dates, and snooze"
+        "Task changes may only edit title, status, priority, dates, snooze, and projects"
     );
     let id = text("id");
     match id {
@@ -227,6 +228,21 @@ pub(crate) fn plugin_mutation(request: &Value) -> Result<Value> {
                 Some("low" | "normal" | "high" | "urgent")
             ),
             "Invalid task priority"
+        );
+    }
+    if let Some(projects) = patch.get("project_ids") {
+        // Muxscope project names, which match hub project IDs where both exist.
+        ensure!(
+            projects.as_array().is_some_and(|projects| {
+                projects.len() <= 8
+                    && projects.iter().all(|project| {
+                        project.as_str().is_some_and(|project| {
+                            (1..=128).contains(&project.len())
+                                && !project.chars().any(char::is_control)
+                        })
+                    })
+            }),
+            "Task projects are up to 8 names of 1 to 128 bytes"
         );
     }
     for key in ["scheduled", "deadline", "snoozed_until"] {
@@ -412,7 +428,13 @@ mod tests {
         edit(json!({"snoozed_until":"2026-10-25T09:00:00Z"})).unwrap();
         edit(json!({"title":"Call","scheduled":null,"deadline":{"date":"2026-10-30"}})).unwrap();
         edit(json!({"priority":"urgent"})).unwrap();
+        edit(json!({"project_ids":["xdealer"]})).unwrap();
+        edit(json!({"project_ids":[]})).unwrap();
         for patch in [
+            json!({"project_ids":"xdealer"}),
+            json!({"project_ids":[""]}),
+            json!({"project_ids":["a\nb"]}),
+            json!({"project_ids":[1]}),
             json!({"snoozed_until":"2026-10-25T09:00:00Z","deadline":null}),
             json!({"title":"Finish tomorrow"}),
             json!({"status":"deleted"}),
