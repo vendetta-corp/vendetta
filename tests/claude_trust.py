@@ -110,42 +110,49 @@ def main():
         wait(lambda: DIALOG in tmux('capture-pane', '-p', '-t', 'direct'), 'Claude did not ask to trust a fresh folder')
         print('PASS a direct launch into a fresh folder asks for trust')
 
-        managed = fresh('managed project')
-        socket, tmux = server_for('managed')
-        tmux('new-session', '-d', '-s', 'fixtures', '-x', '160', '-y', '40')
-        mcp = subprocess.Popen([str(BINARY), '--socket', socket, 'mcp'], stdin=subprocess.PIPE,
-                               stdout=subprocess.PIPE, env=env, text=True)
+        def managed_launch(name, muxscope_config):
+            managed = fresh(f'{name} project')
+            socket, tmux = server_for(name)
+            tmux('new-session', '-d', '-s', 'fixtures', '-x', '160', '-y', '40')
+            (root / f'{name}.toml').write_text(muxscope_config)
+            mcp = subprocess.Popen([str(BINARY), '--socket', socket, '--config', str(root / f'{name}.toml'),
+                                    'mcp'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env, text=True)
 
-        def request(method, identifier=None, params=None):
-            message = {'jsonrpc': '2.0', 'method': method}
-            if identifier is not None:
-                message['id'] = identifier
-            if params is not None:
-                message['params'] = params
-            mcp.stdin.write(json.dumps(message) + '\n')
-            mcp.stdin.flush()
-            return json.loads(mcp.stdout.readline()) if identifier is not None else None
+            def request(method, identifier=None, params=None):
+                message = {'jsonrpc': '2.0', 'method': method}
+                if identifier is not None:
+                    message['id'] = identifier
+                if params is not None:
+                    message['params'] = params
+                mcp.stdin.write(json.dumps(message) + '\n')
+                mcp.stdin.flush()
+                return json.loads(mcp.stdout.readline()) if identifier is not None else None
 
-        request('initialize', 1, {'protocolVersion': '2025-11-25', 'capabilities': {},
-                                  'clientInfo': {'name': 'claude-trust', 'version': '1'}})
-        request('notifications/initialized')
-        result = request('tools/call', 2, {'name': 'create_agent', 'arguments': {
-            'provider': 'claude', 'cwd': str(managed), 'project': 'managed'}})['result']
-        assert not result.get('isError'), result
-        target = result['structuredContent']['target']
-        mcp.stdin.close()
-        mcp.wait(10)
-        screen = lambda: tmux('capture-pane', '-p', '-t', target)
-        wait(lambda: '❯' in screen() or DIALOG in screen(), 'Claude did not start')
-        time.sleep(1)
-        assert DIALOG not in screen(), screen()
-        tmux('send-keys', '-t', target, '-l', 'hello')
-        tmux('send-keys', '-t', target, 'Enter')
-        wait(lambda: REPLY in screen(), f'Managed Claude did not reach the model:\n{screen()}')
-        projects = json.loads((config / '.claude.json').read_text())['projects']
-        assert projects[str(managed)]['hasTrustDialogAccepted'] is True, projects
-        assert str(direct) not in projects or not projects[str(direct)].get('hasTrustDialogAccepted'), projects
+            request('initialize', 1, {'protocolVersion': '2025-11-25', 'capabilities': {},
+                                      'clientInfo': {'name': 'claude-trust', 'version': '1'}})
+            request('notifications/initialized')
+            result = request('tools/call', 2, {'name': 'create_agent', 'arguments': {
+                'provider': 'claude', 'cwd': str(managed), 'project': name}})['result']
+            assert not result.get('isError'), result
+            target = result['structuredContent']['target']
+            mcp.stdin.close()
+            mcp.wait(10)
+            screen = lambda: tmux('capture-pane', '-p', '-t', target)
+            wait(lambda: '❯' in screen() or DIALOG in screen(), 'Claude did not start')
+            time.sleep(1)
+            assert DIALOG not in screen(), screen()
+            tmux('send-keys', '-t', target, '-l', 'hello')
+            tmux('send-keys', '-t', target, 'Enter')
+            wait(lambda: REPLY in screen(), f'Managed Claude did not reach the model:\n{screen()}')
+            projects = json.loads((config / '.claude.json').read_text())['projects']
+            assert projects[str(managed)]['hasTrustDialogAccepted'] is True, projects
+            assert str(direct) not in projects or not projects[str(direct)].get('hasTrustDialogAccepted'), projects
+
+        managed_launch('managed', '')
         print('PASS a managed launch into a fresh folder starts without the trust dialog')
+        # Session profiles and harness environments launch through `env --`.
+        managed_launch('environment', '[harnesses.claude]\nenv = { MUXSCOPE_TRUST_SMOKE = "1" }\n')
+        print('PASS a managed launch through an env prefix starts without the trust dialog')
     finally:
         for socket in sockets:
             subprocess.run(['tmux', '-S', socket, 'kill-server'], capture_output=True)

@@ -15,12 +15,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Whether an argument vector launches Claude Code, past any `env` prefix.
+/// Whether an argument vector launches Claude Code, past any `env [--]` prefix.
 pub(crate) fn launches(command: &[&str]) -> bool {
     command
         .iter()
         .find(|arg| {
-            !arg.contains('=') && Path::new(arg).file_name().is_none_or(|name| name != "env")
+            !arg.contains('=')
+                && **arg != "--"
+                && Path::new(arg).file_name().is_none_or(|name| name != "env")
         })
         .and_then(|program| Path::new(program).file_name())
         .is_some_and(|name| name == "claude")
@@ -458,8 +460,17 @@ mod tests {
             "A=1",
             "/home/u/.local/bin/claude"
         ]));
+        // Profile and harness-environment launches, as `append_command` builds them.
+        assert!(launches(&[
+            "env",
+            "--",
+            "MUXSCOPE_SESSION_PROFILE=55d7d862-9829-456c-929d-09bcea736f52",
+            "/home/u/.local/bin/claude",
+            "--model=opus"
+        ]));
         assert!(!launches(&["omp", "--provider", "claude"]));
         assert!(!launches(&["env", "A=1"]));
+        assert!(!launches(&["env", "--", "A=1", "omp"]));
     }
 
     #[test]
