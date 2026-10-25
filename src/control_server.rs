@@ -96,10 +96,14 @@ struct Subscriber {
     overflowed: Arc<AtomicBool>,
 }
 
+/// Every changed agent listing, for in-process observers such as alerts.
+pub(crate) type Listing = Arc<Vec<Value>>;
+
 #[derive(Default)]
 struct Hub {
     next: u64,
     subscribers: HashMap<u64, Subscriber>,
+    watchers: Vec<SyncSender<Listing>>,
 }
 
 impl Hub {
@@ -121,12 +125,23 @@ impl Hub {
     }
 
     fn active(&self) -> bool {
-        !self.subscribers.is_empty()
+        !self.subscribers.is_empty() || !self.watchers.is_empty()
+    }
+
+    /// A full watcher misses that listing; the next change carries current state.
+    fn deliver(&mut self, listing: &Listing) {
+        self.watchers.retain(|watcher| {
+            !matches!(
+                watcher.try_send(listing.clone()),
+                Err(TrySendError::Disconnected(_))
+            )
+        });
     }
 }
 
 pub(crate) struct Server {
     path: PathBuf,
+    hub: Arc<Mutex<Hub>>,
     stop: Arc<AtomicBool>,
     connections: Connections,
     threads: Vec<JoinHandle<()>>,
@@ -140,6 +155,13 @@ impl Server {
 
     pub(crate) fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// Agent listings as they change, keeping the scan running without plugins.
+    pub(crate) fn watch_agents(&self) -> Receiver<Listing> {
+        let (sender, receiver) = mpsc::sync_channel(8);
+        self.hub.lock().unwrap().watchers.push(sender);
+        receiver
     }
 
     fn bind(path: PathBuf, tmux_socket: PathBuf, supervision: Supervision) -> Result<Self> {
@@ -169,7 +191,7 @@ impl Server {
                 .spawn(move || publish_loop(&tmux_socket, &hub, &stop))?
         };
         let acceptor = {
-            let (stop, connections) = (stop.clone(), connections.clone());
+            let (stop, connections, hub) = (stop.clone(), connections.clone(), hub.clone());
             thread::Builder::new()
                 .name("control-accept".into())
                 .spawn(move || {
@@ -185,6 +207,7 @@ impl Server {
         };
         Ok(Self {
             path,
+            hub,
             stop,
             connections,
             threads: vec![publisher, acceptor],
@@ -543,6 +566,7 @@ struct Transcript {
 #[derive(Default)]
 struct Observed {
     agents: Option<u64>,
+    listing: Option<Listing>,
     transcripts: HashMap<String, Transcript>,
     history: Option<u64>,
     deletions: Option<u64>,
@@ -567,6 +591,9 @@ fn publish_loop(tmux_socket: &Path, hub: &Mutex<Hub>, stop: &AtomicBool) {
             if let Some((control, host)) = control.as_mut() {
                 for event in scan(control, host.as_ref(), &mut observed) {
                     hub.lock().unwrap().publish(&event);
+                }
+                if let Some(listing) = observed.listing.take() {
+                    hub.lock().unwrap().deliver(&listing);
                 }
             }
         } else {
@@ -702,6 +729,7 @@ fn scan_agents(
         )),
     ) {
         events.push(Event::Agents);
+        observed.listing = Some(Arc::new(agents.clone()));
     }
     let live: HashSet<_> = agents
         .iter()
