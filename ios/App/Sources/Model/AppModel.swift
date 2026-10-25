@@ -8,6 +8,8 @@ import UserNotifications
 enum Route: Hashable {
     case topic(String?)
     case tasks
+    /// The tasks filed under one project.
+    case projectTasks(String)
     case schedules
     /// The schedules that run in one project.
     case projectSchedules(String)
@@ -20,6 +22,7 @@ enum Route: Hashable {
         case .topic(let id?): return "topic/\(id)"
         case .topic(nil): return "root"
         case .tasks: return "tasks"
+        case .projectTasks(let project): return "tasks/\(project)"
         case .schedules: return "schedules"
         case .projectSchedules(let project): return "schedules/\(project)"
         case .schedule(let id): return "schedule/\(id)"
@@ -32,6 +35,7 @@ enum Route: Hashable {
         switch parts.first {
         case "topic" where parts.count == 2 && !parts[1].isEmpty: self = .topic(parts[1])
         case "root": self = .topic(nil)
+        case "tasks" where parts.count == 2 && !parts[1].isEmpty: self = .projectTasks(parts[1])
         case "tasks": self = .tasks
         case "schedules" where parts.count == 2 && !parts[1].isEmpty: self = .projectSchedules(parts[1])
         case "schedules": self = .schedules
@@ -642,6 +646,28 @@ final class AppModel {
         } else {
             toast = .init(text: entry == nil ? "That conversation is no longer in Muxscope's history" : "That conversation has no chat in the app", isError: true)
         }
+    }
+
+    /// Agents and open tasks the message box can @mention. History supplies
+    /// each chat's conversation key, so agents can find it with Muxscope's tools.
+    func mentions() -> [Mention] {
+        let tree = state.tree(filter: "")
+        let entries = Dictionary(history.compactMap { entry in entry.topic.map { ($0, entry) } }, uniquingKeysWith: { first, _ in first })
+        var found: [Mention] = []
+        if let master = tree.master {
+            let entry = entries[master.id]
+            found.append(.agent(topic: master.id, name: "Master", project: nil, provider: entry?.provider, conversationKey: entry?.conversationKey))
+        }
+        for section in tree.sections {
+            for topic in section.topics {
+                let entry = entries[topic.id]
+                found.append(.agent(
+                    topic: topic.id, name: state.displayName(topic.id), project: section.title, provider: entry?.provider,
+                    conversationKey: entry?.conversationKey))
+            }
+        }
+        found += (tasks?.tasks ?? []).filter { $0.status != .done && $0.status != .canceled }.map(Mention.task)
+        return found
     }
 
     func refreshProjects() async {

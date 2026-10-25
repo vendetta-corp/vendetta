@@ -51,9 +51,11 @@ struct TopicListView: View {
                 Button("Resume") { Task { await model.resume(entry) } }
             }
         }
-        .task {
-            // Project headers show a schedules button when a project has any.
+        .task(id: model.isOnline) {
+            // Project headers show task and schedule buttons when a project has any.
+            guard model.isOnline else { return }
             if model.schedules == nil { model.refreshSchedules() }
+            if model.tasks == nil && model.state.personalHub { model.refreshTasks() }
         }
         .task(id: query.isEmpty) {
             // Searching also finds exited conversations, such as a paused coach.
@@ -115,6 +117,23 @@ struct TopicListView: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityHint(folded ? "Shows this project's agents" : "Hides this project's agents")
+                        let todos = model.tasks?.count(in: section.title) ?? 0
+                        if todos > 0 {
+                            Button {
+                                Haptics.select()
+                                model.show(.projectTasks(section.title))
+                            } label: {
+                                Label("\(todos)", systemImage: "checklist")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.tint)
+                                    .frame(minWidth: 44, minHeight: 32, alignment: .trailing)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .textCase(nil)
+                            .accessibilityLabel("\(section.title) tasks, \(todos)")
+                            .accessibilityIdentifier("project-tasks-\(section.title)")
+                        }
                         let scheduled = model.schedules?.schedules.filter { $0.tmuxSession == section.title }.count ?? 0
                         if scheduled > 0 {
                             Button {
@@ -142,6 +161,11 @@ struct TopicListView: View {
                         }
                         Button { newAgent = .init(project: section.title) } label: {
                             Label("New Agent Here", systemImage: "plus.bubble")
+                        }
+                        if state.personalHub {
+                            Button { model.show(.projectTasks(section.title)) } label: {
+                                Label("Project Tasks", systemImage: "checklist")
+                            }
                         }
                     }
                 }
@@ -255,9 +279,6 @@ struct TopicListChrome: ViewModifier {
             }
             ToolbarItem(placement: .topBarLeading) {
                 Menu {
-                    if state.personalHub {
-                        Button { model.show(.tasks) } label: { Label("Tasks", systemImage: "checklist") }
-                    }
                     Button { model.show(.schedules) } label: { Label("Schedules", systemImage: "calendar.badge.clock") }
                     Button(action: editPins) { Label("Edit Pins", systemImage: "pin") }
                 } label: {
@@ -278,6 +299,17 @@ struct TopicListChrome: ViewModifier {
                 .accessibilityIdentifier("voice-master")
             }
             if state.personalHub {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        Haptics.select()
+                        UserDefaults.standard.set(false, forKey: "tasksCalendar")
+                        model.show(.tasks)
+                    } label: {
+                        Image(systemName: "checklist")
+                    }
+                    .accessibilityLabel("Tasks")
+                    .accessibilityIdentifier("tasks")
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         Haptics.select()

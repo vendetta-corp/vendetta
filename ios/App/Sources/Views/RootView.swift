@@ -102,6 +102,7 @@ struct RouteDestination: View {
         switch route {
         case .topic(let topic): ChatView(topic: topic)
         case .tasks: TasksView()
+        case .projectTasks(let project): TasksView(project: project)
         case .schedules: SchedulesView()
         case .projectSchedules(let project): SchedulesView(project: project)
         case .schedule(let id): ScheduleDetailView(id: id)

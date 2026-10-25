@@ -15,6 +15,8 @@ struct Composer: View {
     @State private var showFiles = false
     @State private var recorder = VoiceRecorder()
     @State private var cancelRecording = false
+    /// Agents and tasks picked with @, referenced when the message goes.
+    @State private var mentioned: [Mention] = []
     @FocusState private var focused: Bool
     /// Sends go to the chat's queue, for after the agent's turn.
     @Binding var queueMode: Bool
@@ -49,7 +51,14 @@ struct Composer: View {
                 AttachmentTray(attachments: $attachments)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
-            if !recorder.active && showsModes {
+            if let term = focused && !recorder.active ? Mention.typing(in: text) : nil {
+                MentionPicker(term: term) { mention in
+                    Haptics.select()
+                    text = mention.inserted(into: text)
+                    mentioned.append(mention)
+                }
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            } else if !recorder.active && showsModes {
                 ComposerModes(topic: topic, queueMode: $queueMode)
             }
             // The voice button keeps its place while recording, so its gesture
@@ -159,20 +168,23 @@ struct Composer: View {
     /// Adds the text to the chat's queue; it goes once the agent's turn ends.
     private func enqueue() {
         guard let topic else { return }
-        let queued = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !queued.isEmpty else { return }
+        let typed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !typed.isEmpty else { return }
+        let queued = Mention.expand(typed, mentions: mentioned)
         Haptics.send()
         text = ""
+        mentioned = []
         Task {
             if await model.queue("add", topic: topic, text: queued) == false {
-                text = queued
+                text = typed
             }
         }
     }
 
     private func send() {
-        model.send(text: text, topic: topic, replyTo: replyTo?.id, attachments: attachments)
+        model.send(text: Mention.expand(text, mentions: mentioned), topic: topic, replyTo: replyTo?.id, attachments: attachments)
         text = ""
+        mentioned = []
         attachments = []
         replyTo = nil
     }
@@ -191,6 +203,61 @@ struct Composer: View {
             picked = []
         }
     }
+}
+
+/// Agents and tasks matching the @ word being typed.
+struct MentionPicker: View {
+    @Environment(AppModel.self) private var model
+    var term: String
+    var pick: (Mention) -> Void
+
+    var body: some View {
+        let matches = Array(model.mentions().filter { $0.matches(term) }.prefix(30))
+        Group {
+            if matches.isEmpty {
+                Text(term.isEmpty ? "No agents or tasks to mention" : "Nothing matches “\(term)”")
+                    .font(.footnote).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+            } else {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(matches, id: \.kindAndId) { mention in
+                            Button { pick(mention) } label: {
+                                HStack(spacing: 10) {
+                                    Image(systemName: mention.kind == .agent ? "person.crop.circle" : "checklist")
+                                        .foregroundStyle(.tint).frame(width: 24)
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(mention.name).font(.subheadline.weight(.medium)).lineLimit(1)
+                                        if !mention.detail.isEmpty {
+                                            Text(mention.detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                        }
+                                    }
+                                    Spacer(minLength: 0)
+                                }
+                                .padding(.horizontal, 14)
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityHint(mention.kind == .agent ? "Mentions this agent" : "Mentions this task")
+                        }
+                    }
+                }
+                .frame(maxHeight: 220)
+            }
+        }
+        .background(.bar)
+        .task {
+            // Chats' conversation keys come from history; tasks from the hub.
+            if model.history.isEmpty { await model.refreshHistory() }
+            if model.tasks == nil && model.state.personalHub { model.refreshTasks() }
+        }
+        .accessibilityIdentifier("mention-picker")
+    }
+}
+
+extension Mention {
+    var kindAndId: String { "\(kind.rawValue):\(id)" }
 }
 
 struct AttachmentTray: View {

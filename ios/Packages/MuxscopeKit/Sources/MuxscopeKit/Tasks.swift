@@ -130,10 +130,13 @@ public struct PersonalTask: Equatable, Sendable, Identifiable {
     public var deadline: HubTime?
     public var snoozedUntil: Date?
     public var nextReminder: Date?
+    /// The Muxscope projects this task belongs to; none makes it personal.
+    public var projectIds: [String]
 
     public init(
         id: String, hash: String, title: String, status: Status = .open, priority: Priority = .normal,
-        scheduled: HubTime? = nil, deadline: HubTime? = nil, snoozedUntil: Date? = nil, nextReminder: Date? = nil
+        scheduled: HubTime? = nil, deadline: HubTime? = nil, snoozedUntil: Date? = nil, nextReminder: Date? = nil,
+        projectIds: [String] = []
     ) {
         self.id = id
         self.hash = hash
@@ -144,6 +147,7 @@ public struct PersonalTask: Equatable, Sendable, Identifiable {
         self.deadline = deadline
         self.snoozedUntil = snoozedUntil
         self.nextReminder = nextReminder
+        self.projectIds = projectIds
     }
 
     init?(json: JSON, zone: String) {
@@ -157,8 +161,12 @@ public struct PersonalTask: Equatable, Sendable, Identifiable {
             scheduled: HubTime(json: json["scheduled"], zone: zone),
             deadline: HubTime(json: json["deadline"], zone: zone),
             snoozedUntil: json["snoozed_until"].string.flatMap(HubTime.parse),
-            nextReminder: json["next_reminder"].string.flatMap(HubTime.parse))
+            nextReminder: json["next_reminder"].string.flatMap(HubTime.parse),
+            projectIds: (json["project_ids"].array ?? []).compactMap(\.string))
     }
+
+    /// The project it's filed under, for grouping: its first.
+    public var project: String? { projectIds.first }
 
     public func overdue(at now: Date) -> Bool {
         deadline?.end.map { $0 <= now } ?? false
@@ -202,6 +210,23 @@ public struct TaskList: Equatable, Sendable {
         self.init(
             available: true, tasks: items.compactMap { PersonalTask(json: $0, zone: zone) }, timezone: zone,
             pending: frame["pending"].int ?? 0)
+    }
+
+    /// Tasks by project: personal ones first, then projects by name, each ordered.
+    public func grouped(at now: Date) -> [(project: String?, tasks: [PersonalTask])] {
+        let ordered = ordered(at: now)
+        let projects = Set(ordered.compactMap(\.project)).sorted {
+            $0.localizedCaseInsensitiveCompare($1) == .orderedAscending
+        }
+        return ([nil] + projects.map(Optional.some)).compactMap { project in
+            let tasks = ordered.filter { $0.project == project }
+            return tasks.isEmpty ? nil : (project, tasks)
+        }
+    }
+
+    /// Open tasks filed under a project.
+    public func count(in project: String) -> Int {
+        tasks.filter { $0.projectIds.contains(project) && $0.status != .done && $0.status != .canceled }.count
     }
 
     /// Overdue first, then by deadline or start, then priority; undated last.
@@ -254,7 +279,7 @@ public struct TaskChange: Equatable, Sendable {
     /// words in the title are never read as dates.
     public static func details(
         _ task: PersonalTask?, title: String, scheduled: HubTime?, deadline: HubTime?,
-        priority: PersonalTask.Priority? = nil, status: PersonalTask.Status? = nil
+        priority: PersonalTask.Priority? = nil, status: PersonalTask.Status? = nil, projects: [String]? = nil
     ) -> TaskChange {
         var patch: [String: JSON] = [
             "title": .string(title.trimmingCharacters(in: .whitespacesAndNewlines)),
@@ -263,6 +288,9 @@ public struct TaskChange: Equatable, Sendable {
         ]
         if let priority, priority != task?.priority { patch["priority"] = .string(priority.rawValue) }
         if let status, status != task?.status { patch["status"] = .string(status.rawValue) }
+        if let projects, projects != (task?.projectIds ?? []) {
+            patch["project_ids"] = .array(projects.map(JSON.string))
+        }
         return TaskChange(task: task, patch: patch)
     }
 
