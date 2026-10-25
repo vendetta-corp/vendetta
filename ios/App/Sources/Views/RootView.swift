@@ -46,6 +46,11 @@ struct RootView: View {
                     } else {
                         model.startVoiceMode(topic: model.state.tree(filter: "").master?.id)
                     }
+                } else if url.scheme == "muxscope", url.host() == "conversation",
+                    let hash = url.pathComponents.dropFirst().first
+                {
+                    // Notification taps name the conversation by hash alone.
+                    Task { await model.openConversation(hash) }
                 } else if let route = Route(url: url) {
                     model.show(route)
                 }
