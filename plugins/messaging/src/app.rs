@@ -929,6 +929,49 @@ fn notify(state: &mut State, message: &Value) {
 /// Split long Markdown at line boundaries, never inside a code fence.
 /// Transcript entries keep one ID across restarts, ordered by their time. Live
 /// IDs are a millisecond times 1000 plus a small count, so the upper half is free.
+/// What the owner wrote, from a prompt as Muxscope delivered it: without the
+/// reply context, file delivery notes, and album framing messaging adds.
+/// None when nothing of the owner's own text is left.
+fn owner_text(prompt: &str) -> Option<String> {
+    const CURRENT: &str = "\n\nCurrent message:\n";
+    let prompt = prompt
+        .rfind(CURRENT)
+        .map_or(prompt, |at| &prompt[at + CURRENT.len()..]);
+    let mut kept = Vec::new();
+    for paragraph in prompt.split("\n\n") {
+        let paragraph = paragraph.trim_matches('\n');
+        if paragraph.starts_with("Messaging photo delivered as a private local image file")
+            || paragraph.starts_with("Messaging document delivered")
+        {
+            continue;
+        }
+        let mut lines = Vec::new();
+        for line in paragraph.lines() {
+            if let Some(rest) = line.strip_prefix("Album member ")
+                && let Some((_, caption)) = rest.split_once(" caption (quoted): ")
+            {
+                if let Ok(caption) = serde_json::from_str::<String>(caption)
+                    && !caption.trim().is_empty()
+                {
+                    lines.push(caption);
+                }
+            } else if !(line.starts_with("Member ")
+                && line.contains(" replied-to image caption (quoted): ")
+                || line.starts_with("Album member ")
+                    && line.contains(" replied-to voice (transcribed"))
+            {
+                lines.push(line.to_owned());
+            }
+        }
+        let paragraph = lines.join("\n");
+        if !paragraph.trim().is_empty() {
+            kept.push(paragraph);
+        }
+    }
+    let text = kept.join("\n\n").trim().to_owned();
+    (!text.is_empty()).then_some(text)
+}
+
 fn history_id(entry: &crate::HistoryEntry) -> u64 {
     (entry.ts_ms.max(0) as u64)
         .saturating_mul(1000)
@@ -1443,10 +1486,20 @@ impl Transport for App {
         let mut state = self.hub.lock();
         let topic = Self::check(&state, destination)?;
         for entry in entries {
+            // Prompts Muxscope delivered show as the owner wrote them; a photo
+            // alone is already in the chat as the photo.
+            let text = if entry.owner {
+                match owner_text(&entry.text) {
+                    Some(text) => text,
+                    None => continue,
+                }
+            } else {
+                entry.text.clone()
+            };
             let message = json!({
                 "id": history_id(entry).to_string(), "topic": topic,
                 "from": if entry.owner { "owner" } else { "agent" }, "ts": entry.ts_ms,
-                "kind": "text", "text": entry.text,
+                "kind": "text", "text": text,
                 "format": if entry.owner { "plain" } else { "markdown" }, "history": true,
             });
             state.push_message(message);
