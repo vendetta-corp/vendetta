@@ -133,7 +133,7 @@ export function App() {
       screen = <Chat key={route.topic ?? "root"} topic={route.topic} inspector={inspector} />;
       break;
     case "tasks":
-      screen = <Tasks />;
+      screen = <Tasks key={route.project} project={route.project} />;
       break;
     case "schedules":
       screen = <Schedules key={route.project} project={route.project} />;

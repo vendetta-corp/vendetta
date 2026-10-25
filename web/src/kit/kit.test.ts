@@ -5,7 +5,8 @@ import { type Message, displayed, groupingImages, isStatus, links, parseMessage,
 import { choiceRole, planSummary, questionCard, submitsOnPick } from "./question";
 import { describeCron, parseCron, parseRuns, parseStatus } from "./schedules";
 import { Backoff, conversationHash, pairing, parseHistory, parsePairingLink } from "./support";
-import { agenda, changeArgs, changeSnooze, ordered, parseTaskList } from "./tasks";
+import { agentMention, expandMentions, insertMention, mentionMatches, taskMention, typingMention } from "./mentions";
+import { type PersonalTask, agenda, changeArgs, changeDetails, changeSnooze, countIn, grouped, ordered, parseTaskList } from "./tasks";
 
 const snapshot = {
   type: "snapshot",
@@ -440,5 +441,49 @@ describe("tasks and schedules", () => {
     expect(runs.map((r) => r.status)).toEqual(["failed", "succeeded"]);
     expect(runs[0].manual).toBe(true);
     expect(runs[0].topic).toBe("t9");
+  });
+});
+
+describe("projects and mentions", () => {
+  const task = (id: string, title: string, projectIds: string[] = [], status: PersonalTask["status"] = "open"): PersonalTask => ({ id, hash: "h", title, status, priority: "normal", projectIds });
+
+  it("groups tasks by project with personal first, and counts open ones", () => {
+    const list = { available: true, timezone: "UTC", pending: 0, tasks: [task("a", "Leads", ["xdealer"]), task("b", "Milk"), task("c", "Ship", ["muxscope"]), task("d", "Done", ["xdealer"], "done"), task("e", "Ads", ["xdealer"])] };
+    expect(grouped(list).map((g) => g.project)).toEqual([undefined, "muxscope", "xdealer"]);
+    expect(countIn(list, "xdealer")).toBe(2);
+    expect(countIn(list, "dot")).toBe(0);
+    const parsed = parseTaskList({ available: true, timezone: "UTC", tasks: [{ id: "x", hash: "h", title: "Call", project_ids: ["xdealer"] }] });
+    expect(parsed.tasks[0].projectIds).toEqual(["xdealer"]);
+  });
+
+  it("sends project_ids only when they change", () => {
+    const filed = task("t", "Taxes", ["xdealer"]);
+    expect(changeDetails(filed, { title: "Taxes", projects: ["xdealer"] }).patch.project_ids).toBeUndefined();
+    expect(changeDetails(filed, { title: "Taxes", projects: [] }).patch.project_ids).toEqual([]);
+    expect(changeDetails(undefined, { title: "New", projects: ["muxscope"] }).patch.project_ids).toEqual(["muxscope"]);
+  });
+
+  it("finds only the @ word at the end", () => {
+    expect(typingMention("@")).toBe("");
+    expect(typingMention("ask @ref")).toBe("ref");
+    expect(typingMention("mail me@host")).toBeUndefined();
+    expect(typingMention("ask @ref now")).toBeUndefined();
+    expect(typingMention("no mention")).toBeUndefined();
+  });
+
+  it("inserts mentions and lists the ones still named", () => {
+    const agent = agentMention("t1", "Refactor", "xdealer", "claude", "muxscope:conversation:v1/6:claude/3:abc");
+    const hubTask = taskMention(task("task_1", "Check leads", ["xdealer"]));
+    expect(agent.details).toEqual(["xdealer", "Claude"]);
+    expect(mentionMatches(agent, "REF")).toBe(true);
+    expect(mentionMatches(hubTask, "xdealer")).toBe(true);
+    let text = insertMention(agent, "ask @ref");
+    expect(text).toBe("ask @Refactor ");
+    text = insertMention(hubTask, `${text}about @che`);
+    expect(text).toBe("ask @Refactor about @Check leads ");
+    expect(expandMentions(text, [agent, hubTask, agent])).toBe(
+      `${text}\n\nMuxscope references:\n- @Refactor: Muxscope agent in project xdealer (claude), conversation_key muxscope:conversation:v1/6:claude/3:abc\n- @Check leads: personal hub task task_1 in project xdealer`,
+    );
+    expect(expandMentions("ask nobody", [agent])).toBe("ask nobody");
   });
 });

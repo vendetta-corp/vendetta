@@ -5,6 +5,7 @@ import { memo, useEffect, useMemo, useRef, useState } from "react";
 import * as chat from "../kit/chatState";
 import { type Topic, needsAttention, preview, stateLabel, topicTitle } from "../kit/models";
 import { type HistoryEntry, type SearchScope, LAUNCHABLE_PROVIDERS, arrange, historyMatches } from "../kit/support";
+import { countIn } from "../kit/tasks";
 import { relative } from "../kit/time";
 import { readLocal, writeLocal } from "../model/storage";
 import { routePath, store, useApp, useVersion } from "../model/store";
@@ -122,8 +123,10 @@ function ProjectHeader({ section, collapsed, pinned, onNewAgent }: { section: ch
   const menu = useMenu();
   const attention = section.topics.filter((t) => needsAttention(t.state)).length;
   const scheduled = useApp((s) => s.schedules?.schedules.filter((x) => x.tmuxSession === section.title).length ?? 0);
+  const todos = useApp((s) => countIn(s.tasks, section.title));
+  const personalHub = useApp((s) => s.state.personalHub);
   return (
-    <div className={cx("project", scheduled > 0 && "has-schedules")} onContextMenu={menu.fromContext}>
+    <div className={cx("project", (scheduled > 0 || todos > 0) && "has-counts")} onContextMenu={menu.fromContext}>
       <button type="button" className="project__toggle" aria-expanded={!collapsed} onClick={() => store.toggleProject(section.title)}>
         <ChevronDown size={14} className={cx("project__chevron", collapsed && "is-folded")} aria-hidden />
         <span className="project__name">{section.title}</span>
@@ -135,9 +138,15 @@ function ProjectHeader({ section, collapsed, pinned, onNewAgent }: { section: ch
           </span>
         )}
       </button>
+      {todos > 0 && (
+        <a className="project__link num" href={`#/${routePath({ kind: "tasks", project: section.title })}`} aria-label={`${section.title} tasks, ${todos}`} title={`${section.title} tasks`}>
+          <ListChecks size={14} aria-hidden />
+          {todos}
+        </a>
+      )}
       {scheduled > 0 && (
         <a
-          className="project__schedules num"
+          className="project__link num"
           href={`#/${routePath({ kind: "schedules", project: section.title })}`}
           aria-label={`${section.title} schedules, ${scheduled}`}
           title={`${section.title} schedules`}
@@ -156,6 +165,7 @@ function ProjectHeader({ section, collapsed, pinned, onNewAgent }: { section: ch
           items={[
             { label: pinned ? "Unpin project" : "Pin project", icon: pinned ? <PinOff size={15} /> : <Pin size={15} />, onSelect: () => store.pinProject(section.title, !pinned) },
             { label: "New agent here", icon: <Plus size={15} />, onSelect: () => onNewAgent(section.title) },
+            ...(personalHub ? [{ label: "Project tasks", icon: <ListChecks size={15} />, onSelect: () => store.show({ kind: "tasks", project: section.title }) }] : []),
           ]}
         />
       )}
@@ -420,9 +430,11 @@ export function Sidebar() {
   const more = useMenu();
   const online = link.kind === "online";
   useEffect(() => {
-    // Project headers show a schedules button when a project has any.
-    if (online && !store.schedules) store.refreshSchedules();
-  }, [online]);
+    // Project headers show task and schedule buttons when a project has any.
+    if (!online) return;
+    if (!store.schedules) store.refreshSchedules();
+    if (!store.tasks && personalHub) store.refreshTasks();
+  }, [online, personalHub]);
   const setTab = (value: Tab) => {
     setTabState(value);
     writeLocal("homeTab", value);
@@ -465,6 +477,17 @@ export function Sidebar() {
           {personalHub && (
             <Button
               variant="ghost"
+              label="Tasks"
+              icon={<ListChecks size={18} />}
+              onClick={() => {
+                writeLocal("tasksCalendar", false);
+                store.show({ kind: "tasks" });
+              }}
+            />
+          )}
+          {personalHub && (
+            <Button
+              variant="ghost"
               label="Calendar"
               icon={<CalendarDays size={18} />}
               onClick={() => {
@@ -481,7 +504,6 @@ export function Sidebar() {
             at={more.at}
             onClose={more.close}
             items={[
-              ...(personalHub ? [{ label: "Tasks", icon: <ListChecks size={15} />, onSelect: () => store.show({ kind: "tasks" }) }] : []),
               { label: "Schedules", icon: <Clock size={15} />, onSelect: () => store.show({ kind: "schedules" }) },
               { label: "Edit pins", icon: <Pin size={15} />, onSelect: () => setPins(true) },
               separator,

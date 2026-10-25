@@ -980,6 +980,7 @@ input[type="range"] {
   text-decoration: none;
 }
 .link-dot {
+  flex: none;
   width: 7px;
   height: 7px;
   border-radius: 50%;
@@ -999,7 +1000,10 @@ input[type="range"] {
 .sidebar__actions {
   margin-left: auto;
   display: flex;
-  gap: var(--space-3xs);
+}
+/* Five actions fit beside the wordmark at the sidebar's width. */
+.sidebar__actions .btn--icon {
+  width: calc(var(--control) - 4px);
 }
 .sidebar__search {
   display: grid;
@@ -1223,7 +1227,7 @@ input[type="range"] {
 :root.js .project__more {
   opacity: 0;
 }
-.project__schedules {
+.project__link {
   display: inline-flex;
   align-items: center;
   gap: var(--space-3xs);
@@ -1235,14 +1239,14 @@ input[type="range"] {
   font-weight: 600;
   text-decoration: none;
 }
-.project__schedules:hover {
+.project__link:hover {
   background: var(--color-hover);
 }
-.project__schedules:active {
+.project__link:active {
   background: var(--color-press);
 }
-/* Beside the schedules button the actions button keeps its place instead of covering it. */
-.project.has-schedules .project__more {
+/* Beside the task and schedule buttons the actions button keeps its place instead of covering it. */
+.project.has-counts .project__more {
   position: static;
   transform: none;
   background: transparent;
@@ -2654,6 +2658,48 @@ input[type="range"] {
   gap: var(--space-xs);
   padding: var(--space-sm) var(--space-md) var(--space-md);
 }
+.mentions {
+  list-style: none;
+  margin: 0;
+  padding: var(--space-3xs);
+  max-height: 260px;
+  overflow-y: auto;
+  border: var(--rule-hair) solid var(--color-rule);
+  border-radius: 12px;
+  background: var(--color-paper-2);
+}
+.mentions--empty {
+  padding: var(--space-sm) var(--space-md);
+}
+.mention {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-xs);
+  min-height: 40px;
+  padding: var(--space-xs) var(--space-sm);
+  border-radius: 8px;
+  cursor: pointer;
+}
+.mention.is-active {
+  background: var(--color-selected);
+}
+.mention__icon {
+  flex: none;
+  align-self: center;
+  color: var(--color-accent);
+}
+.mention__name {
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.mention__detail {
+  flex: none;
+  font-size: var(--text-xs);
+  color: var(--color-muted);
+}
 .composer__reply {
   display: flex;
   align-items: center;
@@ -3261,6 +3307,23 @@ input[type="range"] {
 }
 .task-section h2.is-late {
   color: var(--color-accent-2);
+}
+.task-section__project > a,
+.task-section__project > span {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  color: var(--color-ink);
+  text-decoration: none;
+}
+.task-section__project svg {
+  color: var(--color-muted);
+}
+.task-section__project > a:hover {
+  color: var(--color-accent);
+}
+.task-section__project > a:hover svg {
+  color: var(--color-accent);
 }
 .task-section ul {
   list-style: none;

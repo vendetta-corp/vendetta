@@ -1,6 +1,6 @@
 // The Master's personal tasks: a list, a week calendar, and the editor. Every
 // change goes through the hub's own mutation, so Telegram shows the same thing.
-import { CalendarDays, Check, ChevronLeft, ChevronRight, Circle, Flag, Hand, Inbox, List, Moon, MoreHorizontal, PlayCircle, Plus, RotateCw } from "lucide-react";
+import { CalendarDays, Check, ChevronLeft, ChevronRight, Circle, Flag, Folder, User, Hand, Inbox, List, Moon, MoreHorizontal, PlayCircle, Plus, RotateCw } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   type AgendaEntry,
@@ -17,6 +17,7 @@ import {
   changePriority,
   changeSnooze,
   changeStatus,
+  grouped,
   hubStart,
   load,
   ordered,
@@ -29,7 +30,8 @@ import {
 } from "../kit/tasks";
 import { addDays, dayString, formatDay, formatMoment, formatTime, localZone, sameDay, startOfDay, startOfWeek, validZone, zonedInstant, zonedParts } from "../kit/time";
 import { readLocal, writeLocal } from "../model/storage";
-import { store, useApp } from "../model/store";
+import * as chat from "../kit/chatState";
+import { routePath, store, useApp } from "../model/store";
 import { Button, Dialog, Empty, Menu, type MenuItem, Segmented, Spinner, Switch, cx, separator, useMenu } from "./common";
 
 function describe(time: HubTime): string {
@@ -143,21 +145,37 @@ function DateField({ label, c, set, footer }: { label: string; c: DateChoice; se
 }
 
 /** Creates a task or edits one's title, dates, priority, and status. */
-export function TaskEditor({ task, zone, onClose }: { task?: PersonalTask; zone: string; onClose: () => void }) {
+/** Projects with agents or sessions, and any a task already names. */
+function projectChoices(current: string): string[] {
+  const names = [...chat.tree(store.state).sections.map((s) => s.title), ...(store.projects ?? []).map((p) => p.name), ...(store.tasks?.tasks ?? []).flatMap((t) => t.projectIds), current];
+  return [...new Set(names.filter((n) => n && n !== "Master"))].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }));
+}
+
+/** Creates a task, filed under `project` when given, or edits one. */
+export function TaskEditor({ task, project: filed, zone, onClose }: { task?: PersonalTask; project?: string; zone: string; onClose: () => void }) {
   const [title, setTitle] = useState(task?.title ?? "");
+  // The project it's filed under; empty is personal.
+  const [project, setProject] = useState(task ? (task.projectIds[0] ?? "") : (filed ?? ""));
+  useApp((s) => s.projects);
+  useEffect(() => {
+    if (!store.projects) store.refreshProjects();
+  }, []);
+  // Changing the project keeps any further ones the task names.
+  const rest = task ? task.projectIds.slice(1).filter((p) => p !== project) : [];
+  const projects = project ? [project, ...rest] : rest;
   const [priority, setPriority] = useState<TaskPriority>(task?.priority ?? "normal");
   const [status, setStatus] = useState<TaskStatus>(task?.status ?? "open");
   const [start, setStart] = useState(() => choice(task?.scheduled, 9, zone));
   const [deadline, setDeadline] = useState(() => choice(task?.deadline, 17, zone));
   const [saving, setSaving] = useState(false);
   const trimmed = title.trim();
-  const changed = !task || trimmed !== task.title || priority !== task.priority || status !== task.status || !sameHubTime(value(start, zone), task.scheduled) || !sameHubTime(value(deadline, zone), task.deadline);
+  const changed = !task || trimmed !== task.title || priority !== task.priority || status !== task.status || projects.join("\n") !== task.projectIds.join("\n") || !sameHubTime(value(start, zone), task.scheduled) || !sameHubTime(value(deadline, zone), task.deadline);
   const canSave = !!trimmed && !saving && changed;
   const save = async () => {
     if (!canSave) return;
     setSaving(true);
     const applied = await store.changeTask(
-      changeDetails(task, { title: trimmed, scheduled: value(start, zone), deadline: value(deadline, zone), priority, status: task ? status : undefined }),
+      changeDetails(task, { title: trimmed, scheduled: value(start, zone), deadline: value(deadline, zone), priority, status: task ? status : undefined, projects }),
       task ? undefined : "Task added",
     );
     setSaving(false);
@@ -197,6 +215,17 @@ export function TaskEditor({ task, zone, onClose }: { task?: PersonalTask; zone:
               {PRIORITIES.map((p) => (
                 <option key={p} value={p}>
                   {capital(p)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            <span className="field__label">Project</span>
+            <select value={project} onChange={(e) => setProject(e.target.value)}>
+              <option value="">Personal</option>
+              {projectChoices(project).map((p) => (
+                <option key={p} value={p}>
+                  {p}
                 </option>
               ))}
             </select>
@@ -410,8 +439,10 @@ function TaskCalendar({ tasks, edit }: { tasks: TaskList; edit: (t: PersonalTask
   );
 }
 
-export function Tasks() {
-  const tasks = useApp((s) => s.tasks);
+/** The hub's tasks by project, or with `project` only the tasks filed under it. */
+export function Tasks({ project }: { project?: string }) {
+  const all = useApp((s) => s.tasks);
+  const tasks = useMemo(() => (all && project !== undefined ? { ...all, tasks: all.tasks.filter((t) => t.projectIds.includes(project)) } : all), [all, project]);
   const loading = useApp((s) => s.tasksLoading);
   const online = useApp((s) => s.link.kind === "online");
   const [calendar, setCalendar] = useState<boolean>(() => readLocal("tasksCalendar", false));
@@ -453,7 +484,7 @@ export function Tasks() {
     if (await store.changeTask(changeStatus(task, "open"))) setFinished((f) => f.filter((t) => t.id !== task.id));
     busy(task.id, false);
   };
-  const sections = useMemo(() => {
+  const sections = useMemo((): { title: string; project?: string; personal?: boolean; tasks: PersonalTask[] }[] => {
     if (!tasks?.available) return [];
     const now = new Date();
     const list = ordered(tasks, now).filter((t) => !finished.some((f) => f.id === t.id));
@@ -461,18 +492,31 @@ export function Tasks() {
     const resting = list.filter((t) => snoozed(t, now) && !overdue(t, now));
     const dated = list.filter((t) => !overdue(t, now) && !snoozed(t, now) && (t.deadline ?? t.scheduled));
     const anytime = list.filter((t) => !snoozed(t, now) && !t.deadline && !t.scheduled);
+    if (project === undefined) {
+      // Every task, by project: personal first, snoozed ones apart.
+      const awake = list.filter((t) => !resting.includes(t));
+      return [
+        ...grouped({ ...tasks, tasks: awake }, now).map((g) => ({ title: g.project ?? "Personal", project: g.project, personal: !g.project, tasks: g.tasks })),
+        ...(resting.length ? [{ title: "Snoozed", tasks: resting }] : []),
+      ];
+    }
     return [
       { title: "Overdue", tasks: late },
       { title: late.length ? "Later" : "Upcoming", tasks: dated },
       { title: "Anytime", tasks: anytime },
       { title: "Snoozed", tasks: resting },
     ].filter((s) => s.tasks.length);
-  }, [tasks, finished]);
+  }, [tasks, finished, project]);
 
   return (
     <main className="screen screen--tasks" aria-label="Tasks">
       <header className="screen__head">
-        <h1>tasks</h1>
+        <h1>{project ?? "tasks"}</h1>
+        {project !== undefined && (
+          <Button variant="ghost" size="sm" onClick={() => store.show({ kind: "tasks" })}>
+            All tasks
+          </Button>
+        )}
         {tasks?.available && (
           <Segmented
             label="View"
@@ -514,12 +558,27 @@ export function Tasks() {
           <div className="tasks">
             {!sections.length && !finished.length && (
               <Empty title="All clear" action={<Button variant="primary" onClick={() => setEditing({})}>New task</Button>}>
-                No active tasks.
+                {project !== undefined ? `No active tasks in ${project}.` : "No active tasks."}
               </Empty>
             )}
             {sections.map((section) => (
               <section key={section.title} className="task-section">
-                <h2 className={cx(section.title === "Overdue" && "is-late")}>{section.title.toLowerCase()}</h2>
+                {section.project ? (
+                  <h2 className="task-section__project">
+                    <a href={`#/${routePath({ kind: "tasks", project: section.project })}`} title="Show only this project's tasks">
+                      <Folder size={15} aria-hidden /> {section.project}
+                      <ChevronRight size={14} aria-hidden />
+                    </a>
+                  </h2>
+                ) : section.personal ? (
+                  <h2 className="task-section__project">
+                    <span>
+                      <User size={15} aria-hidden /> personal
+                    </span>
+                  </h2>
+                ) : (
+                  <h2 className={cx(section.title === "Overdue" && "is-late")}>{section.title.toLowerCase()}</h2>
+                )}
                 <ul>
                   {section.tasks.map((task) => (
                     <TaskRow key={task.id} task={task} zone={zone} busy={working.has(task.id)} complete={() => complete(task)} edit={() => setEditing({ task })} apply={apply} />
@@ -555,7 +614,7 @@ export function Tasks() {
           </div>
         </div>
       )}
-      {editing && <TaskEditor task={editing.task} zone={zone} onClose={() => setEditing(null)} />}
+      {editing && <TaskEditor task={editing.task} project={project} zone={zone} onClose={() => setEditing(null)} />}
     </main>
   );
 }
