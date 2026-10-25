@@ -389,6 +389,23 @@ test("manages schedules: acknowledge, run, create, and open a run's chat", async
   await expect(page.locator(".schedule-row", { hasText: "morning-review" })).toBeVisible();
 });
 
+test("opens a project's schedules from its header", async ({ page }) => {
+  await open(page);
+  const button = page.getByRole("link", { name: "muxscope schedules, 2" });
+  await expect(button).toBeVisible();
+  await expect(page.locator(".project__schedules")).toHaveCount(1);
+  await button.click();
+  await expect(page).toHaveURL(/#\/schedules\/muxscope$/);
+  await expect(page.locator(".screen__head h1")).toHaveText("muxscope");
+  await expect(page.locator(".schedule-row")).toHaveCount(2);
+  await expect(page.locator(".schedule-row", { hasText: "tesla-news" })).toHaveCount(0);
+  await page.locator(".schedule-row", { hasText: "daily-health-check" }).click();
+  await expect(page).toHaveURL(/#\/schedules\/muxscope\/daily-health-check$/);
+  await expect(page.locator(".schedule-row")).toHaveCount(2);
+  await page.getByRole("button", { name: "All schedules" }).click();
+  await expect(page.locator(".schedule-row")).toHaveCount(3);
+});
+
 test("switches between light and dark", async ({ page }) => {
   await open(page, "#/settings");
   await page.getByRole("radio", { name: /Light/ }).click();

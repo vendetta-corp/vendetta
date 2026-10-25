@@ -1223,6 +1223,30 @@ input[type="range"] {
 :root.js .project__more {
   opacity: 0;
 }
+.project__schedules {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3xs);
+  min-height: 32px;
+  padding: 0 var(--space-xs);
+  border-radius: 8px;
+  color: var(--color-accent);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  text-decoration: none;
+}
+.project__schedules:hover {
+  background: var(--color-hover);
+}
+.project__schedules:active {
+  background: var(--color-press);
+}
+/* Beside the schedules button the actions button keeps its place instead of covering it. */
+.project.has-schedules .project__more {
+  position: static;
+  transform: none;
+  background: transparent;
+}
 :root.js .project:hover .project__more,
 :root.js .project__more:focus-visible {
   opacity: 1;

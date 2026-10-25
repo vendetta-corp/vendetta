@@ -4,7 +4,7 @@ import { AlertTriangle, ArrowRight, CircleHelp, Clock, FastForward, Folder, Octa
 import { useCallback, useEffect, useState } from "react";
 import { NEW_PROVIDERS, RESUME_PROVIDERS, type RunStatus, type Schedule, type ScheduleRun, describeCron, nextRun, once, parseCron, parseRuns, runLabel, scheduleConfig } from "../kit/schedules";
 import { formatMoment, localZone, stamp, validZone } from "../kit/time";
-import { store, useApp } from "../model/store";
+import { routePath, store, useApp } from "../model/store";
 import { Button, type Confirmation, ConfirmDialog, Dialog, Empty, Segmented, Spinner, Switch, cx } from "./common";
 
 function when(date: Date): string {
@@ -28,10 +28,10 @@ function OutcomeLabel({ status, at }: { status: RunStatus; at?: Date }) {
   );
 }
 
-function ScheduleRow({ schedule, selected }: { schedule: Schedule; selected: boolean }) {
+function ScheduleRow({ schedule, selected, project }: { schedule: Schedule; selected: boolean; project?: string }) {
   const next = nextRun(schedule);
   return (
-    <a className={cx("schedule-row", selected && "is-selected")} href={`#/schedule/${encodeURIComponent(schedule.id)}`} aria-current={selected ? "page" : undefined}>
+    <a className={cx("schedule-row", selected && "is-selected")} href={`#/${routePath({ kind: "schedule", id: schedule.id, project })}`} aria-current={selected ? "page" : undefined}>
       <span className="schedule-row__title">
         {schedule.recoveryNeeded && <AlertTriangle size={14} className="tone-ask-text" aria-label="Needs attention" />}
         {schedule.id}
@@ -77,7 +77,7 @@ function RunRow({ run }: { run: ScheduleRun }) {
   );
 }
 
-function Detail({ id }: { id: string }) {
+function Detail({ id, project }: { id: string; project?: string }) {
   const schedules = useApp((s) => s.schedules);
   const schedule = schedules?.schedules.find((s) => s.id === id);
   const [runs, setRuns] = useState<ScheduleRun[]>();
@@ -234,7 +234,7 @@ function Detail({ id }: { id: string }) {
               message: "The schedule is removed. Its run history stays.",
               confirm: "Delete",
               danger: true,
-              onConfirm: () => perform("delete", { id }, "Schedule deleted", () => store.show({ kind: "schedules" })),
+              onConfirm: () => perform("delete", { id }, "Schedule deleted", () => store.show({ kind: "schedules", project })),
             })
           }
         >
@@ -458,7 +458,8 @@ export function ScheduleEditor({ original, onClose }: { original?: Schedule; onC
   );
 }
 
-export function Schedules({ selected }: { selected?: string }) {
+/** Every schedule, or with `project` only those that run in that project. */
+export function Schedules({ selected, project }: { selected?: string; project?: string }) {
   const status = useApp((s) => s.schedules);
   const error = useApp((s) => s.schedulesError);
   const loading = useApp((s) => s.schedulesLoading);
@@ -468,13 +469,19 @@ export function Schedules({ selected }: { selected?: string }) {
   useEffect(() => {
     if (online) store.refreshSchedules();
   }, [online]);
-  const attention = status?.schedules.filter((s) => s.recoveryNeeded) ?? [];
-  const active = status?.schedules.filter((s) => !s.recoveryNeeded && s.enabled && !s.consumed) ?? [];
-  const off = status?.schedules.filter((s) => !s.recoveryNeeded && (!s.enabled || s.consumed)) ?? [];
+  const schedules = status?.schedules.filter((s) => project === undefined || s.tmuxSession === project) ?? [];
+  const attention = schedules.filter((s) => s.recoveryNeeded);
+  const active = schedules.filter((s) => !s.recoveryNeeded && s.enabled && !s.consumed);
+  const off = schedules.filter((s) => !s.recoveryNeeded && (!s.enabled || s.consumed));
   return (
     <main className="screen screen--schedules" aria-label="Schedules">
       <header className="screen__head">
-        <h1>schedules</h1>
+        <h1>{project ?? "schedules"}</h1>
+        {project !== undefined && (
+          <Button variant="ghost" size="sm" onClick={() => store.show({ kind: "schedules" })}>
+            All schedules
+          </Button>
+        )}
         <span className="screen__spacer" />
         <Button variant="ghost" label="Refresh" icon={loading ? <Spinner /> : <RotateCw size={16} />} onClick={() => store.refreshSchedules()} />
         <Button variant="primary" icon={<Plus size={16} />} onClick={() => setCreating(true)} disabled={!status}>
@@ -507,7 +514,7 @@ export function Schedules({ selected }: { selected?: string }) {
                   </Button>
                 )}
               </div>
-              {!status.schedules.length && (
+              {!schedules.length && (
                 <Empty title="No schedules" action={<Button variant="primary" onClick={() => setCreating(true)}>New schedule</Button>}>
                   Schedules start or resume an agent with a prompt at set times.
                 </Empty>
@@ -517,7 +524,7 @@ export function Schedules({ selected }: { selected?: string }) {
                   <h2 className="tone-ask-text">needs attention</h2>
                   <p className="muted small">A run failed or its outcome is unknown. These stay paused until you check the agent and acknowledge.</p>
                   {attention.map((s) => (
-                    <ScheduleRow key={s.id} schedule={s} selected={s.id === selected} />
+                    <ScheduleRow key={s.id} schedule={s} selected={s.id === selected} project={project} />
                   ))}
                 </section>
               )}
@@ -525,7 +532,7 @@ export function Schedules({ selected }: { selected?: string }) {
                 <section className="schedule-group">
                   <h2>active</h2>
                   {active.map((s) => (
-                    <ScheduleRow key={s.id} schedule={s} selected={s.id === selected} />
+                    <ScheduleRow key={s.id} schedule={s} selected={s.id === selected} project={project} />
                   ))}
                 </section>
               )}
@@ -533,7 +540,7 @@ export function Schedules({ selected }: { selected?: string }) {
                 <section className="schedule-group">
                   <h2>off</h2>
                   {off.map((s) => (
-                    <ScheduleRow key={s.id} schedule={s} selected={s.id === selected} />
+                    <ScheduleRow key={s.id} schedule={s} selected={s.id === selected} project={project} />
                   ))}
                 </section>
               )}
@@ -548,7 +555,7 @@ export function Schedules({ selected }: { selected?: string }) {
             </div>
           )}
         </div>
-        <div className="schedules__detail">{selected ? <Detail id={selected} /> : status?.schedules.length ? <Empty title="Choose a schedule">Its timing, agent, prompt, and runs show here.</Empty> : null}</div>
+        <div className="schedules__detail">{selected ? <Detail id={selected} project={project} /> : schedules.length ? <Empty title="Choose a schedule">Its timing, agent, prompt, and runs show here.</Empty> : null}</div>
       </div>
       {creating && <ScheduleEditor onClose={() => setCreating(false)} />}
       {confirm && <ConfirmDialog confirmation={confirm} onClose={() => setConfirm(undefined)} />}
