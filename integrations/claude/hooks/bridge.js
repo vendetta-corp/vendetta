@@ -168,6 +168,8 @@ export class NativeBridge {
     if (command.op !== 'submit' || !this.canSubmit() || (command.require_idle && this.state !== 'idle') || typeof command.text !== 'string' || !command.text.trim() || new TextEncoder().encode(command.text).length > 65536) return this.settle(api, command, 'rejected', socket);
     // Conversation reset is local-only; never turn reset commands into model text.
     if (/^\/(?:new|clear)(?:\s|$)/.test(command.text.trim())) return this.settle(api, command, 'rejected', socket);
+    const slash = /^\/(\S+)(?:\s+([\s\S]*))?$/.exec(command.text.trim());
+    if (slash) return this.runCommand(api, command, socket, slash[1], slash[2] ?? '');
     if (this.currentTurn !== null && this.state === 'running') return this.hold(api, command, socket);
     const before = { state: this.state, epoch: this.epoch, activity: this.activity };
     // No await between the final identity/readiness guard and native dispatch.
@@ -185,6 +187,25 @@ export class NativeBridge {
     await this.settle(api, command, status, socket);
     void this.publish(api);
     if (status === 'accepted') void this.nameSession(api, command.text, before.epoch);
+  }
+  // A slash command runs as if typed: Claude queues it behind a running turn,
+  // never folding it into the turn as text. Claude refuses mod prompts that
+  // start with a slash, so a name it doesn't know is rejected before dispatch.
+  // A busy session's acceptance is the command's queue row.
+  async runCommand(api, command, socket, name, args) {
+    this.pending = command;
+    let status = 'rejected';
+    try {
+      const known = (await api.command.list()).some(entry => entry.name === name);
+      if (known && this.pending === command && command.session_id === this.session && !this.suspended) {
+        status = 'uncertain';
+        const result = await api.command.run({ command: name, args });
+        if (result && typeof result === 'object') status = 'accepted';
+      }
+    } catch { /* A failed run is never retried. */ }
+    if (this.pending === command) this.pending = null;
+    await this.settle(api, command, status, socket);
+    void this.publish(api);
   }
   // Claude runs a mod's prompt only once idle, but folds typed prompts into the
   // running turn at the next tool result. Held prompts live in native session

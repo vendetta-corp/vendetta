@@ -588,6 +588,35 @@ test('remote reset text is rejected without native submission or pending state',
   }
 });
 
+test('slash commands run natively, never as prompt text or a held prompt', async () => {
+  for (const state of ['idle', 'running']) {
+    const { bridge, $, calls } = fixture();
+    bridge.state = state; if (state === 'running') bridge.currentTurn = 'turn';
+    const runs = []; let submitted = 0;
+    $.prompt.submit = async () => { submitted++; return { text: 'x' }; };
+    $.state = { get: async () => { throw new Error('held prompts are not touched'); } };
+    $.command = { list: async () => [{ name: 'goal' }, { name: 'rename' }], run: async input => { runs.push(input); return { context: [] }; } };
+    await bridge.dispatch($, { id, session_id: 'session', op: 'submit', text: ' /goal clear now ', require_idle: false }, bridge.socket);
+    assert.deepEqual(runs, [{ command: 'goal', args: 'clear now' }]);
+    assert.equal(submitted, 0);
+    assert.equal(calls.find(c => c.url.endsWith('/settle')).body.status, 'accepted');
+    assert.equal(bridge.pending, null);
+  }
+});
+
+test('unknown slash text is rejected before dispatch; a failed run is uncertain', async () => {
+  const { bridge, $, calls } = fixture();
+  let runs = 0;
+  $.command = { list: async () => [{ name: 'goal' }], run: async () => { runs++; throw new Error('refused'); } };
+  await bridge.dispatch($, { id, session_id: 'session', op: 'submit', text: '/tmp/file is broken', require_idle: false }, bridge.socket);
+  assert.equal(runs, 0);
+  assert.equal(calls.filter(c => c.url.endsWith('/settle')).at(-1).body.status, 'rejected');
+  await bridge.dispatch($, { id, session_id: 'session', op: 'submit', text: '/goal', require_idle: false }, bridge.socket);
+  assert.equal(runs, 1);
+  assert.equal(calls.filter(c => c.url.endsWith('/settle')).at(-1).body.status, 'uncertain');
+  assert.equal(bridge.pending, null);
+});
+
 test('the Master keeps its Muxscope MCP server connected only while idle', async () => {
   const { McpKeeper } = await import('../hooks/mcp.js');
   let up = false, idle = true, probes = 0;
