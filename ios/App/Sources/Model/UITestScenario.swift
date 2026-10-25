@@ -155,7 +155,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             case "history":
                 value = ["entries": [
                     ["id": "h-1", "title": "✳ Fix flaky tests", "provider": "claude", "project": "muxscope", "exited": false,
-                     "state": "running", "updated_ms": .number(now - 60_000), "topic": "t-running"],
+                     "state": "running", "updated_ms": .number(now - 60_000), "topic": "t-running", "conversation_key": "conv-running"],
                     ["id": "h-2", "title": "Refactor", "provider": "omp", "project": "muxscope", "exited": false,
                      "state": "question", "updated_ms": .number(now - 300_000), "topic": "t-question"],
                     ["id": "h-3", "title": "✳ Personal coach", "provider": "claude", "project": "peak-coach", "exited": true,

@@ -625,13 +625,16 @@ final class AppModel {
     }
 
     /// Live and exited conversations, as Muxscope's activity history lists them.
-    func refreshHistory() async {
-        switch await request("agents", "history") {
+    @discardableResult
+    func refreshHistory(timeout: Double = 45) async -> Bool {
+        switch await request("agents", "history", timeout: timeout) {
         case .done(let value):
             history = HistoryEntry.list(value)
             historyError = nil
+            return true
         case .failed(let message), .uncertain(let message):
             historyError = message
+            return false
         }
     }
 
@@ -640,15 +643,29 @@ final class AppModel {
     func openConversation(_ hash: String) async {
         let hash = hash.lowercased()
         guard hash.count == 32, hash.allSatisfy(\.isHexDigit) else { return }
-        for _ in 0..<60 where !isOnline {
-            try? await Task.sleep(nanoseconds: 250_000_000)
+        func chat() -> String? {
+            history.first { !$0.conversationKey.isEmpty && SHA256Hex.of($0.conversationKey).prefix(32) == hash }?.topic
+                .flatMap { state.topics[$0] != nil ? $0 : nil }
         }
-        await refreshHistory()
-        let entry = history.first { !$0.conversationKey.isEmpty && SHA256Hex.of($0.conversationKey).prefix(32) == hash }
-        if let topic = entry?.topic, state.topics[topic] != nil {
+        // History already loaded usually names it, with no round trip.
+        if let topic = chat() { return show(.topic(topic)) }
+        // A tap often wakes the app before its connection is back, so a
+        // failed request is retried; only a loaded history decides it's gone.
+        let deadline = Date().addingTimeInterval(30)
+        var loaded = false
+        while !loaded, Date() < deadline {
+            if isOnline {
+                loaded = await refreshHistory(timeout: 8)
+            }
+            if !loaded { try? await Task.sleep(nanoseconds: 500_000_000) }
+        }
+        if let topic = chat() {
             show(.topic(topic))
+        } else if !loaded {
+            toast = .init(text: "Couldn't reach Muxscope to open that conversation", isError: true)
         } else {
-            toast = .init(text: entry == nil ? "That conversation is no longer in Muxscope's history" : "That conversation has no chat in the app", isError: true)
+            let known = history.contains { !$0.conversationKey.isEmpty && SHA256Hex.of($0.conversationKey).prefix(32) == hash }
+            toast = .init(text: known ? "That conversation has no chat in the app" : "That conversation is no longer in Muxscope's history", isError: true)
         }
     }
 
