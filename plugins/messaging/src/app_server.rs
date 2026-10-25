@@ -119,8 +119,47 @@ pub(crate) fn start(
         active: AtomicUsize::new(0),
         stop,
     });
+    if shared.personal_hub {
+        watch_tasks(shared.clone())?;
+    }
     serve(listener, shared)?;
     Ok(address)
+}
+
+/// How often connected devices' task lists are checked against the hub.
+const TASK_POLL: Duration = Duration::from_secs(5);
+
+/// Sends every connected device the hub's tasks when they change anywhere:
+/// Telegram, Master, another device, or the vault itself.
+fn watch_tasks(shared: Arc<Shared>) -> Result<()> {
+    thread::Builder::new()
+        .name("app-tasks".into())
+        .spawn(move || {
+            let mut last: Option<String> = None;
+            while !shared.stop.load(Ordering::Acquire) {
+                thread::sleep(TASK_POLL);
+                if shared.active.load(Ordering::Acquire) == 0 {
+                    // Nobody to tell; a device asks for tasks when it opens them.
+                    last = None;
+                    continue;
+                }
+                let frame = tasks(&shared);
+                if frame["available"] != true {
+                    continue;
+                }
+                let mut stable = frame.clone();
+                stable["as_of"] = Value::Null;
+                let fingerprint = stable.to_string();
+                if last
+                    .replace(fingerprint.clone())
+                    .is_some_and(|last| last != fingerprint)
+                {
+                    shared.hub.lock().emit(frame);
+                    shared.hub.changed.notify_all();
+                }
+            }
+        })?;
+    Ok(())
 }
 
 fn serve(listener: TcpListener, shared: Arc<Shared>) -> Result<()> {
