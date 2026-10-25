@@ -528,6 +528,18 @@ test("recolors the app from Settings and keeps the choice", async ({ page }) => 
   expect(await accent()).toBe(original);
 });
 
+test("shows a task's notes and edits them", async ({ page }) => {
+  await open(page, "#/tasks");
+  const trip = page.locator(".task", { hasText: "Plan the trip" });
+  await expect(trip.locator(".task__notes")).toHaveText(/Flights for 13–17 Mar\s+- Hotel near the venue/);
+  await trip.locator(".task__body").click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByLabel("Notes")).toHaveValue("- Flights for 13–17 Mar\n- Hotel near the venue\n- Book the museum tour");
+  await dialog.getByLabel("Notes").fill("- Flights booked\n- Hotel near the venue\n");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(trip.locator(".task__notes")).toHaveText(/Flights booked\s+- Hotel near the venue$/);
+});
+
 test("switches between light and dark", async ({ page }) => {
   await open(page, "#/settings");
   await page.getByRole("radio", { name: /Light/ }).click();

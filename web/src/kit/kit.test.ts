@@ -481,7 +481,17 @@ describe("projects and mentions", () => {
     expect(replyEffects).toHaveLength(1);
   });
 
-  const task = (id: string, title: string, projectIds: string[] = [], status: PersonalTask["status"] = "open"): PersonalTask => ({ id, hash: "h", title, status, priority: "normal", projectIds });
+  const task = (id: string, title: string, projectIds: string[] = [], status: PersonalTask["status"] = "open"): PersonalTask => ({ id, hash: "h", title, details: "", status, priority: "normal", projectIds });
+
+  it("reads task notes and sends them trimmed only when they change", () => {
+    const parsed = parseTaskList({ available: true, timezone: "UTC", tasks: [{ id: "b", hash: "hb", title: "Taxes", details: "- receipts\n- forms" }] });
+    expect(parsed.tasks[0].details).toBe("- receipts\n- forms");
+    const taxes = task("b", "Taxes");
+    expect(changeDetails(taxes, { title: "Taxes", notes: "" }).patch.details).toBeUndefined();
+    expect(changeDetails(taxes, { title: "Taxes", notes: "- receipts\n- forms\n" }).patch.details).toBe("- receipts\n- forms");
+    expect(changeDetails({ ...taxes, details: "- receipts" }, { title: "Taxes", notes: " " }).patch.details).toBe("");
+    expect(changeDetails(undefined, { title: "New", notes: "" }).patch.details).toBeUndefined();
+  });
 
   it("groups tasks by project with personal first, and counts open ones", () => {
     const list = { available: true, timezone: "UTC", pending: 0, tasks: [task("a", "Leads", ["xdealer"]), task("b", "Milk"), task("c", "Ship", ["muxscope"]), task("d", "Done", ["xdealer"], "done"), task("e", "Ads", ["xdealer"])] };

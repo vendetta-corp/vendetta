@@ -143,7 +143,7 @@ let tasks: J[] = [
   { id: "task-3", hash: "h3", title: "Review the iOS build", status: "in_progress", priority: "normal", project_ids: ["muxscope"], scheduled: { date: day(-2), zone: tasksZone } },
   { id: "task-4", hash: "h4", title: "Call the accountant", status: "open", priority: "urgent", deadline: { instant: new Date(now + 2 * 86_400_000).toISOString(), zone: tasksZone } },
   { id: "task-5", hash: "h5", title: "Read the Bun 2 changelog", status: "open", priority: "low" },
-  { id: "task-6", hash: "h6", title: "Plan the trip", status: "open", priority: "normal", snoozed_until: new Date(now + 3 * 86_400_000).toISOString() },
+  { id: "task-6", hash: "h6", title: "Plan the trip", details: "- Flights for 13–17 Mar\n- Hotel near the venue\n- Book the museum tour", status: "open", priority: "normal", snoozed_until: new Date(now + 3 * 86_400_000).toISOString() },
 ];
 
 let schedules: J[] = [
