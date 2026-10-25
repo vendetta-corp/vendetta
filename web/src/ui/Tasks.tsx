@@ -451,7 +451,8 @@ export function Tasks({ project }: { project?: string }) {
   // Completed here this session, kept visible so they can be reopened.
   const [finished, setFinished] = useState<PersonalTask[]>([]);
   useEffect(() => {
-    if (online) store.refreshTasks();
+    // Reconnects already reread the list.
+    if (online && !store.tasksLoading) store.refreshTasks();
   }, [online]);
   useEffect(() => {
     const sync = () => setCalendar(readLocal("tasksCalendar", false));

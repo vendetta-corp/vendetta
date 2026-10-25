@@ -218,7 +218,7 @@ function MentionPicker({ term, active, setActive, pick }: { term: string; active
   useEffect(() => {
     // Chats' conversation keys come from history; tasks from the hub.
     if (!store.history) store.refreshHistory();
-    if (!store.tasks && personalHub) store.refreshTasks();
+    if (!store.tasks && !store.tasksLoading && personalHub) store.refreshTasks();
   }, [personalHub]);
   const matches = mentionMatchesFor(term);
   const list = useRef<HTMLUListElement>(null);

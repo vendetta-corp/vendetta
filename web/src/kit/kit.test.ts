@@ -445,6 +445,18 @@ describe("tasks and schedules", () => {
 });
 
 describe("projects and mentions", () => {
+  it("applies the server's task change events once, and replies always", () => {
+    const state = { ...chat.emptyState(), seq: 5 };
+    const frame = { type: "tasks", available: true, timezone: "UTC", tasks: [{ id: "x", hash: "h", title: "Call" }] };
+    const [next, effects] = chat.apply(state, { ...frame, seq: 6 });
+    expect(next.seq).toBe(6);
+    expect(effects).toHaveLength(1);
+    expect(chat.apply(next, { ...frame, seq: 6 })[1]).toEqual([]);
+    const [replied, replyEffects] = chat.apply(next, frame);
+    expect(replied.seq).toBe(6);
+    expect(replyEffects).toHaveLength(1);
+  });
+
   const task = (id: string, title: string, projectIds: string[] = [], status: PersonalTask["status"] = "open"): PersonalTask => ({ id, hash: "h", title, status, priority: "normal", projectIds });
 
   it("groups tasks by project with personal first, and counts open ones", () => {

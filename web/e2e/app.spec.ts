@@ -464,6 +464,15 @@ test("mentions agents and tasks with @ and sends their references", async ({ pag
   await expect(sent).toContainText("@Renew the domain: personal hub task task-1 in project acme-art.shop");
 });
 
+test("shows project task counts at once and follows task changes from elsewhere", async ({ page }) => {
+  await open(page);
+  await expect(page.getByRole("link", { name: "acme-art.shop tasks, 1" })).toBeVisible();
+  await fetch(`${MOCK}/hub-task`);
+  await expect(page.getByRole("link", { name: "acme-art.shop tasks, 2" })).toBeVisible();
+  await page.getByRole("link", { name: "acme-art.shop tasks, 2" }).click();
+  await expect(page.locator(".task", { hasText: "Answer the supplier" })).toBeVisible();
+});
+
 test("switches between light and dark", async ({ page }) => {
   await open(page, "#/settings");
   await page.getByRole("radio", { name: /Light/ }).click();

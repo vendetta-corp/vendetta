@@ -432,8 +432,8 @@ export function Sidebar() {
   useEffect(() => {
     // Project headers show task and schedule buttons when a project has any.
     if (!online) return;
-    if (!store.schedules) store.refreshSchedules();
-    if (!store.tasks && personalHub) store.refreshTasks();
+    if (!store.schedules && !store.schedulesLoading) store.refreshSchedules();
+    if (!store.tasks && !store.tasksLoading && personalHub) store.refreshTasks();
   }, [online, personalHub]);
   const setTab = (value: Tab) => {
     setTabState(value);
