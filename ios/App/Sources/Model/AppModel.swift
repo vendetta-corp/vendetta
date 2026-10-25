@@ -9,6 +9,8 @@ enum Route: Hashable {
     case topic(String?)
     case tasks
     case schedules
+    /// The schedules that run in one project.
+    case projectSchedules(String)
     case schedule(String)
     case settings
 
@@ -19,6 +21,7 @@ enum Route: Hashable {
         case .topic(nil): return "root"
         case .tasks: return "tasks"
         case .schedules: return "schedules"
+        case .projectSchedules(let project): return "schedules/\(project)"
         case .schedule(let id): return "schedule/\(id)"
         case .settings: return "settings"
         }
@@ -30,6 +33,7 @@ enum Route: Hashable {
         case "topic" where parts.count == 2 && !parts[1].isEmpty: self = .topic(parts[1])
         case "root": self = .topic(nil)
         case "tasks": self = .tasks
+        case "schedules" where parts.count == 2 && !parts[1].isEmpty: self = .projectSchedules(parts[1])
         case "schedules": self = .schedules
         case "schedule" where parts.count == 2 && !parts[1].isEmpty: self = .schedule(parts[1])
         case "settings": self = .settings

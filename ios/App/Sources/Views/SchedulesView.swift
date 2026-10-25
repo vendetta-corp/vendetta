@@ -5,6 +5,8 @@ import SwiftUI
 /// until the owner checks the agent and acknowledges; nothing is retried.
 struct SchedulesView: View {
     @Environment(AppModel.self) private var model
+    /// Only this project's schedules, when set.
+    var project: String? = nil
     @State private var creating = false
     @State private var confirmStart = false
 
@@ -12,10 +14,11 @@ struct SchedulesView: View {
         List {
             if let status = model.schedules {
                 worker(status)
-                let attention = status.schedules.filter(\.recoveryNeeded)
-                let active = status.schedules.filter { !$0.recoveryNeeded && $0.enabled && !$0.consumed }
-                let off = status.schedules.filter { !$0.recoveryNeeded && (!$0.enabled || $0.consumed) }
-                if status.schedules.isEmpty {
+                let schedules = status.schedules.filter { project == nil || $0.tmuxSession == project }
+                let attention = schedules.filter(\.recoveryNeeded)
+                let active = schedules.filter { !$0.recoveryNeeded && $0.enabled && !$0.consumed }
+                let off = schedules.filter { !$0.recoveryNeeded && (!$0.enabled || $0.consumed) }
+                if schedules.isEmpty {
                     ContentUnavailableView {
                         Label("No Schedules", systemImage: "calendar.badge.clock")
                     } description: {
@@ -47,7 +50,7 @@ struct SchedulesView: View {
                 ProgressView().frame(maxWidth: .infinity)
             }
         }
-        .navigationTitle("Schedules")
+        .navigationTitle(project ?? "Schedules")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button {
