@@ -471,3 +471,15 @@ test("a page's reply from full size closes it and replaces the draft", async ({ 
   await expect(page.locator("dialog[open]")).toHaveCount(0);
   await expect(page.getByLabel("Message", { exact: true })).toHaveValue("Use the top right anchor");
 });
+
+test("opens the chat a notification names by conversation hash", async ({ page }) => {
+  await open(page, "#/tasks");
+  const hash = await page.evaluate(async () => {
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("k-t4"));
+    return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("").slice(0, 32);
+  });
+  await page.evaluate((h) => (location.hash = `#/conversation/${h}`), hash);
+  await expect(page).toHaveURL(/#\/topic\/t4$/);
+  await page.evaluate(() => (location.hash = "#/conversation/" + "0".repeat(32)));
+  await expect(page.locator(".toast")).toHaveText("That conversation is no longer in Muxscope’s history");
+});
