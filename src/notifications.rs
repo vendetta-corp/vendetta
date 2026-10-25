@@ -53,6 +53,9 @@ pub struct Ntfy {
     pub url: String,
     #[serde(default)]
     pub token_env: Option<String>,
+    /// Tapping an alert opens its chat in the Muxscope app.
+    #[serde(default)]
+    pub app_links: bool,
 }
 
 #[derive(clap::Subcommand)]
@@ -214,6 +217,7 @@ pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
             dispatcher.test(Message {
                 title: "Muxscope · Test notification".into(),
                 body: "Notification delivery is working.".into(),
+                chat: None,
             })?;
             println!("Notification test delivered through all configured backends");
             Ok(())
@@ -776,6 +780,8 @@ impl Scanner {
 struct Message {
     title: String,
     body: String,
+    /// The conversation's app link hash; the key itself never leaves the machine.
+    chat: Option<String>,
 }
 
 impl Message {
@@ -813,9 +819,17 @@ impl Message {
             body.push('\n');
             body.push_str(settings.label.trim());
         }
+        let key = muxscope_protocol::conversation_key(
+            &entry.boot,
+            &entry.provider,
+            entry.pid,
+            &entry.process_start,
+            &entry.session_id,
+        );
         Some(Self {
             title: format!("Muxscope · {provider} {event}"),
             body,
+            chat: Some(chat_link(&key)),
         })
     }
 }
@@ -828,6 +842,7 @@ enum Backend {
         executable: PathBuf,
         url: String,
         token: Option<String>,
+        app_links: bool,
     },
 }
 
@@ -843,6 +858,15 @@ fn executable(name: &str) -> Result<PathBuf> {
                 "Notification backend requires {name} on PATH; install it or disable that backend"
             )
         })
+}
+
+/// The first 128 bits of SHA-256 over a conversation key, as the app matches it.
+fn chat_link(key: &str) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(key.as_bytes())[..16]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 fn curl_quote(value: &str) -> String {
@@ -870,6 +894,7 @@ impl Backend {
                 executable: executable("curl")?,
                 url: ntfy.url.clone(),
                 token,
+                app_links: ntfy.app_links,
             });
         }
         Ok(backends)
@@ -904,9 +929,11 @@ impl Backend {
                 executable,
                 url,
                 token,
+                app_links,
             } => {
                 let mut process = Process::new(executable);
-                // -q MUST be first: never read ~/.curlrc. No -L, actions, or click targets.
+                // -q MUST be first: never read ~/.curlrc. No -L or actions; the only
+                // click target is the opt-in app link, a hex hash under muxscope://.
                 process.args([
                     "-q",
                     "--config",
@@ -938,6 +965,11 @@ impl Backend {
                     curl_quote(&message.title),
                     curl_quote(&message.body)
                 );
+                if let Some(chat) = message.chat.as_ref().filter(|_| *app_links) {
+                    input.push_str(&format!(
+                        "header = \"Click: muxscope://conversation/{chat}\"\n"
+                    ));
+                }
                 if let Some(token) = token {
                     input.push_str(&format!(
                         "header = \"Authorization: Bearer {}\"\n",
@@ -1332,6 +1364,33 @@ mod tests {
     }
 
     #[test]
+    fn app_links_name_the_conversation_by_hash_alone() {
+        let mut event = entry(Some(Activity::Completed), 1001);
+        event.session_id = "019a-session".into();
+        let chat = Message::from_entry(&event, &Settings::default())
+            .unwrap()
+            .chat
+            .unwrap();
+        assert_eq!(chat.len(), 32);
+        assert!(
+            chat.bytes()
+                .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+        );
+        assert_eq!(
+            chat,
+            chat_link("muxscope:conversation:v1/5:codex/12:019a-session")
+        );
+        event.pid += 1;
+        assert_eq!(
+            Message::from_entry(&event, &Settings::default())
+                .unwrap()
+                .chat,
+            Some(chat),
+            "a conversation keeps its link across processes"
+        );
+    }
+
+    #[test]
     fn endpoint_and_token_validation_reject_injection_and_remote_plaintext() {
         for url in [
             "https://ntfy.sh/topic",
@@ -1376,6 +1435,7 @@ mod tests {
             message: Arc::new(Message {
                 title: "Test".into(),
                 body: "Test".into(),
+                chat: None,
             }),
             deadline,
             completion: None,

@@ -453,6 +453,7 @@ label = ""            # optional machine name shown in each alert
 [notifications.ntfy]  # optional phone delivery
 url = "https://ntfy.example.com/my-protected-topic"
 token_env = "MUXSCOPE_NTFY_TOKEN" # names the variable, not the secret
+app_links = false     # tapping opens the chat in the Muxscope app
 ```
 
 ```sh
