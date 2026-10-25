@@ -13,6 +13,8 @@ public struct HistoryEntry: Equatable, Sendable, Identifiable {
     public var updated: Date
     /// The app chat of this conversation, when it has one.
     public var topic: String?
+    /// Muxscope's identity for the conversation, which notification links hash.
+    public var conversationKey: String
 
     public init?(json: JSON) {
         guard let id = json["id"].string else { return nil }
@@ -27,6 +29,7 @@ public struct HistoryEntry: Equatable, Sendable, Identifiable {
         state = exited ? .exited : AgentState(rawValue: json["state"].string ?? "") ?? .unknown
         updated = Date(timeIntervalSince1970: (json["updated_ms"].number ?? 0) / 1000)
         topic = json["topic"].string
+        conversationKey = json["conversation_key"].string ?? ""
     }
 
     /// Live first, by activity like the TUI's history, then exited newest first.

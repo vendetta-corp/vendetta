@@ -243,7 +243,7 @@ final class PlannerTests: XCTestCase {
     func testHistoryListsLiveFirstThenExitedNewestFirst() {
         let entries = HistoryEntry.list([
             "entries": [
-                ["id": "h1", "title": "✳ Personal coach", "provider": "claude", "project": "coach", "exited": true, "updated_ms": 3000, "topic": "t9"],
+                ["id": "h1", "title": "✳ Personal coach", "provider": "claude", "project": "coach", "exited": true, "updated_ms": 3000, "topic": "t9", "conversation_key": "muxscope:conversation:v1/6:claude/3:abc"],
                 ["id": "h2", "title": "Refactor", "provider": "omp", "project": "mux", "exited": false, "state": "idle", "updated_ms": 5000],
                 ["id": "h3", "title": "", "provider": "codex", "project": "mux", "exited": false, "state": "running", "updated_ms": 1000],
                 ["id": "h4", "title": "Old", "provider": "omp", "tmux_session": "shop", "exited": true, "updated_ms": 1000],
@@ -253,6 +253,8 @@ final class PlannerTests: XCTestCase {
         XCTAssertEqual(entries[2].title, "Personal coach", "terminal markers dropped")
         XCTAssertEqual(entries[2].state, .exited)
         XCTAssertEqual(entries[2].topic, "t9")
+        XCTAssertEqual(entries[2].conversationKey, "muxscope:conversation:v1/6:claude/3:abc")
+        XCTAssertEqual(entries[3].conversationKey, "")
         XCTAssertEqual(entries[0].title, "Codex")
         XCTAssertEqual(entries[3].project, "shop")
         XCTAssertTrue(entries[2].matches("coach"))

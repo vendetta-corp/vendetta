@@ -623,6 +623,23 @@ final class AppModel {
         }
     }
 
+    /// Opens the chat a notification names by `muxscope://conversation/<hash>`:
+    /// the first 32 hex digits of SHA-256 over its conversation key.
+    func openConversation(_ hash: String) async {
+        let hash = hash.lowercased()
+        guard hash.count == 32, hash.allSatisfy(\.isHexDigit) else { return }
+        for _ in 0..<60 where !isOnline {
+            try? await Task.sleep(nanoseconds: 250_000_000)
+        }
+        await refreshHistory()
+        let entry = history.first { !$0.conversationKey.isEmpty && SHA256Hex.of($0.conversationKey).prefix(32) == hash }
+        if let topic = entry?.topic, state.topics[topic] != nil {
+            show(.topic(topic))
+        } else {
+            toast = .init(text: entry == nil ? "That conversation is no longer in Muxscope's history" : "That conversation has no chat in the app", isError: true)
+        }
+    }
+
     func refreshProjects() async {
         if case .done(let value) = await request("agents", "projects") {
             projects = ProjectSession.list(value)
