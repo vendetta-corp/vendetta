@@ -375,13 +375,13 @@ struct AudioBubble: View {
                     }
                 } label: {
                     ZStack {
-                        Circle().fill(owner ? Color.white : Color.accentColor)
+                        Circle().fill(owner ? Color.white : Color.app)
                         if url == nil && !finished {
-                            ProgressView().controlSize(.small).tint(owner ? .accentColor : .white)
+                            ProgressView().controlSize(.small).tint(owner ? .app : .white)
                         } else {
                             Image(systemName: playing ? "pause.fill" : "play.fill")
                                 .font(.system(size: button * 0.4, weight: .bold))
-                                .foregroundStyle(owner ? Color.accentColor : Color.white)
+                                .foregroundStyle(owner ? Color.app : Color.white)
                                 .offset(x: playing ? 0 : 1.5)
                                 .contentTransition(.symbolEffect(.replace))
                         }
@@ -434,7 +434,7 @@ struct VoiceWaveform: View {
 
     var body: some View {
         let heights = heights
-        let base = owner ? Color.white : Color.accentColor
+        let base = owner ? Color.white : Color.app
         Canvas { context, size in
             let step = size.width / CGFloat(heights.count)
             let width = max(2, step * 0.55)

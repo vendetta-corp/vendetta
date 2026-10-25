@@ -1,5 +1,14 @@
 import Foundation
 
+extension Message {
+    /// An owner prompt from transcript history that still carries the file
+    /// delivery notes Muxscope adds for agents, as older servers sent it.
+    var isDeliveryFraming: Bool {
+        isHistory && from == .owner
+            && text.contains("Messaging photo delivered as a private local image file")
+    }
+}
+
 public enum AgentState: String, Codable, Sendable, CaseIterable {
     case running, idle, question, approval, unknown, exited
 

@@ -14,8 +14,10 @@
 		175179C3C60540C53C04F5EA /* Media.swift in Sources */ = {isa = PBXBuildFile; fileRef = 46AFF7C462168BABA2843C9E /* Media.swift */; };
 		265E789F377AFA10B201426F /* Composer.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5E51705F9DE86B6C1FFCC0E /* Composer.swift */; };
 		296A855FD57D4640C591C3CD /* ChatView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 07DA5A796A5398430F004D60 /* ChatView.swift */; };
+		3ABAB9D0C58C47AB280D9281 /* ProjectView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B296681346AA7BA5A7560838 /* ProjectView.swift */; };
 		444EDC4610AA1D2D2900127F /* HomeViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0231F6BEC21BF94DA4D8434 /* HomeViews.swift */; };
 		4EB89989D065FCDBC8F2D5B0 /* TopicListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC56923ECE9202866D0A11B2 /* TopicListView.swift */; };
+		54C76DE2E76098C26335CEE1 /* Accent.swift in Sources */ = {isa = PBXBuildFile; fileRef = EAE13AC499B1CAECEC4FE969 /* Accent.swift */; };
 		92D6983C83D0E239B66DB3B4 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 77AF0E3A3CA47F661DB315C9 /* Theme.swift */; };
 		9387C8E7F340C89774B3D035 /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8896837EDC557B6434599A82 /* RootView.swift */; };
 		A1963802716EA2B45EEA6F7E /* PageViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D00547046B8ED7E12A7F0F9 /* PageViews.swift */; };
@@ -73,11 +75,13 @@
 		A22EA8D1B019467094777513 /* Speech.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Speech.swift; sourceTree = "<group>"; };
 		A9F0BC58C5DA41571E5F50A1 /* QuestionCardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuestionCardView.swift; sourceTree = "<group>"; };
 		B18BDE941713A45EFF480E3B /* PairingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairingView.swift; sourceTree = "<group>"; };
+		B296681346AA7BA5A7560838 /* ProjectView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectView.swift; sourceTree = "<group>"; };
 		B5E51705F9DE86B6C1FFCC0E /* Composer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Composer.swift; sourceTree = "<group>"; };
 		C4BA27D4894FB2EB9AC2C2FD /* MarkdownView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkdownView.swift; sourceTree = "<group>"; };
 		CC56923ECE9202866D0A11B2 /* TopicListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TopicListView.swift; sourceTree = "<group>"; };
 		CF13CEA12F9642022B693B8C /* MessageRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MessageRow.swift; sourceTree = "<group>"; };
 		E86769D60DE221BCED5C0FAB /* MediaViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaViews.swift; sourceTree = "<group>"; };
+		EAE13AC499B1CAECEC4FE969 /* Accent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Accent.swift; sourceTree = "<group>"; };
 		F0231F6BEC21BF94DA4D8434 /* HomeViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeViews.swift; sourceTree = "<group>"; };
 		FCBB5BD7F51918AAC8BC4D0C /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -124,6 +128,7 @@
 		5F1338A20E0D85CED6BBDA39 /* Views */ = {
 			isa = PBXGroup;
 			children = (
+				EAE13AC499B1CAECEC4FE969 /* Accent.swift */,
 				07DA5A796A5398430F004D60 /* ChatView.swift */,
 				B5E51705F9DE86B6C1FFCC0E /* Composer.swift */,
 				F0231F6BEC21BF94DA4D8434 /* HomeViews.swift */,
@@ -132,6 +137,7 @@
 				CF13CEA12F9642022B693B8C /* MessageRow.swift */,
 				8D00547046B8ED7E12A7F0F9 /* PageViews.swift */,
 				B18BDE941713A45EFF480E3B /* PairingView.swift */,
+				B296681346AA7BA5A7560838 /* ProjectView.swift */,
 				A9F0BC58C5DA41571E5F50A1 /* QuestionCardView.swift */,
 				8896837EDC557B6434599A82 /* RootView.swift */,
 				8BB234EE78110DE86A8B0099 /* SchedulesView.swift */,
@@ -316,6 +322,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				54C76DE2E76098C26335CEE1 /* Accent.swift in Sources */,
 				143B8722C295D6DDB59A3B60 /* AppModel.swift in Sources */,
 				296A855FD57D4640C591C3CD /* ChatView.swift in Sources */,
 				265E789F377AFA10B201426F /* Composer.swift in Sources */,
@@ -327,6 +334,7 @@
 				A6F86ACEA11D03E96ADE0C35 /* MuxscopeApp.swift in Sources */,
 				A1963802716EA2B45EEA6F7E /* PageViews.swift in Sources */,
 				E83A951DEA1E8E270485E6C9 /* PairingView.swift in Sources */,
+				3ABAB9D0C58C47AB280D9281 /* ProjectView.swift in Sources */,
 				C2A8E0E559BF54D558E7140E /* QuestionCardView.swift in Sources */,
 				9387C8E7F340C89774B3D035 /* RootView.swift in Sources */,
 				F0ED8603FA8E0F68E7C72933 /* SchedulesView.swift in Sources */,

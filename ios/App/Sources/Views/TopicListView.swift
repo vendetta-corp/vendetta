@@ -12,6 +12,11 @@ struct TopicListView: View {
     @State private var resuming: HistoryEntry?
     /// Collapsed project names, one per line, remembered across launches.
     @AppStorage("collapsedProjects") private var collapsedRaw = ""
+    /// Chats of exited agents show too; searching always finds them.
+    @AppStorage(TopicListView.showExitedKey) private var showExited = false
+    static let showExitedKey = "showExited"
+    /// Chats a project shows here before "See all".
+    static let projectLimit = 5
 
     struct NewAgentTarget: Identifiable {
         var project: String?
@@ -70,7 +75,7 @@ struct TopicListView: View {
         let state = model.state
         let searching = query.trimmingCharacters(in: .whitespaces).count >= 2
         let titles = !searching || scope != .messages
-        let tree = model.pins.arrange(state.tree(filter: titles ? query : ""))
+        let tree = model.pins.arrange(state.tree(filter: titles ? query : "", exited: showExited || searching))
         if searching && scope != .titles {
             let hits = state.search(query)
             if !hits.isEmpty {
@@ -103,8 +108,18 @@ struct TopicListView: View {
                 let folded = query.isEmpty && collapsed.contains(section.title)
                 Section {
                     if !folded {
-                        ForEach(section.topics) { topic in
+                        let limit = searching ? section.topics.count : Self.projectLimit
+                        ForEach(section.topics.prefix(limit)) { topic in
                             chatRow(topic, in: section)
+                        }
+                        if section.topics.count > limit {
+                            RouteLink(route: .project(section.title)) {
+                                Label("See all \(section.topics.count) agents", systemImage: "rectangle.stack")
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(.tint)
+                                    .frame(minHeight: 36)
+                            }
+                            .accessibilityIdentifier("project-all-\(section.title)")
                         }
                     }
                 } header: {
@@ -113,12 +128,25 @@ struct TopicListView: View {
                             Haptics.select()
                             withAnimation(.snappy) { toggle(section.title) }
                         } label: {
+                            Image(systemName: "chevron.down")
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(.secondary)
+                                .rotationEffect(.degrees(folded ? -90 : 0))
+                                .frame(minWidth: 28, minHeight: 36)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(folded ? "Show \(section.title)'s agents" : "Hide \(section.title)'s agents")
+                        Button {
+                            Haptics.select()
+                            model.show(.project(section.title))
+                        } label: {
                             ProjectHeader(
-                                section: section, state: state, collapsed: folded,
+                                section: section, state: state, chevron: false,
                                 pinned: model.pins.pinned(project: section.title))
                         }
                         .buttonStyle(.plain)
-                        .accessibilityHint(folded ? "Shows this project's agents" : "Hides this project's agents")
+                        .accessibilityHint("Opens the project with all its agents")
                         let todos = model.tasks?.count(in: section.title) ?? 0
                         if todos > 0 {
                             Button {
@@ -155,6 +183,9 @@ struct TopicListView: View {
                         }
                     }
                     .contextMenu {
+                        Button { model.show(.project(section.title)) } label: {
+                            Label("Open Project", systemImage: "folder")
+                        }
                         Button {
                             model.updatePins { $0.toggle(project: section.title) }
                         } label: {
@@ -172,6 +203,23 @@ struct TopicListView: View {
                     }
                 }
             }
+        }
+        let exitedCount = state.topics.values.filter { $0.state == .exited && !$0.master }.count
+        if titles && !searching && exitedCount > 0 {
+            Button {
+                Haptics.select()
+                withAnimation(.snappy) { showExited.toggle() }
+            } label: {
+                Label(
+                    showExited ? "Hide exited agents" : "Show \(exitedCount) exited agent\(exitedCount == 1 ? "" : "s")",
+                    systemImage: showExited ? "eye.slash" : "eye")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, minHeight: 36)
+            }
+            .buttonStyle(.plain)
+            .listRowSeparator(.hidden)
+            .accessibilityIdentifier("toggle-exited")
         }
         if searching {
             // Exited conversations are found here too, ready to resume.
@@ -203,43 +251,7 @@ struct TopicListView: View {
     }
 
     private func chatRow(_ topic: Topic, in section: TreeSection) -> some View {
-        let pinned = model.pins.pinned(chat: topic.id)
-        return RouteLink(route: .topic(topic.id)) {
-            TopicRow(topic: topic, title: topic.title(in: section.title), pinned: pinned)
-        }
-        .accessibilityIdentifier("topic-\(topic.id)")
-        .swipeActions(edge: .leading) {
-            Button {
-                model.updatePins { $0.toggle(chat: topic.id) }
-            } label: {
-                pinned ? Label("Unpin", systemImage: "pin.slash.fill") : Label("Pin", systemImage: "pin.fill")
-            }
-            .tint(.orange)
-            if model.state.unread(topic.id) > 0 {
-                Button {
-                    model.markRead(topic.id)
-                } label: {
-                    Label("Read", systemImage: "envelope.open")
-                }
-                .tint(.blue)
-            }
-        }
-        .swipeActions(edge: .trailing) {
-            if topic.state != .exited {
-                Button(role: .destructive) { stopping = topic } label: { Label("Stop", systemImage: "stop.circle") }
-            }
-        }
-        .contextMenu {
-            Button { model.updatePins { $0.toggle(chat: topic.id) } } label: {
-                pinned ? Label("Unpin", systemImage: "pin.slash") : Label("Pin", systemImage: "pin")
-            }
-            QuickActions(topic: topic.id, state: topic.state)
-            if topic.state != .exited {
-                Button(role: .destructive) { stopping = topic } label: { Label("Stop Agent", systemImage: "stop.circle") }
-            }
-        } preview: {
-            ChatPreview(topic: topic.id).environment(model)
-        }
+        ChatListRow(topic: topic, title: topic.title(in: section.title)) { stopping = $0 }
     }
 
     private var collapsed: Set<String> {
@@ -256,6 +268,7 @@ struct TopicListView: View {
 /// Search, title, tabs, toolbar, and refresh for the home screen.
 struct TopicListChrome: ViewModifier {
     @Environment(AppModel.self) private var model
+    @AppStorage(TopicListView.showExitedKey) private var showExited = false
     @Binding var query: String
     @Binding var scope: SearchScope
     @Binding var tab: HomeTab
@@ -282,6 +295,7 @@ struct TopicListChrome: ViewModifier {
             ToolbarItem(placement: .topBarLeading) {
                 Menu {
                     Button { model.show(.schedules) } label: { Label("Schedules", systemImage: "calendar.badge.clock") }
+                    Toggle(isOn: $showExited) { Label("Show Exited Agents", systemImage: "eye") }
                     Button(action: editPins) { Label("Edit Pins", systemImage: "pin") }
                 } label: {
                     Image(systemName: "ellipsis.circle")
@@ -397,6 +411,55 @@ struct DraftPreview: View {
 }
 
 /// Pushes on the phone; on wide screens, shows the route in the detail column.
+/// A chat in a list: opens it; swipe left to pin or stop, right to mark read.
+struct ChatListRow: View {
+    @Environment(AppModel.self) private var model
+    var topic: Topic
+    var title: String
+    var stop: (Topic) -> Void
+
+    var body: some View {
+        let pinned = model.pins.pinned(chat: topic.id)
+        RouteLink(route: .topic(topic.id)) {
+            TopicRow(topic: topic, title: title, pinned: pinned)
+        }
+        .accessibilityIdentifier("topic-\(topic.id)")
+        .swipeActions(edge: .leading) {
+            if model.state.unread(topic.id) > 0 {
+                Button {
+                    model.markRead(topic.id)
+                } label: {
+                    Label("Read", systemImage: "envelope.open")
+                }
+                .tint(.blue)
+            }
+        }
+        .swipeActions(edge: .trailing) {
+            if topic.state != .exited {
+                Button(role: .destructive) { stop(topic) } label: { Label("Stop", systemImage: "stop.circle") }
+            }
+            Button {
+                Haptics.select()
+                model.updatePins { $0.toggle(chat: topic.id) }
+            } label: {
+                pinned ? Label("Unpin", systemImage: "pin.slash.fill") : Label("Pin", systemImage: "pin.fill")
+            }
+            .tint(.orange)
+        }
+        .contextMenu {
+            Button { model.updatePins { $0.toggle(chat: topic.id) } } label: {
+                pinned ? Label("Unpin", systemImage: "pin.slash") : Label("Pin", systemImage: "pin")
+            }
+            QuickActions(topic: topic.id, state: topic.state)
+            if topic.state != .exited {
+                Button(role: .destructive) { stop(topic) } label: { Label("Stop Agent", systemImage: "stop.circle") }
+            }
+        } preview: {
+            ChatPreview(topic: topic.id).environment(model)
+        }
+    }
+}
+
 struct RouteLink<Label: View>: View {
     @Environment(AppModel.self) private var model
     let route: Route
@@ -418,7 +481,7 @@ struct RouteLink<Label: View>: View {
             .buttonStyle(.plain)
             .listRowBackground(
                 highlight
-                    ? (selected ? Color.accentColor.opacity(0.18) : Color(uiColor: .secondarySystemGroupedBackground))
+                    ? (selected ? Color.app.opacity(0.18) : Color(uiColor: .secondarySystemGroupedBackground))
                     : Color.clear)
             .accessibilityAddTraits(selected ? .isSelected : [])
         } else {
@@ -453,14 +516,18 @@ struct ProjectHeader: View {
     var section: TreeSection
     var state: ChatState
     var collapsed = false
+    /// Whether the header draws its own fold chevron.
+    var chevron = true
     var pinned = false
 
     var body: some View {
         AdaptiveStack(spacing: 6) {
-            Image(systemName: "chevron.down")
-                .font(.caption.weight(.bold))
-                .foregroundStyle(.secondary)
-                .rotationEffect(.degrees(collapsed ? -90 : 0))
+            if chevron {
+                Image(systemName: "chevron.down")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(.secondary)
+                    .rotationEffect(.degrees(collapsed ? -90 : 0))
+            }
             if pinned {
                 Image(systemName: "pin.fill").font(.caption2).foregroundStyle(.orange)
                     .accessibilityLabel("Pinned")
@@ -583,7 +650,7 @@ struct UnreadBadge: View {
                 .foregroundStyle(.white)
                 .padding(.horizontal, 7)
                 .padding(.vertical, 3)
-                .background(Color.accentColor, in: Capsule())
+                .background(Color.app, in: Capsule())
                 .contentTransition(.numericText())
                 .accessibilityLabel("\(count) unread")
         }

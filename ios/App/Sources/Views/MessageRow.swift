@@ -121,7 +121,7 @@ struct MessageRow: View {
                 .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .strokeBorder(Color.accentColor.opacity(latest && running ? 0.45 : 0.15), lineWidth: 1)
+                        .strokeBorder(Color.app.opacity(latest && running ? 0.45 : 0.15), lineWidth: 1)
                 )
         } else {
             content
@@ -130,13 +130,13 @@ struct MessageRow: View {
                 .background(
                     owner
                         ? AnyShapeStyle(LinearGradient(
-                            colors: [Color.accentColor.opacity(0.85), Color.accentColor],
+                            colors: [Color.app.opacity(0.85), Color.app],
                             startPoint: .top, endPoint: .bottom))
                         : AnyShapeStyle(Color(uiColor: .secondarySystemBackground)),
                     in: BubbleShape(owner: owner, tail: lastInRun)
                 )
                 .foregroundStyle(owner ? Color.white : Color.primary)
-                .tint(owner ? .white : .accentColor)
+                .tint(owner ? .white : .app)
         }
     }
 
@@ -193,7 +193,7 @@ struct ReplyQuote: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            RoundedRectangle(cornerRadius: 2).fill(Color.accentColor).frame(width: 3)
+            RoundedRectangle(cornerRadius: 2).fill(Color.app).frame(width: 3)
             Text(message.preview.isEmpty ? "Message" : message.preview)
                 .font(.caption)
                 .foregroundStyle(.secondary)

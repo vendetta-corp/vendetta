@@ -89,7 +89,8 @@ public struct ChatState: Codable, Equatable, Sendable {
         seq = try values.decodeIfPresent(UInt64.self, forKey: .seq) ?? 0
         groups = try values.decodeIfPresent([String: ProjectGroup].self, forKey: .groups) ?? [:]
         topics = try values.decodeIfPresent([String: Topic].self, forKey: .topics) ?? [:]
-        messages = try values.decodeIfPresent([String: [Message]].self, forKey: .messages) ?? [:]
+        messages = (try values.decodeIfPresent([String: [Message]].self, forKey: .messages) ?? [:])
+            .mapValues { $0.filter { !$0.isDeliveryFraming } }
         rootRead = try values.decodeIfPresent(UInt64.self, forKey: .rootRead) ?? 0
         personalHub = try values.decodeIfPresent(Bool.self, forKey: .personalHub) ?? false
         narration = try values.decodeIfPresent(Bool.self, forKey: .narration) ?? false
@@ -334,9 +335,16 @@ public struct ChatState: Codable, Equatable, Sendable {
             messages[key] = list.isEmpty ? nil : list
             return
         }
+        if message.isDeliveryFraming { return }
         // Transcript history and live delivery can carry the same message.
         if message.isHistory {
-            if list.contains(where: { !$0.isHistory && Self.sameContent($0, message) }) { return }
+            if list.contains(where: { !$0.isHistory && Self.sameContent($0, message) }) {
+                // A corrected copy of a history message that matches a live one
+                // also retires the earlier copy.
+                list.removeAll { $0.id == message.id && $0.isHistory }
+                messages[key] = list.isEmpty ? nil : list
+                return
+            }
         } else {
             list.removeAll { $0.isHistory && Self.sameContent($0, message) }
         }
@@ -469,10 +477,13 @@ public struct ChatState: Codable, Equatable, Sendable {
         }
     }
 
-    public func tree(filter: String = "") -> Tree {
+    /// Chats by project. Without `exited`, chats of exited agents are left out,
+    /// and so are projects that only have those.
+    public func tree(filter: String = "", exited: Bool = true) -> Tree {
         let query = filter.trimmingCharacters(in: .whitespaces).lowercased()
         let visible = topics.values.filter { topic in
-            query.isEmpty || topic.name.lowercased().contains(query)
+            guard exited || topic.state != .exited || topic.master else { return false }
+            return query.isEmpty || topic.name.lowercased().contains(query)
                 || (topic.group.flatMap { groups[$0]?.name.lowercased().contains(query) } ?? false)
         }
         let master = visible.filter(\.master).max { activity($0) < activity($1) }

@@ -36,6 +36,17 @@ final class ChatStateTests: XCTestCase {
         XCTAssertEqual(state.tree(filter: "cart").sections.map(\.title), ["shop"])
     }
 
+    func testExitedChatsCanBeLeftOut() {
+        var state = loaded()
+        state.topics["t3"]?.state = .exited
+        state.topics["t1"]?.state = .exited
+        XCTAssertEqual(state.tree().sections.flatMap(\.topics).count, 3)
+        let live = state.tree(exited: false)
+        XCTAssertEqual(live.sections.map(\.title), ["muxscope"], "a project with only exited chats goes too")
+        XCTAssertEqual(live.sections[0].topics.map(\.id), ["t2"])
+        XCTAssertEqual(live.master?.id, "tm")
+    }
+
     func testEventsAdvanceSequenceAndIgnoreReplays() {
         var state = loaded()
         let event = #"{"type":"message","seq":6,"message":{"id":"300","topic":"t1","from":"agent","ts":4000,"text":"next"}}"#
@@ -62,6 +73,13 @@ final class ChatStateTests: XCTestCase {
         _ = state.apply(frame(#"{"type":"message","seq":9,"message":{"id":"700","topic":"t1","from":"agent","ts":700,"text":"cart done","history":true}}"#))
         XCTAssertNil(state.find("t1", id: "700"))
         XCTAssertEqual(state.messages["t1"]?.map(\.id), ["100", "400", "600"])
+        // A corrected history copy matching a live message retires its framed twin.
+        _ = state.apply(frame(#"{"type":"message","seq":10,"message":{"id":"800","topic":"t1","from":"owner","ts":800,"text":"Look"}}"#))
+        state.messages["t1"]?.append(Message(id: "900", topic: "t1", from: .owner, ts: 790, text: "Look\nAlbum member 2", history: true))
+        _ = state.apply(frame(#"{"type":"message","seq":11,"message":{"id":"900","topic":"t1","from":"owner","ts":790,"text":"Look","history":true}}"#))
+        XCTAssertNil(state.find("t1", id: "900"))
+        _ = state.apply(frame(#"{"type":"message","seq":12,"message":{"id":"950","topic":"t1","from":"owner","ts":950,"text":"Messaging photo delivered as a private local image file (not a native attachment): x","history":true}}"#))
+        XCTAssertNil(state.find("t1", id: "950"), "delivery notes never show")
     }
 
     func testVoiceTranscriptsDecodePreviewAndSearch() {

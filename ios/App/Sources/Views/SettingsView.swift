@@ -14,7 +14,7 @@ struct SettingsView: View {
                 HStack(spacing: 14) {
                     AgentAvatar(
                         name: "Muxscope", state: nil, symbol: "server.rack",
-                        colors: (Color.accentColor.opacity(0.8), Color.accentColor), size: 48)
+                        colors: (Color.app.opacity(0.8), Color.app), size: 48)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(model.server?.host() ?? "Not paired").font(.headline).lineLimit(1)
                         connection.font(.subheadline)
@@ -40,6 +40,13 @@ struct SettingsView: View {
                     SettingsLabel("Appearance", symbol: "circle.lefthalf.filled", color: .indigo)
                 }
                 .accessibilityIdentifier("appearance")
+            }
+            Section {
+                AccentPicker()
+            } header: {
+                Text("Color")
+            } footer: {
+                Text("Buttons, links, your message bubbles, and highlights.")
             }
             Section {
                 switch notifications {
