@@ -448,6 +448,7 @@ Alerts never send input or approve anything.
 [notifications]
 desktop = true        # needs notify-send and a notification daemon
 include_title = false # opt in: titles may contain private text
+include_reply = false # opt in: finished alerts show the start of the reply
 label = ""            # optional machine name shown in each alert
 
 [notifications.ntfy]  # optional phone delivery

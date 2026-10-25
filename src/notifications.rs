@@ -48,6 +48,8 @@ pub struct Settings {
     pub desktop: bool,
     pub label: String,
     pub include_title: bool,
+    /// Finished-turn alerts show the start of the agent's final reply.
+    pub include_reply: bool,
     pub ntfy: Option<Ntfy>,
 }
 
@@ -578,11 +580,15 @@ fn run(
             transitions.observe(&listing, Instant::now());
         }
         for alert in transitions.due(Instant::now()) {
+            let reply = (settings.include_reply && alert.activity == Activity::Completed)
+                .then(|| latest_reply(&alert.provider, &alert.session, None))
+                .flatten();
             if let Some(message) = Message::from_parts(
                 &alert.provider,
                 alert.activity,
                 &alert.title,
                 &alert.key,
+                reply.as_deref(),
                 &settings,
             ) {
                 dispatcher.enqueue(Arc::new(message), Instant::now() + EXPIRY, None);
@@ -812,6 +818,7 @@ struct Transitions {
 struct Observed {
     process: String,
     provider: String,
+    session: String,
     activity: Activity,
     title: String,
     key: String,
@@ -856,6 +863,7 @@ impl Transitions {
                         Observed {
                             process: process.to_owned(),
                             provider: provider.to_owned(),
+                            session: agent["session_id"].as_str().unwrap_or("").to_owned(),
                             activity,
                             title: agent["title"].as_str().unwrap_or("").to_owned(),
                             key: key.to_owned(),
@@ -918,11 +926,18 @@ impl Message {
             &entry.process_start,
             &entry.session_id,
         );
+        let reply = (settings.include_reply && entry.activity == Some(Activity::Completed))
+            .then(|| {
+                let hint = (!entry.session_file.is_empty()).then(|| Path::new(&entry.session_file));
+                latest_reply(&entry.provider, &entry.session_id, hint)
+            })
+            .flatten();
         Self::from_parts(
             &entry.provider,
             entry.activity?,
             &entry.title,
             &key,
+            reply.as_deref(),
             settings,
         )
     }
@@ -932,6 +947,7 @@ impl Message {
         activity: Activity,
         title: &str,
         key: &str,
+        reply: Option<&str>,
         settings: &Settings,
     ) -> Option<Self> {
         let provider = match Provider::parse(provider)? {
@@ -957,6 +973,12 @@ impl Message {
                     .filter(|character| visible(*character))
                     .take(120),
             );
+        }
+        if let Some(reply) = reply.filter(|_| activity == Activity::Completed) {
+            if !body.is_empty() {
+                body.push('\n');
+            }
+            body.push_str(reply);
         }
         if body.trim().is_empty() {
             body.clear();
@@ -998,6 +1020,43 @@ fn executable(name: &str) -> Result<PathBuf> {
                 "Notification backend requires {name} on PATH; install it or disable that backend"
             )
         })
+}
+
+/// Characters of a final reply an alert shows; ntfy and lock screens show less.
+const REPLY_CHARS: usize = 400;
+
+/// The start of a conversation's newest final reply as one plain paragraph, when
+/// its exact transcript ends with one written in the last few minutes.
+fn latest_reply(provider: &str, session_id: &str, hint: Option<&Path>) -> Option<String> {
+    if session_id.is_empty() {
+        return None;
+    }
+    let entries = crate::mcp_messages::history(provider, session_id, hint, 1, false).ok()??;
+    let last = entries.last().filter(|entry| !entry.owner)?;
+    if chrono::Utc::now().timestamp_millis() - last.ts_ms > 5 * 60 * 1000 {
+        return None;
+    }
+    Some(excerpt(&last.text)).filter(|excerpt| !excerpt.is_empty())
+}
+
+/// Markdown reduced to one plain, visible paragraph of at most REPLY_CHARS.
+fn excerpt(text: &str) -> String {
+    let plain = text
+        .replace("**", "")
+        .replace('`', "")
+        .split_whitespace()
+        .filter(|word| !word.chars().all(|character| character == '#'))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut excerpt: String = plain
+        .chars()
+        .filter(|character| visible(*character))
+        .take(REPLY_CHARS)
+        .collect();
+    if plain.chars().count() > REPLY_CHARS {
+        excerpt.push('…');
+    }
+    excerpt
 }
 
 /// The first 128 bits of SHA-256 over a conversation key, as the app matches it.
@@ -1604,6 +1663,42 @@ mod tests {
             transitions.pending.is_empty(),
             "only launchable providers alert"
         );
+    }
+
+    #[test]
+    fn finished_alerts_show_the_reply_as_plain_text() {
+        assert_eq!(
+            excerpt("## Done\n\n**Fixed** the `alert` path.\u{202e}\n- one\n- two"),
+            "Done Fixed the alert path. - one - two"
+        );
+        let long = excerpt(&"word ".repeat(200));
+        assert_eq!(long.chars().count(), REPLY_CHARS + 1);
+        assert!(long.ends_with('…'));
+        let settings = Settings {
+            include_title: true,
+            include_reply: true,
+            ..Settings::default()
+        };
+        let finished = Message::from_parts(
+            "claude",
+            Activity::Completed,
+            "Refactor",
+            "k",
+            Some("All set."),
+            &settings,
+        )
+        .unwrap();
+        assert_eq!(finished.body, "Refactor\nAll set.");
+        let asked = Message::from_parts(
+            "claude",
+            Activity::Input,
+            "Refactor",
+            "k",
+            Some("All set."),
+            &settings,
+        )
+        .unwrap();
+        assert_eq!(asked.body, "Refactor", "only finished turns carry a reply");
     }
 
     #[test]
