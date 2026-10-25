@@ -87,7 +87,7 @@ provider dialogs: approvals appear only as topic state and a notice.
 ### Tasks
 
 `tasks` lists the personal hub's active tasks with `id`, `hash`, `title`,
-`status`, `priority`, `scheduled`, `deadline`, `snoozed_until`, `next_reminder`,
+`details` (multiline notes), `status`, `priority`, `scheduled`, `deadline`, `snoozed_until`, `next_reminder`,
 `reminder_times`, `project_ids`, and `updated_at`. A vault that cannot be read
 completely replies `available: false`, never a shorter list. While a device is
 connected, the server sends a changed list as a `tasks` event as soon as the
@@ -97,7 +97,8 @@ core reports a vault change, so changes made elsewhere appear without asking.
 `hub_task_mutate`: an edit names the task's current `hash` and conflicts if the
 task changed; a snooze sets `snoozed_until` alone and never moves a deadline.
 `project_ids` lists Muxscope project names (hub project IDs where the hub has
-that project); a task without one is personal.
+that project); a task without one is personal. `details` is plain text up to
+16 KiB; an empty string clears it.
 Reusing a `mutation_id` with the same change returns the first result.
 
 ### Schedules

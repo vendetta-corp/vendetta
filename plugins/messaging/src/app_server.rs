@@ -940,10 +940,11 @@ fn tasks(shared: &Shared) -> Value {
         .and_then(|client| client.call_timeout("hub_projection", json!({}), CALL_TIMEOUT));
     match result {
         Ok(projection) if projection["complete"] == true => {
-            const FIELDS: [&str; 12] = [
+            const FIELDS: [&str; 13] = [
                 "id",
                 "hash",
                 "title",
+                "details",
                 "status",
                 "priority",
                 "scheduled",

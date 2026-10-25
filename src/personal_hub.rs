@@ -145,8 +145,9 @@ pub fn snapshot(config: &Config) -> Result<Value> {
 /// dates so the hub never reads dates out of its words. Edits name the task's
 /// current hash, so a stale view conflicts instead of overwriting.
 pub(crate) fn plugin_mutation(request: &Value) -> Result<Value> {
-    const FIELDS: [&str; 7] = [
+    const FIELDS: [&str; 8] = [
         "title",
+        "details",
         "status",
         "priority",
         "scheduled",
@@ -179,7 +180,7 @@ pub(crate) fn plugin_mutation(request: &Value) -> Result<Value> {
         .context("Task change needs a patch")?;
     ensure!(
         patch.keys().all(|key| FIELDS.contains(&key.as_str())),
-        "Task changes may only edit title, status, priority, dates, snooze, and projects"
+        "Task changes may only edit title, notes, status, priority, dates, snooze, and projects"
     );
     let id = text("id");
     match id {
@@ -204,6 +205,14 @@ pub(crate) fn plugin_mutation(request: &Value) -> Result<Value> {
         ensure!(
             patch.contains_key("scheduled") && patch.contains_key("deadline"),
             "A title change states its dates explicitly"
+        );
+    }
+    if let Some(details) = patch.get("details") {
+        ensure!(
+            details
+                .as_str()
+                .is_some_and(|details| details.len() <= 16 * 1024),
+            "Task notes are up to 16 KiB of text"
         );
     }
     if patch.contains_key("snoozed_until") {
@@ -430,7 +439,11 @@ mod tests {
         edit(json!({"priority":"urgent"})).unwrap();
         edit(json!({"project_ids":["xdealer"]})).unwrap();
         edit(json!({"project_ids":[]})).unwrap();
+        edit(json!({"details":"- one\n- two"})).unwrap();
+        edit(json!({"details":""})).unwrap();
         for patch in [
+            json!({"details":null}),
+            json!({"details":"x".repeat(16 * 1024 + 1)}),
             json!({"project_ids":"xdealer"}),
             json!({"project_ids":[""]}),
             json!({"project_ids":["a\nb"]}),
