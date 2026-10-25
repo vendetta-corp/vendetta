@@ -5,7 +5,7 @@ import * as chat from "../kit/chatState";
 import { displayName } from "../kit/chatState";
 import { type Blob as WireBlob, type Choice, type Message, type MessageKind, isBlank, parseMessage, preview } from "../kit/models";
 import { type SchedulerStatus, parseStatus } from "../kit/schedules";
-import { type HistoryEntry, type Pins, type ProjectSession, parseHistory, parseProjects, uniqueProjects } from "../kit/support";
+import { type HistoryEntry, type Pins, type ProjectSession, conversationHash, parseHistory, parseProjects, uniqueProjects } from "../kit/support";
 import { type TaskChange, type TaskList, changeArgs } from "../kit/tasks";
 import type { VoiceNote } from "./recorder";
 import { type Credentials, type LinkState, Session } from "./session";
@@ -147,9 +147,10 @@ export class AppStore {
       this.changed();
       this.start();
       this.voiceLink();
+      this.conversationLink();
     });
     window.addEventListener("hashchange", () => {
-      if (this.voiceLink()) return;
+      if (this.voiceLink() || this.conversationLink()) return;
       this.route = parseRoute(location.hash);
       this.sendPresence();
       if (this.route.kind === "topic") this.markRead(this.route.topic);
@@ -176,6 +177,31 @@ export class AppStore {
   }
 
   // MARK: Navigation
+
+  /** `#/conversation/<hash>`, as ntfy alerts name a conversation: opens its chat. */
+  conversationLink(): boolean {
+    const match = /^#\/conversation\/([0-9a-fA-F]{32})$/.exec(location.hash);
+    if (!match || !this.hasCredentials) return false;
+    history.replaceState(null, "", "#/" + routePath(this.route));
+    this.openConversation(match[1].toLowerCase());
+    return true;
+  }
+
+  async openConversation(hash: string) {
+    for (let i = 0; i < 60 && !this.isOnline; i++) await new Promise((r) => setTimeout(r, 250));
+    await this.refreshHistory();
+    let topic: string | undefined;
+    let found = false;
+    for (const entry of this.history ?? []) {
+      if (entry.conversationKey && (await conversationHash(entry.conversationKey)) === hash) {
+        found = true;
+        topic = entry.topic;
+        break;
+      }
+    }
+    if (topic && this.state.topics[topic]) this.show({ kind: "topic", topic });
+    else this.showToast(found ? "That conversation has no chat in the app" : "That conversation is no longer in Muxscope’s history", true);
+  }
 
   /** `#/voice` talks to Master from wherever you are; `#/voice/<topic>` opens that chat to talk there. */
   voiceLink(): boolean {

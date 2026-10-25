@@ -4,7 +4,7 @@ import { blocks, speakable } from "./markdown";
 import { type Message, displayed, groupingImages, isStatus, links, parseMessage, parseTopic, preview, topicTitle } from "./models";
 import { choiceRole, planSummary, questionCard, submitsOnPick } from "./question";
 import { describeCron, parseCron, parseRuns, parseStatus } from "./schedules";
-import { Backoff, pairing, parsePairingLink } from "./support";
+import { Backoff, conversationHash, pairing, parseHistory, parsePairingLink } from "./support";
 import { agenda, changeArgs, changeSnooze, ordered, parseTaskList } from "./tasks";
 
 const snapshot = {
@@ -358,6 +358,15 @@ describe("parsing", () => {
   it("finds a message's web links once, in order", () => {
     const message = parseMessage({ id: "1", topic: "t", from: "agent", ts: 0, text: "See [the page](https://ipa.example.dev/a.html) and https://ipa.example.dev/a.html, or https://x.dev/b. Not file:///tmp/c.html" })!;
     expect(links(message)).toEqual(["https://ipa.example.dev/a.html", "https://x.dev/b"]);
+  });
+
+  it("names a conversation the way notifications do", async () => {
+    const [entry] = parseHistory({ entries: [{ id: "h1", title: "✳ Personal coach", provider: "claude", exited: true, topic: "t9", conversation_key: "muxscope:conversation:v1/6:claude/3:abc" }] });
+    expect(entry.conversationKey).toBe("muxscope:conversation:v1/6:claude/3:abc");
+    expect(entry.title).toBe("Personal coach");
+    const hash = await conversationHash(entry.conversationKey);
+    expect(hash).toMatch(/^[0-9a-f]{32}$/);
+    expect(hash).toBe((await conversationHash("muxscope:conversation:v1/6:claude/3:abc")));
   });
 
   it("reads the plan footer", () => {
