@@ -51,6 +51,8 @@ pub enum Event {
     History,
     /// Local deletion requests changed.
     Deletions,
+    /// The personal hub's tasks or captures changed.
+    Tasks,
     /// Events were dropped for this subscriber; reread everything.
     Resync,
 }
@@ -62,6 +64,7 @@ impl Event {
             Self::Transcript { .. } => Topic::Transcripts,
             Self::History => Topic::History,
             Self::Deletions => Topic::Deletions,
+            Self::Tasks => Topic::Tasks,
             Self::Resync => Topic::Resync,
         }
     }
@@ -74,6 +77,7 @@ pub enum Topic {
     Transcripts,
     History,
     Deletions,
+    Tasks,
     Resync,
 }
 

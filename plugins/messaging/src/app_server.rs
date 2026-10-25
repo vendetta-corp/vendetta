@@ -126,20 +126,53 @@ pub(crate) fn start(
     Ok(address)
 }
 
-/// How often connected devices' task lists are checked against the hub.
-const TASK_POLL: Duration = Duration::from_secs(5);
+/// A task list is rechecked this often even without a core event, in case one
+/// was missed while reconnecting.
+const TASK_RECHECK: Duration = Duration::from_secs(60);
 
-/// Sends every connected device the hub's tasks when they change anywhere:
-/// Telegram, Master, another device, or the vault itself.
+/// Sends every connected device the hub's tasks as soon as they change
+/// anywhere: Telegram, Master, another device, or the vault itself. The core
+/// announces vault changes; this reads the list and sends it if it differs.
 fn watch_tasks(shared: Arc<Shared>) -> Result<()> {
     thread::Builder::new()
         .name("app-tasks".into())
         .spawn(move || {
             let mut last: Option<String> = None;
+            let mut events: Option<muxscope_protocol::Client> = None;
+            let mut checked = Instant::now();
             while !shared.stop.load(Ordering::Acquire) {
-                thread::sleep(TASK_POLL);
+                if events
+                    .as_ref()
+                    .is_none_or(muxscope_protocol::Client::closed)
+                {
+                    events = muxscope_protocol::Client::connect(&shared.control, "messaging")
+                        .and_then(|client| {
+                            client.subscribe(&[muxscope_protocol::Topic::Tasks])?;
+                            Ok(client)
+                        })
+                        .ok();
+                    if events.is_none() {
+                        thread::sleep(Duration::from_secs(5));
+                        continue;
+                    }
+                }
+                let changed = match events
+                    .as_ref()
+                    .map(|client| client.next_event(Duration::from_secs(1)))
+                {
+                    Some(Ok(Some(_))) => true,
+                    Some(Ok(None)) => checked.elapsed() >= TASK_RECHECK,
+                    _ => {
+                        events = None;
+                        continue;
+                    }
+                };
+                if !changed {
+                    continue;
+                }
+                checked = Instant::now();
                 if shared.active.load(Ordering::Acquire) == 0 {
-                    // Nobody to tell; a device asks for tasks when it opens them.
+                    // Nobody to tell; a device asks for tasks when it connects.
                     last = None;
                     continue;
                 }
@@ -150,10 +183,8 @@ fn watch_tasks(shared: Arc<Shared>) -> Result<()> {
                 let mut stable = frame.clone();
                 stable["as_of"] = Value::Null;
                 let fingerprint = stable.to_string();
-                if last
-                    .replace(fingerprint.clone())
-                    .is_some_and(|last| last != fingerprint)
-                {
+                if last.as_ref() != Some(&fingerprint) {
+                    last = Some(fingerprint);
                     shared.hub.lock().emit(frame);
                     shared.hub.changed.notify_all();
                 }
