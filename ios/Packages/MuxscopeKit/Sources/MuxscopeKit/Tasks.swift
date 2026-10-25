@@ -124,6 +124,8 @@ public struct PersonalTask: Equatable, Sendable, Identifiable {
     /// The version this view is based on; an edit naming an older one conflicts.
     public var hash: String
     public var title: String
+    /// Multiline notes under the title, such as a list.
+    public var details: String
     public var status: Status
     public var priority: Priority
     public var scheduled: HubTime?
@@ -134,13 +136,14 @@ public struct PersonalTask: Equatable, Sendable, Identifiable {
     public var projectIds: [String]
 
     public init(
-        id: String, hash: String, title: String, status: Status = .open, priority: Priority = .normal,
+        id: String, hash: String, title: String, details: String = "", status: Status = .open, priority: Priority = .normal,
         scheduled: HubTime? = nil, deadline: HubTime? = nil, snoozedUntil: Date? = nil, nextReminder: Date? = nil,
         projectIds: [String] = []
     ) {
         self.id = id
         self.hash = hash
         self.title = title
+        self.details = details
         self.status = status
         self.priority = priority
         self.scheduled = scheduled
@@ -155,7 +158,7 @@ public struct PersonalTask: Equatable, Sendable, Identifiable {
             return nil
         }
         self.init(
-            id: id, hash: hash, title: title,
+            id: id, hash: hash, title: title, details: json["details"].string ?? "",
             status: json["status"].string.flatMap(Status.init) ?? .open,
             priority: json["priority"].string.flatMap(Priority.init) ?? .normal,
             scheduled: HubTime(json: json["scheduled"], zone: zone),
@@ -275,10 +278,10 @@ public struct TaskChange: Equatable, Sendable {
         TaskChange(task: task, patch: ["snoozed_until": date.map { .string(HubTime.stamp($0)) } ?? .null])
     }
 
-    /// A new task, or a task's title and dates. Dates are always explicit, so
-    /// words in the title are never read as dates.
+    /// A new task, or a task's title, notes, and dates. Dates are always
+    /// explicit, so words in the title are never read as dates.
     public static func details(
-        _ task: PersonalTask?, title: String, scheduled: HubTime?, deadline: HubTime?,
+        _ task: PersonalTask?, title: String, notes: String? = nil, scheduled: HubTime?, deadline: HubTime?,
         priority: PersonalTask.Priority? = nil, status: PersonalTask.Status? = nil, projects: [String]? = nil
     ) -> TaskChange {
         var patch: [String: JSON] = [
@@ -286,6 +289,9 @@ public struct TaskChange: Equatable, Sendable {
             "scheduled": scheduled?.json ?? .null,
             "deadline": deadline?.json ?? .null,
         ]
+        if let notes = notes?.trimmingCharacters(in: .whitespacesAndNewlines), notes != (task?.details ?? "") {
+            patch["details"] = .string(notes)
+        }
         if let priority, priority != task?.priority { patch["priority"] = .string(priority.rawValue) }
         if let status, status != task?.status { patch["status"] = .string(status.rawValue) }
         if let projects, projects != (task?.projectIds ?? []) {
