@@ -32,6 +32,9 @@ struct TopicListView: View {
                     rows
                 }
                 .listStyle(.plain)
+                // Project headers sit right on their chats, with no gap between projects.
+                .listSectionSpacing(0)
+                .environment(\.defaultMinListHeaderHeight, 0)
             case .history: HistoryList(query: query, tab: $tab)
             }
         }
@@ -93,6 +96,7 @@ struct TopicListView: View {
                 RouteLink(route: .topic(master.id), highlight: false) {
                     TopicRow(topic: master, title: "Master", icon: "crown.fill", colors: Theme.master)
                 }
+                .listRowInsets(TopicRow.insets)
                 .accessibilityIdentifier("topic-master")
                 .contextMenu {
                     QuickActions(topic: master.id, state: master.state)
@@ -117,8 +121,9 @@ struct TopicListView: View {
                                 Label("See all \(section.topics.count) agents", systemImage: "rectangle.stack")
                                     .font(.subheadline.weight(.medium))
                                     .foregroundStyle(.tint)
-                                    .frame(minHeight: 36)
+                                    .frame(minHeight: 30)
                             }
+                            .listRowInsets(EdgeInsets(top: 2, leading: 16, bottom: 2, trailing: 16))
                             .accessibilityIdentifier("project-all-\(section.title)")
                         }
                     }
@@ -132,7 +137,7 @@ struct TopicListView: View {
                                 .font(.caption.weight(.bold))
                                 .foregroundStyle(.secondary)
                                 .rotationEffect(.degrees(folded ? -90 : 0))
-                                .frame(minWidth: 28, minHeight: 36)
+                                .frame(minWidth: 28, minHeight: 32)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
@@ -182,6 +187,7 @@ struct TopicListView: View {
                             .accessibilityIdentifier("project-schedules-\(section.title)")
                         }
                     }
+                    .listRowInsets(EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 16))
                     .contextMenu {
                         Button { model.show(.project(section.title)) } label: {
                             Label("Open Project", systemImage: "folder")
@@ -423,6 +429,7 @@ struct ChatListRow: View {
         RouteLink(route: .topic(topic.id)) {
             TopicRow(topic: topic, title: title, pinned: pinned)
         }
+        .listRowInsets(TopicRow.insets)
         .accessibilityIdentifier("topic-\(topic.id)")
         .swipeActions(edge: .leading) {
             if model.state.unread(topic.id) > 0 {
@@ -561,6 +568,8 @@ struct TopicRow: View {
     var icon: String?
     var colors: (Color, Color)? = nil
     var pinned = false
+    /// Close to Telegram's rows: the avatar nearly fills the row's height.
+    static let insets = EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16)
 
     var body: some View {
         let latest = model.state.latest(topic.id)
@@ -629,7 +638,6 @@ struct TopicRow: View {
             // Separators start under the text, like Telegram's, not under the avatar.
             .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
         }
-        .padding(.vertical, 6)
         .accessibilityElement(children: .combine)
         .accessibilityValue("\(topic.state.label)\(unread > 0 ? ", \(unread) unread" : "")")
     }
