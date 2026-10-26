@@ -40,6 +40,7 @@ messaging is explicitly configured.
 - `crates/transcription`: portable speech-to-text: bounded audio checks and decoding, one adapter per provider (ChatGPT subscription, codex-lb, ElevenLabs, command), and `Worker`, the client plugins use. The worker serves the configured `[transcription]` to plugins as `transcribe`; messaging voice notes use it.
 - `plugins/messaging/src/speech.rs`: subscription-backed speech.
 - `crates/dictation`: desktop-neutral dictation: the CPAL microphone, one session's state machine, and the JSON-line protocol to a desktop frontend.
+- `plugins/dictation-hyprland`: the Hyprland frontend: focus capture, the GTK layer-shell overlay with Noctalia's theme and keyboard handoff, and `hyprctl`/`wl-copy` delivery. The only code that knows Hyprland.
 - `plugins/dictation`: the `muxscope-dictation` plugin: the trigger socket a shortcut's `muxscope-dictation toggle` reaches, one session at a time with a frontend process, transcription through the worker, and `session` (stdio, own transcription) for frontends that start it.
 - `src/visibility.rs`: chooser registration and Master-key forwarding over the shared visibility records.
 - `src/history.rs`: bounded lifecycle journals, deduplication, server identity, and observed fallback.

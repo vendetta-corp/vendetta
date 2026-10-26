@@ -13,6 +13,8 @@ cpal = "0.18.1"
 crossterm = { version = "0.29", features = ["event-stream"] }
 flate2 = "1"
 futures-core = "0.3"
+gtk4 = { version = "0.11.4", features = ["v4_20"] }
+gtk4-layer-shell = { version = "0.8.0", features = ["v1_3"] }
 image-webp = "0.2"
 imagesize = { version = "0.15", default-features = false, features = ["jpeg", "png", "webp"] }
 percent-encoding = "2"
