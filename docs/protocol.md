@@ -89,9 +89,16 @@ and OpenCode text, and `close_agent` work for them; terminal input, `read_agent`
 `interrupt_agent` reject, with `input_blocked_reason` `no_terminal` where the
 result carries one.
 
-Additional methods for plugins. The chooser may also call `hub_projection` and
-`hub_task_mutate`: the worker accepts a peer registered as a running chooser for
-its tmux server, by pid and start time, with no agent among its ancestors.
+Schedule tools that change one schedule (`update_schedule`, `delete_schedule`,
+`enable_schedule`, `disable_schedule`, `run_schedule`) take an optional
+`expected` schedule: the configuration a person confirmed. The change applies
+only while it is still current.
+
+Additional methods for plugins. The chooser may also call `hub_projection`,
+`hub_task_mutate`, and `schedule_snapshot`: the worker accepts a peer registered
+as a running chooser for its tmux server, by pid and start time, with no agent
+among its ancestors. Such owners also see personal hub schedules in the schedule
+tools and may acknowledge their uncertain runs.
 
 | Method | Notes |
 |---|---|
@@ -110,4 +117,5 @@ Supervised plugins only:
 | `report_health {state}` | `starting`, `running`, or `unavailable`; shown by `muxscope notify status`. |
 | `deletions_list`, `deletions_transition`, `deletions_recover_prepared` | Local topic-deletion requests from the chooser. |
 | `hub_projection`, `hub_reminder_status`, `hub_validate_reminder_eligibility`, `hub_mark_reminders` | Personal Hub reminders for the Master conversation. |
+| `schedule_snapshot` | `{records, running, runs}`: every schedule, whether the schedule worker runs, and the newest runs. |
 | `hub_task_mutate {id?, expected_hash?, mutation_id, patch}` | An owner's task edit: title, status, priority, `scheduled`, `deadline`, or `snoozed_until` alone. Edits need the task's current hash; a title comes with explicit dates. |

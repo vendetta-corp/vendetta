@@ -12,6 +12,7 @@ use ratatui::{
     prelude::*,
     widgets::{Block, Borders, Paragraph, Wrap},
 };
+use serde_json::{Value, json};
 use std::{
     path::{Path, PathBuf},
     sync::mpsc,
@@ -121,6 +122,80 @@ fn ordered(records: &[Record], now: DateTime<Utc>) -> Vec<(Group, &Record)> {
             .then_with(|| a.1.schedule.id.cmp(&b.1.schedule.id))
     });
     list
+}
+
+/// The worker's schedule tool for a command, with the confirmed configuration
+/// it must still match. Optional fields are omitted, never null.
+fn tool(command: Command, expected: Option<&Schedule>) -> anyhow::Result<(&'static str, Value)> {
+    let update = matches!(command, Command::Update { .. });
+    let (method, mut params) = match command {
+        Command::Add {
+            id,
+            cron,
+            at,
+            timezone,
+            provider,
+            session_id,
+            new,
+            session_file,
+            cwd,
+            tmux_session,
+            prompt,
+        }
+        | Command::Update {
+            id,
+            cron,
+            at,
+            timezone,
+            provider,
+            session_id,
+            new,
+            session_file,
+            cwd,
+            tmux_session,
+            prompt,
+        } => {
+            let mut params = json!({"id": id, "new": new, "cwd": cwd,
+                "tmux_session": tmux_session, "prompt": prompt});
+            for (key, value) in [
+                ("cron", cron),
+                ("at", at),
+                ("timezone", timezone),
+                ("provider", provider),
+                ("session_id", session_id),
+                ("session_file", session_file),
+            ] {
+                if let Some(value) = value {
+                    params[key] = json!(value);
+                }
+            }
+            (
+                if update {
+                    "update_schedule"
+                } else {
+                    "create_schedule"
+                },
+                params,
+            )
+        }
+        Command::Enable {
+            id,
+            acknowledge_uncertain,
+        } => (
+            "enable_schedule",
+            json!({"id": id, "acknowledge_uncertain": acknowledge_uncertain}),
+        ),
+        Command::Disable { id } => ("disable_schedule", json!({"id": id})),
+        Command::Remove { id } => ("delete_schedule", json!({"id": id})),
+        Command::RunNow { id } => ("run_schedule", json!({"id": id})),
+        Command::Start => ("start_scheduler", json!({})),
+        Command::Stop => ("stop_scheduler", json!({})),
+        _ => anyhow::bail!("The schedules screen does not send this command"),
+    };
+    if let Some(expected) = expected {
+        params["expected"] = serde_json::to_value(expected)?;
+    }
+    Ok((method, params))
 }
 
 /// A run status in words; a sent prompt is not the agent finishing the work.
@@ -361,12 +436,9 @@ impl Manager {
         self.message = "Working…".into();
         self.failed = false;
         std::thread::spawn(move || {
-            let result = if let Some(expected) = expected {
-                scheduling::request_confirmed(&socket, command, &expected)
-            } else {
-                scheduling::request(&socket, command)
-            };
-            let _ = tx.send(result.map_err(|e| e.to_string()));
+            let result = tool(command, expected.as_ref())
+                .and_then(|(method, params)| crate::server::shared(&socket)?.call(method, params));
+            let _ = tx.send(result.map_err(|e| format!("{e:#}")));
         });
     }
 
@@ -435,7 +507,7 @@ impl Manager {
                     Some(Act::StartWorker) => "Worker started".into(),
                     Some(Act::StopWorker) => "Worker stopped".into(),
                     Some(Act::RunNow) => {
-                        let status = value[0]["status"].as_str().unwrap_or_default();
+                        let status = value["outcomes"][0]["status"].as_str().unwrap_or_default();
                         format!("Ran now: {}", run_label(status).0)
                     }
                     _ => "Done".into(),
@@ -741,14 +813,16 @@ impl Manager {
         }
     }
 
-    /// The record the list has selected, defaulting to the first.
+    /// The record the list has selected, or the first when none is. A just
+    /// saved schedule the last snapshot lacks selects nothing, so an action can
+    /// never reach a different schedule.
     fn current<'a>(&self, records: &'a [Record]) -> Option<&'a Record> {
         let list = ordered(records, Utc::now());
-        self.id
-            .as_ref()
-            .and_then(|id| list.iter().find(|(_, r)| &r.schedule.id == id))
-            .or_else(|| list.first())
-            .map(|(_, r)| *r)
+        match &self.id {
+            Some(id) => list.iter().find(|(_, r)| &r.schedule.id == id),
+            None => list.first(),
+        }
+        .map(|(_, r)| *r)
     }
 
     pub(crate) fn key(
@@ -792,7 +866,9 @@ impl Manager {
                         self.selected = 0;
                         self.message.clear();
                         self.failed = false;
-                        if let Some(record) = self.current(records) {
+                        if self.id.is_none()
+                            && let Some(record) = self.current(records)
+                        {
                             let record = record.clone();
                             self.select(&record);
                         }
@@ -874,10 +950,23 @@ impl Manager {
                     }
                     return false;
                 }
+                // Only a different selection reloads here; a newer version of
+                // the same schedule arrives through refresh, which ignores
+                // snapshots older than the last change.
                 let record = self.current(records).cloned();
-                if let Some(record) = &record {
+                if let Some(record) = &record
+                    && self.id.as_ref() != Some(&record.schedule.id)
+                {
                     self.select(record);
                 }
+                let record = record.map(|mut record| {
+                    if let Some(current) =
+                        self.record.as_ref().filter(|r| r.id == record.schedule.id)
+                    {
+                        record.schedule = current.clone();
+                    }
+                    record
+                });
                 let actions = self.actions(record.as_ref(), running);
                 if action == Some(Action::Confirm) {
                     let title = record
@@ -1241,71 +1330,94 @@ impl Manager {
             )
         });
         let message_height = message.as_ref().map_or(0, |m| m.line_count(columns) as u16);
-        let height = fields.len() as u16
-            + 1
-            + if prompt_height > 0 {
-                prompt_height + 2
-            } else {
-                0
-            }
-            + guide_height
+        let title = match &self.id {
+            Some(id) => format!("Edit {id}"),
+            None => "New schedule".into(),
+        };
+        // Fields, any error, and the keys come first; guidance and the prompt
+        // preview use the room that remains on small terminals.
+        let wanted = fields.len() as u16
             + if message_height > 0 {
                 message_height + 1
             } else {
                 0
             }
             + 2
-            + 2;
-        let title = match &self.id {
-            Some(id) => format!("Edit {id}"),
-            None => "New schedule".into(),
+            + 1
+            + guide_height
+            + if prompt_height > 0 {
+                prompt_height + 3
+            } else {
+                0
+            };
+        let inner = dialog::modal(frame, &title, width, wanted + 2);
+        let mut room = inner.height.saturating_sub(1);
+        let message_rows = if message_height > 0 {
+            (message_height + 1).min(room.saturating_sub(1))
+        } else {
+            0
         };
-        let inner = dialog::modal(frame, &title, width, height);
+        room = room.saturating_sub(message_rows);
+        let field_rows = (fields.len() as u16).min(room.max(1));
+        room = room.saturating_sub(field_rows);
+        let guide_rows = if room > guide_height {
+            guide_height + 1
+        } else {
+            0
+        };
+        room = room.saturating_sub(guide_rows);
+        let prompt_rows = if prompt_height > 0 && room > 3 {
+            (prompt_height + 3).min(room)
+        } else {
+            0
+        };
         let areas = Layout::vertical([
-            Constraint::Length(fields.len() as u16),
-            Constraint::Length(if prompt_height > 0 {
-                prompt_height + 2
-            } else {
-                0
-            }),
-            Constraint::Length(1),
-            Constraint::Length(guide_height),
-            Constraint::Length(if message_height > 0 {
-                message_height + 1
-            } else {
-                0
-            }),
-            Constraint::Min(1),
+            Constraint::Length(field_rows),
+            Constraint::Length(prompt_rows),
+            Constraint::Length(guide_rows),
+            Constraint::Length(message_rows),
+            Constraint::Min(0),
             Constraint::Length(1),
         ])
         .split(inner);
+        // Keep the focused field in view when not every field fits.
+        let offset = focus
+            .unwrap_or(0)
+            .saturating_sub(usize::from(field_rows).saturating_sub(1));
+        let lines = dialog::fields(&fields, focus, self.pending.is_none(), areas[0].width);
         frame.render_widget(
-            Paragraph::new(dialog::fields(
-                &fields,
-                focus,
-                self.pending.is_none(),
-                areas[0].width,
-            )),
+            Paragraph::new(lines.into_iter().skip(offset).collect::<Vec<_>>()),
             areas[0],
         );
-        if prompt_height > 0 {
+        if prompt_rows > 0 {
             let block = Block::bordered()
                 .border_type(ratatui::widgets::BorderType::Rounded)
                 .border_style(Style::default().fg(SURFACE))
                 .title(Line::styled(" Prompt ", Style::default().fg(MUTED)));
-            let inner = block.inner(areas[1]);
-            frame.render_widget(block, areas[1]);
+            let area = Rect::new(areas[1].x, areas[1].y + 1, areas[1].width, prompt_rows - 1);
+            let inner = block.inner(area);
+            frame.render_widget(block, area);
             let total = prompt.line_count(inner.width) as u16;
             frame.render_widget(
                 prompt.scroll((total.saturating_sub(inner.height), 0)),
                 inner,
             );
         }
-        frame.render_widget(guide, areas[3]);
+        if guide_rows > 0 {
+            frame.render_widget(
+                guide,
+                Rect::new(areas[2].x, areas[2].y + 1, areas[2].width, guide_rows - 1),
+            );
+        }
         if let Some(message) = message {
             frame.render_widget(
                 message,
-                Rect::new(areas[4].x, areas[4].y + 1, areas[4].width, message_height),
+                Rect::new(
+                    areas[3].x,
+                    areas[3].y + 1,
+                    areas[3].width,
+                    message_rows.saturating_sub(1),
+                ),
             );
         }
         let choices = format!(
@@ -1315,13 +1427,13 @@ impl Manager {
         );
         let mut hints = vec![
             (keys.label(Action::Confirm), "save"),
+            (keys.label(Action::Cancel), "back"),
             (keys.label(Action::NextProject), "next field"),
         ];
         if Self::choice(self.selected) {
             hints.push((choices, "change"));
         }
-        hints.push((keys.label(Action::Cancel), "back"));
-        frame.render_widget(Paragraph::new(dialog::hints(&hints)), areas[6]);
+        frame.render_widget(Paragraph::new(dialog::hints(&hints)), areas[5]);
     }
 
     /// The editor's fields as a schedule, for previews only.
@@ -1654,5 +1766,23 @@ mod tests {
             (manager.fields[3].as_str(), manager.fields[4].as_str()),
             ("existing", "exact")
         );
+    }
+
+    #[test]
+    fn a_saved_schedule_missing_from_the_snapshot_selects_nothing() {
+        let records = vec![record("a-existing")];
+        let mut manager = Manager::new(record("b-saved").schedule, true, Path::new("/unused"));
+        assert!(manager.current(&records).is_none());
+        // Its letters must not act on another schedule meanwhile.
+        let keys = Keys::default();
+        manager.key(
+            KeyEvent::new(KeyCode::Char('d'), KeyModifiers::empty()),
+            &keys,
+            &records,
+            true,
+        );
+        assert!(!matches!(manager.page, Page::Confirm(..)));
+        manager.id = None;
+        assert_eq!(manager.current(&records).unwrap().schedule.id, "a-existing");
     }
 }
