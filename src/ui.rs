@@ -33,12 +33,7 @@ const RED: Color = Color::Rgb(243, 139, 168);
 /// Row key suffix for a session's folded group of finished one-time schedules.
 const PAST_SCHEDULES: &str = "\x1fpast-schedules";
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Kind {
-    Session,
-    Window,
-    Pane,
-}
+use crate::deletion::{Deletion, Kind, SelectionScope};
 
 #[derive(Clone)]
 struct Row {
@@ -184,451 +179,145 @@ struct StopTarget {
     state: State,
 }
 
-#[derive(Clone)]
-enum SelectionScope {
-    Project(String),
-    Window {
-        project: String,
-        server: String,
-        session: String,
-        window: String,
-    },
-    Pane {
-        server: String,
-        session: String,
-        pane: String,
-    },
+fn deletion_title(deletion: &Deletion) -> String {
+    let count =
+        |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+    let mut parts = Vec::new();
+    if !deletion.targets.is_empty() {
+        parts.push(count(deletion.targets.len(), "terminal", "terminals"));
+    }
+    if !deletion.entries.is_empty() {
+        parts.push(count(
+            deletion.entries.len(),
+            "conversation",
+            "conversations",
+        ));
+    }
+    format!("Delete {}?", parts.join(" and "))
 }
 
-impl SelectionScope {
-    fn contains(&self, pane: &Pane) -> bool {
-        match self {
-            Self::Project(project) => pane.project() == project,
-            Self::Window {
-                project,
-                server,
-                session,
-                window,
-            } => {
-                pane.server == *server
-                    && pane.project() == project
-                    && pane.session == *session
-                    && pane.window == *window
-            }
-            Self::Pane {
-                server,
-                session,
-                pane: id,
-            } => pane.server == *server && pane.session == *session && pane.id == *id,
-        }
-    }
-}
-
-#[derive(Clone)]
-struct Deletion {
-    targets: Vec<(Kind, TerminalRef)>,
-    panes: Vec<(String, String, u32, String)>,
-    entries: Vec<(crate::history::Entry, Vec<crate::lifecycle::TopicRef>)>,
-    server: String,
-    scopes: Vec<SelectionScope>,
-    scoped_members: Vec<(String, String, String, String, u32, String)>,
-}
-
-impl Deletion {
-    fn scope_members(
-        scopes: &[SelectionScope],
-        panes: &[Pane],
-    ) -> Vec<(String, String, String, String, u32, String)> {
-        let mut members: Vec<_> = panes
-            .iter()
-            .filter(|pane| scopes.iter().any(|scope| scope.contains(pane)))
-            .map(|pane| {
-                (
-                    pane.server.clone(),
-                    pane.session.clone(),
-                    pane.id.clone(),
-                    pane.project().to_owned(),
-                    pane.pid,
-                    crate::codex::process_start(pane.pid),
-                )
-            })
-            .collect();
-        members.sort();
-        members.dedup();
-        members
-    }
-
-    fn validate_members(&self, panes: &[Pane]) -> Result<()> {
-        anyhow::ensure!(
-            self.scopes.is_empty()
-                || Self::scope_members(&self.scopes, panes) == self.scoped_members,
-            "Selected panes changed; review a fresh confirmation"
-        );
-        // A pane in a linked window is one process across all memberships.
-        // Killing it is allowed only if every membership is explicitly selected.
-        for pane in panes
-            .iter()
-            .filter(|pane| Self::contains(&self.targets, pane))
-        {
-            anyhow::ensure!(
-                panes
-                    .iter()
-                    .filter(|other| other.server == pane.server && other.id == pane.id)
-                    .all(|other| Self::contains(&self.targets, other)),
-                "Selected pane belongs to an unselected linked project; select every linked membership"
-            );
-        }
-        Ok(())
-    }
-    fn contains(targets: &[(Kind, TerminalRef)], pane: &Pane) -> bool {
-        targets.iter().any(|(kind, location)| {
-            location.server == pane.server
-                && match kind {
-                    Kind::Session => location.target == pane.session,
-                    Kind::Window => location.target == format!("{}:{}", pane.session, pane.window),
-                    Kind::Pane => {
-                        location.target == format!("{}:{}.{}", pane.session, pane.window, pane.id)
-                    }
-                }
-        })
-    }
-
-    fn pane_keys(
-        targets: &[(Kind, TerminalRef)],
-        panes: &[Pane],
-    ) -> Vec<(String, String, u32, String)> {
-        let mut keys: Vec<_> = panes
-            .iter()
-            .filter(|pane| Self::contains(targets, pane))
-            .map(|pane| {
-                (
-                    pane.server.clone(),
-                    pane.id.clone(),
-                    pane.pid,
-                    crate::codex::process_start(pane.pid),
-                )
-            })
-            .collect();
-        keys.sort();
-        keys.dedup();
-        keys
-    }
-
-    fn new(
-        server: &str,
-        targets: Vec<(Kind, TerminalRef)>,
-        panes: &[Pane],
-        entries: Vec<crate::history::Entry>,
-    ) -> Result<Self> {
-        let directory = crate::lifecycle::directory();
-        let entries = entries
-            .into_iter()
-            .map(|entry| crate::lifecycle::topics(&directory, &entry).map(|topics| (entry, topics)))
-            .collect::<Result<Vec<_>>>()?;
-        Ok(Self {
-            panes: Self::pane_keys(&targets, panes),
-            targets,
-            entries,
-            server: server.into(),
-            scopes: Vec::new(),
-            scoped_members: Vec::new(),
-        })
-    }
-
-    fn title(&self) -> String {
-        let count =
-            |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
-        let mut parts = Vec::new();
-        if !self.targets.is_empty() {
-            parts.push(count(self.targets.len(), "terminal", "terminals"));
-        }
-        if !self.entries.is_empty() {
-            parts.push(count(self.entries.len(), "conversation", "conversations"));
-        }
-        format!("Delete {}?", parts.join(" and "))
-    }
-
-    /// Everything the deletion affects: each terminal, conversation, process,
-    /// and Telegram topic, then what is kept.
-    fn lines(&self, icons: &IconSet, panes: &[Pane]) -> Vec<Line<'static>> {
-        let muted = Style::default().fg(MUTED);
-        let mut lines = Vec::new();
-        if !self.targets.is_empty() {
-            lines.push(crate::dialog::heading("Closes"));
-            for (kind, target) in &self.targets {
-                // Name terminals as the tree does; exact IDs stay for the rare miss.
-                let members: Vec<&Pane> = panes
-                    .iter()
-                    .filter(|pane| {
-                        pane.server == target.server
-                            && match kind {
-                                Kind::Session => pane.session == target.target,
-                                Kind::Window => {
-                                    format!("{}:{}", pane.session, pane.window) == target.target
-                                }
-                                Kind::Pane => pane.location().target == target.target,
-                            }
-                    })
-                    .collect();
-                let (name, detail) = match (kind, members.first()) {
-                    (Kind::Session, Some(pane)) => (
-                        format!("session {}", pane.session_name),
-                        format!(
-                            "{} pane{}",
-                            members.len(),
-                            if members.len() == 1 { "" } else { "s" }
-                        ),
-                    ),
-                    (Kind::Window, Some(pane)) => (
-                        format!(
-                            "tab {}:{} {}",
-                            pane.session_name, pane.window_index, pane.window_name
-                        ),
-                        format!(
-                            "{} pane{}",
-                            members.len(),
-                            if members.len() == 1 { "" } else { "s" }
-                        ),
-                    ),
-                    (Kind::Pane, Some(pane)) => (
-                        format!(
-                            "pane {}:{}.{}",
-                            pane.session_name, pane.window_index, pane.index
-                        ),
-                        format!("{} · {}", pane.command, shorten_home(&pane.cwd)),
-                    ),
-                    (_, None) => (target.target.clone(), String::new()),
-                };
-                lines.push(Line::from(vec![
-                    Span::styled("  ✕ ", Style::default().fg(RED)),
-                    Span::styled(clean(&name), Style::default().fg(FG)),
-                    Span::styled(format!("  {}", clean(&detail)), muted),
-                ]));
-            }
-            lines.push(Line::raw(""));
-        }
-        if !self.entries.is_empty() {
-            lines.push(crate::dialog::heading("Deletes"));
-        }
-        for (entry, topics) in &self.entries {
-            let provider = Provider::parse(&entry.provider);
-            let (glyph, color) = icons.provider(provider);
-            let title = clean(&entry.title);
-            lines.push(Line::from(vec![
-                Span::styled(format!("  {glyph} "), Style::default().fg(color)),
-                Span::styled(
-                    if title.is_empty() {
-                        entry.provider.clone()
-                    } else {
-                        title
-                    },
-                    Style::default().fg(FG).bold(),
-                ),
-            ]));
-            lines.push(Line::styled(
-                format!(
-                    "    {} · {} · PID {}",
-                    entry.provider,
-                    if entry.session_id.is_empty() {
-                        "process only"
-                    } else {
-                        &entry.session_id
-                    },
-                    entry.pid
-                ),
-                muted,
-            ));
-            if topics.is_empty() {
-                lines.push(Line::styled("    no Telegram topic", muted));
-            }
-            for topic in topics {
-                lines.push(Line::from(vec![
-                    Span::styled(
-                        format!(
-                            "    Telegram topic {}",
-                            topic.destination.thread.as_deref().unwrap_or("(none)")
-                        ),
-                        Style::default().fg(YELLOW),
-                    ),
-                    Span::styled(format!(" in chat {}", topic.destination.channel), muted),
-                    Span::styled(" with all its messages", Style::default().fg(YELLOW)),
-                ]));
-            }
-            lines.push(Line::raw(""));
-        }
-        let mut kept = Vec::new();
-        if !self.targets.is_empty() {
-            kept.push("Processes in these terminals stop.");
-        }
-        kept.push("Conversation files stay on disk.");
-        if self.entries.iter().any(|(_, topics)| !topics.is_empty()) {
-            kept.push("Telegram cleanup finishes once the messaging worker runs.");
-        }
-        lines.push(Line::styled(kept.join(" "), muted));
-        lines
-    }
-
-    fn validate(&self, tmux: &Tmux) -> Result<()> {
-        for (entry, _) in &self.entries {
-            if entry.exited {
-                anyhow::ensure!(
-                    entry.process_exited(),
-                    "An archived process is still running; refresh selection"
-                );
-            }
-        }
-        if self.targets.is_empty() && self.scopes.is_empty() {
-            return Ok(());
-        }
-        let current = crate::history::server_identity(
-            tmux.call(&["display-message", "-p", "#{socket_path},#{pid}"])?
-                .trim(),
-        );
-        anyhow::ensure!(
-            current == self.server && !current.is_empty(),
-            "Tmux server changed; review a fresh confirmation"
-        );
-        let mut panes = tmux.panes()?;
-        Monitor::default().refresh(&mut panes);
-        self.validate_members(&panes)?;
-        anyhow::ensure!(
-            Self::pane_keys(&self.targets, &panes) == self.panes,
-            "Selected panes changed; review a fresh confirmation"
-        );
-        let processes = crate::codex::processes();
-        let mut pid = std::process::id();
-        for _ in 0..128 {
-            anyhow::ensure!(
-                !self
-                    .panes
-                    .iter()
-                    .any(|(_, _, selected, _)| *selected == pid),
-                "Cannot close the chooser or an ancestor terminal"
-            );
-            let Some((parent, _)) = processes.get(&pid) else {
-                break;
-            };
-            if *parent == pid {
-                break;
-            }
-            pid = *parent;
-        }
-        let live = crate::history::live_entries(&panes, &[]);
-        let mut expected: Vec<_> = self
-            .entries
-            .iter()
-            .filter(|(entry, _)| !entry.exited)
-            .map(|(entry, _)| (entry.agent_key(), entry.session_id.clone()))
-            .collect();
-        let mut actual: Vec<_> = live
-            .iter()
-            .filter(|entry| {
-                !entry.exited
-                    && panes
-                        .iter()
-                        .any(|pane| Self::contains(&self.targets, pane) && entry.matches_pane(pane))
-            })
-            .map(|entry| (entry.agent_key(), entry.session_id.clone()))
-            .collect();
-        expected.sort();
-        expected.dedup();
-        actual.sort();
-        actual.dedup();
-        anyhow::ensure!(
-            actual == expected,
-            "Selected conversations changed; review a fresh confirmation"
-        );
-        Ok(())
-    }
-
-    fn execute(&self, tmux: &Tmux) -> Result<()> {
-        self.validate(tmux)?;
-        let directory = crate::lifecycle::directory();
-        let requests = crate::lifecycle::prepare(&directory, &self.entries)?;
-        let result = (|| {
-            let original = if self.targets.is_empty() {
-                Vec::new()
-            } else {
-                tmux.panes()?
-            };
-            // Revalidate after durable preparation, before the first local mutation.
-            self.validate(tmux)?;
-            let mut remaining = self.clone();
-            for (kind, target) in &self.targets {
-                if !remaining
-                    .targets
-                    .iter()
-                    .any(|(_, pending)| pending == target)
-                {
-                    continue;
-                }
-                remaining.validate(tmux)?;
-                let target_scope = [(*kind, target.clone())];
-                let selected: HashSet<_> = original
-                    .iter()
-                    .filter(|pane| Self::contains(&target_scope, pane))
-                    .map(|pane| (pane.server.as_str(), pane.id.as_str()))
-                    .collect();
-                let command = match kind {
-                    Kind::Session => "kill-session",
-                    Kind::Window => "kill-window",
-                    Kind::Pane => "kill-pane",
-                };
-                target.tmux()?.call(&[command, "-t", &target.target])?;
-                remaining.targets.retain(|(_, pending)| {
-                    pending != target
-                        && !pending.target.rsplit_once('.').is_some_and(|(_, id)| {
-                            selected.contains(&(pending.server.as_str(), id))
-                        })
-                });
-                remaining.panes.retain(|(server, id, _, _)| {
-                    !selected.contains(&(server.as_str(), id.as_str()))
-                });
-                remaining.scoped_members.retain(|(server, _, id, _, _, _)| {
-                    !selected.contains(&(server.as_str(), id.as_str()))
-                });
-                remaining.entries.retain(|(entry, _)| {
-                    entry.exited
-                        || !selected.contains(&(entry.server.as_str(), entry.pane.as_str()))
-                });
-            }
-            let deadline = Instant::now() + Duration::from_secs(2);
-            while self
-                .entries
+/// Everything the deletion affects: each terminal, conversation, process,
+/// and Telegram topic, then what is kept.
+fn deletion_lines(deletion: &Deletion, icons: &IconSet, panes: &[Pane]) -> Vec<Line<'static>> {
+    let muted = Style::default().fg(MUTED);
+    let mut lines = Vec::new();
+    if !deletion.targets.is_empty() {
+        lines.push(crate::dialog::heading("Closes"));
+        for (kind, target) in &deletion.targets {
+            // Name terminals as the tree does; exact IDs stay for the rare miss.
+            let members: Vec<&Pane> = panes
                 .iter()
-                .any(|(entry, _)| !entry.process_exited())
-                && Instant::now() < deadline
-            {
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            anyhow::ensure!(
-                self.entries.iter().all(|(entry, _)| entry.process_exited()),
-                "Local close was not confirmed; Telegram cleanup remains blocked"
-            );
-            for (entry, _) in &self.entries {
-                let mut exited = entry.clone();
-                exited.exited = true;
-                crate::history::delete(&exited)?;
-            }
-            for request in &requests {
-                crate::lifecycle::recover_prepared(&directory, request)?;
-            }
-            Ok(())
-        })();
-        if result.is_err() {
-            for request in &requests {
-                if !crate::lifecycle::recover_prepared(&directory, request).unwrap_or(false) {
-                    let _ = crate::lifecycle::transition(
-                        &directory,
-                        &request.id,
-                        crate::lifecycle::State::Prepared,
-                        crate::lifecycle::State::Blocked,
-                    );
-                }
-            }
+                .filter(|pane| {
+                    pane.server == target.server
+                        && match kind {
+                            Kind::Session => pane.session == target.target,
+                            Kind::Window => {
+                                format!("{}:{}", pane.session, pane.window) == target.target
+                            }
+                            Kind::Pane => pane.location().target == target.target,
+                        }
+                })
+                .collect();
+            let (name, detail) = match (kind, members.first()) {
+                (Kind::Session, Some(pane)) => (
+                    format!("session {}", pane.session_name),
+                    format!(
+                        "{} pane{}",
+                        members.len(),
+                        if members.len() == 1 { "" } else { "s" }
+                    ),
+                ),
+                (Kind::Window, Some(pane)) => (
+                    format!(
+                        "tab {}:{} {}",
+                        pane.session_name, pane.window_index, pane.window_name
+                    ),
+                    format!(
+                        "{} pane{}",
+                        members.len(),
+                        if members.len() == 1 { "" } else { "s" }
+                    ),
+                ),
+                (Kind::Pane, Some(pane)) => (
+                    format!(
+                        "pane {}:{}.{}",
+                        pane.session_name, pane.window_index, pane.index
+                    ),
+                    format!("{} · {}", pane.command, shorten_home(&pane.cwd)),
+                ),
+                (_, None) => (target.target.clone(), String::new()),
+            };
+            lines.push(Line::from(vec![
+                Span::styled("  ✕ ", Style::default().fg(RED)),
+                Span::styled(clean(&name), Style::default().fg(FG)),
+                Span::styled(format!("  {}", clean(&detail)), muted),
+            ]));
         }
-        result
+        lines.push(Line::raw(""));
     }
+    if !deletion.entries.is_empty() {
+        lines.push(crate::dialog::heading("Deletes"));
+    }
+    for (entry, topics) in &deletion.entries {
+        let provider = Provider::parse(&entry.provider);
+        let (glyph, color) = icons.provider(provider);
+        let title = clean(&entry.title);
+        lines.push(Line::from(vec![
+            Span::styled(format!("  {glyph} "), Style::default().fg(color)),
+            Span::styled(
+                if title.is_empty() {
+                    entry.provider.clone()
+                } else {
+                    title
+                },
+                Style::default().fg(FG).bold(),
+            ),
+        ]));
+        lines.push(Line::styled(
+            format!(
+                "    {} · {} · PID {}",
+                entry.provider,
+                if entry.session_id.is_empty() {
+                    "process only"
+                } else {
+                    &entry.session_id
+                },
+                entry.pid
+            ),
+            muted,
+        ));
+        if topics.is_empty() {
+            lines.push(Line::styled("    no Telegram topic", muted));
+        }
+        for topic in topics {
+            lines.push(Line::from(vec![
+                Span::styled(
+                    format!(
+                        "    Telegram topic {}",
+                        topic.destination.thread.as_deref().unwrap_or("(none)")
+                    ),
+                    Style::default().fg(YELLOW),
+                ),
+                Span::styled(format!(" in chat {}", topic.destination.channel), muted),
+                Span::styled(" with all its messages", Style::default().fg(YELLOW)),
+            ]));
+        }
+        lines.push(Line::raw(""));
+    }
+    let mut kept = Vec::new();
+    if !deletion.targets.is_empty() {
+        kept.push("Processes in these terminals stop.");
+    }
+    kept.push("Conversation files stay on disk.");
+    if deletion
+        .entries
+        .iter()
+        .any(|(_, topics)| !topics.is_empty())
+    {
+        kept.push("Telegram cleanup finishes once the messaging worker runs.");
+    }
+    lines.push(Line::styled(kept.join(" "), muted));
+    lines
 }
 
 struct App {
@@ -3192,11 +2881,12 @@ impl App {
     fn draw_deletion(&mut self, frame: &mut Frame, deletion: &Deletion) {
         let area = frame.area();
         let width = self.overlay_width(area, 84);
-        let paragraph =
-            Paragraph::new(deletion.lines(&self.icons, &self.panes)).wrap(Wrap { trim: false });
+        let paragraph = Paragraph::new(deletion_lines(deletion, &self.icons, &self.panes))
+            .wrap(Wrap { trim: false });
         let lines = paragraph.line_count(width.saturating_sub(4)) as u16;
         let height = lines.saturating_add(5).min(area.height);
-        let inner = crate::dialog::modal_colored(frame, &deletion.title(), width, height, RED);
+        let inner =
+            crate::dialog::modal_colored(frame, &deletion_title(deletion), width, height, RED);
         let areas = Layout::vertical([
             Constraint::Length(1),
             Constraint::Min(1),
@@ -4211,15 +3901,22 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                             app.help_scroll = app.help_scroll.saturating_sub(10)
                         }
                         Some(Action::Confirm) => {
+                            // The worker rebuilds the plan from its own state and
+                            // carries it out only if it is what was confirmed.
                             let deletion = deletion.clone();
-                            match deletion.execute(&tmux) {
-                                Ok(()) => {
+                            match crate::server::shared(&tmux.socket).and_then(|server| {
+                                server.call(
+                                    "delete_selection",
+                                    serde_json::json!({ "plan": deletion }),
+                                )
+                            }) {
+                                Ok(_) => {
                                     for (entry, _) in &deletion.entries {
                                         app.remove_history(entry);
                                     }
                                     app.error = "Local deletion complete; Telegram cleanup pending in messaging worker (not yet confirmed).".into();
                                 }
-                                Err(error) => app.error = error.to_string(),
+                                Err(error) => app.error = format!("{error:#}"),
                             }
                             app.tags.clear();
                             app.mode = Mode::Normal;

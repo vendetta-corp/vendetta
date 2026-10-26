@@ -95,7 +95,7 @@ Schedule tools that change one schedule (`update_schedule`, `delete_schedule`,
 only while it is still current.
 
 Additional methods for plugins. The chooser may also call `hub_projection`,
-`hub_task_mutate`, and `schedule_snapshot`: the worker accepts a peer registered
+`hub_task_mutate`, `schedule_snapshot`, and `delete_selection`: the worker accepts a peer registered
 as a running chooser for its tmux server, by pid and start time, with no agent
 among its ancestors. Such owners also see personal hub schedules in the schedule
 tools and may acknowledge their uncertain runs.
@@ -117,5 +117,6 @@ Supervised plugins only:
 | `report_health {state}` | `starting`, `running`, or `unavailable`; shown by `muxscope notify status`. |
 | `deletions_list`, `deletions_transition`, `deletions_recover_prepared` | Local topic-deletion requests from the chooser. |
 | `hub_projection`, `hub_reminder_status`, `hub_validate_reminder_eligibility`, `hub_mark_reminders` | Personal Hub reminders for the Master conversation. |
+| `delete_selection {plan}` | Carries out a deletion the owner confirmed in the chooser: terminals to close and conversations with their Telegram topics. The worker rebuilds the plan from its own state and refuses if anything changed; the chooser and its ancestors are never closed. |
 | `schedule_snapshot` | `{records, running, runs}`: every schedule, whether the schedule worker runs, and the newest runs. |
 | `hub_task_mutate {id?, expected_hash?, mutation_id, patch}` | An owner's task edit: title, status, priority, `scheduled`, `deadline`, or `snoozed_until` alone. Edits need the task's current hash; a title comes with explicit dates. |
