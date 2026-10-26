@@ -15,6 +15,8 @@ struct Composer: View {
     @State private var showFiles = false
     @State private var recorder = VoiceRecorder()
     @State private var cancelRecording = false
+    /// How far the held voice button has slid left; the bar's cancel hint follows it.
+    @State private var recordingSlide: CGFloat = 0
     /// Agents and tasks picked with @, referenced when the message goes.
     @State private var mentioned: [Mention] = []
     @FocusState private var focused: Bool
@@ -65,7 +67,7 @@ struct Composer: View {
             // survives the bar replacing the text field.
             HStack(alignment: .bottom, spacing: 8) {
                 if recorder.active {
-                    RecordingBar(recorder: recorder, cancelling: cancelRecording) {
+                    RecordingBar(recorder: recorder, cancelling: cancelRecording, slide: recordingSlide) {
                         _ = recorder.finish(cancel: true)
                         Haptics.select()
                     }
@@ -115,7 +117,7 @@ struct Composer: View {
                     }
                     .transition(.scale.combined(with: .opacity))
                 } else {
-                    VoiceButton(recorder: recorder, cancelling: $cancelRecording) { note in
+                    VoiceButton(recorder: recorder, cancelling: $cancelRecording, slide: $recordingSlide) { note in
                         model.send(text: "", topic: topic, replyTo: replyTo?.id, attachments: [note])
                         replyTo = nil
                     }
@@ -313,17 +315,20 @@ struct AttachmentTray: View {
 
 /// Hold to record and release to send; slide left to cancel, or up to lock and
 /// keep recording without holding. In a locked recording the button sends.
+/// Like Telegram's: while held, a large button follows the finger, the cancel
+/// hint slides with it, and the lock above closes as the finger nears it.
 struct VoiceButton: View {
     let recorder: VoiceRecorder
     @Binding var cancelling: Bool
+    @Binding var slide: CGFloat
     var send: (OutgoingAttachment) -> Void
     @State private var press: Press?
-    /// How far the finger has slid toward locking, 0 to 1.
-    @State private var lift: CGFloat = 0
+    /// Where the held button sits, relative to its place: under the finger.
+    @State private var offset: CGSize = .zero
     @Environment(AppModel.self) private var model
 
-    static let cancelDistance: CGFloat = 90
-    static let lockDistance: CGFloat = 70
+    static let cancelDistance: CGFloat = 120
+    static let lockDistance: CGFloat = 100
     static let tapDuration: TimeInterval = 0.3
 
     /// One finger-down to finger-up.
@@ -336,32 +341,51 @@ struct VoiceButton: View {
     }
 
     private var holding: Bool { press != nil && !(press?.sendsLocked ?? false) && !recorder.locked }
+    /// How far the finger has slid toward locking, 0 to 1.
+    private var lift: CGFloat { min(1, max(0, -offset.height / Self.lockDistance)) }
     @ScaledMetric(relativeTo: .title) private var base: CGFloat = 34
 
     var body: some View {
         let base = min(base, 56)
+        let big = min(base * 2.6, 96)
+        let tint = cancelling ? Color.red : Color.app
+        // While held, the large button and the lock draw beyond the small one's bounds.
         ZStack {
             if holding {
-                Circle()
-                    .fill(cancelling ? Color.red.opacity(0.18) : Color.app.opacity(0.18))
-                    .frame(width: base * 1.9, height: base * 1.9)
-                    .scaleEffect(1 + CGFloat(recorder.level) * 0.5)
-                    .animation(.easeOut(duration: 0.1), value: recorder.level)
                 LockHint(progress: lift)
-                    .offset(y: -base * 2.3 - lift * 28)
+                    .offset(y: -big - 34)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
+                ZStack {
+                    Circle()
+                        .fill(tint.opacity(0.22))
+                        .frame(width: big * 1.3, height: big * 1.3)
+                        .scaleEffect(0.8 + CGFloat(recorder.level) * 0.6)
+                        .animation(.easeOut(duration: 0.12), value: recorder.level)
+                    Circle()
+                        .fill(tint)
+                        .frame(width: big, height: big)
+                        .shadow(color: tint.opacity(0.35), radius: 10, y: 3)
+                    Image(systemName: "mic.fill")
+                        .font(.system(size: big * 0.36, weight: .semibold))
+                        .foregroundStyle(.white)
+                }
+                .offset(offset)
+                .transition(.scale(scale: base / big).combined(with: .opacity))
+            } else {
+                Circle()
+                    .fill(Color.app)
+                    .frame(width: base, height: base)
+                Image(systemName: recorder.locked ? "arrow.up" : "mic.fill")
+                    .font(.system(size: 0.47 * base, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .contentTransition(.symbolEffect(.replace))
             }
-            Circle()
-                .fill(cancelling ? Color.red : Color.app)
-                .frame(width: holding ? base * 1.5 : base, height: holding ? base * 1.5 : base)
-            Image(systemName: recorder.locked ? "arrow.up" : "mic.fill")
-                .font(.system(size: (holding ? 0.65 : 0.47) * base, weight: .semibold))
-                .foregroundStyle(.white)
-                .contentTransition(.symbolEffect(.replace))
         }
         .frame(width: max(44, base), height: max(44, base))
-        .animation(.spring(response: 0.3, dampingFraction: 0.7), value: holding)
+        .animation(.spring(response: 0.32, dampingFraction: 0.72), value: holding)
+        .animation(.easeOut(duration: 0.15), value: cancelling)
         .animation(.snappy, value: recorder.locked)
+        .zIndex(1)
         .contentShape(Circle().inset(by: -8))
         .gesture(
             DragGesture(minimumDistance: 0)
@@ -383,35 +407,42 @@ struct VoiceButton: View {
             return
         }
         guard !current.sendsLocked, !current.settled, recorder.active else { return }
-        withAnimation(.interactiveSpring(response: 0.25, dampingFraction: 0.8)) {
-            lift = min(1, max(0, -value.translation.height / Self.lockDistance))
-        }
-        let cancel = value.translation.width < -Self.cancelDistance / 2
+        // Tracks the finger directly, one axis at a time, so nothing lags behind it.
+        let x = min(0, value.translation.width)
+        let y = min(0, value.translation.height)
+        offset = -x > -y ? CGSize(width: x, height: 0) : CGSize(width: 0, height: max(y, -Self.lockDistance))
+        slide = offset.width
+        let cancel = offset.width < -Self.cancelDistance / 2
         if cancel != cancelling {
             cancelling = cancel
             Haptics.select()
         }
-        if value.translation.width < -Self.cancelDistance {
+        if offset.width < -Self.cancelDistance {
             current.settled = true
-            cancelling = false
+            withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { reset() }
             _ = recorder.finish(cancel: true)
             Haptics.error()
-        } else if value.translation.height < -Self.lockDistance {
+        } else if offset.height <= -Self.lockDistance {
             current.settled = true
-            withAnimation(.spring(response: 0.35, dampingFraction: 0.6)) {
+            withAnimation(.spring(response: 0.35, dampingFraction: 0.7)) {
                 recorder.locked = true
-                lift = 0
+                reset()
             }
             Haptics.success()
         }
         press = current
     }
 
+    private func reset() {
+        offset = .zero
+        slide = 0
+        cancelling = false
+    }
+
     private func ended() {
         guard let current = press else { return }
-        withAnimation(.snappy) { lift = 0 }
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { reset() }
         press = nil
-        cancelling = false
         if current.sendsLocked {
             sendLocked()
         } else if current.settled {
@@ -447,30 +478,36 @@ struct VoiceButton: View {
     }
 }
 
-/// Shown above the button while holding: slide up to keep recording hands-free.
-/// Slide up to lock: rises with the finger, and the lock closes as it nears.
+/// Above the held button: slide up to keep recording hands-free. The pill
+/// shrinks as the finger nears it and the lock closes on arrival.
 struct LockHint: View {
     var progress: CGFloat = 0
     @State private var nudge = false
 
     var body: some View {
-        VStack(spacing: 4) {
-            Image(systemName: progress > 0.85 ? "lock.fill" : "lock.open.fill")
-                .font(.footnote)
-                .scaleEffect(1 + progress * 0.35)
+        let closed = progress > 0.9
+        VStack(spacing: 6) {
+            Image(systemName: closed ? "lock.fill" : "lock.open.fill")
+                .font(.body.weight(.semibold))
                 .contentTransition(.symbolEffect(.replace))
-            Image(systemName: "chevron.up").font(.caption2.weight(.bold))
-                .offset(y: nudge ? -3 : 2)
-                .opacity(1 - progress)
+            if progress < 0.6 {
+                Image(systemName: "chevron.up")
+                    .font(.caption.weight(.bold))
+                    .offset(y: nudge ? -4 : 2)
+                    .opacity(1 - progress / 0.6)
+                    .transition(.opacity)
+            }
         }
-        .foregroundStyle(progress > 0.85 ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+        .foregroundStyle(closed ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+        .frame(width: 40, height: 76 - 34 * progress)
+        .background(.regularMaterial, in: Capsule())
+        .overlay(Capsule().strokeBorder(Color(uiColor: .separator), lineWidth: 0.5))
+        .shadow(color: .black.opacity(0.15), radius: 8, y: 2)
+        .offset(y: -12 * progress)
+        .animation(.snappy(duration: 0.2), value: closed)
         .onAppear {
             withAnimation(.easeInOut(duration: 0.6).repeatForever(autoreverses: true)) { nudge = true }
         }
-        .padding(.vertical, 10)
-        .frame(width: 36)
-        .background(.regularMaterial, in: Capsule())
-        .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
         .accessibilityHidden(true)
     }
 }
@@ -478,6 +515,8 @@ struct LockHint: View {
 struct RecordingBar: View {
     let recorder: VoiceRecorder
     var cancelling: Bool
+    /// How far the held button has slid left.
+    var slide: CGFloat = 0
     var discard: () -> Void
 
     var body: some View {
@@ -502,11 +541,10 @@ struct RecordingBar: View {
             Waveform(levels: recorder.levels, tint: cancelling ? .red : .app)
                 .frame(maxWidth: .infinity)
             if !recorder.locked {
-                Label("Cancel", systemImage: "chevron.left")
-                    .labelStyle(.titleAndIcon)
-                    .font(.footnote.weight(.medium))
-                    .foregroundStyle(cancelling ? Color.red : Color.secondary)
-                    .fixedSize()
+                // Slides with the finger and fades out as it nears cancelling.
+                SlideToCancel(cancelling: cancelling)
+                    .offset(x: slide * 0.8)
+                    .opacity(1 + slide / VoiceButton.cancelDistance * 0.7)
             }
         }
         .padding(.horizontal, 12)
@@ -519,6 +557,27 @@ struct RecordingBar: View {
 }
 
 /// The recent input levels as bars, newest on the right.
+/// "‹ Slide to cancel", with a chevron that keeps pointing the way.
+struct SlideToCancel: View {
+    var cancelling: Bool
+    @State private var nudge = false
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(systemName: "chevron.left")
+                .font(.footnote.weight(.bold))
+                .offset(x: nudge ? -3 : 1)
+            Text("Slide to cancel")
+                .font(.footnote.weight(.medium))
+        }
+        .foregroundStyle(cancelling ? Color.red : Color.secondary)
+        .fixedSize()
+        .onAppear {
+            withAnimation(.easeInOut(duration: 0.7).repeatForever(autoreverses: true)) { nudge = true }
+        }
+    }
+}
+
 struct Waveform: View {
     var levels: [Float]
     var tint: Color
