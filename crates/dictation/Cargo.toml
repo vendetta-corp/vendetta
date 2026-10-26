@@ -1,0 +1,18 @@
+[package]
+name = "muxscope-dictation"
+version = "0.1.0"
+edition = "2024"
+description = "Desktop-neutral dictation: the microphone, one session, and the frontend protocol"
+license = "AGPL-3.0-only"
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+muxscope-transcription = { path = "../transcription" }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+cpal = { workspace = true, features = ["pipewire"] }
+
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+cpal.workspace = true

@@ -39,6 +39,8 @@ messaging is explicitly configured.
 - `crates/credentials`: command/env token sources.
 - `crates/transcription`: portable speech-to-text: bounded audio checks and decoding, one adapter per provider (ChatGPT subscription, codex-lb, ElevenLabs, command), and `Worker`, the client plugins use. The worker serves the configured `[transcription]` to plugins as `transcribe`; messaging voice notes use it.
 - `plugins/messaging/src/speech.rs`: subscription-backed speech.
+- `crates/dictation`: desktop-neutral dictation: the CPAL microphone, one session's state machine, and the JSON-line protocol to a desktop frontend.
+- `plugins/dictation`: the `muxscope-dictation` plugin: the trigger socket a shortcut's `muxscope-dictation toggle` reaches, one session at a time with a frontend process, transcription through the worker, and `session` (stdio, own transcription) for frontends that start it.
 - `src/visibility.rs`: chooser registration and Master-key forwarding over the shared visibility records.
 - `src/history.rs`: bounded lifecycle journals, deduplication, server identity, and observed fallback.
 - `src/titles.rs`: terminal titles and Codex conversation names.
@@ -325,6 +327,9 @@ Plugin or control-socket changes also run `python3 tests/plugin_supervision.py`,
 supervises the real `muxscope-messaging` binary on owned state without credentials.
 App transport changes also run `python3 tests/app_transport.py`, which pairs with and
 talks to the real plugin's loopback endpoint on owned state.
+Dictation or transcription changes also run `python3 tests/dictation.py`, which has an
+owned worker supervise the real plugin, records an owned PipeWire loopback source, and
+logs a scripted frontend; it never uses the user's microphone, clipboard, or windows.
 Web client changes run `bun run check`, `bun run test`, and `bun run e2e` in `web/`;
 the end-to-end tests drive the dev server against the mock endpoint with system Chrome.
 iOS changes run `swift test --package-path ios/Packages/MuxscopeKit`; CI runs the

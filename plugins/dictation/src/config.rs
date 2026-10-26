@@ -1,0 +1,119 @@
+//! The plugin's `[plugins.dictation]` table in the shared config, and the
+//! standalone file a session reads when it transcribes by itself.
+use anyhow::{Context, Result, ensure};
+use muxscope_dictation::Recording;
+use muxscope_ui_common::plugin::load_config;
+use serde::Deserialize;
+use std::path::Path;
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Dictation {
+    /// Read by the worker, which only supervises an enabled plugin.
+    #[serde(rename = "enabled")]
+    _enabled: Option<bool>,
+    #[serde(rename = "command")]
+    _command: Option<Vec<String>>,
+    pub recording: Recording,
+    pub frontend: Option<Frontend>,
+}
+
+/// The desktop frontend started for each session. Keys besides `command`
+/// are the frontend's own settings, passed to it as JSON.
+#[derive(Deserialize)]
+pub struct Frontend {
+    pub command: Vec<String>,
+    #[serde(flatten)]
+    pub settings: toml::Table,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct File {
+    plugins: Plugins,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Plugins {
+    dictation: Dictation,
+    #[serde(flatten)]
+    _others: toml::Table,
+}
+
+impl Dictation {
+    pub fn load(explicit: Option<&Path>) -> Result<Self> {
+        let file: File = load_config(explicit)?;
+        let dictation = file.plugins.dictation;
+        dictation
+            .recording
+            .validate()
+            .context("Invalid [plugins.dictation.recording]")?;
+        if let Some(frontend) = &dictation.frontend {
+            ensure!(
+                frontend
+                    .command
+                    .first()
+                    .is_some_and(|program| !program.is_empty())
+                    && frontend
+                        .command
+                        .iter()
+                        .all(|argument| !argument.contains('\0')),
+                "plugins.dictation.frontend.command must name a program"
+            );
+        }
+        Ok(dictation)
+    }
+}
+
+/// A session that transcribes by itself, as the macOS app runs it.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Standalone {
+    pub transcription: muxscope_transcription::Settings,
+    #[serde(default)]
+    pub recording: Recording,
+}
+
+impl Standalone {
+    pub fn load(path: &Path) -> Result<Self> {
+        let raw =
+            std::fs::read_to_string(path).with_context(|| format!("Read {}", path.display()))?;
+        let config: Self =
+            toml::from_str(&raw).with_context(|| format!("Parse {}", path.display()))?;
+        config.transcription.validate()?;
+        config.recording.validate()?;
+        Ok(config)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frontend_keys_belong_to_the_frontend() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("config.toml");
+        std::fs::write(
+            &path,
+            "[plugins.dictation]\n[plugins.dictation.recording]\nmax_seconds = 60\n\
+             [plugins.dictation.frontend]\ncommand = ['muxscope-dictation-hyprland']\n\
+             paste_delay_ms = 20\n[plugins.hud]\nmax_agents = 3\n",
+        )
+        .unwrap();
+        let loaded = Dictation::load(Some(&path)).unwrap();
+        assert_eq!(loaded.recording.max_seconds, 60);
+        let frontend = loaded.frontend.unwrap();
+        assert_eq!(frontend.command, ["muxscope-dictation-hyprland"]);
+        assert_eq!(frontend.settings["paste_delay_ms"].as_integer(), Some(20));
+        for bad in [
+            "[plugins.dictation]\ndevice = 'x'\n",
+            "[plugins.dictation.recording]\nmax_seconds = 301\n",
+            "[plugins.dictation.frontend]\ncommand = []\n",
+        ] {
+            std::fs::write(&path, bad).unwrap();
+            assert!(Dictation::load(Some(&path)).is_err(), "{bad}");
+        }
+    }
+}

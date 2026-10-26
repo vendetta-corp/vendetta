@@ -1,0 +1,245 @@
+//! The resident plugin: it answers shortcuts on the trigger socket and runs
+//! one session at a time, each with its own frontend process, transcribing
+//! through the worker.
+use crate::{
+    config::{Dictation, Frontend},
+    frontend::Process,
+    trigger::{self, Reply, Request},
+};
+use anyhow::{Context, Result, bail, ensure};
+use muxscope_dictation::{
+    Ended, Message, Phase, Session, Status, frontend::Control, recorder::Microphone,
+};
+use muxscope_protocol::Client;
+use muxscope_transcription::{Audio, Transcriber, Worker};
+use muxscope_ui_common::plugin::{control_socket, terminating, watch_termination};
+use std::{
+    collections::BTreeMap,
+    fs,
+    io::ErrorKind,
+    os::unix::{
+        fs::PermissionsExt,
+        net::{UnixListener, UnixStream},
+    },
+    path::Path,
+    sync::{
+        Arc, Mutex,
+        atomic::AtomicBool,
+        mpsc::{self, Sender},
+    },
+    thread,
+    time::Duration,
+};
+
+const TICK: Duration = Duration::from_millis(50);
+
+struct Shared {
+    recording: muxscope_dictation::Recording,
+    frontend: Frontend,
+    transcriber: Arc<dyn Transcriber>,
+    configured: bool,
+}
+
+struct Active {
+    messages: Sender<Message>,
+    status: Arc<Mutex<Status>>,
+}
+
+/// Sessions fail with this when `[transcription]` is missing.
+struct Unconfigured;
+
+impl Transcriber for Unconfigured {
+    fn transcribe(&self, _audio: Audio, _stop: &AtomicBool) -> Result<String> {
+        bail!("Speech to text is not configured; set [transcription] in the Muxscope config")
+    }
+}
+
+pub fn serve(explicit: Option<&Path>) -> Result<()> {
+    muxscope_protocol::exit_on_panic();
+    watch_termination()?;
+    let config = Dictation::load(explicit)?;
+    let frontend = config.frontend.context(
+        "Set [plugins.dictation.frontend] command, such as [\"muxscope-dictation-hyprland\"]",
+    )?;
+    let control = control_socket()?;
+    let client = Client::connect(&control, "dictation")?;
+    let worker = Worker::offered(&client, control.clone(), "dictation")?;
+    let shared = Arc::new(Shared {
+        recording: config.recording,
+        frontend,
+        configured: worker.is_some(),
+        transcriber: match worker {
+            Some(worker) => Arc::new(worker),
+            None => Arc::new(Unconfigured),
+        },
+    });
+    let path = trigger::socket(control);
+    let listener = bind(&path)?;
+    client.call("report_health", serde_json::json!({"state":"running"}))?;
+    let active: Arc<Mutex<Option<Active>>> = Arc::default();
+    let heartbeat = muxscope_protocol::Heartbeat::new("Dictation", Duration::from_secs(120));
+    let result = (|| -> Result<()> {
+        while !terminating() {
+            heartbeat.beat();
+            ensure!(!client.closed(), "Control connection closed");
+            match listener.accept() {
+                Ok((stream, _)) => {
+                    stream.set_nonblocking(false)?;
+                    if let Err(error) =
+                        trigger::serve(stream, |request| handle(request, &shared, &active))
+                    {
+                        eprintln!("Dictation request failed: {error:#}");
+                    }
+                }
+                Err(error) if error.kind() == ErrorKind::WouldBlock => thread::sleep(TICK),
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Ok(())
+    })();
+    let _ = fs::remove_file(&path);
+    // The worker is stopping: a running recording is discarded, not transcribed.
+    if let Some(current) = active.lock().unwrap().as_ref() {
+        let _ = current.messages.send(Message::Control(Control::Cancel));
+    }
+    result
+}
+
+/// The trigger socket, private like the control socket beside it.
+fn bind(path: &Path) -> Result<UnixListener> {
+    ensure!(
+        UnixStream::connect(path).is_err(),
+        "Another dictation plugin already serves this worker"
+    );
+    match fs::remove_file(path) {
+        Err(error) if error.kind() != ErrorKind::NotFound => return Err(error.into()),
+        _ => {}
+    }
+    let listener = UnixListener::bind(path)?;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
+    listener.set_nonblocking(true)?;
+    Ok(listener)
+}
+
+fn handle(request: Request, shared: &Arc<Shared>, active: &Arc<Mutex<Option<Active>>>) -> Reply {
+    let mut current = active.lock().unwrap();
+    let refuse = |error: &str| Reply {
+        error: Some(error.into()),
+        ..Reply::default()
+    };
+    let ok = Reply {
+        ok: true,
+        ..Reply::default()
+    };
+    let (control, environment) = match request {
+        Request::Status => {
+            return Reply {
+                ok: true,
+                status: Some(
+                    current
+                        .as_ref()
+                        .map(|current| current.status.lock().unwrap().clone())
+                        .unwrap_or_default(),
+                ),
+                transcription: Some(shared.configured),
+                ..Reply::default()
+            };
+        }
+        Request::Control {
+            control,
+            environment,
+        } => (control, environment),
+    };
+    if let Some(running) = current.as_ref() {
+        let transcribing = running.status.lock().unwrap().phase == Phase::Transcribing;
+        match control {
+            Control::Start | Control::Toggle if transcribing => {
+                return refuse("Still transcribing the last recording");
+            }
+            Control::Stop if transcribing => return ok,
+            // A session that just ended no longer receives; it is leaving.
+            _ if running.messages.send(Message::Control(control)).is_ok() => return ok,
+            _ => {}
+        }
+    }
+    if matches!(control, Control::Stop | Control::Cancel) {
+        return refuse("No dictation is running");
+    }
+    let (messages, inputs) = mpsc::channel();
+    let status = Arc::new(Mutex::new(Status::default()));
+    let started = {
+        let (shared, active, messages, status) = (
+            shared.clone(),
+            active.clone(),
+            messages.clone(),
+            status.clone(),
+        );
+        thread::Builder::new()
+            .name("dictation-session".into())
+            .spawn(move || {
+                // Free the slot as soon as the session ends, while its
+                // frontend closes, unless a newer session took it already.
+                let release = || {
+                    let mut active = active.lock().unwrap();
+                    if active
+                        .as_ref()
+                        .is_some_and(|current| Arc::ptr_eq(&current.status, &status))
+                    {
+                        *active = None;
+                    }
+                };
+                match session(&shared, &environment, messages, inputs, &status, release) {
+                    Ok(Ended::Failed(message)) => eprintln!("Dictation failed: {message}"),
+                    Err(error) => eprintln!("Dictation stopped: {error:#}"),
+                    Ok(_) => {}
+                }
+            })
+    };
+    match started {
+        Ok(_) => {
+            *current = Some(Active { messages, status });
+            ok
+        }
+        Err(error) => refuse(&format!("Could not start dictation: {error}")),
+    }
+}
+
+fn session(
+    shared: &Shared,
+    environment: &BTreeMap<String, String>,
+    messages: Sender<Message>,
+    inputs: mpsc::Receiver<Message>,
+    status: &Mutex<Status>,
+    release: impl FnOnce(),
+) -> Result<Ended> {
+    let process = Process::spawn(
+        &shared.frontend.command,
+        &shared.frontend.settings,
+        environment,
+        messages,
+    );
+    let mut process = match process {
+        Ok(process) => process,
+        Err(error) => {
+            release();
+            return Err(error);
+        }
+    };
+    let mut recorder = Microphone::new(
+        shared.recording.device.clone(),
+        Duration::from_secs(shared.recording.max_seconds),
+    );
+    let ended = Session {
+        recording: &shared.recording,
+        recorder: &mut recorder,
+        transcriber: shared.transcriber.clone(),
+        output: &mut |line| process.send(line),
+        inputs: &inputs,
+        status,
+    }
+    .run();
+    drop(inputs);
+    release();
+    process.finish();
+    ended
+}
