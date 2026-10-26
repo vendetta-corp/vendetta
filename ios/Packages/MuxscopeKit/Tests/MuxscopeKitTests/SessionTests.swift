@@ -29,7 +29,9 @@ final class ScriptedFactory: SocketFactory, @unchecked Sendable {
         }
     }
 
-    var sent: [[String]] { lock.withLock { connections.map(\.sent) } }
+    /// What each connection sent, read under each socket's own lock.
+    var sent: [[String]] { lock.withLock { connections }.map(\.sentSoFar) }
+    var firstClosed: Bool { lock.withLock { connections.first }?.isClosed == true }
 }
 
 final class ScriptedSocket: SocketConnection, @unchecked Sendable {
@@ -40,6 +42,9 @@ final class ScriptedSocket: SocketConnection, @unchecked Sendable {
     var waiting: CheckedContinuation<String, Error>?
 
     init(replies: [String]) { self.replies = replies }
+
+    var sentSoFar: [String] { lock.withLock { sent } }
+    var isClosed: Bool { lock.withLock { closed } }
 
     func send(_ text: String) async throws {
         lock.withLock { sent.append(text) }
@@ -183,7 +188,7 @@ final class SessionTests: XCTestCase {
         await session.start()
         let pinged = await eventually { factory.sent.first?.contains(#"{"type":"ping"}"#) == true }
         XCTAssertTrue(pinged)
-        let closed = await eventually { factory.connections.first?.closed == true }
+        let closed = await eventually { factory.firstClosed }
         XCTAssertTrue(closed)
         await session.stop()
     }
