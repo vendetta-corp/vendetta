@@ -101,6 +101,15 @@ describe("chat state", () => {
     state = step(state, { type: "message", seq: 9, message: { id: "700", topic: "t1", from: "agent", ts: 700, text: "cart done", history: true } });
     expect(chat.find(state, "t1", "700")).toBeUndefined();
     expect(state.messages.t1.map((m) => m.id)).toEqual(["100", "400", "600"]);
+    // The transcript records each response of a live progress message on its own.
+    state = step(state, { type: "message", seq: 40, message: { id: "960", topic: "t1", from: "agent", ts: 960, text: "Checking the list.\u2029Fix written.", format: "progress" } });
+    state = step(state, { type: "message", seq: 41, message: { id: "961", topic: "t1", from: "agent", ts: 961, text: "Fix written.", history: true } });
+    expect(chat.find(state, "t1", "961")).toBeUndefined();
+    state = step(state, { type: "message", seq: 42, message: { id: "970", topic: "t1", from: "agent", ts: 970, text: "Deployed.", history: true } });
+    state = step(state, { type: "message", seq: 43, message: { id: "980", topic: "t1", from: "agent", ts: 980, text: "Deployed.\u2029Checking again.", format: "progress" } });
+    expect(chat.find(state, "t1", "970")).toBeUndefined();
+    expect(chat.find(state, "t1", "960")).toBeDefined();
+    expect(chat.find(state, "t1", "980")).toBeDefined();
   });
 
   it("decodes voice transcripts for preview and search", () => {
