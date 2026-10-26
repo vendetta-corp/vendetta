@@ -2,7 +2,7 @@ use anyhow::{Result, anyhow, bail, ensure};
 use serde::Deserialize;
 use std::{
     io::{ErrorKind, Read},
-    os::{fd::AsRawFd, unix::process::CommandExt},
+    os::fd::AsRawFd,
     process::{Command, Stdio},
     sync::atomic::{AtomicBool, Ordering},
     thread,
@@ -97,8 +97,11 @@ fn load_command(
         .stderr(Stdio::null());
     // Inherit the environment, but never invoke an implicit shell or include
     // command arguments or output in diagnostics.
+    #[cfg(target_os = "linux")]
     let parent = std::process::id() as i32;
+    #[cfg(target_os = "linux")]
     unsafe {
+        use std::os::unix::process::CommandExt;
         command.pre_exec(move || {
             unsafe extern "C" {
                 fn prctl(option: i32, arg2: usize, arg3: usize, arg4: usize, arg5: usize) -> i32;
@@ -124,10 +127,14 @@ fn load_command(
         unsafe extern "C" {
             fn fcntl(fd: i32, command: i32, ...) -> i32;
         }
+        #[cfg(target_os = "linux")]
+        const NONBLOCK: i32 = 0x800;
+        #[cfg(not(target_os = "linux"))]
+        const NONBLOCK: i32 = 0x4;
         let fd = stdout.as_raw_fd();
         let flags = unsafe { fcntl(fd, 3) };
         ensure!(
-            flags >= 0 && unsafe { fcntl(fd, 4, flags | 0x800) } >= 0,
+            flags >= 0 && unsafe { fcntl(fd, 4, flags | NONBLOCK) } >= 0,
             "Could not bound credential output"
         );
         let mut buffer = [0; 4096];

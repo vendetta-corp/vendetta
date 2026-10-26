@@ -1381,6 +1381,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "muxscope-transcription"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.23.1",
+ "muxscope-credentials",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml",
+ "ureq",
+]
+
+[[package]]
 name = "muxscope-ui-common"
 version = "0.1.0"
 dependencies = [
