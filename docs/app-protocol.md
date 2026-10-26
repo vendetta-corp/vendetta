@@ -66,7 +66,7 @@ one that repeats a message it already has.
 | `send {client_id, topic, text?, reply_to?, attachments?:[{kind,mime,data,file_name?,duration?}]}` | `sent {client_id,id}` or `send_failed {client_id,message}` |
 | `press {topic, message, data}` | later `toast {text}` and router output |
 | `read {topic, upto}` | `read` event |
-| `fetch {blob}` | `blob {blob,mime,data,…}` |
+| `fetch {blob, request?}` | `blob {blob,mime,data,…}`; a refusal is `error` with that `request` as `id` |
 | `presence {foreground, topic?}` | none; foreground devices suppress pushes |
 | `push_token {token, sandbox}` | `push_registered` |
 | `tasks` | `tasks {available, tasks, timezone, as_of, pending}` (Master personal hub) |
