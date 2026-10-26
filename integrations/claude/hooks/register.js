@@ -1,5 +1,6 @@
 import { NativeBridge, ComposerReadiness } from './bridge.js';
 import { McpKeeper } from './mcp.js';
+import { Continuation, isContinuation } from './continuation.js';
 
 // The native compiler follows $ only into same-file top-level functions.
 // Keep every SDK call literal here; the imported state machine receives only
@@ -34,6 +35,7 @@ export const register = on => {
   const bridge = new NativeBridge();
   const readiness = new ComposerReadiness();
   const keeper = new McpKeeper();
+  const continuation = new Continuation();
   let turn = null;
   const bind = async api => {
     try { await bridge.refresh(api); }
@@ -58,6 +60,7 @@ export const register = on => {
   on('session.end', async ($, e, next) => {
     const api = nativeApi($);
     readiness.clear();
+    continuation.reset();
     bridge.suspended = true;
     bridge.invalidate();
     turn = null;
@@ -80,6 +83,7 @@ export const register = on => {
   on('prompt.submit', async ($, e, next) => {
     const api = nativeApi($);
     const before = { state: bridge.state, epoch: bridge.epoch, waiting: readiness.waiting };
+    if (!isContinuation(e.origin)) continuation.reset();
     readiness.activity();
     const generation = readiness.generation;
     bridge.activePrompts++;
@@ -130,8 +134,17 @@ export const register = on => {
       }
       await bridge.completeTurn(api, e, epoch);
       await bridge.flushHeld(api);
+      const settled = { epoch: bridge.epoch, generation: readiness.generation };
+      continuation.ended(api, e.reason, () => settled.epoch === bridge.epoch &&
+        settled.generation === readiness.generation && bridge.state === 'idle' &&
+        bridge.tools.size === 0 && !bridge.suspended);
       return result;
     } catch (error) { bridge.state = 'unknown'; void bridge.publish(api); throw error; }
+  });
+
+  on('classic.StopFailure', async ($, e, next) => {
+    if (e.agent_id === undefined) continuation.failed(e.error);
+    return next(e);
   });
 
   on('session.append', { door: 'tool-result' }, ($, e, next) => bridge.deliverHeld(nativeApi($), e, next));
