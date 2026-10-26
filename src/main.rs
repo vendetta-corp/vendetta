@@ -34,6 +34,7 @@ mod scheduling_ui;
 mod session_profiles;
 mod session_ui;
 mod tabs;
+mod tasks_ui;
 mod terminal;
 mod titles;
 mod tmux;

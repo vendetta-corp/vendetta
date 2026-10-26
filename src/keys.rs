@@ -37,6 +37,7 @@ actions! {
     Jump: "Enter explicit jump mode" => ["f"],
     Help: "Show shortcuts / return" => ["?"],
     Schedule: "Schedules; new for the selection" => ["s"],
+    Tasks: "Personal tasks and calendar" => ["p"],
     NewAgent: "Launch a new agent in hidden storage" => ["n"],
     NewSession: "Create and open an ordinary tmux session" => ["N"],
     Preview: "Toggle right preview" => ["v"],
@@ -205,6 +206,15 @@ impl<'de> Deserialize<'de> for Keys {
                 .any(|value| parse(value).ok() == parse("N").ok())
         {
             keys.bindings.insert(Action::NewSession, Vec::new());
+        }
+        if !overrides.bindings.contains_key(&Action::Tasks)
+            && overrides
+                .bindings
+                .values()
+                .flatten()
+                .any(|value| parse(value).ok() == parse("p").ok())
+        {
+            keys.bindings.insert(Action::Tasks, Vec::new());
         }
         if !overrides.bindings.contains_key(&Action::FocusMaster)
             && overrides
@@ -407,6 +417,22 @@ mod tests {
         assert_eq!(legacy.label(Action::NewSession), "");
         assert_eq!(
             legacy.action(KeyEvent::new(KeyCode::Char('N'), KeyModifiers::empty())),
+            Some(Action::Down)
+        );
+    }
+
+    #[test]
+    fn tasks_default_yields_to_an_existing_custom_p() {
+        let defaults = Keys::default();
+        assert_eq!(
+            defaults.action(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::empty())),
+            Some(Action::Tasks)
+        );
+        assert!((10..1000).all(|i| !defaults.hint(i, 1000).starts_with('p')));
+        let legacy: Keys = toml::from_str("down = ['p']").unwrap();
+        assert_eq!(legacy.label(Action::Tasks), "");
+        assert_eq!(
+            legacy.action(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::empty())),
             Some(Action::Down)
         );
     }

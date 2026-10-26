@@ -546,6 +546,9 @@ struct App {
     schedule_runs: Vec<crate::scheduling::Run>,
     scheduler_running: bool,
     schedule_manager: Option<crate::scheduling_ui::Manager>,
+    hub: crate::tasks_ui::Hub,
+    hub_refresh: Option<mpsc::SyncSender<()>>,
+    tasks_screen: Option<crate::tasks_ui::Screen>,
     launch_dialog: Option<crate::launch_ui::Dialog>,
     session_dialog: Option<crate::session_ui::Dialog>,
     launched_target: Option<TerminalRef>,
@@ -747,6 +750,9 @@ impl App {
             schedule_runs: vec![],
             scheduler_running: false,
             schedule_manager: None,
+            hub: crate::tasks_ui::Hub::Off,
+            hub_refresh: None,
+            tasks_screen: None,
             launch_dialog: None,
             session_dialog: None,
             launched_target: None,
@@ -808,6 +814,10 @@ impl App {
                 .schedule_manager
                 .as_ref()
                 .is_some_and(|manager| manager.busy())
+            || self
+                .tasks_screen
+                .as_ref()
+                .is_some_and(|screen| screen.busy())
         {
             return;
         }
@@ -817,6 +827,7 @@ impl App {
         self.session_dialog = None;
         self.launch_dialog = None;
         self.schedule_manager = None;
+        self.tasks_screen = None;
         self.launched_target = None;
         self.query.clear();
         self.agent_filter = View::All;
@@ -1120,6 +1131,28 @@ impl App {
             }
         }
         self.schedule_manager = Some(crate::scheduling_ui::Manager::new(seed, false, socket));
+    }
+
+    fn open_tasks(&mut self) {
+        if matches!(self.hub, crate::tasks_ui::Hub::Off) {
+            self.error = "Personal tasks need [personal_hub] enabled and the chooser on the Master's tmux socket.".into();
+            return;
+        }
+        let mut screen =
+            crate::tasks_ui::Screen::new(self.config.clone(), self.hub_refresh.clone());
+        let project = self
+            .selected_pane()
+            .map(|pane| pane.project().to_owned())
+            .or_else(|| {
+                self.rows
+                    .get(self.selected)
+                    .filter(|row| self.focus == Focus::Tree && row.kind == Kind::Session)
+                    .map(|row| row.label.clone())
+            });
+        if let Some(project) = project {
+            screen.select_project(&self.hub, &project);
+        }
+        self.tasks_screen = Some(screen);
     }
 
     fn update_history(&mut self, mut entries: Vec<crate::history::Entry>) {
@@ -2213,6 +2246,10 @@ impl App {
     fn draw(&mut self, frame: &mut Frame) {
         let area = frame.area();
         frame.render_widget(Block::default().style(Style::default().bg(BG).fg(FG)), area);
+        if let Some(screen) = &self.tasks_screen {
+            screen.draw(frame, &self.config.keys, &self.hub);
+            return;
+        }
         if let Some(manager) = &self.schedule_manager {
             manager.draw(
                 frame,
@@ -2507,13 +2544,29 @@ impl App {
                 .tree_area
                 .width
                 .saturating_sub(prefix.chars().count() as u16);
-            let suffix: Line = match (p, row.kind, row.agents.first()) {
+            // Open personal tasks filed under this project.
+            let tasks = self
+                .hub
+                .list()
+                .filter(|_| row.kind == Kind::Session)
+                .map(|list| list.open_in(&row.label))
+                .filter(|count| *count > 0)
+                .map(|count| {
+                    Span::styled(
+                        format!("{} {count}  ", self.icons.get(Icon::Task)),
+                        Style::default().fg(MUTED),
+                    )
+                });
+            let mut suffix: Line = match (p, row.kind, row.agents.first()) {
                 (Some(p), _, _) if !p.dead => clean(&shorten_home(&p.cwd)).into(),
                 (None, Kind::Window, Some(&index)) => {
                     clean(&shorten_home(&self.unplaced[index].agent.cwd)).into()
                 }
                 _ => "exited".into(),
             };
+            if let Some(tasks) = tasks.clone() {
+                suffix.spans.insert(0, tasks);
+            }
             let label_width = if compact {
                 available
             } else {
@@ -2601,6 +2654,7 @@ impl App {
                 let spans = if row.kind == Kind::Session {
                     let mut spans = vec![label, Span::raw("  ")];
                     spans.append(&mut badges);
+                    spans.extend(tasks.map(|tasks| tasks.style(Style::default().fg(MUTED))));
                     spans
                 } else {
                     // Reserve the start of every agent row for provider and state.
@@ -2801,6 +2855,7 @@ impl App {
                 (Action::NewSession, "new session"),
                 (Action::NewAgent, "new agent"),
                 (Action::Schedule, "schedule"),
+                (Action::Tasks, "tasks"),
                 (Action::FocusHistory, "tree/history"),
                 (Action::Down, "move"),
                 (Action::NextProject, "project"),
@@ -2813,6 +2868,9 @@ impl App {
                 (Action::Quit, "close"),
             ]
             .into_iter()
+            .filter(|(action, _)| {
+                *action != Action::Tasks || !matches!(self.hub, crate::tasks_ui::Hub::Off)
+            })
             .map(|(action, label)| format!("{} {label}", self.config.keys.label(action)))
             .collect::<Vec<_>>()
             .join("  ")
@@ -3003,7 +3061,37 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
             std::thread::sleep(refresh);
         }
     });
+    let hub_config = config.clone();
+    let mut hub_receiver = None;
     let mut app = App::new(config);
+    // Personal tasks belong to the Master's tmux server; other servers never read them.
+    if crate::personal_hub::configured(&hub_config)
+        && crate::personal_hub::ensure_socket(&hub_config, &tmux.socket).is_ok()
+    {
+        let (hub_sender, hub_results) = mpsc::sync_channel(1);
+        let (refresh, refresh_requests) = mpsc::sync_channel::<()>(1);
+        let hub_wake = wake_sender.clone();
+        let poll = Duration::from_secs(hub_config.personal_hub.poll_seconds);
+        std::thread::spawn(move || {
+            loop {
+                let result = crate::personal_hub::snapshot(&hub_config)
+                    .map_err(|error| format!("{error:#}"))
+                    .and_then(|snapshot| crate::tasks_ui::TaskList::parse(&snapshot));
+                if hub_sender.send(result).is_err() {
+                    break;
+                }
+                let _ = hub_wake.try_send(());
+                if let Err(mpsc::RecvTimeoutError::Disconnected) =
+                    refresh_requests.recv_timeout(poll)
+                {
+                    break;
+                }
+            }
+        });
+        app.hub = crate::tasks_ui::Hub::Loading;
+        app.hub_refresh = Some(refresh);
+        hub_receiver = Some(hub_results);
+    }
     let requested_icons = [
         (app.config.large_openai_icon, Icon::Codex, [203, 166, 247]),
         (app.config.large_pi_icon, Icon::Pi, [148, 226, 213]),
@@ -3052,6 +3140,15 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
             }
             if let Some(manager) = &mut app.schedule_manager {
                 manager.poll();
+            }
+            if let Some(screen) = &mut app.tasks_screen {
+                screen.poll();
+            }
+            while let Some(result) = hub_receiver.as_ref().and_then(|r| r.try_recv().ok()) {
+                app.hub = match result {
+                    Ok(list) => crate::tasks_ui::Hub::Ready(list),
+                    Err(error) => crate::tasks_ui::Hub::Failed(error),
+                };
             }
             if let Some(dialog) = &mut app.session_dialog
                 && let Some(Ok(target)) = dialog.poll()
@@ -3130,6 +3227,7 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
             }
             let size = terminal.size()?;
             let preview_visible = app.schedule_manager.is_none()
+                && app.tasks_screen.is_none()
                 && app.preview_visible(size.width, size.height)
                 && app.selected_pane().is_some()
                 && !matches!(app.mode, Mode::Help);
@@ -3213,6 +3311,21 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                         }
                     }
                     Event::Paste(text) => dialog.paste(&text),
+                    _ => {}
+                }
+                continue;
+            }
+            if let Some(screen) = &mut app.tasks_screen {
+                match event {
+                    Event::Key(key) if key.kind != KeyEventKind::Release => {
+                        if app.config.keys.action(key) == Some(Action::Abort) && !screen.busy() {
+                            return Ok(None);
+                        }
+                        if screen.key(key, &app.config.keys, &app.hub) {
+                            app.tasks_screen = None;
+                        }
+                    }
+                    Event::Paste(text) => screen.paste(&text),
                     _ => {}
                 }
                 continue;
@@ -3579,6 +3692,7 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
             }
             match action {
                 Some(Action::Schedule) => app.open_schedules(&tmux.socket),
+                Some(Action::Tasks) => app.open_tasks(),
                 Some(Action::Close)
                     if app.focus == Focus::History || app.selected_entry().is_some() =>
                 {

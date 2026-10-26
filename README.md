@@ -211,6 +211,7 @@ stay live and searchable. `?` shows the legend.
 | g | Switch focus between the tree and history |
 | n / N | New agent / new ordinary tmux session |
 | s | Schedules: a new one for the selection, or the selected schedule |
+| p | Personal tasks and their week calendar |
 | v | Toggle the preview |
 | Shift+Enter, Alt+Q | Type into the previewed terminal / back to navigation |
 | Alt+arrows, V | Scroll the preview / follow its cursor again |
@@ -969,9 +970,28 @@ How it works:
 - Checking a box completes its task.
 - Unclear captures go to the Master to clarify.
 - Every Master message on Telegram lists your active tasks under **To-dos**.
+- In the chooser, **`p`** opens your tasks; project headers show how many are
+  open. See [Tasks in the chooser](#tasks-in-the-chooser).
 - Only the Master can use the hub's task tools (`hub_snapshot`, `hub_mutate`,
   `hub_resolve`, …).
 - A task's text never authorizes calls, messages, or doing the task.
+
+### Tasks in the chooser
+
+**`p`** opens a list of open tasks, personal first and then by project, with
+overdue ones on top. **Tab** switches to a week calendar; **Left/Right** move a
+day, **PageUp/PageDown** a week, and **Home** returns to today. Overdue tasks and
+passed starts show on today.
+
+**Enter** lists every action; the common ones have letters: **d** done (**o**
+reopens it), **e** edit, **s** snooze, **p** priority, **u** status, **c**
+cancel, **n** new task. Dates take `today`, `tomorrow`, `fri`, `+3d`, `+2w`,
+`2026-11-02`, or `11-02`, with an optional `14:30`, in the hub's time zone.
+
+Changes go through the same guarded hub edit as the app: each names the task's
+current version, so an edit made elsewhere conflicts instead of being
+overwritten, and a failed or uncertain change is never retried. Tasks appear
+only when the chooser runs on the Master's tmux socket.
 
 ## Configuration
 
