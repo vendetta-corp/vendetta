@@ -1320,8 +1320,10 @@ def main():
                 client_name = wait_for(lambda: subprocess.check_output(
                     tmux + ['list-clients', '-F', '#{client_name}'], env=env, text=True).strip(),
                     'Owned chooser client did not attach')
+                # The chooser deletes through the owned worker's control socket.
                 chooser = subprocess.check_output(tmux + [
                     'new-window', '-P', '-F', '#{pane_id}', '-t', 'chooser-home:',
+                    'env', 'XDG_RUNTIME_DIR=' + smoke.env['XDG_RUNTIME_DIR'],
                     str(tmux_mcp.BINARY), '--socket', socket, '--client', client_name,
                     '--config', str(config)], env=env, text=True).strip()
                 subprocess.run(tmux + ['switch-client', '-c', client_name, '-t', chooser],
@@ -1358,8 +1360,11 @@ def main():
                 assert Path(f'/proc/{terminating_pid}').exists(), 'Chooser mutated before confirmation'
                 assert sum(m == 'deleteForumTopic' for m, _ in api_requests) == 1
                 key('Enter')
-                wait_for(lambda: sum(m == 'deleteForumTopic' for m, _ in api_requests) == 2,
-                         'Worker did not consume confirmed chooser deletion')
+                try:
+                    wait_for(lambda: sum(m == 'deleteForumTopic' for m, _ in api_requests) == 2,
+                             'Worker did not consume confirmed chooser deletion')
+                except AssertionError as error:
+                    raise AssertionError(f'{error}\n{screen()}') from None
                 wait_for(lambda: not status()['agents']
                          and not any(h['session_id'] == ids[1] for h in status()['history']),
                          'Chooser deletion retained selected process/history')

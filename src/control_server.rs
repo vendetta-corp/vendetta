@@ -429,7 +429,8 @@ fn serve(
         .owner({
             let tmux_socket = tmux_socket.to_path_buf();
             move || chooser_peer(peer_pid, &tmux_socket)
-        });
+        })
+        .peer(peer_pid);
     let mut subscription: Option<(u64, JoinHandle<()>)> = None;
     let result = (|| -> Result<()> {
         while let Some(frame) = muxscope_protocol::read_frame(&mut reader)? {

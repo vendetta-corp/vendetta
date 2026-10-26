@@ -98,6 +98,8 @@ pub struct Control {
     namespace: String,
     supervised: Option<std::sync::Arc<dyn Fn() -> bool + std::marker::Send + Sync>>,
     owner: Option<std::sync::Arc<dyn Fn() -> bool + std::marker::Send + Sync>>,
+    /// The connected process, for a socket client.
+    peer: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -275,6 +277,12 @@ struct ScheduleConfig {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct DeleteSelection {
+    plan: crate::deletion::Deletion,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct EnableSchedule {
     id: String,
     #[serde(default)]
@@ -310,6 +318,7 @@ impl Control {
             namespace,
             supervised: None,
             owner: None,
+            peer: None,
         }
     }
 
@@ -331,6 +340,12 @@ impl Control {
         check: impl Fn() -> bool + std::marker::Send + Sync + 'static,
     ) -> Self {
         self.owner = Some(std::sync::Arc::new(check));
+        self
+    }
+
+    /// The process on the other end of a socket connection.
+    pub(crate) fn peer(mut self, pid: u32) -> Self {
+        self.peer = Some(pid);
         self
     }
 
@@ -1309,6 +1324,22 @@ impl Control {
             "preview_schedule" => {
                 let text = |key: &str| arguments[key].as_str();
                 crate::scheduling::preview(text("cron"), text("at"), text("timezone"))
+            }
+            // A deletion the owner confirmed in the chooser: rebuilt from the
+            // current state and carried out only if unchanged. The chooser
+            // and its ancestors are never closed.
+            "delete_selection" => {
+                self.require_owner(name)?;
+                let args: DeleteSelection = serde_json::from_value(arguments)?;
+                let tmux = crate::tmux::Tmux {
+                    socket: self.host.socket().to_path_buf(),
+                };
+                crate::deletion::Deletion::carry_out(
+                    &args.plan,
+                    &tmux,
+                    self.peer.unwrap_or_else(std::process::id),
+                )?;
+                Ok(json!({}))
             }
             // The owner's view: every schedule, including personal hub
             // reminders, whether the worker runs, and the newest runs.

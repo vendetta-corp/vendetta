@@ -3,6 +3,7 @@ mod claude_install;
 mod codex;
 mod config;
 mod control_server;
+mod deletion;
 mod dialog;
 mod graphics;
 mod harnesses;
