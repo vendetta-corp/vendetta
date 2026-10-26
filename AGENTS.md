@@ -25,6 +25,7 @@ credentials, or network is required. Optional messaging is explicitly configured
 - `plugins/messaging`: the `muxscope-messaging` plugin: platform-neutral routing/checkpoints, the Telegram and Discord adapters, and the offline `recovery` command.
 - `plugins/messaging/src/app*.rs` and `apns.rs`: the native app transport, its paired-device store, loopback WebSocket server, and push; `docs/app-protocol.md` is its contract. `app_web.rs` serves the built web client on the same port.
 - `web/`: the React web client with the iOS app's features; `src/kit` holds its protocol state and parsers, `mock/server.ts` a scripted endpoint for development and its Playwright tests.
+- `ios/`: the SwiftUI iOS app (`App/`) and `Packages/MuxscopeKit`, its protocol state; `.forgejo/workflows/ios.yml` tests and builds it on the Mac runner for pushes that touch it.
 - `src/mcp_control.rs` and `src/mcp_messages.rs`: exact agent control and completed transcript replies.
 - `src/interactive.rs` and `integrations/.muxscope/interactive.ts`: exact-process native question/image IPC.
 - `src/claude_bridge.rs`, `src/claude_install.rs`, and `integrations/claude/`: native Claude Mod, exact-root helper, installation, and guarded prompt/question/task APIs.
@@ -319,6 +320,8 @@ App transport changes also run `python3 tests/app_transport.py`, which pairs wit
 talks to the real plugin's loopback endpoint on owned state.
 Web client changes run `bun run check`, `bun run test`, and `bun run e2e` in `web/`;
 the end-to-end tests drive the dev server against the mock endpoint with system Chrome.
+iOS changes run `swift test --package-path ios/Packages/MuxscopeKit`; CI runs the
+app's tests and builds an unsigned IPA.
 The native image smoke checks require ImageMagick's `magick` to verify image
 contents and ordering after the provider's own resizing or re-encoding.
 Keyboard protocol or terminal setup changes also run `python3 tests/kitty_input.py
