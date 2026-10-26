@@ -227,11 +227,7 @@ pub(super) fn user(value: &Value) -> bool {
                 }))
 }
 
-/// Muxscope's mod continues a turn this many times after transient API errors
-/// (integrations/claude/hooks/continuation.js); the error after that is shown.
-pub(crate) const MAX_CONTINUATIONS: u8 = 3;
-
-/// An API error that ended the turn but may clear on its own; the mod continues the turn.
+/// An API error that ended the turn but may clear on its own; the mod may continue the turn.
 pub(super) fn transient_error(value: &Value) -> bool {
     root(value)
         && value["type"] == "assistant"
@@ -240,7 +236,7 @@ pub(super) fn transient_error(value: &Value) -> bool {
 }
 
 /// The mod's own prompt that continues such a turn; not the user's input.
-fn continuation(value: &Value) -> bool {
+pub(super) fn continuation(value: &Value) -> bool {
     let origin = &value["origin"];
     origin["kind"] == "plugin" && origin["name"] == "muxscope" && origin["asUser"] != true
 }

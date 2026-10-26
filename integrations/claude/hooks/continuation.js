@@ -1,10 +1,9 @@
 // Claude does not retry a response the API cut off after output began, and
 // gives up on persistent overload; the turn just ends on an API error. Such
 // errors usually clear, so continue the turn after a pause, a few times.
-// Muxscope hides these errors and shows the one after the last try; keep
-// MAX_CONTINUATIONS equal to src/providers/claude.rs.
+// Muxscope hides an error only once this continuation follows it.
 const TRANSIENT = new Set(['server_error', 'overloaded']);
-export const MAX_CONTINUATIONS = 3;
+const MAX_CONTINUATIONS = 3;
 const DELAYS = [5_000, 30_000, 120_000];
 export const CONTINUE = 'Your previous response was cut off by a temporary API error. ' +
   'Continue where you left off, without repeating work you already finished.';

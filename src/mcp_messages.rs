@@ -8,7 +8,7 @@ use std::{
     io::{BufRead, BufReader, Read, Seek, SeekFrom},
     os::unix::{
         ffi::OsStrExt,
-        fs::{MetadataExt, OpenOptionsExt},
+        fs::{FileExt, MetadataExt, OpenOptionsExt},
     },
     path::{Path, PathBuf},
 };
@@ -73,12 +73,6 @@ struct Cursor {
     reminder_key: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     claude_final: Option<(String, u64)>,
-    #[serde(default, skip_serializing_if = "is_zero")]
-    failures: u8,
-}
-
-fn is_zero(count: &u8) -> bool {
-    *count == 0
 }
 
 const MAX_FINAL_TEXT_BYTES: usize = 1024 * 1024;
@@ -330,7 +324,8 @@ fn scan_history(
                 key,
             })
         } else if providers::is_final_record(provider, &value)
-            && !providers::is_transient_error(provider, &value)
+            && !(providers::is_transient_error(provider, &value)
+                && continued(reader.get_ref().get_ref(), provider, offset, end)? == Some(true))
         {
             let context = providers::ParseContext {
                 line_start,
@@ -458,7 +453,6 @@ fn deferred_cursor(
         awaiting_user_since_ms: Some(since),
         reminder_key: None,
         claude_final: None,
-        failures: 0,
     })
 }
 
@@ -636,7 +630,6 @@ pub(crate) fn read(
         awaiting_user_since_ms: scan.awaiting_user_since_ms,
         reminder_key: scan.reminder_key,
         claude_final: scan.claude_final,
-        failures: scan.failures,
     })?;
     Ok(ReadResult {
         cursor,
@@ -1133,7 +1126,59 @@ struct Scan {
     awaiting_user_since_ms: Option<i64>,
     reminder_key: Option<String>,
     claude_final: Option<(String, u64)>,
-    failures: u8,
+}
+
+/// How long a transient error waits for its continuation before it is shown;
+/// the Claude mod's longest pause is 2 minutes.
+const CONTINUATION_WAIT_MS: i64 = 150_000;
+
+fn waited_out(error: &Value) -> bool {
+    error["timestamp"]
+        .as_str()
+        .and_then(|stamp| chrono::DateTime::parse_from_rfc3339(stamp).ok())
+        .is_none_or(|stamp| {
+            chrono::Utc::now().timestamp_millis() - stamp.timestamp_millis() >= CONTINUATION_WAIT_MS
+        })
+}
+
+/// Reads a file from an offset without moving the reader that owns it.
+struct ReadAt<'a> {
+    file: &'a File,
+    offset: u64,
+}
+
+impl Read for ReadAt<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let read = self.file.read_at(buf, self.offset)?;
+        self.offset += read as u64;
+        Ok(read)
+    }
+}
+
+/// Whether the conversation went on past a transient error with Muxscope's
+/// continuation (true) or anything else (false); None while nothing followed.
+fn continued(file: &File, provider: Provider, offset: u64, end: u64) -> Result<Option<bool>> {
+    let limit = end.min(offset.saturating_add(MAX_SCAN_BYTES));
+    let mut reader = BufReader::new(ReadAt { file, offset }.take(limit.saturating_sub(offset)));
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        let count = (&mut reader)
+            .take((MAX_LINE_BYTES + 1) as u64)
+            .read_until(b'\n', &mut line)?;
+        if count == 0 || !line.ends_with(b"\n") {
+            return Ok((limit < end).then_some(false));
+        }
+        let Ok(value) = serde_json::from_slice::<Value>(&line) else {
+            return Ok(Some(false));
+        };
+        if providers::is_continuation(provider, &value) {
+            return Ok(Some(true));
+        }
+        if matches!(value["type"].as_str(), Some("user" | "assistant")) {
+            return Ok(Some(false));
+        }
+    }
 }
 
 fn baseline(file: &mut File, len: u64, provider: Provider) -> Result<Scan> {
@@ -1146,7 +1191,6 @@ fn baseline(file: &mut File, len: u64, provider: Provider) -> Result<Scan> {
         awaiting_user_since_ms: None,
         reminder_key: baseline_reminder(file, len, provider)?,
         claude_final: None,
-        failures: 0,
     })
 }
 
@@ -1172,7 +1216,6 @@ fn scan(
         awaiting_user_since_ms: cursor.awaiting_user_since_ms,
         reminder_key: cursor.reminder_key.clone(),
         claude_final: cursor.claude_final.clone(),
-        failures: cursor.failures,
     };
     let mut text_bytes = 0;
     let mut image_bytes = 0;
@@ -1244,19 +1287,19 @@ fn scan(
             result.offset += count as u64;
             continue;
         }
-        if let Some(value) = &value {
-            if providers::is_transient_error(provider, value) {
-                if result.failures < providers::claude::MAX_CONTINUATIONS {
-                    // The agent's turn is being continued; only the last try's error is shown.
-                    result.failures += 1;
-                    result.offset += count as u64;
+        if let Some(value) = &value
+            && providers::is_transient_error(provider, value)
+        {
+            let next = result.offset + count as u64;
+            match continued(reader.get_ref().get_ref(), provider, next, len)? {
+                // The agent was continued past it; its reply follows.
+                Some(true) => {
+                    result.offset = next;
                     continue;
                 }
-                result.failures = 0;
-            } else if providers::is_user_input(provider, value)
-                || providers::is_final_record(provider, value)
-            {
-                result.failures = 0;
+                // Wait for the continuation; an error nothing retries is shown.
+                None if !waited_out(value) => break,
+                _ => {}
             }
         }
         if let Some(value) = &value
@@ -1864,10 +1907,10 @@ mod tests {
     }
 
     #[test]
-    fn claude_transient_errors_wait_for_the_last_continuation() {
+    fn claude_transient_errors_are_hidden_only_when_continued() {
         let dir = tempfile::tempdir().unwrap();
         let (path, mut file) = claude_file(dir.path());
-        let error = |id: &str| {
+        let error = |id: &str, fresh: bool| {
             let mut record = claude_record(
                 dir.path(),
                 id,
@@ -1878,6 +1921,9 @@ mod tests {
             record["isApiErrorMessage"] = json!(true);
             record["error"] = json!("server_error");
             record["message"]["model"] = json!("<synthetic>");
+            if fresh {
+                record["timestamp"] = json!(chrono::Utc::now().to_rfc3339());
+            }
             record
         };
         let continuation = |id: &str| {
@@ -1894,9 +1940,11 @@ mod tests {
                 json!([{"type":"text","text":id}]),
             )
         };
+        let turn_end =
+            json!({"type":"system","subtype":"turn_duration","sessionId":CLAUDE_SESSION});
         // The continued turn stays open for progress until its answer.
         assert!(matches!(
-            providers::turn_event(Provider::Claude, &error("e0"), 0),
+            providers::turn_event(Provider::Claude, &error("e0", false), 0),
             providers::TurnEvent::None
         ));
         let base = read("claude", CLAUDE_SESSION, "conversation", Some(&path), None).unwrap();
@@ -1920,26 +1968,14 @@ mod tests {
                 .map(|message| message.text)
                 .collect::<Vec<_>>()
         };
-        // Errors the mod continues past stay hidden, across cursors.
-        assert!(texts(vec![error("e1"), continuation("c1")]).is_empty());
-        assert_eq!(
-            texts(vec![error("e2"), continuation("c2"), answer("done")]),
-            ["done"]
-        );
-        // The count restarts after an answer; the error after the last try is shown.
-        let records = vec![
-            error("e3"),
-            continuation("c3"),
-            error("e4"),
-            continuation("c4"),
-            error("e5"),
-            continuation("c5"),
-            error("e6"),
-        ];
-        assert_eq!(texts(records), ["API Error: e6"]);
-        // The owner's own prompt restarts it too.
+        // A fresh error waits for its continuation, then stays hidden.
+        assert!(texts(vec![error("e1", true), turn_end.clone()]).is_empty());
+        assert!(texts(vec![continuation("c1")]).is_empty());
+        assert_eq!(texts(vec![answer("done")]), ["done"]);
+        // An error nothing continued is shown: the owner went on, or the wait ran out.
         let prompt = claude_record(dir.path(), "owner", "user", "", json!("again"));
-        assert!(texts(vec![error("e7"), prompt, error("e8")]).is_empty());
+        assert_eq!(texts(vec![error("e2", true), prompt]), ["API Error: e2"]);
+        assert_eq!(texts(vec![error("e3", false)]), ["API Error: e3"]);
 
         let history = history("claude", CLAUDE_SESSION, Some(&path), 50, false)
             .unwrap()
@@ -1948,7 +1984,16 @@ mod tests {
             .iter()
             .map(|entry| entry.text.as_str())
             .collect::<Vec<_>>();
-        assert_eq!(texts, ["PRIVATE_INPUT", "done", "again"]);
+        assert_eq!(
+            texts,
+            [
+                "PRIVATE_INPUT",
+                "done",
+                "API Error: e2",
+                "again",
+                "API Error: e3"
+            ]
+        );
     }
 
     #[test]

@@ -150,6 +150,9 @@ def main():
         prompts = [r for r in records if r.get('type') == 'user' and r.get('origin', {}).get('kind') == 'plugin']
         assert len(prompts) == 1 and prompts[0]['origin'] == {'kind': 'plugin', 'name': 'muxscope'}, prompts
         assert CONTINUE in json.dumps(prompts[0]['message']['content']), prompts[0]
+        # Messaging hides the error only when the continuation is the next conversation record.
+        between = records[records.index(errors[0]) + 1:records.index(prompts[0])]
+        assert all(r.get('type') not in ('user', 'assistant') for r in between), between
         print('PASS a turn cut off mid-response is continued once, as a framed Muxscope prompt')
     finally:
         subprocess.run(['tmux', '-S', socket, 'kill-server'], capture_output=True)
