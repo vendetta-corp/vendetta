@@ -3,60 +3,33 @@ import XCTest
 @testable import MuxscopeKit
 
 final class ParsingTests: XCTestCase {
-    func question(_ text: String, _ buttons: [[(String, String)]]) -> Message {
-        Message(
-            id: "1", topic: "t", from: .agent, ts: 0, text: text, format: .question,
-            buttons: buttons.map { $0.map { Choice(text: $0.0, data: $0.1) } })
-    }
-
-    func testSingleChoiceQuestionMapsNumberedButtonsToLabels() throws {
-        // Exactly as the router renders it.
-        let message = question(
-            "Question 1 of 1\nConfidential question sentinel\n\nChoose one option.\n\n1. Choice A sentinel (recommended)\nThe safe one\n\n2. Choice B sentinel\n",
-            [
-                [("1", "q:abc:0:pick-0:0")], [("2", "q:abc:0:pick-0:1")],
-                [("Other / custom", "q:abc:0:custom-0"), ("Add / edit note", "q:abc:0:note-0")],
-                [("Cancel", "q:abc:0:cancel-0")],
-            ])
+    func testQuestionCardsComeFromTheServer() throws {
+        let message = try XCTUnwrap(
+            Message(
+                json: wire([
+                    "id": "1", "topic": "t", "from": "agent", "format": "question", "text": "Question 1 of 1",
+                    "buttons": [[["text": "1", "data": "q:a:0:pick-0:0"]]],
+                    "question": [
+                        "step": 1, "steps": 1, "review": false, "prompt": "Pick one", "multi": false, "freeform": false,
+                        "options": [
+                            [
+                                "number": 1, "label": "A", "detail": "The safe one", "recommended": true, "selected": false,
+                                "data": "q:a:0:pick-0:0",
+                            ]
+                        ],
+                        "actions": [["text": "Cancel", "data": "q:a:0:cancel-0", "role": "cancel"]], "extras": [],
+                        "submits_on_pick": true,
+                    ],
+                ])))
         let card = try XCTUnwrap(QuestionCard(message: message))
-        XCTAssertEqual(card.step, 1)
-        XCTAssertEqual(card.steps, 1)
-        XCTAssertEqual(card.prompt, "Confidential question sentinel")
-        XCTAssertEqual(card.options.map(\.label), ["Choice A sentinel", "Choice B sentinel"])
+        XCTAssertEqual(card.options[0].button, Choice(text: "1", data: "q:a:0:pick-0:0"))
         XCTAssertEqual(card.options[0].detail, "The safe one")
-        XCTAssertTrue(card.options[0].recommended)
-        XCTAssertEqual(card.options[1].button.data, "q:abc:0:pick-0:1")
-        XCTAssertEqual(card.actions.map(\.text), ["Other / custom", "Add / edit note", "Cancel"])
-        XCTAssertFalse(card.multi)
+        XCTAssertEqual(ChoiceRole(card.actions[0]), .cancel)
         XCTAssertTrue(card.submitsOnPick)
-    }
-
-    func testMultiSelectAndHeaderLines() throws {
-        let message = question(
-            "Question 2 of 3\nScope\nWhich files?\n\nChoose any options, then Done (none is allowed).\n\n1. src (selected)\n\n2. docs\n\nCustom answer: tests\n",
-            [
-                [("1", "q:a:1:pick-4:0")], [("2", "q:a:1:pick-4:1")],
-                [("Done", "q:a:1:done-4"), ("Back", "q:a:1:back-4")], [("Cancel", "q:a:1:cancel-4")],
-            ])
-        let card = try XCTUnwrap(QuestionCard(message: message))
-        XCTAssertTrue(card.multi)
-        XCTAssertEqual(card.prompt, "Scope\nWhich files?")
-        XCTAssertTrue(card.options[0].selected)
-        XCTAssertEqual(card.extras, ["Custom answer: tests"])
-        XCTAssertFalse(card.submitsOnPick)
-    }
-
-    func testReviewPageAndNonQuestions() throws {
-        let review = question(
-            "Review answers\n1. Scope: src\n",
-            [[("Back", "q:a:3:back-9"), ("Submit", "q:a:3:submit-9")], [("Cancel", "q:a:3:cancel-9")]])
-        let card = try XCTUnwrap(QuestionCard(message: review))
-        XCTAssertTrue(card.review)
-        XCTAssertEqual(card.prompt, "1. Scope: src")
-        XCTAssertEqual(card.actions.map(\.text), ["Back", "Submit", "Cancel"])
-        XCTAssertNil(QuestionCard(message: question("Delete?", [[("Yes", "x:1:yes")]])))
-        XCTAssertEqual(ChoiceRole(Choice(text: "Yes", data: "x:1:yes")), .destructive)
-        XCTAssertEqual(ChoiceRole(Choice(text: "No", data: "x:1:no")), .cancel)
+        var cleared = message
+        cleared.buttons = []
+        XCTAssertNil(QuestionCard(message: cleared), "answered menus show as text")
+        XCTAssertEqual(ChoiceRole(Choice(text: "Yes", data: "x:1:yes")), .normal, "roles come from the server")
     }
 
     func testMarkdownBlocks() {
@@ -124,49 +97,24 @@ final class ParsingTests: XCTestCase {
     }
 
     func testProgressResponsesBecomeSeparateMessages() {
-        let progress = Message(
-            id: "9", topic: "t", from: .agent, ts: 0, text: "\u{2029}First look\n\n\u{2029}Then a fix\n\nwith detail",
-            format: .progress, footer: Styled(text: "Todo", bold: []))
+        var progress = Message(
+            id: "9", topic: "t", from: .agent, ts: 0, text: "", format: .progress, footer: Styled(text: "Todo", bold: []))
+        progress.responses = ["First look", "Then a fix\n\nwith detail"]
+        progress.spoken = ["First look.", "Then a fix. with detail."]
         let shown = progress.displayed
-        XCTAssertEqual(shown.map(\.id), ["9~1", "9~2", "9"])
+        XCTAssertEqual(shown.map(\.id), ["9~0", "9~1", "9"])
         XCTAssertEqual(shown.map(\.text), ["First look", "Then a fix\n\nwith detail", ""])
         XCTAssertEqual(shown[0].format, .markdown)
         XCTAssertNil(shown[0].footer)
+        XCTAssertEqual(shown[1].spokenText, "Then a fix. with detail.")
         XCTAssertEqual(shown[2].footer?.text, "Todo")
         XCTAssertTrue(shown[2].isStatus)
         XCTAssertFalse(shown[0].isStatus)
+        XCTAssertEqual(progress.preview, "Then a fix")
         var plain = progress
-        plain.text = "No markers"
+        plain.responses = nil
+        plain.text = "No responses"
         XCTAssertEqual(plain.displayed, [plain])
-    }
-
-    func testSpeakableTextIsTheResponseAlone() {
-        let markdown = """
-            ## Done
-
-            The **retry** helper raced the [lease timer](https://example.com/x). See https://example.com/log
-            > thinking aloud
-            ```rust
-            fn main() {}
-            ```
-            | a | b |
-            |---|---|
-            | 1 | 2 |
-            - Fixed `retry_policy`
-            - Added a test
-
-            ⏺ Bash(cargo test)
-            """
-        XCTAssertEqual(
-            Speakable.text(markdown),
-            "Done. The retry helper raced the lease timer. See link. Fixed retry_policy. Added a test.")
-    }
-
-    func testMessageLinksAreFoundOnceInOrder() {
-        let message = Message(
-            id: "1", topic: "t", from: .agent, ts: 0,
-            text: "See [the page](https://ipa.example.dev/a.html) and https://ipa.example.dev/a.html, or https://x.dev/b. Not file:///tmp/c.html")
-        XCTAssertEqual(message.links.map(\.absoluteString), ["https://ipa.example.dev/a.html", "https://x.dev/b"])
     }
 
     func testUnterminatedFenceStillRenders() {

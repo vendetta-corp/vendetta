@@ -1,8 +1,8 @@
 import Foundation
 
 /// An agent or task the owner can name with @ in a message. The message keeps
-/// the readable `@Name`; sending adds a references block with what an agent
-/// needs to find the resource through Muxscope's tools.
+/// the readable `@Name`; the server adds a references block telling the agent
+/// how to find each one the text still names.
 public struct Mention: Equatable, Sendable, Identifiable {
     public enum Kind: String, Sendable { case agent, task }
 
@@ -12,32 +12,21 @@ public struct Mention: Equatable, Sendable, Identifiable {
     public var name: String
     /// A short qualifier for the picker: project and provider, or due date.
     public var detail: String
-    /// What the references block says about it.
-    public var reference: String
 
-    public init(kind: Kind, id: String, name: String, detail: String, reference: String) {
+    public init(kind: Kind, id: String, name: String, detail: String) {
         self.kind = kind
         self.id = id
         self.name = name
         self.detail = detail
-        self.reference = reference
     }
 
-    /// An agent's chat; its conversation key lets agents find it with
-    /// Muxscope's `list_agents`.
-    public static func agent(topic: String, name: String, project: String?, provider: String?, conversationKey: String?) -> Mention {
+    public static func agent(topic: String, name: String, project: String?, provider: String?) -> Mention {
         let detail = [project, provider?.capitalized].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
-        var reference = "Muxscope agent"
-        if let project, !project.isEmpty { reference += " in project \(project)" }
-        if let provider, !provider.isEmpty { reference += " (\(provider))" }
-        if let conversationKey, !conversationKey.isEmpty { reference += ", conversation_key \(conversationKey)" }
-        return Mention(kind: .agent, id: topic, name: name, detail: detail, reference: reference)
+        return Mention(kind: .agent, id: topic, name: name, detail: detail)
     }
 
     public static func task(_ task: PersonalTask) -> Mention {
-        var reference = "personal hub task \(task.id)"
-        if !task.projectIds.isEmpty { reference += " in project \(task.projectIds.joined(separator: ", "))" }
-        return Mention(kind: .task, id: task.id, name: task.title, detail: task.project ?? "Personal", reference: reference)
+        Mention(kind: .task, id: task.id, name: task.title, detail: task.project ?? "Personal")
     }
 
     public func matches(_ term: String) -> Bool {
@@ -60,13 +49,10 @@ public struct Mention: Equatable, Sendable, Identifiable {
         return String(text[..<at]) + "@\(name) "
     }
 
-    /// The message as sent: the text, then a references block for the
-    /// mentions it still names.
-    public static func expand(_ text: String, mentions: [Mention]) -> String {
+    /// What a sent message names, once each, for the server's references block.
+    public static func references(_ text: String, mentions: [Mention]) -> JSON {
         var seen = Set<String>()
         let named = mentions.filter { text.contains("@\($0.name)") && seen.insert("\($0.kind)\($0.id)").inserted }
-        guard !named.isEmpty else { return text }
-        let lines = named.map { "- @\($0.name): \($0.reference)" }
-        return text + "\n\nMuxscope references:\n" + lines.joined(separator: "\n")
+        return .array(named.map { ["kind": .string($0.kind.rawValue), "id": .string($0.id)] })
     }
 }

@@ -172,34 +172,25 @@ struct Composer: View {
         guard let topic else { return }
         let typed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !typed.isEmpty else { return }
-        let queued = Mention.expand(typed, mentions: currentMentions)
+        let mentions = Mention.references(typed, mentions: mentioned)
         Haptics.send()
         text = ""
         mentioned = []
         Task {
-            if await model.queue("add", topic: topic, text: queued) == false {
+            if await model.queue("add", topic: topic, text: typed, mentions: mentions) == false {
                 text = typed
             }
         }
     }
 
     private func send() {
-        model.send(text: Mention.expand(text, mentions: currentMentions), topic: topic, replyTo: replyTo?.id, attachments: attachments)
+        model.send(
+            text: text, topic: topic, replyTo: replyTo?.id, attachments: attachments,
+            mentions: Mention.references(text, mentions: mentioned))
         text = ""
         mentioned = []
         attachments = []
         replyTo = nil
-    }
-
-    /// Picked mentions with what's known now, such as a conversation key that
-    /// loaded after the pick; the name stays as typed.
-    private var currentMentions: [Mention] {
-        let now = Dictionary(model.mentions().map { ($0.kindAndId, $0) }, uniquingKeysWith: { first, _ in first })
-        return mentioned.map { mention in
-            var mention = mention
-            if let fresh = now[mention.kindAndId] { mention.reference = fresh.reference }
-            return mention
-        }
     }
 
     private func load(_ items: [PhotosPickerItem]) {

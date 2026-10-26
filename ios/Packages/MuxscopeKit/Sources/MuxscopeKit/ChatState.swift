@@ -74,30 +74,35 @@ public struct ChatState: Codable, Equatable, Sendable {
     /// the owner can choose to queue them again.
     public var droppedQueues: [String: [MessageQueue.Item]] = [:]
 
+    /// The saved state's format; a state saved in another one starts over from the server.
+    public static let format = 2
+    var version = ChatState.format
+
     public init() {}
 
     enum CodingKeys: String, CodingKey {
-        case epoch, seq, groups, topics, messages, rootRead, personalHub, narration, narrationRewrite, device, queues
-        case droppedQueues
+        case version, epoch, seq, groups, topics, messages, rootRead, personalHub, narration, narrationRewrite
+        case device, queues, droppedQueues
     }
 
-    /// Saved state from an older version lacks newer fields; they start empty
-    /// instead of discarding the device's history.
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
-        epoch = try values.decodeIfPresent(String.self, forKey: .epoch) ?? ""
-        seq = try values.decodeIfPresent(UInt64.self, forKey: .seq) ?? 0
-        groups = try values.decodeIfPresent([String: ProjectGroup].self, forKey: .groups) ?? [:]
-        topics = try values.decodeIfPresent([String: Topic].self, forKey: .topics) ?? [:]
-        messages = (try values.decodeIfPresent([String: [Message]].self, forKey: .messages) ?? [:])
-            .mapValues { $0.filter { !$0.isDeliveryFraming } }
-        rootRead = try values.decodeIfPresent(UInt64.self, forKey: .rootRead) ?? 0
-        personalHub = try values.decodeIfPresent(Bool.self, forKey: .personalHub) ?? false
-        narration = try values.decodeIfPresent(Bool.self, forKey: .narration) ?? false
-        narrationRewrite = try values.decodeIfPresent(Bool.self, forKey: .narrationRewrite) ?? false
+        guard try values.decodeIfPresent(Int.self, forKey: .version) == Self.format else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .version, in: values, debugDescription: "Saved in another format")
+        }
+        epoch = try values.decode(String.self, forKey: .epoch)
+        seq = try values.decode(UInt64.self, forKey: .seq)
+        groups = try values.decode([String: ProjectGroup].self, forKey: .groups)
+        topics = try values.decode([String: Topic].self, forKey: .topics)
+        messages = try values.decode([String: [Message]].self, forKey: .messages)
+        rootRead = try values.decode(UInt64.self, forKey: .rootRead)
+        personalHub = try values.decode(Bool.self, forKey: .personalHub)
+        narration = try values.decode(Bool.self, forKey: .narration)
+        narrationRewrite = try values.decode(Bool.self, forKey: .narrationRewrite)
         device = try values.decodeIfPresent(String.self, forKey: .device)
-        queues = try values.decodeIfPresent([String: MessageQueue].self, forKey: .queues) ?? [:]
-        droppedQueues = try values.decodeIfPresent([String: [MessageQueue.Item]].self, forKey: .droppedQueues) ?? [:]
+        queues = try values.decode([String: MessageQueue].self, forKey: .queues)
+        droppedQueues = try values.decode([String: [MessageQueue.Item]].self, forKey: .droppedQueues)
     }
 
     public static func key(_ topic: String?) -> String { topic ?? rootKey }
@@ -116,11 +121,10 @@ public struct ChatState: Codable, Equatable, Sendable {
             applySnapshot(frame)
             return [.resynced]
         case "welcome":
-            epoch = frame["epoch"].string ?? epoch
-            device = frame["device"].string ?? device
-            personalHub = frame["personal_hub"].bool ?? personalHub
-            narration = frame["narration"].bool ?? false
-            narrationRewrite = frame["narration_rewrite"].bool ?? false
+            guard let welcome = try? frame.decode(WireWelcome.self) else { return [] }
+            epoch = welcome.epoch
+            device = welcome.device
+            apply(welcome.features)
             return []
         case "error":
             let code = frame["code"].string ?? "error"
@@ -192,12 +196,22 @@ public struct ChatState: Codable, Equatable, Sendable {
         }
     }
 
+    mutating func apply(_ features: WireFeatures) {
+        personalHub = features.personal_hub
+        narration = features.narration
+        narrationRewrite = features.narration_rewrite
+    }
+
+    /// Decodes each element on its own, so one the app cannot read leaves the rest.
+    static func each<T: Decodable>(_ json: JSON, _ type: T.Type) -> [T] {
+        (json.array ?? []).compactMap { try? $0.decode(type) }
+    }
+
     mutating func applySnapshot(_ frame: JSON) {
-        let restarted = frame["epoch"].string != epoch
+        guard let epoch = frame["epoch"].string, let seq = frame["seq"].number else { return }
+        let restarted = epoch != self.epoch
         var queues: [String: MessageQueue] = [:]
-        for value in frame["queues"].array ?? [] {
-            if let queue = MessageQueue(json: value) { queues[queue.topic] = queue }
-        }
+        for queue in Self.each(frame["queues"], WireQueue.self) { queues[queue.topic] = MessageQueue(wire: queue) }
         if restarted {
             // Items the old server still held were never sent: it would have removed them.
             for (topic, old) in self.queues where !old.items.isEmpty && queues[topic] == nil {
@@ -205,21 +219,16 @@ public struct ChatState: Codable, Equatable, Sendable {
             }
         }
         self.queues = queues
-        epoch = frame["epoch"].string ?? ""
-        seq = frame["seq"].number.map { UInt64($0) } ?? 0
+        self.epoch = epoch
+        self.seq = UInt64(seq)
         device = frame["device"].string ?? device
-        personalHub = frame["personal_hub"].bool ?? personalHub
-        narration = frame["narration"].bool ?? false
-        narrationRewrite = frame["narration_rewrite"].bool ?? false
-        groups = [:]
-        for group in frame["groups"].array ?? [] {
-            if let id = group["id"].string, let name = group["name"].string {
-                groups[id] = ProjectGroup(id: id, name: name)
-            }
-        }
+        if let features = try? frame["features"].decode(WireFeatures.self) { apply(features) }
+        groups = Dictionary(
+            Self.each(frame["groups"], WireGroup.self).map { ($0.id, ProjectGroup(id: $0.id, name: $0.name)) },
+            uniquingKeysWith: { $1 })
         var topics: [String: Topic] = [:]
-        for value in frame["topics"].array ?? [] {
-            guard var topic = Topic(json: value) else { continue }
+        for wire in Self.each(frame["topics"], WireTopic.self) {
+            var topic = Topic(wire: wire)
             topic.read = max(topic.read, self.topics[topic.id]?.read ?? 0)
             topics[topic.id] = topic
         }
@@ -228,24 +237,24 @@ public struct ChatState: Codable, Equatable, Sendable {
             messages[key] = nil
         }
         self.topics = topics
-        rootRead = max(rootRead, UInt64(frame["root_read"].id ?? "0") ?? 0)
-        for value in frame["messages"].array ?? [] {
-            if let message = Message(json: value) { upsert(message) }
-        }
+        rootRead = max(rootRead, UInt64(frame["root_read"].string ?? "") ?? 0)
+        for message in Self.each(frame["messages"], WireMessage.self) { upsert(Message(wire: message)) }
     }
 
     mutating func applyEvent(_ frame: JSON) -> [Effect] {
         switch frame["type"].string {
         case "queue":
-            if let queue = MessageQueue(json: frame) {
+            if let wire = try? frame.decode(WireQueue.self) {
+                let queue = MessageQueue(wire: wire)
                 queues[queue.topic] = queue.items.isEmpty && queue.sending == nil && !queue.paused ? nil : queue
             }
         case "group":
-            if let id = frame["group"]["id"].string, let name = frame["group"]["name"].string {
-                groups[id] = ProjectGroup(id: id, name: name)
+            if let group = try? frame["group"].decode(WireGroup.self) {
+                groups[group.id] = ProjectGroup(id: group.id, name: group.name)
             }
         case "topic":
-            if var topic = Topic(json: frame["topic"]) {
+            if let wire = try? frame["topic"].decode(WireTopic.self) {
+                var topic = Topic(wire: wire)
                 topic.read = max(topic.read, topics[topic.id]?.read ?? 0)
                 topics[topic.id] = topic
             }
@@ -315,24 +324,10 @@ public struct ChatState: Codable, Equatable, Sendable {
         }
     }
 
-    /// The agent's transcript records a voice note as the text it was
-    /// transcribed to, and each response of a progress message on its own.
+    /// The server's content keys say when transcript history repeats a live message.
     static func sameContent(_ a: Message, _ b: Message) -> Bool {
-        guard a.from == b.from else { return false }
-        let other = shown(b)
-        return shown(a).contains(where: other.contains)
-    }
-
-    static func shown(_ message: Message) -> [String] {
-        guard message.format == .progress else { return [spoken(message)] }
-        return message.text.components(separatedBy: "\u{2029}")
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-    }
-
-    static func spoken(_ message: Message) -> String {
-        let text = message.kind == .voice ? message.transcript ?? message.text : message.text
-        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let other = b.same ?? []
+        return (a.same ?? []).contains(where: other.contains)
     }
 
     static func sortKey(_ message: Message) -> UInt64 {
@@ -350,7 +345,6 @@ public struct ChatState: Codable, Equatable, Sendable {
             messages[key] = list.isEmpty ? nil : list
             return
         }
-        if message.isDeliveryFraming { return }
         // Transcript history and live delivery can carry the same message.
         if message.isHistory {
             if list.contains(where: { !$0.isHistory && Self.sameContent($0, message) }) {
@@ -498,7 +492,7 @@ public struct ChatState: Codable, Equatable, Sendable {
         let query = filter.trimmingCharacters(in: .whitespaces).lowercased()
         let visible = topics.values.filter { topic in
             guard exited || topic.state != .exited || topic.master else { return false }
-            return query.isEmpty || topic.name.lowercased().contains(query)
+            return query.isEmpty || topic.title.lowercased().contains(query)
                 || (topic.group.flatMap { groups[$0]?.name.lowercased().contains(query) } ?? false)
         }
         let master = visible.filter(\.master).max { activity($0) < activity($1) }
@@ -532,7 +526,7 @@ public struct ChatState: Codable, Equatable, Sendable {
         for (key, list) in messages {
             if key != Self.rootKey && topics[key] == nil { continue }
             for message in list
-            where (message.text + "\n" + (message.transcript ?? "")).range(
+            where ([message.text, message.transcript ?? ""] + (message.responses ?? [])).joined(separator: "\n").range(
                 of: query, options: [.caseInsensitive, .diacriticInsensitive]) != nil
             {
                 hits.append(SearchHit(topic: key.isEmpty ? nil : key, message: message))
@@ -543,8 +537,7 @@ public struct ChatState: Codable, Equatable, Sendable {
     }
 
     public func displayName(_ topic: String?) -> String {
-        guard let topic, let value = topics[topic] else { return "Muxscope" }
-        return value.title(in: value.group.flatMap { groups[$0]?.name })
+        topic.flatMap { topics[$0]?.title } ?? "Muxscope"
     }
 }
 
@@ -567,14 +560,10 @@ public struct MessageQueue: Codable, Equatable, Sendable {
     /// A refused message stopped the queue until the owner resumes it.
     public var paused: Bool
 
-    init?(json: JSON) {
-        guard let topic = json["topic"].string else { return nil }
-        self.topic = topic
-        items = (json["items"].array ?? []).compactMap { item in
-            guard let id = item["id"].string, let text = item["text"].string else { return nil }
-            return Item(id: id, text: text)
-        }
-        sending = json["sending"].string
-        paused = json["paused"].bool ?? false
+    init(wire: WireQueue) {
+        topic = wire.topic
+        items = wire.items.map { Item(id: $0.id, text: $0.text) }
+        sending = wire.sending
+        paused = wire.paused
     }
 }

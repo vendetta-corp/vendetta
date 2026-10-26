@@ -259,7 +259,7 @@ struct TopicListView: View {
     }
 
     private func chatRow(_ topic: Topic, in section: TreeSection) -> some View {
-        ChatListRow(topic: topic, title: topic.title(in: section.title)) { stopping = $0 }
+        ChatListRow(topic: topic, title: topic.title) { stopping = $0 }
     }
 
     private var collapsed: Set<String> {

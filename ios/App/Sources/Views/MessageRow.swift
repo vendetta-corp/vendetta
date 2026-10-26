@@ -70,14 +70,14 @@ struct MessageRow: View {
         }
         .contextMenu {
             Button { reply(message) } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") }
-            if message.from == .agent, !Speakable.text(message.text).isEmpty {
+            if message.from == .agent, !message.spokenText.isEmpty {
                 Button { model.speaker.speak(message) } label: { Label("Listen", systemImage: "speaker.wave.2") }
             }
             if !message.text.isEmpty {
                 Button { open(message) } label: { Label("Open in Reader", systemImage: "doc.text.magnifyingglass") }
                 Button { UIPasteboard.general.string = message.text } label: { Label("Copy", systemImage: "doc.on.doc") }
                 // Holding a link opens this menu, so its links can be copied here.
-                let links = message.links
+                let links = message.webLinks
                 if links.count == 1, let link = links.first {
                     Button { UIPasteboard.general.url = link } label: { Label("Copy Link", systemImage: "link") }
                 } else if links.count > 1 {
@@ -339,16 +339,14 @@ struct ProgressContent: View {
                     text: message.text, dimQuotes: true, limit: MessageContent.progressExcerpt, tail: true,
                     collapsed: collapsed, toggle: toggle)
             }
-            if let footer = message.footer {
-                if let plan = PlanSummary(footer.text) {
-                    PlanView(plan: plan)
-                } else {
-                    Text(styled(footer.text, bold: footer.bold))
-                        .font(.callout)
-                        .padding(10)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color(uiColor: .tertiarySystemBackground), in: RoundedRectangle(cornerRadius: 10))
-                }
+            if let plan = message.plan {
+                PlanView(plan: plan)
+            } else if let footer = message.footer {
+                Text(styled(footer.text, bold: footer.bold))
+                    .font(.callout)
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color(uiColor: .tertiarySystemBackground), in: RoundedRectangle(cornerRadius: 10))
             }
         }
     }

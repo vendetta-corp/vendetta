@@ -16,30 +16,21 @@ public struct HistoryEntry: Equatable, Sendable, Identifiable {
     /// Muxscope's identity for the conversation, which notification links hash.
     public var conversationKey: String
 
-    public init?(json: JSON) {
-        guard let id = json["id"].string else { return nil }
-        self.id = id
-        provider = json["provider"].string ?? ""
-        project = json["project"].string ?? json["tmux_session"].string ?? ""
-        let raw = json["title"].string ?? ""
-        // Titles come from terminal titles: drop provider markers and glyphs.
-        let clean = Topic(id: id, name: raw).title(in: nil)
-        title = clean.isEmpty ? (provider.isEmpty ? "Agent" : provider.capitalized) : clean
-        exited = json["exited"].bool ?? false
-        state = exited ? .exited : AgentState(rawValue: json["state"].string ?? "") ?? .unknown
-        updated = Date(timeIntervalSince1970: (json["updated_ms"].number ?? 0) / 1000)
-        topic = json["topic"].string
-        conversationKey = json["conversation_key"].string ?? ""
+    public init(wire: WireHistoryEntry) {
+        id = wire.id
+        title = wire.title
+        provider = wire.provider
+        project = wire.project
+        state = AgentState(wire.state)
+        exited = wire.state == .exited
+        updated = Date(timeIntervalSince1970: TimeInterval(wire.updated_ms) / 1000)
+        topic = wire.topic
+        conversationKey = wire.conversation_key
     }
 
-    /// Live first, by activity like the TUI's history, then exited newest first.
+    /// History in the server's order: live first, running leading, then by activity.
     public static func list(_ value: JSON) -> [HistoryEntry] {
-        let entries = (value["entries"].array ?? []).compactMap(HistoryEntry.init(json:))
-        return entries.sorted { a, b in
-            if a.exited != b.exited { return !a.exited }
-            if !a.exited && (a.state == .running) != (b.state == .running) { return a.state == .running }
-            return a.updated > b.updated
-        }
+        ((try? value["entries"].decode([WireHistoryEntry].self)) ?? []).map(HistoryEntry.init(wire:))
     }
 
     public func matches(_ query: String) -> Bool {
@@ -59,15 +50,9 @@ public struct ProjectSession: Equatable, Sendable, Identifiable, Hashable {
         self.cwd = cwd
     }
 
+    /// Projects as the server lists them: once each, by name.
     public static func list(_ value: JSON) -> [ProjectSession] {
-        var seen = Set<String>()
-        return (value["sessions"].array ?? []).compactMap { session in
-            guard let name = session["tmux_session_name"].string, let cwd = session["cwd"].string,
-                !name.isEmpty, seen.insert(name).inserted
-            else { return nil }
-            return ProjectSession(name: name, cwd: cwd)
-        }
-        .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        ((try? value["sessions"].decode([WireProject].self)) ?? []).map { ProjectSession(name: $0.name, cwd: $0.cwd) }
     }
 }
 

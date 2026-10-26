@@ -1,19 +1,16 @@
 import Foundation
 
-extension Message {
-    /// An owner prompt from transcript history that still carries the file
-    /// delivery notes Muxscope adds for agents, as older servers sent it.
-    var isDeliveryFraming: Bool {
-        isHistory && from == .owner
-            && text.contains("Messaging photo delivered as a private local image file")
-    }
-}
+// Local views of the app protocol's generated wire types (Wire.swift).
 
 public enum AgentState: String, Codable, Sendable, CaseIterable {
     case running, idle, question, approval, unknown, exited
 
     /// Approval and questions need the owner; they sort and badge first.
     public var needsAttention: Bool { self == .approval || self == .question }
+
+    public init(_ wire: WireTopicState) {
+        self = AgentState(rawValue: wire.rawValue) ?? .unknown
+    }
 
     public var label: String {
         switch self {
@@ -39,7 +36,8 @@ public struct ProjectGroup: Codable, Equatable, Sendable, Identifiable {
 
 public struct Topic: Codable, Equatable, Sendable, Identifiable {
     public var id: String
-    public var name: String
+    /// The agent's name, without status symbols, icons, or the project.
+    public var title: String
     public var state: AgentState
     public var group: String?
     public var master: Bool
@@ -48,11 +46,11 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
     public var createdMs: Int64
 
     public init(
-        id: String, name: String, state: AgentState = .unknown, group: String? = nil,
+        id: String, title: String, state: AgentState = .unknown, group: String? = nil,
         master: Bool = false, read: UInt64 = 0, createdMs: Int64 = 0
     ) {
         self.id = id
-        self.name = name
+        self.title = title
         self.state = state
         self.group = group
         self.master = master
@@ -60,39 +58,10 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
         self.createdMs = createdMs
     }
 
-    /// The title without the project prefix the server adds for grouped topics.
-    public func title(in project: String?) -> String {
-        // Private-use icons (Nerd Font glyphs from terminal titles) have no glyph on iOS.
-        let visible = String(String.UnicodeScalarView(name.unicodeScalars.filter { !Self.isPrivateUse($0) }))
-        var title = Substring(visible.trimmingCharacters(in: .whitespaces))
-        if let project, title.hasPrefix(project + " / ") {
-            title = title.dropFirst(project.count + 3)
-        }
-        // Provider terminal-title markers (Claude's ✳ and spinner frames) are not part of the name.
-        while let first = title.unicodeScalars.first, Self.isTitleMarker(first),
-            title.dropFirst().first == " "
-        {
-            title = title.dropFirst(2)
-        }
-        title = title.drop(while: { $0 == " " })
-        return title.isEmpty ? name : String(title)
-    }
-
-    static func isPrivateUse(_ scalar: Unicode.Scalar) -> Bool {
-        (0xE000...0xF8FF).contains(scalar.value) || scalar.value >= 0xF0000
-    }
-
-    static func isTitleMarker(_ scalar: Unicode.Scalar) -> Bool {
-        (0x2800...0x28FF).contains(scalar.value) || "✳✱✶✻✽*·•".unicodeScalars.contains(scalar)
-    }
-
-    init?(json: JSON) {
-        guard let id = json["id"].string, let name = json["name"].string else { return nil }
+    public init(wire: WireTopic) {
         self.init(
-            id: id, name: name, state: AgentState(rawValue: json["state"].string ?? "") ?? .unknown,
-            group: json["group"].string, master: json["master"].bool ?? (name == "Master"),
-            read: UInt64(json["read"].id ?? "0") ?? 0,
-            createdMs: Int64(json["created_ms"].number ?? 0))
+            id: wire.id, title: wire.title, state: AgentState(wire.state), group: wire.group,
+            master: wire.master, read: UInt64(wire.read) ?? 0, createdMs: wire.created_ms)
     }
 }
 
@@ -130,13 +99,10 @@ public struct Blob: Codable, Equatable, Sendable, Identifiable {
         self.duration = duration
     }
 
-    init?(json: JSON) {
-        guard let id = json["id"].string else { return nil }
+    init(wire: WireBlobRef) {
         self.init(
-            id: id, mime: json["mime"].string ?? "application/octet-stream",
-            size: json["size"].int ?? 0, width: json["width"].int.flatMap { $0 > 0 ? $0 : nil },
-            height: json["height"].int.flatMap { $0 > 0 ? $0 : nil },
-            fileName: json["file_name"].string, duration: json["duration"].int)
+            id: wire.id, mime: wire.mime, size: Int(wire.size), width: wire.width.map(Int.init),
+            height: wire.height.map(Int.init), fileName: wire.file_name, duration: wire.duration.map(Int.init))
     }
 
     public var aspectRatio: Double? {
@@ -148,10 +114,13 @@ public struct Blob: Codable, Equatable, Sendable, Identifiable {
 public struct Choice: Codable, Equatable, Sendable, Hashable {
     public var text: String
     public var data: String
+    /// Confirms something irreversible, or backs out.
+    public var role: WireButtonRole?
 
-    public init(text: String, data: String) {
+    public init(text: String, data: String, role: WireButtonRole? = nil) {
         self.text = text
         self.data = data
+        self.role = role
     }
 }
 
@@ -165,9 +134,8 @@ public struct Styled: Codable, Equatable, Sendable {
         self.bold = bold
     }
 
-    init?(json: JSON) {
-        guard let text = json["text"].string else { return nil }
-        self.init(text: text, bold: Message.ranges(json["bold"]))
+    init(wire: WireStyled) {
+        self.init(text: wire.text, bold: (wire.bold ?? []).map { $0.map(Int.init) })
     }
 }
 
@@ -202,53 +170,52 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
     public var history: Bool?
     /// What an owner voice note said, once transcribed and submitted.
     public var transcript: String?
+    /// Each separate agent response of a running turn.
+    public var responses: [String]?
+    /// The agent's todo list during a turn.
+    public var plan: WirePlan?
+    /// A question menu as a card.
+    public var question: WireQuestion?
+    /// Web links in the text.
+    public var links: [String]?
+    /// Content keys: a history message sharing one with a live message is the same message.
+    public var same: [String]?
+    /// What it reads aloud: the prose of its text, or of each response.
+    public var spoken: [String]?
 
     public var isHistory: Bool { history == true }
 
-    /// How the chat shows this message. Progress whose text marks separate
-    /// responses (U+2029) becomes one agent message per response, like the
-    /// agent's own interface, followed by the progress status and plan.
+    /// The prose this message reads aloud, if any.
+    public var spokenText: String {
+        (spoken ?? []).filter { !$0.isEmpty }.joined(separator: " ")
+    }
+
+    public var webLinks: [URL] { (links ?? []).compactMap(URL.init(string:)) }
+
+    /// How the chat shows this message. Each response of a running turn
+    /// becomes its own agent message, like the agent's own interface,
+    /// followed by the progress status and plan.
     public var displayed: [Message] {
-        guard format == .progress, text.contains("\u{2029}") else { return [self] }
+        guard let responses, !responses.isEmpty else { return [self] }
         var shown: [Message] = []
-        for (index, part) in text.components(separatedBy: "\u{2029}").enumerated() {
-            let part = part.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !part.isEmpty else { continue }
+        for (index, part) in responses.enumerated() {
             var response = self
             response.id = "\(id)~\(index)"
             response.text = part
             response.format = .markdown
+            response.responses = nil
+            response.plan = nil
             response.footer = nil
             response.buttons = []
+            response.spoken = spoken.flatMap { index < $0.count ? [$0[index]] : nil }
             shown.append(response)
         }
         var status = self
         status.text = ""
+        status.responses = nil
+        status.spoken = nil
         shown.append(status)
         return shown
-    }
-
-    /// Web links in the text, Markdown or bare, in order and without repeats.
-    public var links: [URL] {
-        var found: [URL] = []
-        let markdown = try? NSRegularExpression(pattern: #"\]\((<?)([^)\s>]+)>?\)"#)
-        let range = NSRange(text.startIndex..., in: text)
-        for match in markdown?.matches(in: text, range: range) ?? [] {
-            if let target = Range(match.range(at: 2), in: text), let url = URL(string: String(text[target])),
-                ["http", "https"].contains(url.scheme?.lowercased() ?? "")
-            {
-                found.append(url)
-            }
-        }
-        let bare = try? NSRegularExpression(pattern: #"https?://[^\s<>()\[\]"']+"#, options: .caseInsensitive)
-        for match in bare?.matches(in: text, range: range) ?? [] {
-            guard let target = Range(match.range, in: text) else { continue }
-            // Sentence punctuation after a link is not part of it.
-            let raw = String(text[target]).trimmingCharacters(in: CharacterSet(charactersIn: ".,;:!?"))
-            if let url = URL(string: raw) { found.append(url) }
-        }
-        var seen = Set<String>()
-        return found.filter { seen.insert($0.absoluteString).inserted }
     }
 
     /// Images alone, with nothing else to show.
@@ -311,43 +278,36 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
         self.transcript = transcript
     }
 
-    static func ranges(_ json: JSON) -> [[Int]] {
-        (json.array ?? []).compactMap { pair in
-            guard let start = pair[0].int, let end = pair[1].int, end > start else { return nil }
-            return [start, end]
-        }
-    }
-
-    public init?(json: JSON) {
-        guard let id = json["id"].id, let from = Sender(rawValue: json["from"].string ?? "")
-        else { return nil }
-        var blobs = (json["blobs"].array ?? []).compactMap(Blob.init(json:))
-        if let blob = Blob(json: json["blob"]) { blobs.insert(blob, at: 0) }
-        let buttons: [[Choice]] = (json["buttons"].array ?? []).map { row in
-            (row.array ?? []).compactMap { button in
-                guard let text = button["text"].string, let data = button["data"].string else {
-                    return nil
-                }
-                return Choice(text: text, data: data)
-            }
-        }
+    public init(wire: WireMessage) {
+        let history = wire.history == true
         var delivery: Delivery?
-        switch json["outcome"].string {
-        case "accepted": delivery = .accepted
-        case "rejected": delivery = .rejected
-        default: delivery = from == .owner && json["history"].bool != true ? .queued : nil
+        switch wire.outcome {
+        case .accepted: delivery = .accepted
+        case .rejected: delivery = .rejected
+        case nil: delivery = wire.from == .owner && !history ? .queued : nil
         }
         self.init(
-            id: id, topic: json["topic"].string, from: from,
-            ts: Int64(json["ts"].number ?? 0),
-            kind: MessageKind(rawValue: json["kind"].string ?? "") ?? .text,
-            text: json["text"].string ?? "",
-            format: MessageFormat(rawValue: json["format"].string ?? "") ?? .plain,
-            bold: Message.ranges(json["bold"]), footer: Styled(json: json["footer"]),
-            buttons: buttons.filter { !$0.isEmpty }, replyPrompt: json["reply_prompt"].bool ?? false,
-            replyTo: json["reply_to"].id, blobs: blobs, clientId: json["client_id"].string,
-            edited: json["edited"].number.map { Int64($0) }, delivery: delivery,
-            history: json["history"].bool == true ? true : nil, transcript: json["transcript"].string)
+            id: wire.id, topic: wire.topic, from: Sender(rawValue: wire.from.rawValue) ?? .agent, ts: wire.ts,
+            kind: MessageKind(rawValue: wire.kind.rawValue) ?? .text, text: wire.text,
+            format: MessageFormat(rawValue: wire.format.rawValue) ?? .plain,
+            bold: (wire.bold ?? []).map { $0.map(Int.init) }, footer: wire.footer.map(Styled.init(wire:)),
+            buttons: (wire.buttons ?? []).map { $0.map { Choice(text: $0.text, data: $0.data, role: $0.role) } }
+                .filter { !$0.isEmpty },
+            replyPrompt: wire.reply_prompt ?? false, replyTo: wire.reply_to,
+            blobs: (wire.blobs ?? []).map(Blob.init(wire:)), clientId: wire.client_id, edited: wire.edited,
+            delivery: delivery, history: history ? true : nil, transcript: wire.transcript)
+        responses = wire.responses
+        plan = wire.plan
+        question = wire.question
+        links = wire.links
+        same = wire.same
+        spoken = wire.spoken
+    }
+
+    /// A message frame's payload, when it is one.
+    public init?(json: JSON) {
+        guard let wire = try? json.decode(WireMessage.self) else { return nil }
+        self.init(wire: wire)
     }
 
     public var numericId: UInt64 { UInt64(id) ?? 0 }
@@ -363,7 +323,8 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
         case .voice: return transcript.map { "🎤 \($0)" } ?? "Voice message"
         case .document: return blobs.first?.fileName ?? "Document"
         case .text:
-            let line = text.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
+            let shown = responses?.last ?? text
+            let line = shown.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
             return line.replacingOccurrences(of: "**", with: "")
                 .replacingOccurrences(of: "`", with: "")
                 .trimmingCharacters(in: .whitespaces)
@@ -375,6 +336,6 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
     /// A text message without text, media, or buttons.
     public var isBlank: Bool {
         kind == .text && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && blobs.isEmpty
-            && buttons.isEmpty && footer == nil
+            && buttons.isEmpty && footer == nil && plan == nil && (responses ?? []).isEmpty
     }
 }

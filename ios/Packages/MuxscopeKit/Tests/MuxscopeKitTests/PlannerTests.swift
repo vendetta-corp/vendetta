@@ -152,7 +152,7 @@ final class PlannerTests: XCTestCase {
         XCTAssertTrue(daily.recoveryNeeded)
         XCTAssertEqual(daily.lastOutcome?.status, .uncertain)
         XCTAssertTrue(daily.lastOutcome!.status.troubled)
-        XCTAssertNil(daily.nextRun(after: date("2026-10-24T00:00:00Z")), "blocked until acknowledged")
+        XCTAssertNil(daily.nextRun, "blocked until acknowledged")
         XCTAssertEqual(
             daily.config,
             [
@@ -184,29 +184,21 @@ final class PlannerTests: XCTestCase {
         XCTAssertNil(runs[0].topic)
     }
 
-    func testCronMatchesTheSchedulerRules() throws {
-        let utc = TimeZone(identifier: "UTC")!
-        let zone = TimeZone(identifier: athens)!
-        XCTAssertNil(Cron("0 9 * *"))
-        XCTAssertNil(Cron("0 24 * * *"))
-        XCTAssertNil(Cron("MON * * * *"))
-        XCTAssertNil(Cron("*/0 * * * *"))
-        XCTAssertEqual(Cron("0 9 * * *")?.next(after: date("2026-10-24T09:00:00Z"), in: utc), date("2026-10-25T09:00:00Z"))
-        // 09:00 in Athens is 06:00 UTC in summer time.
-        XCTAssertEqual(Cron("0 9 * * *")?.next(after: date("2026-10-24T00:00:00Z"), in: zone), date("2026-10-24T06:00:00Z"))
-        // Daylight saving ends on 25 October: 09:00 is then 07:00 UTC.
-        XCTAssertEqual(Cron("0 9 * * *")?.next(after: date("2026-10-24T07:00:00Z"), in: zone), date("2026-10-25T07:00:00Z"))
-        // Both day fields restricted: the 1st or any Friday (2026-10-30).
-        XCTAssertEqual(Cron("0 0 1 * 5")?.next(after: date("2026-10-24T00:00:00Z"), in: utc), date("2026-10-30T00:00:00Z"))
-        // A leading * keeps the day field unrestricted: only Fridays.
-        XCTAssertEqual(Cron("0 0 */1 * 5")?.next(after: date("2026-10-24T00:00:00Z"), in: utc), date("2026-10-30T00:00:00Z"))
-        XCTAssertEqual(Cron("30 8 * * 7")?.next(after: date("2026-10-24T00:00:00Z"), in: utc), date("2026-10-25T08:30:00Z"))
-        XCTAssertEqual(Cron("0 0 29 2 *")?.next(after: date("2026-10-24T00:00:00Z"), in: utc), date("2028-02-29T00:00:00Z"))
-        XCTAssertEqual(Cron.describe("0 9 * * *"), "Every day at 09:00")
-        XCTAssertEqual(Cron.describe("15 7 * * 1-5"), "Weekdays at 07:15")
-        XCTAssertEqual(Cron.describe("5 * * * *"), "Every hour at :05")
-        XCTAssertEqual(Cron.describe("*/15 * * * *"), "Every 15 minutes")
-        XCTAssertNil(Cron.describe("0 9 1-7 * 1"))
+    func testSchedulesAndPreviewsCarryTheSchedulersTiming() {
+        let status = SchedulerStatus(json: [
+            "running": true,
+            "schedules": [
+                [
+                    "schedule": ["id": "daily", "cron": "0 9 * * *", "enabled": true, "cwd": "/w", "tmux_session": "w", "prompt": "p"],
+                    "next_run": "2026-10-25T07:00:00Z", "description": "Every day at 09:00",
+                ]
+            ],
+        ])
+        XCTAssertEqual(status.schedules[0].nextRun, date("2026-10-25T07:00:00Z"))
+        XCTAssertEqual(status.schedules[0].description, "Every day at 09:00")
+        let preview = TimingPreview(json: ["next_run": "2026-10-26T06:30:00Z", "description": "Weekdays at 08:30"])
+        XCTAssertEqual(preview.next, date("2026-10-26T06:30:00Z"))
+        XCTAssertEqual(preview.description, "Weekdays at 08:30")
     }
 
     func testRequestResultsCarryUncertainty() {
@@ -222,35 +214,35 @@ final class PlannerTests: XCTestCase {
             [.result(RequestResult(request: "r3", ok: false, message: "busy"))])
     }
 
+    func queueSnapshot(_ epoch: String, _ seq: Int, _ queues: [JSON]) -> JSON {
+        [
+            "type": "snapshot", "epoch": .string(epoch), "seq": .number(Double(seq)), "device": "d",
+            "features": ["personal_hub": false, "narration": false, "narration_rewrite": false], "groups": [],
+            "topics": [], "messages": [], "root_read": "0", "queues": .array(queues),
+        ]
+    }
+
     func testQueuesFollowEventsAndRestartsKeepUnsentItemsForTheOwner() {
         var state = ChatState()
-        _ = state.apply(["type": "snapshot", "epoch": "e1", "seq": 1, "queues": [
+        _ = state.apply(queueSnapshot("e1", 1, [
             ["topic": "t", "items": [["id": "1", "text": "first"], ["id": "2", "text": "second"]], "paused": false],
-        ]])
+        ]))
         XCTAssertEqual(state.queues["t"]?.items.map(\.text), ["first", "second"])
         _ = state.apply(["type": "queue", "seq": 2, "topic": "t", "items": [["id": "2", "text": "second"]], "sending": "1", "paused": false])
         XCTAssertEqual(state.queues["t"]?.sending, "1")
         XCTAssertEqual(state.queues["t"]?.items.map(\.id), ["2"])
         // The same server resyncing keeps nothing aside.
-        _ = state.apply(["type": "snapshot", "epoch": "e1", "seq": 3, "queues": []])
+        _ = state.apply(queueSnapshot("e1", 3, []))
         XCTAssertTrue(state.droppedQueues.isEmpty)
-        _ = state.apply(["type": "snapshot", "epoch": "e1", "seq": 4, "queues": [
+        _ = state.apply(queueSnapshot("e1", 4, [
             ["topic": "t", "items": [["id": "2", "text": "second"]], "paused": false],
-        ]])
+        ]))
         // A restarted server lost the queue; only unsent items are kept aside.
-        _ = state.apply(["type": "snapshot", "epoch": "e2", "seq": 1, "queues": []])
+        _ = state.apply(queueSnapshot("e2", 1, []))
         XCTAssertNil(state.queues["t"])
         XCTAssertEqual(state.droppedQueues["t"]?.map(\.text), ["second"])
         _ = state.apply(["type": "queue", "seq": 2, "topic": "t", "items": [], "paused": false])
         XCTAssertNil(state.queues["t"])
-    }
-
-    func testStateSavedByAnOlderVersionStillLoads() throws {
-        let old = #"{"epoch":"e","seq":5,"groups":{},"topics":{},"messages":{"":[]},"rootRead":2,"personalHub":true}"#
-        let state = try JSONDecoder().decode(ChatState.self, from: Data(old.utf8))
-        XCTAssertEqual(state.seq, 5)
-        XCTAssertTrue(state.personalHub)
-        XCTAssertTrue(state.queues.isEmpty)
     }
 
     func testAgendaPlacesTasksOnTheirLocalDaysAndHours() {
@@ -277,39 +269,29 @@ final class PlannerTests: XCTestCase {
         XCTAssertFalse(list.agenda(on: day, now: later).contains { $0.kind == .start }, "no longer on the past day")
     }
 
-    func testHistoryListsLiveFirstThenExitedNewestFirst() {
+    func testHistoryAndProjectsKeepTheServersOrder() {
         let entries = HistoryEntry.list([
             "entries": [
-                ["id": "h1", "title": "✳ Personal coach", "provider": "claude", "project": "coach", "exited": true, "updated_ms": 3000, "topic": "t9", "conversation_key": "muxscope:conversation:v1/6:claude/3:abc"],
-                ["id": "h2", "title": "Refactor", "provider": "omp", "project": "mux", "exited": false, "state": "idle", "updated_ms": 5000],
-                ["id": "h3", "title": "", "provider": "codex", "project": "mux", "exited": false, "state": "running", "updated_ms": 1000],
-                ["id": "h4", "title": "Old", "provider": "omp", "tmux_session": "shop", "exited": true, "updated_ms": 1000],
+                ["id": "h3", "title": "Codex", "provider": "codex", "project": "mux", "state": "running", "updated_ms": 1000, "conversation_key": ""],
+                [
+                    "id": "h1", "title": "Personal coach", "provider": "claude", "project": "coach", "state": "exited", "updated_ms": 3000,
+                    "topic": "t9", "conversation_key": "muxscope:conversation:v1/6:claude/3:abc",
+                ],
             ]
         ])
-        XCTAssertEqual(entries.map(\.id), ["h3", "h2", "h1", "h4"])
-        XCTAssertEqual(entries[2].title, "Personal coach", "terminal markers dropped")
-        XCTAssertEqual(entries[2].state, .exited)
-        XCTAssertEqual(entries[2].topic, "t9")
-        XCTAssertEqual(entries[2].conversationKey, "muxscope:conversation:v1/6:claude/3:abc")
-        XCTAssertEqual(entries[3].conversationKey, "")
-        XCTAssertEqual(entries[0].title, "Codex")
-        XCTAssertEqual(entries[3].project, "shop")
-        XCTAssertTrue(entries[2].matches("coach"))
-        XCTAssertFalse(entries[2].matches("shop"))
-    }
-
-    func testProjectsAreUniqueAndSorted() {
-        let projects = ProjectSession.list([
-            "sessions": [
-                ["tmux_session_name": "zeta", "cwd": "/z"], ["tmux_session_name": "alpha", "cwd": "/a"],
-                ["tmux_session_name": "alpha", "cwd": "/a2"], ["tmux_session_name": "", "cwd": "/x"],
-            ]
-        ])
+        XCTAssertEqual(entries.map(\.id), ["h3", "h1"])
+        XCTAssertEqual(entries[1].state, .exited)
+        XCTAssertTrue(entries[1].exited)
+        XCTAssertEqual(entries[1].topic, "t9")
+        XCTAssertEqual(entries[1].conversationKey, "muxscope:conversation:v1/6:claude/3:abc")
+        XCTAssertTrue(entries[1].matches("coach"))
+        XCTAssertFalse(entries[1].matches("shop"))
+        let projects = ProjectSession.list(["sessions": [["name": "alpha", "cwd": "/a"], ["name": "zeta", "cwd": "/z"]]])
         XCTAssertEqual(projects, [ProjectSession(name: "alpha", cwd: "/a"), ProjectSession(name: "zeta", cwd: "/z")])
     }
 
     func testPinsPutPinnedProjectsAndChatsFirstInPinOrder() {
-        let topic = { (id: String) in Topic(id: id, name: id) }
+        let topic = { (id: String) in Topic(id: id, title: id) }
         let tree = Tree(master: nil, sections: [
             TreeSection(id: "g1", title: "alpha", topics: [topic("a1"), topic("a2"), topic("a3")]),
             TreeSection(id: "g2", title: "beta", topics: [topic("b1")]),

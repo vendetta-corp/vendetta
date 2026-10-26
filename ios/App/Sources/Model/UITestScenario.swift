@@ -79,7 +79,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                 }
                 let kind = attachments.first?["kind"].string
                 message["kind"] = attachments.count > 1 ? "album" : kind == "voice" ? "voice" : kind == "photo" ? "image" : "document"
-                message[attachments.count > 1 ? "blobs" : "blob"] = attachments.count > 1 ? .array(blobs) : blobs[0]
+                message["blobs"] = .array(blobs)
             }
             event(["type": "message", "message": .object(message)])
             event(["type": "delivered", "id": .string(id)])
@@ -87,6 +87,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             if message["kind"] == "voice" {
                 // Like the server: the confirmed transcription lands on the voice note.
                 message["transcript"] = "Please check why the scheduler retries twice"
+                message["same"] = ["owner:Please check why the scheduler retries twice"]
                 message["outcome"] = "accepted"
                 event(["type": "edit", "message": .object(message)])
             }
@@ -101,7 +102,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                 }
             event(["type": "message", "message": [
                 "id": .string(next()), "topic": topic, "from": "agent", "ts": now(), "kind": "text",
-                "format": .string(reply.format), "text": .string(reply.text),
+                "format": .string(reply.format), "text": .string(reply.text), "spoken": [.string(reply.text)],
             ]])
         case "press":
             let topic = frame["topic"]
@@ -110,7 +111,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                 "id": frame["message"], "topic": topic, "from": "agent", "ts": now(), "kind": "text",
                 "format": "plain", "text": "Question answered", "edited": now(),
             ]])
-            event(["type": "topic", "topic": ["id": "t-question", "name": "muxscope / Refactor", "state": "running", "group": "g-mux"]])
+            event(["type": "topic", "topic": Self.topic("t-question", "Refactor", "running", group: "g-mux")])
         case "fetch" where (frame["blob"].string ?? "").hasPrefix("page"):
             // A small interactive page, like the muxscope-pages skill writes.
             let html = """
@@ -153,22 +154,23 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             let value: JSON
             switch frame["action"].string {
             case "history":
+                // As the server lists it: clean titles, live first, running leading.
                 value = ["entries": [
-                    ["id": "h-1", "title": "✳ Fix flaky tests", "provider": "claude", "project": "muxscope", "exited": false,
+                    ["id": "h-1", "title": "Fix flaky tests", "provider": "claude", "project": "muxscope",
                      "state": "running", "updated_ms": .number(now - 60_000), "topic": "t-running", "conversation_key": "conv-running"],
-                    ["id": "h-2", "title": "Refactor", "provider": "omp", "project": "muxscope", "exited": false,
-                     "state": "question", "updated_ms": .number(now - 300_000), "topic": "t-question"],
-                    ["id": "h-3", "title": "✳ Personal coach", "provider": "claude", "project": "peak-coach", "exited": true,
-                     "updated_ms": .number(now - 86_400_000)],
-                    ["id": "h-4", "title": "Tesla news research", "provider": "claude", "project": "xdealer", "exited": true,
-                     "updated_ms": .number(now - 3 * 86_400_000)],
+                    ["id": "h-2", "title": "Refactor", "provider": "omp", "project": "muxscope",
+                     "state": "question", "updated_ms": .number(now - 300_000), "topic": "t-question", "conversation_key": "conv-refactor"],
+                    ["id": "h-3", "title": "Personal coach", "provider": "claude", "project": "peak-coach", "state": "exited",
+                     "updated_ms": .number(now - 86_400_000), "conversation_key": "conv-coach"],
+                    ["id": "h-4", "title": "Tesla news research", "provider": "claude", "project": "xdealer", "state": "exited",
+                     "updated_ms": .number(now - 3 * 86_400_000), "conversation_key": "conv-tesla"],
                 ]]
             case "projects":
                 value = ["sessions": [
-                    ["tmux_session_name": "muxscope", "cwd": "/home/me/projects/muxscope"],
-                    ["tmux_session_name": "peak-coach", "cwd": "/home/me/projects/peak-coach"],
-                    ["tmux_session_name": "shop", "cwd": "/home/me/projects/shop"],
-                    ["tmux_session_name": "dot", "cwd": "/home/me/dot"],
+                    ["name": "dot", "cwd": "/home/me/dot"],
+                    ["name": "muxscope", "cwd": "/home/me/projects/muxscope"],
+                    ["name": "peak-coach", "cwd": "/home/me/projects/peak-coach"],
+                    ["name": "shop", "cwd": "/home/me/projects/shop"],
                 ]]
             default:
                 value = ["ok": true]
@@ -214,7 +216,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         }
     }
 
-    private func now() -> JSON { .number(Date().timeIntervalSince1970 * 1000) }
+    private func now() -> JSON { .number((Date().timeIntervalSince1970 * 1000).rounded()) }
 
     private func next() -> String {
         nextId += 1
@@ -261,8 +263,15 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         waiting?.resume(throwing: SessionError(message: "closed"))
     }
 
+    static func topic(_ id: String, _ title: String, _ state: String, group: String, master: Bool = false) -> JSON {
+        [
+            "id": .string(id), "title": .string(title), "state": .string(state), "group": .string(group),
+            "master": .bool(master), "read": "0", "created_ms": 0,
+        ]
+    }
+
     private func snapshot() -> JSON {
-        let base = Date().timeIntervalSince1970 * 1000 - 600_000
+        let base = (Date().timeIntervalSince1970 * 1000).rounded() - 600_000
         func message(_ id: Int, _ topic: String?, _ from: String, _ minutes: Double, _ text: String, _ extra: [String: JSON] = [:]) -> JSON {
             var value: [String: JSON] = [
                 "id": .string(String(UInt64(base + minutes * 60_000) * 1000 + UInt64(id))),
@@ -273,16 +282,31 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             return .object(value)
         }
         let question = "Question 1 of 1\nWhich storage backend should the cache use?\n\nChoose one option.\n\n1. SQLite (recommended)\nDurable and simple\n\n2. In-memory\n"
+        let card: JSON = [
+            "step": 1, "steps": 1, "review": false, "prompt": "Which storage backend should the cache use?",
+            "multi": false, "freeform": false,
+            "options": [
+                ["number": 1, "label": "SQLite", "detail": "Durable and simple", "recommended": true, "selected": false, "data": "q:abc:0:pick-0:0"],
+                ["number": 2, "label": "In-memory", "recommended": false, "selected": false, "data": "q:abc:0:pick-0:1"],
+            ],
+            "actions": [["text": "Other / custom", "data": "q:abc:0:custom-0"], ["text": "Cancel", "data": "q:abc:0:cancel-0", "role": "cancel"]],
+            "extras": [], "submits_on_pick": true,
+        ]
         let groups: [JSON] = [
             ["id": "g-mux", "name": "muxscope"], ["id": "g-shop", "name": "shop"],
             ["id": "g-master", "name": "muxscope-master"],
         ]
         var topics: [JSON] = []
-        topics.append(["id": "t-master", "name": "Master", "state": "idle", "group": "g-master", "master": true])
-        topics.append(["id": "t-running", "name": "muxscope / Fix flaky tests", "state": "running", "group": "g-mux"])
-        topics.append(["id": "t-question", "name": "muxscope / Refactor", "state": "question", "group": "g-mux"])
-        topics.append(["id": "t-approval", "name": "shop / Deploy", "state": "approval", "group": "g-shop"])
-        let footer: JSON = ["text": "────────\nTodo — 1/3 done\n✓ Reproduce\n▶ Fix race\n○ Verify", "bold": [[9, 24]]]
+        topics.append(Self.topic("t-master", "Master", "idle", group: "g-master", master: true))
+        topics.append(Self.topic("t-running", "Fix flaky tests", "running", group: "g-mux"))
+        topics.append(Self.topic("t-question", "Refactor", "question", group: "g-mux"))
+        topics.append(Self.topic("t-approval", "Deploy", "approval", group: "g-shop"))
+        let plan: JSON = [
+            "title": "Todo", "done": 1, "total": 3,
+            "phases": [["name": "Fix", "items": [
+                ["text": "Reproduce", "status": "done"], ["text": "Fix race", "status": "active"], ["text": "Verify", "status": "pending"],
+            ]]],
+        ]
         var buttons: [JSON] = []
         buttons.append([["text": "1", "data": "q:abc:0:pick-0:0"]])
         buttons.append([["text": "2", "data": "q:abc:0:pick-0:1"]])
@@ -291,16 +315,23 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         let chart: JSON = ["id": "b-chart", "mime": "image/png", "size": 100, "width": 3000, "height": 2000]
         let findings = "## Findings\nThe `retry` helper races.\n\n```rust\nfn retry() -> Result<()> {\n    Ok(())\n}\n```\n- one\n- two"
         var messages: [JSON] = []
-        messages.append(message(1, "t-master", "agent", 1, "Good morning. Two agents need you.", ["format": "markdown"]))
+        messages.append(message(1, "t-master", "agent", 1, "Good morning. Two agents need you.", ["format": "markdown", "spoken": ["Good morning. Two agents need you."]]))
         messages.append(message(2, "t-running", "owner", 2, "Run the suite and fix flakes"))
-        messages.append(message(3, "t-running", "agent", 3, findings, ["format": "markdown"]))
-        messages.append(message(4, "t-running", "agent", 4, "\u{2029}I'll reproduce the flake first by running the scheduler tests in a loop.\n\n\u{2029}It fails about one run in five: the **retry** helper races the lease timer. Fixing that now.", ["format": "progress", "footer": footer]))
-        messages.append(message(5, "t-question", "agent", 5, question, ["format": "question", "buttons": .array(buttons)]))
+        messages.append(message(3, "t-running", "agent", 3, findings, ["format": "markdown", "spoken": ["Findings. The retry helper races. one. two."]]))
+        let responses: JSON = [
+            "I'll reproduce the flake first by running the scheduler tests in a loop.",
+            "It fails about one run in five: the **retry** helper races the lease timer. Fixing that now.",
+        ]
+        messages.append(message(4, "t-running", "agent", 4, "", ["format": "progress", "responses": responses, "plan": plan]))
+        messages.append(message(5, "t-question", "agent", 5, question, ["format": "question", "buttons": .array(buttons), "question": card]))
         messages.append(message(6, "t-approval", "agent", 6, "Agent needs approval. Review and approve only in its provider terminal; messaging cannot approve or bypass it."))
-        messages.append(message(7, "t-running", "agent", 7, "", ["kind": "image", "blob": chart]))
+        messages.append(message(7, "t-running", "agent", 7, "", ["kind": "image", "blobs": [chart]]))
         messages.append(message(8, nil, "agent", 8, "Muxscope is connected."))
-        var snapshot: [String: JSON] = ["type": "snapshot", "epoch": "mock", "device": "mock-device", "personal_hub": true]
-        snapshot["narration"] = .bool(ProcessInfo.processInfo.environment["MUX_NARRATION"] != nil)
+        var snapshot: [String: JSON] = ["type": "snapshot", "epoch": "mock", "device": "mock-device"]
+        snapshot["features"] = [
+            "personal_hub": true, "narration": .bool(ProcessInfo.processInfo.environment["MUX_NARRATION"] != nil),
+            "narration_rewrite": false,
+        ]
         snapshot["queues"] = .array(MockSocket.queues.map { topic, items in
             ["topic": .string(topic), "items": .array(items.map(JSON.object)), "paused": false]
         })
@@ -400,7 +431,20 @@ final class MockPlanner: @unchecked Sendable {
             let index = schedules.firstIndex { $0["schedule"]?["id"].string == args["id"].string }
             switch action {
             case "list":
-                value = ["running": true, "schedules": .array(schedules.map(JSON.object))]
+                // With the scheduler's next run and cron in words.
+                value = ["running": true, "schedules": .array(schedules.map { record in
+                    var record = record
+                    let enabled = record["schedule"]?["enabled"] == true && record["recovery_needed"] != true
+                    record["next_run"] = enabled ? .string(HubTime.stamp(Date().addingTimeInterval(3 * 3600))) : .null
+                    record["description"] = record["schedule"]?["cron"] == "0 9 * * *" ? "Every day at 09:00" : .null
+                    return .object(record)
+                })]
+            case "preview":
+                if (args["cron"].string ?? "").split(separator: " ").count != 5 {
+                    error = "Use five numeric fields: minute hour day month weekday"
+                } else {
+                    value = ["next_run": .string(HubTime.stamp(Date().addingTimeInterval(3600))), "description": .null]
+                }
             case "history":
                 value = ["history": .array(history.filter { $0["id"] == args["id"] })]
             case "create":
