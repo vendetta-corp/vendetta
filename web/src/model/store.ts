@@ -13,6 +13,8 @@ import { type Credentials, type LinkState, Session } from "./session";
 import { Speaker, VoiceMode } from "./speech";
 import { BlobCache, base64ToBlob, blobToBase64, credentials, persistence, readLocal, writeLocal } from "./storage";
 
+const FETCH_PREFIX = "fetch:";
+
 export type Route =
   | { kind: "home" }
   | { kind: "topic"; topic?: string }
@@ -416,6 +418,11 @@ export class AppStore {
           break;
         case "result": {
           const r = effect.result;
+          if (r.request.startsWith(FETCH_PREFIX)) {
+            // The server no longer holds this attachment.
+            this.failFetch(r.request.slice(FETCH_PREFIX.length));
+            break;
+          }
           const message = r.message ?? "Request failed";
           this.settle(r.request, r.ok ? { kind: "done", value: r.value } : r.uncertain ? { kind: "uncertain", message } : { kind: "failed", message });
           break;
@@ -752,7 +759,8 @@ export class AppStore {
         return;
       }
       this.blobWaiters.set(id, [resolve]);
-      if (!this.sendFrame({ type: "fetch", blob: id })) {
+      // The request ID names the blob, so a refusal fails only its own fetch.
+      if (!this.sendFrame({ type: "fetch", blob: id, request: FETCH_PREFIX + id })) {
         this.failFetch(id);
         return;
       }

@@ -359,7 +359,18 @@ export function useBlobUrl(id: string | undefined): { url?: string; done: boolea
       return;
     }
     setResult({ id, done: false });
-    store.blobUrl(id).then((url) => alive && setResult({ id, url, done: true }));
+    // Offline, it keeps loading until the connection returns.
+    if (!online) return;
+    void (async () => {
+      // A chat opened while reconnecting asks too early, and one refused fetch fails every pending one.
+      for (const pause of [0, 1, 3]) {
+        await new Promise((resolve) => setTimeout(resolve, pause * 1000));
+        if (!alive) return;
+        const url = await store.blobUrl(id);
+        if (url) return alive && setResult({ id, url, done: true });
+      }
+      if (alive) setResult({ id, done: true });
+    })();
     return () => {
       alive = false;
     };
