@@ -2882,12 +2882,15 @@ impl App {
             layout[3],
         );
         match &self.mode {
-            Mode::Help => self.overlay(frame, "Keys", &format!("{}\n\nDisplayed hints {hint_action} a row; {} opens it.\n{hint_origin}.\nPreview terminal input inspects agents without leaving the project.\nOpening an agent switches to its exact tmux target; return with tmux switch-client -l.\nMouse: click selects; wheel scrolls the list or preview.\n\n{} green: running   {} yellow: waiting   {} red: approval\n{} blue: idle       {} gray: unknown\n{} purple: Codex    {} teal: pi (omp)\n{} peach: Claude    {} white: OpenCode\n{} blue: Gemini     {} green: Aider\n\n{} or {} returns.",
-                self.config.keys.help(compact), self.config.keys.label(Action::Confirm),
-                self.icons.get(Icon::Running), self.icons.get(Icon::Input), self.icons.get(Icon::Approval), self.icons.get(Icon::Idle), self.icons.get(Icon::Unknown), self.icons.provider(Provider::Codex).0, self.icons.provider(Provider::Omp).0, self.icons.provider(Provider::Claude).0, self.icons.provider(Provider::OpenCode).0, self.icons.provider(Provider::Gemini).0, self.icons.provider(Provider::Aider).0, self.config.keys.label(Action::Help), self.config.keys.label(Action::Cancel))),
-            Mode::Jump { input, .. } => self.overlay(frame, "Jump", &format!("Type the hint beside a visible row: {input}█\n{hint_origin}\n{hint_result} · {} opens · {} cancels", self.config.keys.label(Action::Confirm), self.config.keys.label(Action::Cancel))),
-            Mode::Rename(input) => self.overlay(frame, "Rename", &format!("{input}█\n{} saves · {} cancels", self.config.keys.label(Action::Confirm), self.config.keys.label(Action::Cancel))),
-            Mode::Kill { deletion, typed } => self.overlay(frame, "Delete selection · PgUp/PgDn scroll", &format!("{}Type yes and press {}: {typed}█\n{} cancels", deletion.description(), self.config.keys.label(Action::Confirm), self.config.keys.label(Action::Cancel))),
+            Mode::Help => {
+                let legend = format!("Displayed hints {hint_action} a row; {} opens it.\n{hint_origin}.\nPreview terminal input inspects agents without leaving the project.\nOpening an agent switches to its exact tmux target; return with tmux switch-client -l.\nMouse: click selects; wheel scrolls the list or preview.\n\n{} green: running   {} yellow: waiting   {} red: approval\n{} blue: idle       {} gray: unknown\n{} purple: Codex    {} teal: pi (omp)\n{} peach: Claude    {} white: OpenCode\n{} blue: Gemini     {} green: Aider\n\n{} or {} returns.", self.config.keys.label(Action::Confirm),
+                self.icons.get(Icon::Running), self.icons.get(Icon::Input), self.icons.get(Icon::Approval), self.icons.get(Icon::Idle), self.icons.get(Icon::Unknown), self.icons.provider(Provider::Codex).0, self.icons.provider(Provider::Omp).0, self.icons.provider(Provider::Claude).0, self.icons.provider(Provider::OpenCode).0, self.icons.provider(Provider::Gemini).0, self.icons.provider(Provider::Aider).0, self.config.keys.label(Action::Help), self.config.keys.label(Action::Cancel));
+                let help = self.help_text(frame.area(), &legend);
+                self.overlay(frame, "Keys", help, 112);
+            }
+            Mode::Jump { input, .. } => self.overlay(frame, "Jump", format!("Type the hint beside a visible row: {input}█\n{hint_origin}\n{hint_result} · {} opens · {} cancels", self.config.keys.label(Action::Confirm), self.config.keys.label(Action::Cancel)), 78),
+            Mode::Rename(input) => self.overlay(frame, "Rename", format!("{input}█\n{} saves · {} cancels", self.config.keys.label(Action::Confirm), self.config.keys.label(Action::Cancel)), 78),
+            Mode::Kill { deletion, typed } => self.overlay(frame, "Delete selection · PgUp/PgDn scroll", format!("{}Type yes and press {}: {typed}█\n{} cancels", deletion.description(), self.config.keys.label(Action::Confirm), self.config.keys.label(Action::Cancel)), 78),
             _ => {}
         }
         // Small dialogs float over the chooser they were opened from.
@@ -2898,17 +2901,113 @@ impl App {
         }
     }
 
-    fn overlay(&mut self, frame: &mut Frame, title: &str, content: &str) {
+    fn overlay_width(&self, area: Rect, max_width: u16) -> u16 {
+        if self.config.compact.active(area.width, area.height) {
+            area.width.min(max_width)
+        } else {
+            area.width.saturating_sub(4).min(max_width)
+        }
+    }
+
+    /// Shortcuts grouped by purpose, in two columns when there is room, then the legend.
+    fn help_text(&self, area: Rect, legend: &str) -> Text<'static> {
+        let inner = usize::from(self.overlay_width(area, 112).saturating_sub(4));
+        let sections = self.config.keys.sections();
+        let key_width = sections
+            .iter()
+            .flat_map(|(_, rows)| rows.iter().map(|(key, _)| Span::raw(key.as_str()).width()))
+            .max()
+            .unwrap_or(0)
+            .min(16);
+        let two = inner >= 90;
+        let column = if two { (inner - 3) / 2 } else { inner };
+        let aligned = column >= key_width + 14;
+        let render = |(title, rows): &(&str, Vec<(String, &str)>)| {
+            let mut lines = vec![Line::styled(
+                title.to_uppercase(),
+                Style::default().fg(Color::Rgb(203, 166, 247)).bold(),
+            )];
+            for (key, description) in rows {
+                if !aligned {
+                    lines.push(Line::from(vec![
+                        Span::styled(key.clone(), Style::default().fg(BLUE).bold()),
+                        Span::styled(format!("  {description}"), Style::default().fg(FG)),
+                    ]));
+                    continue;
+                }
+                // Wrap descriptions inside their column, under the description.
+                let room = column - key_width - 2;
+                let mut chunks = vec![String::new()];
+                for word in description.split(' ') {
+                    let last = chunks.last_mut().unwrap();
+                    if !last.is_empty() && Span::raw(last.as_str()).width() + 1 + word.len() > room
+                    {
+                        chunks.push(word.to_owned());
+                    } else {
+                        if !last.is_empty() {
+                            last.push(' ');
+                        }
+                        last.push_str(word);
+                    }
+                }
+                for (index, chunk) in chunks.into_iter().enumerate() {
+                    let key = if index == 0 { key.as_str() } else { "" };
+                    let pad = key_width.saturating_sub(Span::raw(key).width());
+                    lines.push(Line::from(vec![
+                        Span::styled(
+                            format!("{key}{}", " ".repeat(pad)),
+                            Style::default().fg(BLUE).bold(),
+                        ),
+                        Span::styled(format!("  {chunk}"), Style::default().fg(FG)),
+                    ]));
+                }
+            }
+            lines.push(Line::raw(""));
+            lines
+        };
+        let mut lines: Vec<Line<'static>> = Vec::new();
+        if two {
+            let left: Vec<_> = [0, 1, 5]
+                .iter()
+                .filter_map(|i| sections.get(*i))
+                .flat_map(render)
+                .collect();
+            let right: Vec<_> = [2, 3, 4]
+                .iter()
+                .filter_map(|i| sections.get(*i))
+                .flat_map(render)
+                .collect();
+            for index in 0..left.len().max(right.len()) {
+                let mut spans = left.get(index).cloned().unwrap_or_default().spans;
+                let used: usize = spans.iter().map(Span::width).sum();
+                spans.push(Span::raw(" ".repeat(column.saturating_sub(used) + 3)));
+                spans.extend(right.get(index).cloned().unwrap_or_default().spans);
+                lines.push(Line::from(spans));
+            }
+        } else {
+            lines.extend(sections.iter().flat_map(render));
+        }
+        lines.extend(
+            legend
+                .lines()
+                .map(|line| Line::styled(line.to_owned(), Style::default().fg(MUTED))),
+        );
+        Text::from(lines)
+    }
+
+    fn overlay<'a>(
+        &mut self,
+        frame: &mut Frame,
+        title: &str,
+        content: impl Into<Text<'a>>,
+        max_width: u16,
+    ) {
         let area = frame.area();
         let compact = self.config.compact.active(area.width, area.height);
-        let w = if compact {
-            area.width.min(78)
-        } else {
-            area.width.saturating_sub(4).min(78)
-        };
+        let w = self.overlay_width(area, max_width);
         let paragraph = Paragraph::new(content).wrap(Wrap { trim: false });
         let lines = paragraph
-            .line_count(w.saturating_sub(2))
+            .line_count(w.saturating_sub(4))
             .min(u16::MAX as usize) as u16;
         let h = lines
             .saturating_add(2)
@@ -2936,7 +3035,12 @@ impl App {
                 ))
                 .block(
                     Block::bordered()
-                        .title(title)
+                        .border_type(ratatui::widgets::BorderType::Rounded)
+                        .padding(ratatui::widgets::Padding::horizontal(1))
+                        .title(Line::styled(
+                            format!(" {title} "),
+                            Style::default().fg(BLUE).bold(),
+                        ))
                         .border_style(Style::default().fg(BLUE)),
                 )
                 .style(Style::default().fg(FG).bg(BG))
