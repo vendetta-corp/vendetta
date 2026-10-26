@@ -14,6 +14,7 @@ pub const SURFACE: Color = Color::Rgb(49, 50, 68);
 pub const BLUE: Color = Color::Rgb(137, 180, 250);
 pub const GREEN: Color = Color::Rgb(166, 227, 161);
 pub const YELLOW: Color = Color::Rgb(249, 226, 175);
+pub const PEACH: Color = Color::Rgb(250, 179, 135);
 pub const RED: Color = Color::Rgb(243, 139, 168);
 pub const MAUVE: Color = Color::Rgb(203, 166, 247);
 
@@ -298,6 +299,10 @@ impl<T> Item<T> {
     }
     pub fn danger(mut self) -> Self {
         self.danger = true;
+        self
+    }
+    pub fn checked(mut self, checked: bool) -> Self {
+        self.checked = checked;
         self
     }
 }
