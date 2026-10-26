@@ -190,6 +190,12 @@ fn root_valid(pid: u32, start: &str) -> Result<()> {
     );
     Ok(())
 }
+/// Whether Claude was started with a display name (`-n`/`--name`).
+fn named(args: &[u8]) -> bool {
+    args.split(|byte| *byte == 0)
+        .take_while(|arg| *arg != b"--")
+        .any(|arg| arg == b"-n" || arg == b"--name" || arg.starts_with(b"--name="))
+}
 /// Exact direct child only; descendants and other installed Muxscope copies are not trusted.
 pub(crate) fn verify_helper(helper: u32, root: u32, start: &str) -> Result<()> {
     root_valid(root, start)?;
@@ -1188,9 +1194,11 @@ pub(crate) fn run() -> Result<()> {
         observed: None,
     };
     host.persist()?;
+    // A session named at launch keeps its name; the mod never retitles it.
+    let named = fs::read(format!("/proc/{root}/cmdline")).is_ok_and(|args| named(&args));
     println!(
         "{}",
-        json!({"v":1,"control_socket":control.path,"identity":host.identity})
+        json!({"v":1,"control_socket":control.path,"identity":host.identity,"named":named})
     );
     std::io::stdout().flush()?;
     let executable = crate::mcp::Executable::current()?;
@@ -1319,6 +1327,15 @@ mod tests {
         host.invalidate();
         host.healthy = Some(Instant::now());
         assert!(!host.ready());
+    }
+    #[test]
+    fn launch_names_are_read_from_options_only() {
+        assert!(named(b"/bin/claude\0--name\0Gym refund\0"));
+        assert!(named(b"claude\0-n\0x\0"));
+        assert!(named(b"claude\0--name=x\0"));
+        assert!(!named(b"claude\0--dangerously-skip-permissions\0"));
+        assert!(!named(b"claude\0--\0--name\0"));
+        assert!(!named(b"claude\0--named\0"));
     }
     #[test]
     fn unknown_state_and_idle_guard_fail_closed() {

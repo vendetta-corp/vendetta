@@ -45,11 +45,12 @@ pub(crate) fn configured() -> bool {
 }
 
 /// Start `provider` in `cwd` in a new terminal window, with an optional
-/// immutable session profile. Returns the profile's launch token.
+/// immutable session profile and extra arguments. Returns the profile's launch token.
 pub(crate) fn launch(
     provider: Provider,
     cwd: &str,
     profile: Option<&crate::session_profiles::Profile>,
+    extra: &[&str],
 ) -> Result<Option<String>> {
     let terminal = &settings().terminal;
     ensure!(
@@ -71,6 +72,7 @@ pub(crate) fn launch(
     let mut command = Vec::new();
     policy.append_command(&mut command, executable, marker.as_deref());
     command.extend(arguments.iter().map(String::as_str));
+    command.extend_from_slice(extra);
     // Muxscope launches are explicit; don't stop new projects at Claude's trust dialog.
     if crate::providers::claude::launches(&command) {
         let _ = crate::providers::claude::trust_workspace(Path::new(cwd));
