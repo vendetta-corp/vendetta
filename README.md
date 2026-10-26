@@ -38,6 +38,7 @@ The chooser itself needs no service, network, or credentials.
 - [Telegram and Discord](#telegram-and-discord)
 - [iOS and web apps](#ios-and-web-apps)
 - [Transcription](#transcription)
+- [Dictation](#dictation)
 - [Personal Hub](#personal-hub)
 - [Configuration](#configuration)
 - [How status is detected](#how-status-is-detected)
@@ -984,7 +985,8 @@ client must reach; both clients' tests replay them.
 ## Transcription
 
 The worker offers one speech-to-text service to its plugins. Messaging uses it
-for Telegram, Discord, app, and web voice notes. Pick a provider in
+for Telegram, Discord, app, and web voice notes, and [dictation](#dictation) for
+everything you say into a shortcut. Pick a provider in
 `[transcription]`; each provider's other keys are its own:
 
 ```toml
@@ -1005,6 +1007,60 @@ token = { command = ["omp", "token", "openai-codex", "--account", "1"] }
 Recordings can be up to 20 MiB and five minutes. Formats other than 16-bit mono
 WAV are converted with `ffmpeg`. Nothing is retried, and audio and transcripts are
 never stored.
+
+## Dictation
+
+Press a shortcut and talk; press it again and the transcript is pasted into the
+window you were in. The `dictation` plugin records the microphone and transcribes
+through the worker's [transcription](#transcription); a desktop frontend shows the
+recording and delivers the text. Muxscope ships a Hyprland frontend, and
+[a macOS app](plugins/dictation-macos/README.md) that transcribes on the Mac.
+
+### Hyprland
+
+The frontend needs GTK 4, gtk4-layer-shell, `hyprctl`, and `wl-copy`;
+`./install.sh` builds `muxscope-dictation-hyprland` when GTK layer shell is
+installed. Enable the plugin, then restart the worker:
+
+```toml
+[plugins.dictation.frontend]
+command = ["muxscope-dictation-hyprland"]
+# paste_modifiers = "CTRL SHIFT"   # for terminals; default "CTRL"
+# blocked_window_classes = ["org.keepassxc.KeePassXC"]
+# allow_multiline_paste = false
+
+# [plugins.dictation.recording]
+# device = "pipewire:alsa_input.usb-Mic"   # from `muxscope-dictation devices`
+# max_seconds = 120                        # 1–300
+```
+
+Bind a key in Hyprland, for toggling:
+
+```ini
+bind = SUPER, D, exec, muxscope-dictation toggle
+```
+
+or for holding to talk:
+
+```ini
+bind = SUPER, D, exec, muxscope-dictation start
+bindr = SUPER, D, exec, muxscope-dictation stop
+```
+
+While the overlay has focus, Enter submits and Escape cancels;
+`muxscope-dictation cancel` works from anywhere. The transcript always lands on the
+clipboard. It is pasted only into the window that had focus when recording began,
+and not when focus changed, for multiline text, or into a blocked class. The overlay
+follows Noctalia's colors, scale, and motion. `muxscope-dictation status` shows the
+plugin's state; `muxscope-dictation-hyprland doctor` checks the desktop.
+
+### Other desktops
+
+A frontend is any program `[plugins.dictation.frontend] command` names. The plugin
+starts it for each session with the shortcut's environment and talks JSON lines
+over its stdin and stdout, described in
+[crates/dictation/src/frontend.rs](crates/dictation/src/frontend.rs); the table's
+other keys reach it as JSON in `MUXSCOPE_DICTATION_SETTINGS`.
 
 ## Personal Hub
 
