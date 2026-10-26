@@ -1,12 +1,18 @@
 # Working on Muxscope
 
 Muxscope is a Linux Rust TUI for navigating tmux sessions, windows, and panes
-with live Codex, omp, and Claude Code status. Keep the core chooser local: no service,
-credentials, or network is required. Optional messaging is explicitly configured.
+with live Codex, omp, and Claude Code status. The chooser is a client of the
+user's worker: agent, schedule, task, and history actions go through its control
+socket, the same core methods the app and messaging use. tmux stays local for the
+pane tree and navigation. No credentials or network are required; optional
+messaging is explicitly configured.
 
 ## Source map
 
 - `src/ui.rs`: tree, selection, search, jump hints, commands, help, and rendering.
+- `src/server.rs`: the chooser's connection to the worker's control socket.
+- `src/dialog.rs`: the shared modal look: frames, fields, menus, and hints.
+- `src/tasks_ui.rs` and `src/scheduling_ui.rs`: the tasks/calendar and schedules screens.
 - `src/host.rs`: the `Host` trait, everything the core asks of a terminal host: panes, project sessions, capture, pinned input, and launches. `Control` and schedule dispatch use only this.
 - `src/tmux.rs`: the tmux host: discovery, terminal capture, popup launch, and exact target navigation. The chooser and HUD/tab plugins remain tmux frontends.
 - `src/codex.rs`: agent discovery from `/proc`, placement into panes, logical projects, transcript fallback, and shared live ranking.

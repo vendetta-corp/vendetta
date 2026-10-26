@@ -1,0 +1,52 @@
+//! The chooser's connection to the worker's control socket. Agent, schedule,
+//! task, and history actions use the same core methods as the app and
+//! messaging; tmux stays local for the pane tree and navigation.
+use anyhow::{Context, Result, ensure};
+use muxscope_protocol::Client;
+use serde_json::Value;
+use std::{
+    path::Path,
+    sync::{Arc, Mutex},
+};
+
+pub(crate) struct Server(Client);
+
+impl Server {
+    fn connect(tmux_socket: &Path) -> Result<Self> {
+        let path = muxscope_protocol::socket_path()?;
+        let client = Client::connect(&path, "chooser")
+            .context("The Muxscope worker is not running; start it with `muxscope notify start`")?;
+        let canonical =
+            |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+        let served = &client.welcome().tmux_socket;
+        ensure!(
+            canonical(served) == canonical(tmux_socket),
+            "The Muxscope worker serves tmux {}, not this chooser's {}",
+            served.display(),
+            tmux_socket.display()
+        );
+        Ok(Self(client))
+    }
+
+    /// Call a core method. A lost connection after the request was written is
+    /// uncertain and is never retried here.
+    pub(crate) fn call(&self, method: &str, params: Value) -> Result<Value> {
+        self.0.call(method, params)
+    }
+}
+
+/// The chooser's one connection, reopened after the worker restarts. Handles
+/// such as agent IDs belong to a connection, so each action lists and acts on
+/// the same one.
+pub(crate) fn shared(tmux_socket: &Path) -> Result<Arc<Server>> {
+    static SHARED: Mutex<Option<Arc<Server>>> = Mutex::new(None);
+    let mut shared = SHARED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(server) = shared.as_ref().filter(|server| !server.0.closed()) {
+        return Ok(server.clone());
+    }
+    let server = Arc::new(Server::connect(tmux_socket)?);
+    *shared = Some(server.clone());
+    Ok(server)
+}

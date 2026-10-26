@@ -1154,7 +1154,7 @@ impl Manager {
             .collect();
         let focus = visible.iter().position(|i| *i == self.selected);
         let screen = frame.area();
-        let width = screen.width.saturating_sub(4).clamp(20, 96);
+        let width = dialog::width_for(screen.width, 96);
         let columns = width.saturating_sub(4);
         // Guidance for the focused field.
         let guide = match self.selected {

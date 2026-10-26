@@ -247,11 +247,9 @@ fn ensure_enabled(settings: &Settings) -> Result<()> {
     Ok(())
 }
 
+/// The worker serves the chooser and plugins even with no alert backend.
 fn ensure_worker_enabled(config: &Config) -> Result<()> {
-    if crate::plugins::enabled_plugins(config).next().is_none() {
-        ensure_enabled(&config.notifications)?;
-    }
-    Ok(())
+    validate(&config.notifications)
 }
 
 struct Paths {

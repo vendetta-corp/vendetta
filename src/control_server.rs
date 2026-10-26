@@ -421,10 +421,14 @@ fn serve(
     )?;
     // The kernel-recorded peer is checked on every privileged call, against the
     // worker's own registrations.
-    let mut control =
-        Control::new(crate::host::open(Some(tmux_socket.to_path_buf()))?).supervised({
+    let mut control = Control::new(crate::host::open(Some(tmux_socket.to_path_buf()))?)
+        .supervised({
             let supervision = supervision.clone();
             move || supervision.plugin(peer_pid).is_some()
+        })
+        .owner({
+            let tmux_socket = tmux_socket.to_path_buf();
+            move || chooser_peer(peer_pid, &tmux_socket)
         });
     let mut subscription: Option<(u64, JoinHandle<()>)> = None;
     let result = (|| -> Result<()> {
@@ -454,6 +458,45 @@ fn serve(
         let _ = thread.join();
     }
     result
+}
+
+/// A chooser the owner runs: registered for this worker's tmux server by pid
+/// and start time, with no agent among its ancestors. Agents share the user,
+/// so this keeps them from owner methods by accident; it is not a security
+/// boundary, as same-user processes never are.
+fn chooser_peer(pid: u32, tmux_socket: &Path) -> bool {
+    let start = crate::codex::process_start(pid);
+    if start.is_empty() {
+        return false;
+    }
+    let tmux = crate::tmux::Tmux {
+        socket: tmux_socket.to_path_buf(),
+    };
+    let Ok(directory) = crate::visibility::runtime_file(&tmux, "display.choosers") else {
+        return false;
+    };
+    if !muxscope_ui_common::visibility::live_records(&directory)
+        .iter()
+        .any(|record| record.pid == pid && record.start == start)
+    {
+        return false;
+    }
+    let processes = crate::codex::processes();
+    let mut current = pid;
+    for _ in 0..128 {
+        let Some((parent, name)) = processes.get(&current) else {
+            break;
+        };
+        let command_line = fs::read(format!("/proc/{current}/cmdline")).unwrap_or_default();
+        if crate::providers::detect::process_provider(name, &command_line).is_some() {
+            return false;
+        }
+        if *parent <= 1 || *parent == current {
+            break;
+        }
+        current = *parent;
+    }
+    true
 }
 
 #[derive(Deserialize)]

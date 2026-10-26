@@ -97,6 +97,7 @@ pub struct Control {
     next: u64,
     namespace: String,
     supervised: Option<std::sync::Arc<dyn Fn() -> bool + std::marker::Send + Sync>>,
+    owner: Option<std::sync::Arc<dyn Fn() -> bool + std::marker::Send + Sync>>,
 }
 
 #[derive(Deserialize)]
@@ -308,6 +309,7 @@ impl Control {
             next: 0,
             namespace,
             supervised: None,
+            owner: None,
         }
     }
 
@@ -322,6 +324,26 @@ impl Control {
         self
     }
 
+    /// Let the owner's chooser use owner methods: tasks, deletions, and hub
+    /// schedule reconciliation, as the owner's own UI.
+    pub(crate) fn owner(
+        mut self,
+        check: impl Fn() -> bool + std::marker::Send + Sync + 'static,
+    ) -> Self {
+        self.owner = Some(std::sync::Arc::new(check));
+        self
+    }
+
+    /// Supervised plugins and the owner's chooser.
+    fn require_owner(&self, name: &str) -> Result<()> {
+        ensure!(
+            self.supervised.as_ref().is_some_and(|check| check())
+                || self.owner.as_ref().is_some_and(|check| check()),
+            "{name} is only available to the chooser and plugins supervised by this worker"
+        );
+        Ok(())
+    }
+
     fn require_supervised(&self, name: &str) -> Result<()> {
         ensure!(
             self.supervised.as_ref().is_some_and(|check| check()),
@@ -332,7 +354,11 @@ impl Control {
 
     /// The configured hub, scoped to this control's tmux server.
     fn plugin_hub(&self, name: &str) -> Result<crate::config::Config> {
-        self.require_supervised(name)?;
+        if matches!(name, "hub_projection" | "hub_task_mutate") {
+            self.require_owner(name)?;
+        } else {
+            self.require_supervised(name)?;
+        }
         let config = crate::personal_hub::load_config()?;
         ensure!(
             crate::personal_hub::configured(&config),
