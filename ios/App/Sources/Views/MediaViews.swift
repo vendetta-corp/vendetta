@@ -10,17 +10,30 @@ struct BlobLoader<Content: View>: View {
     @State private var url: URL?
     @State private var finished = false
 
+    /// Pauses before each try; a chat opened from a notification asks while
+    /// still reconnecting, and one failed fetch fails every pending one.
+    static var retries: [UInt64] { [0, 1, 3] }
+
     var body: some View {
         content(url, finished)
-            .task(id: blob.id) {
-                url = model.blobs.url(blob.id)
-                if url == nil { url = await model.blobURL(blob.id) }
-                finished = true
-            }
-            .onChange(of: model.isOnline) { _, online in
-                if online && url == nil {
-                    Task { url = await model.blobURL(blob.id) }
+            .task(id: "\(blob.id) \(model.isOnline)") {
+                if let cached = model.blobs.url(blob.id) {
+                    url = cached
+                    finished = true
+                    return
                 }
+                // Offline, it keeps loading until the connection returns.
+                guard model.isOnline else { return }
+                for pause in Self.retries {
+                    try? await Task.sleep(nanoseconds: pause * 1_000_000_000)
+                    if Task.isCancelled { return }
+                    if let loaded = await model.blobURL(blob.id) {
+                        url = loaded
+                        finished = true
+                        return
+                    }
+                }
+                finished = true
             }
     }
 }
