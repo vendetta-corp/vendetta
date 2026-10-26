@@ -1,7 +1,7 @@
 use crate::providers::detect::{is_omp_service, is_runtime, process_provider};
 use crate::tmux::Pane;
 use muxscope_protocol::Provider;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     collections::{HashMap, HashSet},
@@ -14,7 +14,7 @@ use std::{
 pub use muxscope_protocol::State;
 pub use muxscope_ui_common::process::process_start;
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Agent {
     pub provider: Provider,
     pub title: String,
@@ -267,6 +267,19 @@ pub struct Discovered {
     /// Runs inside a tmux server, whether or not it is the one being placed.
     multiplexed: bool,
     conversation_title: Option<String>,
+}
+
+impl Discovered {
+    /// An agent the worker listed outside every tmux pane, for display.
+    pub(crate) fn listed(agent: Agent) -> Self {
+        Self {
+            agent,
+            ancestry: Vec::new(),
+            terminal: true,
+            multiplexed: false,
+            conversation_title: None,
+        }
+    }
 }
 
 #[cfg(test)]

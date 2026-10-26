@@ -149,9 +149,10 @@ def main():
 
         def open_form(open_key='N'):
             key(open_key)
-            capture = rendered('New session', '> Name:', 'Cwd:')
-            name_line = next(line for line in capture.splitlines() if '> Name:' in line)
-            assert re.search(r'> Name:\s*[█▏▌]?\s*[│┃]?\s*$', name_line), name_line
+            capture = rendered('New session', 'Name', 'Folder')
+            # The empty, focused name shows only its cursor inside the dialog.
+            name_line = next(line for line in capture.splitlines() if re.search(r'▌\s*Name', line))
+            assert re.search(r'▌\s*Name\s+▏\s+│', name_line), name_line
             assert str(project) in capture, ('cwd not seeded from selected project', capture)
 
         def cancel():
@@ -161,7 +162,7 @@ def main():
 
         def review(confirm='Enter'):
             key(confirm)
-            rendered('Create session now?')
+            rendered('Create this session?')
 
         def verify_created(name, before, other_before):
             wait(lambda: any(row.endswith('\x1f' + name) for row in sessions()),
@@ -223,21 +224,21 @@ def main():
                 rendered(invalid)
                 key('Enter')
                 rendered('Enter a session name')
-                assert 'Create session now?' not in screen()
+                assert 'Create this session?' not in screen()
                 unchanged(baseline)
                 replace(invalid, '')
                 wait(lambda: invalid not in screen(), 'name edit was not rendered')
             text('ordinary.net #{pid};')
             rendered('ordinary.net #{pid};')
             key('Tab')
-            rendered('> Cwd:')
+            rendered('▌Folder')
             previous = str(project)
             for invalid in ('relative/path', str(root / 'missing'), str(not_directory)):
                 replace(previous, invalid)
                 rendered(invalid)
                 key('Enter')
                 rendered('Cwd must be an existing absolute directory')
-                assert 'Create session now?' not in screen()
+                assert 'Create this session?' not in screen()
                 unchanged(baseline)
                 previous = invalid
             replace(previous, str(literal_cwd))
@@ -251,7 +252,7 @@ def main():
             text('ordinary.net #{pid};')
             rendered('ordinary.net #{pid};')
             key('Tab')
-            rendered('> Cwd:')
+            rendered('▌Folder')
             replace(str(project), str(literal_cwd))
             rendered(str(literal_cwd))
             review()
@@ -290,15 +291,15 @@ def main():
             text('compact-created')
             rendered('compact-created', 'F7 review')
             key('Tab')
-            rendered('> Cwd:')
+            rendered('▌Folder')
             replace(str(project), str(literal_cwd))
             rendered(str(literal_cwd))
             # Exercise full edits before shrinking; long literal cwd need not fit.
             for width, height in ((40, 12), (30, 8)):
                 tmux('resize-window', '-t', chooser, '-x', str(width), '-y', str(height))
-                wait(lambda: len(screen().splitlines()[0]) == width,
+                wait(lambda: any(len(line) == width for line in screen().splitlines()),
                      f'form did not redraw at {width}x{height}')
-                rendered('New session', '> Cwd:', 'cancel')
+                rendered('New session', '▌Folder', 'cancel')
                 unchanged(baseline)
             review('F7')
             rendered('F7', 'cancel')

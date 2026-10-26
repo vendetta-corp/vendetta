@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise preview input through an owned tmux client and harmless raw terminals."""
 import argparse
+import contextlib
 import fcntl
 import json
 import os
@@ -12,6 +13,8 @@ import subprocess
 import tempfile
 import termios
 import time
+
+import owned_worker
 
 BOOT = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
 
@@ -31,6 +34,7 @@ client = None
 owned = False
 wire = bytearray()
 popup = None
+stack = contextlib.ExitStack()
 
 
 def tmux(*command):
@@ -111,6 +115,12 @@ with open(sys.argv[1], "ab", buffering=0) as log:
         state = temp / 'state'
         history = state / 'muxscope/history'
         history.mkdir(parents=True)
+        history.parent.chmod(0o700)
+        # The chooser's agents come from an owned worker on this test's state.
+        worker_config = temp / 'worker.toml'
+        worker_config.write_text(f'[master]\nsocket = {socket!r}\n')
+        stack.enter_context(owned_worker.worker(binary, socket, worker_config,
+                                                {**env, 'XDG_STATE_HOME': str(state)}, temp / 'worker.log'))
 
         def update_agent(entry):
             (history.parent / f'{entry["pid"]}.json').write_text(json.dumps(entry))
@@ -230,6 +240,7 @@ with open(sys.argv[1], "ab", buffering=0) as log:
         raw(b'q')
         print('PASS configurable shortcuts, compact interaction/return, and respawn rejection')
     finally:
+        stack.close()
         if popup and popup.poll() is None:
             popup.terminate()
             popup.wait(timeout=5)

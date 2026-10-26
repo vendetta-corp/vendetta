@@ -277,6 +277,12 @@ struct ScheduleConfig {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct ListHistory {
+    limit: Option<usize>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct DeleteSelection {
     plan: crate::deletion::Deletion,
 }
@@ -1894,10 +1900,12 @@ impl Control {
                 Ok(json!({"id":args.id,"bound":true}))
             }
             "list_history" => {
-                empty(&arguments)?;
+                let args: ListHistory = serde_json::from_value(arguments)?;
+                let limit = args.limit.unwrap_or(256);
+                ensure!((1..=2000).contains(&limit), "limit must be 1 to 2000");
                 let (_, panes) = self.snapshot()?;
                 let mut entries = Vec::new();
-                for entry in history::refresh(&panes, &self.unplaced, 256) {
+                for entry in history::refresh(&panes, &self.unplaced, limit) {
                     let id = if let Some((id, _)) = self.archives.iter().find(|(_, old)| {
                         old.agent_key() == entry.agent_key() && old.session_id == entry.session_id
                     }) {
