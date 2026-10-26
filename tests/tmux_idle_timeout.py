@@ -337,9 +337,19 @@ def main():
                 time.sleep(1)
                 assert len(requests) == 5, 'Duplicate transport update replayed prompt'
                 assert not any(m in ('deleteForumTopic', 'closeForumTopic', 'reopenForumTopic') for m, _ in calls)
+                print('PASS restart provenance, single exact native resume, ordered concurrent prompts, duplicate suppression, stable topic/project tabs')
+                tty = os.ttyname(client_slave)
+                subprocess.run(tmux + ['switch-client', '-c', tty, '-t', resumed['pane']], env=env, check=True)
+                assert subprocess.check_output(tmux + ['display-message', '-p', '-c', tty, '#{pane_id}'],
+                                               env=env, text=True).strip() == resumed['pane']
+                (root / 'idle-enabled').touch()
+                wait_for(lambda: not Path(f"/proc/{resumed['pid']}").exists(),
+                         'An unused attached terminal kept its idle agent', timeout=30)
+                assert client.poll() is None, 'Idle reclamation detached the viewing client'
+                assert all(p.exists() and p.read_bytes().startswith(data) for p, data in transcripts.items())
                 (root / 'idle-finish').touch()
                 assert smoke.wait(timeout=15) == 0
-                print('PASS restart provenance, single exact native resume, ordered concurrent prompts, duplicate suppression, stable topic/project tabs')
+                print('PASS an attached terminal without input does not keep its idle agent')
         finally:
             release.set()
             if smoke and smoke.poll() is None:

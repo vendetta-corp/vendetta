@@ -510,15 +510,15 @@ impl Tmux {
 
     /// A client sees all panes of an unzoomed window, or only its zoomed pane.
     /// Window IDs also cover a window linked into a different project session.
-    pub(crate) fn pane_visible(&self, pane: &Pane) -> Result<bool> {
+    pub(crate) fn pane_viewers(&self, pane: &Pane) -> Result<String> {
         ensure!(self.server_key()? == pane.server, "Terminal server changed");
         let clients = self.call(&[
             "list-clients",
             "-F",
-            "#{window_id}\x1f#{window_zoomed_flag}\x1f#{pane_id}",
+            "#{client_name}\x1f#{client_activity}\x1f#{window_id}\x1f#{window_zoomed_flag}\x1f#{pane_id}",
         ])?;
         ensure!(self.server_key()? == pane.server, "Terminal server changed");
-        visible_in_clients(&clients, &pane.window, &pane.id)
+        viewers_in_clients(&clients, &pane.window, &pane.id)
     }
 
     pub fn panes(&self) -> Result<Vec<Pane>> {
@@ -1314,24 +1314,47 @@ fn validate_launch(cwd: &str, command: &[&str]) -> Result<()> {
     Ok(())
 }
 
-fn visible_in_clients(clients: &str, window: &str, pane: &str) -> Result<bool> {
-    let mut visible = false;
+/// Each client showing the pane with its last input time, sorted. An attached
+/// terminal counts as activity only when someone uses it.
+fn viewers_in_clients(clients: &str, window: &str, pane: &str) -> Result<String> {
+    let mut viewers = Vec::new();
     for client in clients.lines() {
         let mut fields = client.split('\x1f');
-        let (Some(active_window), Some(zoomed), Some(active_pane), None) =
-            (fields.next(), fields.next(), fields.next(), fields.next())
+        let (
+            Some(name),
+            Some(activity),
+            Some(active_window),
+            Some(zoomed),
+            Some(active_pane),
+            None,
+        ) = (
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+        )
         else {
             bail!("Invalid client visibility record");
         };
         ensure!(
-            exact_id(active_window, '@')
+            !name.is_empty()
+                && name.len() <= 512
+                && !name.contains(char::is_whitespace)
+                && !activity.is_empty()
+                && activity.bytes().all(|byte| byte.is_ascii_digit())
+                && exact_id(active_window, '@')
                 && matches!(zoomed, "0" | "1")
                 && exact_id(active_pane, '%'),
             "Invalid client visibility record"
         );
-        visible |= active_window == window && (zoomed == "0" || active_pane == pane);
+        if active_window == window && (zoomed == "0" || active_pane == pane) {
+            viewers.push(format!("{name} {activity}"));
+        }
     }
-    Ok(visible)
+    viewers.sort();
+    Ok(viewers.join("\n"))
 }
 
 /// Switch to the configured project's selected terminal without choosing an agent.
@@ -1654,8 +1677,8 @@ impl crate::host::Host for Tmux {
         ])
     }
 
-    fn pane_visible(&self, pane: &Pane) -> Result<bool> {
-        Tmux::pane_visible(self, pane)
+    fn pane_viewers(&self, pane: &Pane) -> Result<String> {
+        Tmux::pane_viewers(self, pane)
     }
 
     fn input_revision(&self, server: &str, pane: &str) -> Result<String> {
@@ -1979,14 +2002,21 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn client_visibility_tracks_native_window_and_zoom_without_session_wide_exclusion() {
-        assert!(!visible_in_clients("", "@1", "%1").unwrap());
-        assert!(!visible_in_clients("@2\x1f0\x1f%2", "@1", "%1").unwrap());
-        assert!(visible_in_clients("@1\x1f0\x1f%2", "@1", "%1").unwrap());
-        assert!(!visible_in_clients("@1\x1f1\x1f%2", "@1", "%1").unwrap());
-        assert!(visible_in_clients("@1\x1f1\x1f%1", "@1", "%1").unwrap());
-        assert!(visible_in_clients("@2\x1f0\x1f%2\n@1\x1f1\x1f%1", "@1", "%1").unwrap());
-        assert!(visible_in_clients("@1\x1f1\x1f%1\ninvalid", "@1", "%1").is_err());
+    fn client_viewers_track_native_window_zoom_and_input_without_session_wide_exclusion() {
+        let viewers = |clients| viewers_in_clients(clients, "@1", "%1").unwrap();
+        assert_eq!(viewers(""), "");
+        assert_eq!(viewers("/dev/pts/1\x1f7\x1f@2\x1f0\x1f%2"), "");
+        assert_eq!(viewers("/dev/pts/1\x1f7\x1f@1\x1f0\x1f%2"), "/dev/pts/1 7");
+        assert_eq!(viewers("/dev/pts/1\x1f7\x1f@1\x1f1\x1f%2"), "");
+        assert_eq!(viewers("/dev/pts/1\x1f7\x1f@1\x1f1\x1f%1"), "/dev/pts/1 7");
+        assert_eq!(
+            viewers("/dev/pts/2\x1f9\x1f@1\x1f1\x1f%1\n/dev/pts/1\x1f7\x1f@1\x1f0\x1f%3"),
+            "/dev/pts/1 7\n/dev/pts/2 9"
+        );
+        assert!(
+            viewers_in_clients("/dev/pts/1\x1f7\x1f@1\x1f1\x1f%1\ninvalid", "@1", "%1").is_err()
+        );
+        assert!(viewers_in_clients("/dev/pts/1\x1fx\x1f@1\x1f1\x1f%1", "@1", "%1").is_err());
     }
 
     #[test]

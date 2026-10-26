@@ -68,8 +68,9 @@ pub(crate) trait Host: Send + Sync {
     /// The last `lines` lines of a pane's screen and scrollback.
     fn capture(&self, pane: &Pane, lines: u32) -> Result<String>;
 
-    /// Whether any client currently shows the pane.
-    fn pane_visible(&self, pane: &Pane) -> Result<bool>;
+    /// An opaque record of the clients currently showing the pane and their
+    /// last input; empty when none does.
+    fn pane_viewers(&self, pane: &Pane) -> Result<String>;
 
     /// An opaque revision that changes whenever someone types into the pane.
     fn input_revision(&self, server: &str, pane: &str) -> Result<String>;

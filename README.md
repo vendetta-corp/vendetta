@@ -337,9 +337,9 @@ no pending question or approval. It never stops:
 
 - the Master;
 - agents you started by hand;
-- agents that are attached to a terminal, running, or in an unknown state.
+- agents that are running or in an unknown state.
 
-Typing in the preview counts as activity. Status polling does not. Worker restarts
+Typing in the preview or in a terminal showing the agent counts as activity. Status polling does not. Worker restarts
 keep the elapsed time. `/agents` in Telegram shows each agent's eligibility.
 
 Stopping is silent, and the conversation and topic stay. Send a message in the

@@ -704,10 +704,7 @@ impl Control {
             !identity.executable.as_os_str().is_empty(),
             "missing executable identity"
         );
-        // Visibility is window/pane-local: an attached project shell must not
-        // prevent reclamation of its hidden background agents.
         let (_, panes) = self.snapshot()?;
-        ensure!(!self.host.pane_visible(&pane)?, "local terminal attached");
         ensure!(
             !panes
                 .iter()
@@ -732,7 +729,7 @@ impl Control {
                     .is_some_and(|inspection| inspection.can_submit == Some(true)),
             "Claude native bridge is not ready"
         );
-        let mut entry = history::live_entries(&[pane], &[])
+        let mut entry = history::live_entries(std::slice::from_ref(&pane), &[])
             .into_iter()
             .find(|entry| entry.pid == agent.pid)
             .context("missing exact history identity")?;
@@ -749,15 +746,19 @@ impl Control {
         entry.session_file = file.to_str().context("non-UTF8 transcript")?.into();
         self.host
             .validate_idle_restore(&entry, identity.pane_pid, &identity.pane_start, false)?;
-        let key = self.idle_activity_key(&identity, &file)?;
+        let key = self.idle_activity_key(&identity, &pane, &file)?;
         Ok((entry, key))
     }
 
-    fn idle_activity_key(&self, identity: &Identity, path: &Path) -> Result<String> {
+    fn idle_activity_key(&self, identity: &Identity, pane: &Pane, path: &Path) -> Result<String> {
         let revision = self.host.input_revision(&identity.server, &identity.pane)?;
+        // Visibility is window/pane-local: an attached project shell must not
+        // hold its hidden background agents, and a forgotten terminal showing
+        // an agent must not hold it forever.
+        let viewers = self.host.pane_viewers(pane)?;
         Ok(serialized_key(
             "idle-input",
-            &[&idle_activity_key(identity, path)?, &revision],
+            &[&idle_activity_key(identity, path)?, &revision, &viewers],
         ))
     }
 
@@ -824,12 +825,12 @@ impl Control {
             return Ok(rejected());
         };
         if pane.managed_project.is_none()
-            || self.host.pane_visible(&pane).unwrap_or(true)
             || !matches!(agent.state, State::Idle | State::Input)
             || agent.question_pending
             || self
                 .idle_activity_key(
                     self.agents.get(id).context("missing identity")?,
+                    &pane,
                     Path::new(&current.session_file),
                 )
                 .ok()
