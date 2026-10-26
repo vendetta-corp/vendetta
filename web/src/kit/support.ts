@@ -1,5 +1,6 @@
 // Pairing links, reconnect timing, and the agents tools' results.
-import { type AgentState, agentState, arr, bool, num, obj, str, topicTitle } from "./models";
+import type { AgentState } from "./models";
+import type * as Wire from "./wire";
 import type { Tree } from "./chatState";
 
 export interface PairingLink {
@@ -64,22 +65,11 @@ export class Backoff {
 }
 
 /** A real tmux project session an agent can start in. */
-export interface ProjectSession {
-  id: string;
-  name: string;
-  cwd: string;
-  attachedClients: number;
-  activity?: number;
-}
+export type ProjectSession = Wire.Project;
 
+/** Projects a new agent can start in, one per name and sorted, as the server lists them. */
 export function parseProjects(value: unknown): ProjectSession[] {
-  return arr(obj(value).sessions).flatMap((item) => {
-    const s = obj(item);
-    const sessionId = str(s.id);
-    const name = str(s.tmux_session_name);
-    if (!sessionId || !name) return [];
-    return [{ id: sessionId, name, cwd: str(s.cwd) ?? "", attachedClients: num(s.attached_clients) ?? 0, activity: num(s.activity) }];
-  });
+  return (value as { sessions?: Wire.Project[] }).sessions ?? [];
 }
 
 /** One live or exited conversation from the TUI's activity history. */
@@ -89,7 +79,6 @@ export interface HistoryEntry {
   provider: string;
   project: string;
   title: string;
-  cwd: string;
   state: AgentState;
   updatedMs: number;
   exited: boolean;
@@ -99,37 +88,19 @@ export interface HistoryEntry {
   topic?: string;
 }
 
-/** Live first, running before the rest like the TUI's history, then exited newest first. */
+/** History as the server orders it: live first, running before the rest, then by recent activity. */
 export function parseHistory(value: unknown): HistoryEntry[] {
-  const entries = arr(obj(value).entries).flatMap((item) => {
-    const e = obj(item);
-    const entryId = str(e.id);
-    if (!entryId) return [];
-    const provider = str(e.provider) ?? "";
-    const exited = bool(e.exited) ?? false;
-    const raw = str(e.state) ?? "";
-    // Titles come from terminal titles: drop provider markers and glyphs.
-    const clean = topicTitle({ id: entryId, name: str(e.title) ?? "", state: "unknown", master: false, read: 0, createdMs: 0 });
-    return [
-      {
-        id: entryId,
-        provider,
-        project: str(e.project) || str(e.tmux_session) || "",
-        title: clean || (provider ? provider[0].toUpperCase() + provider.slice(1) : "Agent"),
-        cwd: str(e.cwd) ?? "",
-        state: exited ? "exited" : raw === "input" ? "idle" : agentState(raw),
-        updatedMs: num(e.updated_ms) ?? 0,
-        exited,
-        conversationKey: str(e.conversation_key) ?? "",
-        topic: str(e.topic),
-      } satisfies HistoryEntry,
-    ];
-  });
-  return entries.sort((a, b) => {
-    if (a.exited !== b.exited) return a.exited ? 1 : -1;
-    if (!a.exited && (a.state === "running") !== (b.state === "running")) return a.state === "running" ? -1 : 1;
-    return b.updatedMs - a.updatedMs;
-  });
+  return ((value as { entries?: Wire.HistoryEntry[] }).entries ?? []).map((entry) => ({
+    id: entry.id,
+    provider: entry.provider,
+    project: entry.project,
+    title: entry.title,
+    state: entry.state,
+    updatedMs: entry.updated_ms,
+    exited: entry.state === "exited",
+    conversationKey: entry.conversation_key,
+    topic: entry.topic,
+  }));
 }
 
 export function historyMatches(entry: HistoryEntry, query: string): boolean {
@@ -158,14 +129,6 @@ export function arrange(tree: Tree, pins: Pins): Tree {
   });
   const top = sections.filter((s) => pins.projects.includes(s.title)).sort((a, b) => rank(a.title, pins.projects) - rank(b.title, pins.projects));
   return { master: tree.master, sections: [...top, ...sections.filter((s) => !pins.projects.includes(s.title))] };
-}
-
-/** Projects a new agent can start in, one per name, sorted. */
-export function uniqueProjects(projects: ProjectSession[]): ProjectSession[] {
-  const seen = new Set<string>();
-  return projects
-    .filter((p) => p.name && !seen.has(p.name) && seen.add(p.name))
-    .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
 }
 
 export const LAUNCHABLE_PROVIDERS = ["claude", "codex", "omp", "opencode"];

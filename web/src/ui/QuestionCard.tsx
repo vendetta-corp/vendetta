@@ -3,7 +3,7 @@
 import { CircleHelp } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { Choice, Message } from "../kit/models";
-import { type QuestionCard as Card, choiceRole } from "../kit/question";
+import type { QuestionCard as Card } from "../kit/question";
 import { store } from "../model/store";
 import { Button, cx } from "./common";
 
@@ -103,11 +103,10 @@ export function ChoiceButtons({ message }: { message: Message }) {
       {message.buttons.map((row, r) => (
         <div className="choices__row" key={r}>
           {row.map((button) => {
-            const role = choiceRole(button);
             return (
               <Button
                 key={button.data}
-                variant={role === "destructive" ? "danger" : "secondary"}
+                variant={button.role === "destructive" ? "danger" : "secondary"}
                 disabled={pressed !== null}
                 busy={pressed === button.data}
                 onClick={() => {

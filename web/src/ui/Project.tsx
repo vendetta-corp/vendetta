@@ -3,7 +3,6 @@
 import { CalendarClock, ListChecks, Pin, PinOff, Plus } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import * as chat from "../kit/chatState";
-import { topicTitle } from "../kit/models";
 import { arrange } from "../kit/support";
 import { countIn } from "../kit/tasks";
 import { store, useApp } from "../model/store";
@@ -31,7 +30,7 @@ export function Project({ project }: { project: string }) {
   const pinned = pins.projects.includes(project);
   const selected = route.kind === "topic" ? route.topic : undefined;
   const row = (topic: (typeof topics)[number]) => (
-    <TopicRow key={topic.id} topic={topic} title={topicTitle(topic, project)} pinned={pins.chats.includes(topic.id)} selected={selected === topic.id} onConfirm={setConfirm} query="" />
+    <TopicRow key={topic.id} topic={topic} title={topic.title} pinned={pins.chats.includes(topic.id)} selected={selected === topic.id} onConfirm={setConfirm} query="" />
   );
   return (
     <main className="screen screen--project" aria-label={project}>

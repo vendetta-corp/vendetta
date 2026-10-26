@@ -1,6 +1,6 @@
 // Native Muxscope schedules, their runs, and the scheduler's five-field cron.
 import { arr, bool, num, obj, str } from "./models";
-import { parseInstant, zonedInstant, zonedParts, validZone } from "./time";
+import { parseInstant } from "./time";
 
 /** How an occurrence ended. A sent prompt is not the agent finishing the work. */
 export type RunStatus = "succeeded" | "submitted" | "suppressed" | "failed" | "uncertain" | string;
@@ -48,6 +48,10 @@ export interface Schedule {
   lastOutcome?: ScheduleOutcome;
   /** A one-time schedule that already ran never runs again unless its time changes. */
   consumed: boolean;
+  /** When it next runs by itself, as the scheduler sees it. */
+  nextRun?: Date;
+  /** Its cron in words, for common patterns. */
+  description?: string;
 }
 
 export function parseSchedule(record: unknown): Schedule | undefined {
@@ -73,20 +77,13 @@ export function parseSchedule(record: unknown): Schedule | undefined {
     recoveryNeeded: bool(r.recovery_needed) ?? false,
     lastOutcome: status ? { status, at: new Date(num(outcome.at_ms) ?? 0), occurrence: str(outcome.occurrence) ?? "" } : undefined,
     consumed: !!str(s.at) && str(r.last_claimed_at) === str(s.at),
+    nextRun: parseInstant(r.next_run),
+    description: str(r.description),
   };
 }
 
 export function once(schedule: Schedule): Date | undefined {
   return parseInstant(schedule.at);
-}
-
-/** The next automatic run, if any. */
-export function nextRun(schedule: Schedule, now = new Date()): Date | undefined {
-  if (!schedule.enabled || schedule.recoveryNeeded) return undefined;
-  if (schedule.cron) return parseCron(schedule.cron)?.next(now, schedule.timezone || "UTC");
-  if (schedule.consumed) return undefined;
-  // An overdue one-off runs once when the worker next evaluates it.
-  return once(schedule);
 }
 
 /** The arguments for `create` and `update`, which replace every field. */
@@ -171,118 +168,15 @@ export function parseRuns(value: unknown): ScheduleRun[] {
     .reverse();
 }
 
-interface Field {
-  values: Set<number>;
-  wildcard: boolean;
+/** A draft's timing as the scheduler reads it: its next run and cron in words. */
+export interface TimingPreview {
+  next?: Date;
+  description?: string;
 }
 
-function digits(text: string): number | undefined {
-  return /^\d+$/.test(text) ? Number(text) : undefined;
-}
-
-function field(text: string, min: number, max: number, sunday = false): Field | undefined {
-  if (!text) return undefined;
-  const values = new Set<number>();
-  for (const item of text.split(",")) {
-    const parts = item.split("/");
-    if (parts.length > 2) return undefined;
-    const step = parts.length === 2 ? digits(parts[1]) : 1;
-    if (!step || step <= 0 || step > max - min + 1) return undefined;
-    let first: number;
-    let last: number;
-    const range = parts[0];
-    if (range === "*") {
-      [first, last] = [min, max];
-    } else if (range.includes("-")) {
-      const [a, b] = range.split("-").map(digits);
-      if (a === undefined || b === undefined) return undefined;
-      [first, last] = [a, b];
-    } else {
-      const a = digits(range);
-      if (a === undefined) return undefined;
-      [first, last] = [a, parts.length === 2 ? max : a];
-    }
-    if (first < min || last > max || first > last) return undefined;
-    for (let value = first; value <= last; value += step) values.add(sunday && value === 7 ? 0 : value);
-  }
-  return { values, wildcard: text.startsWith("*") };
-}
-
-export interface Cron {
-  next(after: Date, zone: string): Date | undefined;
-}
-
-/**
- * The scheduler's numeric five-field cron: `*`, lists, ranges, and steps. When both
- * day fields are restricted either may match; a field starting with `*` counts as
- * unrestricted, as in Vixie cron and the scheduler.
- */
-export function parseCron(text: string): Cron | undefined {
-  const fields = text.trim().split(/\s+/);
-  if (fields.length !== 5) return undefined;
-  const minute = field(fields[0], 0, 59);
-  const hour = field(fields[1], 0, 23);
-  const day = field(fields[2], 1, 31);
-  const month = field(fields[3], 1, 12);
-  const weekday = field(fields[4], 0, 7, true);
-  if (!minute || !hour || !day || !month || !weekday) return undefined;
-  const matchesDay = (d: number, w: number) => {
-    const dom = day.values.has(d);
-    const dow = weekday.values.has(w);
-    return day.wildcard || weekday.wildcard ? dom && dow : dom || dow;
-  };
-  const hours = [...hour.values].sort((a, b) => a - b);
-  const minutes = [...minute.values].sort((a, b) => a - b);
-  return {
-    next(after: Date, zone: string) {
-      const z = validZone(zone) ? zone : "UTC";
-      const p = zonedParts(after, z);
-      // Leap-day schedules can wait years.
-      for (let offset = 0; offset < 366 * 8; offset++) {
-        const date = new Date(Date.UTC(p.year, p.month - 1, p.day + offset));
-        const [y, m, d, w] = [date.getUTCFullYear(), date.getUTCMonth() + 1, date.getUTCDate(), date.getUTCDay()];
-        if (!month.values.has(m) || !matchesDay(d, w)) continue;
-        for (const h of hours) {
-          for (const mi of minutes) {
-            const candidate = zonedInstant(y, m, d, h, mi, z);
-            if (candidate > after) return candidate;
-          }
-        }
-      }
-      return undefined;
-    },
-  };
-}
-
-const WEEKDAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-
-/** Plain words for common patterns; undefined for anything else. */
-export function describeCron(text: string): string | undefined {
-  if (!parseCron(text)) return undefined;
-  const f = text.trim().split(/\s+/);
-  const minute = digits(f[0]);
-  if (minute === undefined) {
-    if (f.every((x) => x === "*")) return "Every minute";
-    if (f[0].startsWith("*/") && f.slice(1).every((x) => x === "*")) return `Every ${f[0].slice(2)} minutes`;
-    return undefined;
-  }
-  if (f.slice(1).every((x) => x === "*")) return `Every hour at :${String(minute).padStart(2, "0")}`;
-  const hour = digits(f[1]);
-  if (hour === undefined || f[3] !== "*") return undefined;
-  const time = `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
-  if (f[2] === "*") {
-    if (f[4] === "*") return `Every day at ${time}`;
-    if (f[4] === "1-5") return `Weekdays at ${time}`;
-    if (["0,6", "6,0", "6-7"].includes(f[4])) return `Weekends at ${time}`;
-    const list = f[4].split(",").map(digits);
-    if (!list.length || list.some((d) => d === undefined || d > 7)) return undefined;
-    return `Every ${list.map((d) => WEEKDAY_NAMES[(d as number) % 7]).join(", ")} at ${time}`;
-  }
-  if (f[4] === "*") {
-    const day = digits(f[2]);
-    return day === undefined ? undefined : `Monthly on day ${day} at ${time}`;
-  }
-  return undefined;
+export function parsePreview(value: unknown): TimingPreview {
+  const json = obj(value);
+  return { next: parseInstant(json.next_run), description: str(json.description) };
 }
 
 export const NEW_PROVIDERS = ["claude", "codex", "omp", "opencode"];

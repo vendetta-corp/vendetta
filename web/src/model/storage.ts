@@ -1,7 +1,7 @@
 // What this browser keeps: credentials and small preferences in localStorage,
 // chat history, attachments, and narrated audio in IndexedDB.
 import { createStore, del, get, set, clear, keys } from "idb-keyval";
-import { type ChatState, restoreState } from "../kit/chatState";
+import { type ChatState, STATE_VERSION, restoreState } from "../kit/chatState";
 
 const state = createStore("muxscope-state", "kv");
 const blobStore = createStore("muxscope-blobs", "blobs");
@@ -50,7 +50,7 @@ export const persistence = {
   },
   async save(value: ChatState) {
     try {
-      await set("chat", value, state);
+      await set("chat", { ...value, version: STATE_VERSION }, state);
     } catch {
       // History is a cache of the server's; losing a save is harmless.
     }

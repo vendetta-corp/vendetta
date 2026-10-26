@@ -3,8 +3,7 @@
 import { ChevronDown, ChevronUp, GripVertical, Hand, ListOrdered, Pause, Pencil, Play, RotateCcw, RotateCw, Search, SkipBack, Trash2, WifiOff, X } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { MessageQueue, QueueItem } from "../kit/chatState";
-import type { Styled } from "../kit/models";
-import { planDone, planSummary } from "../kit/question";
+import type { Message } from "../kit/models";
 import { clock } from "../kit/time";
 import { Speaker } from "../model/speech";
 import { readLocal, writeLocal } from "../model/storage";
@@ -87,10 +86,13 @@ function Dots() {
 }
 
 /** The agent's working state: one line with the plan's progress, expanding to the whole plan. */
-export function WorkingBar({ plan, accessory }: { plan?: Styled; accessory?: ReactNode }) {
+export function WorkingBar({ status, accessory }: { status?: Message; accessory?: ReactNode }) {
   const [expanded, setExpanded] = useState<boolean>(() => readLocal("workingBarExpanded", false));
-  const summary = plan ? planSummary(plan.text) : undefined;
-  const current = summary?.items.find((i) => i.status === "active") ?? summary?.items.find((i) => i.status === "pending");
+  const summary = status?.plan;
+  const footer = status?.footer;
+  const plan = summary ?? footer;
+  const items = summary?.phases.flatMap((phase) => phase.items) ?? [];
+  const current = items.find((i) => i.status === "active") ?? items.find((i) => i.status === "pending");
   return (
     <div className="working">
       <div className="working__line">
@@ -106,19 +108,21 @@ export function WorkingBar({ plan, accessory }: { plan?: Styled; accessory?: Rea
         >
           <Dots />
           <span className="working__label">Working</span>
-          {summary && summary.items.length > 0 && (
+          {summary && summary.total > 0 && (
             <>
               <span className="num muted">
-                {planDone(summary)}/{summary.items.length}
+                {summary.done}/{summary.total}
               </span>
-              {current && <span className="working__step">{current.title}</span>}
+              {current && <span className="working__step">{current.text}</span>}
             </>
           )}
           {plan && <ChevronUp size={14} className={cx("working__chevron", expanded && "is-open")} aria-hidden />}
         </button>
         {accessory}
       </div>
-      {expanded && plan && <div className="working__plan">{summary ? <PlanView plan={summary} /> : <p><StyledText text={plan.text} bold={plan.bold} /></p>}</div>}
+      {expanded && plan && (
+        <div className="working__plan">{summary ? <PlanView plan={summary} /> : footer && <p><StyledText text={footer.text} bold={footer.bold} /></p>}</div>
+      )}
     </div>
   );
 }

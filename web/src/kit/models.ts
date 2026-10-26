@@ -1,4 +1,5 @@
-// Wire types for the app protocol (docs/app-protocol.md) and their local views.
+// Local views of the app protocol's generated wire types (wire.ts).
+import type * as Wire from "./wire";
 
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 export type JsonObject = { [key: string]: Json };
@@ -25,7 +26,7 @@ export function id(value: unknown): string | undefined {
   return undefined;
 }
 
-export type AgentState = "running" | "idle" | "question" | "approval" | "unknown" | "exited";
+export type AgentState = Wire.TopicState;
 const STATES: AgentState[] = ["running", "idle", "question", "approval", "unknown", "exited"];
 
 export function agentState(value: unknown): AgentState {
@@ -53,7 +54,8 @@ export interface ProjectGroup {
 
 export interface Topic {
   id: string;
-  name: string;
+  /** The agent's name, without status symbols, icons, or the project. */
+  title: string;
   state: AgentState;
   group?: string;
   master: boolean;
@@ -62,51 +64,21 @@ export interface Topic {
   createdMs: number;
 }
 
-export function parseTopic(value: unknown): Topic | undefined {
-  const json = obj(value);
-  const topicId = str(json.id);
-  const name = str(json.name);
-  if (!topicId || name === undefined) return undefined;
+export function fromWireTopic(topic: Wire.Topic): Topic {
   return {
-    id: topicId,
-    name,
-    state: agentState(json.state),
-    group: str(json.group),
-    master: bool(json.master) ?? name === "Master",
-    read: Number(id(json.read) ?? "0") || 0,
-    createdMs: num(json.created_ms) ?? 0,
+    id: topic.id,
+    title: topic.title,
+    state: topic.state,
+    group: topic.group,
+    master: topic.master,
+    read: Number(topic.read) || 0,
+    createdMs: topic.created_ms,
   };
 }
 
-function isPrivateUse(code: number): boolean {
-  return (code >= 0xe000 && code <= 0xf8ff) || code >= 0xf0000;
-}
-
-function isTitleMarker(char: string): boolean {
-  const code = char.codePointAt(0) ?? 0;
-  return (code >= 0x2800 && code <= 0x28ff) || "✳✱✶✻✽*·•".includes(char);
-}
-
-/** The title without the project prefix, terminal icons, and provider spinner markers. */
-export function topicTitle(topic: Topic, project?: string): string {
-  let title = Array.from(topic.name)
-    .filter((char) => !isPrivateUse(char.codePointAt(0) ?? 0))
-    .join("")
-    .trim();
-  if (project && title.startsWith(project + " / ")) title = title.slice(project.length + 3);
-  for (;;) {
-    const chars = Array.from(title);
-    if (chars.length >= 2 && isTitleMarker(chars[0]) && chars[1] === " ") {
-      title = chars.slice(2).join("");
-    } else break;
-  }
-  title = title.replace(/^ +/, "");
-  return title || topic.name;
-}
-
-export type MessageKind = "text" | "image" | "audio" | "voice" | "document" | "album";
-export type MessageFormat = "plain" | "markdown" | "question" | "progress" | "styled";
-export type Sender = "agent" | "owner";
+export type MessageKind = Wire.Kind;
+export type MessageFormat = Wire.TextFormat;
+export type Sender = Wire.Sender;
 /** Local delivery progress for the owner's own messages. */
 export type Delivery = "sending" | "queued" | "delivered" | "accepted" | "rejected" | "failed";
 
@@ -120,20 +92,15 @@ export interface Blob {
   duration?: number;
 }
 
-export function parseBlob(value: unknown): Blob | undefined {
-  const json = obj(value);
-  const blobId = str(json.id);
-  if (!blobId) return undefined;
-  const width = num(json.width);
-  const height = num(json.height);
+function fromWireBlob(blob: Wire.BlobRef): Blob {
   return {
-    id: blobId,
-    mime: str(json.mime) ?? "application/octet-stream",
-    size: num(json.size) ?? 0,
-    width: width && width > 0 ? width : undefined,
-    height: height && height > 0 ? height : undefined,
-    fileName: str(json.file_name),
-    duration: num(json.duration),
+    id: blob.id,
+    mime: blob.mime,
+    size: blob.size,
+    width: blob.width,
+    height: blob.height,
+    fileName: blob.file_name,
+    duration: blob.duration,
   };
 }
 
@@ -144,6 +111,7 @@ export function aspectRatio(blob: Blob): number | undefined {
 export interface Choice {
   text: string;
   data: string;
+  role?: Wire.ButtonRole;
 }
 
 /** Literal text with bold UTF-16 ranges. */
@@ -162,6 +130,12 @@ export interface Message {
   format: MessageFormat;
   bold: [number, number][];
   footer?: Styled;
+  /** Each separate agent response of a running turn. */
+  responses?: string[];
+  /** The agent's todo list during a turn. */
+  plan?: Wire.Plan;
+  /** A question menu as a card. */
+  question?: Wire.Question;
   buttons: Choice[][];
   replyPrompt: boolean;
   replyTo?: string;
@@ -174,65 +148,41 @@ export interface Message {
   history?: boolean;
   /** What an owner voice note said, once transcribed and submitted. */
   transcript?: string;
+  /** Web links in the text. */
+  links?: string[];
+  /** Content keys: a history message sharing one with a live message is the same message. */
+  same?: string[];
+  /** What it reads aloud: the prose of its text, or of each response. */
+  spoken?: string[];
 }
 
-function ranges(value: unknown): [number, number][] {
-  return arr(value).flatMap((pair) => {
-    const [start, end] = arr(pair).map(num);
-    return start !== undefined && end !== undefined && end > start ? [[start, end] as [number, number]] : [];
-  });
-}
-
-const KINDS: MessageKind[] = ["text", "image", "audio", "voice", "document", "album"];
-const FORMATS: MessageFormat[] = ["plain", "markdown", "question", "progress", "styled"];
-
-export function parseMessage(value: unknown): Message | undefined {
-  const json = obj(value);
-  const messageId = id(json.id);
-  const from = str(json.from);
-  if (!messageId || (from !== "agent" && from !== "owner")) return undefined;
-  const blobs = arr(json.blobs).map(parseBlob).filter((b): b is Blob => !!b);
-  const single = parseBlob(json.blob);
-  if (single) blobs.unshift(single);
-  const buttons = arr(json.buttons)
-    .map((row) =>
-      arr(row).flatMap((button) => {
-        const b = obj(button);
-        const text = str(b.text);
-        const data = str(b.data);
-        return text !== undefined && data !== undefined ? [{ text, data }] : [];
-      }),
-    )
-    .filter((row) => row.length > 0);
-  const history = bool(json.history) === true;
-  let delivery: Delivery | undefined;
-  const outcome = str(json.outcome);
-  if (outcome === "accepted") delivery = "accepted";
-  else if (outcome === "rejected") delivery = "rejected";
-  else delivery = from === "owner" && !history ? "queued" : undefined;
-  const footerJson = obj(json.footer);
-  const footerText = str(footerJson.text);
-  const kind = str(json.kind) as MessageKind;
-  const format = str(json.format) as MessageFormat;
+export function fromWire(message: Wire.Message): Message {
+  const history = message.history === true;
   return {
-    id: messageId,
-    topic: str(json.topic),
-    from,
-    ts: num(json.ts) ?? 0,
-    kind: KINDS.includes(kind) ? kind : "text",
-    text: str(json.text) ?? "",
-    format: FORMATS.includes(format) ? format : "plain",
-    bold: ranges(json.bold),
-    footer: footerText !== undefined ? { text: footerText, bold: ranges(footerJson.bold) } : undefined,
-    buttons,
-    replyPrompt: bool(json.reply_prompt) ?? false,
-    replyTo: id(json.reply_to),
-    blobs,
-    clientId: str(json.client_id),
-    edited: num(json.edited),
-    delivery,
-    history: history ? true : undefined,
-    transcript: str(json.transcript),
+    id: message.id,
+    topic: message.topic,
+    from: message.from,
+    ts: message.ts,
+    kind: message.kind,
+    text: message.text,
+    format: message.format,
+    bold: message.bold ?? [],
+    footer: message.footer && { text: message.footer.text, bold: message.footer.bold ?? [] },
+    responses: message.responses,
+    plan: message.plan,
+    question: message.question,
+    buttons: message.buttons ?? [],
+    replyPrompt: message.reply_prompt ?? false,
+    replyTo: message.reply_to,
+    blobs: (message.blobs ?? []).map(fromWireBlob),
+    clientId: message.client_id,
+    edited: message.edited,
+    delivery: message.outcome ?? (message.from === "owner" && !history ? "queued" : undefined),
+    history: history || undefined,
+    transcript: message.transcript,
+    links: message.links,
+    same: message.same,
+    spoken: message.spoken,
   };
 }
 
@@ -263,19 +213,29 @@ export function isStatus(message: Message): boolean {
 }
 
 /**
- * How the chat shows a message. Progress whose text marks separate responses
- * (U+2029) becomes one agent message per response, followed by the status and plan.
+ * How the chat shows a message. Each response of a running turn becomes its
+ * own agent message, followed by the status and plan.
  */
 export function displayed(message: Message): Message[] {
-  if (message.format !== "progress" || !message.text.includes(" ")) return [message];
-  const shown: Message[] = [];
-  message.text.split(" ").forEach((part, index) => {
-    const text = part.trim();
-    if (!text) return;
-    shown.push({ ...message, id: `${message.id}~${index}`, text, format: "markdown", footer: undefined, buttons: [] });
-  });
-  shown.push({ ...message, text: "" });
+  if (!message.responses?.length) return [message];
+  const shown: Message[] = message.responses.map((text, index) => ({
+    ...message,
+    id: `${message.id}~${index}`,
+    text,
+    format: "markdown",
+    responses: undefined,
+    plan: undefined,
+    footer: undefined,
+    buttons: [],
+    spoken: message.spoken?.[index] ? [message.spoken[index]] : undefined,
+  }));
+  shown.push({ ...message, text: "", responses: undefined, spoken: undefined });
   return shown;
+}
+
+/** The prose a message reads aloud, if any. */
+export function spoken(message: Message): string {
+  return (message.spoken ?? []).join(" ").trim();
 }
 
 /**
@@ -316,7 +276,8 @@ export function preview(message: Message): string {
     case "document":
       return message.blobs[0]?.fileName ?? "Document";
     case "text": {
-      const line = message.text.split(/\r?\n/).find((l) => l.trim()) ?? "";
+      const text = message.responses?.length ? message.responses[message.responses.length - 1] : message.text;
+      const line = text.split(/\r?\n/).find((l) => l.trim()) ?? "";
       return line.replaceAll("**", "").replaceAll("`", "").replace(/^#+\s*/, "").trim();
     }
   }
@@ -325,7 +286,13 @@ export function preview(message: Message): string {
 /** A text message without text, media, or buttons. */
 export function isBlank(message: Message): boolean {
   return (
-    message.kind === "text" && !message.text.trim() && message.blobs.length === 0 && message.buttons.length === 0 && !message.footer
+    message.kind === "text" &&
+    !message.text.trim() &&
+    !message.responses?.length &&
+    message.blobs.length === 0 &&
+    message.buttons.length === 0 &&
+    !message.footer &&
+    !message.plan
   );
 }
 
@@ -338,17 +305,4 @@ export function sameRun(a: Message, b: Message): boolean {
     a.format !== "progress" &&
     b.format !== "progress"
   );
-}
-
-/** Web links in the text, Markdown or bare, in order and without repeats. */
-export function links(message: Message): string[] {
-  const found: string[] = [];
-  for (const match of message.text.matchAll(/\]\((<?)([^)\s>]+)>?\)/g)) {
-    if (/^https?:\/\//i.test(match[2])) found.push(match[2]);
-  }
-  for (const match of message.text.matchAll(/https?:\/\/[^\s<>()[\]"']+/gi)) {
-    // Sentence punctuation after a link is not part of it.
-    found.push(match[0].replace(/[.,;:!?]+$/, ""));
-  }
-  return [...new Set(found)];
 }
