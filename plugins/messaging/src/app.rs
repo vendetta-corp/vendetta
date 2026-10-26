@@ -1044,6 +1044,11 @@ impl Transport for App {
         "app"
     }
 
+    /// Chats are ordered by their messages, and the app shows exited agents apart.
+    fn silent_renames(&self) -> bool {
+        true
+    }
+
     fn account(&self) -> &str {
         ACCOUNT
     }
