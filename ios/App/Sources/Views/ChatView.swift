@@ -217,7 +217,7 @@ struct ChatView: View {
                             Label("Stop agent", systemImage: "stop.circle")
                         }
                         Button(role: .destructive) { confirmDelete = true } label: {
-                            Label("Delete agent and topic…", systemImage: "trash")
+                            Label("Delete agent and chat…", systemImage: "trash")
                         }
                     }
                 } label: {
@@ -234,7 +234,7 @@ struct ChatView: View {
         .confirmationDialog("Delete this agent?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Ask to delete", role: .destructive) { model.send(text: "/delete", topic: topic) }
         } message: {
-            Text("Muxscope will ask you to confirm once more before ending the agent and removing this topic.")
+            Text("Muxscope will ask you to confirm once more before ending the agent and removing this chat.")
         }
         .onAppear {
             model.markRead(topic)

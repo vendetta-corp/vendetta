@@ -417,12 +417,13 @@ struct DraftPreview: View {
 }
 
 /// Pushes on the phone; on wide screens, shows the route in the detail column.
-/// A chat in a list: opens it; swipe left to pin or stop, right to mark read.
+/// A chat in a list: opens it; swipe left to delete, stop, or pin, right to mark read.
 struct ChatListRow: View {
     @Environment(AppModel.self) private var model
     var topic: Topic
     var title: String
     var stop: (Topic) -> Void
+    @State private var deleting = false
 
     var body: some View {
         let pinned = model.pins.pinned(chat: topic.id)
@@ -442,8 +443,11 @@ struct ChatListRow: View {
             }
         }
         .swipeActions(edge: .trailing) {
+            Button { deleting = true } label: { Label("Delete", systemImage: "trash") }
+                .tint(.red)
             if topic.state != .exited {
-                Button(role: .destructive) { stop(topic) } label: { Label("Stop", systemImage: "stop.circle") }
+                Button { stop(topic) } label: { Label("Stop", systemImage: "stop.circle") }
+                    .tint(.gray)
             }
             Button {
                 Haptics.select()
@@ -461,8 +465,18 @@ struct ChatListRow: View {
             if topic.state != .exited {
                 Button(role: .destructive) { stop(topic) } label: { Label("Stop Agent", systemImage: "stop.circle") }
             }
+            Button(role: .destructive) { deleting = true } label: { Label("Delete Agent…", systemImage: "trash") }
         } preview: {
             ChatPreview(topic: topic.id).environment(model)
+        }
+        .confirmationDialog("Delete \(title)?", isPresented: $deleting, titleVisibility: .visible) {
+            Button("Ask to Delete", role: .destructive) {
+                model.send(text: "/delete", topic: topic.id)
+                // Muxscope's own Yes/No arrives in the chat.
+                model.show(.topic(topic.id))
+            }
+        } message: {
+            Text("Muxscope asks once more in the chat before ending the agent and removing this chat with all its messages.")
         }
     }
 }
