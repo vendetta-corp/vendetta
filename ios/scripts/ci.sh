@@ -110,7 +110,7 @@ rm -rf "$OUT/tests.xcresult"
 fi
 
 step "unsigned ipa"
-if bounded 1800 scripts/build-ipa.sh "$OUT/Muxscope.ipa" "${RUN:-}"; then
+if bounded 1800 scripts/build-ipa.sh "$OUT/Muxscope.ipa" "${RUN:+$((RUN + ${BUILD_BASE:-0}))}"; then
   echo "ipa: built $(stat -f %z "$OUT/Muxscope.ipa") bytes" | tee -a "$OUT/summary.txt"
 else
   echo "ipa: FAILED" | tee -a "$OUT/summary.txt"; status=1
