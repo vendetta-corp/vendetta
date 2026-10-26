@@ -5011,8 +5011,13 @@ impl Router {
         let process_key = topic.process_key.clone();
         let provider = topic.provider.clone();
         let token = format!("x:{sequence}");
+        let place = match self.transport.platform() {
+            "app" => "chat",
+            "telegram" => "Telegram topic",
+            _ => "topic",
+        };
         let mut parts = self.transport.render(
-            "Delete this agent and its Telegram topic, including all messages?",
+            &format!("Delete this agent and its {place}, including all messages?"),
             Format::Plain,
         )?;
         ensure!(parts.len() == 1, "Invalid deletion confirmation rendering");
