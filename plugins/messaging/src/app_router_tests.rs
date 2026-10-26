@@ -450,3 +450,26 @@ fn app_master_replies_leave_the_task_list_to_the_tasks_screen() {
     assert!(texts.iter().any(|text| text.contains("Answer")), "{texts:?}");
     assert!(!texts.iter().any(|text| text.contains("Private task")), "{texts:?}");
 }
+
+#[test]
+fn app_delete_asks_in_the_chat_and_no_keeps_the_agent() {
+    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    router.tick().unwrap();
+    let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
+    app_text(&hub, &topic, "/delete");
+    router.tick().unwrap();
+    let question = app_messages(&hub)
+        .into_iter()
+        .rev()
+        .find(|message| message["buttons"].is_array())
+        .expect("deletion question");
+    assert_eq!(
+        question["text"],
+        "Delete this agent and its chat, including all messages?"
+    );
+    assert!(app_press(&hub, &topic, "No, keep"));
+    router.tick().unwrap();
+    assert!(harness.lock().lifecycle.is_empty());
+    assert_eq!(harness.lock().agents[0]["id"], "live-a");
+    assert_eq!(app_topic(&hub)["deleted"], false);
+}
