@@ -328,7 +328,7 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
         {voiceElsewhere && <VoicePill />}
         {speakingHere && !voiceHere && <ListenBar />}
         {topic && hasQueue && <QueueBar topic={topic} />}
-        {running && <WorkingBar plan={status?.footer} accessory={!voiceHere ? <ComposerModes topic={topic} queueMode={queueMode} setQueueMode={setQueueMode} compact /> : undefined} />}
+        {running && <WorkingBar status={status} accessory={!voiceHere ? <ComposerModes topic={topic} queueMode={queueMode} setQueueMode={setQueueMode} compact /> : undefined} />}
         {voiceHere ? (
           <VoicePanel />
         ) : (

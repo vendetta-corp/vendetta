@@ -5,54 +5,25 @@ import {
   type Message,
   type ProjectGroup,
   type Topic,
-  arr,
   bool,
+  fromWire,
+  fromWireTopic,
   id,
   isBlank,
   num,
   numericId,
   obj,
-  parseMessage,
-  parseTopic,
   str,
-  topicTitle,
 } from "./models";
 import { type TaskList, parseTaskList } from "./tasks";
+import type * as Wire from "./wire";
 
 export const ROOT_KEY = "";
 export const MAX_MESSAGES = 1500;
 
-export interface QueueItem {
-  id: string;
-  text: string;
-}
-
+export type QueueItem = Wire.QueueItem;
 /** An agent chat's messages waiting for the end of the agent's turn. */
-export interface MessageQueue {
-  topic: string;
-  items: QueueItem[];
-  /** The item handed to the agent whose turn is still going. */
-  sending?: string;
-  /** A refused message stopped the queue until the owner resumes it. */
-  paused: boolean;
-}
-
-export function parseQueue(value: unknown): MessageQueue | undefined {
-  const json = obj(value);
-  const topic = str(json.topic);
-  if (!topic) return undefined;
-  return {
-    topic,
-    items: arr(json.items).flatMap((item) => {
-      const i = obj(item);
-      const itemId = str(i.id);
-      const text = str(i.text);
-      return itemId && text !== undefined ? [{ id: itemId, text }] : [];
-    }),
-    sending: str(json.sending),
-    paused: bool(json.paused) ?? false,
-  };
-}
+export type MessageQueue = Wire.Queue;
 
 export interface ChatState {
   epoch: string;
@@ -89,20 +60,13 @@ export function emptyState(): ChatState {
   };
 }
 
-/** Saved state from an older version lacks newer fields; they start empty. */
-export function restoreState(saved: unknown): ChatState {
-  const state = { ...emptyState(), ...(obj(saved) as Partial<ChatState>) };
-  const messages: Record<string, Message[]> = {};
-  for (const [k, list] of Object.entries(state.messages)) {
-    const kept = list.filter((m) => !deliveryFraming(m));
-    if (kept.length) messages[k] = kept;
-  }
-  return { ...state, messages };
-}
+/** The saved state's format; a state saved in another one starts over from the server. */
+export const STATE_VERSION = 2;
 
-/** An owner prompt from transcript history still carrying the file delivery notes Muxscope adds for agents, as older servers sent it. */
-export function deliveryFraming(message: Message): boolean {
-  return !!message.history && message.from === "owner" && message.text.includes("Messaging photo delivered as a private local image file");
+export function restoreState(saved: unknown): ChatState {
+  const state = obj(saved) as Partial<ChatState> & { version?: number };
+  if (state.version !== STATE_VERSION) return emptyState();
+  return { ...emptyState(), ...state };
 }
 
 /** The reply to a schedule, task, agents, queue, or narration request. */
@@ -146,18 +110,10 @@ export function apply(state: ChatState, frame: unknown): [ChatState, Effect[]] {
     }
     case "snapshot":
       return [applySnapshot(state, f), [{ type: "resynced" }]];
-    case "welcome":
-      return [
-        {
-          ...state,
-          epoch: str(f.epoch) ?? state.epoch,
-          device: str(f.device) ?? state.device,
-          personalHub: bool(f.personal_hub) ?? state.personalHub,
-          narration: bool(f.narration) ?? false,
-          narrationRewrite: bool(f.narration_rewrite) ?? false,
-        },
-        [],
-      ];
+    case "welcome": {
+      const welcome = f as unknown as Wire.Welcome;
+      return [{ ...state, epoch: welcome.epoch, device: welcome.device, ...features(welcome.features) }, []];
+    }
     case "error": {
       const code = str(f.code) ?? "error";
       const message = str(f.message) ?? "Request failed";
@@ -238,13 +194,15 @@ export function apply(state: ChatState, frame: unknown): [ChatState, Effect[]] {
   }
 }
 
+function features(features: Wire.Features) {
+  return { personalHub: features.personal_hub, narration: features.narration, narrationRewrite: features.narration_rewrite };
+}
+
 function applySnapshot(state: ChatState, f: Record<string, unknown>): ChatState {
-  const restarted = str(f.epoch) !== state.epoch;
+  const snapshot = f as unknown as Wire.Snapshot;
+  const restarted = snapshot.epoch !== state.epoch;
   const queues: Record<string, MessageQueue> = {};
-  for (const value of arr(f.queues)) {
-    const queue = parseQueue(value);
-    if (queue) queues[queue.topic] = queue;
-  }
+  for (const queue of snapshot.queues) queues[queue.topic] = queue;
   const droppedQueues = { ...state.droppedQueues };
   if (restarted) {
     // Items the old server still held were never sent: it would have removed them.
@@ -253,16 +211,10 @@ function applySnapshot(state: ChatState, f: Record<string, unknown>): ChatState 
     }
   }
   const groups: Record<string, ProjectGroup> = {};
-  for (const group of arr(f.groups)) {
-    const g = obj(group);
-    const groupId = str(g.id);
-    const name = str(g.name);
-    if (groupId && name !== undefined) groups[groupId] = { id: groupId, name };
-  }
+  for (const group of snapshot.groups) groups[group.id] = group;
   const topics: Record<string, Topic> = {};
-  for (const value of arr(f.topics)) {
-    const topic = parseTopic(value);
-    if (!topic) continue;
+  for (const value of snapshot.topics) {
+    const topic = fromWireTopic(value);
     topic.read = Math.max(topic.read, state.topics[topic.id]?.read ?? 0);
     topics[topic.id] = topic;
   }
@@ -275,44 +227,34 @@ function applySnapshot(state: ChatState, f: Record<string, unknown>): ChatState 
     ...state,
     queues,
     droppedQueues,
-    epoch: str(f.epoch) ?? "",
-    seq: num(f.seq) ?? 0,
-    device: str(f.device) ?? state.device,
-    personalHub: bool(f.personal_hub) ?? state.personalHub,
-    narration: bool(f.narration) ?? false,
-    narrationRewrite: bool(f.narration_rewrite) ?? false,
+    epoch: snapshot.epoch,
+    seq: snapshot.seq,
+    device: snapshot.device,
+    ...features(snapshot.features),
     groups,
     topics,
     messages,
-    rootRead: Math.max(state.rootRead, Number(id(f.root_read) ?? "0") || 0),
+    rootRead: Math.max(state.rootRead, Number(snapshot.root_read) || 0),
   };
-  for (const value of arr(f.messages)) {
-    const message = parseMessage(value);
-    if (message) next = upsert(next, message);
-  }
+  for (const message of snapshot.messages) next = upsert(next, fromWire(message));
   return next;
 }
 
 function applyEvent(state: ChatState, f: Record<string, unknown>): [ChatState, Effect[]] {
   switch (str(f.type)) {
     case "queue": {
-      const queue = parseQueue(f);
-      if (!queue) return [state, []];
+      const queue = f as unknown as Wire.Queue;
       const queues = { ...state.queues };
       if (!queue.items.length && !queue.sending && !queue.paused) delete queues[queue.topic];
       else queues[queue.topic] = queue;
       return [{ ...state, queues }, []];
     }
     case "group": {
-      const g = obj(f.group);
-      const groupId = str(g.id);
-      const name = str(g.name);
-      if (!groupId || name === undefined) return [state, []];
-      return [{ ...state, groups: { ...state.groups, [groupId]: { id: groupId, name } } }, []];
+      const group = f.group as unknown as Wire.Group;
+      return [{ ...state, groups: { ...state.groups, [group.id]: group } }, []];
     }
     case "topic": {
-      const topic = parseTopic(f.topic);
-      if (!topic) return [state, []];
+      const topic = fromWireTopic(f.topic as unknown as Wire.Topic);
       topic.read = Math.max(topic.read, state.topics[topic.id]?.read ?? 0);
       return [{ ...state, topics: { ...state.topics, [topic.id]: topic } }, []];
     }
@@ -326,8 +268,7 @@ function applyEvent(state: ChatState, f: Record<string, unknown>): [ChatState, E
       return [{ ...state, topics, messages }, []];
     }
     case "message": {
-      const message = parseMessage(f.message);
-      if (!message) return [state, []];
+      const message = fromWire(f.message as unknown as Wire.Message);
       const isNew = !find(state, message.topic, message.id);
       const next = upsert(state, message);
       if (message.from === "agent" && isNew && !isBlank(message) && !message.history) {
@@ -335,10 +276,8 @@ function applyEvent(state: ChatState, f: Record<string, unknown>): [ChatState, E
       }
       return [next, []];
     }
-    case "edit": {
-      const message = parseMessage(f.message);
-      return [message ? upsert(state, message) : state, []];
-    }
+    case "edit":
+      return [upsert(state, fromWire(f.message as unknown as Wire.Message)), []];
     case "buttons_cleared": {
       const messageId = id(f.id);
       if (!messageId) return [state, []];
@@ -404,23 +343,9 @@ function updateLocal(state: ChatState, clientId: string, change: (m: Message) =>
   return state;
 }
 
-/** The agent's transcript records a voice note as the text it was transcribed to, and each response of a progress message on its own. */
+/** The server's content keys say when transcript history repeats a live message. */
 function sameContent(a: Message, b: Message): boolean {
-  if (a.from !== b.from) return false;
-  const other = shown(b);
-  return shown(a).some((text) => other.includes(text));
-}
-
-function shown(message: Message): string[] {
-  if (message.format !== "progress") return [spoken(message)];
-  return message.text
-    .split("\u2029")
-    .map((part) => part.trim())
-    .filter(Boolean);
-}
-
-function spoken(message: Message): string {
-  return (message.kind === "voice" ? (message.transcript ?? message.text) : message.text).trim();
+  return !!a.same?.some((k) => b.same?.includes(k));
 }
 
 function sortKey(message: Message): number {
@@ -455,7 +380,6 @@ export function upsert(state: ChatState, incoming: Message): ChatState {
     else delete messages[k];
     return { ...state, messages };
   }
-  if (deliveryFraming(message)) return state;
   // Transcript history and live delivery can carry the same message.
   if (message.history) {
     if (list.some((m) => !m.history && sameContent(m, message))) {
@@ -615,7 +539,7 @@ export function tree(state: ChatState, filter = "", exited = true): Tree {
     (topic) =>
       (exited || topic.state !== "exited" || topic.master) &&
       (!query ||
-      topic.name.toLowerCase().includes(query) ||
+      topic.title.toLowerCase().includes(query) ||
       (topic.group ? state.groups[topic.group]?.name.toLowerCase().includes(query) ?? false : false)),
   );
   const masters = visible.filter((t) => t.master);
@@ -666,7 +590,8 @@ export function search(state: ChatState, query: string, options: { topic?: strin
     if (k !== ROOT_KEY && !state.topics[k]) continue;
     if (options.topic !== undefined && k !== key(options.topic)) continue;
     for (const message of list) {
-      if (fold(message.text + "\n" + (message.transcript ?? "")).includes(q)) hits.push({ topic: k || undefined, message });
+      const text = [message.text, ...(message.responses ?? []), message.transcript ?? ""].join("\n");
+      if (fold(text).includes(q)) hits.push({ topic: k || undefined, message });
     }
   }
   hits.sort((a, b) => b.message.ts - a.message.ts);
@@ -674,7 +599,5 @@ export function search(state: ChatState, query: string, options: { topic?: strin
 }
 
 export function displayName(state: ChatState, topic?: string): string {
-  const value = topic ? state.topics[topic] : undefined;
-  if (!value) return "Muxscope";
-  return topicTitle(value, value.group ? state.groups[value.group]?.name : undefined);
+  return (topic && state.topics[topic]?.title) || "Muxscope";
 }

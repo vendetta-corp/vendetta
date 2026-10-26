@@ -2,8 +2,8 @@
 // the owner checks the agent and acknowledges; nothing is retried.
 import { AlertTriangle, ArrowRight, CircleHelp, Clock, FastForward, Folder, OctagonX, Pencil, Play, Plus, RotateCw, Send, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-import { NEW_PROVIDERS, RESUME_PROVIDERS, type RunStatus, type Schedule, type ScheduleRun, describeCron, nextRun, once, parseCron, parseRuns, runLabel, scheduleConfig } from "../kit/schedules";
-import { formatMoment, localZone, stamp, validZone } from "../kit/time";
+import { NEW_PROVIDERS, RESUME_PROVIDERS, type RunStatus, type Schedule, type ScheduleRun, type TimingPreview, once, parseRuns, runLabel, scheduleConfig } from "../kit/schedules";
+import { formatMoment, localZone, stamp } from "../kit/time";
 import { routePath, store, useApp } from "../model/store";
 import { Button, type Confirmation, ConfirmDialog, Dialog, Empty, Segmented, Spinner, Switch, cx } from "./common";
 
@@ -12,9 +12,27 @@ function when(date: Date): string {
 }
 
 function timing(schedule: Schedule): string {
-  if (schedule.cron) return `${describeCron(schedule.cron) ?? `Cron ${schedule.cron}`} (${schedule.timezone || "UTC"})`;
+  if (schedule.cron) return `${schedule.description ?? `Cron ${schedule.cron}`} (${schedule.timezone || "UTC"})`;
   const at = once(schedule);
   return at ? `Once, ${when(at)}` : schedule.at ?? "";
+}
+
+/** The scheduler's reading of a draft cron, checked as it is typed. */
+function useTimingPreview(cron?: string, timezone?: string): TimingPreview | { problem: string } | undefined {
+  const [preview, setPreview] = useState<TimingPreview | { problem: string }>();
+  useEffect(() => {
+    if (!cron) return setPreview(undefined);
+    let current = true;
+    const timer = setTimeout(async () => {
+      const result = await store.previewSchedule(timezone ? { cron, timezone } : { cron });
+      if (current) setPreview(result);
+    }, 250);
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
+  }, [cron, timezone]);
+  return preview;
 }
 
 function OutcomeLabel({ status, at }: { status: RunStatus; at?: Date }) {
@@ -29,7 +47,7 @@ function OutcomeLabel({ status, at }: { status: RunStatus; at?: Date }) {
 }
 
 function ScheduleRow({ schedule, selected, project }: { schedule: Schedule; selected: boolean; project?: string }) {
-  const next = nextRun(schedule);
+  const next = schedule.nextRun;
   return (
     <a className={cx("schedule-row", selected && "is-selected")} href={`#/${routePath({ kind: "schedule", id: schedule.id, project })}`} aria-current={selected ? "page" : undefined}>
       <span className="schedule-row__title">
@@ -106,7 +124,7 @@ function Detail({ id, project }: { id: string; project?: string }) {
     loadHistory();
   };
   if (!schedule) return schedules ? <Empty title="Schedule removed">It is no longer in the scheduler.</Empty> : <div className="center"><Spinner /></div>;
-  const next = nextRun(schedule);
+  const next = schedule.nextRun;
   const recovery = () => {
     const outcome = schedule.lastOutcome;
     if (!outcome) return "The last run did not finish cleanly. Check whether its prompt reached the agent.";
@@ -314,7 +332,8 @@ export function ScheduleEditor({ original, onClose }: { original?: Schedule; onC
     tmuxSession: tmuxSession.trim(),
     prompt,
   };
-  const timingProblem = isOnce ? undefined : !parseCron(built) ? "Use five numeric fields: minute hour day month weekday." : timezone.trim() && !validZone(timezone.trim()) ? "Unknown time zone." : undefined;
+  const preview = useTimingPreview(isOnce ? undefined : built, timezone.trim() || undefined);
+  const timingProblem = isOnce ? undefined : preview && "problem" in preview ? preview.problem : undefined;
   const problem =
     (!original && !id.trim() && "id") ||
     timingProblem ||
@@ -323,7 +342,7 @@ export function ScheduleEditor({ original, onClose }: { original?: Schedule; onC
     (!isNew && (!provider || !sessionId.trim()) && "session") ||
     (original && JSON.stringify(scheduleConfig(draft)) === JSON.stringify(scheduleConfig(original)) && "unchanged") ||
     undefined;
-  const next = !isOnce && !timingProblem ? nextRun(draft) : undefined;
+  const next = !isOnce && preview && "next" in preview ? preview.next : undefined;
   const save = async () => {
     if (problem || saving) return;
     setSaving(true);

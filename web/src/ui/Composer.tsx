@@ -1,7 +1,7 @@
 // The message box: text with drafts, attachments, queue mode, and voice notes.
 import { ArrowUp, AudioLines, ChevronLeft, ChevronUp, CircleUser, FileText, ListChecks, ImagePlus, ListPlus, Lock, LockOpen, Mic, Paperclip, Plus, Trash2, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { type Mention, expandMentions, insertMention, mentionMatches, typingMention } from "../kit/mentions";
+import { type Mention, insertMention, mentionMatches, mentionRefs, typingMention } from "../kit/mentions";
 import type { Message } from "../kit/models";
 import { clock } from "../kit/time";
 import { Recorder } from "../model/recorder";
@@ -403,7 +403,7 @@ export function Composer({
 
   const send = () => {
     if (!canSend) return;
-    store.send(expandMentions(text, current(mentioned)), topic, replyTo?.id, attachments);
+    store.send(text, topic, replyTo?.id, attachments, mentionRefs(text, current(mentioned)));
     setText("");
     setMentioned([]);
     setAttachments([]);
@@ -413,10 +413,10 @@ export function Composer({
     if (!topic) return;
     const typed = text.trim();
     if (!typed) return;
-    const queued = expandMentions(typed, current(mentioned));
+    const mentions = mentionRefs(typed, current(mentioned));
     setText("");
     setMentioned([]);
-    if (!(await store.queue("add", topic, { text: queued }))) setText(typed);
+    if (!(await store.queue("add", topic, { text: typed, mentions }))) setText(typed);
   };
 
   const placeholder = replyTo?.replyPrompt ? "Your answer" : queueMode ? "Queue for after this turn" : topic ? "Message" : "Message Muxscope";

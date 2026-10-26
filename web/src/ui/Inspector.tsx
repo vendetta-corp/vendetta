@@ -4,7 +4,6 @@ import { AudioLines, Eye, Info, ListOrdered, RotateCw, SquareTerminal, StopCircl
 import { useEffect, useMemo, useRef, useState } from "react";
 import { displayName } from "../kit/chatState";
 import { displayed, images, isStatus, stateLabel } from "../kit/models";
-import { planSummary } from "../kit/question";
 import { formatMoment } from "../kit/time";
 import { type Inspection, TERMINAL_PREFIX, store, useApp } from "../model/store";
 import { QueueDialog } from "./Bars";
@@ -106,9 +105,9 @@ export function Inspector({ topic }: { topic?: string }) {
   const status = useMemo(() => {
     if (info?.state !== "running") return undefined;
     const expanded = (list ?? []).slice(-20).flatMap(displayed);
-    return [...expanded].reverse().find(isStatus)?.footer;
+    return [...expanded].reverse().find(isStatus);
   }, [list, info?.state]);
-  const plan = status ? planSummary(status.text) : undefined;
+  const plan = status?.plan;
   const mine = inspection && inspection.topic === topic ? inspection : undefined;
   const latest = list?.[list.length - 1];
 

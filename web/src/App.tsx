@@ -2,7 +2,7 @@
 import { ArrowLeft } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import * as chat from "./kit/chatState";
-import { needsAttention, stateLabel, topicTitle } from "./kit/models";
+import { needsAttention, stateLabel } from "./kit/models";
 import { store, useApp } from "./model/store";
 import { Chat } from "./ui/Chat";
 import { Avatar, Empty, Kbd, cx, mod } from "./ui/common";
@@ -38,7 +38,7 @@ function Toast() {
 function Home() {
   const state = useApp((s) => s.state);
   const tree = useMemo(() => chat.tree(state), [state]);
-  const topics = tree.sections.flatMap((s) => s.topics.map((t) => ({ topic: t, title: topicTitle(t, s.title), project: s.title })));
+  const topics = tree.sections.flatMap((s) => s.topics.map((t) => ({ topic: t, title: t.title, project: s.title })));
   const attention = topics.filter((t) => needsAttention(t.topic.state));
   const running = topics.filter((t) => t.topic.state === "running");
   return (

@@ -1,9 +1,8 @@
 // One message in a chat: its bubble, media, question card, and actions.
 import { AlertCircle, Link, Loader2, Check, CheckCheck, CircleCheck, CircleX, Clock, Copy, CornerUpLeft, History, MoreHorizontal, RotateCw, ScrollText, Trash2, Volume2 } from "lucide-react";
 import { memo } from "react";
-import { speakable } from "../kit/markdown";
-import { type Blob, type Message, images, links } from "../kit/models";
-import { planDone, planSummary, questionCard } from "../kit/question";
+import { type Blob, type Message, images, spoken } from "../kit/models";
+import { type Plan, questionCard } from "../kit/question";
 import { formatTime } from "../kit/time";
 import { store, useApp } from "../model/store";
 import { type MenuItem, Menu, cx, separator, useMenu } from "./common";
@@ -46,7 +45,7 @@ function DeliveryMark({ message }: { message: Message }) {
 
 export function ReplyQuote({ message, onClick }: { message: Message; onClick?: () => void }) {
   const text = message.transcript ?? message.text;
-  const short = speakable(text) || text || (message.kind === "voice" ? "Voice message" : message.kind === "image" || message.kind === "album" ? "Photo" : "Message");
+  const short = spoken(message) || text || (message.kind === "voice" ? "Voice message" : message.kind === "image" || message.kind === "album" ? "Photo" : "Message");
   return (
     <button type="button" className="reply-quote" onClick={onClick} disabled={!onClick}>
       <span className="reply-quote__who">{message.from === "owner" ? "You" : "Agent"}</span>
@@ -57,7 +56,7 @@ export function ReplyQuote({ message, onClick }: { message: Message; onClick?: (
 
 /** Live commentary and reasoning with the plan as a checklist, for progress outside the working bar. */
 function ProgressContent({ message, active, collapsed, onToggle, onLink }: { message: Message; active: boolean; collapsed: boolean; onToggle?: () => void; onLink?: LinkHandler }) {
-  const plan = message.footer ? planSummary(message.footer.text) : undefined;
+  const plan = message.plan;
   return (
     <div className="progress">
       <span className={cx("progress__label", active && "is-active")}>{active ? "Working" : "Progress"}</span>
@@ -67,27 +66,29 @@ function ProgressContent({ message, active, collapsed, onToggle, onLink }: { mes
   );
 }
 
-export function PlanView({ plan }: { plan: NonNullable<ReturnType<typeof planSummary>> }) {
-  const done = planDone(plan);
+export function PlanView({ plan }: { plan: Plan }) {
   return (
     <div className="plan">
       <div className="plan__head">
         <span>{plan.title}</span>
         <span className="num muted">
-          {done}/{plan.items.length}
+          {plan.done}/{plan.total}
         </span>
       </div>
-      <div className="plan__bar" role="progressbar" aria-valuemin={0} aria-valuemax={plan.items.length} aria-valuenow={done}>
-        <span style={{ transform: `scaleX(${done / Math.max(plan.items.length, 1)})` }} />
+      <div className="plan__bar" role="progressbar" aria-valuemin={0} aria-valuemax={plan.total} aria-valuenow={plan.done}>
+        <span style={{ transform: `scaleX(${plan.done / Math.max(plan.total, 1)})` }} />
       </div>
-      <ul className="plan__items">
-        {plan.items.map((item) => (
-          <li key={item.id} className={cx("plan__item", `is-${item.status}`)}>
-            <span className="plan__mark" aria-label={item.status} role="img" />
-            <span>{item.title}</span>
-          </li>
-        ))}
-      </ul>
+      {plan.phases.map((phase, p) => (
+        <ul className="plan__items" key={p} aria-label={phase.name}>
+          {plan.phases.length > 1 && <li className="plan__phase">{phase.name}</li>}
+          {phase.items.map((item, i) => (
+            <li key={i} className={cx("plan__item", `is-${item.status}`)}>
+              <span className="plan__mark" aria-label={item.status} role="img" />
+              <span>{item.text}</span>
+            </li>
+          ))}
+        </ul>
+      ))}
     </div>
   );
 }
@@ -196,7 +197,7 @@ export const MessageRow = memo(function MessageRow({
   const owner = message.from === "owner";
   const card = message.format === "question" ? questionCard(message) : undefined;
   const imagesOnly = (message.kind === "image" || message.kind === "album") && !message.text && images(message).length === message.blobs.length;
-  const canListen = !owner && !!speakable(message.text);
+  const canListen = !owner && !!spoken(message);
   const toggle = preview ? undefined : () => store.toggleCollapsed(message.id);
   const onLink: LinkHandler = (href) => {
     if (!href.startsWith("file:")) return false;
@@ -216,7 +217,7 @@ export const MessageRow = memo(function MessageRow({
           { label: "Copy text", icon: <Copy size={15} />, onSelect: () => navigator.clipboard?.writeText(message.text) },
         ]
       : []),
-    ...copyLinks(links(message)),
+    ...copyLinks(message.links ?? []),
     ...(message.delivery === "failed"
       ? [separator, { label: "Send again", icon: <RotateCw size={15} />, onSelect: () => store.resend(message) }, { label: "Discard", icon: <Trash2 size={15} />, danger: true, onSelect: () => store.discard(message) }]
       : []),

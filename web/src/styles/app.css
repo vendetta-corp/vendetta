@@ -2536,6 +2536,19 @@ input[type="range"] {
   border-color: var(--color-accent);
   background: radial-gradient(circle, var(--color-accent) 40%, transparent 46%);
 }
+.plan__item.is-blocked .plan__mark {
+  border-color: var(--color-error);
+}
+.plan__item.is-abandoned {
+  color: var(--color-muted);
+  text-decoration: line-through;
+}
+.plan__phase {
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--color-muted);
+  margin-top: var(--space-3xs);
+}
 
 .modes {
   display: flex;

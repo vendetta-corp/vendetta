@@ -3,10 +3,11 @@
 import { useSyncExternalStore } from "react";
 import * as chat from "../kit/chatState";
 import { displayName } from "../kit/chatState";
-import { type Blob as WireBlob, type Choice, type Message, type MessageKind, isBlank, parseMessage, preview } from "../kit/models";
-import { type SchedulerStatus, parseStatus } from "../kit/schedules";
-import { type HistoryEntry, type Pins, type ProjectSession, conversationHash, parseHistory, parseProjects, uniqueProjects } from "../kit/support";
-import { type Mention, agentMention, taskMention } from "../kit/mentions";
+import type * as Wire from "../kit/wire";
+import { type Blob as WireBlob, type Choice, type Message, type MessageKind, fromWire, isBlank, preview } from "../kit/models";
+import { type SchedulerStatus, type TimingPreview, parsePreview, parseStatus } from "../kit/schedules";
+import { type HistoryEntry, type Pins, type ProjectSession, conversationHash, parseHistory, parseProjects } from "../kit/support";
+import { type Mention, type MentionRef, agentMention, taskMention } from "../kit/mentions";
 import { type TaskChange, type TaskList, changeArgs } from "../kit/tasks";
 import type { VoiceNote } from "./recorder";
 import { type Credentials, type LinkState, Session } from "./session";
@@ -164,7 +165,6 @@ export class AppStore {
   constructor() {
     this.speaker.onChange = () => this.changed();
     this.speaker.narrate = (text) => this.narrate(text);
-    this.speaker.serverRewrites = () => this.state.narrationRewrite;
     const stored = credentials.load();
     if (stored) {
       this.server = stored.server;
@@ -461,7 +461,7 @@ export class AppStore {
 
   // MARK: Sending
 
-  send(text: string, topic?: string, replyTo?: string, attachments: Outgoing[] = []) {
+  send(text: string, topic?: string, replyTo?: string, attachments: Outgoing[] = [], mentions: MentionRef[] = []) {
     const trimmed = text.trim();
     if (!trimmed && !attachments.length) return;
     const clientId = crypto.randomUUID();
@@ -479,6 +479,7 @@ export class AppStore {
     (async () => {
       const frame: Record<string, unknown> = { type: "send", client_id: clientId, topic: topic ?? null };
       if (trimmed) frame.text = trimmed;
+      if (mentions.length) frame.mentions = mentions;
       if (replyTo) frame.reply_to = replyTo;
       if (attachments.length) {
         frame.attachments = await Promise.all(
@@ -562,8 +563,8 @@ export class AppStore {
     } else if (frame.type === "send_failed" && frame.client_id === request.clientId) {
       this.inspection = { ...request, failed: typeof frame.message === "string" ? frame.message : "Not sent" };
     } else if (frame.type === "message" && request.command) {
-      const message = parseMessage(frame.message);
-      if (!message || message.from !== "agent" || message.topic !== request.topic || Number(message.id) <= request.command || isBlank(message)) return;
+      const message = fromWire(frame.message as Wire.Message);
+      if (message.from !== "agent" || message.topic !== request.topic || Number(message.id) <= request.command || isBlank(message)) return;
       // Only the exact snapshot reply; anything else stays an ordinary message.
       if (request.kind === "terminal" && !message.text.startsWith(TERMINAL_PREFIX)) return;
       this.suppressed.add(message.id);
@@ -887,6 +888,12 @@ export class AppStore {
   }
 
   /** A schedule change; the list is reread afterwards whatever happened. */
+  /** Checks a draft's timing with the scheduler: its next run and cron in words, or why it is invalid. */
+  async previewSchedule(args: Record<string, unknown>): Promise<TimingPreview | { problem: string }> {
+    const outcome = await this.call("schedule", "preview", args, 10);
+    return outcome.kind === "done" ? parsePreview(outcome.value) : { problem: outcome.message };
+  }
+
   async changeSchedule(action: string, args: unknown, success?: string): Promise<RequestOutcome> {
     const outcome = await this.call("schedule", action, args, action === "run" ? 200 : 45);
     if (outcome.kind === "done") {
@@ -903,7 +910,7 @@ export class AppStore {
   // MARK: Queue
 
   /** One change to a chat's queue; the server's `queue` event updates the view. */
-  async queue(action: string, topic: string, fields: { id?: string; text?: string; index?: number } = {}): Promise<boolean> {
+  async queue(action: string, topic: string, fields: { id?: string; text?: string; index?: number; mentions?: MentionRef[] } = {}): Promise<boolean> {
     const outcome = await this.request({ type: "queue", action, topic, ...fields });
     if (outcome.kind === "done") return true;
     this.showToast(outcome.message, true);
@@ -924,7 +931,7 @@ export class AppStore {
 
   // MARK: Agents
 
-  /** Agents and open tasks the message box can @mention. History supplies each chat's conversation key. */
+  /** Agents and open tasks the message box can @mention. History supplies each chat's provider. */
   mentions(): Mention[] {
     const tree = chat.tree(this.state);
     const entries = new Map<string, HistoryEntry>();
@@ -932,12 +939,12 @@ export class AppStore {
     const found: Mention[] = [];
     if (tree.master) {
       const entry = entries.get(tree.master.id);
-      found.push(agentMention(tree.master.id, "Master", undefined, entry?.provider, entry?.conversationKey));
+      found.push(agentMention(tree.master.id, "Master", undefined, entry?.provider));
     }
     for (const section of tree.sections) {
       for (const topic of section.topics) {
         const entry = entries.get(topic.id);
-        found.push(agentMention(topic.id, displayName(this.state, topic.id), section.title, entry?.provider, entry?.conversationKey));
+        found.push(agentMention(topic.id, displayName(this.state, topic.id), section.title, entry?.provider));
       }
     }
     for (const task of this.tasks?.tasks ?? []) if (task.status !== "done" && task.status !== "canceled") found.push(taskMention(task));
@@ -946,7 +953,7 @@ export class AppStore {
 
   async refreshProjects(): Promise<void> {
     const outcome = await this.call("agents", "projects");
-    if (outcome.kind === "done") this.projects = uniqueProjects(parseProjects(outcome.value));
+    if (outcome.kind === "done") this.projects = parseProjects(outcome.value);
     else this.showToast(outcome.message, true);
     this.changed();
   }

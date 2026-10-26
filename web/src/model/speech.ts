@@ -1,6 +1,5 @@
 // Reading responses aloud, and hands-free voice mode.
-import { speakable } from "../kit/markdown";
-import type { AgentState, Message } from "../kit/models";
+import { type AgentState, type Message, spoken } from "../kit/models";
 import { Recorder, type VoiceNote } from "./recorder";
 import { narrationCache } from "./storage";
 
@@ -21,7 +20,6 @@ export class Speaker {
   onChange?: () => void;
   onFinish?: () => void;
   narrate?: (text: string) => Promise<Blob | undefined>;
-  serverRewrites: () => boolean = () => false;
 
   private audio?: HTMLAudioElement;
   private url?: string;
@@ -47,11 +45,11 @@ export class Speaker {
 
   /** Reads a message's response, without code, tables, or markup. */
   speak(message: Message): boolean {
-    const text = speakable(message.text);
+    const text = spoken(message);
     if (!text) return false;
-    // A rewriting server reads the reply whole; the browser's voice gets the cleaned-up text.
-    const whole = message.text.replaceAll(" ", "\n\n");
-    this.speakText(message.id, message.topic, text, this.serverRewrites() ? whole : text);
+    // The server reads the reply whole, or only its prose; the browser's voice reads the prose.
+    const whole = message.responses?.length ? message.responses.join("\n\n") : message.text;
+    this.speakText(message.id, message.topic, text, whole);
     return true;
   }
 

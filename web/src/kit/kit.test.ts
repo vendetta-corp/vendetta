@@ -1,34 +1,35 @@
 import { describe, expect, it } from "vitest";
 import * as chat from "./chatState";
-import { blocks, speakable } from "./markdown";
-import { type Message, displayed, groupingImages, isStatus, links, parseMessage, parseTopic, preview, topicTitle } from "./models";
-import { choiceRole, planSummary, questionCard, submitsOnPick } from "./question";
-import { describeCron, parseCron, parseRuns, parseStatus } from "./schedules";
+import { blocks } from "./markdown";
+import { type Message, displayed, fromWire, groupingImages, isStatus, preview, spoken } from "./models";
+import { questionCard } from "./question";
+import { parseRuns, parseStatus } from "./schedules";
 import { Backoff, conversationHash, pairing, parseHistory, parsePairingLink } from "./support";
-import { agentMention, expandMentions, insertMention, mentionMatches, taskMention, typingMention } from "./mentions";
+import { agentMention, insertMention, mentionMatches, mentionRefs, taskMention, typingMention } from "./mentions";
 import { type PersonalTask, agenda, changeArgs, changeDetails, changeSnooze, countIn, grouped, ordered, parseTaskList } from "./tasks";
+import type * as Wire from "./wire";
 
-const snapshot = {
+/** A wire message with the fields every message has. */
+function wire(fields: Partial<Wire.Message> & Pick<Wire.Message, "id" | "from">): Wire.Message {
+  return { ts: 0, kind: "text", text: "", format: "plain", ...fields };
+}
+
+const topic = (id: string, title: string, state: Wire.TopicState, group?: string, master = false): Wire.Topic => ({ id, title, state, group, master, read: "0", created_ms: 0 });
+
+const snapshot: Wire.Snapshot & { type: string } = {
   type: "snapshot",
   epoch: "e1",
   seq: 5,
   device: "d1",
-  personal_hub: true,
+  features: { personal_hub: true, narration: false, narration_rewrite: false },
   groups: [
     { id: "g1", name: "muxscope" },
     { id: "g2", name: "shop" },
   ],
-  topics: [
-    { id: "t1", name: "muxscope / tests", state: "running", group: "g1", master: false, read: "0" },
-    { id: "t2", name: "muxscope / docs", state: "approval", group: "g1", master: false, read: "0" },
-    { id: "t3", name: "shop / cart", state: "idle", group: "g2", master: false, read: "0" },
-    { id: "tm", name: "Master", state: "idle", group: "g9", master: true, read: "0" },
-  ],
-  messages: [
-    { id: "100", topic: "t1", from: "agent", ts: 1000, kind: "text", text: "**Hello** world", format: "markdown" },
-    { id: "200", topic: "t3", from: "agent", ts: 3000, kind: "text", text: "cart done", format: "plain" },
-  ],
+  topics: [topic("t1", "tests", "running", "g1"), topic("t2", "docs", "approval", "g1"), topic("t3", "cart", "idle", "g2"), topic("tm", "Master", "idle", "g9", true)],
+  messages: [wire({ id: "100", topic: "t1", from: "agent", ts: 1000, text: "**Hello** world", format: "markdown" }), wire({ id: "200", topic: "t3", from: "agent", ts: 3000, text: "cart done" })],
   root_read: "0",
+  queues: [],
 };
 
 function loaded(): chat.ChatState {
@@ -64,22 +65,9 @@ describe("chat state", () => {
     expect(live.master?.id).toBe("tm");
   });
 
-  it("drops delivery notes and retires a corrected history copy's twin", () => {
-    let state = loaded();
-    state = step(state, { type: "message", seq: 10, message: { id: "800", topic: "t1", from: "owner", ts: 800, text: "Look" } });
-    state.messages.t1 = [...state.messages.t1, { ...state.messages.t1.at(-1)!, id: "900", ts: 790, text: "Look\nAlbum member 2", history: true }];
-    state = step(state, { type: "message", seq: 11, message: { id: "900", topic: "t1", from: "owner", ts: 790, text: "Look", history: true } });
-    expect(chat.find(state, "t1", "900")).toBeUndefined();
-    state = step(state, { type: "message", seq: 12, message: { id: "950", topic: "t1", from: "owner", ts: 950, text: "Messaging photo delivered as a private local image file (not a native attachment): x", history: true } });
-    expect(chat.find(state, "t1", "950")).toBeUndefined();
-    const framed = { ...state.messages.t1[0], id: "960", from: "owner" as const, history: true, text: "Messaging photo delivered as a private local image file: y" };
-    const restored = chat.restoreState({ ...state, messages: { t1: [...state.messages.t1, framed] } });
-    expect(chat.find(restored, "t1", "960")).toBeUndefined();
-  });
-
   it("advances the sequence and ignores replays", () => {
     let state = loaded();
-    const event = { type: "message", seq: 6, message: { id: "300", topic: "t1", from: "agent", ts: 4000, text: "next" } };
+    const event = { type: "message", seq: 6, message: wire({ id: "300", topic: "t1", from: "agent", ts: 4000, text: "next" }) };
     const [next, effects] = chat.apply(state, event);
     expect(effects).toHaveLength(1);
     state = next;
@@ -89,69 +77,45 @@ describe("chat state", () => {
     expect(chat.apply(state, event)[0].messages.t1).toHaveLength(2);
   });
 
-  it("reads transcript history and lets live copies win", () => {
+  it("matches history to live messages by the server's keys only", () => {
     let state = loaded();
-    state = step(state, { type: "message", seq: 6, message: { id: "500", topic: "t1", from: "agent", ts: 500, text: "cart done", format: "markdown", history: true } });
+    state = step(state, { type: "message", seq: 6, message: wire({ id: "500", topic: "t1", from: "agent", ts: 500, text: "cart done", format: "markdown", history: true, same: ["k1"] }) });
     expect(chat.unread(state, "t1")).toBe(1);
     expect(chat.find(state, "t1", "500")?.history).toBe(true);
-    state = step(state, { type: "message", seq: 7, message: { id: "400", topic: "t1", from: "owner", ts: 400, text: "Fix it", history: true } });
-    expect(chat.find(state, "t1", "400")?.delivery).toBeUndefined();
-    state = step(state, { type: "message", seq: 8, message: { id: "600", topic: "t1", from: "agent", ts: 600, text: "cart done " } });
+    // Equal text without a shared key is a different message.
+    state = step(state, { type: "message", seq: 7, message: wire({ id: "600", topic: "t1", from: "agent", ts: 600, text: "cart done" }) });
+    expect(chat.find(state, "t1", "500")).toBeDefined();
+    state = step(state, { type: "message", seq: 8, message: wire({ id: "700", topic: "t1", from: "agent", ts: 700, text: "cart done!", same: ["k0", "k1"] }) });
     expect(chat.find(state, "t1", "500")).toBeUndefined();
-    state = step(state, { type: "message", seq: 9, message: { id: "700", topic: "t1", from: "agent", ts: 700, text: "cart done", history: true } });
-    expect(chat.find(state, "t1", "700")).toBeUndefined();
-    expect(state.messages.t1.map((m) => m.id)).toEqual(["100", "400", "600"]);
-    // The transcript records each response of a live progress message on its own.
-    state = step(state, { type: "message", seq: 40, message: { id: "960", topic: "t1", from: "agent", ts: 960, text: "Checking the list.\u2029Fix written.", format: "progress" } });
-    state = step(state, { type: "message", seq: 41, message: { id: "961", topic: "t1", from: "agent", ts: 961, text: "Fix written.", history: true } });
-    expect(chat.find(state, "t1", "961")).toBeUndefined();
-    state = step(state, { type: "message", seq: 42, message: { id: "970", topic: "t1", from: "agent", ts: 970, text: "Deployed.", history: true } });
-    state = step(state, { type: "message", seq: 43, message: { id: "980", topic: "t1", from: "agent", ts: 980, text: "Deployed.\u2029Checking again.", format: "progress" } });
-    expect(chat.find(state, "t1", "970")).toBeUndefined();
-    expect(chat.find(state, "t1", "960")).toBeDefined();
-    expect(chat.find(state, "t1", "980")).toBeDefined();
+    state = step(state, { type: "message", seq: 9, message: wire({ id: "800", topic: "t1", from: "agent", ts: 800, text: "again", history: true, same: ["k0"] }) });
+    expect(chat.find(state, "t1", "800")).toBeUndefined();
   });
 
   it("decodes voice transcripts for preview and search", () => {
     let state = loaded();
-    state = step(state, { type: "message", seq: 6, message: { id: "300", topic: "t1", from: "owner", ts: 4000, kind: "voice", text: "", blob: { id: "b1", mime: "audio/mp4", size: 3 } } });
+    const voice = wire({ id: "300", topic: "t1", from: "owner", ts: 4000, kind: "voice", blobs: [{ id: "b1", mime: "audio/mp4", size: 3 }] });
+    state = step(state, { type: "message", seq: 6, message: voice });
     expect(preview(chat.find(state, "t1", "300")!)).toBe("Voice message");
-    state = step(state, { type: "edit", seq: 7, message: { id: "300", topic: "t1", from: "owner", ts: 4000, kind: "voice", text: "", blob: { id: "b1", mime: "audio/mp4", size: 3 }, transcript: "Fix the cache" } });
+    state = step(state, { type: "edit", seq: 7, message: { ...voice, transcript: "Fix the cache" } });
     expect(chat.find(state, "t1", "300")?.transcript).toBe("Fix the cache");
     expect(preview(chat.find(state, "t1", "300")!)).toBe("Voice: Fix the cache");
     expect(chat.search(state, "cache").map((h) => h.message.id)).toEqual(["300"]);
     expect(chat.search(state, "cache", { topic: "t3" })).toEqual([]);
-    // The agent's transcript records the voice note as its transcription: one bubble, not two.
-    state = step(state, { type: "message", seq: 8, message: { id: "400", topic: "t1", from: "owner", ts: 4001, text: "Fix the cache ", history: true } });
-    expect(chat.find(state, "t1", "400")).toBeUndefined();
-    state = step(state, { type: "message", seq: 9, message: { id: "500", topic: "t1", from: "owner", ts: 5000, text: "Ship it", history: true } });
-    state = step(state, { type: "edit", seq: 10, message: { id: "310", topic: "t1", from: "owner", ts: 4990, kind: "voice", text: "", blob: { id: "b2", mime: "audio/mp4", size: 3 }, transcript: "Ship it" } });
-    expect(chat.find(state, "t1", "500")).toBeUndefined();
-    expect(chat.find(state, "t1", "310")).toBeDefined();
-  });
-
-  it("drops provider terminal markers from titles", () => {
-    const title = (name: string, project?: string) => topicTitle(parseTopic({ id: "t", name, state: "idle" })!, project);
-    expect(title("✳ Native iOS app")).toBe("Native iOS app");
-    expect(title("muxscope / ⠐ Fix tests", "muxscope")).toBe("Fix tests");
-    expect(title("🚘AUDI: Search")).toBe("🚘AUDI: Search");
-    expect(title("xdealer / \u{F010B} AUDI: Search", "xdealer")).toBe("AUDI: Search");
-    expect(title("* ")).toBe("*");
   });
 
   it("drops blank messages and removes on blank edits", () => {
     let state = loaded();
-    const [next, effects] = chat.apply(state, { type: "message", seq: 6, message: { id: "300", topic: "t1", from: "agent", ts: 4000, text: "", format: "markdown" } });
+    const [next, effects] = chat.apply(state, { type: "message", seq: 6, message: wire({ id: "300", topic: "t1", from: "agent", ts: 4000, format: "markdown" }) });
     expect(effects).toEqual([]);
     state = next;
     expect(state.messages.t1.map((m) => m.id)).toEqual(["100"]);
-    state = step(state, { type: "edit", seq: 7, message: { id: "100", topic: "t1", from: "agent", ts: 1000, text: " ", format: "markdown" } });
+    state = step(state, { type: "edit", seq: 7, message: wire({ id: "100", topic: "t1", from: "agent", ts: 1000, text: " ", format: "markdown" }) });
     expect(state.messages.t1).toBeUndefined();
   });
 
   it("follows topic state, renames, and deletion", () => {
     let state = loaded();
-    state = step(state, { type: "topic", seq: 6, topic: { id: "t1", name: "muxscope / tests", state: "question", group: "g1" } });
+    state = step(state, { type: "topic", seq: 6, topic: topic("t1", "tests", "question", "g1") });
     expect(state.topics.t1.state).toBe("question");
     state = step(state, { type: "topic_deleted", seq: 7, topic: "t1" });
     expect(state.topics.t1).toBeUndefined();
@@ -165,12 +129,13 @@ describe("chat state", () => {
     state = step(state, { type: "sent", client_id: "c1", id: "400" });
     expect(state.messages.t1.at(-1)?.id).toBe("400");
     expect(state.messages.t1.at(-1)?.delivery).toBe("queued");
-    state = step(state, { type: "message", seq: 6, message: { id: "400", topic: "t1", from: "owner", ts: 5000, text: "hi", client_id: "c1" } });
+    const echo = wire({ id: "400", topic: "t1", from: "owner", ts: 5000, text: "hi", client_id: "c1" });
+    state = step(state, { type: "message", seq: 6, message: echo });
     state = step(state, { type: "delivered", seq: 7, id: "400" });
     expect(state.messages.t1.at(-1)?.delivery).toBe("delivered");
     state = step(state, { type: "outcome", seq: 8, topic: "t1", id: "400", outcome: "accepted" });
     expect(state.messages.t1.at(-1)?.delivery).toBe("accepted");
-    state = chat.upsert(state, parseMessage({ id: "400", topic: "t1", from: "owner", ts: 5000, text: "hi", client_id: "c1" })!);
+    state = chat.upsert(state, fromWire(echo));
     expect(state.messages.t1.at(-1)?.delivery).toBe("accepted");
     expect(state.messages.t1.filter((m) => m.from === "owner")).toHaveLength(1);
   });
@@ -178,7 +143,7 @@ describe("chat state", () => {
   it("replaces the placeholder when the echo arrives before sent", () => {
     let state = loaded();
     state = chat.addOutgoing(state, { clientId: "c2", topic: "t1", text: "fast", kind: "text", blobs: [] });
-    state = step(state, { type: "message", seq: 6, message: { id: "500", topic: "t1", from: "owner", ts: 5000, text: "fast", client_id: "c2" } });
+    state = step(state, { type: "message", seq: 6, message: wire({ id: "500", topic: "t1", from: "owner", ts: 5000, text: "fast", client_id: "c2" }) });
     state = step(state, { type: "sent", client_id: "c2", id: "500" });
     expect(state.messages.t1.filter((m) => m.clientId === "c2").map((m) => m.id)).toEqual(["500"]);
   });
@@ -209,12 +174,12 @@ describe("chat state", () => {
   it("merges a resync and drops deleted topics", () => {
     let state = loaded();
     state = step(state, {
-      type: "snapshot",
+      ...snapshot,
       epoch: "e2",
       seq: 1,
       groups: [{ id: "g1", name: "muxscope" }],
-      topics: [{ id: "t1", name: "muxscope / tests", state: "idle", group: "g1" }],
-      messages: [{ id: "900", topic: "t1", from: "agent", ts: 9000, text: "after restart" }],
+      topics: [topic("t1", "tests", "idle", "g1")],
+      messages: [wire({ id: "900", topic: "t1", from: "agent", ts: 9000, text: "after restart" })],
     });
     expect(state.epoch).toBe("e2");
     expect(state.seq).toBe(1);
@@ -227,18 +192,19 @@ describe("chat state", () => {
     let state = loaded();
     state = step(state, { type: "queue", seq: 6, topic: "t1", items: [{ id: "1", text: "later" }], paused: false });
     expect(state.queues.t1.items).toHaveLength(1);
-    state = step(state, { type: "snapshot", epoch: "e3", seq: 1, topics: snapshot.topics, groups: snapshot.groups, messages: [] });
+    state = step(state, { ...snapshot, epoch: "e3", seq: 1, messages: [] });
     expect(state.queues.t1).toBeUndefined();
     expect(state.droppedQueues.t1.map((i) => i.text)).toEqual(["later"]);
   });
 
   it("replaces edits and clears buttons", () => {
     let state = loaded();
-    state = step(state, { type: "message", seq: 6, message: { id: "600", topic: "t1", from: "agent", ts: 1, text: "Delete?", buttons: [[{ text: "Yes", data: "x:1:yes" }, { text: "No", data: "x:1:no" }]] } });
-    expect(chat.find(state, "t1", "600")!.buttons).toHaveLength(1);
+    const ask = wire({ id: "600", topic: "t1", from: "agent", ts: 1, text: "Delete?", buttons: [[{ text: "Yes", data: "x:1:yes", role: "destructive" }, { text: "No", data: "x:1:no", role: "cancel" }]] });
+    state = step(state, { type: "message", seq: 6, message: ask });
+    expect(chat.find(state, "t1", "600")!.buttons[0][0].role).toBe("destructive");
     state = step(state, { type: "buttons_cleared", seq: 7, topic: "t1", id: "600" });
     expect(chat.find(state, "t1", "600")!.buttons).toHaveLength(0);
-    state = step(state, { type: "edit", seq: 8, message: { id: "600", topic: "t1", from: "agent", ts: 1, text: "Deleted", edited: 2 } });
+    state = step(state, { type: "edit", seq: 8, message: wire({ id: "600", topic: "t1", from: "agent", ts: 1, text: "Deleted", edited: 2 }) });
     expect(chat.find(state, "t1", "600")?.text).toBe("Deleted");
   });
 
@@ -248,10 +214,12 @@ describe("chat state", () => {
     expect(chat.search(state, "h")).toEqual([]);
   });
 
-  it("survives a JSON round trip", () => {
+  it("survives a JSON round trip, and starts over from a state saved in another format", () => {
     let state = loaded();
     state = chat.addOutgoing(state, { clientId: "c9", text: "root", kind: "text", blobs: [] });
-    expect(chat.restoreState(JSON.parse(JSON.stringify(state)))).toEqual(state);
+    const saved = JSON.parse(JSON.stringify({ ...state, version: chat.STATE_VERSION }));
+    expect(chat.restoreState(saved)).toEqual({ ...state, version: chat.STATE_VERSION });
+    expect(chat.restoreState({ ...saved, version: undefined })).toEqual(chat.emptyState());
   });
 
   it("reports paired, refused, and refused requests", () => {
@@ -265,59 +233,25 @@ describe("chat state", () => {
   });
 });
 
-function question(text: string, buttons: [string, string][][]): Message {
-  return { ...parseMessage({ id: "1", topic: "t", from: "agent", ts: 0, text, format: "question" })!, buttons: buttons.map((row) => row.map(([t, d]) => ({ text: t, data: d }))) };
-}
-
-describe("parsing", () => {
-  it("maps a single-choice question's numbered buttons to labels", () => {
-    const card = questionCard(
-      question("Question 1 of 1\nConfidential question sentinel\n\nChoose one option.\n\n1. Choice A sentinel (recommended)\nThe safe one\n\n2. Choice B sentinel\n", [
-        [["1", "q:abc:0:pick-0:0"]],
-        [["2", "q:abc:0:pick-0:1"]],
-        [
-          ["Other / custom", "q:abc:0:custom-0"],
-          ["Add / edit note", "q:abc:0:note-0"],
-        ],
-        [["Cancel", "q:abc:0:cancel-0"]],
-      ]),
-    )!;
-    expect(card.step).toBe(1);
-    expect(card.prompt).toBe("Confidential question sentinel");
-    expect(card.options.map((o) => o.label)).toEqual(["Choice A sentinel", "Choice B sentinel"]);
-    expect(card.options[0].detail).toBe("The safe one");
-    expect(card.options[0].recommended).toBe(true);
-    expect(card.options[1].button.data).toBe("q:abc:0:pick-0:1");
-    expect(card.actions.map((a) => a.text)).toEqual(["Other / custom", "Add / edit note", "Cancel"]);
-    expect(submitsOnPick(card)).toBe(true);
-  });
-
-  it("reads multi-select and header lines", () => {
-    const card = questionCard(
-      question("Question 2 of 3\nScope\nWhich files?\n\nChoose any options, then Done (none is allowed).\n\n1. src (selected)\n\n2. docs\n\nCustom answer: tests\n", [
-        [["1", "q:a:1:pick-4:0"]],
-        [["2", "q:a:1:pick-4:1"]],
-        [
-          ["Done", "q:a:1:done-4"],
-          ["Back", "q:a:1:back-4"],
-        ],
-        [["Cancel", "q:a:1:cancel-4"]],
-      ]),
-    )!;
-    expect(card.multi).toBe(true);
-    expect(card.prompt).toBe("Scope\nWhich files?");
-    expect(card.options[0].selected).toBe(true);
-    expect(card.extras).toEqual(["Custom answer: tests"]);
-    expect(submitsOnPick(card)).toBe(false);
-  });
-
-  it("reads review pages and leaves other buttons alone", () => {
-    const card = questionCard(question("Review answers\n1. Scope: src\n", [[["Back", "q:a:3:back-9"], ["Submit", "q:a:3:submit-9"]], [["Cancel", "q:a:3:cancel-9"]]]))!;
-    expect(card.review).toBe(true);
-    expect(card.prompt).toBe("1. Scope: src");
-    expect(questionCard(question("Delete?", [[["Yes", "x:1:yes"]]]))).toBeUndefined();
-    expect(choiceRole({ text: "Yes", data: "x:1:yes" })).toBe("destructive");
-    expect(choiceRole({ text: "No", data: "x:1:no" })).toBe("cancel");
+describe("messages", () => {
+  it("shows the server's question card with its buttons", () => {
+    const card: Wire.Question = {
+      step: 1,
+      steps: 1,
+      review: false,
+      prompt: "Pick one",
+      multi: false,
+      freeform: false,
+      options: [{ number: 1, label: "A", recommended: true, selected: false, data: "q:a:0:pick-0:0" }],
+      actions: [{ text: "Cancel", data: "q:a:0:cancel-0", role: "cancel" }],
+      extras: [],
+      submits_on_pick: true,
+    };
+    const message = fromWire(wire({ id: "1", from: "agent", format: "question", text: "Question 1 of 1", question: card, buttons: [[{ text: "1", data: "q:a:0:pick-0:0" }]] }));
+    const shown = questionCard(message)!;
+    expect(shown.options[0].button).toEqual({ text: "1", data: "q:a:0:pick-0:0" });
+    expect(shown.submitsOnPick).toBe(true);
+    expect(questionCard({ ...message, buttons: [] })).toBeUndefined();
   });
 
   it("splits Markdown into blocks", () => {
@@ -351,8 +285,8 @@ describe("parsing", () => {
 
   it("groups images sent in a row into one album", () => {
     const photo = (id: string, from: "agent" | "owner" = "agent") =>
-      parseMessage({ id, topic: "t", from, ts: Number(id), kind: "image", text: "", history: from === "owner", blobs: [{ id: `b${id}`, mime: "image/png", size: 1 }] })!;
-    const text = parseMessage({ id: "4", topic: "t", from: "agent", ts: 4, text: "Here" })!;
+      fromWire(wire({ id, topic: "t", from, ts: Number(id), kind: "image", history: from === "owner", blobs: [{ id: `b${id}`, mime: "image/png", size: 1 }] }));
+    const text = fromWire(wire({ id: "4", topic: "t", from: "agent", ts: 4, text: "Here" }));
     const grouped = groupingImages([photo("1"), photo("2"), photo("3", "owner"), text, photo("5"), photo("6")]);
     expect(grouped.map((m) => m.id)).toEqual(["1", "3", "4", "5"]);
     expect(grouped[0].blobs.map((b) => b.id)).toEqual(["b1", "b2"]);
@@ -361,22 +295,20 @@ describe("parsing", () => {
     expect(grouped[3].blobs.map((b) => b.id)).toEqual(["b5", "b6"]);
   });
 
-  it("shows each progress response as its own message", () => {
-    const progress = parseMessage({ id: "9", topic: "t", from: "agent", ts: 0, text: " First look\n\n Then a fix\n\nwith detail", format: "progress", footer: { text: "Todo" } })!;
+  it("shows each progress response as its own message, reading its prose", () => {
+    const progress: Message = fromWire(
+      wire({ id: "9", topic: "t", from: "agent", format: "progress", responses: ["First look", "Then a fix\n\nwith detail"], spoken: ["First look.", "Then a fix. with detail."], footer: { text: "Todo" } }),
+    );
     const shown = displayed(progress);
-    expect(shown.map((m) => m.id)).toEqual(["9~1", "9~2", "9"]);
+    expect(shown.map((m) => m.id)).toEqual(["9~0", "9~1", "9"]);
     expect(shown.map((m) => m.text)).toEqual(["First look", "Then a fix\n\nwith detail", ""]);
     expect(shown[0].format).toBe("markdown");
     expect(shown[0].footer).toBeUndefined();
+    expect(spoken(shown[1])).toBe("Then a fix. with detail.");
     expect(shown[2].footer?.text).toBe("Todo");
     expect(isStatus(shown[2])).toBe(true);
-    expect(displayed({ ...progress, text: "No markers" })).toHaveLength(1);
-  });
-
-  it("reads only the response aloud", () => {
-    const markdown =
-      "## Done\n\nThe **retry** helper raced the [lease timer](https://example.com/x). See https://example.com/log\n> thinking aloud\n```rust\nfn main() {}\n```\n| a | b |\n|---|---|\n| 1 | 2 |\n- Fixed `retry_policy`\n- Added a test\n\n⏺ Bash(cargo test)";
-    expect(speakable(markdown)).toBe("Done. The retry helper raced the lease timer. See link. Fixed retry_policy. Added a test.");
+    expect(preview(progress)).toBe("Then a fix");
+    expect(displayed({ ...progress, responses: undefined, text: "No responses" })).toHaveLength(1);
   });
 
   it("parses pairing links", () => {
@@ -396,25 +328,13 @@ describe("parsing", () => {
     expect(backoff.next(1)).toBe(0.5);
   });
 
-  it("finds a message's web links once, in order", () => {
-    const message = parseMessage({ id: "1", topic: "t", from: "agent", ts: 0, text: "See [the page](https://ipa.example.dev/a.html) and https://ipa.example.dev/a.html, or https://x.dev/b. Not file:///tmp/c.html" })!;
-    expect(links(message)).toEqual(["https://ipa.example.dev/a.html", "https://x.dev/b"]);
-  });
-
   it("names a conversation the way notifications do", async () => {
-    const [entry] = parseHistory({ entries: [{ id: "h1", title: "✳ Personal coach", provider: "claude", exited: true, topic: "t9", conversation_key: "muxscope:conversation:v1/6:claude/3:abc" }] });
+    const [entry] = parseHistory({ entries: [{ id: "h1", title: "Personal coach", provider: "claude", project: "", state: "exited", updated_ms: 0, topic: "t9", conversation_key: "muxscope:conversation:v1/6:claude/3:abc" }] });
     expect(entry.conversationKey).toBe("muxscope:conversation:v1/6:claude/3:abc");
-    expect(entry.title).toBe("Personal coach");
+    expect(entry.exited).toBe(true);
     const hash = await conversationHash(entry.conversationKey);
     expect(hash).toMatch(/^[0-9a-f]{32}$/);
-    expect(hash).toBe((await conversationHash("muxscope:conversation:v1/6:claude/3:abc")));
-  });
-
-  it("reads the plan footer", () => {
-    const plan = planSummary("Todo — 1/3 done\n────\n✓ Read the code\n▶ Fix it\n○ Test it")!;
-    expect(plan.title).toBe("Todo");
-    expect(plan.items.map((i) => i.status)).toEqual(["done", "active", "pending"]);
-    expect(planSummary("just words\nmore words")).toBeUndefined();
+    expect(hash).toBe(await conversationHash("muxscope:conversation:v1/6:claude/3:abc"));
   });
 });
 
@@ -453,23 +373,11 @@ describe("tasks and schedules", () => {
     expect(String(args.mutation_id)).toMatch(/^app-/);
   });
 
-  it("computes cron runs in the schedule's zone", () => {
-    const cron = parseCron("30 9 * * 1-5")!;
-    // Sunday 25 Oct 2026, 12:00 in Athens: the next weekday run is Monday 09:30 Athens (07:30Z, after DST ends).
-    expect(cron.next(now, "Europe/Athens")?.toISOString()).toBe("2026-10-26T07:30:00.000Z");
-    expect(parseCron("61 * * * *")).toBeUndefined();
-    expect(describeCron("0 9 * * *")).toBe("Every day at 09:00");
-    expect(describeCron("15 * * * *")).toBe("Every hour at :15");
-    expect(describeCron("0 8 * * 1-5")).toBe("Weekdays at 08:00");
-    expect(describeCron("0 8 * * 1,3")).toBe("Every Monday, Wednesday at 08:00");
-    expect(describeCron("*/5 * * * *")).toBe("Every 5 minutes");
-  });
-
   it("parses scheduler status and newest-first runs", () => {
     const status = parseStatus({
       running: true,
       schedules: [
-        { schedule: { id: "b-check", cron: "0 9 * * *", cwd: "/x", tmux_session: "x", prompt: "go", enabled: true }, recovery_needed: false },
+        { schedule: { id: "b-check", cron: "0 9 * * *", cwd: "/x", tmux_session: "x", prompt: "go", enabled: true }, recovery_needed: false, next_run: "2026-10-26T07:00:00Z", description: "Every day at 09:00" },
         { schedule: { id: "hub", hub: { kind: "reminder" } } },
         { schedule: { id: "a-once", at: "2026-10-26T10:00:00Z", cwd: "/y", tmux_session: "y", prompt: "p", enabled: true }, last_claimed_at: "2026-10-26T10:00:00Z", recovery_needed: true, last_outcome: { status: "uncertain", at_ms: 1000 } },
       ],
@@ -477,6 +385,8 @@ describe("tasks and schedules", () => {
     expect(status.schedules.map((s) => s.id)).toEqual(["a-once", "b-check"]);
     expect(status.schedules[0].consumed).toBe(true);
     expect(status.schedules[0].lastOutcome?.status).toBe("uncertain");
+    expect(status.schedules[1].nextRun?.toISOString()).toBe("2026-10-26T07:00:00.000Z");
+    expect(status.schedules[1].description).toBe("Every day at 09:00");
     const runs = parseRuns({ history: [{ id: "x", status: "succeeded", started_ms: 1, occurrence: "minute:1" }, { id: "x", status: "failed", started_ms: 2, occurrence: "manual-1", topic: "t9" }] });
     expect(runs.map((r) => r.status)).toEqual(["failed", "succeeded"]);
     expect(runs[0].manual).toBe(true);
@@ -534,7 +444,7 @@ describe("projects and mentions", () => {
   });
 
   it("inserts mentions and lists the ones still named", () => {
-    const agent = agentMention("t1", "Refactor", "xdealer", "claude", "muxscope:conversation:v1/6:claude/3:abc");
+    const agent = agentMention("t1", "Refactor", "xdealer", "claude");
     const hubTask = taskMention(task("task_1", "Check leads", ["xdealer"]));
     expect(agent.details).toEqual(["xdealer", "Claude"]);
     expect(mentionMatches(agent, "REF")).toBe(true);
@@ -543,9 +453,10 @@ describe("projects and mentions", () => {
     expect(text).toBe("ask @Refactor ");
     text = insertMention(hubTask, `${text}about @che`);
     expect(text).toBe("ask @Refactor about @Check leads ");
-    expect(expandMentions(text, [agent, hubTask, agent])).toBe(
-      `${text}\n\nMuxscope references:\n- @Refactor: Muxscope agent in project xdealer (claude), conversation_key muxscope:conversation:v1/6:claude/3:abc\n- @Check leads: personal hub task task_1 in project xdealer`,
-    );
-    expect(expandMentions("ask nobody", [agent])).toBe("ask nobody");
+    expect(mentionRefs(text, [agent, hubTask, agent])).toEqual([
+      { kind: "agent", id: "t1" },
+      { kind: "task", id: "task_1" },
+    ]);
+    expect(mentionRefs("ask nobody", [agent])).toEqual([]);
   });
 });

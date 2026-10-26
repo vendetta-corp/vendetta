@@ -23,12 +23,12 @@ const groups = [
 ];
 
 const topics: Record<string, J> = {
-  master: { id: "master", name: "Master", state: "idle", group: null, master: true, read: "0", created_ms: now - 600 * minute },
-  t1: { id: "t1", name: "muxscope / ✳ Web client parity", state: "running", group: "g-mux", master: false, read: "0", created_ms: now - 90 * minute },
-  t2: { id: "t2", name: "muxscope / Fix the HUD resize", state: "question", group: "g-mux", master: false, read: "0", created_ms: now - 200 * minute },
-  t3: { id: "t3", name: "muxscope / Release notes", state: "approval", group: "g-mux", master: false, read: "0", created_ms: now - 300 * minute },
-  t4: { id: "t4", name: "acme-art.shop / Checkout copy", state: "idle", group: "g-shop", master: false, read: "0", created_ms: now - 400 * minute },
-  t5: { id: "t5", name: "acme-art.shop / Product photos", state: "idle", group: "g-shop", master: false, read: "0", created_ms: now - 500 * minute },
+  master: { id: "master", title: "Master", state: "idle", master: true, read: "0", created_ms: now - 600 * minute },
+  t1: { id: "t1", title: "Web client parity", state: "running", group: "g-mux", master: false, read: "0", created_ms: now - 90 * minute },
+  t2: { id: "t2", title: "Fix the HUD resize", state: "question", group: "g-mux", master: false, read: "0", created_ms: now - 200 * minute },
+  t3: { id: "t3", title: "Release notes", state: "approval", group: "g-mux", master: false, read: "0", created_ms: now - 300 * minute },
+  t4: { id: "t4", title: "Checkout copy", state: "idle", group: "g-shop", master: false, read: "0", created_ms: now - 400 * minute },
+  t5: { id: "t5", title: "Product photos", state: "idle", group: "g-shop", master: false, read: "0", created_ms: now - 500 * minute },
 };
 
 const messages: J[] = [];
@@ -70,8 +70,36 @@ function blob(mime: string, data: string, extra: J = {}): J {
   return { id: blobId, mime, size: Math.floor((data.length * 3) / 4), ...extra };
 }
 
+/** A todo plan as the server sends it. */
+function plan(items: [string, "pending" | "active" | "done"][]): J {
+  return { title: "Todo", done: items.filter(([, s]) => s === "done").length, total: items.length, phases: [{ name: "Plan", items: items.map(([text, status]) => ({ text, status })) }] };
+}
+
+/** What the server derives for clients: responses, button roles, links, prose to read, and match keys. */
+function derive(message: J): J {
+  const out: J = { ...message };
+  if (out.blob) {
+    out.blobs = [out.blob, ...(out.blobs ?? [])];
+    delete out.blob;
+  }
+  if (out.format === "progress" && out.text.includes("\u2029")) {
+    out.responses = out.text.split("\u2029").map((t: string) => t.trim()).filter(Boolean);
+    out.text = "";
+  } else delete out.responses;
+  if (out.buttons) {
+    out.buttons = out.buttons.map((row: J[]) =>
+      row.map((b) => ({ ...b, role: b.data.startsWith("x:") && b.data.endsWith(":yes") ? "destructive" : /^(cancel|no)$/i.test(b.text) || b.data.endsWith(":no") ? "cancel" : undefined })),
+    );
+  }
+  const parts: string[] = out.responses ?? [out.kind === "voice" ? out.transcript ?? "" : out.text];
+  out.links = [...new Set(parts.join("\n").match(/https?:\/\/[^\s<>()[\]"']+/g) ?? [])].map((l) => l.replace(/[.,;:!?]+$/, ""));
+  out.spoken = out.from === "agent" && out.kind === "text" ? parts.map((p) => p.replace(/```[\s\S]*?```|^>.*$|^⏺.*$|[*_`#|]/gm, "").replace(/\s+/g, " ").trim()) : [];
+  out.same = parts.filter((p) => p.trim()).map((p) => `${out.from}:${p.trim()}`);
+  return out;
+}
+
 function add(message: J): J {
-  const full = { id: newId(), kind: "text", format: "markdown", ...message };
+  const full = derive({ id: newId(), kind: "text", format: "markdown", ...message });
   messages.push(full);
   return full;
 }
@@ -99,14 +127,19 @@ add({
   ts: now - 2 * minute,
   text: " Reading `src/ui.rs` to match the chooser's ordering. Ported the ranking. Now wiring the composer.\n\n⏺ Bash(bun test)\n⏺ Edit(web/src/ui/Composer.tsx)",
   format: "progress",
-  footer: { text: "Todo — 2/4 done\n────\n✓ Port the protocol state\n✓ Chat list\n▶ Composer and voice notes\n○ Tasks and schedules", bold: [] },
+  plan: plan([
+    ["Port the protocol state", "done"],
+    ["Chat list", "done"],
+    ["Composer and voice notes", "active"],
+    ["Tasks and schedules", "pending"],
+  ]),
 });
 const photos = [blob("image/svg+xml", svg(260, "HUD before"), { width: 1200, height: 800 }), blob("image/svg+xml", svg(20, "HUD after"), { width: 1200, height: 800 })];
 add({ topic: "t2", from: "agent", ts: now - 40 * minute, kind: "image", text: "", format: "plain", blob: photos[0] });
 add({ topic: "t2", from: "agent", ts: now - 39 * minute, kind: "image", text: "", format: "plain", blob: photos[1] });
 add({ topic: "t2", from: "agent", ts: now - 38 * minute, text: "Before and after the anchor change. Which corner should the panel stick to?", format: "markdown" });
 const questionId = newId();
-messages.push({
+messages.push(derive({
   id: questionId,
   topic: "t2",
   from: "agent",
@@ -114,6 +147,26 @@ messages.push({
   kind: "text",
   format: "question",
   text: "Question 1 of 1\nWhere should the HUD anchor?\n\nChoose one option.\n\n1. Top right (recommended)\nMatches the current layout\n\n2. Bottom right\nStays clear of tabs\n\n3. Follow the focused pane\n\nUse Other / custom to reply with your answer.\n",
+  question: {
+    step: 1,
+    steps: 1,
+    review: false,
+    prompt: "Where should the HUD anchor?",
+    multi: false,
+    freeform: false,
+    options: [
+      { number: 1, label: "Top right", detail: "Matches the current layout", recommended: true, selected: false, data: "q:hud:0:pick-0:0" },
+      { number: 2, label: "Bottom right", detail: "Stays clear of tabs", recommended: false, selected: false, data: "q:hud:0:pick-0:1" },
+      { number: 3, label: "Follow the focused pane", recommended: false, selected: false, data: "q:hud:0:pick-0:2" },
+    ],
+    actions: [
+      { text: "Other / custom", data: "q:hud:0:custom-0" },
+      { text: "Add / edit note", data: "q:hud:0:note-0" },
+      { text: "Cancel", data: "q:hud:0:cancel-0", role: "cancel" },
+    ],
+    extras: [],
+    submits_on_pick: true,
+  },
   buttons: [
     [{ text: "1", data: "q:hud:0:pick-0:0" }],
     [{ text: "2", data: "q:hud:0:pick-0:1" }],
@@ -124,7 +177,7 @@ messages.push({
     ],
     [{ text: "Cancel", data: "q:hud:0:cancel-0" }],
   ],
-});
+}));
 add({ topic: "t3", from: "agent", ts: now - 25 * minute, text: "I drafted the notes and need to run `git push`; it is waiting for approval in the terminal.", format: "markdown" });
 const voice = blob("audio/wav", tone(3.2), { duration: 3 });
 add({ topic: "t4", from: "owner", ts: now - 300 * minute, kind: "voice", text: "", format: "plain", blob: voice, transcript: "Make the checkout copy shorter and friendlier.", outcome: "accepted" });
@@ -153,6 +206,14 @@ let schedules: J[] = [
 ];
 let schedulerRunning = true;
 
+/** The scheduler's next run and cron in words, as its status reports them. */
+function timing(record: J): J {
+  const s = record.schedule;
+  const words: Record<string, string> = { "0 9 * * *": "Every day at 09:00", "30 7 * * 1-5": "Weekdays at 07:30" };
+  const next = s.enabled && !record.recovery_needed ? (s.cron ? new Date(now + 3 * 3_600_000).toISOString() : record.last_claimed_at === s.at ? null : s.at) : null;
+  return { ...record, next_run: next, description: s.cron ? words[s.cron] ?? null : null };
+}
+
 // Tests start each case from the same fixtures: GET /reset restores them and drops connections.
 const initial = structuredClone({ groups, topics, messages, blobs, tasks, schedules });
 function reset() {
@@ -172,12 +233,14 @@ function reset() {
   for (const ws of sockets) ws.close();
 }
 
+/** History as the server lists it: live first, running leading, then by activity. */
 const historyEntries = (): J[] => [
   ...Object.values(topics)
     .filter((t) => !t.master)
-    .map((t, i) => ({ id: `history-live-${t.id}`, provider: ["claude", "codex", "omp"][i % 3], project: groups.find((g) => g.id === t.group)?.name ?? "", tab: "Agents", title: t.name.split(" / ").pop(), cwd: "/home/me/projects/x", state: t.state === "running" ? "running" : t.state === "approval" ? "approval" : "idle", activity: t.state === "running" ? "working" : "completed", detail: "", updated_ms: now - i * 7 * minute, exited: false, resumed: false, session_id: `s-${t.id}`, conversation_key: `k-${t.id}`, topic: t.id })),
-  { id: "history-coach", provider: "claude", project: "peak-coach", tab: "Agents", title: "Personal coach", cwd: "/home/me/projects/peak-coach", state: "idle", activity: "stopped", detail: "", updated_ms: now - 26 * 3_600_000, exited: true, resumed: false, session_id: "s-coach", conversation_key: "k-coach" },
-  { id: "history-old", provider: "codex", project: "acme-art.shop", tab: "Agents", title: "Old pricing experiment", cwd: "/home/me/projects/acme-art.shop", state: "idle", activity: "completed", detail: "", updated_ms: now - 5 * 86_400_000, exited: true, resumed: false, session_id: "s-old", conversation_key: "k-old" },
+    .map((t, i) => ({ id: `history-live-${t.id}`, provider: ["claude", "codex", "omp"][i % 3], project: groups.find((g) => g.id === t.group)?.name ?? "", title: t.title, state: t.state === "exited" ? "exited" : t.state, updated_ms: now - i * 7 * minute, conversation_key: `k-${t.id}`, topic: t.id }))
+    .sort((a, b) => Number(b.state === "running") - Number(a.state === "running")),
+  { id: "history-coach", provider: "claude", project: "peak-coach", title: "Personal coach", state: "exited", updated_ms: now - 26 * 3_600_000, conversation_key: "k-coach" },
+  { id: "history-old", provider: "codex", project: "acme-art.shop", title: "Old pricing experiment", state: "exited", updated_ms: now - 5 * 86_400_000, conversation_key: "k-old" },
 ];
 
 const sockets = new Set<any>();
@@ -190,6 +253,8 @@ function emit(frame: J) {
   for (const ws of sockets) if (ws.data.authed) ws.send(text);
 }
 
+const features = { personal_hub: true, narration: true, narration_rewrite: true };
+
 function snapshot(): J {
   return {
     type: "snapshot",
@@ -201,9 +266,7 @@ function snapshot(): J {
     root_read: "0",
     queues: Object.entries(queues).map(([topic, q]) => ({ topic, ...q })),
     device: "mock-web",
-    personal_hub: true,
-    narration: true,
-    narration_rewrite: true,
+    features,
   };
 }
 
@@ -219,16 +282,20 @@ function reply(topic: string | null, text: string, delay = 600, extra: J = {}) {
 /** Runs a turn: running, a growing progress message with separate responses, then a final reply. */
 function turn(topic: string, prompt: string) {
   setState(topic, "running");
-  const progress = add({ topic, from: "agent", ts: Date.now(), text: "", format: "progress", footer: { text: "Todo — 0/2 done\n▶ Look at it\n○ Answer", bold: [] } });
+  const progress = add({ topic, from: "agent", ts: Date.now(), text: "", format: "progress", plan: plan([["Look at it", "active"], ["Answer", "pending"]]) });
   const steps = [
-    { text: " Looking at that now.", footer: "Todo — 0/2 done\n▶ Look at it\n○ Answer" },
-    { text: " Looking at that now. Found what I need.\n\n⏺ Read(src/ui.rs)", footer: "Todo — 1/2 done\n✓ Look at it\n▶ Answer" },
+    { text: " Looking at that now.", plan: plan([["Look at it", "active"], ["Answer", "pending"]]) },
+    { text: " Looking at that now. Found what I need.\n\n⏺ Read(src/ui.rs)", plan: plan([["Look at it", "done"], ["Answer", "active"]]) },
   ];
+  let last = progress;
   steps.forEach((s, i) =>
-    setTimeout(() => emit({ type: "edit", message: { ...progress, text: s.text, footer: { text: s.footer, bold: [] }, edited: Date.now() } }), 700 + i * 900),
+    setTimeout(() => {
+      last = derive({ ...progress, text: s.text, plan: s.plan, edited: Date.now() });
+      emit({ type: "edit", message: last });
+    }, 700 + i * 900),
   );
   setTimeout(() => {
-    emit({ type: "edit", message: { ...progress, footer: { text: "Todo — 2/2 done\n✓ Look at it\n✓ Answer", bold: [] }, edited: Date.now() } });
+    emit({ type: "edit", message: { ...last, plan: plan([["Look at it", "done"], ["Answer", "done"]]), edited: Date.now() } });
     emit({ type: "message", message: add({ topic, from: "agent", ts: Date.now(), text: `Here is my answer to **${prompt.slice(0, 60) || "your note"}**.\n\nIt is short, with a list:\n\n- first point\n- second point` }) });
     setState(topic, "idle");
     drainQueue(topic);
@@ -259,12 +326,28 @@ function command(ws: any, topic: string | null, text: string) {
     return reply(topic, "Stopped the agent. Its conversation is saved and resumes with your next prompt.", 400, { format: "plain" });
   }
   if (text === "/delete" && topic) {
-    return reply(topic, "Delete this agent and its topic?", 400, {
+    return reply(topic, "Delete this agent and its chat, including all messages?", 400, {
       format: "plain",
       buttons: [[{ text: "Yes, delete", data: `x:${topic}:yes` }, { text: "No", data: `x:${topic}:no` }]],
     });
   }
   return undefined;
+}
+
+/** The server's references block for the mentions the text still names. */
+function withReferences(text: string, mentions: J[]): string {
+  const lines = mentions.flatMap((m) => {
+    const name = m.kind === "agent" ? topics[m.id]?.title : tasks.find((t) => t.id === m.id)?.title;
+    if (!name || !text.includes(`@${name}`)) return [];
+    if (m.kind === "task") {
+      const projects: string[] = tasks.find((t) => t.id === m.id)?.project_ids ?? [];
+      return [`- @${name}: personal hub task ${m.id}${projects.length ? ` in project ${projects.join(", ")}` : ""}`];
+    }
+    const entry = historyEntries().find((e) => e.topic === m.id);
+    const project = groups.find((g) => g.id === topics[m.id].group)?.name;
+    return [`- @${name}: Muxscope agent${project ? ` in project ${project}` : ""}${entry ? ` (${entry.provider}), conversation_key ${entry.conversation_key}` : ""}`];
+  });
+  return lines.length ? `${text}\n\nMuxscope references:\n${lines.join("\n")}` : text;
 }
 
 function handle(ws: any, frame: J) {
@@ -281,7 +364,7 @@ function handle(ws: any, frame: J) {
         from: "owner",
         ts: Date.now(),
         kind,
-        text: frame.text ?? "",
+        text: withReferences(frame.text ?? "", frame.mentions ?? []),
         format: "plain",
         client_id: frame.client_id,
         reply_to: frame.reply_to,
@@ -291,7 +374,7 @@ function handle(ws: any, frame: J) {
       emit({ type: "message", message: owner });
       setTimeout(() => emit({ type: "delivered", id: owner.id }), 300);
       if (kind === "voice") {
-        setTimeout(() => emit({ type: "edit", message: { ...owner, transcript: "This is what the voice note said, transcribed." } }), 900);
+        setTimeout(() => emit({ type: "edit", message: derive({ ...owner, transcript: "This is what the voice note said, transcribed." }) }), 900);
       }
       if (typeof frame.text === "string" && frame.text.startsWith("/")) return command(ws, topic, frame.text.trim());
       if (topic) turn(topic, frame.text ?? "");
@@ -364,7 +447,13 @@ function handle(ws: any, frame: J) {
       const find = () => schedules.find((s) => s.schedule.id === args.id);
       switch (frame.action) {
         case "list":
-          return ok({ running: schedulerRunning, schedules });
+          return ok({ running: schedulerRunning, schedules: schedules.map(timing) });
+        case "preview": {
+          if (args.cron && args.cron.trim().split(/\s+/).length !== 5) {
+            return ws.send(JSON.stringify({ type: "schedule_result", request: frame.request, action: "preview", ok: false, uncertain: false, message: "Use five numeric fields: minute hour day month weekday" }));
+          }
+          return ok({ next_run: new Date(now + 3_600_000).toISOString(), description: args.cron === "0 9 * * *" ? "Every day at 09:00" : null });
+        }
         case "history":
           return ok({
             history: [
@@ -404,7 +493,7 @@ function handle(ws: any, frame: J) {
       switch (frame.action) {
         case "add":
           added = newId();
-          q.items.push({ id: added, text: frame.text });
+          q.items.push({ id: added, text: withReferences(frame.text, frame.mentions ?? []) });
           break;
         case "edit":
           q.items = q.items.map((i) => (i.id === frame.id ? { ...i, text: frame.text } : i));
@@ -441,10 +530,10 @@ function handle(ws: any, frame: J) {
         case "projects":
           return ok({
             sessions: [
-              { id: "tmux-session-1", tmux_session_id: "$1", tmux_session_name: "muxscope", cwd: "/home/me/projects/muxscope", attached_clients: 1 },
-              { id: "tmux-session-2", tmux_session_id: "$2", tmux_session_name: "acme-art.shop", cwd: "/home/me/projects/acme-art.shop", attached_clients: 0 },
-              { id: "tmux-session-3", tmux_session_id: "$3", tmux_session_name: "peak-coach", cwd: "/home/me/projects/peak-coach", attached_clients: 0 },
-              { id: "tmux-session-4", tmux_session_id: "$4", tmux_session_name: "dot", cwd: "/home/me/projects/dot", attached_clients: 0 },
+              { name: "acme-art.shop", cwd: "/home/me/projects/acme-art.shop" },
+              { name: "dot", cwd: "/home/me/projects/dot" },
+              { name: "muxscope", cwd: "/home/me/projects/muxscope" },
+              { name: "peak-coach", cwd: "/home/me/projects/peak-coach" },
             ],
           });
         case "history":
@@ -458,20 +547,20 @@ function handle(ws: any, frame: J) {
           }
           const topicId = "t" + newId();
           setTimeout(() => {
-            topics[topicId] = { id: topicId, name: `${project} / New ${frame.args?.provider ?? "agent"}`, state: "idle", group: g.id, master: false, read: "0", created_ms: Date.now() };
+            topics[topicId] = { id: topicId, title: `New ${frame.args?.provider ?? "agent"}`, state: "idle", group: g.id, master: false, read: "0", created_ms: Date.now() };
             emit({ type: "topic", topic: topics[topicId] });
           }, 1200);
           return ok({ target: "%99", server_key: "srv", launch_token: "tok" });
         }
         case "resume": {
           const entry = historyEntries().find((e) => e.id === frame.args?.id);
-          if (!entry || !entry.exited) {
+          if (!entry || entry.state !== "exited") {
             return ws.send(JSON.stringify({ type: "agents_result", request: frame.request, action: "resume", ok: false, uncertain: false, message: "Conversation is already running" }));
           }
           const g = groups.find((x) => x.name === entry.project)!;
           const topicId = "t" + newId();
           setTimeout(() => {
-            topics[topicId] = { id: topicId, name: `${entry.project} / ${entry.title}`, state: "idle", group: g.id, master: false, read: "0", created_ms: Date.now() };
+            topics[topicId] = { id: topicId, title: entry.title, state: "idle", group: g.id, master: false, read: "0", created_ms: Date.now() };
             emit({ type: "topic", topic: topics[topicId] });
             emit({ type: "message", message: add({ topic: topicId, from: "agent", ts: Date.now() - 86_400_000, text: "Last time we planned three training sessions this week.", history: true }) });
           }, 1200);
@@ -500,7 +589,7 @@ Bun.serve({
       const name = groups.find((g) => g.id === group)?.name ?? "project";
       for (let i = 0; i < Number(url.searchParams.get("n") ?? 1); i++) {
         const id = "t" + newId();
-        topics[id] = { id, name: `${name} / Extra agent ${i + 1}`, state: "idle", group, master: false, read: "0", created_ms: Date.now() - i * 1000 };
+        topics[id] = { id, title: `Extra agent ${i + 1}`, state: "idle", group, master: false, read: "0", created_ms: Date.now() - i * 1000 };
         emit({ type: "topic", topic: topics[id] });
       }
       return new Response("added");
@@ -551,7 +640,7 @@ Bun.serve({
           ws.data.authed = true;
           const cursor = Number(frame.cursor ?? 0);
           if (frame.epoch === epoch && log.length && cursor >= log[0].seq - 1) {
-            ws.send(JSON.stringify({ type: "welcome", epoch, seq, device: "mock-web", personal_hub: true, narration: true, narration_rewrite: true }));
+            ws.send(JSON.stringify({ type: "welcome", epoch, seq, device: "mock-web", features }));
             for (const entry of log) if (entry.seq > cursor) ws.send(entry.frame);
             return;
           }

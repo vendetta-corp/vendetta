@@ -3,7 +3,7 @@
 import { AudioLines, CalendarClock, Eye, EyeOff, Layers, CalendarDays, ChevronDown, ChevronUp, Clock, Folder, Info, ListChecks, MailOpen, MoreHorizontal, Pin, PinOff, Play, Plus, Search, Settings, SquarePen, SquareTerminal, StopCircle, Trash2, X } from "lucide-react";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import * as chat from "../kit/chatState";
-import { type Topic, needsAttention, preview, stateLabel, topicTitle } from "../kit/models";
+import { type Topic, needsAttention, preview, stateLabel } from "../kit/models";
 import { type HistoryEntry, type SearchScope, LAUNCHABLE_PROVIDERS, arrange, historyMatches } from "../kit/support";
 import { countIn } from "../kit/tasks";
 import { relative } from "../kit/time";
@@ -314,7 +314,7 @@ function ChatsList({ query, scope, onNewAgent, onResume, onConfirm }: { query: s
                 section.topics
                   .slice(0, searching ? undefined : PROJECT_LIMIT)
                   .map((topic) => (
-                    <TopicRow key={topic.id} topic={topic} title={topicTitle(topic, section.title)} pinned={s.pins.chats.includes(topic.id)} selected={selected === topic.id} onConfirm={onConfirm} query={query} />
+                    <TopicRow key={topic.id} topic={topic} title={topic.title} pinned={s.pins.chats.includes(topic.id)} selected={selected === topic.id} onConfirm={onConfirm} query={query} />
                   ))}
               {!folded && !searching && section.topics.length > PROJECT_LIMIT && (
                 <a className="see-all" href={`#/${routePath({ kind: "project", project: section.title })}`}>
