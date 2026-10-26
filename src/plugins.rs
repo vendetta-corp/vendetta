@@ -33,7 +33,8 @@ const SHUTDOWN: Duration = Duration::from_secs(20);
 pub(crate) const MESSAGING: &str = "messaging";
 pub(crate) const HUD: &str = "hud";
 pub(crate) const TABS: &str = "tabs";
-const BUILTIN: [&str; 3] = [MESSAGING, HUD, TABS];
+const DICTATION: &str = "dictation";
+const BUILTIN: [&str; 4] = [MESSAGING, HUD, TABS, DICTATION];
 
 #[derive(Clone, Deserialize)]
 pub struct Plugin {
