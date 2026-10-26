@@ -6113,9 +6113,10 @@ impl Router {
             // Discovery absence is not proof that a signaled process actually exited.
             return Ok(false);
         }
-        // A rename bumps the topic, so only a stale running marker is replaced.
-        if !self.idle_stop_requested(&topic.conversation_key, &topic.process_key)
-            && topic.name.starts_with("▶ ")
+        // Where a rename bumps the topic, only a stale running marker is replaced.
+        if self.transport.silent_renames()
+            || (!self.idle_stop_requested(&topic.conversation_key, &topic.process_key)
+                && topic.name.starts_with("▶ "))
         {
             self.rename_topic(index, inactive_topic_name(&self.state.topics[index], "■"))?;
         }
@@ -7578,6 +7579,7 @@ mod tests {
         idle_eligible: bool,
         idle_state_path: Option<PathBuf>,
         status_enabled: bool,
+        silent_renames: bool,
         started_agents: Option<Vec<Value>>,
         fail_master_start: bool,
         master_start_state: Option<PathBuf>,
@@ -7751,6 +7753,9 @@ mod tests {
 
         fn status_root(&self) -> Option<Destination> {
             self.0.lock().status_enabled.then(|| destination(None))
+        }
+        fn silent_renames(&self) -> bool {
+            self.0.lock().silent_renames
         }
         fn status_link(
             &self,
@@ -9104,6 +9109,21 @@ mod tests {
         assert!(harness.lock().renamed.is_empty());
         let after = harness.lock().sent.len();
         assert_eq!(after, sent, "{:?}", sent_text(&harness));
+    }
+
+    #[test]
+    fn exited_idle_agent_shows_exited_where_renames_are_silent() {
+        let (_directory, harness, mut router) = fixture("idle");
+        harness.lock().silent_renames = true;
+        router.tick().unwrap();
+        let sent = harness.lock().sent.len();
+        harness.lock().agents.clear();
+        router.tick().unwrap();
+        router.tick().unwrap();
+        router.tick().unwrap();
+        assert!(router.state.topics[0].closed);
+        assert_eq!(harness.lock().renamed, ["■ project / Worker"]);
+        assert_eq!(harness.lock().sent.len(), sent, "{:?}", sent_text(&harness));
     }
 
     #[test]

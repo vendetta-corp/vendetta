@@ -485,6 +485,11 @@ pub(crate) trait Transport: Send {
     fn rename(&mut self, destination: &Destination, name: &str) -> Result<RenameOutcome>;
     /// Read-only confirmation; unsupported platforms return false.
     fn confirm_rename(&mut self, destination: &Destination, name: &str) -> Result<bool>;
+    /// Whether renaming a topic leaves its place in the owner's list alone.
+    /// Where a rename bumps the topic, an exited agent keeps a stale idle title.
+    fn silent_renames(&self) -> bool {
+        false
+    }
     /// Optional native status presentation. Ordinary transports retain topic titles.
     fn status_root(&self) -> Option<Destination> {
         None
