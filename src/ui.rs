@@ -1263,7 +1263,7 @@ impl App {
             }
             key
         };
-        let old = old.map(&migrate);
+        let old = old.map(migrate);
         self.tags = self.tags.drain().map(&migrate).collect();
         self.expanded = self
             .expanded
