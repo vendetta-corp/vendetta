@@ -319,24 +319,86 @@ impl Keys {
             .join("/")
     }
 
-    pub fn help(&self, compact: bool) -> String {
-        DEFAULTS
+    /// Help grouped by purpose: each section's title and its keys with descriptions.
+    pub fn sections(&self) -> Vec<(&'static str, Vec<(String, &'static str)>)> {
+        use Action::*;
+        const SECTIONS: &[(&str, &[Action])] = &[
+            (
+                "Navigate",
+                &[
+                    Down,
+                    Up,
+                    Collapse,
+                    Expand,
+                    NextProject,
+                    PreviousProject,
+                    PageDown,
+                    PageUp,
+                    First,
+                    Last,
+                    Confirm,
+                    Search,
+                    Jump,
+                    FocusHistory,
+                    FocusMaster,
+                ],
+            ),
+            ("Create", &[NewAgent, NewSession, Schedule, Tasks]),
+            (
+                "View",
+                &[
+                    CycleView,
+                    Attention,
+                    Sort,
+                    Reverse,
+                    ExpandAll,
+                    CollapseAll,
+                    ToggleBranch,
+                ],
+            ),
+            (
+                "Preview",
+                &[
+                    Preview,
+                    PreviewEnter,
+                    PreviewExit,
+                    PreviewUp,
+                    PreviewDown,
+                    PreviewLeft,
+                    PreviewRight,
+                    PreviewFollow,
+                ],
+            ),
+            (
+                "Manage",
+                &[Tag, TagAll, ClearTags, Close, CloseTagged, Rename, Native],
+            ),
+            ("General", &[Cancel, Backspace, Help, Quit, Abort]),
+        ];
+        SECTIONS
             .iter()
-            .map(|(action, description, _)| {
-                let label = self.label(*action);
-                let label = if label.is_empty() {
-                    "(unbound)"
-                } else {
-                    &label
-                };
-                if compact {
-                    format!("{label}  {description}")
-                } else {
-                    format!("{label:<22} {description}")
-                }
+            .map(|(title, actions)| {
+                let rows = actions
+                    .iter()
+                    .map(|action| {
+                        let label = self.label(*action);
+                        let description = DEFAULTS
+                            .iter()
+                            .find(|(a, _, _)| a == action)
+                            .map_or("", |(_, description, _)| *description);
+                        (
+                            if label.is_empty() {
+                                "(unbound)".to_owned()
+                            } else {
+                                label
+                            },
+                            description,
+                        )
+                    })
+                    .collect();
+                (*title, rows)
             })
-            .collect::<Vec<_>>()
-            .join("\n")
+            .collect()
     }
 
     pub fn hint(&self, index: usize, count: usize) -> String {
@@ -409,8 +471,11 @@ mod tests {
         let keys: Keys = toml::from_str("new_session = ['e']").unwrap();
         assert_eq!(keys.label(Action::NewSession), "e");
         assert!(
-            keys.help(true)
-                .contains("e  Create and open an ordinary tmux session")
+            keys.sections()
+                .into_iter()
+                .flat_map(|(_, rows)| rows)
+                .any(|(key, description)| key == "e"
+                    && description == "Create and open an ordinary tmux session")
         );
         assert!((10..1000).all(|i| !keys.hint(i, 1000).starts_with('e')));
         let legacy: Keys = toml::from_str("down = ['N']").unwrap();
@@ -419,6 +484,24 @@ mod tests {
             legacy.action(KeyEvent::new(KeyCode::Char('N'), KeyModifiers::empty())),
             Some(Action::Down)
         );
+    }
+
+    #[test]
+    fn help_sections_list_every_action_once() {
+        let keys = Keys::default();
+        let listed: Vec<&str> = keys
+            .sections()
+            .into_iter()
+            .flat_map(|(_, rows)| rows.into_iter().map(|(_, description)| description))
+            .collect();
+        assert_eq!(listed.len(), DEFAULTS.len());
+        for (_, description, _) in DEFAULTS {
+            assert_eq!(
+                listed.iter().filter(|d| *d == description).count(),
+                1,
+                "{description}"
+            );
+        }
     }
 
     #[test]
