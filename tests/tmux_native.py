@@ -89,6 +89,7 @@ def main():
             f'with open({str(launch_log)!r}, "a") as file:\n'
             '    file.write(json.dumps({"pid": os.getpid(), "argv": sys.argv[1:], '
             '"literal": os.environ.get("OWNED_LITERAL"), "removed": os.environ.get("OWNED_REMOVED"), '
+            '"wayland": os.environ.get("WAYLAND_DISPLAY"), '
             '"pane": os.environ["TMUX_PANE"], "tmux": os.environ["TMUX"]}) + "\\n")\n'
             f'os.execv({omp!r}, {command!r} + sys.argv[1:])\n')
         wrapper.chmod(0o700)
@@ -250,6 +251,10 @@ def main():
             tmux('set-environment', '-g', 'OWNED_LITERAL', 'global value must not win')
             tmux('set-environment', '-t', project_session, 'OWNED_LITERAL', literal)
             tmux('set-environment', '-g', 'OWNED_REMOVED', 'remove before second')
+            # A display-less attach (SSH from a phone) removes the session's display;
+            # agents still run on this desktop and keep its clipboard.
+            tmux('set-environment', '-g', 'WAYLAND_DISPLAY', 'owned-wayland')
+            tmux('set-environment', '-t', project_session, '-r', 'WAYLAND_DISPLAY')
             with (root / 'mcp.log').open('wb') as log:
                 rpc = tmux_mcp.Rpc(socket, env, log, drain, config)
                 rpc.initialize()
@@ -257,6 +262,7 @@ def main():
                 assert (location(client), location(other)) == initial, 'Background create stole client focus'
                 launched = [json.loads(line) for line in launch_log.read_text().splitlines()]
                 assert launched[0]['literal'] == literal and launched[0]['removed'] == 'remove before second'
+                assert launched[0]['wayland'] == 'owned-wayland', 'Launch lost the desktop display'
                 open_agent(first, client)
                 selected = location(client), location(other)
                 tmux('set-environment', '-gu', 'OWNED_REMOVED')

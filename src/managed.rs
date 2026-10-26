@@ -216,7 +216,33 @@ fn launch_environment(
         public.server_key()? == server,
         "Public environment server changed"
     );
-    parse_environment(&data)
+    let mut environment = parse_environment(&data)?;
+    if DISPLAY_KEYS
+        .iter()
+        .any(|key| !environment.iter().any(|(name, _)| name == key))
+    {
+        restore_display(&mut environment, &global_environment(public)?);
+    }
+    Ok(environment)
+}
+
+/// The local desktop's display. Agents always run on this machine, so their
+/// clipboard (image paste) is the desktop's even when the session's last
+/// client, such as an SSH attach from a phone, removed these from its environment.
+const DISPLAY_KEYS: [&str; 3] = ["DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY"];
+
+fn restore_display(
+    environment: &mut Vec<(std::ffi::OsString, std::ffi::OsString)>,
+    global: &[(std::ffi::OsString, std::ffi::OsString)],
+) {
+    for key in DISPLAY_KEYS {
+        if environment.iter().any(|(name, _)| name == key) {
+            continue;
+        }
+        if let Some(entry) = global.iter().find(|(name, _)| name == key) {
+            environment.push(entry.clone());
+        }
+    }
 }
 
 // A new project session starts from the server's global environment, as a
@@ -718,6 +744,27 @@ pub(crate) fn launch(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn launches_regain_the_desktop_display_a_remote_attach_removed() {
+        let pair = |k: &str, v: &str| (k.into(), v.into());
+        let mut session = vec![pair("PATH", "/bin"), pair("DISPLAY", ":7")];
+        let global = vec![
+            pair("DISPLAY", ":1"),
+            pair("WAYLAND_DISPLAY", "wayland-1"),
+            pair("SSH_CONNECTION", "phone"),
+        ];
+        restore_display(&mut session, &global);
+        // Present values stay; only missing display keys are filled.
+        assert_eq!(
+            session,
+            vec![
+                pair("PATH", "/bin"),
+                pair("DISPLAY", ":7"),
+                pair("WAYLAND_DISPLAY", "wayland-1"),
+            ]
+        );
+    }
+
     use super::*;
     const TOKEN: &str = "v1-12345678-1234-1234-1234-123456789abc";
 
