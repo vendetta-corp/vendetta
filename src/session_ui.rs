@@ -172,7 +172,7 @@ impl Dialog {
         } else {
             None
         };
-        let width = frame.area().width.saturating_sub(4).clamp(20, 76);
+        let width = dialog::width_for(frame.area().width, 76);
         let status = status.map(|(text, tone)| dialog::status(&text, tone));
         let status_height = status.as_ref().map_or(0, |status| {
             status.line_count(width.saturating_sub(4)) as u16
@@ -217,8 +217,8 @@ impl Dialog {
                 keys,
                 &[
                     (Action::Confirm, "create"),
-                    (Action::NextProject, "edit"),
                     (Action::Cancel, "cancel"),
+                    (Action::NextProject, "edit"),
                 ],
             )
         } else {
@@ -226,8 +226,8 @@ impl Dialog {
                 keys,
                 &[
                     (Action::Confirm, "review"),
-                    (Action::NextProject, "next field"),
                     (Action::Cancel, "cancel"),
+                    (Action::NextProject, "next field"),
                 ],
             )
         };

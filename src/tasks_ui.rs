@@ -1813,7 +1813,7 @@ impl Screen {
             _ => Vec::new(),
         };
         let screen = frame.area();
-        let width = screen.width.saturating_sub(4).clamp(20, 84);
+        let width = dialog::width_for(screen.width, 84);
         let columns = width.saturating_sub(4);
         let guide = Paragraph::new(guide).wrap(Wrap { trim: false });
         let guide_height = guide.line_count(columns) as u16;

@@ -4,10 +4,12 @@
 Run after integration: python3 tests/tmux_managed_ui.py --binary PATH.
 """
 import argparse
+import contextlib
 import fcntl
 import json
 import os
 from pathlib import Path
+import re
 import pty
 import struct
 import subprocess
@@ -15,6 +17,8 @@ import sys
 import tempfile
 import time
 import termios
+
+import owned_worker
 
 
 def main():
@@ -52,6 +56,7 @@ def main():
                           'refresh_ms = 250\nconfirm_jumps = true\n[history]\nenabled = false\n'
                           '[preview]\nenabled = true\nmin_width = 60\n[compact]\nmode = "never"\n'
                           '[keys]\npreview_enter = ["F8"]\n'
+                          f'[master]\nsocket = {socket!r}\n'
                           '[[master.sessions.profiles]]\nname = "limited"\ntools = []\nskills = []\n')
 
         def tmux(*args):
@@ -111,9 +116,11 @@ def main():
             wait(lambda: name in tmux('list-clients', '-F', '#{client_name}').splitlines(), 'owned client did not attach')
             return name
 
+        stack = contextlib.ExitStack()
         try:
             tmux('-f', '/dev/null', 'new-session', '-d', '-s', 'alpha', '-c', str(root), '-x', '120', '-y', '32', '/bin/sh', '-i')
             tmux('set-option', '-g', 'remain-on-exit', 'on')
+            stack.enter_context(owned_worker.worker(binary, socket, config, env, root / 'worker.log'))
             project_tabs = tmux('list-windows', '-t', '=alpha', '-F', '#{window_id}')
             ordinary_pane, ordinary_pid = tmux(
                 'display-message', '-p', '-t', '=alpha:', '#{pane_id}\x1f#{pane_pid}').split('\x1f')
@@ -121,19 +128,19 @@ def main():
                            str(binary), '--socket', socket, '--config', str(config))
             wait(lambda: 'alpha' in screen(), 'project not rendered')
             key('Home', 'n')
-            wait(lambda: 'New agent' in screen() and 'Project: alpha' in screen(), 'new agent did not seed project')
+            wait(lambda: 'New agent' in screen() and re.search(r'Project\s+alpha', screen()), 'new agent did not seed project')
             key('Escape')
             assert not records(), 'cancel launched a provider'
             key('n')
-            wait(lambda: 'Provider: claude' in screen(), 'configured default provider not preselected')
+            wait(lambda: re.search(r'Provider\s+‹ Claude Code ›', screen()), 'configured default provider not preselected')
             key('Left')
-            wait(lambda: 'Provider: omp' in screen(), 'provider selection failed')
+            wait(lambda: re.search(r'Provider\s+‹ omp ›', screen()), 'provider selection failed')
             key('Tab', 'Tab')
             replace(str(root), str(cwd))
             key('Tab', 'Right')
-            wait(lambda: 'Profile: limited' in screen(), 'configured profile not selectable')
+            wait(lambda: re.search(r'Profile\s+‹ limited ›', screen()), 'configured profile not selectable')
             key('Enter')
-            wait(lambda: 'Launch now?' in screen(), 'launch confirmation missing')
+            wait(lambda: 'Launch this agent?' in screen(), 'launch confirmation missing')
             assert not records(), 'review dispatched before confirmation'
             key('Enter')
             wait(lambda: len(records()) == 1 and 'New agent' not in screen(), 'launch receipt did not return to tree')
@@ -161,7 +168,7 @@ def main():
             key('n', 'Tab')
             replace('alpha', 'beta')
             key('Enter')
-            wait(lambda: 'Launch now?' in screen(), 'second project review missing')
+            wait(lambda: 'Launch this agent?' in screen(), 'second project review missing')
             key('Enter')
             wait(lambda: len(records()) == 2 and 'New agent' not in screen(), 'second logical project launch failed')
             second = records()[1]
@@ -180,9 +187,9 @@ def main():
                 tmux('resize-window', '-t', chooser, '-x', str(width), '-y', str(height))
                 wait(lambda: 'New agent' in screen() and 'cancel' in screen(), 'compact launch dialog unusable')
                 key('Tab', 'Tab')
-                wait(lambda: '> Cwd:' in screen(), 'focused cwd is clipped')
+                wait(lambda: re.search(r'▌\s*Folder', screen()), 'focused cwd is clipped')
                 key('Enter')
-                wait(lambda: 'Launch now?' in screen() and 'cancel' in screen(), 'compact confirmation obscured')
+                wait(lambda: 'Launch this agent?' in screen() and 'cancel' in screen(), 'compact confirmation obscured')
                 key('Escape')
                 assert len(records()) == 2, 'compact cancel unexpectedly launched'
                 # Return to full dimensions before the main tree handles n.
@@ -234,6 +241,7 @@ def main():
             print('PASS native Agents placement, exact preview/input, zoomed Enter, pinned tabs, multi-client preservation, user-window and PID preservation')
             print('PASS managed UI cancel/confirmation, profile, literal cwd, logical grouping, stable selection and compact controls')
         finally:
+            stack.close()
             for process, master_fd, slave_fd, name in clients:
                 subprocess.run(['tmux', '-S', socket, 'detach-client', '-t', name],
                                env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)

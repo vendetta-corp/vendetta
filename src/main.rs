@@ -31,6 +31,7 @@ mod providers;
 mod schedule_dispatch;
 mod scheduling;
 mod scheduling_ui;
+mod server;
 mod session_profiles;
 mod session_ui;
 mod tabs;

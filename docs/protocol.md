@@ -89,7 +89,9 @@ and OpenCode text, and `close_agent` work for them; terminal input, `read_agent`
 `interrupt_agent` reject, with `input_blocked_reason` `no_terminal` where the
 result carries one.
 
-Additional methods for plugins:
+Additional methods for plugins. The chooser may also call `hub_projection` and
+`hub_task_mutate`: the worker accepts a peer registered as a running chooser for
+its tmux server, by pid and start time, with no agent among its ancestors.
 
 | Method | Notes |
 |---|---|

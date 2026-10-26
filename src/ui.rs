@@ -2516,6 +2516,12 @@ impl App {
                 .wrap(Wrap { trim: true }),
                 area,
             );
+            // Open dialogs stay usable on terminals too small for the tree.
+            if let Some(dialog) = &self.session_dialog {
+                dialog.draw(frame, &self.config.keys);
+            } else if let Some(dialog) = &self.launch_dialog {
+                dialog.draw(frame, &self.config.keys);
+            }
             return;
         }
         let layout = Layout::vertical([
@@ -3373,8 +3379,8 @@ fn stop_agents(tmux: &Tmux, targets: Vec<StopTarget>) -> mpsc::Receiver<(bool, S
     let (sender, receiver) = mpsc::channel();
     let socket = tmux.socket.clone();
     std::thread::spawn(move || {
-        let mut control = crate::mcp_control::Control::new(crate::host::at(&socket));
         let result = (|| -> Result<(bool, String)> {
+            let control = crate::server::shared(&socket)?;
             let listed = control.call("list_agents", serde_json::json!({}))?;
             // Record restorable metadata before any process exits.
             control.call("list_history", serde_json::json!({}))?;

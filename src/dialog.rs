@@ -73,6 +73,15 @@ pub fn modal_colored(
     }
 }
 
+/// A modal's width: up to `max`, with a margin only where there is room for one.
+pub fn width_for(screen: u16, max: u16) -> u16 {
+    if screen < 44 {
+        screen
+    } else {
+        screen.saturating_sub(4).min(max)
+    }
+}
+
 /// The terminal columns `text` occupies.
 pub fn width(text: &str) -> usize {
     Span::raw(text).width()
@@ -424,7 +433,7 @@ impl<T: Clone> Menu<T> {
 /// A yes/no question with its consequences, confirmed with the configured key.
 pub fn confirm(frame: &mut Frame, keys: &Keys, title: &str, text: &str, scroll: u16) -> u16 {
     let screen = frame.area();
-    let width = screen.width.saturating_sub(4).clamp(20, 76);
+    let width = width_for(screen.width, 76);
     let paragraph = Paragraph::new(text.to_owned()).wrap(Wrap { trim: false });
     let lines = paragraph.line_count(width.saturating_sub(4)) as u16;
     let height = lines.saturating_add(4).min(screen.height);

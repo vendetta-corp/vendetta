@@ -147,36 +147,35 @@ impl Dialog {
                         self.dispatched = true;
                         self.receiver = Some(receiver);
                         std::thread::spawn(move || {
-                            let result =
-                                crate::mcp_control::Control::new(crate::host::at(&tmux.socket))
-                                    .call("create_agent", arguments)
-                                    .and_then(|value| {
-                                        if value["placement"] == "terminal" {
-                                            return Ok(None);
-                                        }
-                                        Ok(Some(LaunchReceipt {
-                                            target: value["target"]
-                                                .as_str()
-                                                .ok_or_else(|| {
-                                                    anyhow::anyhow!(
-                                                        "Launch receipt has no exact target"
-                                                    )
-                                                })?
-                                                .to_owned(),
-                                            server_key: value["server_key"]
-                                                .as_str()
-                                                .ok_or_else(|| {
-                                                    anyhow::anyhow!(
-                                                        "Launch receipt has no physical server"
-                                                    )
-                                                })?
-                                                .to_owned(),
-                                            launch_token: value["launch_token"]
-                                                .as_str()
-                                                .map(str::to_owned),
-                                        }))
-                                    })
-                                    .map_err(|error| error.to_string());
+                            let result = crate::server::shared(&tmux.socket)
+                                .and_then(|server| server.call("create_agent", arguments))
+                                .and_then(|value| {
+                                    if value["placement"] == "terminal" {
+                                        return Ok(None);
+                                    }
+                                    Ok(Some(LaunchReceipt {
+                                        target: value["target"]
+                                            .as_str()
+                                            .ok_or_else(|| {
+                                                anyhow::anyhow!(
+                                                    "Launch receipt has no exact target"
+                                                )
+                                            })?
+                                            .to_owned(),
+                                        server_key: value["server_key"]
+                                            .as_str()
+                                            .ok_or_else(|| {
+                                                anyhow::anyhow!(
+                                                    "Launch receipt has no physical server"
+                                                )
+                                            })?
+                                            .to_owned(),
+                                        launch_token: value["launch_token"]
+                                            .as_str()
+                                            .map(str::to_owned),
+                                    }))
+                                })
+                                .map_err(|error| error.to_string());
                             let _ = sender.send(result);
                         });
                     }
@@ -275,7 +274,7 @@ impl Dialog {
         } else {
             None
         };
-        let width = frame.area().width.saturating_sub(4).clamp(20, 76);
+        let width = dialog::width_for(frame.area().width, 76);
         let status = status.map(|(text, tone)| dialog::status(&text, tone));
         let status_height = status.as_ref().map_or(0, |status| {
             status.line_count(width.saturating_sub(4)) as u16
@@ -333,9 +332,9 @@ impl Dialog {
             );
             dialog::hints(&[
                 (keys.label(Action::Confirm), "review"),
+                (keys.label(Action::Cancel), "cancel"),
                 (keys.label(Action::NextProject), "next field"),
                 (choices, "change choice"),
-                (keys.label(Action::Cancel), "cancel"),
             ])
         };
         frame.render_widget(Paragraph::new(hints), areas[4]);
