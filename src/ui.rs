@@ -2083,6 +2083,16 @@ impl App {
                 self.rebuild();
             }
         } else if !open {
+            // Inside the folded group, collapsing folds the group itself.
+            if let Some(group) = row.parent.as_ref().filter(|p| p.ends_with(PAST_SCHEDULES)) {
+                self.expanded.insert(group.clone(), false);
+                self.rebuild();
+                if let Some(i) = self.rows.iter().position(|r| &r.key == group) {
+                    self.selected = i;
+                    self.keep_visible();
+                }
+                return;
+            }
             if row.kind != Kind::Pane
                 && row.archive.is_none()
                 && row.hostless().is_none()
@@ -5480,6 +5490,9 @@ mod tests {
         app.selected = 4;
         app.branch(false);
         assert_eq!(app.selected, 3);
+        assert_eq!(app.rows.len(), 4);
+        app.branch(true);
+        assert_eq!(app.rows.len(), 5);
         app.branch(false);
         assert_eq!(app.rows.len(), 4);
 
