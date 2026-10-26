@@ -41,6 +41,7 @@ messaging is explicitly configured.
 - `plugins/messaging/src/speech.rs`: subscription-backed speech.
 - `crates/dictation`: desktop-neutral dictation: the CPAL microphone, one session's state machine, and the JSON-line protocol to a desktop frontend.
 - `plugins/dictation-hyprland`: the Hyprland frontend: focus capture, the GTK layer-shell overlay with Noctalia's theme and keyboard handoff, and `hyprctl`/`wl-copy` delivery. The only code that knows Hyprland.
+- `plugins/dictation-macos`: the macOS menu-bar frontend (Swift): hotkeys, overlay, Accessibility paste; each dictation runs the bundled `muxscope-dictation session` with its own `dictation.toml`. `.forgejo/workflows/dictation-macos.yml` tests and builds it on the Mac runner.
 - `plugins/dictation`: the `muxscope-dictation` plugin: the trigger socket a shortcut's `muxscope-dictation toggle` reaches, one session at a time with a frontend process, transcription through the worker, and `session` (stdio, own transcription) for frontends that start it.
 - `src/visibility.rs`: chooser registration and Master-key forwarding over the shared visibility records.
 - `src/history.rs`: bounded lifecycle journals, deduplication, server identity, and observed fallback.
@@ -331,6 +332,8 @@ talks to the real plugin's loopback endpoint on owned state.
 Dictation or transcription changes also run `python3 tests/dictation.py`, which has an
 owned worker supervise the real plugin, records an owned PipeWire loopback source, and
 logs a scripted frontend; it never uses the user's microphone, clipboard, or windows.
+macOS dictation changes run `swift test --package-path plugins/dictation-macos`; its
+Core tests also run on Linux, while the AppKit app builds only on a Mac.
 Web client changes run `bun run check`, `bun run test`, and `bun run e2e` in `web/`;
 the end-to-end tests drive the dev server against the mock endpoint with system Chrome.
 iOS changes run `swift test --package-path ios/Packages/MuxscopeKit`; CI runs the

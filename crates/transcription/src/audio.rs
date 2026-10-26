@@ -8,7 +8,10 @@ use std::{
 
 pub const MAX_AUDIO_BYTES: usize = 20 * 1024 * 1024;
 pub const MAX_AUDIO_SECONDS: u32 = 300;
+/// What ffmpeg decodes other formats to.
+#[cfg(any(target_os = "linux", test))]
 const SAMPLE_RATE: u32 = 24_000;
+#[cfg(any(target_os = "linux", test))]
 const MAX_PCM_BYTES: usize = MAX_AUDIO_SECONDS as usize * SAMPLE_RATE as usize * 2;
 const NORMALIZE_TIMEOUT: Duration = Duration::from_secs(30);
 

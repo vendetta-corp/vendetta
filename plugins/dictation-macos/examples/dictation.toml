@@ -1,0 +1,12 @@
+# ~/Library/Application Support/Muxscope/dictation.toml
+# [transcription] takes the keys of Muxscope's [transcription]. The app starts
+# with a minimal PATH, so name commands by absolute path (`command -v omp`).
+[transcription]
+provider = "chatgpt"   # chatgpt | codex-lb | elevenlabs | command
+token = { command = ["/usr/local/bin/omp", "token", "openai-codex", "--account", "1"] }
+# language = "en"      # omit for automatic detection
+# timeout_seconds = 60 # 1–300
+
+# [recording]
+# device = "MacBook Pro Microphone"   # from `muxscope-dictation devices`
+# max_seconds = 120                   # 1–300

@@ -1,0 +1,19 @@
+{
+  "hotkey": {
+    "mode": "toggle",
+    "key": "d",
+    "modifiers": [
+      "command",
+      "option"
+    ]
+  },
+  "delivery": {
+    "require_same_window": true,
+    "allow_multiline_paste": false,
+    "blocked_bundle_identifiers": [],
+    "paste_delay_ms": 20
+  },
+  "appearance": {
+    "scale": 1
+  }
+}
