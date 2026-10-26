@@ -2037,3 +2037,6 @@ pub(crate) fn validate_upload(kind: AttachmentKind, mime: &str, bytes: &[u8]) ->
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod fixtures;

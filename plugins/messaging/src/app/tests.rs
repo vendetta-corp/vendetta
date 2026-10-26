@@ -144,6 +144,7 @@ fn messages_carry_what_clients_show() {
     );
     assert_eq!(message["links"], json!(["https://a.dev/x"]));
     assert_eq!(message["same"].as_array().unwrap().len(), 3);
+    assert_eq!(message["spoken"], json!(["", "See link.", "Done."]));
     assert_eq!(message["plan"]["phases"][0]["items"][1]["status"], "active");
     assert!(message.get("footer").is_none());
     let id = app

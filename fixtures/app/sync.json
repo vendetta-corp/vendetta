@@ -1,0 +1,272 @@
+{
+  "description": "A snapshot, then renames, new and edited messages, delivery, outcomes, read markers, deletion, and a queue; replays are ignored.",
+  "expect": {
+    "messages": {
+      "": [
+        {
+          "from": "agent",
+          "history": false,
+          "id": "103",
+          "text": "Muxscope is ready"
+        }
+      ],
+      "t1": [
+        {
+          "delivery": "accepted",
+          "from": "owner",
+          "history": false,
+          "id": "101",
+          "text": "hello"
+        },
+        {
+          "from": "agent",
+          "history": false,
+          "id": "102",
+          "text": "Looking **again**"
+        },
+        {
+          "from": "agent",
+          "history": false,
+          "id": "104",
+          "text": "Found it"
+        }
+      ]
+    },
+    "queues": {
+      "t1": [
+        "q1"
+      ]
+    },
+    "topics": [
+      {
+        "id": "t0",
+        "read": 0,
+        "state": "idle",
+        "title": "Master"
+      },
+      {
+        "id": "t1",
+        "read": 102,
+        "state": "idle",
+        "title": "Fix it"
+      }
+    ],
+    "unread": {
+      "t0": 0,
+      "t1": 1
+    }
+  },
+  "frames": [
+    {
+      "device": "d1",
+      "epoch": "a",
+      "features": {
+        "narration": false,
+        "narration_rewrite": false,
+        "personal_hub": false
+      },
+      "groups": [
+        {
+          "id": "g1",
+          "name": "muxscope"
+        }
+      ],
+      "messages": [
+        {
+          "format": "plain",
+          "from": "owner",
+          "id": "101",
+          "kind": "text",
+          "same": [
+            "8fd3a1d607cda66d"
+          ],
+          "text": "hello",
+          "topic": "t1",
+          "ts": 1700000000101
+        },
+        {
+          "format": "markdown",
+          "from": "agent",
+          "id": "102",
+          "kind": "text",
+          "same": [
+            "6fd23223f8ec321f"
+          ],
+          "spoken": [
+            "Looking."
+          ],
+          "text": "Looking",
+          "topic": "t1",
+          "ts": 1700000000102
+        },
+        {
+          "format": "markdown",
+          "from": "agent",
+          "id": "103",
+          "kind": "text",
+          "same": [
+            "5ae4f2d53107e26c"
+          ],
+          "spoken": [
+            "Muxscope is ready."
+          ],
+          "text": "Muxscope is ready",
+          "ts": 1700000000103
+        },
+        {
+          "format": "markdown",
+          "from": "agent",
+          "id": "110",
+          "kind": "text",
+          "same": [
+            "956328bc9e2592a2"
+          ],
+          "spoken": [
+            "Reviewed."
+          ],
+          "text": "Reviewed",
+          "topic": "t2",
+          "ts": 1700000000110
+        }
+      ],
+      "queues": [],
+      "root_read": "0",
+      "seq": 10,
+      "topics": [
+        {
+          "created_ms": 1700000000000,
+          "id": "t0",
+          "master": true,
+          "read": "0",
+          "state": "idle",
+          "title": "Master"
+        },
+        {
+          "created_ms": 1700000000000,
+          "group": "g1",
+          "id": "t1",
+          "master": false,
+          "read": "0",
+          "state": "running",
+          "title": "Fix it"
+        },
+        {
+          "created_ms": 1700000000000,
+          "group": "g1",
+          "id": "t2",
+          "master": false,
+          "read": "0",
+          "state": "idle",
+          "title": "Review"
+        }
+      ],
+      "type": "snapshot"
+    },
+    {
+      "seq": 11,
+      "topic": {
+        "created_ms": 1700000000000,
+        "group": "g1",
+        "id": "t1",
+        "master": false,
+        "read": "0",
+        "state": "idle",
+        "title": "Fix it"
+      },
+      "type": "topic"
+    },
+    {
+      "message": {
+        "format": "markdown",
+        "from": "agent",
+        "id": "104",
+        "kind": "text",
+        "same": [
+          "61275bd02df591b5"
+        ],
+        "spoken": [
+          "Found it."
+        ],
+        "text": "Found it",
+        "topic": "t1",
+        "ts": 1700000000104
+      },
+      "seq": 12,
+      "type": "message"
+    },
+    {
+      "message": {
+        "edited": 1700000000500,
+        "format": "markdown",
+        "from": "agent",
+        "id": "102",
+        "kind": "text",
+        "same": [
+          "40d599049bc4d9f9"
+        ],
+        "spoken": [
+          "Looking again."
+        ],
+        "text": "Looking **again**",
+        "topic": "t1",
+        "ts": 1700000000102
+      },
+      "seq": 13,
+      "type": "edit"
+    },
+    {
+      "id": "101",
+      "seq": 14,
+      "type": "delivered"
+    },
+    {
+      "id": "101",
+      "outcome": "accepted",
+      "seq": 15,
+      "topic": "t1",
+      "type": "outcome"
+    },
+    {
+      "seq": 16,
+      "topic": "t1",
+      "type": "read",
+      "upto": "102"
+    },
+    {
+      "seq": 17,
+      "topic": "t2",
+      "type": "topic_deleted"
+    },
+    {
+      "items": [
+        {
+          "id": "q1",
+          "text": "after this"
+        }
+      ],
+      "paused": false,
+      "seq": 18,
+      "topic": "t1",
+      "type": "queue"
+    },
+    {
+      "message": {
+        "format": "markdown",
+        "from": "agent",
+        "id": "105",
+        "kind": "text",
+        "same": [
+          "d836538983727b76"
+        ],
+        "spoken": [
+          "Replayed."
+        ],
+        "text": "Replayed",
+        "topic": "t1",
+        "ts": 1700000000105
+      },
+      "seq": 12,
+      "type": "message"
+    }
+  ]
+}
