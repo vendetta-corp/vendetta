@@ -90,6 +90,13 @@ final class ChatStateTests: XCTestCase {
         XCTAssertEqual(state.find("t1", id: "300")?.transcript, "Fix the cache")
         XCTAssertEqual(state.find("t1", id: "300")?.preview, "🎤 Fix the cache")
         XCTAssertEqual(state.search("cache").map(\.message.id), ["300"])
+        // The agent's transcript records the voice note as its transcription: one bubble, not two.
+        _ = state.apply(frame(#"{"type":"message","seq":8,"message":{"id":"400","topic":"t1","from":"owner","ts":4001,"text":"Fix the cache ","history":true}}"#))
+        XCTAssertNil(state.find("t1", id: "400"))
+        _ = state.apply(frame(#"{"type":"message","seq":9,"message":{"id":"500","topic":"t1","from":"owner","ts":5000,"text":"Ship it","history":true}}"#))
+        _ = state.apply(frame(#"{"type":"edit","seq":10,"message":{"id":"310","topic":"t1","from":"owner","ts":4990,"kind":"voice","text":"","blob":{"id":"b2","mime":"audio/mp4","size":3},"transcript":"Ship it"}}"#))
+        XCTAssertNil(state.find("t1", id: "500"), "a transcribed voice note retires its history twin")
+        XCTAssertNotNil(state.find("t1", id: "310"))
     }
 
     func testTitlesDropProviderTerminalMarkers() {
