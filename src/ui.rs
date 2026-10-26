@@ -543,6 +543,7 @@ struct App {
     /// Set once a desktop window was raised in place of a tmux target.
     close: bool,
     schedules: Vec<crate::scheduling::Record>,
+    schedule_runs: Vec<crate::scheduling::Run>,
     scheduler_running: bool,
     schedule_manager: Option<crate::scheduling_ui::Manager>,
     launch_dialog: Option<crate::launch_ui::Dialog>,
@@ -743,6 +744,7 @@ impl App {
             unplaced: vec![],
             close: false,
             schedules: vec![],
+            schedule_runs: vec![],
             scheduler_running: false,
             schedule_manager: None,
             launch_dialog: None,
@@ -980,7 +982,7 @@ impl App {
                             .any(|r| r.schedule.tmux_session == row.label))
             })
         {
-            self.open_schedules();
+            self.open_schedules(&tmux.socket);
             return None;
         }
         let result = if let Some(entry) = self.selected_entry().filter(|entry| entry.exited) {
@@ -1038,7 +1040,7 @@ impl App {
         }
     }
 
-    fn open_schedules(&mut self) {
+    fn open_schedules(&mut self, socket: &std::path::Path) {
         if let Some(record) = self
             .rows
             .get(self.selected)
@@ -1049,6 +1051,7 @@ impl App {
             self.schedule_manager = Some(crate::scheduling_ui::Manager::new(
                 record.schedule.clone(),
                 true,
+                socket,
             ));
             return;
         }
@@ -1116,7 +1119,7 @@ impl App {
                 }
             }
         }
-        self.schedule_manager = Some(crate::scheduling_ui::Manager::new(seed, false));
+        self.schedule_manager = Some(crate::scheduling_ui::Manager::new(seed, false, socket));
     }
 
     fn update_history(&mut self, mut entries: Vec<crate::history::Entry>) {
@@ -2210,20 +2213,13 @@ impl App {
     fn draw(&mut self, frame: &mut Frame) {
         let area = frame.area();
         frame.render_widget(Block::default().style(Style::default().bg(BG).fg(FG)), area);
-        if let Some(dialog) = &self.session_dialog {
-            dialog.draw(frame, &self.config.keys);
-            return;
-        }
-        if let Some(dialog) = &self.launch_dialog {
-            dialog.draw(frame, &self.config.keys);
-            return;
-        }
         if let Some(manager) = &self.schedule_manager {
             manager.draw(
                 frame,
                 &self.config.keys,
                 self.scheduler_running,
                 &self.schedules,
+                &self.schedule_runs,
             );
             return;
         }
@@ -2836,6 +2832,12 @@ impl App {
             Mode::Kill { deletion, typed } => self.overlay(frame, "Delete selection · PgUp/PgDn scroll", &format!("{}Type yes and press {}: {typed}█\n{} cancels", deletion.description(), self.config.keys.label(Action::Confirm), self.config.keys.label(Action::Cancel))),
             _ => {}
         }
+        // Small dialogs float over the chooser they were opened from.
+        if let Some(dialog) = &self.session_dialog {
+            dialog.draw(frame, &self.config.keys);
+        } else if let Some(dialog) = &self.launch_dialog {
+            dialog.draw(frame, &self.config.keys);
+        }
     }
 
     fn overlay(&mut self, frame: &mut Frame, title: &str, content: &str) {
@@ -3074,6 +3076,7 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                     match schedules {
                         Ok((observed_at, snapshot)) => {
                             app.schedules = snapshot.records;
+                            app.schedule_runs = snapshot.runs;
                             app.scheduler_running = snapshot.running;
                             if let Some(manager) = &mut app.schedule_manager {
                                 manager.refresh(&app.schedules, observed_at);
@@ -3220,7 +3223,8 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                         if app.config.keys.action(key) == Some(Action::Abort) && !manager.busy() {
                             return Ok(None);
                         }
-                        if manager.key(key, &app.config.keys, &tmux.socket) {
+                        if manager.key(key, &app.config.keys, &app.schedules, app.scheduler_running)
+                        {
                             app.schedule_manager = None;
                         }
                     }
@@ -3574,7 +3578,7 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                 continue;
             }
             match action {
-                Some(Action::Schedule) => app.open_schedules(),
+                Some(Action::Schedule) => app.open_schedules(&tmux.socket),
                 Some(Action::Close)
                     if app.focus == Focus::History || app.selected_entry().is_some() =>
                 {
@@ -4082,7 +4086,7 @@ mod tests {
                     assert!(!dialog.busy(), "uncertain launch was dispatched again");
                 }
                 _ => {
-                    app.open_schedules();
+                    app.open_schedules(&tmux.socket);
                     let (sender, receiver) = mpsc::channel();
                     app.schedule_manager
                         .as_mut()

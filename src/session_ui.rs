@@ -1,12 +1,10 @@
 use crate::{
+    dialog,
     keys::{Action, Keys},
     tmux::{TerminalRef, Tmux, validate_session},
 };
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use ratatui::{
-    prelude::*,
-    widgets::{Block, Borders, Paragraph, Wrap},
-};
+use ratatui::{prelude::*, widgets::Paragraph};
 use std::sync::mpsc;
 
 pub struct Dialog {
@@ -146,110 +144,94 @@ impl Dialog {
     }
 
     pub fn draw(&self, frame: &mut Frame, keys: &Keys) {
-        let block = Block::default().borders(Borders::ALL).title("New session");
-        let inner = block.inner(frame.area());
-        frame.render_widget(block, frame.area());
-        let controls = if self.receiver.is_some() {
-            "Waiting; do not retry".to_owned()
-        } else if self.dispatched {
-            format!("{} close", keys.label(Action::Cancel))
+        let fields = [
+            dialog::Field::text("Name", &self.name),
+            dialog::Field::text("Folder", &self.cwd),
+        ];
+        let editing = !self.confirming && !self.dispatched;
+        let title = if self.confirming {
+            "Create this session?"
         } else {
-            format!(
-                "{} {} · {} cancel",
-                keys.label(Action::Confirm),
-                if self.confirming { "create" } else { "review" },
-                keys.label(Action::Cancel)
-            )
+            "New session"
         };
-        let controls = Paragraph::new(controls).wrap(Wrap { trim: false });
-        let control_height = controls.line_count(inner.width).min(2) as u16;
-        let fields = [("Name", self.name.as_str()), ("Cwd", self.cwd.as_str())];
-        let full_fields = self.confirming.then(|| {
-            let lines = fields.iter().enumerate().map(|(i, (label, value))| {
-                Line::styled(
-                    format!(
-                        "{} {label}: {value}",
-                        if i == self.field { ">" } else { " " }
-                    ),
-                    if i == self.field {
-                        Style::default().fg(Color::Cyan)
-                    } else {
-                        Style::default()
-                    },
-                )
-            });
-            Paragraph::new(lines.collect::<Vec<_>>()).wrap(Wrap { trim: false })
+        let status = if self.receiver.is_some() {
+            Some((
+                "Creating; waiting for its receipt…".to_owned(),
+                dialog::Tone::Info,
+            ))
+        } else if !self.error.is_empty() {
+            Some((self.error.clone(), dialog::Tone::Bad))
+        } else if self.confirming {
+            Some((
+                format!(
+                    "Opens the new session. {} goes back to edit.",
+                    keys.label(Action::NextProject)
+                ),
+                dialog::Tone::Warn,
+            ))
+        } else {
+            None
+        };
+        let width = frame.area().width.saturating_sub(4).clamp(20, 76);
+        let status = status.map(|(text, tone)| dialog::status(&text, tone));
+        let status_height = status.as_ref().map_or(0, |status| {
+            status.line_count(width.saturating_sub(4)) as u16
         });
-        let full_height = full_fields
-            .as_ref()
-            .map_or(0, |fields| fields.line_count(inner.width));
-        let available = inner.height.saturating_sub(control_height + 1);
-        let full_fields = full_fields.filter(|_| full_height <= usize::from(available));
-        let field_height = if full_fields.is_some() {
-            full_height as u16
-        } else if !self.error.is_empty() || available < 2 {
-            1
-        } else {
-            2
-        };
+        let inner = dialog::modal(
+            frame,
+            title,
+            width,
+            2 + 4
+                + if status_height > 0 {
+                    status_height + 1
+                } else {
+                    0
+                },
+        );
         let areas = Layout::vertical([
-            Constraint::Length(field_height),
-            Constraint::Min(1),
-            Constraint::Length(control_height),
+            Constraint::Length(2),
+            Constraint::Length(1),
+            Constraint::Length(status_height),
+            Constraint::Min(u16::from(status_height > 0)),
+            Constraint::Length(1),
         ])
         .split(inner);
-        if let Some(full_fields) = full_fields {
-            frame.render_widget(full_fields, areas[0]);
-        } else {
-            let lines = fields
-                .iter()
-                .enumerate()
-                .filter(|(i, _)| field_height > 1 || *i == self.field)
-                .map(|(i, (label, value))| {
-                    let prefix = format!("{} {label}: ", if i == self.field { ">" } else { " " });
-                    let width = usize::from(inner.width).saturating_sub(prefix.len());
-                    let truncated = Line::raw(*value).width() > width;
-                    let mut start = value.len();
-                    let mut used = 0;
-                    for (index, c) in value.char_indices().rev() {
-                        let character_width =
-                            Span::raw(&value[index..index + c.len_utf8()]).width();
-                        if used + character_width > width.saturating_sub(usize::from(truncated)) {
-                            break;
-                        }
-                        used += character_width;
-                        start = index;
-                    }
-                    let suffix = &value[start..];
-                    Line::styled(
-                        format!("{prefix}{}{suffix}", if truncated { "…" } else { "" }),
-                        if i == self.field {
-                            Style::default().fg(Color::Cyan)
-                        } else {
-                            Style::default()
-                        },
-                    )
-                });
-            frame.render_widget(Paragraph::new(lines.collect::<Vec<_>>()), areas[0]);
+        frame.render_widget(
+            Paragraph::new(dialog::fields(
+                &fields,
+                editing.then_some(self.field),
+                editing,
+                areas[0].width,
+            )),
+            areas[0],
+        );
+        if let Some(status) = status {
+            frame.render_widget(status, areas[2]);
         }
-        let status = if self.receiver.is_some() {
-            "Creating; waiting for receipt".to_owned()
-        } else if !self.error.is_empty() {
-            self.error.clone()
+        let hints = if self.receiver.is_some() {
+            dialog::hints(&[(String::from("…"), "waiting; do not retry")])
+        } else if self.dispatched {
+            dialog::action_hints(keys, &[(Action::Cancel, "close")])
         } else if self.confirming {
-            format!(
-                "Create session now? {} edits",
-                keys.label(Action::NextProject)
+            dialog::action_hints(
+                keys,
+                &[
+                    (Action::Confirm, "create"),
+                    (Action::NextProject, "edit"),
+                    (Action::Cancel, "cancel"),
+                ],
             )
         } else {
-            format!(
-                "{}/{} fields",
-                keys.label(Action::NextProject),
-                keys.label(Action::PreviousProject)
+            dialog::action_hints(
+                keys,
+                &[
+                    (Action::Confirm, "review"),
+                    (Action::NextProject, "next field"),
+                    (Action::Cancel, "cancel"),
+                ],
             )
         };
-        frame.render_widget(Paragraph::new(status).wrap(Wrap { trim: false }), areas[1]);
-        frame.render_widget(controls, areas[2]);
+        frame.render_widget(Paragraph::new(hints), areas[4]);
     }
 }
 

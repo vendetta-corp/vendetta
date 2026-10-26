@@ -210,7 +210,7 @@ stay live and searchable. `?` shows the legend.
 | ! | Only agents that need you |
 | g | Switch focus between the tree and history |
 | n / N | New agent / new ordinary tmux session |
-| s | New schedule for the selection |
+| s | Schedules: a new one for the selection, or the selected schedule |
 | v | Toggle the preview |
 | Shift+Enter, Alt+Q | Type into the previewed terminal / back to navigation |
 | Alt+arrows, V | Scroll the preview / follow its cursor again |
@@ -565,14 +565,23 @@ submitted, not that the task is done.
 
 **In the chooser:**
 
-- **`s`** creates a schedule for the selection.
-- Schedules appear as `cron` or `once` rows under their project; **Enter** on one
-  opens a menu for edit, history, enable/pause, run now, recovery, and the worker.
+- **`s`** starts a new schedule for the selection; **Esc** from the editor shows
+  every schedule.
+- Schedules appear as `cron` or `once` rows under their project; **Enter** or
+  **`s`** on one opens the schedules screen with it selected. It groups schedules
+  by needs-your-check, active, paused, and finished, and shows timing in words,
+  the next run, recent runs, and the prompt. **Enter** lists the actions that
+  apply; their letters work directly: **e** edit, **r** run now, **p** pause or
+  enable, **a** acknowledge a run that needs your check, **d** delete, **n** new,
+  **w** start or stop the worker. Personal hub reminders only accept acknowledgement.
 - Completed one-time schedules, and paused ones past their time, fold under a
   **Past schedules** row; **Enter** or **Right** expands it, and search opens it.
   The scheduler keeps the newest `[schedules] keep_finished` completed ones
   (default 20) and removes older ones; their history stays.
-- The timing field takes `0 9 * * * Europe/Athens` or `at 2027-01-15T09:00:00+02:00`.
+- The editor's **When** field takes `0 9 * * * Europe/Athens` or
+  `at 2027-01-15T09:00:00+02:00` and shows how it reads and when it next runs.
+  **Left/Right** change the provider and whether each run starts a new agent or
+  resumes one exact conversation.
 
 ## Master agent and MCP
 

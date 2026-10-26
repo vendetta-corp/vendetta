@@ -1,14 +1,12 @@
 use crate::{
+    dialog,
     keys::{Action, Keys},
     session_profiles::Profile,
     tmux::{LaunchReceipt, Tmux},
 };
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use muxscope_protocol::Provider;
-use ratatui::{
-    prelude::*,
-    widgets::{Block, Borders, Paragraph, Wrap},
-};
+use ratatui::{prelude::*, widgets::Paragraph};
 use std::sync::mpsc;
 
 // Gemini and Aider remain discoverable, but have no shared launch policy.
@@ -235,9 +233,6 @@ impl Dialog {
     }
 
     pub fn draw(&self, frame: &mut Frame, keys: &Keys) {
-        let block = Block::default().borders(Borders::ALL).title("New agent");
-        let inner = block.inner(frame.area());
-        frame.render_widget(block, frame.area());
         let profile = self
             .profile
             .checked_sub(1)
@@ -245,79 +240,105 @@ impl Dialog {
             .map_or("Existing environment", |profile| profile.name.as_str());
         let terminal_project =
             format!("{} · new terminal window", crate::codex::project(&self.cwd));
+        let provider = dialog::provider_name(PROVIDERS[self.provider]);
         let fields = [
-            ("Provider", PROVIDERS[self.provider].as_str()),
-            (
-                "Project",
-                if self.terminal {
-                    terminal_project.as_str()
-                } else {
-                    self.project.as_str()
-                },
-            ),
-            ("Cwd", self.cwd.as_str()),
-            ("Profile", profile),
+            dialog::Field::choice("Provider", provider),
+            if self.terminal {
+                dialog::Field::fixed("Project", &terminal_project)
+            } else {
+                dialog::Field::text("Project", &self.project)
+            },
+            dialog::Field::text("Folder", &self.cwd),
+            dialog::Field::choice("Profile", profile),
         ];
-        let field_height = if self.error.is_empty() { 4 } else { 1 };
+        let editing = !self.confirming && !self.dispatched;
+        let status = if self.receiver.is_some() {
+            Some((
+                "Launching; waiting for its receipt…".to_owned(),
+                dialog::Tone::Info,
+            ))
+        } else if !self.error.is_empty() {
+            Some((self.error.clone(), dialog::Tone::Bad))
+        } else if self.confirming {
+            Some((
+                format!(
+                    "Starts {provider} in {}. {} confirms.",
+                    if self.terminal {
+                        "a new terminal window"
+                    } else {
+                        "the project's Agents window"
+                    },
+                    keys.label(Action::Confirm)
+                ),
+                dialog::Tone::Warn,
+            ))
+        } else {
+            None
+        };
+        let width = frame.area().width.saturating_sub(4).clamp(20, 76);
+        let status = status.map(|(text, tone)| dialog::status(&text, tone));
+        let status_height = status.as_ref().map_or(0, |status| {
+            status.line_count(width.saturating_sub(4)) as u16
+        });
+        let title = if self.confirming {
+            "Launch this agent?"
+        } else {
+            "New agent"
+        };
+        let inner = dialog::modal(
+            frame,
+            title,
+            width,
+            4 + 4
+                + if status_height > 0 {
+                    status_height + 1
+                } else {
+                    0
+                },
+        );
         let areas = Layout::vertical([
-            Constraint::Length(field_height),
-            Constraint::Min(1),
+            Constraint::Length(4),
+            Constraint::Length(1),
+            Constraint::Length(status_height),
+            Constraint::Min(u16::from(status_height > 0)),
             Constraint::Length(1),
         ])
         .split(inner);
-        let lines: Vec<Line> = fields
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| self.error.is_empty() || *i == self.field)
-            .map(|(i, (label, value))| {
-                let prefix = format!("{} {label}: ", if i == self.field { ">" } else { " " });
-                let available = (inner.width as usize).saturating_sub(prefix.len());
-                let suffix: String = value
-                    .chars()
-                    .rev()
-                    .take(available)
-                    .collect::<Vec<_>>()
-                    .into_iter()
-                    .rev()
-                    .collect();
-                Line::styled(
-                    format!("{prefix}{suffix}"),
-                    if i == self.field {
-                        Style::default().fg(Color::Cyan)
-                    } else {
-                        Style::default()
-                    },
-                )
-            })
-            .collect();
-        frame.render_widget(Paragraph::new(lines), areas[0]);
-        let status = if self.receiver.is_some() {
-            "Launching; waiting for receipt".to_owned()
-        } else if !self.error.is_empty() {
-            self.error.clone()
+        frame.render_widget(
+            Paragraph::new(dialog::fields(
+                &fields,
+                editing.then_some(self.field),
+                editing,
+                areas[0].width,
+            )),
+            areas[0],
+        );
+        if let Some(status) = status {
+            frame.render_widget(status, areas[2]);
+        }
+        let hints = if self.receiver.is_some() {
+            dialog::hints(&[(String::from("…"), "waiting; do not retry")])
+        } else if self.dispatched {
+            dialog::action_hints(keys, &[(Action::Cancel, "close; inspect before retrying")])
         } else if self.confirming {
-            format!("Launch now? {} confirms", keys.label(Action::Confirm))
+            dialog::action_hints(
+                keys,
+                &[(Action::Confirm, "launch"), (Action::Cancel, "cancel")],
+            )
         } else {
-            format!(
-                "{} fields; {}/{} choices",
-                keys.label(Action::NextProject),
+            let choices = format!(
+                "{}/{}",
                 keys.label(Action::Collapse),
                 keys.label(Action::Expand)
-            )
+            );
+            dialog::hints(&[
+                (keys.label(Action::Confirm), "review"),
+                (keys.label(Action::NextProject), "next field"),
+                (choices, "change choice"),
+                (keys.label(Action::Cancel), "cancel"),
+            ])
         };
-        frame.render_widget(Paragraph::new(status).wrap(Wrap { trim: false }), areas[1]);
-        let controls = if self.receiver.is_some() {
-            "Waiting; do not retry".into()
-        } else if self.dispatched {
-            format!("{} close; inspect before retry", keys.label(Action::Cancel))
-        } else {
-            format!(
-                "{} review · {} cancel",
-                keys.label(Action::Confirm),
-                keys.label(Action::Cancel)
-            )
-        };
-        frame.render_widget(Paragraph::new(controls), areas[2]);
+        frame.render_widget(Paragraph::new(hints), areas[4]);
     }
 }
 
