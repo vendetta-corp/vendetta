@@ -294,6 +294,23 @@ poll_seconds = 3 # 1–3600, scan/debounce and reconcile in `muxscope schedule r
 # provider = "command" # Reads one 16-bit mono WAV on stdin, prints the transcript.
 # command = ["/path/to/transcribe"] # MUXSCOPE_TRANSCRIPTION_LANGUAGE carries language.
 
+# Optional push-to-talk dictation: a shortcut runs `muxscope-dictation toggle` (or
+# start/stop for hold-to-talk); the frontend shows the recording and pastes the
+# transcript, which comes from [transcription] above.
+# [plugins.dictation.frontend]
+# command = ["muxscope-dictation-hyprland"]
+# paste_modifiers = "CTRL" # "CTRL SHIFT" for terminals
+# require_same_window = true # Paste only into the window focused at the start.
+# allow_multiline_paste = false
+# blocked_window_classes = [] # Exact Hyprland classes, case-insensitive.
+# paste_delay_ms = 20
+# command_timeout_ms = 2000
+# colors_file = "~/.config/noctalia/colors.json" # Followed live.
+# settings_file = "~/.config/noctalia/settings.json"
+# [plugins.dictation.recording]
+# device = "pipewire:input_default" # From `muxscope-dictation devices`; default input otherwise.
+# max_seconds = 120 # 1–300; recording stops and is transcribed at this length.
+
 # Optional presentation plugins, supervised by the same `muxscope notify start` worker
 # and shown with `muxscope tabs start` / `muxscope hud start`. They read agents from the
 # worker's control socket, so each needs the [plugins.<name>] table and an absolute
