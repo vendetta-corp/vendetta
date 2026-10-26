@@ -3,7 +3,7 @@
 //! thing. Hub calls never run on the input thread.
 use crate::{
     config::Config,
-    dialog::{self, BLUE, FG, GREEN, MAUVE, MUTED, PEACH, RED, SURFACE, YELLOW},
+    dialog::{self, BLUE, FG, GREEN, MUTED, PEACH, RED, SURFACE, YELLOW},
     keys::{Action, Keys},
 };
 use chrono::{
@@ -798,6 +798,12 @@ impl Screen {
         self.pending.is_some()
     }
 
+    /// Opens on the week calendar instead of the list.
+    pub(crate) fn calendar(mut self) -> Self {
+        self.view = View::Week;
+        self
+    }
+
     /// Selects the first task of a project, as when opened from its header.
     pub(crate) fn select_project(&mut self, hub: &Hub, project: &str) {
         if let Some(list) = hub.list()
@@ -1469,7 +1475,6 @@ impl Screen {
         };
         let time = entry
             .time
-            .filter(|_| !entry.late)
             .map(|at| format!("{} ", at.with_timezone(&zone).format("%H:%M")))
             .unwrap_or_default();
         let used = dialog::width(mark) + dialog::width(&time) + 1;
@@ -1497,8 +1502,8 @@ impl Screen {
         let today = now.with_timezone(&zone).date_naive();
         let day = self.day(list);
         let monday = day - Duration::days(i64::from(day.weekday().num_days_from_monday()));
-        let days: Vec<NaiveDate> = (0..7).map(|i| monday + Duration::days(i)).collect();
-        let selected_entry = self
+        let week: Vec<NaiveDate> = (0..7).map(|i| monday + Duration::days(i)).collect();
+        let selected = self
             .entry
             .min(list.agenda(day, now).len().saturating_sub(1));
         let areas = Layout::vertical([
@@ -1524,59 +1529,12 @@ impl Screen {
             ])),
             areas[0],
         );
-        let wide = areas[1].width >= 7 * 16;
-        if wide {
-            let columns = Layout::horizontal([Constraint::Ratio(1, 7); 7]).split(areas[1]);
-            for (column, date) in columns.iter().zip(&days) {
-                let is_today = *date == today;
-                let chosen = *date == day;
-                let head = format!("{} {}", date.format("%a"), date.format("%-d"));
-                let mut lines = vec![
-                    Line::styled(
-                        format!("{head}{}", if is_today { " •" } else { "" }),
-                        Style::default()
-                            .fg(if is_today {
-                                BLUE
-                            } else if chosen {
-                                FG
-                            } else {
-                                MUTED
-                            })
-                            .add_modifier(if chosen {
-                                Modifier::BOLD
-                            } else {
-                                Modifier::empty()
-                            }),
-                    ),
-                    Line::raw(""),
-                ];
-                let width = usize::from(column.width.saturating_sub(1));
-                for (index, entry) in list.agenda(*date, now).iter().enumerate() {
-                    lines.push(Self::entry_line(
-                        entry,
-                        zone,
-                        width,
-                        chosen && index == selected_entry,
-                    ));
-                }
-                let style = if chosen {
-                    Style::default().bg(Color::Rgb(30, 30, 46))
-                } else {
-                    Style::default()
-                };
-                frame.render_widget(
-                    Paragraph::new(lines).style(style),
-                    Rect::new(
-                        column.x,
-                        column.y,
-                        column.width.saturating_sub(1),
-                        column.height,
-                    ),
-                );
-            }
+        // Wide terminals show the week; narrow ones a day strip and the chosen day.
+        if areas[1].width >= TIME_GUTTER + 7 * 16 {
+            self.draw_timeline(frame, areas[1], list, &week, day, selected, now);
         } else {
             let mut strip = Vec::new();
-            for date in &days {
+            for date in &week {
                 let count = list.agenda(*date, now).len();
                 let chosen = *date == day;
                 let style = Style::default()
@@ -1602,24 +1560,7 @@ impl Screen {
             let rows =
                 Layout::vertical([Constraint::Length(2), Constraint::Min(1)]).split(areas[1]);
             frame.render_widget(Paragraph::new(Line::from(strip)), rows[0]);
-            let entries = list.agenda(day, now);
-            let width = usize::from(rows[1].width);
-            let mut lines = vec![Line::styled(
-                day_label(day, today),
-                Style::default().fg(MAUVE).bold(),
-            )];
-            if entries.is_empty() {
-                lines.push(Line::styled("Nothing planned", Style::default().fg(MUTED)));
-            }
-            for (index, entry) in entries.iter().enumerate() {
-                lines.push(Self::entry_line(
-                    entry,
-                    zone,
-                    width,
-                    index == selected_entry,
-                ));
-            }
-            frame.render_widget(Paragraph::new(lines), rows[1]);
+            self.draw_timeline(frame, rows[1], list, &[day], day, selected, now);
         }
         if let Some((task, _)) = self.current(list) {
             let (due, color) = Self::due_text(task, zone, now);
@@ -1639,6 +1580,187 @@ impl Screen {
             frame.render_widget(
                 Paragraph::new(Line::from(spans)).wrap(Wrap { trim: true }),
                 areas[2],
+            );
+        }
+    }
+
+    /// Day columns: a heading, the all-day entries, then one row per hour.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_timeline(
+        &self,
+        frame: &mut Frame,
+        area: Rect,
+        list: &TaskList,
+        days: &[NaiveDate],
+        chosen: NaiveDate,
+        selected: usize,
+        now: DateTime<Utc>,
+    ) {
+        use chrono::Timelike;
+        let zone = list.zone;
+        let local_now = now.with_timezone(&zone);
+        let today = local_now.date_naive();
+        let agendas: Vec<Vec<Entry>> = days.iter().map(|day| list.agenda(*day, now)).collect();
+        let hour = |entry: &Entry| entry.time.map(|at| at.with_timezone(&zone).hour());
+        let untimed = agendas
+            .iter()
+            .map(|entries| entries.iter().filter(|e| hour(e).is_none()).count())
+            .max()
+            .unwrap_or(0);
+        let all_day = untimed.min(6);
+        // Working hours, widened to every timed entry and the current hour.
+        let mut first = 8;
+        let mut last = 20;
+        for entry in agendas.iter().flatten() {
+            if let Some(h) = hour(entry) {
+                first = first.min(h);
+                last = last.max(h);
+            }
+        }
+        if days.contains(&today) {
+            first = first.min(local_now.hour());
+            last = last.max(local_now.hour());
+        }
+        let used = 2 + all_day + usize::from(all_day > 0);
+        let rows = usize::from(area.height).saturating_sub(used).max(1);
+        // Spare rows show more of the day, earlier and later in turn.
+        while ((last - first + 1) as usize) < rows && (first > 0 || last < 23) {
+            if last < 23 {
+                last += 1;
+            }
+            if ((last - first + 1) as usize) < rows && first > 0 {
+                first -= 1;
+            }
+        }
+        if (last - first + 1) as usize > rows {
+            // Keep the selection, or else the current hour, in view.
+            let focus = agendas[days.iter().position(|d| *d == chosen).unwrap_or(0)]
+                .get(selected)
+                .and_then(hour)
+                .or_else(|| days.contains(&today).then(|| local_now.hour()))
+                .unwrap_or(first);
+            let span = rows as u32;
+            first = focus.saturating_sub(span / 2).clamp(first, last + 1 - span);
+            last = first + span - 1;
+        }
+        let gutter = Rect::new(area.x, area.y, TIME_GUTTER, area.height);
+        let mut gutter_lines = vec![Line::raw(""), Line::raw("")];
+        if all_day > 0 {
+            gutter_lines.push(Line::styled("all day", Style::default().fg(MUTED)));
+            gutter_lines.extend((1..=all_day).map(|_| Line::raw("")));
+        }
+        for h in first..=last {
+            let current = days.contains(&today) && h == local_now.hour();
+            gutter_lines.push(Line::styled(
+                format!("{}{h:02}:00", if current { "▸" } else { " " }),
+                Style::default().fg(if current { BLUE } else { MUTED }),
+            ));
+        }
+        frame.render_widget(Paragraph::new(gutter_lines), gutter);
+        let body = Rect::new(
+            area.x + TIME_GUTTER,
+            area.y,
+            area.width.saturating_sub(TIME_GUTTER),
+            area.height,
+        );
+        let columns = Layout::horizontal(vec![Constraint::Ratio(1, days.len() as u32); days.len()])
+            .split(body);
+        for ((column, date), entries) in columns.iter().zip(days).zip(&agendas) {
+            let is_today = *date == today;
+            let picked = *date == chosen;
+            let width = usize::from(column.width.saturating_sub(1));
+            let active = |index: usize| picked && index == selected;
+            let mut lines = vec![
+                Line::styled(
+                    format!(
+                        "{} {}{}",
+                        date.format("%a"),
+                        date.format("%-d"),
+                        if is_today { " •" } else { "" }
+                    ),
+                    Style::default()
+                        .fg(if is_today {
+                            BLUE
+                        } else if picked {
+                            FG
+                        } else {
+                            MUTED
+                        })
+                        .add_modifier(if picked {
+                            Modifier::BOLD
+                        } else {
+                            Modifier::empty()
+                        }),
+                ),
+                Line::raw(""),
+            ];
+            if all_day > 0 {
+                let whole: Vec<_> = entries
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, e)| hour(e).is_none())
+                    .collect();
+                for (shown, (index, entry)) in whole.iter().enumerate().take(all_day) {
+                    if shown + 1 == all_day && whole.len() > all_day {
+                        lines.push(Line::styled(
+                            format!(" +{} more", whole.len() - shown),
+                            Style::default().fg(MUTED),
+                        ));
+                    } else {
+                        lines.push(Self::entry_line(entry, zone, width, active(*index)));
+                    }
+                }
+                lines.extend((whole.len().min(all_day)..all_day).map(|_| Line::raw("")));
+                lines.push(Line::styled(
+                    "─".repeat(width),
+                    Style::default().fg(SURFACE),
+                ));
+            }
+            for h in first..=last {
+                let here: Vec<_> = entries
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, e)| hour(e) == Some(h))
+                    .collect();
+                let shown = here
+                    .iter()
+                    .find(|(index, _)| active(*index))
+                    .or_else(|| here.first());
+                lines.push(match shown {
+                    Some((index, entry)) => {
+                        let mut line = Self::entry_line(
+                            entry,
+                            zone,
+                            width.saturating_sub(if here.len() > 1 { 3 } else { 0 }),
+                            active(*index),
+                        );
+                        if here.len() > 1 {
+                            line.spans.push(Span::styled(
+                                format!(" +{}", here.len() - 1),
+                                Style::default().fg(MUTED),
+                            ));
+                        }
+                        line
+                    }
+                    None if is_today && h == local_now.hour() => {
+                        Line::styled("┄".repeat(width), Style::default().fg(BLUE))
+                    }
+                    None => Line::raw(""),
+                });
+            }
+            let style = if picked {
+                Style::default().bg(Color::Rgb(30, 30, 46))
+            } else {
+                Style::default()
+            };
+            frame.render_widget(
+                Paragraph::new(lines).style(style),
+                Rect::new(
+                    column.x,
+                    column.y,
+                    column.width.saturating_sub(1),
+                    column.height,
+                ),
             );
         }
     }
@@ -1917,6 +2039,9 @@ impl Screen {
         }
     }
 }
+
+/// Columns for the calendar's hour labels.
+const TIME_GUTTER: u16 = 8;
 
 /// Dark text on a highlighted tab.
 const BG_TEXT: Color = dialog::BG;

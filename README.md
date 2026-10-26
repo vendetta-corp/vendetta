@@ -211,7 +211,7 @@ stay live and searchable. `?` shows the legend.
 | g | Switch focus between the tree and history |
 | n / N | New agent / new ordinary tmux session |
 | s | Schedules: a new one for the selection, or the selected schedule |
-| p | Personal tasks and their week calendar |
+| p / C | Personal tasks / their week calendar |
 | v | Toggle the preview |
 | Shift+Enter, Alt+Q | Type into the previewed terminal / back to navigation |
 | Alt+arrows, V | Scroll the preview / follow its cursor again |
@@ -970,7 +970,7 @@ How it works:
 - Checking a box completes its task.
 - Unclear captures go to the Master to clarify.
 - Every Master message on Telegram lists your active tasks under **To-dos**.
-- In the chooser, **`p`** opens your tasks; project headers show how many are
+- In the chooser, **`p`** opens your tasks and **`C`** their calendar; project headers show how many are
   open. See [Tasks in the chooser](#tasks-in-the-chooser).
 - Only the Master can use the hub's task tools (`hub_snapshot`, `hub_mutate`,
   `hub_resolve`, …).
@@ -979,9 +979,11 @@ How it works:
 ### Tasks in the chooser
 
 **`p`** opens a list of open tasks, personal first and then by project, with
-overdue ones on top. **Tab** switches to a week calendar; **Left/Right** move a
-day, **PageUp/PageDown** a week, and **Home** returns to today. Overdue tasks and
-passed starts show on today.
+overdue ones on top. **`C`** opens the week calendar directly, and **Tab**
+switches between the two. The calendar shows each day's whole-day tasks above an
+hourly timeline, with the current hour marked; narrow terminals show a day strip
+and one day. **Left/Right** move a day, **PageUp/PageDown** a week, and **Home**
+returns to today. Overdue tasks and passed starts show on today.
 
 **Enter** lists every action; the common ones have letters: **d** done (**o**
 reopens it), **e** edit, **s** snooze, **p** priority, **u** status, **c**

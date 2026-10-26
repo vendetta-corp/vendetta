@@ -1133,13 +1133,16 @@ impl App {
         self.schedule_manager = Some(crate::scheduling_ui::Manager::new(seed, false, socket));
     }
 
-    fn open_tasks(&mut self) {
+    fn open_tasks(&mut self, calendar: bool) {
         if matches!(self.hub, crate::tasks_ui::Hub::Off) {
             self.error = "Personal tasks need [personal_hub] enabled and the chooser on the Master's tmux socket.".into();
             return;
         }
         let mut screen =
             crate::tasks_ui::Screen::new(self.config.clone(), self.hub_refresh.clone());
+        if calendar {
+            screen = screen.calendar();
+        }
         let project = self
             .selected_pane()
             .map(|pane| pane.project().to_owned())
@@ -2856,6 +2859,7 @@ impl App {
                 (Action::NewAgent, "new agent"),
                 (Action::Schedule, "schedule"),
                 (Action::Tasks, "tasks"),
+                (Action::Calendar, "calendar"),
                 (Action::FocusHistory, "tree/history"),
                 (Action::Down, "move"),
                 (Action::NextProject, "project"),
@@ -2869,7 +2873,8 @@ impl App {
             ]
             .into_iter()
             .filter(|(action, _)| {
-                *action != Action::Tasks || !matches!(self.hub, crate::tasks_ui::Hub::Off)
+                !matches!(action, Action::Tasks | Action::Calendar)
+                    || !matches!(self.hub, crate::tasks_ui::Hub::Off)
             })
             .map(|(action, label)| format!("{} {label}", self.config.keys.label(action)))
             .collect::<Vec<_>>()
@@ -3796,7 +3801,8 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
             }
             match action {
                 Some(Action::Schedule) => app.open_schedules(&tmux.socket),
-                Some(Action::Tasks) => app.open_tasks(),
+                Some(Action::Tasks) => app.open_tasks(false),
+                Some(Action::Calendar) => app.open_tasks(true),
                 Some(Action::Close)
                     if app.focus == Focus::History || app.selected_entry().is_some() =>
                 {

@@ -37,7 +37,8 @@ actions! {
     Jump: "Enter explicit jump mode" => ["f"],
     Help: "Show shortcuts / return" => ["?"],
     Schedule: "Schedules; new for the selection" => ["s"],
-    Tasks: "Personal tasks and calendar" => ["p"],
+    Tasks: "Personal tasks" => ["p"],
+    Calendar: "Personal tasks on a week calendar" => ["C"],
     NewAgent: "Launch a new agent in hidden storage" => ["n"],
     NewSession: "Create and open an ordinary tmux session" => ["N"],
     Preview: "Toggle right preview" => ["v"],
@@ -216,6 +217,15 @@ impl<'de> Deserialize<'de> for Keys {
         {
             keys.bindings.insert(Action::Tasks, Vec::new());
         }
+        if !overrides.bindings.contains_key(&Action::Calendar)
+            && overrides
+                .bindings
+                .values()
+                .flatten()
+                .any(|value| parse(value).ok() == parse("C").ok())
+        {
+            keys.bindings.insert(Action::Calendar, Vec::new());
+        }
         if !overrides.bindings.contains_key(&Action::FocusMaster)
             && overrides
                 .bindings
@@ -343,7 +353,7 @@ impl Keys {
                     FocusMaster,
                 ],
             ),
-            ("Create", &[NewAgent, NewSession, Schedule, Tasks]),
+            ("Create", &[NewAgent, NewSession, Schedule, Tasks, Calendar]),
             (
                 "View",
                 &[
