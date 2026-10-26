@@ -1,0 +1,258 @@
+{
+  "description": "After a restart, transcript history that repeats live messages (a voice note's transcript, each response of a running turn, a final reply) is dropped, and a later live copy replaces a history message.",
+  "expect": {
+    "messages": {
+      "t1": [
+        {
+          "delivery": "accepted",
+          "from": "owner",
+          "history": false,
+          "id": "201",
+          "text": ""
+        },
+        {
+          "from": "agent",
+          "history": false,
+          "id": "202",
+          "text": ""
+        },
+        {
+          "from": "agent",
+          "history": false,
+          "id": "203",
+          "text": "Done"
+        },
+        {
+          "from": "agent",
+          "history": false,
+          "id": "204",
+          "text": "Earlier answer"
+        }
+      ]
+    },
+    "queues": {},
+    "topics": [
+      {
+        "id": "t1",
+        "read": 0,
+        "state": "idle",
+        "title": "Fix it"
+      }
+    ],
+    "unread": {
+      "t1": 3
+    }
+  },
+  "frames": [
+    {
+      "device": "d1",
+      "epoch": "a",
+      "features": {
+        "narration": false,
+        "narration_rewrite": false,
+        "personal_hub": false
+      },
+      "groups": [
+        {
+          "id": "g1",
+          "name": "muxscope"
+        }
+      ],
+      "messages": [
+        {
+          "format": "plain",
+          "from": "owner",
+          "id": "201",
+          "kind": "voice",
+          "outcome": "accepted",
+          "same": [
+            "08c4cd072f574d00"
+          ],
+          "text": "",
+          "topic": "t1",
+          "transcript": "check the logs",
+          "ts": 1700000000201
+        },
+        {
+          "format": "progress",
+          "from": "agent",
+          "id": "202",
+          "kind": "text",
+          "responses": [
+            "First look",
+            "Then a fix"
+          ],
+          "same": [
+            "02df2871ce30ae96",
+            "92f0f00c964071f5"
+          ],
+          "spoken": [
+            "First look.",
+            "Then a fix."
+          ],
+          "text": "",
+          "topic": "t1",
+          "ts": 1700000000202
+        },
+        {
+          "format": "markdown",
+          "from": "agent",
+          "id": "203",
+          "kind": "text",
+          "same": [
+            "6bbfee665c93a5f6"
+          ],
+          "spoken": [
+            "Done."
+          ],
+          "text": "Done",
+          "topic": "t1",
+          "ts": 1700000000203
+        }
+      ],
+      "queues": [],
+      "root_read": "0",
+      "seq": 3,
+      "topics": [
+        {
+          "created_ms": 1700000000000,
+          "group": "g1",
+          "id": "t1",
+          "master": false,
+          "read": "0",
+          "state": "idle",
+          "title": "Fix it"
+        }
+      ],
+      "type": "snapshot"
+    },
+    {
+      "device": "d1",
+      "epoch": "b",
+      "features": {
+        "narration": false,
+        "narration_rewrite": false,
+        "personal_hub": false
+      },
+      "groups": [
+        {
+          "id": "g1",
+          "name": "muxscope"
+        }
+      ],
+      "messages": [
+        {
+          "format": "markdown",
+          "from": "agent",
+          "history": true,
+          "id": "150",
+          "kind": "text",
+          "same": [
+            "7775c9c383161dff"
+          ],
+          "spoken": [
+            "Earlier answer."
+          ],
+          "text": "Earlier answer",
+          "topic": "t1",
+          "ts": 1700000000150
+        },
+        {
+          "format": "plain",
+          "from": "owner",
+          "history": true,
+          "id": "151",
+          "kind": "text",
+          "same": [
+            "08c4cd072f574d00"
+          ],
+          "text": "check the logs",
+          "topic": "t1",
+          "ts": 1700000000151
+        },
+        {
+          "format": "markdown",
+          "from": "agent",
+          "history": true,
+          "id": "152",
+          "kind": "text",
+          "same": [
+            "02df2871ce30ae96"
+          ],
+          "spoken": [
+            "First look."
+          ],
+          "text": "First look",
+          "topic": "t1",
+          "ts": 1700000000152
+        },
+        {
+          "format": "markdown",
+          "from": "agent",
+          "history": true,
+          "id": "153",
+          "kind": "text",
+          "same": [
+            "92f0f00c964071f5"
+          ],
+          "spoken": [
+            "Then a fix."
+          ],
+          "text": "Then a fix",
+          "topic": "t1",
+          "ts": 1700000000153
+        },
+        {
+          "format": "markdown",
+          "from": "agent",
+          "history": true,
+          "id": "154",
+          "kind": "text",
+          "same": [
+            "6bbfee665c93a5f6"
+          ],
+          "spoken": [
+            "Done."
+          ],
+          "text": "Done",
+          "topic": "t1",
+          "ts": 1700000000154
+        }
+      ],
+      "queues": [],
+      "root_read": "0",
+      "seq": 5,
+      "topics": [
+        {
+          "created_ms": 1700000000000,
+          "group": "g1",
+          "id": "t1",
+          "master": false,
+          "read": "0",
+          "state": "idle",
+          "title": "Fix it"
+        }
+      ],
+      "type": "snapshot"
+    },
+    {
+      "message": {
+        "format": "markdown",
+        "from": "agent",
+        "id": "204",
+        "kind": "text",
+        "same": [
+          "7775c9c383161dff"
+        ],
+        "spoken": [
+          "Earlier answer."
+        ],
+        "text": "Earlier answer",
+        "topic": "t1",
+        "ts": 1700000000204
+      },
+      "seq": 6,
+      "type": "message"
+    }
+  ]
+}

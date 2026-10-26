@@ -56,7 +56,8 @@ Optional fields: `bold` (UTF-16 ranges), `buttons` (rows of `{text,data,role?}`,
 where `role` is `destructive` or `cancel`), `reply_prompt`, `reply_to`, `blobs`
 `[{id,mime,size,width?,height?,file_name?,duration?}]`, `client_id`, `outcome`, `edited`,
 `transcript` (an owner voice note's confirmed transcription, added by an `edit`),
-and `links` (web links in the text).
+`links` (web links in the text), and, for agent text, `spoken`: the prose to
+read aloud, one entry per shown part (the text, or each response).
 
 The server prepares what clients show:
 
@@ -132,7 +133,8 @@ Reusing a `mutation_id` with the same change returns the first result.
 `schedule` actions map to the scheduler tools of the same meaning: `list`
 (`scheduler_status`, each schedule with `next_run` and its cron in words as
 `description`), `history`, `create`, `update`, `enable`, `disable`, `run`,
-`delete`, and `start` (the worker). `args` are those tools' arguments. Personal
+`delete`, `start` (the worker), and `preview` (a draft's `cron`, `at`, and
+`timezone` checked, with its `next_run` and `description`, for editors). `args` are those tools' arguments. Personal
 hub reminders are neither listed nor reachable. A `history` run whose conversation has an app chat carries
 that chat as `topic`.
 

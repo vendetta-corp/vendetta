@@ -1810,7 +1810,48 @@ pub(crate) fn next_run(
             .flatten();
     }
     let cron = Cron::parse(schedule.cron.as_deref()?).ok()?;
-    let zone = zone(schedule).ok()?;
+    next_cron(&cron, zone(schedule).ok()?, now)
+}
+
+/// When a draft timing would next run and its cron in words, for an editor;
+/// an invalid cron, time, or time zone is an error that explains it.
+pub(crate) fn preview(
+    cron: Option<&str>,
+    at: Option<&str>,
+    timezone: Option<&str>,
+) -> Result<serde_json::Value> {
+    let now = Utc::now();
+    let next = match (cron, at) {
+        (Some(cron), None) => {
+            let parsed = Cron::parse(cron)?;
+            let zone = timezone
+                .map(|name| {
+                    name.parse::<chrono_tz::Tz>()
+                        .map_err(|_| anyhow::anyhow!("Unknown IANA time zone: {name}"))
+                })
+                .transpose()?;
+            next_cron(&parsed, zone, now)
+        }
+        (None, Some(at)) => {
+            ensure!(
+                timezone.is_none(),
+                "A time zone applies only to cron schedules"
+            );
+            Some(parse_at(at)?)
+        }
+        _ => bail!("Choose exactly one nonempty timing choice: cron or at"),
+    };
+    Ok(serde_json::json!({
+        "next_run": next.map(|at| at.to_rfc3339_opts(SecondsFormat::Secs, true)),
+        "description": cron.and_then(crate::scheduling_ui::describe_cron),
+    }))
+}
+
+fn next_cron(
+    cron: &Cron,
+    zone: Option<chrono_tz::Tz>,
+    now: chrono::DateTime<Utc>,
+) -> Option<chrono::DateTime<Utc>> {
     let mut minute = now.timestamp().div_euclid(60) + 1;
     // Long enough for a leap day, bounded by skipping whole hours and days.
     let end = minute + 5 * 366 * 24 * 60;
@@ -1868,6 +1909,18 @@ mod tests {
             acknowledged: false,
         });
         schedule
+    }
+
+    #[test]
+    fn previews_check_the_draft_and_describe_its_cron() {
+        let daily = preview(Some("30 7 * * *"), None, Some("Europe/Athens")).unwrap();
+        assert_eq!(daily["description"], "Every day at 07:30");
+        assert!(daily["next_run"].as_str().unwrap().ends_with(":30:00Z"));
+        let once = preview(None, Some("2099-01-02T03:04:00Z"), None).unwrap();
+        assert_eq!(once["next_run"], "2099-01-02T03:04:00Z");
+        assert!(preview(Some("61 * * * *"), None, None).is_err());
+        assert!(preview(Some("* * * * *"), None, Some("Mars/Olympus")).is_err());
+        assert!(preview(None, None, None).is_err());
     }
 
     #[test]

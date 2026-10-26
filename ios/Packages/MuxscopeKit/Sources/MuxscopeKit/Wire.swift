@@ -210,8 +210,11 @@ public struct WireMessage: Codable, Equatable, Sendable {
 	/// Content keys: a history message sharing one with a live message is
 	/// the same message.
 	public let same: [String]?
+	/// What an agent message reads aloud: the prose of its text, or of each
+	/// response. Empty when there is nothing to read.
+	public let spoken: [String]?
 
-	public init(id: String, topic: String?, from: WireSender, ts: Int64, kind: WireKind, text: String, format: WireTextFormat, bold: [[UInt32]]?, responses: [String]?, plan: WirePlan?, footer: WireStyled?, buttons: [[WireButton]]?, question: WireQuestion?, reply_prompt: Bool?, reply_to: String?, blobs: [WireBlobRef]?, client_id: String?, outcome: WireOutcome?, edited: Int64?, transcript: String?, history: Bool?, links: [String]?, same: [String]?) {
+	public init(id: String, topic: String?, from: WireSender, ts: Int64, kind: WireKind, text: String, format: WireTextFormat, bold: [[UInt32]]?, responses: [String]?, plan: WirePlan?, footer: WireStyled?, buttons: [[WireButton]]?, question: WireQuestion?, reply_prompt: Bool?, reply_to: String?, blobs: [WireBlobRef]?, client_id: String?, outcome: WireOutcome?, edited: Int64?, transcript: String?, history: Bool?, links: [String]?, same: [String]?, spoken: [String]?) {
 		self.id = id
 		self.topic = topic
 		self.from = from
@@ -235,6 +238,7 @@ public struct WireMessage: Codable, Equatable, Sendable {
 		self.history = history
 		self.links = links
 		self.same = same
+		self.spoken = spoken
 	}
 }
 

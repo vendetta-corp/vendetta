@@ -1,0 +1,227 @@
+//! Generates `fixtures/app/*.json`: server frame sequences with the state a
+//! client must reach after applying them. The web and iOS kit tests replay
+//! them, so both clients merge the same way. `UPDATE_WIRE=1` rewrites them.
+//!
+//! A state lists topics by ID (`id`, `title`, `state`, `read`), each chat's
+//! messages in order (`id`, `from`, `text`, `history`, owner `delivery`), the
+//! queued item IDs per chat, and unread counts; the root chat's key is "".
+use super::*;
+use crate::app_wire::{self as wire, Features, Group, Message, Queue, QueueItem, Snapshot};
+use std::path::Path;
+
+fn topic(id: &str, name: &str, group: Option<&str>, read: u64) -> wire::Topic {
+    let (state, name) = parse_name(name);
+    let project = group.map(|_| "muxscope");
+    wire::Topic {
+        id: id.into(),
+        title: wire::clean_title(name, project),
+        state,
+        group: group.map(str::to_owned),
+        master: name == "Master",
+        read: read.to_string(),
+        created_ms: 1_700_000_000_000,
+    }
+}
+
+fn message(id: &str, topic: Option<&str>, from: Sender, text: &str) -> Message {
+    let mut message = Message::new(
+        id.into(),
+        topic.map(str::to_owned),
+        from,
+        1_700_000_000_000 + id.parse::<i64>().unwrap_or(0),
+        Kind::Text,
+        text.into(),
+    );
+    if from == Sender::Agent {
+        message.format = TextFormat::Markdown;
+    }
+    message.derive();
+    message
+}
+
+fn history(mut message: Message) -> Message {
+    message.history = true;
+    message
+}
+
+fn snapshot(epoch: &str, seq: u64, topics: Vec<wire::Topic>, messages: Vec<Message>) -> Value {
+    wire::frame(
+        "snapshot",
+        &Snapshot {
+            epoch: epoch.into(),
+            seq,
+            device: "d1".into(),
+            features: Features::default(),
+            groups: vec![Group {
+                id: "g1".into(),
+                name: "muxscope".into(),
+            }],
+            topics,
+            messages,
+            root_read: "0".into(),
+            queues: Vec::new(),
+        },
+    )
+}
+
+fn event(seq: u64, mut value: Value) -> Value {
+    value["seq"] = json!(seq);
+    value
+}
+
+fn sync() -> Value {
+    let master = topic("t0", "✓ Master", None, 0);
+    let fixing = topic("t1", "▶ muxscope / ✳ Fix it", Some("g1"), 0);
+    let review = topic("t2", "✓ muxscope / \u{f121} Review", Some("g1"), 0);
+    let mut renamed = fixing.clone();
+    renamed.state = TopicState::Idle;
+    let mut edited = message("102", Some("t1"), Sender::Agent, "Looking **again**");
+    edited.edited = Some(1_700_000_000_500);
+    let frames = vec![
+        snapshot(
+            "a",
+            10,
+            vec![master, fixing, review],
+            vec![
+                message("101", Some("t1"), Sender::Owner, "hello"),
+                message("102", Some("t1"), Sender::Agent, "Looking"),
+                message("103", None, Sender::Agent, "Muxscope is ready"),
+                message("110", Some("t2"), Sender::Agent, "Reviewed"),
+            ],
+        ),
+        event(11, json!({"type": "topic", "topic": renamed})),
+        event(
+            12,
+            json!({"type": "message", "message": message("104", Some("t1"), Sender::Agent, "Found it")}),
+        ),
+        event(13, json!({"type": "edit", "message": edited})),
+        event(14, json!({"type": "delivered", "id": "101"})),
+        event(
+            15,
+            json!({"type": "outcome", "topic": "t1", "id": "101", "outcome": "accepted"}),
+        ),
+        event(16, json!({"type": "read", "topic": "t1", "upto": "102"})),
+        event(17, json!({"type": "topic_deleted", "topic": "t2"})),
+        event(
+            18,
+            wire::frame(
+                "queue",
+                &Queue {
+                    topic: "t1".into(),
+                    items: vec![QueueItem {
+                        id: "q1".into(),
+                        text: "after this".into(),
+                    }],
+                    sending: None,
+                    paused: false,
+                },
+            ),
+        ),
+        // A replayed event is already applied.
+        event(
+            12,
+            json!({"type": "message", "message": message("105", Some("t1"), Sender::Agent, "Replayed")}),
+        ),
+    ];
+    json!({
+        "description": "A snapshot, then renames, new and edited messages, delivery, outcomes, read markers, deletion, and a queue; replays are ignored.",
+        "frames": frames,
+        "expect": {
+            "topics": [
+                {"id": "t0", "title": "Master", "state": "idle", "read": 0},
+                {"id": "t1", "title": "Fix it", "state": "idle", "read": 102},
+            ],
+            "messages": {
+                "": [{"id": "103", "from": "agent", "text": "Muxscope is ready", "history": false}],
+                "t1": [
+                    {"id": "101", "from": "owner", "text": "hello", "history": false, "delivery": "accepted"},
+                    {"id": "102", "from": "agent", "text": "Looking **again**", "history": false},
+                    {"id": "104", "from": "agent", "text": "Found it", "history": false},
+                ],
+            },
+            "queues": {"t1": ["q1"]},
+            "unread": {"t0": 0, "t1": 1},
+        },
+    })
+}
+
+fn history_matching() -> Value {
+    let chat = topic("t1", "✓ muxscope / Fix it", Some("g1"), 0);
+    let mut voice = message("201", Some("t1"), Sender::Owner, "");
+    voice.kind = Kind::Voice;
+    voice.transcript = Some("check the logs".into());
+    voice.outcome = Some(wire::Outcome::Accepted);
+    voice.derive();
+    let mut progress = message("202", Some("t1"), Sender::Agent, "");
+    progress.format = TextFormat::Progress;
+    progress.responses = vec!["First look".into(), "Then a fix".into()];
+    progress.derive();
+    let frames = vec![
+        snapshot(
+            "a",
+            3,
+            vec![chat.clone()],
+            vec![
+                voice,
+                progress,
+                message("203", Some("t1"), Sender::Agent, "Done"),
+            ],
+        ),
+        // The plugin restarted: transcript history repeats what the chat already has.
+        snapshot(
+            "b",
+            5,
+            vec![chat],
+            vec![
+                history(message("150", Some("t1"), Sender::Agent, "Earlier answer")),
+                history(message("151", Some("t1"), Sender::Owner, "check the logs")),
+                history(message("152", Some("t1"), Sender::Agent, "First look")),
+                history(message("153", Some("t1"), Sender::Agent, "Then a fix")),
+                history(message("154", Some("t1"), Sender::Agent, "Done")),
+            ],
+        ),
+        // A live copy of a history message replaces it.
+        event(
+            6,
+            json!({"type": "message", "message": message("204", Some("t1"), Sender::Agent, "Earlier answer")}),
+        ),
+    ];
+    json!({
+        "description": "After a restart, transcript history that repeats live messages (a voice note's transcript, each response of a running turn, a final reply) is dropped, and a later live copy replaces a history message.",
+        "frames": frames,
+        "expect": {
+            "topics": [{"id": "t1", "title": "Fix it", "state": "idle", "read": 0}],
+            "messages": {
+                "t1": [
+                    {"id": "201", "from": "owner", "text": "", "history": false, "delivery": "accepted"},
+                    {"id": "202", "from": "agent", "text": "", "history": false},
+                    {"id": "203", "from": "agent", "text": "Done", "history": false},
+                    {"id": "204", "from": "agent", "text": "Earlier answer", "history": false},
+                ],
+            },
+            "queues": {},
+            "unread": {"t1": 3},
+        },
+    })
+}
+
+#[test]
+fn client_fixtures_are_current() {
+    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/app");
+    let update = std::env::var_os("UPDATE_WIRE").is_some();
+    for (name, fixture) in [("sync", sync()), ("history", history_matching())] {
+        let path = directory.join(format!("{name}.json"));
+        let expected = serde_json::to_string_pretty(&fixture).unwrap() + "\n";
+        if update {
+            fs::create_dir_all(&directory).unwrap();
+            fs::write(&path, &expected).unwrap();
+        } else {
+            let current = fs::read_to_string(&path).unwrap_or_default();
+            assert!(
+                current == expected,
+                "{} is stale; run UPDATE_WIRE=1 cargo test -p muxscope-messaging fixtures",
+                path.display()
+            );
+        }
+    }
+}

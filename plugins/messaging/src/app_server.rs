@@ -765,6 +765,7 @@ fn schedule_call(action: &str, args: &Value) -> Result<(&'static str, Value)> {
         "run" => "run_schedule",
         "delete" => "delete_schedule",
         "start" => "start_scheduler",
+        "preview" => "preview_schedule",
         _ => bail!("Unsupported schedule action"),
     };
     let arguments = match args {

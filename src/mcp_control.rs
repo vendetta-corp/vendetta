@@ -1276,6 +1276,10 @@ impl Control {
                 guard.confirm(&self.master_receipt(&pane.location())?)?;
                 Ok(json!({"confirmed":true}))
             }
+            "preview_schedule" => {
+                let text = |key: &str| arguments[key].as_str();
+                crate::scheduling::preview(text("cron"), text("at"), text("timezone"))
+            }
             "list_schedules" | "create_schedule" | "update_schedule" | "delete_schedule"
             | "enable_schedule" | "disable_schedule" | "run_schedule" | "schedule_history"
             | "scheduler_status" | "start_scheduler" | "stop_scheduler" => {
