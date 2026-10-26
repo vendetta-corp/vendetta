@@ -137,6 +137,7 @@ struct MessageRow: View {
                 )
                 .foregroundStyle(owner ? Color.white : Color.primary)
                 .tint(owner ? .white : .app)
+                .environment(\.messageInk, owner ? MessageInk(text: .white, link: .white) : MessageInk())
         }
     }
 
@@ -222,16 +223,16 @@ struct MessageContent: View {
             switch message.kind {
             case .image, .album:
                 ImageGrid(blobs: message.blobs)
-                if !message.text.isEmpty { Text(message.text).textSelection(.enabled) }
+                if !message.text.isEmpty { RichText(Linkify.plain(message.text)) }
             case .audio, .voice:
                 if let blob = message.blobs.first { AudioBubble(blob: blob, owner: message.from == .owner) }
                 if let transcript = message.transcript, !transcript.isEmpty {
                     VoiceTranscript(text: transcript, collapsed: collapsed, toggle: toggle)
                 }
-                if !message.text.isEmpty { Text(message.text) }
+                if !message.text.isEmpty { RichText(Linkify.plain(message.text)) }
             case .document:
                 if let blob = message.blobs.first { DocumentBubble(blob: blob) }
-                if !message.text.isEmpty { Text(message.text) }
+                if !message.text.isEmpty { RichText(Linkify.plain(message.text)) }
             case .text:
                 text
                 // Interactive pages the agent linked travel with its reply.
@@ -250,19 +251,19 @@ struct MessageContent: View {
         case .progress:
             ProgressContent(message: message, active: active, collapsed: collapsed, toggle: toggle)
         case .styled:
-            long { Text(styled($0, bold: message.bold)) }
+            long { RichText(styled($0, bold: message.bold)) }
         case .question:
             if QuestionCard(message: message) == nil {
-                long { Text($0) }
+                long { RichText(Linkify.plain($0)) }
             }
         case .plain:
-            long { Text($0) }
+            long { RichText(Linkify.plain($0)) }
         }
     }
 
     /// The start of a long plain message, with a control that opens all of it.
     @ViewBuilder
-    func long(_ content: (String) -> Text) -> some View {
+    func long(_ content: (String) -> RichText) -> some View {
         if let toggle, message.text.count > Self.excerpt + 200 {
             VStack(alignment: .leading, spacing: 8) {
                 content(collapsed ? String(message.text.prefix(Self.excerpt)) + "…" : message.text)
@@ -305,7 +306,9 @@ func styled(_ text: String, bold: [[Int]]) -> AttributedString {
             .font, value: UIFont.preferredFont(forTextStyle: .body).withTraits(.traitBold),
             range: NSRange(location: range[0], length: range[1] - range[0]))
     }
-    return (try? AttributedString(value, including: \.uiKit)) ?? AttributedString(text)
+    var result = (try? AttributedString(value, including: \.uiKit)) ?? AttributedString(text)
+    Linkify.apply(&result)
+    return result
 }
 
 extension UIFont {
@@ -385,12 +388,13 @@ struct MessageReader: View {
                     case .markdown, .progress:
                         MarkdownView(text: message.text, dimQuotes: message.format == .progress)
                     case .styled:
-                        Text(styled(message.text, bold: message.bold))
+                        RichText(styled(message.text, bold: message.bold))
                     case .plain, .question:
-                        Text(message.text)
+                        RichText(Linkify.plain(message.text))
                     }
                 }
                 .textSelection(.enabled)
+                .environment(\.selectableText, true)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding()
             }

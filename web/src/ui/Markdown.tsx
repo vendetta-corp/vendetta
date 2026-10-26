@@ -42,11 +42,11 @@ function highlight(code: string, language?: string): ReactNode[] {
 
 export type LinkHandler = (href: string, event: React.MouseEvent) => boolean;
 
-/** Inline Markdown: code, bold, italic, strikethrough, links, and bare addresses. */
+/** Inline Markdown: code, bold, italic, strikethrough, links, and bare web and email addresses. */
 export function inline(text: string, onLink?: LinkHandler, keyPrefix = ""): ReactNode[] {
   const out: ReactNode[] = [];
   const pattern =
-    /(`+)([\s\S]*?[^`])\1(?!`)|!\[([^\]]*)\]\(([^)\s]+)\)|\[([^\]]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)|(\*\*|__)(?=\S)([\s\S]+?)(?<=\S)\7|~~(?=\S)([\s\S]+?)(?<=\S)~~|(?<![\w*])\*(?=[^\s*])([^*]+?)(?<=\S)\*(?![\w*])|(?<![\w_])_(?=[^\s_])([^_]+?)(?<=\S)_(?![\w_])|(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"])/g;
+    /(`+)([\s\S]*?[^`])\1(?!`)|!\[([^\]]*)\]\(([^)\s]+)\)|\[([^\]]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)|(\*\*|__)(?=\S)([\s\S]+?)(?<=\S)\7|~~(?=\S)([\s\S]+?)(?<=\S)~~|(?<![\w*])\*(?=[^\s*])([^*]+?)(?<=\S)\*(?![\w*])|(?<![\w_])_(?=[^\s_])([^_]+?)(?<=\S)_(?![\w_])|(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"])|(?<![\w.+-])([\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,})(?![\w-])/gi;
   let last = 0;
   let k = 0;
   const key = () => `${keyPrefix}${k++}`;
@@ -54,7 +54,7 @@ export function inline(text: string, onLink?: LinkHandler, keyPrefix = ""): Reac
     const index = match.index ?? 0;
     if (index > last) out.push(text.slice(last, index));
     last = index + match[0].length;
-    const [, , code, imageAlt, imageSrc, linkText, linkHref, , strong, strike, em, em2, url] = match;
+    const [, , code, imageAlt, imageSrc, linkText, linkHref, , strong, strike, em, em2, url, email] = match;
     if (code !== undefined) out.push(<code key={key()}>{code.trim() ? code.replace(/^ (.*) $/, "$1") : code}</code>);
     else if (imageSrc) out.push(<Anchor key={key()} href={imageSrc} onLink={onLink}>{imageAlt || imageSrc}</Anchor>);
     else if (linkHref) out.push(<Anchor key={key()} href={linkHref} onLink={onLink}>{inline(linkText, onLink, key())}</Anchor>);
@@ -62,6 +62,23 @@ export function inline(text: string, onLink?: LinkHandler, keyPrefix = ""): Reac
     else if (strike !== undefined) out.push(<s key={key()}>{inline(strike, onLink, key())}</s>);
     else if (em !== undefined || em2 !== undefined) out.push(<em key={key()}>{inline(em ?? em2, onLink, key())}</em>);
     else if (url) out.push(<Anchor key={key()} href={url} onLink={onLink}>{url}</Anchor>);
+    else if (email) out.push(<Anchor key={key()} href={`mailto:${email}`} onLink={onLink}>{email}</Anchor>);
+  }
+  if (last < text.length) out.push(text.slice(last));
+  return out;
+}
+
+/** Plain text with its bare web and email addresses as links. */
+export function linkified(text: string, onLink?: LinkHandler): ReactNode[] {
+  const out: ReactNode[] = [];
+  let last = 0;
+  let k = 0;
+  for (const match of text.matchAll(/(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"])|(?<![\w.+-])([\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,})(?![\w-])/gi)) {
+    const index = match.index ?? 0;
+    if (index > last) out.push(text.slice(last, index));
+    last = index + match[0].length;
+    const [, url, email] = match;
+    out.push(<Anchor key={k++} href={url ?? `mailto:${email}`} onLink={onLink}>{match[0]}</Anchor>);
   }
   if (last < text.length) out.push(text.slice(last));
   return out;
