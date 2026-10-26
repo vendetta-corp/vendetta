@@ -645,6 +645,8 @@ struct App {
     stopping: Option<mpsc::Receiver<(bool, String)>>,
     /// A completed action's outcome, shown in the footer until the next key.
     notice: String,
+    /// Why the worker, which the chooser's actions go through, is unavailable.
+    worker_error: Option<String>,
     hub: crate::tasks_ui::Hub,
     hub_refresh: Option<mpsc::SyncSender<()>>,
     tasks_screen: Option<crate::tasks_ui::Screen>,
@@ -851,6 +853,7 @@ impl App {
             schedule_manager: None,
             stopping: None,
             notice: String::new(),
+            worker_error: None,
             hub: crate::tasks_ui::Hub::Off,
             hub_refresh: None,
             tasks_screen: None,
@@ -2586,6 +2589,14 @@ impl App {
             header.push(Span::styled(format!("{count}  "), MUTED));
         }
         frame.render_widget(Paragraph::new(Line::from(header)), layout[0]);
+        if let Some(error) = &self.worker_error
+            && layout[0].height > 1
+        {
+            frame.render_widget(
+                Paragraph::new(format!(" {}", clean(error))).style(Style::default().fg(RED)),
+                Rect::new(layout[0].x, layout[0].y + 1, layout[0].width, 1),
+            );
+        }
         let mode = if self.attention_only {
             "NEEDS YOU"
         } else {
@@ -3372,6 +3383,16 @@ impl std::task::Wake for UiWake {
     }
 }
 
+/// Schedules, the worker's state, and recent runs, as the worker sees them.
+fn worker_schedules(socket: &std::path::Path) -> Result<crate::scheduling::Snapshot> {
+    let value = crate::server::shared(socket)?.call("schedule_snapshot", serde_json::json!({}))?;
+    Ok(crate::scheduling::Snapshot {
+        records: serde_json::from_value(value["records"].clone())?,
+        running: value["running"] == true,
+        runs: serde_json::from_value(value["runs"].clone())?,
+    })
+}
+
 /// Restores an exited conversation through the worker's `resume_agent`, which
 /// revalidates the exact entry and claims it once before launching.
 fn restore(socket: &std::path::Path, entry: &crate::history::Entry) -> Result<TerminalRef> {
@@ -3558,9 +3579,9 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                 })
                 .map_err(|e| e.to_string());
             let schedules_observed_at = Instant::now();
-            let schedules = crate::scheduling::snapshot()
+            let schedules = worker_schedules(&worker_tmux.socket)
                 .map(|snapshot| (schedules_observed_at, snapshot))
-                .map_err(|e| e.to_string());
+                .map_err(|e| format!("{e:#}"));
             let result = (result, schedules);
             match sender.try_send(result) {
                 Ok(()) => {
@@ -3697,9 +3718,10 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                             if let Some(manager) = &mut app.schedule_manager {
                                 manager.refresh(&app.schedules, observed_at);
                             }
+                            app.worker_error = None;
                             app.rebuild();
                         }
-                        Err(error) => app.error = error,
+                        Err(error) => app.worker_error = Some(error),
                     }
                     match result {
                         Ok((panes, unplaced, history, server)) => {

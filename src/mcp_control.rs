@@ -335,10 +335,14 @@ impl Control {
     }
 
     /// Supervised plugins and the owner's chooser.
+    fn is_owner(&self) -> bool {
+        self.supervised.as_ref().is_some_and(|check| check())
+            || self.owner.as_ref().is_some_and(|check| check())
+    }
+
     fn require_owner(&self, name: &str) -> Result<()> {
         ensure!(
-            self.supervised.as_ref().is_some_and(|check| check())
-                || self.owner.as_ref().is_some_and(|check| check()),
+            self.is_owner(),
             "{name} is only available to the chooser and plugins supervised by this worker"
         );
         Ok(())
@@ -1306,20 +1310,45 @@ impl Control {
                 let text = |key: &str| arguments[key].as_str();
                 crate::scheduling::preview(text("cron"), text("at"), text("timezone"))
             }
+            // The owner's view: every schedule, including personal hub
+            // reminders, whether the worker runs, and the newest runs.
+            "schedule_snapshot" => {
+                self.require_owner(name)?;
+                empty(&arguments)?;
+                let snapshot = crate::scheduling::snapshot()?;
+                Ok(
+                    json!({"records":snapshot.records,"running":snapshot.running,
+                    "runs":snapshot.runs}),
+                )
+            }
             "list_schedules" | "create_schedule" | "update_schedule" | "delete_schedule"
             | "enable_schedule" | "disable_schedule" | "run_schedule" | "schedule_history"
             | "scheduler_status" | "start_scheduler" | "stop_scheduler" => {
                 use crate::scheduling::{self, Command};
+                let owner = self.is_owner();
+                let mut arguments = arguments;
+                // The configuration a person confirmed; the change applies only
+                // while it is still current.
+                let expected: Option<scheduling::Schedule> = arguments
+                    .as_object_mut()
+                    .and_then(|args| args.remove("expected"))
+                    .map(serde_json::from_value)
+                    .transpose()?;
                 let hub_owned: std::collections::HashSet<String> = scheduling::snapshot()?
                     .records
                     .into_iter()
                     .filter(|record| record.schedule.hub.is_some())
                     .map(|record| record.schedule.id)
                     .collect();
+                // The owner may acknowledge a hub reminder's uncertain run, as
+                // the local CLI can; nothing else edits hub schedules here.
                 ensure!(
                     !arguments["id"]
                         .as_str()
-                        .is_some_and(|id| hub_owned.contains(id)),
+                        .is_some_and(|id| hub_owned.contains(id))
+                        || (owner
+                            && name == "enable_schedule"
+                            && arguments["acknowledge_uncertain"] == true),
                     "Managed personal hub schedules require task tools; owner uncertainty reconciliation is local CLI only"
                 );
                 ensure!(
@@ -1391,9 +1420,15 @@ impl Control {
                         }
                     }
                 };
-                let mut value = scheduling::request(self.host.socket(), command)?;
+                let mut value = match &expected {
+                    Some(expected) => {
+                        scheduling::request_confirmed(self.host.socket(), command, expected)?
+                    }
+                    None => scheduling::request(self.host.socket(), command)?,
+                };
                 // Personal task prompts never escape through generic worker schedule tools.
                 match name {
+                    _ if owner => (),
                     "list_schedules" => {
                         if let Some(records) = value.as_array_mut() {
                             records.retain(|record| record["schedule"]["hub"].is_null());

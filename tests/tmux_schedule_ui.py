@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Rendered cron/one-time chooser smoke; isolated state/socket, no workers or agent prompts.
+"""Rendered cron/one-time chooser smoke; isolated state/socket and owned worker, no schedule worker or agent prompts.
 
 Run against the integrated build: python3 tests/tmux_schedule_ui.py --binary PATH.
 """
 import argparse
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -12,6 +13,8 @@ import shlex
 import subprocess
 import tempfile
 import time
+
+import owned_worker
 
 
 def main():
@@ -62,13 +65,34 @@ def main():
                 key('BSpace')
             text(new)
 
-        def menu(index):
-            if not re.search(r'> (Edit schedule|Create schedule|History|Enable|Pause|Acknowledge|Delete|Run now|Start worker|Stop worker|Worker status|Back)', screen()):
-                key('Escape')
-            key('Home', *(['Down'] * index), 'Enter')
+        def record(identifier):
+            return next((r for r in schedule('list') if r['schedule']['id'] == identifier), None)
 
+        def editor():
+            return re.search(r'╭ (New schedule|Edit [^ ]+) ', screen())
+
+        def listed():
+            return 'Schedules ·' in screen() and not editor() and '?' not in screen().splitlines()[0]
+
+        def selected(identifier):
+            # The list has the saved schedule selected and shows its details.
+            return listed() and re.search(r'▌. ' + re.escape(identifier) + r'\b', screen())
+
+        def fields_to(label):
+            # Move through the editor's visible fields to one by its label.
+            for _ in range(10):
+                if re.search(r'▌\s*' + label + r'\b', screen()):
+                    return
+                key('Tab')
+            raise AssertionError('field ' + label + ' not reachable\n' + screen())
+
+        stack = contextlib.ExitStack()
         try:
             tmux('-f', '/dev/null', 'new-session', '-d', '-s', 'alpha', '-c', str(root), '-x', '100', '-y', '30')
+            # Schedules go through the owned worker, as in the app.
+            worker_config = root / 'worker.toml'
+            worker_config.write_text(f'[master]\nsocket = {socket!r}\n')
+            stack.enter_context(owned_worker.worker(binary, socket, worker_config, env, root / 'worker.log'))
             for identifier, project in [('alpha-job', 'alpha'), ('missing-job', 'missing')]:
                 schedule('add', '--id', identifier, '--cron', '0 9 * * *', '--provider', 'codex',
                          '--new', '--cwd', str(root), '--tmux-session', project,
@@ -95,107 +119,111 @@ def main():
             before = tmux('list-panes', '-a', '-F', '#{pane_id}')
             key('F8', 'x', 'R')
             assert tmux('list-panes', '-a', '-F', '#{pane_id}') == before
+            key('Escape')
             # The chooser's own project stays selectable even without agents.
             key('Tab')
             assert re.search(r'0\s+.*chooser', screen()), screen()
             key('Tab')
             assert re.search(r'0\s+.*missing', screen()), screen()
             key('Down', 'Enter')
-            wait(lambda: 'Edit schedule' in screen(), 'Enter did not open cron manager')
-            menu(2)
-            wait(lambda: '[]' in screen(), 'empty occurrence history not rendered')
-            menu(7)
-            assert 'Dispatch missing-job NOW' in screen(), screen()
+            wait(lambda: listed() and 'missing-job' in screen() and 'No runs yet' in screen(),
+                 'Enter did not open the schedule with its empty run history')
+            key('r')
+            wait(lambda: 'Run now?' in screen() and 'Sends the prompt for missing-job once now' in screen(),
+                 'run now did not ask first')
             key('Escape')  # Never approve dispatch.
-            menu(6)
+            key('d')
+            wait(lambda: 'Delete this schedule?' in screen(), 'delete did not ask first')
             schedule('update', '--id', 'missing-job', '--cron', '0 9 * * *', '--provider', 'codex',
                      '--new', '--cwd', str(root), '--tmux-session', 'missing',
                      '--prompt', 'EXTERNALLY EDITED NEVER DISPATCH')
             key('Enter')
             wait(lambda: 'Schedule changed since confirmation' in screen(), 'stale delete confirmation was not rejected')
-            assert any(r['schedule']['id'] == 'missing-job' for r in schedule('list'))
+            assert record('missing-job')
             key('Escape')
             key('Home', 's')
-            wait(lambda: '>ID:' in screen(), 'configured scheduling action did not open form')
+            wait(lambda: editor() and re.search(r'▌\s*Name', screen()), 'configured scheduling action did not open the form')
             text('created-ui')
-            key('Tab')
+            fields_to('When')
             replace('0 9 * * *', 'invalid')
-            key('Tab', 'Tab', 'Tab', 'Tab', 'Tab', 'Tab', 'Tab')
+            fields_to('Prompt')
             prompt = 'UI ONLY NEVER DISPATCH\n\tLiteral #{pane_id}; λ'
             subprocess.run(['tmux', '-S', socket, 'load-buffer', '-b', 'owned-cron-prompt', '-'],
                            env=env, input=prompt, text=True, check=True)
             tmux('paste-buffer', '-p', '-r', '-d', '-b', 'owned-cron-prompt', '-t', chooser)
             key('Enter')
             wait(lambda: 'Cron requires five fields' in screen(), 'validation error not visible')
-            assert not any(r['schedule']['id'] == 'created-ui' for r in schedule('list'))
-            key('Tab', 'Tab')  # Prompt -> ID -> cron
+            assert not record('created-ui')
+            fields_to('When')
             replace('invalid', '15 10 * * *')
             key('Enter')
-            wait(lambda: 'Edit schedule' in screen(), 'create did not complete')
-            records = schedule('list')
-            created = next(r for r in records if r['schedule']['id'] == 'created-ui')
+            wait(lambda: selected('created-ui') and 'Saved' in screen(), 'create did not complete')
+            created = record('created-ui')
             assert created['schedule']['tmux_session'] == 'alpha'
             assert created['schedule']['session_id'] is None
             assert created['schedule']['cron'] == '15 10 * * *'
             assert created['schedule']['prompt'] == prompt, 'Scheduling form changed literal pasted prompt'
-            menu(4)
-            wait(lambda: any(r['schedule']['id'] == 'created-ui' and not r['schedule']['enabled'] for r in schedule('list')), 'pause failed')
-            menu(0)
-            key('Tab')
+            key('p')
+            wait(lambda: not record('created-ui')['schedule']['enabled'], 'pause failed')
+            key('e')
+            wait(lambda: editor() and re.search(r'▌\s*When', screen()), 'edit did not open at the timing')
             replace('15 10 * * *', '30 11 * * *')
             key('Enter')
-            wait(lambda: 'Edit schedule' in screen(), 'edit did not complete')
-            edited = next(r for r in schedule('list') if r['schedule']['id'] == 'created-ui')
+            wait(lambda: listed() and 'Saved' in screen(), 'edit did not complete')
+            edited = record('created-ui')
             assert edited['schedule']['cron'] == '30 11 * * *' and not edited['schedule']['enabled']
             assert edited['created_minute'] == created['created_minute']
-            # Exact existing mode is explicit and remains paused; no agent is launched.
-            menu(0)
-            key('Tab', 'Tab', 'Tab')
-            replace('new', 'existing')
-            key('Tab')
+            # Resuming one exact conversation is explicit and remains paused; no agent is launched.
+            key('e')
+            fields_to('Conversation')
+            key('Right')
+            wait(lambda: 'Resume one conversation' in screen(), 'conversation choice did not change')
+            fields_to('Session ID')
             text('owned-exact-conversation')
             key('Enter')
-            wait(lambda: 'Edit schedule' in screen(), 'existing target edit did not complete')
-            existing = next(r for r in schedule('list') if r['schedule']['id'] == 'created-ui')
+            wait(lambda: listed() and 'Saved' in screen(), 'existing target edit did not complete')
+            existing = record('created-ui')
             assert existing['schedule']['session_id'] == 'owned-exact-conversation'
             assert not existing['schedule']['enabled'] and existing['last_outcome'] is None
             assert tmux('list-panes', '-a', '-F', '#{pane_id}') == before
             # Cancelled edits retain durable values.
-            menu(0)
-            key('Tab')
+            key('e')
             text('discard')
             key('Escape')
-            assert next(r for r in schedule('list') if r['schedule']['id'] == 'created-ui')['schedule']['cron'] == '30 11 * * *'
+            wait(listed, 'cancel did not return to the list')
+            assert record('created-ui')['schedule']['cron'] == '30 11 * * *'
             for height in (24, 12):
                 tmux('resize-window', '-t', chooser, '-x', '40', '-y', str(height))
-                menu(0)
-                key(*(['Tab'] * 8))
-                wait(lambda: '>Prompt:' in screen(), 'active input clipped in compact form')
-                assert 'cancel' in screen() and 'worker stopped' in screen(), screen()
+                key('e')
+                fields_to('Prompt')
+                assert 'back' in screen(), screen()
                 key('Escape')
-            menu(6)
-            assert 'Delete schedule created-ui?' in screen(), screen()
-            key('Escape')
-            assert any(r['schedule']['id'] == 'created-ui' for r in schedule('list'))
-            menu(6)
-            key('Enter')
-            wait(lambda: not any(r['schedule']['id'] == 'created-ui' for r in schedule('list')), 'delete failed')
-            assert schedule('history', '--id', 'created-ui') == []
-            # One-offs use the same nine fields and key flow, with no worker/dispatch.
             tmux('resize-window', '-t', chooser, '-x', '100', '-y', '30')
-            menu(1)
+            key('d')
+            wait(lambda: 'Delete this schedule?' in screen() and 'created-ui' in screen(), 'delete did not ask first')
+            key('Escape')
+            assert record('created-ui')
+            key('d', 'Enter')
+            wait(lambda: not record('created-ui'), 'delete failed')
+            assert schedule('history', '--id', 'created-ui') == []
+            # One-offs use the same fields and key flow, with no worker dispatch.
+            key('n')
+            wait(lambda: editor() and re.search(r'▌\s*Name', screen()), 'new schedule form did not open')
             text('once-ui')
-            key('Tab')
+            fields_to('When')
             fractional_at = 'at 2099-01-01T10:00:00.5+02:00'
             exact_at = 'at 2099-01-01T10:00:00+02:00'
-            replace('30 11 * * *', fractional_at)
+            replace('0 9 * * *', fractional_at)
+            fields_to('Prompt')
+            text('ONE-OFF UI ONLY NEVER DISPATCH')
             key('Enter')
             wait(lambda: 'whole seconds' in screen(), 'fractional one-off was not rejected')
-            assert not any(r['schedule']['id'] == 'once-ui' for r in schedule('list'))
+            assert not record('once-ui')
+            fields_to('When')
             replace(fractional_at, exact_at)
             key('Enter')
-            wait(lambda: 'Edit schedule' in screen(), 'one-off create did not complete')
-            once = next(r for r in schedule('list') if r['schedule']['id'] == 'once-ui')
+            wait(lambda: selected('once-ui') and 'Saved' in screen(), 'one-off create did not complete')
+            once = record('once-ui')
             assert once['schedule'].get('cron') is None
             assert once['schedule']['at'] == '2099-01-01T08:00:00Z'
             assert once['schedule']['enabled'] and once['last_claimed_at'] is None
@@ -205,44 +233,40 @@ def main():
             key('/')
             text('once-ui')
             key('Enter', 'Home', 'Down', 'Enter')
-            wait(lambda: 'Edit schedule' in screen(), 'one-off row did not open manager')
-            menu(4)
-            wait(lambda: any(r['schedule']['id'] == 'once-ui' and not r['schedule']['enabled']
-                             for r in schedule('list')), 'one-off pause failed')
-            menu(0)
-            key('Tab')
+            wait(lambda: listed() and 'once-ui' in screen(), 'one-off row did not open the schedules screen')
+            key('p')
+            wait(lambda: not record('once-ui')['schedule']['enabled'], 'one-off pause failed')
+            key('e')
             wait(lambda: 'at 2099-01-01T08:00:00Z' in screen(), 'edit lost one-off timing syntax')
             replace('at 2099-01-01T08:00:00Z', 'at 2099-02-01T09:00:00Z')
             key('Enter')
-            wait(lambda: 'Edit schedule' in screen(), 'one-off edit did not complete')
-            changed_once = next(r for r in schedule('list') if r['schedule']['id'] == 'once-ui')
+            wait(lambda: listed() and 'Saved' in screen(), 'one-off edit did not complete')
+            changed_once = record('once-ui')
             assert changed_once['schedule']['at'] == '2099-02-01T09:00:00Z'
             assert changed_once['schedule'].get('cron') is None
             assert not changed_once['schedule']['enabled']
             assert changed_once['created_minute'] == once['created_minute']
-            menu(0)
-            key('Tab')
+            key('e')
             replace('at 2099-02-01T09:00:00Z', 'at 2000-01-01T00:00:00Z')
             key('Enter')
             wait(lambda: 'future' in screen(), 'past changed one-off was not rejected')
-            assert next(r for r in schedule('list') if r['schedule']['id'] == 'once-ui') == changed_once
+            assert record('once-ui') == changed_once
             key('Escape')
-            menu(0)
-            key('Tab')
+            key('e')
             replace('at 2099-02-01T09:00:00Z', '0 12 * * *')
             key('Enter')
-            wait(lambda: 'Edit schedule' in screen(), 'one-off to cron conversion did not complete')
-            converted = next(r for r in schedule('list') if r['schedule']['id'] == 'once-ui')
+            wait(lambda: listed() and 'Saved' in screen(), 'one-off to cron conversion did not complete')
+            converted = record('once-ui')
             assert converted['schedule']['cron'] == '0 12 * * *'
             assert converted['schedule'].get('at') is None and not converted['schedule']['enabled']
-            menu(6)
-            key('Enter')
-            wait(lambda: not any(r['schedule']['id'] == 'once-ui' for r in schedule('list')), 'one-off cleanup failed')
+            key('d', 'Enter')
+            wait(lambda: not record('once-ui'), 'one-off cleanup failed')
             assert schedule('history', '--id', 'once-ui') == []
             assert tmux('list-panes', '-a', '-F', '#{pane_id}') == before
             assert schedule('status')['running'] is False
             print('PASS rendered cron/one-off projects, relative hints, Tab headers, safe row actions, create/validation/edit/pause/cancel/delete/history, timing conversion, failure atomicity and 40x24/40x12 forms; no dispatch')
         finally:
+            stack.close()
             subprocess.run(['tmux', '-S', socket, 'kill-server'], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
 
 

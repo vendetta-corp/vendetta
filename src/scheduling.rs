@@ -195,7 +195,7 @@ pub(crate) struct Snapshot {
 }
 
 /// A past occurrence, for display.
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct Run {
     pub id: String,
     pub started_ms: i64,
