@@ -11,6 +11,8 @@ Optional pieces build on the same agent discovery:
 - **Activity history** of live and exited conversations, with one-key restore.
 - **Desktop and phone notifications** (libnotify, ntfy).
 - **Telegram and Discord** messaging: a topic or channel per conversation.
+- **iOS and web apps**: every agent as a chat on your phone or desktop, with live
+  state, questions, voice, photos, tasks, and schedules.
 - **Native scheduling** of prompts, with cron or one-time dates.
 - **MCP control** for a Master agent that coordinates the others.
 - A **floating status panel** (Kitty/Hyprland) and **agent labels in tmux tabs**.
@@ -34,6 +36,7 @@ The chooser itself needs no service, network, or credentials.
 - [Scheduling](#scheduling)
 - [Master agent and MCP](#master-agent-and-mcp)
 - [Telegram and Discord](#telegram-and-discord)
+- [iOS and web apps](#ios-and-web-apps)
 - [Personal Hub](#personal-hub)
 - [Configuration](#configuration)
 - [How status is detected](#how-status-is-detected)
@@ -699,7 +702,9 @@ source-file -q ~/.local/share/muxscope/tmux-master.conf
 Messaging gives each conversation its own Telegram topic or Discord channel. The
 `muxscope-messaging` plugin runs inside the notification worker, so no separate
 daemon is needed. It handles all six providers, in tmux or in any other terminal.
-Only the configured owner can send input.
+Only the configured owner can send input. The same plugin serves the
+[iOS and web apps](#ios-and-web-apps); the commands and behavior below apply to
+them too.
 
 ```sh
 muxscope notify start
@@ -785,37 +790,6 @@ Discord layout and behavior:
   conversations, and text there goes to the Master.
 - After downtime, missed messages are recovered from channel history, in order.
 - Slash commands are typed as ordinary message text.
-
-### Native app
-
-The Muxscope iOS app shows Master and each project's conversations as a tree,
-with live state, questions, voice, photos, and push notifications. The plugin
-serves it on a loopback port; publish that port privately, for example on your
-tailnet:
-
-```toml
-[plugins.messaging.app]
-public_url = "wss://workstation.your-tailnet.ts.net:8743/v1"
-```
-
-```sh
-tailscale serve --bg --https=8743 http://127.0.0.1:8743
-muxscope-messaging app pair      # scan the QR in the app; the code works once
-muxscope-messaging app devices   # list paired devices
-muxscope-messaging app revoke ID # disconnect a device
-```
-
-Every connection needs a paired device token. Messages and media stay in the
-worker's memory; the app keeps its own history.
-
-### Web client
-
-The same port serves a desktop web client with the iOS app's features: open
-`https://workstation.your-tailnet.ts.net:8743/` and paste the link from
-`muxscope-messaging app pair`. `install.sh` builds it (with Bun) into
-`~/.local/share/muxscope/web`; `[plugins.messaging.app] web` points elsewhere.
-Each browser is its own paired device, keeps its history locally, and shows
-desktop notifications while its tab is in the background.
 
 ### Commands
 
@@ -943,6 +917,79 @@ retry.
 
 `worker.log` records each message's handling as `messaging_delivery` lines with IDs
 and fixed categories, never content. Bot chats are not end-to-end encrypted.
+
+## iOS and web apps
+
+The iOS app and the web client show Master and each project's agents as chats:
+live state, replies as they stream, questions as native cards, voice notes and
+read-aloud replies, photos and pages, a message queue for after the agent's
+turn, tasks, schedules, and search. Both talk to the messaging plugin over one
+private WebSocket, the same one for every client.
+
+<p align="center">
+  <img src="docs/images/ios-list.png" width="260" alt="iOS chat list with Master, projects, and agent states">
+  <img src="docs/images/ios-chat.png" width="260" alt="iOS chat with an agent's responses, its plan in the working bar, and a queue">
+  <img src="docs/images/ios-question.png" width="260" alt="iOS question card with recommended option">
+</p>
+
+![Web client with the chat list and an agent's running turn](docs/images/web-chat.png)
+
+![Web client tasks grouped by project](docs/images/web-tasks.png)
+
+### Connecting
+
+The plugin serves the app protocol on a loopback port. Publish that port
+privately, for example on your tailnet, and pair each device once:
+
+```toml
+[plugins.messaging.app]
+public_url = "wss://workstation.your-tailnet.ts.net:8743/v1"
+```
+
+```sh
+tailscale serve --bg --https=8743 http://127.0.0.1:8743
+muxscope-messaging app pair      # scan the QR in the app; the code works once
+muxscope-messaging app devices   # list paired devices
+muxscope-messaging app revoke ID # disconnect a device
+```
+
+Every connection needs a paired device token. Messages and media stay in the
+worker's memory; each device keeps its own history.
+
+### Web client
+
+The same port serves the web client: open
+`https://workstation.your-tailnet.ts.net:8743/` and paste the link from
+`muxscope-messaging app pair`. `install.sh` builds it (with Bun) into
+`~/.local/share/muxscope/web`; `[plugins.messaging.app] web` points elsewhere.
+Each browser is its own paired device and shows desktop notifications while its
+tab is in the background.
+
+### iOS app
+
+The app lives in `ios/`: a SwiftUI app and `MuxscopeKit`, its protocol state.
+CI builds an unsigned IPA for every push that touches it; sign it on the device
+(for example with Feather) or build one yourself on a Mac:
+
+```sh
+cd ios
+make project                                   # regenerate the Xcode project (XcodeGen)
+make mobile-build-ipa IPA_OUTPUT=$PWD/Muxscope.ipa
+```
+
+### One protocol
+
+[docs/app-protocol.md](docs/app-protocol.md) describes the protocol. The server
+does the work clients would otherwise repeat: it cleans titles, turns question
+menus and todo lists into data, splits a running turn into responses, marks
+buttons, extracts links and the prose to read aloud, sorts history, checks
+schedule times, expands @-mentions, and tells clients which transcript history
+repeats a live message. The clients only render.
+
+The message types are Rust structs in `plugins/messaging/src/app_wire.rs`;
+typeshare generates `web/src/kit/wire.ts` and the iOS kit's `Wire.swift` from
+them. `fixtures/app/` holds frame sequences the server builds, with the state a
+client must reach; both clients' tests replay them.
 
 ## Personal Hub
 
@@ -1125,6 +1172,8 @@ cargo build --release --locked
 python3 tests/tmux_smoke.py      # and the other tests/tmux_*.py suites
 python3 tests/hostless_mcp.py    # agents in a plain terminal, no tmux server
 cd web && bun run test && bun run e2e   # web client, against its mock endpoint
+swift test --package-path ios/Packages/MuxscopeKit   # iOS protocol state
+UPDATE_WIRE=1 cargo test -p muxscope-messaging wire_types fixtures   # regenerate client types and fixtures
 ```
 
 The terminal tests run on isolated tmux servers and state directories with
