@@ -290,6 +290,9 @@ final class AppModel {
                 } else {
                     toast = Toast(text: message, isError: true)
                 }
+            case .result(let result) where result.request.hasPrefix(Self.fetchPrefix):
+                // The server no longer holds this attachment.
+                failFetch(String(result.request.dropFirst(Self.fetchPrefix.count)))
             case .result(let result):
                 let message = result.message ?? "Request failed"
                 settle(
@@ -584,7 +587,8 @@ final class AppModel {
             let first = blobWaiters[id] == nil
             blobWaiters[id, default: []].append(continuation)
             if first {
-                let task = send(["type": "fetch", "blob": .string(id)])
+                // The request ID names the blob, so a refusal fails only its own fetch.
+                let task = send(["type": "fetch", "blob": .string(id), "request": .string(Self.fetchPrefix + id)])
                 Task { [weak self] in
                     if await task.value == false {
                         self?.failFetch(id)
@@ -599,6 +603,7 @@ final class AppModel {
     }
 
     static let fetchTimeout: UInt64 = 20_000_000_000
+    static let fetchPrefix = "fetch:"
 
     private func failFetch(_ id: String) {
         blobWaiters.removeValue(forKey: id)?.forEach { $0.resume(returning: nil) }
