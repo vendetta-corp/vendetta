@@ -8,7 +8,7 @@ import { arrange } from "../kit/support";
 import { countIn } from "../kit/tasks";
 import { store, useApp } from "../model/store";
 import { Button, type Confirmation, ConfirmDialog, Empty } from "./common";
-import { HistoryRow, NewAgentDialog, TopicRow, resumeConfirmation, stopConfirmation } from "./Sidebar";
+import { HistoryRow, NewAgentDialog, TopicRow, resumeConfirmation } from "./Sidebar";
 
 export function Project({ project }: { project: string }) {
   const state = useApp((s) => s.state);
@@ -31,7 +31,7 @@ export function Project({ project }: { project: string }) {
   const pinned = pins.projects.includes(project);
   const selected = route.kind === "topic" ? route.topic : undefined;
   const row = (topic: (typeof topics)[number]) => (
-    <TopicRow key={topic.id} topic={topic} title={topicTitle(topic, project)} pinned={pins.chats.includes(topic.id)} selected={selected === topic.id} onStop={(t) => setConfirm(stopConfirmation(t))} query="" />
+    <TopicRow key={topic.id} topic={topic} title={topicTitle(topic, project)} pinned={pins.chats.includes(topic.id)} selected={selected === topic.id} onConfirm={setConfirm} query="" />
   );
   return (
     <main className="screen screen--project" aria-label={project}>
