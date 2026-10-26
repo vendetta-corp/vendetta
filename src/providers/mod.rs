@@ -318,9 +318,17 @@ pub(crate) fn is_user_input(provider: Provider, value: &Value) -> bool {
     }
 }
 
-/// An API error the agent's turn may be continued past; shown only after the last try.
+/// An API error the agent's turn may be continued past.
 pub(crate) fn is_transient_error(provider: Provider, value: &Value) -> bool {
     provider == Provider::Claude && claude::transient_error(value)
+}
+
+/// Muxscope's own prompt continuing a turn past a transient error.
+pub(crate) fn is_continuation(provider: Provider, value: &Value) -> bool {
+    provider == Provider::Claude
+        && claude::root(value)
+        && value["type"] == "user"
+        && claude::continuation(value)
 }
 
 /// The content of the user record that may carry a scheduled-reminder key.
