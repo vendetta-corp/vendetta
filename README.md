@@ -220,8 +220,9 @@ stay live and searchable. `?` shows the legend.
 | Alt+arrows, V | Scroll the preview / follow its cursor again |
 | + / - / Space | Expand all / collapse all / toggle branch |
 | O / r | Cycle sort / reverse |
-| t / T / Ctrl+t | Tag row / tag visible / clear tags |
+| t / T / Ctrl+t | Select (tag) rows for X or S / tag visible / clear tags |
 | x / X | Close selected / tagged after a confirmation listing everything affected; on an exited row, delete it from history |
+| S | Stop the selected or tagged agents; conversations stay restorable |
 | R | Rename session, tab, or pane title |
 | b | Open tmux's native chooser |
 | Alt+Shift+A | Select the Master agent |

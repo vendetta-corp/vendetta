@@ -58,6 +58,7 @@ actions! {
     ClearTags: "Clear tags" => ["Ctrl+t"],
     Close: "Close tree selection / delete exited history" => ["x"],
     CloseTagged: "Close selected / tagged: tagged" => ["X"],
+    Stop: "Stop the selected or tagged agents; conversations stay restorable" => ["S"],
     Rename: "Rename session, tab, or pane title" => ["R"],
     Native: "Open native tmux chooser" => ["b"],
     Quit: "Close chooser / return from help" => ["q"],
@@ -226,6 +227,15 @@ impl<'de> Deserialize<'de> for Keys {
         {
             keys.bindings.insert(Action::Calendar, Vec::new());
         }
+        if !overrides.bindings.contains_key(&Action::Stop)
+            && overrides
+                .bindings
+                .values()
+                .flatten()
+                .any(|value| parse(value).ok() == parse("S").ok())
+        {
+            keys.bindings.insert(Action::Stop, Vec::new());
+        }
         if !overrides.bindings.contains_key(&Action::FocusMaster)
             && overrides
                 .bindings
@@ -381,7 +391,16 @@ impl Keys {
             ),
             (
                 "Manage",
-                &[Tag, TagAll, ClearTags, Close, CloseTagged, Rename, Native],
+                &[
+                    Tag,
+                    TagAll,
+                    ClearTags,
+                    Close,
+                    CloseTagged,
+                    Stop,
+                    Rename,
+                    Native,
+                ],
             ),
             ("General", &[Cancel, Backspace, Help, Quit, Abort]),
         ];
@@ -512,6 +531,13 @@ mod tests {
                 "{description}"
             );
         }
+    }
+
+    #[test]
+    fn stop_default_yields_to_an_existing_custom_s() {
+        let legacy: Keys = toml::from_str("down = ['S']").unwrap();
+        assert_eq!(legacy.label(Action::Stop), "");
+        assert_eq!(Keys::default().label(Action::Stop), "S");
     }
 
     #[test]
