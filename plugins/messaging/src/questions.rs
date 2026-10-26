@@ -218,6 +218,97 @@ impl Draft {
         Ok((text, json!({ "inline_keyboard": rows })))
     }
 
+    /// The current page as a native card, with the same buttons as `render`.
+    pub(crate) fn card(&self) -> Result<crate::app_wire::Question> {
+        use crate::app_wire::{Button, Question, QuestionOption, button_role};
+        let button = |text: &str, action: &str, option: Option<usize>| -> Result<Button> {
+            let data = self.button(text.into(), action, option)?["callback_data"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned();
+            Ok(Button {
+                text: text.into(),
+                role: button_role(text, &data),
+                data,
+            })
+        };
+        let cancel = button("Cancel", "cancel", None)?;
+        if self.page == self.selections.len() {
+            let mut prompt = String::new();
+            self.render_answers(&mut prompt);
+            return Ok(Question {
+                step: None,
+                steps: None,
+                review: true,
+                prompt: prompt.trim().to_owned(),
+                multi: false,
+                freeform: false,
+                options: Vec::new(),
+                actions: vec![
+                    button("Back", "back", None)?,
+                    button("Submit", "submit", None)?,
+                    cancel,
+                ],
+                extras: Vec::new(),
+                submits_on_pick: false,
+            });
+        }
+        let item = &self.question.questions[self.page];
+        let selection = &self.selections[self.page];
+        let prompt = match &item.header {
+            Some(header) => format!("{header}\n{}", item.question),
+            None => item.question.clone(),
+        };
+        let mut options = Vec::new();
+        for (index, option) in item.options.iter().enumerate() {
+            let detail: Vec<&str> = [&option.description, &option.preview]
+                .into_iter()
+                .flatten()
+                .map(String::as_str)
+                .collect();
+            options.push(QuestionOption {
+                number: index as u32 + 1,
+                label: option.label.clone(),
+                detail: (!detail.is_empty()).then(|| detail.join("\n")),
+                recommended: item.recommended == Some(index),
+                selected: selection.options[index],
+                data: button(&(index + 1).to_string(), "pick", Some(index))?.data,
+            });
+        }
+        let mut actions = Vec::new();
+        if item.custom {
+            actions.push(button("Other / custom", "custom", None)?);
+        }
+        if self.notes {
+            actions.push(button("Add / edit note", "note", None)?);
+        }
+        if item.multi {
+            actions.push(button("Done", "done", None)?);
+        }
+        if self.page > 0 {
+            actions.push(button("Back", "back", None)?);
+        }
+        actions.push(cancel);
+        let mut extras = String::new();
+        Self::render_extra(&mut extras, selection);
+        Ok(Question {
+            step: Some(self.page as u32 + 1),
+            steps: Some(self.selections.len() as u32),
+            review: false,
+            prompt: prompt.trim().to_owned(),
+            multi: item.multi,
+            freeform: item.options.is_empty(),
+            options,
+            actions,
+            extras: extras
+                .lines()
+                .filter(|line| !line.is_empty())
+                .map(str::to_owned)
+                .collect(),
+            submits_on_pick: !item.multi && self.selections.len() == 1,
+        })
+    }
+
     fn render_extra(text: &mut String, selection: &Selection) {
         if let Some(custom) = &selection.custom {
             text.push_str("\nCustom answer: ");

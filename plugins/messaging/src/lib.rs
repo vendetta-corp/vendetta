@@ -6,6 +6,7 @@ mod app;
 mod app_devices;
 mod app_server;
 mod app_web;
+mod app_wire;
 mod backend;
 pub mod config;
 mod discord;
@@ -38,6 +39,8 @@ pub(crate) struct StyledText {
     text: String,
     bold: Vec<(usize, usize)>,
     units: usize,
+    /// The same todo list as data, for transports that draw it natively.
+    plan: Option<app_wire::Plan>,
 }
 
 impl StyledText {
@@ -488,6 +491,10 @@ pub(crate) trait Transport: Send {
     /// Whether renaming a topic leaves its place in the owner's list alone.
     /// Where a rename bumps the topic, an exited agent keeps a stale idle title.
     fn silent_renames(&self) -> bool {
+        false
+    }
+    /// Whether question menus also carry a structured card for native display.
+    fn question_cards(&self) -> bool {
         false
     }
     /// Optional native status presentation. Ordinary transports retain topic titles.

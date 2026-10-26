@@ -4,7 +4,9 @@
 //! through a bounded, resumable event log.
 use crate::{
     Destination, Format, HistoryCursor, InputOutcome, RemoteDocument, RemotePhoto, RemoteVoice,
-    RenameOutcome, Rendered, StyledText, Transport, inbox::Inbox,
+    RenameOutcome, Rendered, StyledText, Transport,
+    app_wire::{self as wire, Kind, Sender, TextFormat},
+    inbox::Inbox,
 };
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -43,33 +45,7 @@ const POLL_WAIT: Duration = Duration::from_millis(400);
 #[cfg(test)]
 const POLL_WAIT: Duration = Duration::from_millis(5);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum TopicState {
-    Approval,
-    Question,
-    Running,
-    Idle,
-    Unknown,
-    Exited,
-}
-
-/// The router's leading status symbol, split from the display name.
-pub(crate) fn parse_name(name: &str) -> (TopicState, &str) {
-    let Some((symbol, rest)) = name.split_once(' ') else {
-        return (TopicState::Unknown, name);
-    };
-    let state = match symbol {
-        "⚠" => TopicState::Approval,
-        "?" => TopicState::Question,
-        "▶" => TopicState::Running,
-        "✓" => TopicState::Idle,
-        "○" => TopicState::Unknown,
-        "■" => TopicState::Exited,
-        _ => return (TopicState::Unknown, name),
-    };
-    (state, rest)
-}
+pub(crate) use crate::app_wire::{TopicState, parse_name};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -154,7 +130,7 @@ pub(crate) struct State {
     pub events: VecDeque<(u64, Arc<String>)>,
     event_bytes: usize,
     persisted: Persisted,
-    pub messages: HashMap<Option<String>, VecDeque<Value>>,
+    pub messages: HashMap<Option<String>, VecDeque<wire::Message>>,
     pub blobs: BTreeMap<String, Blob>,
     blob_order: VecDeque<String>,
     blob_bytes: usize,
@@ -314,67 +290,107 @@ impl State {
         )
     }
 
-    pub(crate) fn topic_json(&self, topic: &TopicMeta) -> Value {
+    pub(crate) fn wire_topic(&self, topic: &TopicMeta) -> wire::Topic {
         let (state, name) = parse_name(&topic.name);
-        json!({
-            "id": topic.id, "name": name, "state": state, "group": topic.group,
-            "master": name == "Master", "deleted": topic.deleted, "read": topic.read.to_string(),
-            "created_ms": topic.created_ms,
-        })
+        let project = topic
+            .group
+            .as_ref()
+            .and_then(|group| self.persisted.groups.get(group));
+        wire::Topic {
+            id: topic.id.clone(),
+            title: wire::clean_title(name, project.map(String::as_str)),
+            state,
+            group: topic.group.clone(),
+            master: name == "Master",
+            read: topic.read.to_string(),
+            created_ms: topic.created_ms,
+        }
     }
 
-    pub(crate) fn snapshot(&self) -> Value {
-        let topics: Vec<Value> = self
-            .persisted
-            .topics
-            .values()
-            .filter(|topic| !topic.deleted)
-            .map(|topic| self.topic_json(topic))
-            .collect();
-        let groups: Vec<Value> = self
-            .persisted
-            .groups
-            .iter()
-            .map(|(id, name)| json!({"id": id, "name": name}))
-            .collect();
-        let messages: Vec<&Value> = self
-            .messages
-            .values()
-            .flat_map(|messages| {
-                messages
-                    .iter()
-                    .skip(messages.len().saturating_sub(SNAPSHOT_MESSAGES))
-            })
-            .collect();
-        let queues: Vec<Value> = self
-            .queues
-            .keys()
-            .map(|topic| self.queue_json(topic))
-            .collect();
-        json!({
-            "type": "snapshot", "epoch": self.epoch, "seq": self.seq,
-            "groups": groups, "topics": topics, "messages": messages,
-            "root_read": self.persisted.root_read.to_string(), "queues": queues,
-        })
+    fn emit_topic(&mut self, topic: &TopicMeta) {
+        let topic = self.wire_topic(topic);
+        self.emit(json!({"type": "topic", "topic": topic}));
     }
 
+    pub(crate) fn snapshot(&self, device: &str, features: wire::Features) -> wire::Snapshot {
+        wire::Snapshot {
+            epoch: self.epoch.clone(),
+            seq: self.seq,
+            device: device.to_owned(),
+            features,
+            groups: self
+                .persisted
+                .groups
+                .iter()
+                .map(|(id, name)| wire::Group {
+                    id: id.clone(),
+                    name: name.clone(),
+                })
+                .collect(),
+            topics: self
+                .persisted
+                .topics
+                .values()
+                .filter(|topic| !topic.deleted)
+                .map(|topic| self.wire_topic(topic))
+                .collect(),
+            messages: self
+                .messages
+                .values()
+                .flat_map(|messages| {
+                    messages
+                        .iter()
+                        .skip(messages.len().saturating_sub(SNAPSHOT_MESSAGES))
+                        .cloned()
+                })
+                .collect(),
+            root_read: self.persisted.root_read.to_string(),
+            queues: self.queues.keys().map(|topic| self.queue(topic)).collect(),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn snapshot_json(&self) -> Value {
+        wire::frame(
+            "snapshot",
+            &self.snapshot("device", wire::Features::default()),
+        )
+    }
+
+    #[cfg(test)]
     pub(crate) fn queue_json(&self, topic: &str) -> Value {
-        let items: Vec<Value> = self
-            .queues
-            .get(topic)
-            .into_iter()
-            .flatten()
-            .map(|item| json!({"id": item.id.to_string(), "text": item.text}))
-            .collect();
-        json!({
-            "type": "queue", "topic": topic, "items": items,
-            "sending": self.flights.get(topic).map(|flight| flight.item.to_string()),
-            "paused": self.paused.contains(topic),
-        })
+        wire::frame("queue", &self.queue(topic))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn message_json(&self, topic: &Option<String>, id: &str) -> Option<Value> {
+        self.message(topic, id)
+            .map(|message| serde_json::to_value(message).unwrap())
+    }
+
+    pub(crate) fn queue(&self, topic: &str) -> wire::Queue {
+        wire::Queue {
+            topic: topic.to_owned(),
+            items: self
+                .queues
+                .get(topic)
+                .into_iter()
+                .flatten()
+                .map(|item| wire::QueueItem {
+                    id: item.id.to_string(),
+                    text: item.text.clone(),
+                })
+                .collect(),
+            sending: self
+                .flights
+                .get(topic)
+                .map(|flight| flight.item.to_string()),
+            paused: self.paused.contains(topic),
+        }
     }
 
     fn emit_queue(&mut self, topic: &str) {
-        let event = self.queue_json(topic);
+        let event = wire::frame("queue", &self.queue(topic));
         self.emit(event);
     }
 
@@ -537,6 +553,10 @@ impl State {
         Some(update.destination.thread.clone())
     }
 
+    pub(crate) fn group(&self, id: &str) -> Option<&str> {
+        self.persisted.groups.get(id).map(String::as_str)
+    }
+
     pub(crate) fn topic(&self, id: &str) -> Option<&TopicMeta> {
         self.persisted.topics.get(id).filter(|topic| !topic.deleted)
     }
@@ -557,20 +577,20 @@ impl State {
         }
     }
 
-    pub(crate) fn message(&self, topic: &Option<String>, id: &str) -> Option<&Value> {
+    pub(crate) fn message(&self, topic: &Option<String>, id: &str) -> Option<&wire::Message> {
         self.messages
             .get(topic)?
             .iter()
             .rev()
-            .find(|message| message["id"] == id)
+            .find(|message| message.id == id)
     }
 
-    fn message_mut(&mut self, topic: &Option<String>, id: &str) -> Option<&mut Value> {
+    fn message_mut(&mut self, topic: &Option<String>, id: &str) -> Option<&mut wire::Message> {
         self.messages
             .get_mut(topic)?
             .iter_mut()
             .rev()
-            .find(|message| message["id"] == id)
+            .find(|message| message.id == id)
     }
 
     /// An ID this hub could have minted, in this process or an earlier one.
@@ -583,23 +603,28 @@ impl State {
     }
 
     /// Stores a message without announcing it; the caller emits the change.
-    fn push_quiet(&mut self, message: Value) {
-        let topic = message["topic"].as_str().map(str::to_owned);
-        let messages = self.messages.entry(topic).or_default();
+    fn push_quiet(&mut self, message: wire::Message) {
+        let messages = self.messages.entry(message.topic.clone()).or_default();
         messages.push_back(message);
         while messages.len() > MAX_TOPIC_MESSAGES {
             messages.pop_front();
         }
     }
 
-    pub(crate) fn push_message(&mut self, message: Value) {
-        let topic = message["topic"].as_str().map(str::to_owned);
-        let messages = self.messages.entry(topic).or_default();
-        messages.push_back(message.clone());
-        while messages.len() > MAX_TOPIC_MESSAGES {
-            messages.pop_front();
-        }
+    pub(crate) fn push_message(&mut self, mut message: wire::Message) {
+        message.derive();
+        self.push_quiet(message.clone());
         self.emit(json!({"type": "message", "message": message}));
+    }
+
+    /// Announces a stored message's new content.
+    fn emit_edit(&mut self, topic: &Option<String>, id: &str) {
+        let Some(message) = self.message_mut(topic, id) else {
+            return;
+        };
+        message.derive();
+        let message = message.clone();
+        self.emit(json!({"type": "edit", "message": message}));
     }
 
     pub(crate) fn add_blob(&mut self, id: String, blob: Blob) -> Result<()> {
@@ -667,11 +692,8 @@ impl State {
                 messages
                     .iter()
                     .filter(|message| {
-                        message["from"] != "owner"
-                            && message["id"]
-                                .as_str()
-                                .and_then(|id| id.parse::<u64>().ok())
-                                .is_some_and(|id| id > read)
+                        message.from != Sender::Owner
+                            && message.id.parse::<u64>().is_ok_and(|id| id > read)
                     })
                     .count()
             })
@@ -747,8 +769,15 @@ impl App {
         let mut state = self.hub.lock();
         let topic = Self::check(&state, destination)?;
         let id = state.next_id().to_string();
-        let mut body = content(&message.payload)?;
-        let mut blobs = Vec::new();
+        let mut body = wire::Message::new(
+            id.clone(),
+            topic.clone(),
+            Sender::Agent,
+            crate::app_devices::now_ms(),
+            Kind::Text,
+            String::new(),
+        );
+        content(&message.payload)?.apply(&mut body);
         for (index, path) in message.payload["pages"]
             .as_array()
             .into_iter()
@@ -774,17 +803,16 @@ impl App {
                     duration: None,
                 },
             )?;
-            blobs.push(
-                json!({"id": blob, "mime": "text/html", "size": size, "file_name": page.name}),
-            );
+            body.blobs.push(wire::BlobRef {
+                id: blob,
+                mime: "text/html".into(),
+                size: size as u32,
+                width: None,
+                height: None,
+                file_name: Some(page.name),
+                duration: None,
+            });
         }
-        if !blobs.is_empty() {
-            body["blobs"] = Value::Array(blobs);
-        }
-        body["id"] = json!(id);
-        body["topic"] = json!(topic);
-        body["from"] = json!("agent");
-        body["ts"] = json!(crate::app_devices::now_ms());
         notify(&mut state, &body);
         state.push_message(body);
         drop(state);
@@ -857,20 +885,55 @@ fn read_page(path: &Path, directory: &Path) -> Option<Page> {
     Some(Page { name, bytes })
 }
 
-/// Normalize a rendered payload, including router-injected buttons.
-fn content(payload: &Value) -> Result<Value> {
-    let mut body = json!({
-        "kind": "text",
-        "text": payload["text"].as_str().context("App message without text")?,
-        "format": payload["format"].as_str().unwrap_or("plain"),
-    });
-    for key in ["bold", "footer"] {
-        if let Some(value) = payload.get(key) {
-            body[key] = value.clone();
-        }
+/// A rendered payload's content, including router-injected buttons.
+struct Content {
+    text: String,
+    format: TextFormat,
+    bold: Vec<[u32; 2]>,
+    responses: Vec<String>,
+    plan: Option<wire::Plan>,
+    footer: Option<wire::Styled>,
+    buttons: Vec<Vec<wire::Button>>,
+    question: Option<wire::Question>,
+}
+
+impl Content {
+    /// Replaces the message's content; like a platform text edit, content
+    /// without buttons removes them.
+    fn apply(self, message: &mut wire::Message) {
+        message.text = self.text;
+        message.format = self.format;
+        message.bold = self.bold;
+        message.responses = self.responses;
+        message.plan = self.plan;
+        message.footer = self.footer;
+        message.buttons = self.buttons;
+        message.question = self.question;
     }
+}
+
+fn content(payload: &Value) -> Result<Content> {
+    let mut text = payload["text"]
+        .as_str()
+        .context("App message without text")?
+        .to_owned();
+    let format = match payload["format"].as_str().unwrap_or("plain") {
+        "plain" => TextFormat::Plain,
+        "markdown" => TextFormat::Markdown,
+        "question" => TextFormat::Question,
+        "progress" => TextFormat::Progress,
+        "styled" => TextFormat::Styled,
+        _ => bail!("Unknown app message format"),
+    };
+    // Each response of a running turn shows as its own message.
+    let responses = if format == TextFormat::Progress && text.contains('\u{2029}') {
+        wire::responses(&std::mem::take(&mut text))
+    } else {
+        Vec::new()
+    };
+    let parse = |key: &str| -> Result<Option<Value>> { Ok(payload.get(key).cloned()) };
+    let mut buttons = Vec::new();
     if let Some(rows) = payload["reply_markup"]["inline_keyboard"].as_array() {
-        let mut buttons = Vec::new();
         let mut count = 0;
         for row in rows {
             let mut out = Vec::new();
@@ -883,23 +946,48 @@ fn content(payload: &Value) -> Result<Value> {
                     !text.is_empty() && text.len() <= 256 && !data.is_empty() && data.len() <= 128,
                     "Invalid app button"
                 );
-                out.push(json!({"text": text, "data": data}));
+                out.push(wire::Button {
+                    text: text.into(),
+                    data: data.into(),
+                    role: wire::button_role(text, data),
+                });
                 count += 1;
             }
-            buttons.push(Value::Array(out));
+            buttons.push(out);
         }
         ensure!(count <= MAX_BUTTONS, "Too many app buttons");
-        body["buttons"] = Value::Array(buttons);
     }
-    Ok(body)
+    Ok(Content {
+        text,
+        format,
+        bold: parse("bold")?
+            .map(serde_json::from_value)
+            .transpose()
+            .context("Invalid bold ranges")?
+            .unwrap_or_default(),
+        responses,
+        plan: parse("plan")?
+            .map(serde_json::from_value)
+            .transpose()
+            .context("Invalid plan")?,
+        footer: parse("footer")?
+            .map(serde_json::from_value)
+            .transpose()
+            .context("Invalid footer")?,
+        buttons,
+        question: parse("question")?
+            .map(serde_json::from_value)
+            .transpose()
+            .context("Invalid question card")?,
+    })
 }
 
 /// Queue a push notification for an agent message when no device is looking.
-fn notify(state: &mut State, message: &Value) {
+fn notify(state: &mut State, message: &wire::Message) {
     let Some(push) = state.push.clone() else {
         return;
     };
-    let topic = message["topic"].as_str().map(str::to_owned);
+    let topic = message.topic.clone();
     if state
         .foreground
         .values()
@@ -911,12 +999,13 @@ fn notify(state: &mut State, message: &Value) {
         Some(meta) => parse_name(&meta.name).1.to_owned(),
         None => "Muxscope".into(),
     };
-    let body = match message["kind"].as_str() {
-        Some("image") => "Image".to_owned(),
-        Some("audio") => "Voice reply".to_owned(),
-        _ => message["text"].as_str().unwrap_or_default().to_owned(),
+    let body = match message.kind {
+        Kind::Image => "Image".to_owned(),
+        Kind::Audio => "Voice reply".to_owned(),
+        _ if !message.responses.is_empty() => message.responses.join("\n\n"),
+        _ => message.text.clone(),
     };
-    let question = message["format"] == "question" || message.get("buttons").is_some();
+    let question = message.format == TextFormat::Question || message.has_buttons();
     let _ = push.try_send(crate::apns::Notice {
         title,
         body,
@@ -1049,6 +1138,10 @@ impl Transport for App {
         true
     }
 
+    fn question_cards(&self) -> bool {
+        true
+    }
+
     fn account(&self) -> &str {
         ACCOUNT
     }
@@ -1124,16 +1217,16 @@ impl Transport for App {
         let mut state = self.hub.lock();
         let topic = Self::check(&state, destination)?;
         let outcome = match outcome {
-            InputOutcome::Accepted => "accepted",
-            InputOutcome::Rejected => "rejected",
+            InputOutcome::Accepted => wire::Outcome::Accepted,
+            InputOutcome::Rejected => wire::Outcome::Rejected,
         };
         let message = state
             .message_mut(&topic, message_id)
             .context("Unknown app input message")?;
-        message["outcome"] = json!(outcome);
+        message.outcome = Some(outcome);
         state
             .emit(json!({"type": "outcome", "topic": topic, "id": message_id, "outcome": outcome}));
-        if outcome == "rejected"
+        if outcome == wire::Outcome::Rejected
             && let Some(topic) = &topic
             && state
                 .flights
@@ -1192,8 +1285,7 @@ impl Transport for App {
         };
         state.persisted.topics.insert(id.clone(), topic.clone());
         state.save()?;
-        let value = state.topic_json(&topic);
-        state.emit(json!({"type": "topic", "topic": value}));
+        state.emit_topic(&topic);
         drop(state);
         self.hub.changed.notify_all();
         Ok(Destination {
@@ -1218,15 +1310,19 @@ impl Transport for App {
             return Err(error);
         }
         let previous_state = previous.map(|previous| parse_name(&previous.name).0);
-        let value = state.topic_json(&meta);
-        state.emit(json!({"type": "topic", "topic": value}));
+        state.emit_topic(&meta);
         let (current, _) = parse_name(name);
         state.observe_state(&topic, current);
         if current == TopicState::Approval && previous_state != Some(TopicState::Approval) {
-            let notice = json!({
-                "topic": topic, "kind": "text", "format": "plain", "from": "agent",
-                "text": "Approval required. Review it in the provider terminal; the app cannot approve.",
-            });
+            let notice = wire::Message::new(
+                String::new(),
+                Some(topic.clone()),
+                Sender::Agent,
+                crate::app_devices::now_ms(),
+                Kind::Text,
+                "Approval required. Review it in the provider terminal; the app cannot approve."
+                    .into(),
+            );
             notify(&mut state, &notice);
         }
         drop(state);
@@ -1299,12 +1395,13 @@ impl Transport for App {
     }
 
     fn render_progress_footer(&self, text: &str, footer: &StyledText) -> Result<Vec<Rendered>> {
-        Ok(vec![Rendered {
-            payload: json!({
-                "text": crate::utf16_tail(text, PROGRESS_UNITS), "format": "progress",
-                "footer": styled(footer),
-            }),
-        }])
+        let mut payload =
+            json!({"text": crate::utf16_tail(text, PROGRESS_UNITS), "format": "progress"});
+        match &footer.plan {
+            Some(plan) => payload["plan"] = serde_json::to_value(plan)?,
+            None => payload["footer"] = styled(footer),
+        }
+        Ok(vec![Rendered { payload }])
     }
 
     fn send(&mut self, destination: &Destination, message: &Rendered) -> Result<()> {
@@ -1328,30 +1425,25 @@ impl Transport for App {
             // Messages live in memory, but the router's receipts survive restarts:
             // an edit re-creates the message this hub issued under the same ID.
             let id = state.issued(message_id).context("Unknown app message")?;
-            state.push_quiet(json!({
-                "id": message_id, "topic": topic, "from": "agent",
-                "ts": (id / 1000) as i64, "kind": "text", "text": "", "format": "plain",
-            }));
+            state.push_quiet(wire::Message::new(
+                message_id.into(),
+                topic.clone(),
+                Sender::Agent,
+                (id / 1000) as i64,
+                Kind::Text,
+                String::new(),
+            ));
         }
         let current = state
             .message_mut(&topic, message_id)
             .context("Unknown app message")?;
         ensure!(
-            current["from"] == "agent",
+            current.from == Sender::Agent,
             "Only agent messages can be edited"
         );
-        // Like a platform text edit, a payload without buttons removes them.
-        for key in ["text", "format", "bold", "footer", "buttons"] {
-            match body.get(key) {
-                Some(value) => current[key] = value.clone(),
-                None => {
-                    current.as_object_mut().expect("message").remove(key);
-                }
-            }
-        }
-        current["edited"] = json!(crate::app_devices::now_ms());
-        let message = current.clone();
-        state.emit(json!({"type": "edit", "message": message}));
+        body.apply(current);
+        current.edited = Some(crate::app_devices::now_ms());
+        state.emit_edit(&topic, message_id);
         drop(state);
         self.hub.changed.notify_all();
         Ok(())
@@ -1368,12 +1460,8 @@ impl Transport for App {
             self.hub.changed.notify_all();
             return Ok(());
         };
-        if current
-            .as_object_mut()
-            .expect("message")
-            .remove("buttons")
-            .is_some()
-        {
+        if !std::mem::take(&mut current.buttons).is_empty() {
+            current.question = None;
             state.emit(json!({"type": "buttons_cleared", "topic": topic, "id": message_id}));
             drop(state);
             self.hub.changed.notify_all();
@@ -1428,11 +1516,22 @@ impl Transport for App {
                 duration: None,
             },
         )?;
-        let message = json!({
-            "id": id, "topic": topic, "from": "agent", "ts": crate::app_devices::now_ms(),
-            "kind": "image", "text": caption.unwrap_or_default(), "format": "plain",
-            "blob": {"id": blob, "mime": image.mime(), "size": image.bytes().len(),
-                     "width": width, "height": height},
+        let mut message = wire::Message::new(
+            id,
+            topic,
+            Sender::Agent,
+            crate::app_devices::now_ms(),
+            Kind::Image,
+            caption.unwrap_or_default().into(),
+        );
+        message.blobs.push(wire::BlobRef {
+            id: blob,
+            mime: image.mime().into(),
+            size: image.bytes().len() as u32,
+            width: (width > 0).then_some(width as u32),
+            height: (height > 0).then_some(height as u32),
+            file_name: None,
+            duration: None,
         });
         notify(&mut state, &message);
         state.push_message(message);
@@ -1472,12 +1571,11 @@ impl Transport for App {
         let Some(message) = state.message_mut(&topic, message_id) else {
             return Ok(false);
         };
-        if message["from"] != "owner" || message["kind"] != "voice" {
+        if message.from != Sender::Owner || message.kind != Kind::Voice {
             return Ok(false);
         }
-        message["transcript"] = json!(text);
-        let message = message.clone();
-        state.emit(json!({"type": "edit", "message": message}));
+        message.transcript = Some(text.into());
+        state.emit_edit(&topic, message_id);
         drop(state);
         self.hub.changed.notify_all();
         Ok(true)
@@ -1501,12 +1599,22 @@ impl Transport for App {
             } else {
                 entry.text.clone()
             };
-            let message = json!({
-                "id": history_id(entry).to_string(), "topic": topic,
-                "from": if entry.owner { "owner" } else { "agent" }, "ts": entry.ts_ms,
-                "kind": "text", "text": text,
-                "format": if entry.owner { "plain" } else { "markdown" }, "history": true,
-            });
+            let mut message = wire::Message::new(
+                history_id(entry).to_string(),
+                topic.clone(),
+                if entry.owner {
+                    Sender::Owner
+                } else {
+                    Sender::Agent
+                },
+                entry.ts_ms,
+                Kind::Text,
+                text,
+            );
+            if !entry.owner {
+                message.format = TextFormat::Markdown;
+            }
+            message.history = true;
             state.push_message(message);
         }
         drop(state);
@@ -1519,10 +1627,15 @@ impl Transport for App {
         let mut state = self.hub.lock();
         let topic = Self::check(&state, destination)?;
         let id = state.next_id().to_string();
-        let message = json!({
-            "id": id, "topic": topic, "from": "agent", "ts": crate::app_devices::now_ms(),
-            "kind": "text", "text": text, "format": "plain", "reply_prompt": true,
-        });
+        let mut message = wire::Message::new(
+            id.clone(),
+            topic,
+            Sender::Agent,
+            crate::app_devices::now_ms(),
+            Kind::Text,
+            text.into(),
+        );
+        message.reply_prompt = true;
         notify(&mut state, &message);
         state.push_message(message);
         drop(state);
@@ -1564,10 +1677,22 @@ impl crate::AudioSender for AppAudio {
                 duration: None,
             },
         )?;
-        let message = json!({
-            "id": id, "topic": topic, "from": "agent", "ts": crate::app_devices::now_ms(),
-            "kind": "audio", "text": "", "format": "plain",
-            "blob": {"id": blob, "mime": "audio/wav", "size": audio.bytes.len()},
+        let mut message = wire::Message::new(
+            id,
+            topic,
+            Sender::Agent,
+            crate::app_devices::now_ms(),
+            Kind::Audio,
+            String::new(),
+        );
+        message.blobs.push(wire::BlobRef {
+            id: blob,
+            mime: "audio/wav".into(),
+            size: audio.bytes.len() as u32,
+            width: None,
+            height: None,
+            file_name: Some("reply.wav".into()),
+            duration: None,
         });
         notify(&mut state, &message);
         state.push_message(message);
@@ -1675,57 +1800,48 @@ impl Hub {
                 .message(&input.topic, target)
                 .context("The replied-to message is no longer available")?
                 .clone();
-            let agent = message["from"] == "agent";
-            if agent
-                && (message["reply_prompt"] == true
-                    || message["format"] == "question"
-                    || message["buttons"].as_array().is_some_and(|rows| {
-                        rows.iter()
-                            .flat_map(|row| row.as_array().into_iter().flatten())
-                            .any(|button| {
-                                button["data"].as_str().is_some_and(|data| {
-                                    data.starts_with("q:") || data.starts_with("w:")
-                                })
-                            })
+            if message.from == Sender::Agent
+                && (message.reply_prompt
+                    || message.format == TextFormat::Question
+                    || message.buttons.iter().flatten().any(|button| {
+                        button.data.starts_with("q:") || button.data.starts_with("w:")
                     }))
             {
                 reply_to = Some(target.clone());
             }
-            if let Some(blob) = message["blob"]["id"].as_str() {
-                let caption = message["text"]
-                    .as_str()
-                    .filter(|text| !text.is_empty())
-                    .map(str::to_owned);
-                let size = message["blob"]["size"].as_u64();
-                match message["kind"].as_str() {
-                    Some("image") => {
+            // Only a single attachment can be replied to, not an album.
+            if let [blob] = message.blobs.as_slice() {
+                let caption = Some(message.text.clone()).filter(|text| !text.is_empty());
+                let size = Some(u64::from(blob.size));
+                match message.kind {
+                    Kind::Image => {
                         reply_photo = Some(crate::ReplyPhoto {
                             photo: RemotePhoto {
-                                id: blob.into(),
-                                unique_id: blob.into(),
+                                id: blob.id.clone(),
+                                unique_id: blob.id.clone(),
                                 size,
                             },
                             caption,
                         })
                     }
-                    Some("document") => {
+                    Kind::Document => {
                         reply_document = Some(crate::ReplyDocument {
                             document: RemoteDocument {
-                                id: blob.into(),
-                                unique_id: blob.into(),
+                                id: blob.id.clone(),
+                                unique_id: blob.id.clone(),
                                 size,
-                                file_name: message["blob"]["file_name"].as_str().map(str::to_owned),
-                                mime_type: message["blob"]["mime"].as_str().map(str::to_owned),
+                                file_name: blob.file_name.clone(),
+                                mime_type: Some(blob.mime.clone()),
                             },
                             caption,
                         })
                     }
-                    Some("voice") if message["from"] == "owner" => {
+                    Kind::Voice if message.from == Sender::Owner => {
                         reply_voice = Some(RemoteVoice {
-                            id: blob.into(),
-                            unique_id: blob.into(),
+                            id: blob.id.clone(),
+                            unique_id: blob.id.clone(),
                             size,
-                            duration: message["blob"]["duration"].as_u64().unwrap_or(0) as u32,
+                            duration: blob.duration.unwrap_or(0),
                         })
                     }
                     _ => {}
@@ -1742,11 +1858,15 @@ impl Hub {
             let size = attachment.bytes.len() as u64;
             blobs.push((
                 attachment.kind,
-                blob.clone(),
-                json!({
-                    "id": blob, "mime": attachment.mime, "size": size,
-                    "file_name": attachment.file_name, "duration": attachment.duration,
-                }),
+                wire::BlobRef {
+                    id: blob.clone(),
+                    mime: attachment.mime.clone(),
+                    size: size as u32,
+                    width: None,
+                    height: None,
+                    file_name: attachment.file_name.clone(),
+                    duration: attachment.duration,
+                },
             ));
             let mut update = incoming(destination.clone());
             match attachment.kind {
@@ -1808,29 +1928,24 @@ impl Hub {
         first.reply_photo = reply_photo;
         first.reply_document = reply_document;
         first.reply_voice = reply_voice;
-        let (kind, blob) = match blobs.as_slice() {
-            [] => ("text", Value::Null),
-            [(kind, _, blob)] => (
-                match kind {
-                    AttachmentKind::Photo => "image",
-                    AttachmentKind::Voice => "voice",
-                    AttachmentKind::Document => "document",
-                },
-                blob.clone(),
-            ),
-            many => (
-                "album",
-                Value::Array(many.iter().map(|(_, _, blob)| blob.clone()).collect()),
-            ),
+        let kind = match blobs.as_slice() {
+            [] => Kind::Text,
+            [(AttachmentKind::Photo, _)] => Kind::Image,
+            [(AttachmentKind::Voice, _)] => Kind::Voice,
+            [(AttachmentKind::Document, _)] => Kind::Document,
+            _ => Kind::Album,
         };
-        let mut message = json!({
-            "id": message_id, "topic": input.topic, "from": "owner", "ts": ts, "kind": kind,
-            "text": input.text.unwrap_or_default(), "format": "plain",
-            "client_id": input.client_id, "reply_to": input.reply_to,
-        });
-        if !blob.is_null() {
-            message[if kind == "album" { "blobs" } else { "blob" }] = blob;
-        }
+        let mut message = wire::Message::new(
+            message_id.clone(),
+            input.topic,
+            Sender::Owner,
+            ts,
+            kind,
+            input.text.unwrap_or_default(),
+        );
+        message.blobs = blobs.into_iter().map(|(_, blob)| blob).collect();
+        message.client_id = Some(input.client_id);
+        message.reply_to = input.reply_to;
         state.push_message(message);
         state.incoming.extend(updates);
         drop(state);
@@ -1853,13 +1968,7 @@ impl Hub {
         let target = state
             .message(&topic, message)
             .context("The message is no longer available")?;
-        ensure!(
-            target["buttons"].as_array().is_some_and(|rows| rows
-                .iter()
-                .flat_map(|row| row.as_array().into_iter().flatten())
-                .any(|button| button["data"] == data)),
-            "That choice is no longer offered"
-        );
+        ensure!(target.offers(data), "That choice is no longer offered");
         let id = state.register_callback(connection);
         let mut update = incoming(destination);
         update.sequence = state.next_id() as i64;

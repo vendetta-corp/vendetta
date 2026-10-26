@@ -177,7 +177,7 @@ fn paired_devices_resume_send_and_receive() {
     let destination = app.create("✓ muxscope / tests", Some(&group)).unwrap();
     let topic = destination.thread.clone().unwrap();
     let (mut socket, token, snapshot) = pair(&fixture);
-    assert_eq!(snapshot["topics"][0]["name"], "muxscope / tests");
+    assert_eq!(snapshot["topics"][0]["title"], "tests");
     let epoch = snapshot["epoch"].as_str().unwrap().to_owned();
     let seq = snapshot["seq"].as_u64().unwrap();
 
@@ -247,7 +247,7 @@ fn uploads_round_trip_and_invalid_media_is_rejected() {
     );
     next_of(&mut socket, "sent");
     let message = next_of(&mut socket, "message")["message"].clone();
-    let blob = message["blob"]["id"].as_str().unwrap();
+    let blob = message["blobs"][0]["id"].as_str().unwrap();
     write(&mut socket, json!({"type":"fetch","blob":blob}));
     let fetched = next_of(&mut socket, "blob");
     assert_eq!(
@@ -598,4 +598,40 @@ fn agent_history_projects_create_and_resume_reach_their_tools() {
             "resume_agent"
         ]
     );
+}
+
+#[test]
+fn mentions_add_a_references_block_for_names_still_in_the_text() {
+    let fixture = fixture();
+    let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
+    let group = app.create_group("muxscope").unwrap();
+    let other = app.create("✓ muxscope / ✳ Helper", Some(&group)).unwrap();
+    let helper = other.thread.clone().unwrap();
+    let destination = app.create("✓ muxscope / tests", Some(&group)).unwrap();
+    let topic = destination.thread.clone().unwrap();
+    std::fs::write(
+        fixture.directory.join("messaging-app-owner.json"),
+        json!({"topics":[{"provider":"claude","conversation_key":"k1",
+                          "destination":{"thread":helper}}]})
+        .to_string(),
+    )
+    .unwrap();
+    let (mut socket, _token, _snapshot) = pair(&fixture);
+    write(
+        &mut socket,
+        json!({"type":"send","client_id":"m","topic":topic,"text":"ask @Helper",
+               "mentions":[{"kind":"agent","id":helper},{"kind":"agent","id":topic}]}),
+    );
+    next_of(&mut socket, "sent");
+    let message = next_of(&mut socket, "message")["message"].clone();
+    assert_eq!(
+        message["text"],
+        "ask @Helper\n\nMuxscope references:\n- @Helper: Muxscope agent in project muxscope (claude), conversation_key k1"
+    );
+    write(
+        &mut socket,
+        json!({"type":"send","client_id":"t","topic":topic,"text":"see @task",
+               "mentions":[{"kind":"task","id":"x"}]}),
+    );
+    assert_eq!(next_of(&mut socket, "send_failed")["client_id"], "t");
 }

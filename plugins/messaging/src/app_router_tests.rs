@@ -21,7 +21,7 @@ fn app_fixture(state: &str) -> (TempDir, Arc<Mutex<Harness>>, Arc<crate::app::Hu
 }
 
 fn app_topic(hub: &crate::app::Hub) -> Value {
-    let snapshot = hub.lock().snapshot();
+    let snapshot = hub.lock().snapshot_json();
     let topics = snapshot["topics"].as_array().unwrap();
     assert_eq!(topics.len(), 1, "{snapshot}");
     topics[0].clone()
@@ -29,7 +29,12 @@ fn app_topic(hub: &crate::app::Hub) -> Value {
 
 fn app_messages(hub: &crate::app::Hub) -> Vec<Value> {
     let state = hub.lock();
-    let mut messages: Vec<Value> = state.messages.values().flatten().cloned().collect();
+    let mut messages: Vec<Value> = state
+        .messages
+        .values()
+        .flatten()
+        .map(|message| serde_json::to_value(message).unwrap())
+        .collect();
     messages.sort_by_key(|message| message["id"].as_str().unwrap().parse::<u64>().unwrap());
     messages
 }
@@ -68,9 +73,9 @@ fn app_topics_are_grouped_by_project_and_carry_agent_state() {
     let (_directory, harness, hub, mut router) = app_fixture("idle");
     router.tick().unwrap();
     let topic = app_topic(&hub);
-    assert_eq!(topic["name"], "project / Worker");
+    assert_eq!(topic["title"], "Worker");
     assert_eq!(topic["state"], "idle");
-    let snapshot = hub.lock().snapshot();
+    let snapshot = hub.lock().snapshot_json();
     assert_eq!(snapshot["groups"][0]["name"], "project");
     assert_eq!(topic["group"], snapshot["groups"][0]["id"]);
 
@@ -141,6 +146,18 @@ fn app_questions_use_native_buttons_and_answer_exactly() {
     pending_question(&harness);
     router.tick().unwrap();
     assert_eq!(app_topic(&hub)["state"], "question");
+    // The menu also arrives as a card whose choices are the same buttons.
+    let menu = app_messages(&hub)
+        .into_iter()
+        .find(|message| message.get("question").is_some())
+        .expect("question card");
+    let card = &menu["question"];
+    assert_eq!((card["step"].clone(), card["steps"].clone()), (json!(1), json!(1)));
+    assert_eq!(card["options"][0]["number"], 1);
+    assert_eq!(card["options"][0]["data"], menu["buttons"][0][0]["data"]);
+    let cancel = card["actions"].as_array().unwrap().last().unwrap();
+    assert_eq!((cancel["text"].clone(), cancel["role"].clone()), (json!("Cancel"), json!("cancel")));
+    assert!(!card["prompt"].as_str().unwrap().is_empty());
     assert!(app_press(&hub, &topic, "1"), "{:?}", app_messages(&hub));
     router.tick().unwrap();
     // Single-question menus may offer a review step before submitting.
@@ -471,5 +488,5 @@ fn app_delete_asks_in_the_chat_and_no_keeps_the_agent() {
     router.tick().unwrap();
     assert!(harness.lock().lifecycle.is_empty());
     assert_eq!(harness.lock().agents[0]["id"], "live-a");
-    assert_eq!(app_topic(&hub)["deleted"], false);
+    app_topic(&hub);
 }

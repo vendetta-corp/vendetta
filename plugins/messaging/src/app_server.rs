@@ -3,6 +3,7 @@
 //! TLS and reachability come from a private proxy such as `tailscale serve`.
 use crate::app::{Attachment, AttachmentKind, Hub, OwnerInput};
 use crate::app_devices::Store;
+use crate::app_wire as wire;
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
@@ -71,6 +72,16 @@ struct Shared {
 }
 
 static CONNECTIONS: AtomicU64 = AtomicU64::new(1);
+
+impl Shared {
+    fn features(&self) -> wire::Features {
+        wire::Features {
+            personal_hub: self.personal_hub,
+            narration: self.narrator.is_some(),
+            narration_rewrite: self.rewrites,
+        }
+    }
+}
 
 pub(crate) fn start(
     settings: &crate::AppSettings,
@@ -385,23 +396,20 @@ fn session(
         let state = shared.hub.lock();
         match state.events_after(epoch, cursor) {
             Some(events) => {
-                send(
-                    socket,
-                    &json!({"type":"welcome","epoch":state.epoch,"seq":state.seq,"device":device,
-                            "personal_hub":shared.personal_hub,"narration":shared.narrator.is_some(),
-                            "narration_rewrite":shared.rewrites}),
-                )?;
+                let welcome = wire::Welcome {
+                    epoch: state.epoch.clone(),
+                    seq: state.seq,
+                    device: device.to_owned(),
+                    features: shared.features(),
+                };
+                send(socket, &wire::frame("welcome", &welcome))?;
                 for event in events {
                     socket.send(Message::text(event.as_str()))?;
                 }
             }
             None => {
-                let mut snapshot = state.snapshot();
-                snapshot["device"] = json!(device);
-                snapshot["personal_hub"] = json!(shared.personal_hub);
-                snapshot["narration"] = json!(shared.narrator.is_some());
-                snapshot["narration_rewrite"] = json!(shared.rewrites);
-                send(socket, &snapshot)?;
+                let snapshot = state.snapshot(device, shared.features());
+                send(socket, &wire::frame("snapshot", &snapshot))?;
             }
         }
         state.seq
@@ -484,7 +492,8 @@ fn session(
                 }
                 None => {
                     cursor = state.seq;
-                    (Vec::new(), direct, Some(state.snapshot()))
+                    let snapshot = state.snapshot(device, shared.features());
+                    (Vec::new(), direct, Some(wire::frame("snapshot", &snapshot)))
                 }
             }
         };
@@ -555,7 +564,8 @@ fn handle(shared: &Arc<Shared>, connection: u64, device: &str, value: &Value) ->
                         text: value["text"]
                             .as_str()
                             .filter(|text| !text.trim().is_empty())
-                            .map(str::to_owned),
+                            .map(|text| with_references(shared, text, &value["mentions"]))
+                            .transpose()?,
                         reply_to: value["reply_to"].as_str().map(str::to_owned),
                         attachments,
                     })
@@ -644,8 +654,18 @@ fn handle(shared: &Arc<Shared>, connection: u64, device: &str, value: &Value) ->
                     .filter(|id| !id.is_empty() && id.len() <= 64)
                     .context("Missing request ID")?
                     .to_owned();
-                let text = value["text"].as_str().context("Missing text")?.to_owned();
+                let text = value["text"].as_str().context("Missing text")?;
                 ensure!(shared.narrator.is_some(), "No voice service is configured");
+                // A rewrite reads the reply whole; otherwise only its prose is read.
+                let text = if shared.rewrites {
+                    text.to_owned()
+                } else {
+                    crate::narration::speakable(text)
+                };
+                ensure!(
+                    !text.trim().is_empty(),
+                    "This reply has nothing to read aloud"
+                );
                 ensure!(
                     text.chars().count() <= crate::narration::MAX_TEXT_CHARS,
                     "This reply is too long to read aloud"
@@ -663,11 +683,15 @@ fn handle(shared: &Arc<Shared>, connection: u64, device: &str, value: &Value) ->
                     .map(str::parse::<u64>)
                     .transpose()
                     .context("Invalid queued message")?;
+                let text = value["text"]
+                    .as_str()
+                    .map(|text| with_references(shared, text, &value["mentions"]))
+                    .transpose()?;
                 let added = shared.hub.lock().edit_queue(
                     topic,
                     value["action"].as_str().unwrap_or_default(),
                     id,
-                    value["text"].as_str(),
+                    text.as_deref(),
                     value["index"].as_u64().map(|index| index as usize),
                 )?;
                 shared.hub.changed.notify_all();
@@ -813,6 +837,9 @@ fn spawn_call(
                             &mut value["entries"],
                             |entry| &entry["conversation_key"],
                         );
+                        value = json!({"entries": history_entries(&value["entries"])});
+                    } else if method == "list_tmux_sessions" {
+                        value = json!({"sessions": projects(&value["sessions"])});
                     }
                     payload["ok"] = json!(true);
                     payload["value"] = value;
@@ -843,9 +870,9 @@ fn spawn_call(
     Ok(())
 }
 
-/// Adds `topic` to each item whose conversation has a chat in the app, from the
-/// app router's own bindings, so a schedule run or history entry opens its chat.
-fn link_chats(shared: &Shared, items: &mut Value, key: impl Fn(&Value) -> &Value) {
+/// The app router's bound topics: each conversation's provider and key by
+/// chat ID.
+fn bindings(shared: &Shared) -> std::collections::HashMap<String, Value> {
     const MAX_STATE_BYTES: u64 = 16 * 1024 * 1024;
     let mut chats = std::collections::HashMap::new();
     let entries = std::fs::read_dir(&shared.directory)
@@ -872,14 +899,23 @@ fn link_chats(shared: &Shared, items: &mut Value, key: impl Fn(&Value) -> &Value
             if topic["deleted"] == true || topic["superseded"] == true {
                 continue;
             }
-            if let (Some(key), Some(thread)) = (
-                topic["conversation_key"].as_str(),
-                topic["destination"]["thread"].as_str(),
-            ) {
-                chats.insert(key.to_owned(), thread.to_owned());
+            if let Some(thread) = topic["destination"]["thread"].as_str() {
+                chats.insert(thread.to_owned(), topic.clone());
             }
         }
     }
+    chats
+}
+
+/// Adds `topic` to each item whose conversation has a chat in the app, from the
+/// app router's own bindings, so a schedule run or history entry opens its chat.
+fn link_chats(shared: &Shared, items: &mut Value, key: impl Fn(&Value) -> &Value) {
+    let chats: std::collections::HashMap<String, String> = bindings(shared)
+        .into_iter()
+        .filter_map(|(thread, topic)| {
+            Some((topic["conversation_key"].as_str()?.to_owned(), thread))
+        })
+        .collect();
     let hub = shared.hub.lock();
     for item in items.as_array_mut().into_iter().flatten() {
         let chat = key(item)
@@ -891,6 +927,157 @@ fn link_chats(shared: &Shared, items: &mut Value, key: impl Fn(&Value) -> &Value
             item["topic"] = json!(chat);
         }
     }
+}
+
+/// The message as sent: the owner's text, then a references block telling the
+/// agent how to find each agent chat or hub task the text names with `@`.
+/// Mentions are `{kind: "agent", id: chat}` or `{kind: "task", id}`.
+fn with_references(shared: &Shared, text: &str, mentions: &Value) -> Result<String> {
+    let mentions = mentions.as_array().map(Vec::as_slice).unwrap_or_default();
+    if mentions.is_empty() {
+        return Ok(text.to_owned());
+    }
+    ensure!(mentions.len() <= 32, "Too many mentions");
+    let chats = bindings(shared);
+    let tasks = if mentions.iter().any(|mention| mention["kind"] == "task") {
+        tasks(shared)
+    } else {
+        Value::Null
+    };
+    let mut lines: Vec<String> = Vec::new();
+    for mention in mentions {
+        let id = mention["id"].as_str().context("Invalid mention")?;
+        let (name, reference) = match mention["kind"].as_str() {
+            Some("agent") => {
+                let hub = shared.hub.lock();
+                let meta = hub.topic(id).context("A mentioned chat no longer exists")?;
+                let topic = hub.wire_topic(meta);
+                let project = meta.group.as_ref().and_then(|group| hub.group(group));
+                let binding = chats.get(id);
+                let field = |key: &str| {
+                    binding
+                        .and_then(|binding| binding[key].as_str())
+                        .filter(|value| !value.is_empty())
+                };
+                let mut reference = String::from("Muxscope agent");
+                if let Some(project) = project.filter(|project| !project.is_empty()) {
+                    reference.push_str(&format!(" in project {project}"));
+                }
+                if let Some(provider) = field("provider") {
+                    reference.push_str(&format!(" ({provider})"));
+                }
+                if let Some(key) = field("conversation_key") {
+                    reference.push_str(&format!(", conversation_key {key}"));
+                }
+                (topic.title, reference)
+            }
+            Some("task") => {
+                let task = tasks["tasks"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .find(|task| task["id"] == id)
+                    .context("A mentioned task is unavailable")?;
+                let mut reference = format!("personal hub task {id}");
+                let projects: Vec<&str> = task["project_ids"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .collect();
+                if !projects.is_empty() {
+                    reference.push_str(&format!(" in project {}", projects.join(", ")));
+                }
+                (
+                    task["title"].as_str().unwrap_or_default().to_owned(),
+                    reference,
+                )
+            }
+            _ => bail!("Invalid mention"),
+        };
+        let line = format!("- @{name}: {reference}");
+        if !name.is_empty() && text.contains(&format!("@{name}")) && !lines.contains(&line) {
+            lines.push(line);
+        }
+    }
+    Ok(if lines.is_empty() {
+        text.to_owned()
+    } else {
+        format!("{text}\n\nMuxscope references:\n{}", lines.join("\n"))
+    })
+}
+
+/// History as the app lists it: clean titles, live agents first (running
+/// ones before the rest), then by recent activity.
+fn history_entries(entries: &Value) -> Vec<wire::HistoryEntry> {
+    let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+    let mut entries: Vec<wire::HistoryEntry> = entries
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| {
+            let provider = text(&entry["provider"]);
+            let title = wire::clean_title(entry["title"].as_str().unwrap_or_default(), None);
+            Some(wire::HistoryEntry {
+                id: entry["id"].as_str()?.to_owned(),
+                title: if !title.is_empty() {
+                    title
+                } else if provider.is_empty() {
+                    "Agent".into()
+                } else {
+                    let mut chars = provider.chars();
+                    chars.next().map_or(String::new(), |first| {
+                        first.to_uppercase().chain(chars).collect()
+                    })
+                },
+                project: entry["project"]
+                    .as_str()
+                    .filter(|project| !project.is_empty())
+                    .or(entry["tmux_session"].as_str())
+                    .unwrap_or_default()
+                    .to_owned(),
+                provider,
+                state: match (entry["exited"].as_bool(), entry["state"].as_str()) {
+                    (Some(true), _) => wire::TopicState::Exited,
+                    (_, Some("running")) => wire::TopicState::Running,
+                    (_, Some("idle")) => wire::TopicState::Idle,
+                    (_, Some("input")) => wire::TopicState::Question,
+                    (_, Some("approval")) => wire::TopicState::Approval,
+                    _ => wire::TopicState::Unknown,
+                },
+                updated_ms: entry["updated_ms"].as_i64().unwrap_or_default(),
+                topic: entry["topic"].as_str().map(str::to_owned),
+                conversation_key: text(&entry["conversation_key"]),
+            })
+        })
+        .collect();
+    entries.sort_by_key(|entry| {
+        let exited = entry.state == wire::TopicState::Exited;
+        let idle = entry.state != wire::TopicState::Running;
+        (exited, !exited && idle, std::cmp::Reverse(entry.updated_ms))
+    });
+    entries
+}
+
+/// Projects a new agent can start in, once each and by name.
+fn projects(sessions: &Value) -> Vec<wire::Project> {
+    let mut projects: Vec<wire::Project> = Vec::new();
+    for session in sessions.as_array().into_iter().flatten() {
+        let (Some(name), Some(cwd)) = (
+            session["tmux_session_name"].as_str(),
+            session["cwd"].as_str(),
+        ) else {
+            continue;
+        };
+        if !name.is_empty() && !projects.iter().any(|project| project.name == name) {
+            projects.push(wire::Project {
+                name: name.into(),
+                cwd: cwd.into(),
+            });
+        }
+    }
+    projects.sort_by_key(|project| project.name.to_lowercase());
+    projects
 }
 
 /// Reads text aloud with the configured voice service, off the connection

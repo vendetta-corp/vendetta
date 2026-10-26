@@ -1,0 +1,210 @@
+// Generated from plugins/messaging/src/app_wire.rs by its wire_types_are_current test; do not edit.
+/** A button that confirms something irreversible, or backs out. */
+export type ButtonRole = "destructive" | "cancel";
+
+export interface Button {
+	text: string;
+	data: string;
+	role?: ButtonRole;
+}
+
+/** Literal text with bold UTF-16 ranges. */
+export interface Styled {
+	text: string;
+	bold?: [number, number][];
+}
+
+/** An attachment; `fetch` returns its bytes. */
+export interface BlobRef {
+	id: string;
+	mime: string;
+	size: number;
+	width?: number;
+	height?: number;
+	file_name?: string;
+	/** Seconds of audio. */
+	duration?: number;
+}
+
+export interface QuestionOption {
+	number: number;
+	label: string;
+	detail?: string;
+	recommended: boolean;
+	selected: boolean;
+	/** The button data that picks this option. */
+	data: string;
+}
+
+/** One page of a native question menu. */
+export interface Question {
+	/** The page's place among several questions; absent on the review page. */
+	step?: number;
+	steps?: number;
+	/** The review page lists every answer before submitting. */
+	review: boolean;
+	prompt: string;
+	multi: boolean;
+	/** No options: the answer is typed. */
+	freeform: boolean;
+	options: QuestionOption[];
+	/** Custom, note, done, back, submit, and cancel, in that order. */
+	actions: Button[];
+	/** The custom answer and note given so far. */
+	extras: string[];
+	/** Picking an option answers at once. */
+	submits_on_pick: boolean;
+}
+
+export type PlanStatus = "pending" | "active" | "done" | "blocked" | "abandoned";
+
+export interface PlanItem {
+	text: string;
+	status: PlanStatus;
+}
+
+export interface PlanPhase {
+	name: string;
+	items: PlanItem[];
+}
+
+/** The agent's todo list during a turn. */
+export interface Plan {
+	title: string;
+	done: number;
+	total: number;
+	phases: PlanPhase[];
+}
+
+export type Sender = "agent" | "owner";
+
+export type Kind = "text" | "image" | "audio" | "voice" | "document" | "album";
+
+/** How a message's text is shown. */
+export type TextFormat = "plain" | "markdown" | "question" | "progress" | "styled";
+
+export type Outcome = "accepted" | "rejected";
+
+export interface Message {
+	id: string;
+	/** Absent for the root chat. */
+	topic?: string;
+	from: Sender;
+	ts: number;
+	kind: Kind;
+	text: string;
+	format: TextFormat;
+	bold?: [number, number][];
+	/** Each separate agent response of a running turn, in order. */
+	responses?: string[];
+	plan?: Plan;
+	footer?: Styled;
+	buttons?: Button[][];
+	question?: Question;
+	/** The agent waits for a typed reply to this message. */
+	reply_prompt?: boolean;
+	reply_to?: string;
+	blobs?: BlobRef[];
+	client_id?: string;
+	outcome?: Outcome;
+	edited?: number;
+	/** What an owner voice note said, once transcribed and submitted. */
+	transcript?: string;
+	/** Read back from the agent's transcript: never unread, and a live copy wins. */
+	history?: boolean;
+	/** Web links in the text, in order and without repeats. */
+	links?: string[];
+	/**
+	 * Content keys: a history message sharing one with a live message is
+	 * the same message.
+	 */
+	same?: string[];
+}
+
+export interface Group {
+	id: string;
+	name: string;
+}
+
+/** What an agent is doing, from the router's leading status symbol. */
+export type TopicState = "approval" | "question" | "running" | "idle" | "unknown" | "exited";
+
+/** An agent chat. */
+export interface Topic {
+	id: string;
+	/** The agent's name, without status symbols, icons, or the project. */
+	title: string;
+	state: TopicState;
+	group?: string;
+	master: boolean;
+	/** The newest message read on any device. */
+	read: string;
+	created_ms: number;
+}
+
+export interface QueueItem {
+	id: string;
+	text: string;
+}
+
+/** An agent chat's messages waiting for the end of the agent's turn. */
+export interface Queue {
+	topic: string;
+	items: QueueItem[];
+	/** The item handed to the agent whose turn is still going. */
+	sending?: string;
+	/** A refused message stopped the queue until the owner resumes it. */
+	paused: boolean;
+}
+
+/** What the server offers this device. */
+export interface Features {
+	personal_hub: boolean;
+	/** Replies can be read aloud. */
+	narration: boolean;
+	/** Replies are rewritten for listening, so clients send them whole. */
+	narration_rewrite: boolean;
+}
+
+/** The full state, sent when a device cannot resume from its cursor. */
+export interface Snapshot {
+	epoch: string;
+	seq: number;
+	device: string;
+	features: Features;
+	groups: Group[];
+	topics: Topic[];
+	messages: Message[];
+	root_read: string;
+	queues: Queue[];
+}
+
+/** A resumed connection; missed events follow. */
+export interface Welcome {
+	epoch: string;
+	seq: number;
+	device: string;
+	features: Features;
+}
+
+/** A conversation from Muxscope's activity history. */
+export interface HistoryEntry {
+	/** A handle valid until the server lists history again. */
+	id: string;
+	title: string;
+	provider: string;
+	project: string;
+	state: TopicState;
+	updated_ms: number;
+	/** The app chat of this conversation, when it has one. */
+	topic?: string;
+	/** Muxscope's identity for the conversation, which notification links hash. */
+	conversation_key: string;
+}
+
+/** A project a new agent can start in. */
+export interface Project {
+	name: string;
+	cwd: string;
+}
+

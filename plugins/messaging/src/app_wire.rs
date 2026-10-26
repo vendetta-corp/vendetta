@@ -1,0 +1,709 @@
+//! The app protocol's wire types (docs/app-protocol.md). Items marked
+//! `#[typeshare]` generate the web client's `web/src/kit/wire.ts` and the iOS
+//! kit's `Wire.swift`; `wire_types_are_current` fails while those are stale.
+//!
+//! The server derives what clients show (clean titles, question cards, plans,
+//! button roles, links, and history match keys), so clients only render.
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use typeshare::typeshare;
+
+/// Milliseconds since the Unix epoch.
+pub(crate) type Millis = i64;
+/// An event sequence number.
+pub(crate) type Seq = u64;
+
+#[typeshare]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Sender {
+    Agent,
+    Owner,
+}
+
+#[typeshare]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    Text,
+    Image,
+    Audio,
+    Voice,
+    Document,
+    Album,
+}
+
+/// How a message's text is shown.
+#[typeshare]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TextFormat {
+    Plain,
+    Markdown,
+    /// A question menu; `question` carries it as a card.
+    Question,
+    /// A running turn: `responses`, then `plan` or `footer`.
+    Progress,
+    /// Literal text with `bold` ranges.
+    Styled,
+}
+
+#[typeshare]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Outcome {
+    Accepted,
+    Rejected,
+}
+
+/// What an agent is doing, from the router's leading status symbol.
+#[typeshare]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TopicState {
+    Approval,
+    Question,
+    Running,
+    Idle,
+    Unknown,
+    Exited,
+}
+
+/// A button that confirms something irreversible, or backs out.
+#[typeshare]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ButtonRole {
+    Destructive,
+    Cancel,
+}
+
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Button {
+    pub text: String,
+    pub data: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<ButtonRole>,
+}
+
+/// Literal text with bold UTF-16 ranges.
+#[typeshare]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Styled {
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bold: Vec<[u32; 2]>,
+}
+
+/// An attachment; `fetch` returns its bytes.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlobRef {
+    pub id: String,
+    pub mime: String,
+    pub size: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_name: Option<String>,
+    /// Seconds of audio.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration: Option<u32>,
+}
+
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuestionOption {
+    pub number: u32,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    pub recommended: bool,
+    pub selected: bool,
+    /// The button data that picks this option.
+    pub data: String,
+}
+
+/// One page of a native question menu.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Question {
+    /// The page's place among several questions; absent on the review page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub steps: Option<u32>,
+    /// The review page lists every answer before submitting.
+    pub review: bool,
+    pub prompt: String,
+    pub multi: bool,
+    /// No options: the answer is typed.
+    pub freeform: bool,
+    pub options: Vec<QuestionOption>,
+    /// Custom, note, done, back, submit, and cancel, in that order.
+    pub actions: Vec<Button>,
+    /// The custom answer and note given so far.
+    pub extras: Vec<String>,
+    /// Picking an option answers at once.
+    pub submits_on_pick: bool,
+}
+
+#[typeshare]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlanStatus {
+    Pending,
+    Active,
+    Done,
+    Blocked,
+    Abandoned,
+}
+
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlanItem {
+    pub text: String,
+    pub status: PlanStatus,
+}
+
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlanPhase {
+    pub name: String,
+    pub items: Vec<PlanItem>,
+}
+
+/// The agent's todo list during a turn.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Plan {
+    pub title: String,
+    pub done: u32,
+    pub total: u32,
+    pub phases: Vec<PlanPhase>,
+}
+
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Message {
+    pub id: String,
+    /// Absent for the root chat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topic: Option<String>,
+    pub from: Sender,
+    pub ts: Millis,
+    pub kind: Kind,
+    pub text: String,
+    pub format: TextFormat,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bold: Vec<[u32; 2]>,
+    /// Each separate agent response of a running turn, in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub responses: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<Plan>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub footer: Option<Styled>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub buttons: Vec<Vec<Button>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question: Option<Question>,
+    /// The agent waits for a typed reply to this message.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reply_prompt: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_to: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blobs: Vec<BlobRef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<Outcome>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edited: Option<Millis>,
+    /// What an owner voice note said, once transcribed and submitted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transcript: Option<String>,
+    /// Read back from the agent's transcript: never unread, and a live copy wins.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub history: bool,
+    /// Web links in the text, in order and without repeats.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<String>,
+    /// Content keys: a history message sharing one with a live message is
+    /// the same message.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub same: Vec<String>,
+}
+
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Group {
+    pub id: String,
+    pub name: String,
+}
+
+/// An agent chat.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Topic {
+    pub id: String,
+    /// The agent's name, without status symbols, icons, or the project.
+    pub title: String,
+    pub state: TopicState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    pub master: bool,
+    /// The newest message read on any device.
+    pub read: String,
+    pub created_ms: Millis,
+}
+
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QueueItem {
+    pub id: String,
+    pub text: String,
+}
+
+/// An agent chat's messages waiting for the end of the agent's turn.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Queue {
+    pub topic: String,
+    pub items: Vec<QueueItem>,
+    /// The item handed to the agent whose turn is still going.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sending: Option<String>,
+    /// A refused message stopped the queue until the owner resumes it.
+    pub paused: bool,
+}
+
+/// What the server offers this device.
+#[typeshare]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Features {
+    pub personal_hub: bool,
+    /// Replies can be read aloud.
+    pub narration: bool,
+    /// Replies are rewritten for listening, so clients send them whole.
+    pub narration_rewrite: bool,
+}
+
+/// The full state, sent when a device cannot resume from its cursor.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Snapshot {
+    pub epoch: String,
+    pub seq: Seq,
+    pub device: String,
+    pub features: Features,
+    pub groups: Vec<Group>,
+    pub topics: Vec<Topic>,
+    pub messages: Vec<Message>,
+    pub root_read: String,
+    pub queues: Vec<Queue>,
+}
+
+/// A resumed connection; missed events follow.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Welcome {
+    pub epoch: String,
+    pub seq: Seq,
+    pub device: String,
+    pub features: Features,
+}
+
+/// A conversation from Muxscope's activity history.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HistoryEntry {
+    /// A handle valid until the server lists history again.
+    pub id: String,
+    pub title: String,
+    pub provider: String,
+    pub project: String,
+    pub state: TopicState,
+    pub updated_ms: Millis,
+    /// The app chat of this conversation, when it has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topic: Option<String>,
+    /// Muxscope's identity for the conversation, which notification links hash.
+    pub conversation_key: String,
+}
+
+/// A project a new agent can start in.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Project {
+    pub name: String,
+    pub cwd: String,
+}
+
+/// A frame of the given `type` with the value's fields.
+pub(crate) fn frame<T: Serialize>(kind: &str, value: &T) -> serde_json::Value {
+    let mut frame = serde_json::to_value(value).expect("wire types serialize");
+    frame["type"] = kind.into();
+    frame
+}
+
+/// The status symbol the router leads a topic name with, split from the rest.
+pub(crate) fn parse_name(name: &str) -> (TopicState, &str) {
+    let Some((symbol, rest)) = name.split_once(' ') else {
+        return (TopicState::Unknown, name);
+    };
+    let state = match symbol {
+        "⚠" => TopicState::Approval,
+        "?" => TopicState::Question,
+        "▶" => TopicState::Running,
+        "✓" => TopicState::Idle,
+        "○" => TopicState::Unknown,
+        "■" => TopicState::Exited,
+        _ => return (TopicState::Unknown, name),
+    };
+    (state, rest)
+}
+
+/// A name as people read it: without Nerd Font icons, the `project / `
+/// prefix, or provider title markers such as Claude's ✳ and spinner frames.
+pub(crate) fn clean_title(name: &str, project: Option<&str>) -> String {
+    let visible: String = name
+        .chars()
+        .filter(|c| !matches!(*c as u32, 0xE000..=0xF8FF | 0xF0000..))
+        .collect();
+    let mut title = visible.trim();
+    if let Some(rest) = project.and_then(|project| {
+        title
+            .strip_prefix(project)
+            .and_then(|rest| rest.strip_prefix(" / "))
+    }) {
+        title = rest;
+    }
+    loop {
+        let mut chars = title.chars();
+        match (chars.next(), chars.next()) {
+            (Some(first), Some(' '))
+                if matches!(first as u32, 0x2800..=0x28FF) || "✳✱✶✻✽*·•".contains(first) =>
+            {
+                title = chars.as_str();
+            }
+            _ => break,
+        }
+    }
+    let title = title.trim_start();
+    if title.is_empty() {
+        name.trim().to_owned()
+    } else {
+        title.to_owned()
+    }
+}
+
+/// Yes on a deletion confirms it; Cancel and No back out.
+pub(crate) fn button_role(text: &str, data: &str) -> Option<ButtonRole> {
+    let lower = text.to_lowercase();
+    if data.starts_with("x:") && data.ends_with(":yes") {
+        Some(ButtonRole::Destructive)
+    } else if lower == "cancel" || lower == "no" || data.ends_with(":no") {
+        Some(ButtonRole::Cancel)
+    } else {
+        None
+    }
+}
+
+/// Web links in Markdown or bare text, in order and without repeats.
+pub(crate) fn links(text: &str) -> Vec<String> {
+    use pulldown_cmark::{Event, Parser, Tag};
+    let web = |url: &str| {
+        let lower = url.to_ascii_lowercase();
+        lower.starts_with("http://") || lower.starts_with("https://")
+    };
+    let mut found: Vec<String> = Parser::new(text)
+        .filter_map(|event| match event {
+            Event::Start(Tag::Link { dest_url, .. }) if web(&dest_url) => {
+                Some(dest_url.to_string())
+            }
+            _ => None,
+        })
+        .collect();
+    let mut rest = text;
+    while let Some(at) = rest
+        .find("https://")
+        .into_iter()
+        .chain(rest.find("http://"))
+        .min()
+    {
+        let tail = &rest[at..];
+        let end = tail
+            .find(|c: char| c.is_whitespace() || "<>()[]\"'`".contains(c))
+            .unwrap_or(tail.len());
+        // Sentence punctuation after a link is not part of it.
+        let url = tail[..end].trim_end_matches(['.', ',', ';', ':', '!', '?']);
+        if url.len() > "https://".len() {
+            found.push(url.to_owned());
+        }
+        rest = &tail[end.max(1)..];
+    }
+    let mut seen = std::collections::HashSet::new();
+    found.retain(|url| seen.insert(url.clone()));
+    found
+}
+
+/// What a message shows, one string per separately shown part: a voice note's
+/// transcript and each response of a running turn. The agent's transcript
+/// records each of these on its own.
+fn shown(message: &Message) -> Vec<&str> {
+    if message.format == TextFormat::Progress {
+        return message.responses.iter().map(String::as_str).collect();
+    }
+    let text = match (message.kind, &message.transcript) {
+        (Kind::Voice, Some(transcript)) => transcript.as_str(),
+        _ => message.text.as_str(),
+    };
+    vec![text]
+}
+
+impl Message {
+    pub(crate) fn new(
+        id: String,
+        topic: Option<String>,
+        from: Sender,
+        ts: Millis,
+        kind: Kind,
+        text: String,
+    ) -> Self {
+        Self {
+            id,
+            topic,
+            from,
+            ts,
+            kind,
+            text,
+            format: TextFormat::Plain,
+            bold: Vec::new(),
+            responses: Vec::new(),
+            plan: None,
+            footer: None,
+            buttons: Vec::new(),
+            question: None,
+            reply_prompt: false,
+            reply_to: None,
+            blobs: Vec::new(),
+            client_id: None,
+            outcome: None,
+            edited: None,
+            transcript: None,
+            history: false,
+            links: Vec::new(),
+            same: Vec::new(),
+        }
+    }
+
+    /// Fills what the server derives from the content: links and match keys.
+    pub(crate) fn derive(&mut self) {
+        let sender = match self.from {
+            Sender::Agent => "agent",
+            Sender::Owner => "owner",
+        };
+        let parts: Vec<String> = shown(self).into_iter().map(str::to_owned).collect();
+        self.links = links(&parts.join("\n\n"));
+        self.same = parts
+            .iter()
+            .map(|text| text.trim())
+            .filter(|text| !text.is_empty())
+            .map(|text| {
+                let digest = Sha256::digest(format!("{sender}\n{text}"));
+                digest[..8]
+                    .iter()
+                    .map(|byte| format!("{byte:02x}"))
+                    .collect()
+            })
+            .collect();
+    }
+
+    pub(crate) fn has_buttons(&self) -> bool {
+        self.buttons.iter().any(|row| !row.is_empty())
+    }
+
+    pub(crate) fn offers(&self, data: &str) -> bool {
+        self.buttons
+            .iter()
+            .flatten()
+            .any(|button| button.data == data)
+    }
+}
+
+/// Splits running-turn text into its responses; U+2029 begins each one.
+pub(crate) fn responses(text: &str) -> Vec<String> {
+    text.split('\u{2029}')
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+    use typeshare_core::{
+        context::{ParseContext, ParseFileContext},
+        language::{CrateName, Language, Swift, TypeScript},
+    };
+
+    fn generate(language: &mut dyn Language) -> String {
+        let source = include_str!("app_wire.rs").to_owned();
+        let parsed = typeshare_core::parser::parse(
+            &ParseContext::default(),
+            ParseFileContext {
+                source_code: source,
+                crate_name: CrateName::from("muxscope_messaging"),
+                file_name: "app_wire.rs".into(),
+                file_path: "src/app_wire.rs".into(),
+            },
+        )
+        .expect("wire types parse")
+        .expect("wire types are marked");
+        let mut out = Vec::new();
+        language
+            .generate_types(&mut out, &Default::default(), parsed)
+            .expect("wire types generate");
+        String::from_utf8(out).expect("generated text")
+    }
+
+    /// TypeScript string enums are runtime objects; the client compares plain
+    /// strings, so each becomes a union of its values.
+    fn string_unions(typescript: &str) -> String {
+        let mut out = String::new();
+        let mut lines = typescript.lines();
+        while let Some(line) = lines.next() {
+            let Some(name) = line
+                .strip_prefix("export enum ")
+                .and_then(|rest| rest.strip_suffix(" {"))
+            else {
+                out.push_str(line);
+                out.push('\n');
+                continue;
+            };
+            let mut values = Vec::new();
+            for line in lines.by_ref() {
+                if line == "}" {
+                    break;
+                }
+                if let Some((_, value)) = line.split_once(" = ") {
+                    values.push(value.trim_end_matches(',').to_owned());
+                }
+            }
+            out.push_str(&format!("export type {name} = {};\n", values.join(" | ")));
+        }
+        out
+    }
+
+    fn mappings(pairs: &[(&str, &str)]) -> std::collections::HashMap<String, String> {
+        pairs
+            .iter()
+            .map(|(rust, other)| (rust.to_string(), other.to_string()))
+            .collect()
+    }
+
+    /// Regenerates the clients' wire types; `UPDATE_WIRE=1` writes them.
+    #[test]
+    fn wire_types_are_current() {
+        const HEADER: &str = "// Generated from plugins/messaging/src/app_wire.rs by its wire_types_are_current test; do not edit.\n";
+        let mut swift = Swift {
+            prefix: "Wire".into(),
+            no_version_header: true,
+            type_mappings: mappings(&[("Millis", "Int64"), ("Seq", "UInt64")]),
+            default_decorators: vec!["Equatable".into(), "Sendable".into()],
+            ..Default::default()
+        };
+        let mut typescript = TypeScript {
+            no_version_header: true,
+            type_mappings: mappings(&[("Millis", "number"), ("Seq", "number")]),
+            ..Default::default()
+        };
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let outputs = [
+            (
+                root.join("web/src/kit/wire.ts"),
+                format!("{HEADER}{}", string_unions(&generate(&mut typescript))),
+            ),
+            (
+                root.join("ios/Packages/MuxscopeKit/Sources/MuxscopeKit/Wire.swift"),
+                format!("{HEADER}{}", generate(&mut swift)),
+            ),
+        ];
+        let update = std::env::var_os("UPDATE_WIRE").is_some();
+        for (path, expected) in outputs {
+            if update {
+                std::fs::write(&path, &expected).unwrap();
+            } else {
+                let current = std::fs::read_to_string(&path).unwrap_or_default();
+                assert!(
+                    current == expected,
+                    "{} is stale; run UPDATE_WIRE=1 cargo test -p muxscope-messaging wire_types",
+                    path.display()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn titles_drop_markers_icons_and_the_project() {
+        assert_eq!(
+            clean_title("muxscope / ✳ Fix it", Some("muxscope")),
+            "Fix it"
+        );
+        assert_eq!(clean_title("\u{f121} ⠋ Build", None), "Build");
+        assert_eq!(clean_title("Master", None), "Master");
+        assert_eq!(clean_title("✳", None), "✳");
+        assert_eq!(clean_title("other / x", Some("muxscope")), "other / x");
+    }
+
+    #[test]
+    fn links_come_from_markdown_and_bare_text_once() {
+        assert_eq!(
+            links("See [docs](https://a.dev/x) and https://b.dev/y. Again https://a.dev/x"),
+            ["https://a.dev/x", "https://b.dev/y"]
+        );
+        assert!(links("[file](/tmp/x.html)").is_empty());
+    }
+
+    #[test]
+    fn roles_mark_deletion_and_backing_out() {
+        assert_eq!(button_role("Yes", "x:1:yes"), Some(ButtonRole::Destructive));
+        assert_eq!(button_role("No", "x:1:no"), Some(ButtonRole::Cancel));
+        assert_eq!(
+            button_role("Cancel", "q:1:cancel-0"),
+            Some(ButtonRole::Cancel)
+        );
+        assert_eq!(button_role("1", "q:1:0:pick-0:0"), None);
+    }
+
+    #[test]
+    fn same_keys_match_a_voice_transcript_and_each_response() {
+        let message = |from, kind, format, text: &str| Message {
+            format,
+            ..Message::new("1".into(), None, from, 0, kind, text.into())
+        };
+        let mut voice = message(Sender::Owner, Kind::Voice, TextFormat::Plain, "");
+        voice.transcript = Some(" hello there ".into());
+        voice.derive();
+        let mut prompt = message(Sender::Owner, Kind::Text, TextFormat::Plain, "hello there");
+        prompt.derive();
+        assert_eq!(voice.same, prompt.same);
+        let mut progress = message(Sender::Agent, Kind::Text, TextFormat::Progress, "");
+        progress.responses = responses("\u{2029}First\u{2029} Second ");
+        progress.derive();
+        let mut second = message(Sender::Agent, Kind::Text, TextFormat::Markdown, "Second");
+        second.derive();
+        assert_eq!(progress.same.len(), 2);
+        assert_eq!(progress.same[1], second.same[0]);
+        let mut agent = message(Sender::Agent, Kind::Text, TextFormat::Plain, "hello there");
+        agent.derive();
+        assert_ne!(agent.same, prompt.same);
+    }
+}
