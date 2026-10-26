@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Persistent live/exited history, navigation, restore and delete on an owned server."""
+import contextlib
 import fcntl
 import json
 import os
@@ -16,6 +17,7 @@ import termios
 import time
 
 from tmux_mcp import assert_native_launch
+import owned_worker
 
 BOOT = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
 
@@ -77,6 +79,7 @@ master, slave = pty.openpty()
 fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 44, 160, 0, 0))
 client = None
 client_name = None
+stack = contextlib.ExitStack()
 with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
     # Launch-time Claude workspace trust stays in the test's own config.
     ENV["CLAUDE_CONFIG_DIR"] = str(Path(temp) / "claude-config")
@@ -151,6 +154,12 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         history_dir.mkdir(parents=True)
         history_dir.parent.chmod(0o700)
         ENV["XDG_STATE_HOME"] = str(Path(temp) / "state")
+        # The chooser restores and deletes through the owned worker, which reads
+        # provider session files from the test's own data directory.
+        ENV["XDG_DATA_HOME"] = str(Path(temp) / "provider-data")
+        worker_config = Path(temp) / "worker.toml"
+        worker_config.write_text(f"[master]\nsocket = {socket!r}\n")
+        stack.enter_context(owned_worker.worker(BINARY, socket, worker_config, ENV, Path(temp) / "worker.log"))
         server = tmux("display-message", "-p", "#{socket_path},#{pid}")
         beta = tmux("display-message", "-p", "-t", "beta:terminal", "#{pane_id}")
         server_stat = Path("/proc/" + server.rsplit(",", 1)[1] + "/stat").read_text()
@@ -392,7 +401,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
             return "muxscope:" + kind + ":v1" + "".join(f"/{len(value.encode())}:{value}" for value in values)
 
         notifications = history_dir.parent / "notifications"
-        notifications.mkdir(mode=0o700)
+        notifications.mkdir(mode=0o700, exist_ok=True)
 
         def topic_checkpoint(agents):
             path = notifications / "messaging-telegram-100-200.json"
@@ -936,6 +945,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         key("q")
         print("PASS confirmed tagged multi-agent deletion, exact topic enumeration, stale scope rejection, offline receipts")
     finally:
+        stack.close()
         helper_log = Path(temp) / "claude-helper.log"
         if helper_log.exists() and helper_log.stat().st_size:
             print(helper_log.read_text())

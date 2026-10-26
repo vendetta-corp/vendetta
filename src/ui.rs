@@ -1098,7 +1098,7 @@ impl App {
             return None;
         }
         let result = if let Some(entry) = self.selected_entry().filter(|entry| entry.exited) {
-            tmux.restore(entry).map(|receipt| receipt.location())
+            restore(&tmux.socket, entry)
         } else if self.focus == Focus::Tree
             && let Some(row) = self
                 .rows
@@ -3370,6 +3370,34 @@ impl std::task::Wake for UiWake {
     fn wake(self: std::sync::Arc<Self>) {
         let _ = self.0.try_send(());
     }
+}
+
+/// Restores an exited conversation through the worker's `resume_agent`, which
+/// revalidates the exact entry and claims it once before launching.
+fn restore(socket: &std::path::Path, entry: &crate::history::Entry) -> Result<TerminalRef> {
+    let server = crate::server::shared(socket)?;
+    let listed = server.call("list_history", serde_json::json!({}))?;
+    let id = listed["entries"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|value| {
+            serde_json::from_value::<crate::history::Entry>(serde_json::Value::clone(value))
+                .is_ok_and(|found| {
+                    found.agent_key() == entry.agent_key() && found.session_id == entry.session_id
+                })
+        })
+        .and_then(|value| value["id"].as_str())
+        .context("This conversation is no longer in the worker's history")?
+        .to_owned();
+    let receipt = server.call("resume_agent", serde_json::json!({"id": id}))?;
+    let field = |key: &str| {
+        receipt[key]
+            .as_str()
+            .map(str::to_owned)
+            .with_context(|| format!("Restore receipt has no {key}"))
+    };
+    Ok(TerminalRef::new(field("server_key")?, field("target")?))
 }
 
 /// Stops each agent through the core's guarded shutdown, the same one the app
