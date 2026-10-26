@@ -1,0 +1,469 @@
+//! The chooser's shared modal look: a centered frame, labeled fields, action
+//! menus, and key hints. Screens keep their own state and key handling.
+use crate::keys::{Action, Keys};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::{
+    prelude::*,
+    widgets::{Block, BorderType, Clear, Paragraph, Wrap},
+};
+
+pub const BG: Color = Color::Rgb(24, 24, 37);
+pub const FG: Color = Color::Rgb(205, 214, 244);
+pub const MUTED: Color = Color::Rgb(127, 132, 156);
+pub const SURFACE: Color = Color::Rgb(49, 50, 68);
+pub const BLUE: Color = Color::Rgb(137, 180, 250);
+pub const GREEN: Color = Color::Rgb(166, 227, 161);
+pub const YELLOW: Color = Color::Rgb(249, 226, 175);
+pub const RED: Color = Color::Rgb(243, 139, 168);
+pub const MAUVE: Color = Color::Rgb(203, 166, 247);
+
+/// A provider's name for people.
+pub fn provider_name(provider: muxscope_protocol::Provider) -> &'static str {
+    use muxscope_protocol::Provider;
+    match provider {
+        Provider::Codex => "Codex",
+        Provider::Omp => "omp",
+        Provider::Claude => "Claude Code",
+        Provider::OpenCode => "OpenCode",
+        Provider::Gemini => "Gemini",
+        Provider::Aider => "Aider",
+    }
+}
+
+/// Draws a bordered modal of at most `width` × `height` centered in the screen
+/// and returns its padded inner area. Small terminals get the whole screen.
+pub fn modal(frame: &mut Frame, title: &str, width: u16, height: u16) -> Rect {
+    let area = frame.area();
+    let width = width.min(area.width);
+    let height = height.min(area.height);
+    let rect = Rect::new(
+        area.x + (area.width - width) / 2,
+        area.y + (area.height - height) / 2,
+        width,
+        height,
+    );
+    frame.render_widget(Clear, rect);
+    let block = Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(BLUE))
+        .title(Line::styled(
+            format!(" {title} "),
+            Style::default().fg(BLUE).bold(),
+        ))
+        .style(Style::default().bg(BG).fg(FG));
+    let inner = block.inner(rect);
+    frame.render_widget(block, rect);
+    // One column of padding when there is room for it.
+    if inner.width > 20 {
+        Rect::new(inner.x + 1, inner.y, inner.width - 2, inner.height)
+    } else {
+        inner
+    }
+}
+
+/// The terminal columns `text` occupies.
+pub fn width(text: &str) -> usize {
+    Span::raw(text).width()
+}
+
+/// The longest suffix of `text` that fits in `columns`, so a cursor stays visible.
+pub fn tail(text: &str, columns: usize) -> &str {
+    let mut used = 0;
+    let mut start = text.len();
+    let mut bytes = [0; 4];
+    for (index, character) in text.char_indices().rev() {
+        let w = width(character.encode_utf8(&mut bytes));
+        if used + w > columns {
+            break;
+        }
+        used += w;
+        start = index;
+    }
+    &text[start..]
+}
+
+/// `text` cut to `columns`, ending in an ellipsis when shortened.
+pub fn head(text: &str, columns: usize) -> String {
+    if width(text) <= columns {
+        return text.to_owned();
+    }
+    let mut out = String::new();
+    let mut used = 0;
+    let mut bytes = [0; 4];
+    for character in text.chars() {
+        let w = width(character.encode_utf8(&mut bytes));
+        if used + w + 1 > columns {
+            break;
+        }
+        used += w;
+        out.push(character);
+    }
+    out.push('…');
+    out
+}
+
+/// Newlines and tabs shown literally on one line.
+pub fn one_line(value: &str) -> std::borrow::Cow<'_, str> {
+    if !value.contains(['\n', '\t']) {
+        return value.into();
+    }
+    value.replace('\n', "⏎ ").replace('\t', "  ").into()
+}
+
+pub enum Value<'a> {
+    /// Free text; focused text shows a cursor.
+    Text(&'a str),
+    /// One of several options changed with Left/Right.
+    Choice(&'a str),
+    /// Shown but not editable here.
+    Fixed(&'a str),
+}
+
+pub struct Field<'a> {
+    pub label: &'a str,
+    pub value: Value<'a>,
+}
+
+impl<'a> Field<'a> {
+    pub fn text(label: &'a str, value: &'a str) -> Self {
+        Self {
+            label,
+            value: Value::Text(value),
+        }
+    }
+    pub fn choice(label: &'a str, value: &'a str) -> Self {
+        Self {
+            label,
+            value: Value::Choice(value),
+        }
+    }
+    pub fn fixed(label: &'a str, value: &'a str) -> Self {
+        Self {
+            label,
+            value: Value::Fixed(value),
+        }
+    }
+}
+
+/// One line per field: a right-aligned label column and its value. The focused
+/// field is highlighted; `editing` false shows it without a cursor, as in review.
+pub fn fields(
+    fields: &[Field],
+    focused: Option<usize>,
+    editing: bool,
+    columns: u16,
+) -> Vec<Line<'static>> {
+    let label_width = fields.iter().map(|f| width(f.label)).max().unwrap_or(0);
+    let available = usize::from(columns).saturating_sub(label_width + 3);
+    fields
+        .iter()
+        .enumerate()
+        .map(|(index, field)| {
+            let active = focused == Some(index);
+            let label = Span::styled(
+                format!("{:>label_width$}  ", field.label),
+                if active {
+                    Style::default().fg(BLUE).bold()
+                } else {
+                    Style::default().fg(MUTED)
+                },
+            );
+            let marker = Span::styled(if active { "▌" } else { " " }, Style::default().fg(BLUE));
+            let value = match field.value {
+                Value::Text(text) if active && editing => {
+                    let shown = one_line(text);
+                    vec![
+                        Span::styled(
+                            tail(&shown, available.saturating_sub(1)).to_owned(),
+                            Style::default().fg(FG),
+                        ),
+                        Span::styled("▏", Style::default().fg(BLUE)),
+                    ]
+                }
+                Value::Text(text) | Value::Fixed(text) => vec![Span::styled(
+                    head(&one_line(text), available),
+                    Style::default().fg(if matches!(field.value, Value::Fixed(_)) {
+                        MUTED
+                    } else {
+                        FG
+                    }),
+                )],
+                Value::Choice(text) if active && editing => vec![
+                    Span::styled("‹ ", Style::default().fg(BLUE)),
+                    Span::styled(
+                        head(text, available.saturating_sub(4)),
+                        Style::default().fg(FG).bold(),
+                    ),
+                    Span::styled(" ›", Style::default().fg(BLUE)),
+                ],
+                Value::Choice(text) => {
+                    vec![Span::styled(head(text, available), Style::default().fg(FG))]
+                }
+            };
+            let mut spans = vec![marker, label];
+            spans.extend(value);
+            let line = Line::from(spans);
+            if active {
+                line.style(Style::default().bg(SURFACE))
+            } else {
+                line
+            }
+        })
+        .collect()
+}
+
+/// Key hints such as `Enter save  Esc cancel`, keys emphasized.
+pub fn hints(items: &[(String, &str)]) -> Line<'static> {
+    let mut spans = Vec::new();
+    for (key, label) in items.iter().filter(|(key, _)| !key.is_empty()) {
+        if !spans.is_empty() {
+            spans.push(Span::raw("  "));
+        }
+        spans.push(Span::styled(key.clone(), Style::default().fg(BLUE).bold()));
+        spans.push(Span::styled(
+            format!(" {label}"),
+            Style::default().fg(MUTED),
+        ));
+    }
+    Line::from(spans)
+}
+
+/// Hints for configured actions.
+pub fn action_hints(keys: &Keys, items: &[(Action, &str)]) -> Line<'static> {
+    hints(
+        &items
+            .iter()
+            .map(|(action, label)| (keys.label(*action), *label))
+            .collect::<Vec<_>>(),
+    )
+}
+
+pub enum Tone {
+    Info,
+    Good,
+    Warn,
+    Bad,
+}
+
+/// A wrapped status message in its tone's color.
+pub fn status(text: &str, tone: Tone) -> Paragraph<'static> {
+    let color = match tone {
+        Tone::Info => MUTED,
+        Tone::Good => GREEN,
+        Tone::Warn => YELLOW,
+        Tone::Bad => RED,
+    };
+    Paragraph::new(text.to_owned())
+        .style(Style::default().fg(color))
+        .wrap(Wrap { trim: false })
+}
+
+/// A section heading such as `── When ──`.
+pub fn heading(text: &str) -> Line<'static> {
+    Line::from(vec![Span::styled(
+        text.to_uppercase(),
+        Style::default().fg(MAUVE).bold(),
+    )])
+}
+
+/// A label/value line for details panes.
+pub fn fact(label: &str, label_width: usize, value: impl Into<Line<'static>>) -> Line<'static> {
+    let mut spans = vec![Span::styled(
+        format!("{label:<label_width$}  "),
+        Style::default().fg(MUTED),
+    )];
+    spans.extend(value.into().spans);
+    Line::from(spans)
+}
+
+/// An action in a menu, picked by moving and confirming or by its letter.
+#[derive(Clone)]
+pub struct Item<T> {
+    pub key: char,
+    pub label: String,
+    pub value: T,
+    pub danger: bool,
+    pub checked: bool,
+}
+
+impl<T> Item<T> {
+    pub fn new(key: char, label: impl Into<String>, value: T) -> Self {
+        Self {
+            key,
+            label: label.into(),
+            value,
+            danger: false,
+            checked: false,
+        }
+    }
+    pub fn danger(mut self) -> Self {
+        self.danger = true;
+        self
+    }
+}
+
+pub struct Menu<T> {
+    pub title: String,
+    pub items: Vec<Item<T>>,
+    pub selected: usize,
+}
+
+pub enum Pick<T> {
+    None,
+    Chosen(T),
+    Closed,
+}
+
+impl<T: Clone> Menu<T> {
+    pub fn new(title: impl Into<String>, items: Vec<Item<T>>) -> Self {
+        Self {
+            title: title.into(),
+            items,
+            selected: 0,
+        }
+    }
+
+    /// Navigation goes through configured keys first; any other plain letter
+    /// picks the item it labels.
+    pub fn key(&mut self, key: KeyEvent, keys: &Keys) -> Pick<T> {
+        let count = self.items.len();
+        if count == 0 {
+            return Pick::Closed;
+        }
+        match keys.action(key) {
+            Some(Action::Down | Action::NextProject) => self.selected = (self.selected + 1) % count,
+            Some(Action::Up | Action::PreviousProject) => {
+                self.selected = (self.selected + count - 1) % count
+            }
+            Some(Action::First) => self.selected = 0,
+            Some(Action::Last) => self.selected = count - 1,
+            Some(Action::Confirm | Action::Expand) => {
+                return Pick::Chosen(self.items[self.selected].value.clone());
+            }
+            Some(Action::Cancel | Action::Collapse | Action::Quit | Action::Abort) => {
+                return Pick::Closed;
+            }
+            _ => {
+                if let KeyCode::Char(c) = key.code
+                    && !key
+                        .modifiers
+                        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+                    && let Some(item) = self.items.iter().find(|item| item.key == c)
+                {
+                    return Pick::Chosen(item.value.clone());
+                }
+            }
+        }
+        Pick::None
+    }
+
+    /// Draws the menu as a small modal centered over the screen.
+    pub fn draw(&self, frame: &mut Frame, keys: &Keys) {
+        let label_width = self
+            .items
+            .iter()
+            .map(|i| width(&i.label))
+            .max()
+            .unwrap_or(0);
+        let width = (label_width as u16 + 12)
+            .max(width(&self.title) as u16 + 6)
+            .max(30);
+        let height = self.items.len() as u16 + 4;
+        let inner = modal(frame, &self.title, width, height);
+        let lines: Vec<Line> = self
+            .items
+            .iter()
+            .enumerate()
+            .map(|(index, item)| {
+                let active = index == self.selected;
+                let color = if item.danger { RED } else { FG };
+                let line = Line::from(vec![
+                    Span::styled(if active { "▌" } else { " " }, Style::default().fg(BLUE)),
+                    Span::styled(format!("{} ", item.key), Style::default().fg(BLUE).bold()),
+                    Span::styled(
+                        if item.checked { "● " } else { "  " },
+                        Style::default().fg(GREEN),
+                    ),
+                    Span::styled(item.label.clone(), Style::default().fg(color)),
+                ]);
+                if active {
+                    line.style(Style::default().bg(SURFACE))
+                } else {
+                    line
+                }
+            })
+            .collect();
+        let areas = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).split(inner);
+        frame.render_widget(Paragraph::new(lines), areas[0]);
+        frame.render_widget(
+            Paragraph::new(action_hints(
+                keys,
+                &[(Action::Confirm, "choose"), (Action::Cancel, "back")],
+            )),
+            areas[1],
+        );
+    }
+}
+
+/// A yes/no question with its consequences, confirmed with the configured key.
+pub fn confirm(frame: &mut Frame, keys: &Keys, title: &str, text: &str, scroll: u16) -> u16 {
+    let screen = frame.area();
+    let width = screen.width.saturating_sub(4).clamp(20, 76);
+    let paragraph = Paragraph::new(text.to_owned()).wrap(Wrap { trim: false });
+    let lines = paragraph.line_count(width.saturating_sub(4)) as u16;
+    let height = lines.saturating_add(4).min(screen.height);
+    let inner = modal(frame, title, width, height);
+    let areas = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).split(inner);
+    let max = lines.saturating_sub(areas[0].height);
+    frame.render_widget(
+        paragraph
+            .style(Style::default().fg(FG))
+            .scroll((scroll.min(max), 0)),
+        areas[0],
+    );
+    frame.render_widget(
+        Paragraph::new(action_hints(
+            keys,
+            &[(Action::Confirm, "confirm"), (Action::Cancel, "back")],
+        )),
+        areas[1],
+    );
+    max
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn text_fits_by_columns_and_keeps_the_cursor_end() {
+        assert_eq!(tail("abcdef", 3), "def");
+        assert_eq!(tail("日本語", 4), "本語");
+        assert_eq!(tail("日本語", 3), "語");
+        assert_eq!(head("abcdef", 4), "abc…");
+        assert_eq!(head("abc", 4), "abc");
+        assert_eq!(one_line("a\nb\tc"), "a⏎ b  c");
+    }
+
+    #[test]
+    fn menus_pick_by_letter_unless_the_key_navigates() {
+        let keys = Keys::default();
+        let mut menu = Menu::new(
+            "x",
+            vec![Item::new('d', "Done", 1), Item::new('j', "Jump", 2)],
+        );
+        let press = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::empty());
+        assert!(matches!(menu.key(press('d'), &keys), Pick::Chosen(1)));
+        // `j` moves down by default, so it never picks "Jump".
+        assert!(matches!(menu.key(press('j'), &keys), Pick::None));
+        assert_eq!(menu.selected, 1);
+        assert!(matches!(
+            menu.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::empty()), &keys),
+            Pick::Chosen(2)
+        ));
+        assert!(matches!(
+            menu.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::empty()), &keys),
+            Pick::Closed
+        ));
+    }
+}

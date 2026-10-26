@@ -36,7 +36,7 @@ actions! {
     Search: "Search names, paths, commands, agent state" => ["/"],
     Jump: "Enter explicit jump mode" => ["f"],
     Help: "Show shortcuts / return" => ["?"],
-    Schedule: "Manage cron schedules" => ["s"],
+    Schedule: "Schedules; new for the selection" => ["s"],
     NewAgent: "Launch a new agent in hidden storage" => ["n"],
     NewSession: "Create and open an ordinary tmux session" => ["N"],
     Preview: "Toggle right preview" => ["v"],

@@ -190,6 +190,17 @@ pub(crate) struct Record {
 pub(crate) struct Snapshot {
     pub records: Vec<Record>,
     pub running: bool,
+    /// The most recent runs, newest first.
+    pub runs: Vec<Run>,
+}
+
+/// A past occurrence, for display.
+#[derive(Clone)]
+pub(crate) struct Run {
+    pub id: String,
+    pub started_ms: i64,
+    pub status: String,
+    pub error: Option<String>,
 }
 
 /// Read an atomically published state without waiting for a dispatch/state lock.
@@ -199,8 +210,21 @@ pub(crate) fn snapshot() -> Result<Snapshot> {
 }
 
 fn snapshot_at(paths: &Paths) -> Result<Snapshot> {
+    let state = paths.state()?;
     Ok(Snapshot {
-        records: paths.state()?.records,
+        runs: state
+            .history
+            .iter()
+            .rev()
+            .take(256)
+            .map(|run| Run {
+                id: run.id.clone(),
+                started_ms: run.started_ms,
+                status: run.status.clone(),
+                error: run.error.clone(),
+            })
+            .collect(),
+        records: state.records,
         running: worker_running(paths, paths.load::<Worker>("worker.json")?.as_ref())?,
     })
 }
@@ -1734,6 +1758,10 @@ impl Cron {
     }
 
     fn wall(&self, now: chrono::NaiveDateTime) -> bool {
+        self.minute.contains(now.minute()) && self.hour.contains(now.hour()) && self.date(now)
+    }
+
+    fn date(&self, now: chrono::NaiveDateTime) -> bool {
         let dom = self.day.contains(now.day());
         let dow = self.weekday.contains(now.weekday().num_days_from_sunday());
         let day = if self.day.wildcard || self.weekday.wildcard {
@@ -1741,11 +1769,49 @@ impl Cron {
         } else {
             dom || dow
         };
-        self.minute.contains(now.minute())
-            && self.hour.contains(now.hour())
-            && self.month.contains(now.month())
-            && day
+        self.month.contains(now.month()) && day
     }
+}
+
+/// When a schedule next runs by itself, for display. Paused, recovering, and
+/// consumed schedules have none; an overdue one-off runs at the worker's next tick.
+pub(crate) fn next_run(
+    record: &Record,
+    now: chrono::DateTime<Utc>,
+) -> Option<chrono::DateTime<Utc>> {
+    let schedule = &record.schedule;
+    if !schedule.enabled || record.recovery_needed {
+        return None;
+    }
+    if let Some(at) = &schedule.at {
+        return (record.last_claimed_at.as_ref() != Some(at))
+            .then(|| parse_at(at).ok())
+            .flatten();
+    }
+    let cron = Cron::parse(schedule.cron.as_deref()?).ok()?;
+    let zone = zone(schedule).ok()?;
+    let mut minute = now.timestamp().div_euclid(60) + 1;
+    // Long enough for a leap day, bounded by skipping whole hours and days.
+    let end = minute + 5 * 366 * 24 * 60;
+    while minute < end {
+        if cron.due(minute, zone) {
+            return Utc.timestamp_opt(minute * 60, 0).single();
+        }
+        let instant = Utc.timestamp_opt(minute * 60, 0).single()?;
+        let local = match zone {
+            Some(zone) => instant.with_timezone(&zone).naive_local(),
+            None => instant.naive_utc(),
+        };
+        let into_day = local.hour() * 60 + local.minute();
+        minute += i64::from(if !cron.date(local) {
+            24 * 60 - into_day
+        } else if !cron.hour.contains(local.hour()) {
+            60 - local.minute()
+        } else {
+            1
+        });
+    }
+    None
 }
 
 fn zone(schedule: &Schedule) -> Result<Option<chrono_tz::Tz>> {
@@ -1781,6 +1847,54 @@ mod tests {
             acknowledged: false,
         });
         schedule
+    }
+
+    #[test]
+    fn next_run_follows_the_zone_and_skips_paused_and_consumed_schedules() {
+        let at = |text: &str| parse_at(text).unwrap();
+        let mut record = Record {
+            schedule: Schedule {
+                id: "next".into(),
+                cron: Some("30 9 * * 1-5".into()),
+                at: None,
+                timezone: Some("Europe/Athens".into()),
+                enabled: true,
+                provider: "omp".into(),
+                session_id: None,
+                session_file: None,
+                cwd: "/tmp".into(),
+                tmux_session: "project".into(),
+                prompt: "p".into(),
+                hub: None,
+            },
+            created_minute: 0,
+            last_claimed_minute: None,
+            last_claimed_at: None,
+            last_outcome: None,
+            recovery_needed: false,
+        };
+        // Saturday evening in Athens; the next weekday run is Monday 09:30 EET.
+        let saturday = at("2026-10-31T18:00:00Z");
+        assert_eq!(
+            next_run(&record, saturday),
+            Some(at("2026-11-02T07:30:00Z"))
+        );
+        record.schedule.cron = Some("0 0 29 2 *".into());
+        assert_eq!(
+            next_run(&record, saturday),
+            Some(at("2028-02-28T22:00:00Z"))
+        );
+        record.recovery_needed = true;
+        assert_eq!(next_run(&record, saturday), None);
+        record.recovery_needed = false;
+        record.schedule.cron = None;
+        record.schedule.at = Some("2026-11-01T08:00:00Z".into());
+        assert_eq!(
+            next_run(&record, saturday),
+            Some(at("2026-11-01T08:00:00Z"))
+        );
+        record.last_claimed_at = record.schedule.at.clone();
+        assert_eq!(next_run(&record, saturday), None);
     }
 
     #[test]
