@@ -103,6 +103,8 @@ final class AppModel {
     private(set) var tasksLoading = false
     private(set) var history: [HistoryEntry] = []
     private(set) var historyError: String?
+    /// Chats of just-resumed conversations, empty until their history arrives.
+    private(set) var awaitingHistory: Set<String> = []
     private(set) var projects: [ProjectSession] = []
     /// Pinned projects and chats, kept on this device.
     private(set) var pins: Pins = {
@@ -731,6 +733,14 @@ final class AppModel {
         case .done:
             Haptics.success()
             toast = Toast(text: "Resuming \(entry.title)")
+            if let topic = entry.topic, state.messages[ChatState.key(topic)]?.isEmpty ?? true {
+                awaitingHistory.insert(topic)
+                // History may never come, such as for providers without transcripts.
+                Task { @MainActor [weak self] in
+                    try? await Task.sleep(nanoseconds: 30_000_000_000)
+                    self?.awaitingHistory.remove(topic)
+                }
+            }
             await refreshHistory()
             return true
         case .failed(let message):

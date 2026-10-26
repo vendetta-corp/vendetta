@@ -1588,6 +1588,7 @@ impl Transport for App {
     ) -> Result<()> {
         let mut state = self.hub.lock();
         let topic = Self::check(&state, destination)?;
+        let mut batch = Vec::new();
         for entry in entries {
             // Prompts Muxscope delivered show as the owner wrote them; a photo
             // alone is already in the chat as the photo.
@@ -1615,7 +1616,16 @@ impl Transport for App {
                 message.format = TextFormat::Markdown;
             }
             message.history = true;
-            state.push_message(message);
+            message.derive();
+            batch.push(message);
+        }
+        // One frame for the whole backfill, so clients add it at once
+        // instead of scrolling through it message by message.
+        if !batch.is_empty() {
+            for message in &batch {
+                state.push_quiet(message.clone());
+            }
+            state.emit(json!({"type": "messages", "messages": batch}));
         }
         drop(state);
         self.hub.changed.notify_all();

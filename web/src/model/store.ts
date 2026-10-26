@@ -135,6 +135,8 @@ export class AppStore {
   history?: HistoryEntry[];
   historyError?: string;
   historyLoading = false;
+  /** Chats of just-resumed conversations, empty until their history arrives. */
+  awaitingHistory = new Set<string>();
   pairingError?: string;
   inspection?: Inspection;
   voiceMode?: VoiceMode;
@@ -986,8 +988,22 @@ export class AppStore {
   /** Resumes an exited conversation from history. Launches are never retried. */
   async resumeAgent(entry: HistoryEntry): Promise<RequestOutcome> {
     const outcome = await this.call("agents", "resume", { id: entry.id }, 60);
-    if (outcome.kind === "done") this.showToast(`Resuming ${entry.title || "the conversation"}`);
-    else if (outcome.kind === "failed") this.showToast(outcome.message, true);
+    if (outcome.kind === "done") {
+      this.showToast(`Resuming ${entry.title || "the conversation"}`);
+      const topic = entry.topic;
+      if (topic && !this.state.messages[topic]?.length) {
+        this.awaitingHistory = new Set(this.awaitingHistory).add(topic);
+        this.changed();
+        // History may never come, such as for providers without transcripts.
+        setTimeout(() => {
+          const awaiting = new Set(this.awaitingHistory);
+          if (awaiting.delete(topic)) {
+            this.awaitingHistory = awaiting;
+            this.changed();
+          }
+        }, 30_000);
+      }
+    } else if (outcome.kind === "failed") this.showToast(outcome.message, true);
     else this.showToast(`${outcome.message} It may be resuming; check the list before trying again.`, true);
     this.refreshHistory();
     return outcome;

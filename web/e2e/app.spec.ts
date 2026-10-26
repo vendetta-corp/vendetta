@@ -205,7 +205,11 @@ test("lists history and resumes an exited conversation", async ({ page }) => {
   await page.getByRole("dialog").getByRole("button", { name: "Resume" }).click();
   await expect(page.locator(".toast")).toContainText("Resuming Personal coach");
   await page.getByRole("radio", { name: "Chats" }).click();
-  await expect(row(page, "Personal coach")).toBeVisible();
+  await row(page, "Personal coach").click();
+  // Its transcript arrives as one batch, in order.
+  await expect(page.locator(".message")).toHaveCount(2);
+  await expect(page.locator(".message").first()).toContainText("Plan my week");
+  await expect(page.locator(".message").last()).toContainText("three training sessions");
 });
 
 test("starts a new agent in a project without agents", async ({ page }) => {

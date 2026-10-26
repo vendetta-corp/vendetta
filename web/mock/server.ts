@@ -562,7 +562,14 @@ function handle(ws: any, frame: J) {
           setTimeout(() => {
             topics[topicId] = { id: topicId, title: entry.title, state: "idle", group: g.id, master: false, read: "0", created_ms: Date.now() };
             emit({ type: "topic", topic: topics[topicId] });
-            emit({ type: "message", message: add({ topic: topicId, from: "agent", ts: Date.now() - 86_400_000, text: "Last time we planned three training sessions this week.", history: true }) });
+            const day = Date.now() - 86_400_000;
+            emit({
+              type: "messages",
+              messages: [
+                add({ topic: topicId, from: "owner", ts: day - 60_000, text: "Plan my week", format: "plain", history: true }),
+                add({ topic: topicId, from: "agent", ts: day, text: "Last time we planned three training sessions this week.", history: true }),
+              ],
+            });
           }, 1200);
           return ok({ target: "%100", next: "Call list_agents after startup" });
         }

@@ -1,0 +1,126 @@
+{
+  "description": "A revived chat's history arrives as one `messages` batch, in order before later live messages, and never counts as unread.",
+  "expect": {
+    "messages": {
+      "t1": [
+        {
+          "from": "owner",
+          "history": true,
+          "id": "301",
+          "text": "Fix it"
+        },
+        {
+          "from": "agent",
+          "history": true,
+          "id": "302",
+          "text": "Fixed"
+        },
+        {
+          "from": "agent",
+          "history": false,
+          "id": "303",
+          "text": "Back again"
+        }
+      ]
+    },
+    "queues": {},
+    "topics": [
+      {
+        "id": "t1",
+        "read": 0,
+        "state": "running",
+        "title": "Fix it"
+      }
+    ],
+    "unread": {
+      "t1": 1
+    }
+  },
+  "frames": [
+    {
+      "device": "d1",
+      "epoch": "a",
+      "features": {
+        "narration": false,
+        "narration_rewrite": false,
+        "personal_hub": false
+      },
+      "groups": [
+        {
+          "id": "g1",
+          "name": "muxscope"
+        }
+      ],
+      "messages": [],
+      "queues": [],
+      "root_read": "0",
+      "seq": 1,
+      "topics": [
+        {
+          "created_ms": 1700000000000,
+          "group": "g1",
+          "id": "t1",
+          "master": false,
+          "read": "0",
+          "state": "running",
+          "title": "Fix it"
+        }
+      ],
+      "type": "snapshot"
+    },
+    {
+      "messages": [
+        {
+          "format": "plain",
+          "from": "owner",
+          "history": true,
+          "id": "301",
+          "kind": "text",
+          "same": [
+            "40e50f534d10765a"
+          ],
+          "text": "Fix it",
+          "topic": "t1",
+          "ts": 1700000000301
+        },
+        {
+          "format": "markdown",
+          "from": "agent",
+          "history": true,
+          "id": "302",
+          "kind": "text",
+          "same": [
+            "af4c0cd8faa31f95"
+          ],
+          "spoken": [
+            "Fixed."
+          ],
+          "text": "Fixed",
+          "topic": "t1",
+          "ts": 1700000000302
+        }
+      ],
+      "seq": 2,
+      "type": "messages"
+    },
+    {
+      "message": {
+        "format": "markdown",
+        "from": "agent",
+        "id": "303",
+        "kind": "text",
+        "same": [
+          "ee7c786280691550"
+        ],
+        "spoken": [
+          "Back again."
+        ],
+        "text": "Back again",
+        "topic": "t1",
+        "ts": 1700000000303
+      },
+      "seq": 3,
+      "type": "message"
+    }
+  ]
+}

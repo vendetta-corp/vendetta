@@ -54,7 +54,10 @@ struct ChatView: View {
                         .controlSize(.small)
                         .padding(.vertical, 8)
                     }
-                    if messages.isEmpty {
+                    if messages.isEmpty, let topic, model.awaitingHistory.contains(topic) {
+                        ProgressView("Loading history")
+                            .padding(.top, 120)
+                    } else if messages.isEmpty {
                         ContentUnavailableView(
                             "No messages yet", systemImage: "bubble.left.and.bubble.right",
                             description: Text("Send a prompt to start."))
@@ -104,7 +107,10 @@ struct ChatView: View {
             .onChange(of: messages.last?.id) { previous, _ in
                 // The position still names the old last message when a new one arrives.
                 let wasAtBottom = position == nil || position == "bottom" || position == previous
-                if wasAtBottom || messages.last?.from == .owner {
+                if previous == nil || messages.last?.isHistory == true {
+                    // History fills in at once, already at the end, rather than scrolling past.
+                    if wasAtBottom { settle(proxy) }
+                } else if wasAtBottom || messages.last?.from == .owner {
                     follow(proxy)
                 }
                 if model.isViewing(topic) { model.markRead(topic) }
