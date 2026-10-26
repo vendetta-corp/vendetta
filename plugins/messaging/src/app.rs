@@ -1483,13 +1483,13 @@ impl Transport for App {
         Ok(bytes.to_vec())
     }
 
-    fn download_voice(&mut self, voice: &RemoteVoice) -> Result<crate::transcription::Audio> {
+    fn download_voice(&mut self, voice: &RemoteVoice) -> Result<muxscope_transcription::Audio> {
         ensure!(
             voice.duration > 0 && voice.duration <= 300,
             "Voice notes must be at most 5 minutes"
         );
         let bytes = self.blob(&voice.id)?;
-        crate::transcription::Audio::from_bytes(bytes.to_vec())
+        muxscope_transcription::Audio::from_bytes(bytes.to_vec())
     }
 
     fn send_image(
@@ -2029,7 +2029,7 @@ pub(crate) fn validate_upload(kind: AttachmentKind, mime: &str, bytes: &[u8]) ->
                 .context("Photos must be JPEG, PNG, or WebP")
         }
         AttachmentKind::Voice => {
-            crate::transcription::Audio::from_bytes(bytes.to_vec()).map(|_| ())
+            muxscope_transcription::Audio::from_bytes(bytes.to_vec()).map(|_| ())
         }
         AttachmentKind::Document => {
             ensure!(

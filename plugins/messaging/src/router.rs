@@ -1114,7 +1114,7 @@ pub(crate) struct Router {
     state: State,
     control: Backend,
     transport: Box<dyn Transport>,
-    transcriber: Option<Box<dyn crate::transcription::Transcriber>>,
+    transcriber: Option<Box<dyn muxscope_transcription::Transcriber>>,
     synthesizer: Option<Box<dyn crate::speech::Synthesizer>>,
     speech_job: Option<SpeechJob>,
     speech_stop: Arc<AtomicBool>,
@@ -1166,7 +1166,7 @@ impl Router {
         transport: Box<dyn Transport>,
         master_project: String,
         stop: Arc<AtomicBool>,
-        transcriber: Option<Box<dyn crate::transcription::Transcriber>>,
+        transcriber: Option<Box<dyn muxscope_transcription::Transcriber>>,
     ) -> Result<Self> {
         ensure!(!stop.load(Ordering::Acquire), "Messaging router stopped");
         let media_path = path.with_extension("media");
@@ -4118,8 +4118,8 @@ impl Router {
                     }),
             )
         {
-            let Some(transcriber) = self.transcriber.as_mut() else {
-                return self.rejected_input(update, "Voice transcription is not configured. Enable messaging.transcription before sending voice prompts.");
+            let Some(transcriber) = self.transcriber.as_ref() else {
+                return self.rejected_input(update, "Voice transcription is not configured. Set [transcription] in the Muxscope config before sending voice prompts.");
             };
             let audio = match self.transport.download_voice(voice) {
                 Ok(audio) => audio,
@@ -7739,10 +7739,10 @@ mod tests {
         text: String,
     }
 
-    impl crate::transcription::Transcriber for FakeTranscriber {
+    impl muxscope_transcription::Transcriber for FakeTranscriber {
         fn transcribe(
-            &mut self,
-            _audio: crate::transcription::Audio,
+            &self,
+            _audio: muxscope_transcription::Audio,
             _stop: &AtomicBool,
         ) -> Result<String> {
             let mut harness = self.harness.lock();
@@ -8142,7 +8142,7 @@ mod tests {
         fn download_voice(
             &mut self,
             voice: &super::super::RemoteVoice,
-        ) -> Result<crate::transcription::Audio> {
+        ) -> Result<muxscope_transcription::Audio> {
             let mut harness = self.0.lock();
             harness.voice_downloads += 1;
             let bytes = harness
@@ -8150,7 +8150,7 @@ mod tests {
                 .get(&voice.id)
                 .cloned()
                 .context("Unknown fixture voice")?;
-            crate::transcription::Audio::from_bytes(bytes)
+            muxscope_transcription::Audio::from_bytes(bytes)
         }
         fn send_image(
             &mut self,

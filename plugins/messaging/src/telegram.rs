@@ -3,9 +3,9 @@ use super::{
     RemotePhoto, RemoteVoice, RenameOutcome, Rendered, ReplyDocument, ReplyPhoto, TelegramSettings,
     Transport, inbox::Inbox,
 };
-use crate::transcription::{Audio, MAX_AUDIO_BYTES, MAX_AUDIO_SECONDS};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use muxscope_media::{Image, MAX_IMAGE_BYTES};
+use muxscope_transcription::{Audio, MAX_AUDIO_BYTES, MAX_AUDIO_SECONDS};
 use serde_json::{Value, json};
 use std::{
     collections::hash_map::RandomState,

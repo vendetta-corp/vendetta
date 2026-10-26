@@ -3,9 +3,9 @@ use super::{
     RemoteVoice, RenameOutcome, Rendered, ReplyPhoto, StatusCreateOutcome, Transport,
 };
 use super::{discord_components as components, presentation};
-use crate::transcription::{Audio, MAX_AUDIO_BYTES, MAX_AUDIO_SECONDS};
 use anyhow::{Result, anyhow, bail, ensure};
 use muxscope_media::{Image, MAX_IMAGE_BYTES};
+use muxscope_transcription::{Audio, MAX_AUDIO_BYTES, MAX_AUDIO_SECONDS};
 use serde_json::{Value, json};
 use std::{
     cell::Cell,
