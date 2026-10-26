@@ -170,6 +170,18 @@ enum Mode {
     Kill {
         deletion: Deletion,
     },
+    Stop(Vec<StopTarget>),
+}
+
+/// A live agent to stop, pinned by PID and process start.
+#[derive(Clone)]
+struct StopTarget {
+    provider: Provider,
+    pid: u32,
+    start: String,
+    title: String,
+    project: String,
+    state: State,
 }
 
 #[derive(Clone)]
@@ -629,6 +641,10 @@ struct App {
     schedule_runs: Vec<crate::scheduling::Run>,
     scheduler_running: bool,
     schedule_manager: Option<crate::scheduling_ui::Manager>,
+    /// Stop results arrive here while agents shut down.
+    stopping: Option<mpsc::Receiver<(bool, String)>>,
+    /// A completed action's outcome, shown in the footer until the next key.
+    notice: String,
     hub: crate::tasks_ui::Hub,
     hub_refresh: Option<mpsc::SyncSender<()>>,
     tasks_screen: Option<crate::tasks_ui::Screen>,
@@ -833,6 +849,8 @@ impl App {
             schedule_runs: vec![],
             scheduler_running: false,
             schedule_manager: None,
+            stopping: None,
+            notice: String::new(),
             hub: crate::tasks_ui::Hub::Off,
             hub_refresh: None,
             tasks_screen: None,
@@ -2225,6 +2243,138 @@ impl App {
             .map(|(index, _)| index)
     }
 
+    /// Asks to stop the tagged rows' agents, or else the selection's.
+    fn stop_mode(&mut self) {
+        if self.stopping.is_some() {
+            self.error = "Agents are still stopping.".into();
+            return;
+        }
+        let mut targets: Vec<StopTarget> = Vec::new();
+        let mut add = |agent: &crate::codex::Agent, project: &str| {
+            if targets.iter().any(|t| t.pid == agent.pid) {
+                return;
+            }
+            let start = crate::codex::process_start(agent.pid);
+            if start.is_empty() {
+                return;
+            }
+            targets.push(StopTarget {
+                provider: agent.provider,
+                pid: agent.pid,
+                start,
+                title: agent.title.clone(),
+                project: project.to_owned(),
+                state: agent.state,
+            });
+        };
+        if self.focus == Focus::History && self.tags.is_empty() {
+            if let Some(entry) = self.selected_history().filter(|entry| !entry.exited) {
+                let found = self
+                    .panes
+                    .iter()
+                    .flat_map(|pane| pane.agents.iter())
+                    .chain(self.unplaced.iter().map(|found| &found.agent))
+                    .find(|agent| agent.pid == entry.pid);
+                if let Some(agent) = found {
+                    add(agent, &entry.project);
+                }
+            }
+        } else {
+            for (index, row) in self.rows.iter().enumerate() {
+                let chosen = if self.tags.is_empty() {
+                    index == self.selected
+                } else {
+                    self.tags.contains(&row.key)
+                };
+                if !chosen || row.archive.is_some() {
+                    continue;
+                }
+                for &member in &row.members {
+                    let pane = &self.panes[member];
+                    for agent in &pane.agents {
+                        add(agent, pane.project());
+                    }
+                }
+                for &index in &row.agents {
+                    let agent = &self.unplaced[index].agent;
+                    add(agent, &crate::codex::project(&agent.cwd));
+                }
+            }
+        }
+        if targets.is_empty() {
+            self.error = "No running agent is selected.".into();
+            return;
+        }
+        self.help_scroll = 0;
+        self.mode = Mode::Stop(targets);
+    }
+
+    fn draw_stop(&mut self, frame: &mut Frame, targets: &[StopTarget]) {
+        let muted = Style::default().fg(MUTED);
+        let mut lines = Vec::new();
+        for target in targets {
+            let (glyph, color) = self.icons.provider(target.provider);
+            lines.push(Line::from(vec![
+                Span::styled(format!("{glyph} "), Style::default().fg(color)),
+                Span::styled(
+                    if target.title.is_empty() {
+                        target.provider.to_string()
+                    } else {
+                        clean(&target.title)
+                    },
+                    Style::default().fg(FG).bold(),
+                ),
+            ]));
+            lines.push(Line::styled(
+                format!(
+                    "  {} · {} · PID {}",
+                    target.project,
+                    target.state.label().to_lowercase(),
+                    target.pid
+                ),
+                muted,
+            ));
+        }
+        lines.push(Line::raw(""));
+        lines.push(Line::styled(
+            "Each agent process exits; its conversation and Telegram topic stay and can be restored from history. Agents with an open question or approval are left running.",
+            muted,
+        ));
+        let area = frame.area();
+        let width = self.overlay_width(area, 84);
+        let paragraph = Paragraph::new(lines).wrap(Wrap { trim: false });
+        let count = paragraph.line_count(width.saturating_sub(4)) as u16;
+        let title = if targets.len() == 1 {
+            "Stop this agent?".to_owned()
+        } else {
+            format!("Stop {} agents?", targets.len())
+        };
+        let inner = crate::dialog::modal_colored(
+            frame,
+            &title,
+            width,
+            count.saturating_add(5).min(area.height),
+            crate::dialog::PEACH,
+        );
+        let areas = Layout::vertical([
+            Constraint::Length(1),
+            Constraint::Min(1),
+            Constraint::Length(1),
+        ])
+        .split(inner);
+        self.help_max_scroll = count.saturating_sub(areas[1].height);
+        self.help_scroll = self.help_scroll.min(self.help_max_scroll);
+        frame.render_widget(paragraph.scroll((self.help_scroll, 0)), areas[1]);
+        let keys = &self.config.keys;
+        frame.render_widget(
+            Paragraph::new(crate::dialog::hints(&[
+                (keys.label(Action::Confirm), "stop"),
+                (keys.label(Action::Cancel), "cancel"),
+            ])),
+            areas[2],
+        );
+    }
+
     fn kill_mode(&mut self, tagged: bool) {
         let chosen: Vec<_> = self
             .rows
@@ -2928,10 +3078,22 @@ impl App {
         };
         let footer = if !self.error.is_empty() {
             self.error.clone()
+        } else if !self.notice.is_empty() {
+            self.notice.clone()
         } else if self.interaction.is_some() {
             format!(
                 "Typing in terminal · {} returns to navigation",
                 self.preview_return_keys()
+            )
+        } else if !self.tags.is_empty() {
+            format!(
+                "{} tagged  {} tag/untag  {} close tagged  {} stop tagged  {} clear tags  {} help",
+                self.tags.len(),
+                self.config.keys.label(Action::Tag),
+                self.config.keys.label(Action::CloseTagged),
+                self.config.keys.label(Action::Stop),
+                self.config.keys.label(Action::ClearTags),
+                self.config.keys.label(Action::Help),
             )
         } else if self.selected_entry().is_some_and(|entry| entry.exited) {
             format!(
@@ -2958,6 +3120,8 @@ impl App {
                 (Action::Jump, "jump"),
                 (Action::Search, "search"),
                 (Action::Attention, "waiting"),
+                (Action::Tag, "select"),
+                (Action::Stop, "stop"),
                 (Action::Help, "help"),
                 (Action::Quit, "close"),
             ]
@@ -2972,7 +3136,13 @@ impl App {
         };
         frame.render_widget(
             Paragraph::new(footer)
-                .style(Style::default().fg(if self.error.is_empty() { MUTED } else { RED }))
+                .style(Style::default().fg(if !self.error.is_empty() {
+                    RED
+                } else if !self.notice.is_empty() {
+                    GREEN
+                } else {
+                    MUTED
+                }))
                 .wrap(Wrap { trim: true }),
             layout[3],
         );
@@ -2988,6 +3158,10 @@ impl App {
             Mode::Kill { deletion } => {
                 let deletion = deletion.clone();
                 self.draw_deletion(frame, &deletion);
+            }
+            Mode::Stop(targets) => {
+                let targets = targets.clone();
+                self.draw_stop(frame, &targets);
             }
             _ => {}
         }
@@ -3192,6 +3366,72 @@ impl std::task::Wake for UiWake {
     }
 }
 
+/// Stops each agent through the core's guarded shutdown, the same one the app
+/// and Telegram use: exact identity, no open question or approval, one SIGTERM,
+/// and confirmed exit. Nothing is retried.
+fn stop_agents(tmux: &Tmux, targets: Vec<StopTarget>) -> mpsc::Receiver<(bool, String)> {
+    let (sender, receiver) = mpsc::channel();
+    let socket = tmux.socket.clone();
+    std::thread::spawn(move || {
+        let mut control = crate::mcp_control::Control::new(crate::host::at(&socket));
+        let result = (|| -> Result<(bool, String)> {
+            let listed = control.call("list_agents", serde_json::json!({}))?;
+            // Record restorable metadata before any process exits.
+            control.call("list_history", serde_json::json!({}))?;
+            let (mut stopped, mut skipped, mut uncertain) = (0, Vec::new(), Vec::new());
+            for target in &targets {
+                let name = if target.title.is_empty() {
+                    target.provider.to_string()
+                } else {
+                    clean(&target.title)
+                };
+                let id = listed["agents"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .find(|agent| {
+                        agent["pid"] == target.pid && agent["provider"] == target.provider.as_str()
+                    })
+                    .and_then(|agent| agent["id"].as_str().map(str::to_owned));
+                let Some(id) =
+                    id.filter(|_| crate::codex::process_start(target.pid) == target.start)
+                else {
+                    skipped.push(name);
+                    continue;
+                };
+                match control.call(
+                    "close_agent",
+                    serde_json::json!({"id": id, "guard_state": true}),
+                ) {
+                    Ok(receipt) if receipt["terminated"] == true => stopped += 1,
+                    Ok(_) => skipped.push(name),
+                    Err(_) => uncertain.push(name),
+                }
+            }
+            let mut message = format!(
+                "Stopped {stopped} agent{}; conversations stay in history.",
+                if stopped == 1 { "" } else { "s" }
+            );
+            if !skipped.is_empty() {
+                message.push_str(&format!(
+                    " Left running (question, approval, or changed): {}.",
+                    skipped.join(", ")
+                ));
+            }
+            if !uncertain.is_empty() {
+                message.push_str(&format!(
+                    " Outcome unknown, check before retrying: {}.",
+                    uncertain.join(", ")
+                ));
+            }
+            Ok((skipped.is_empty() && uncertain.is_empty(), message))
+        })();
+        let _ =
+            sender.send(result.unwrap_or_else(|error| (false, format!("Stop failed: {error:#}"))));
+    });
+    receiver
+}
+
 fn chooser_ancestor(pid: u32) -> bool {
     let mut current = std::process::id();
     for _ in 0..128 {
@@ -3381,6 +3621,14 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
             if let Some(screen) = &mut app.tasks_screen {
                 screen.poll();
             }
+            if let Some((clean, message)) = app.stopping.as_ref().and_then(|r| r.try_recv().ok()) {
+                if clean {
+                    app.notice = message;
+                } else {
+                    app.error = message;
+                }
+                app.stopping = None;
+            }
             while let Some(result) = hub_receiver.as_ref().and_then(|r| r.try_recv().ok()) {
                 app.hub = match result {
                     Ok(list) => crate::tasks_ui::Hub::Ready(list),
@@ -3404,7 +3652,7 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
             }
             if !matches!(
                 app.mode,
-                Mode::Jump { .. } | Mode::Kill { .. } | Mode::Rename(_)
+                Mode::Jump { .. } | Mode::Kill { .. } | Mode::Stop(_) | Mode::Rename(_)
             ) {
                 while let Ok((result, schedules)) = receiver.try_recv() {
                     match schedules {
@@ -3689,6 +3937,7 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
             }
             let action = app.config.keys.action(key);
             app.error.clear();
+            app.notice.clear();
             if action == Some(Action::Abort) {
                 return Ok(None);
             }
@@ -3895,6 +4144,31 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                     }
                     continue;
                 }
+                Mode::Stop(targets) => {
+                    match action {
+                        Some(Action::Cancel) => app.mode = Mode::Normal,
+                        Some(Action::PageDown) => {
+                            app.help_scroll =
+                                app.help_scroll.saturating_add(10).min(app.help_max_scroll);
+                        }
+                        Some(Action::PageUp) => {
+                            app.help_scroll = app.help_scroll.saturating_sub(10)
+                        }
+                        Some(Action::Confirm) => {
+                            let targets = std::mem::take(targets);
+                            app.notice = format!(
+                                "Stopping {} agent{}…",
+                                targets.len(),
+                                if targets.len() == 1 { "" } else { "s" }
+                            );
+                            app.stopping = Some(stop_agents(&tmux, targets));
+                            app.tags.clear();
+                            app.mode = Mode::Normal;
+                        }
+                        _ => {}
+                    }
+                    continue;
+                }
                 Mode::Normal => {}
             }
             if app.focus == Focus::History
@@ -4090,6 +4364,7 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                 }
                 Some(Action::Close) => app.kill_mode(false),
                 Some(Action::CloseTagged) => app.kill_mode(true),
+                Some(Action::Stop) => app.stop_mode(),
                 Some(Action::Rename) => {
                     if app
                         .rows
@@ -4473,6 +4748,50 @@ mod tests {
             })
             .collect()
     }
+    #[test]
+    fn stop_targets_the_selection_or_every_tagged_row_without_duplicates() {
+        // Live PIDs, so each target pins a real process start.
+        let live = [std::process::id(), std::os::unix::process::parent_id()];
+        let mut app = App::new(Config {
+            view: View::All,
+            ..Config::default()
+        });
+        app.panes = tracked_panes();
+        for (index, pane) in app.panes.iter_mut().enumerate() {
+            pane.agents[0].pid = live[index % 2];
+        }
+        app.rebuild();
+        let pids = |app: &App| match &app.mode {
+            Mode::Stop(targets) => {
+                let mut pids: Vec<u32> = targets.iter().map(|t| t.pid).collect();
+                pids.sort_unstable();
+                pids
+            }
+            _ => Vec::new(),
+        };
+        let first = app
+            .rows
+            .iter()
+            .position(|row| row.kind != Kind::Session && row.members.len() == 1)
+            .unwrap();
+        app.selected = first;
+        app.stop_mode();
+        let expected = app.panes[app.rows[first].members[0]].agents[0].pid;
+        assert_eq!(pids(&app), [expected]);
+        app.mode = Mode::Normal;
+        app.tags = app.rows.iter().map(|row| row.key.clone()).collect();
+        app.stop_mode();
+        let mut all = live.to_vec();
+        all.sort_unstable();
+        assert_eq!(pids(&app), all);
+        app.mode = Mode::Normal;
+        app.tags.clear();
+        app.panes.iter_mut().for_each(|pane| pane.agents.clear());
+        app.rebuild();
+        app.stop_mode();
+        assert!(matches!(app.mode, Mode::Normal) && !app.error.is_empty());
+    }
+
     fn activity(pane: &Pane, state: State, time: i64) -> crate::history::Entry {
         crate::history::Entry {
             server: pane.server.clone(),
