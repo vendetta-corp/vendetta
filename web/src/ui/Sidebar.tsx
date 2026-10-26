@@ -66,6 +66,18 @@ export const stopConfirmation = (topic: Topic): Confirmation => ({
   onConfirm: () => store.send("/stop", topic.id),
 });
 
+export const deleteConfirmation = (topic: Topic): Confirmation => ({
+  title: `Delete ${chat.displayName(store.state, topic.id)}?`,
+  message: "Muxscope asks once more in the chat before ending the agent and removing this chat with all its messages.",
+  confirm: "Ask to delete",
+  danger: true,
+  onConfirm: () => {
+    store.send("/delete", topic.id);
+    // Muxscope's own Yes/No arrives in the chat.
+    store.show({ kind: "topic", topic: topic.id });
+  },
+});
+
 export const resumeConfirmation = (entry: HistoryEntry): Confirmation => ({
   title: `Resume ${entry.title}?`,
   message: `Restores the conversation in a new pane of ${entry.project || "its project"}'s Agents window.`,
@@ -78,14 +90,14 @@ export const TopicRow = memo(function TopicRow({
   title,
   pinned,
   selected,
-  onStop,
+  onConfirm,
   query,
 }: {
   topic: Topic;
   title: string;
   pinned: boolean;
   selected: boolean;
-  onStop: (t: Topic) => void;
+  onConfirm: (c: Confirmation) => void;
   query: string;
 }) {
   const latest = useApp((s) => chat.latest(s.state, topic.id));
@@ -99,7 +111,9 @@ export const TopicRow = memo(function TopicRow({
     { label: "Check status", icon: <Info size={15} />, onSelect: () => store.inspect("status", topic.id) },
     { label: "View terminal", icon: <SquareTerminal size={15} />, onSelect: () => store.inspect("terminal", topic.id) },
     { label: "Voice mode", icon: <AudioLines size={15} />, onSelect: () => store.startVoiceMode(topic.id) },
-    ...(topic.state !== "exited" ? [separator, { label: "Stop agent", icon: <StopCircle size={15} />, danger: true, onSelect: () => onStop(topic) }] : []),
+    ...(topic.master ? [] : [separator]),
+    ...(topic.state !== "exited" ? [{ label: "Stop agent", icon: <StopCircle size={15} />, danger: true, onSelect: () => onConfirm(stopConfirmation(topic)) }] : []),
+    ...(topic.master ? [] : [{ label: "Delete agent and chat", icon: <Trash2 size={15} />, danger: true, onSelect: () => onConfirm(deleteConfirmation(topic)) }]),
   ];
   const subtitle = needsAttention(topic.state) ? undefined : draft ? undefined : latest ? preview(latest) : stateLabel[topic.state];
   return (
@@ -255,7 +269,7 @@ function HistoryList({ query, onResume }: { query: string; onResume: (e: History
   );
 }
 
-function ChatsList({ query, scope, onNewAgent, onResume, onStop }: { query: string; scope: SearchScope; onNewAgent: (p?: string) => void; onResume: (e: HistoryEntry) => void; onStop: (t: Topic) => void }) {
+function ChatsList({ query, scope, onNewAgent, onResume, onConfirm }: { query: string; scope: SearchScope; onNewAgent: (p?: string) => void; onResume: (e: HistoryEntry) => void; onConfirm: (c: Confirmation) => void }) {
   const s = useVersion();
   const state = s.state;
   const route = s.route;
@@ -288,7 +302,7 @@ function ChatsList({ query, scope, onNewAgent, onResume, onStop }: { query: stri
         </>
       )}
       {titles && tree.master && (
-        <TopicRow topic={tree.master} title="Master" pinned={false} selected={selected === tree.master.id} onStop={onStop} query={query} />
+        <TopicRow topic={tree.master} title="Master" pinned={false} selected={selected === tree.master.id} onConfirm={onConfirm} query={query} />
       )}
       {titles &&
         tree.sections.map((section) => {
@@ -300,7 +314,7 @@ function ChatsList({ query, scope, onNewAgent, onResume, onStop }: { query: stri
                 section.topics
                   .slice(0, searching ? undefined : PROJECT_LIMIT)
                   .map((topic) => (
-                    <TopicRow key={topic.id} topic={topic} title={topicTitle(topic, section.title)} pinned={s.pins.chats.includes(topic.id)} selected={selected === topic.id} onStop={onStop} query={query} />
+                    <TopicRow key={topic.id} topic={topic} title={topicTitle(topic, section.title)} pinned={s.pins.chats.includes(topic.id)} selected={selected === topic.id} onConfirm={onConfirm} query={query} />
                   ))}
               {!folded && !searching && section.topics.length > PROJECT_LIMIT && (
                 <a className="see-all" href={`#/${routePath({ kind: "project", project: section.title })}`}>
@@ -493,7 +507,6 @@ export function Sidebar() {
   }, []);
   const showExited = useApp((s) => s.showExited);
   const onResume = (entry: HistoryEntry) => setConfirm(resumeConfirmation(entry));
-  const onStop = (topic: Topic) => setConfirm(stopConfirmation(topic));
   return (
     <nav className="sidebar" aria-label="Chats">
       <header className="sidebar__head">
@@ -585,7 +598,7 @@ export function Sidebar() {
           ]}
         />
       </div>
-      <div className="sidebar__list">{tab === "chats" ? <ChatsList query={query} scope={scope} onNewAgent={(project) => setNewAgent({ project })} onResume={onResume} onStop={onStop} /> : <HistoryList query={query} onResume={onResume} />}</div>
+      <div className="sidebar__list">{tab === "chats" ? <ChatsList query={query} scope={scope} onNewAgent={(project) => setNewAgent({ project })} onResume={onResume} onConfirm={setConfirm} /> : <HistoryList query={query} onResume={onResume} />}</div>
       {newAgent && <NewAgentDialog project={newAgent.project} onClose={() => setNewAgent(null)} />}
       {pins && <PinsDialog onClose={() => setPins(false)} />}
       {confirm && <ConfirmDialog confirmation={confirm} onClose={() => setConfirm(undefined)} />}
