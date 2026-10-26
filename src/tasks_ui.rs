@@ -2,7 +2,6 @@
 //! through the hub's own guarded mutation, so the app and Telegram show the same
 //! thing. Hub calls never run on the input thread.
 use crate::{
-    config::Config,
     dialog::{self, BLUE, FG, GREEN, MUTED, PEACH, RED, SURFACE, YELLOW},
     keys::{Action, Keys},
 };
@@ -746,7 +745,8 @@ enum Page {
 
 /// The tasks screen: a grouped list or a week calendar, with task actions.
 pub(crate) struct Screen {
-    config: Config,
+    /// The chooser's tmux server, whose worker holds the hub.
+    socket: std::path::PathBuf,
     refresh: Option<mpsc::SyncSender<()>>,
     view: View,
     /// The selected task's ID.
@@ -777,9 +777,9 @@ fn mutation_id() -> String {
 }
 
 impl Screen {
-    pub(crate) fn new(config: Config, refresh: Option<mpsc::SyncSender<()>>) -> Self {
+    pub(crate) fn new(socket: &std::path::Path, refresh: Option<mpsc::SyncSender<()>>) -> Self {
         Self {
-            config,
+            socket: socket.to_owned(),
             refresh,
             view: View::List,
             selected: None,
@@ -827,18 +827,12 @@ impl Screen {
             request["id"] = json!(task.id);
             request["expected_hash"] = json!(task.hash);
         }
-        let mutation = match crate::personal_hub::plugin_mutation(&request) {
-            Ok(mutation) => mutation,
-            Err(error) => {
-                self.message = error.to_string();
-                self.failed = true;
-                return;
-            }
-        };
-        let config = self.config.clone();
+        // The worker checks the change with the same validator as the app's.
+        let socket = self.socket.clone();
         let (sender, receiver) = mpsc::channel();
         std::thread::spawn(move || {
-            let result = crate::personal_hub::call(&config, "mutate", &mutation)
+            let result = crate::server::shared(&socket)
+                .and_then(|server| server.call("hub_task_mutate", request))
                 .map_err(|error| format!("{error:#}"));
             let _ = sender.send(result);
         });
@@ -2216,7 +2210,7 @@ mod tests {
     #[test]
     fn letters_open_menus_and_editors_without_contacting_the_hub() {
         let hub = Hub::Ready(TaskList::parse(&snapshot()).unwrap());
-        let mut screen = Screen::new(Config::default(), None);
+        let mut screen = Screen::new(std::path::Path::new("/unused"), None);
         let keys = Keys::default();
         let press = |c: char| KeyEvent::new(KeyCode::Char(c), KeyModifiers::empty());
         screen.key(press('j'), &keys, &hub);
@@ -2251,7 +2245,7 @@ mod tests {
     #[test]
     fn a_pending_change_blocks_keys_and_an_error_is_never_retried() {
         let hub = Hub::Ready(TaskList::parse(&snapshot()).unwrap());
-        let mut screen = Screen::new(Config::default(), None);
+        let mut screen = Screen::new(std::path::Path::new("/unused"), None);
         let keys = Keys::default();
         let (sender, receiver) = mpsc::channel();
         screen.set_pending_for_test(receiver);

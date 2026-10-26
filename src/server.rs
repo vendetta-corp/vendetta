@@ -33,6 +33,26 @@ impl Server {
     pub(crate) fn call(&self, method: &str, params: Value) -> Result<Value> {
         self.0.call(method, params)
     }
+
+    pub(crate) fn closed(&self) -> bool {
+        self.0.closed()
+    }
+
+    /// Wait up to `timeout` for a change event; an error means the connection ended.
+    pub(crate) fn next_event(
+        &self,
+        timeout: std::time::Duration,
+    ) -> Result<Option<muxscope_protocol::Event>> {
+        self.0.next_event(timeout)
+    }
+}
+
+/// A separate connection subscribed to change events, for one listener that
+/// rereads what changed. It reconnects by calling this again.
+pub(crate) fn watch(tmux_socket: &Path, topics: &[muxscope_protocol::Topic]) -> Result<Server> {
+    let server = Server::connect(tmux_socket)?;
+    server.0.subscribe(topics)?;
+    Ok(server)
 }
 
 /// The chooser's one connection, reopened after the worker restarts. Handles
