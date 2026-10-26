@@ -1,0 +1,155 @@
+import MuxscopeKit
+import SwiftUI
+import UserNotifications
+
+struct SettingsView: View {
+    @Environment(AppModel.self) private var model
+    @State private var confirmUnpair = false
+    @State private var notifications: UNAuthorizationStatus = .notDetermined
+    @AppStorage(Appearance.key) private var appearance = Appearance.system
+
+    var body: some View {
+        Form {
+            Section {
+                HStack(spacing: 14) {
+                    AgentAvatar(
+                        name: "Muxscope", state: nil, symbol: "server.rack",
+                        colors: (Color.app.opacity(0.8), Color.app), size: 48)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(model.server?.host() ?? "Not paired").font(.headline).lineLimit(1)
+                        connection.font(.subheadline)
+                    }
+                }
+                .padding(.vertical, 4)
+                if let device = model.state.device {
+                    LabeledContent { Text(device).font(.footnote.monospaced()) } label: {
+                        SettingsLabel("This device", symbol: "iphone", color: .gray)
+                    }
+                }
+                Button {
+                    Haptics.select()
+                    model.reconnectNow()
+                } label: {
+                    SettingsLabel("Reconnect", symbol: "arrow.triangle.2.circlepath", color: .blue)
+                }
+            }
+            Section {
+                Picker(selection: $appearance) {
+                    ForEach(Appearance.allCases) { Text($0.title).tag($0) }
+                } label: {
+                    SettingsLabel("Appearance", symbol: "circle.lefthalf.filled", color: .indigo)
+                }
+                .accessibilityIdentifier("appearance")
+            }
+            Section {
+                AccentPicker()
+            } header: {
+                Text("Color")
+            } footer: {
+                Text("Buttons, links, your message bubbles, and highlights.")
+            }
+            Section {
+                switch notifications {
+                case .authorized, .provisional, .ephemeral:
+                    LabeledContent { Text("On") } label: {
+                        SettingsLabel("Notifications", symbol: "bell.badge.fill", color: .red)
+                    }
+                case .denied:
+                    Button {
+                        if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                    } label: {
+                        SettingsLabel("Enable in Settings", symbol: "bell.slash.fill", color: .red)
+                    }
+                default:
+                    Button {
+                        Task {
+                            await AppDelegate.requestNotifications()
+                            await refresh()
+                        }
+                    } label: {
+                        SettingsLabel("Enable Notifications", symbol: "bell.fill", color: .red)
+                    }
+                }
+            }
+            Section {
+                Button("Unpair this device", role: .destructive) { confirmUnpair = true }
+            } footer: {
+                Text("Removes the device token and local history. Revoke it on the server with `muxscope-messaging app revoke`.")
+            }
+            Section {
+                LabeledContent("Version", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "—")
+                LabeledContent("Build", value: Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "—")
+            }
+        }
+        .navigationTitle("Settings")
+        .task { await refresh() }
+        .confirmationDialog("Unpair this device?", isPresented: $confirmUnpair, titleVisibility: .visible) {
+            Button("Unpair", role: .destructive) { model.unpair() }
+        }
+    }
+
+    func refresh() async {
+        notifications = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+    }
+
+    @ViewBuilder
+    var connection: some View {
+        switch model.link {
+        case .online: Label("Connected", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+        case .connecting: Label("Connecting…", systemImage: "ellipsis.circle").foregroundStyle(.secondary)
+        case .waiting: Label("Reconnecting…", systemImage: "wifi.exclamationmark").foregroundStyle(.orange)
+        case .refused(_, let message): Label(message, systemImage: "lock.slash").foregroundStyle(.red)
+        case .idle: Label("Idle", systemImage: "pause.circle").foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// A Settings-style row label: a symbol on a rounded colored tile.
+struct SettingsLabel: View {
+    var title: String
+    var symbol: String
+    var color: Color
+    @ScaledMetric(relativeTo: .body) private var tile: CGFloat = 28
+
+    init(_ title: String, symbol: String, color: Color) {
+        self.title = title
+        self.symbol = symbol
+        self.color = color
+    }
+
+    var body: some View {
+        Label {
+            Text(title).foregroundStyle(.primary)
+        } icon: {
+            Image(systemName: symbol)
+                .font(.system(size: tile * 0.5, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: tile, height: tile)
+                .background(color, in: RoundedRectangle(cornerRadius: tile / 4, style: .continuous))
+        }
+    }
+}
+
+/// The app's color scheme: the system's, or always light or dark.
+enum Appearance: String, CaseIterable, Identifiable {
+    case system, light, dark
+
+    static let key = "appearance"
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .system: return "System"
+        case .light: return "Light"
+        case .dark: return "Dark"
+        }
+    }
+
+    var scheme: ColorScheme? {
+        switch self {
+        case .system: return nil
+        case .light: return .light
+        case .dark: return .dark
+        }
+    }
+}

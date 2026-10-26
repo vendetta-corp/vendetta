@@ -1,0 +1,780 @@
+import MuxscopeKit
+import SwiftUI
+
+struct TopicListView: View {
+    @Environment(AppModel.self) private var model
+    // A context menu preview does not inherit the environment.
+    @Environment(AudioPlayback.self) private var playback
+    @State private var query = ""
+    @State private var scope = SearchScope.all
+    @AppStorage("homeTab") private var tab = HomeTab.chats
+    @State private var newAgent: NewAgentTarget?
+    @State private var editingPins = false
+    @State private var stopping: Topic?
+    @State private var resuming: HistoryEntry?
+    /// Collapsed project names, one per line, remembered across launches.
+    @AppStorage("collapsedProjects") private var collapsedRaw = ""
+    /// Chats of exited agents show too; searching always finds them.
+    @AppStorage(TopicListView.showExitedKey) private var showExited = false
+    static let showExitedKey = "showExited"
+    /// Chats a project shows here before "See all".
+    static let projectLimit = 5
+
+    struct NewAgentTarget: Identifiable {
+        var project: String?
+        var id: String { project ?? "" }
+    }
+
+    var body: some View {
+        Group {
+            switch tab {
+            case .chats:
+                List {
+                    HomeTabs(tab: $tab)
+                    rows
+                }
+                .listStyle(.plain)
+                // Project headers sit right on their chats, with no gap between projects.
+                .listSectionSpacing(0)
+                .environment(\.defaultMinListHeaderHeight, 0)
+            case .history: HistoryList(query: query, tab: $tab)
+            }
+        }
+        .modifier(TopicListChrome(query: $query, scope: $scope, tab: $tab, newAgent: { newAgent = .init() }, editPins: { editingPins = true }))
+        .sheet(item: $newAgent) { NewAgentSheet(project: $0.project) }
+        .sheet(isPresented: $editingPins) { PinsSheet() }
+        .confirmationDialog(
+            "Stop \(stopping.map { model.state.displayName($0.id) } ?? "")?",
+            isPresented: Binding(get: { stopping != nil }, set: { if !$0 { stopping = nil } }), titleVisibility: .visible
+        ) {
+            if let topic = stopping {
+                Button("Stop Agent", role: .destructive) { model.send(text: "/stop", topic: topic.id) }
+            }
+        } message: {
+            Text("The agent process exits; its conversation is kept and can be resumed from History.")
+        }
+        .confirmationDialog(
+            "Resume \(resuming?.title ?? "")?", isPresented: Binding(get: { resuming != nil }, set: { if !$0 { resuming = nil } }),
+            titleVisibility: .visible
+        ) {
+            if let entry = resuming {
+                Button("Resume") { Task { await model.resume(entry) } }
+            }
+        }
+        .task(id: model.isOnline) {
+            // Project headers show task and schedule buttons when a project has any.
+            // Each connection reloads them: changes made while away arrive
+            // only this way; while connected, the server pushes task changes.
+            guard model.isOnline else { return }
+            model.refreshSchedules()
+            if model.state.personalHub { model.refreshTasks() }
+        }
+        .task(id: query.isEmpty) {
+            // Searching also finds exited conversations, such as a paused coach.
+            if !query.isEmpty && model.history.isEmpty { await model.refreshHistory() }
+        }
+    }
+
+    @ViewBuilder
+    private var rows: some View {
+        let state = model.state
+        let searching = query.trimmingCharacters(in: .whitespaces).count >= 2
+        let titles = !searching || scope != .messages
+        let tree = model.pins.arrange(state.tree(filter: titles ? query : "", exited: showExited || searching))
+        if searching && scope != .titles {
+            let hits = state.search(query)
+            if !hits.isEmpty {
+                Section("Messages") {
+                    ForEach(hits) { hit in
+                        RouteLink(route: .topic(hit.topic)) {
+                            SearchHitRow(hit: hit, query: query)
+                        }
+                    }
+                }
+            }
+        }
+        if titles {
+            if let master = tree.master {
+                RouteLink(route: .topic(master.id), highlight: false) {
+                    TopicRow(topic: master, title: "Master", icon: "crown.fill", colors: Theme.master)
+                }
+                .listRowInsets(TopicRow.insets)
+                .accessibilityIdentifier("topic-master")
+                .contextMenu {
+                    QuickActions(topic: master.id, state: master.state)
+                } preview: {
+                    ChatPreview(topic: master.id).environment(model).environment(playback)
+                }
+                .listRowBackground(
+                    LinearGradient(
+                        colors: [Theme.master.0.opacity(0.14), Theme.master.1.opacity(0.05)],
+                        startPoint: .leading, endPoint: .trailing))
+            }
+            ForEach(tree.sections) { section in
+                let folded = query.isEmpty && collapsed.contains(section.title)
+                Section {
+                    if !folded {
+                        let limit = searching ? section.topics.count : Self.projectLimit
+                        ForEach(section.topics.prefix(limit)) { topic in
+                            chatRow(topic, in: section)
+                        }
+                        if section.topics.count > limit {
+                            RouteLink(route: .project(section.title)) {
+                                Label("See all \(section.topics.count) agents", systemImage: "rectangle.stack")
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(.tint)
+                                    .frame(minHeight: 30)
+                            }
+                            .listRowInsets(EdgeInsets(top: 2, leading: 16, bottom: 2, trailing: 16))
+                            .accessibilityIdentifier("project-all-\(section.title)")
+                        }
+                    }
+                } header: {
+                    HStack(spacing: 4) {
+                        Button {
+                            Haptics.select()
+                            withAnimation(.snappy) { toggle(section.title) }
+                        } label: {
+                            Image(systemName: "chevron.down")
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(.secondary)
+                                .rotationEffect(.degrees(folded ? -90 : 0))
+                                .frame(minWidth: 28, minHeight: 32)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(folded ? "Show \(section.title)'s agents" : "Hide \(section.title)'s agents")
+                        Button {
+                            Haptics.select()
+                            model.show(.project(section.title))
+                        } label: {
+                            ProjectHeader(
+                                section: section, state: state, chevron: false,
+                                pinned: model.pins.pinned(project: section.title))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityHint("Opens the project with all its agents")
+                        let todos = model.tasks?.count(in: section.title) ?? 0
+                        if todos > 0 {
+                            Button {
+                                Haptics.select()
+                                model.show(.projectTasks(section.title))
+                            } label: {
+                                Label("\(todos)", systemImage: "checklist")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.tint)
+                                    .frame(minWidth: 44, minHeight: 32, alignment: .trailing)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .textCase(nil)
+                            .accessibilityLabel("\(section.title) tasks, \(todos)")
+                            .accessibilityIdentifier("project-tasks-\(section.title)")
+                        }
+                        let scheduled = model.schedules?.schedules.filter { $0.tmuxSession == section.title }.count ?? 0
+                        if scheduled > 0 {
+                            Button {
+                                Haptics.select()
+                                model.show(.projectSchedules(section.title))
+                            } label: {
+                                Label("\(scheduled)", systemImage: "calendar.badge.clock")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.tint)
+                                    .frame(minWidth: 44, minHeight: 32, alignment: .trailing)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .textCase(nil)
+                            .accessibilityLabel("\(section.title) schedules, \(scheduled)")
+                            .accessibilityIdentifier("project-schedules-\(section.title)")
+                        }
+                    }
+                    .listRowInsets(EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 16))
+                    .contextMenu {
+                        Button { model.show(.project(section.title)) } label: {
+                            Label("Open Project", systemImage: "folder")
+                        }
+                        Button {
+                            model.updatePins { $0.toggle(project: section.title) }
+                        } label: {
+                            model.pins.pinned(project: section.title)
+                                ? Label("Unpin Project", systemImage: "pin.slash") : Label("Pin Project", systemImage: "pin")
+                        }
+                        Button { newAgent = .init(project: section.title) } label: {
+                            Label("New Agent Here", systemImage: "plus.bubble")
+                        }
+                        if state.personalHub {
+                            Button { model.show(.projectTasks(section.title)) } label: {
+                                Label("Project Tasks", systemImage: "checklist")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let exitedCount = state.topics.values.filter { $0.state == .exited && !$0.master }.count
+        if titles && !searching && exitedCount > 0 {
+            Button {
+                Haptics.select()
+                withAnimation(.snappy) { showExited.toggle() }
+            } label: {
+                Label(
+                    showExited ? "Hide exited agents" : "Show \(exitedCount) exited agent\(exitedCount == 1 ? "" : "s")",
+                    systemImage: showExited ? "eye.slash" : "eye")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, minHeight: 36)
+            }
+            .buttonStyle(.plain)
+            .listRowSeparator(.hidden)
+            .accessibilityIdentifier("toggle-exited")
+        }
+        if searching {
+            // Exited conversations are found here too, ready to resume.
+            let exited = model.history.filter { $0.exited && $0.matches(query) }.prefix(20)
+            if !exited.isEmpty {
+                Section("Exited") {
+                    ForEach(Array(exited)) { entry in
+                        Button { resuming = entry } label: { HistoryRow(entry: entry) }
+                            .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+        if tree.master == nil && tree.sections.isEmpty && query.isEmpty {
+            if state.epoch.isEmpty && model.link != .online {
+                // Before the first sync: placeholders, not a claim that nothing exists.
+                Section { ForEach(0..<4, id: \.self) { _ in SkeletonRow() } }
+            } else {
+                ContentUnavailableView {
+                    Label("No agents yet", systemImage: "terminal")
+                } description: {
+                    Text("Start one, or resume one from History.")
+                } actions: {
+                    Button("New Agent") { newAgent = .init() }.buttonStyle(.borderedProminent)
+                }
+                .listRowBackground(Color.clear)
+            }
+        }
+    }
+
+    private func chatRow(_ topic: Topic, in section: TreeSection) -> some View {
+        ChatListRow(topic: topic, title: topic.title(in: section.title)) { stopping = $0 }
+    }
+
+    private var collapsed: Set<String> {
+        Set(collapsedRaw.split(separator: "\n").map(String.init))
+    }
+
+    private func toggle(_ project: String) {
+        var names = collapsed
+        if names.contains(project) { names.remove(project) } else { names.insert(project) }
+        collapsedRaw = names.sorted().joined(separator: "\n")
+    }
+}
+
+/// Search, title, tabs, toolbar, and refresh for the home screen.
+struct TopicListChrome: ViewModifier {
+    @Environment(AppModel.self) private var model
+    @AppStorage(TopicListView.showExitedKey) private var showExited = false
+    @Binding var query: String
+    @Binding var scope: SearchScope
+    @Binding var tab: HomeTab
+    var newAgent: () -> Void
+    var editPins: () -> Void
+
+    func body(content: Content) -> some View {
+        let state = model.state
+        content
+        .searchable(text: $query, prompt: tab == .chats ? "Chats and messages" : "History")
+        .searchScopes($scope) {
+            if tab == .chats {
+                ForEach(SearchScope.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+        }
+        .navigationTitle("Muxscope")
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                RouteLink(route: .settings) {
+                    Image(systemName: "gearshape")
+                }
+                .accessibilityLabel("Settings")
+            }
+            ToolbarItem(placement: .topBarLeading) {
+                Menu {
+                    Button { model.show(.schedules) } label: { Label("Schedules", systemImage: "calendar.badge.clock") }
+                    Toggle(isOn: $showExited) { Label("Show Exited Agents", systemImage: "eye") }
+                    Button(action: editPins) { Label("Edit Pins", systemImage: "pin") }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }
+                .accessibilityLabel("More")
+                .accessibilityIdentifier("home-more")
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    Haptics.select()
+                    // Talk to Master without leaving the screen you are on.
+                    model.startVoiceMode(topic: state.tree(filter: "").master?.id)
+                } label: {
+                    Image(systemName: "waveform")
+                }
+                .accessibilityLabel("Talk to Master")
+                .accessibilityIdentifier("voice-master")
+            }
+            if state.personalHub {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        Haptics.select()
+                        UserDefaults.standard.set(false, forKey: "tasksCalendar")
+                        model.show(.tasks)
+                    } label: {
+                        Image(systemName: "checklist")
+                    }
+                    .accessibilityLabel("Tasks")
+                    .accessibilityIdentifier("tasks")
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        Haptics.select()
+                        // Tasks opens in its calendar view.
+                        UserDefaults.standard.set(true, forKey: "tasksCalendar")
+                        model.show(.tasks)
+                    } label: {
+                        Image(systemName: "calendar")
+                    }
+                    .accessibilityLabel("Calendar")
+                    .accessibilityIdentifier("calendar")
+                }
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button(action: newAgent) {
+                    Image(systemName: "square.and.pencil")
+                }
+                .accessibilityLabel("New Agent")
+                .accessibilityIdentifier("new-agent")
+            }
+        }
+        .safeAreaInset(edge: .top, spacing: 0) { ConnectionBanner() }
+        .refreshable { model.reconnectNow() }
+        .animation(.snappy, value: state.tree(filter: query))
+        .animation(.snappy, value: model.pins)
+    }
+}
+
+/// The end of a conversation, shown when a row is held.
+struct ChatPreview: View {
+    @Environment(AppModel.self) private var model
+    let topic: String?
+    static let count = 12
+
+    var body: some View {
+        let messages = Array((model.state.messages[ChatState.key(topic)] ?? []).suffix(Self.count))
+        VStack(spacing: 0) {
+            Text(model.state.displayName(topic))
+                .font(.headline)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 10)
+                .background(.bar)
+            Group {
+                if messages.isEmpty {
+                    ContentUnavailableView("No messages yet", systemImage: "bubble.left.and.bubble.right")
+                } else {
+                    // Anchored to the bottom whatever height the menu allows: the newest show.
+                    ScrollView {
+                    VStack(spacing: 2) {
+                        ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
+                            let last = index == messages.count - 1 || !ChatView.sameRun(message, messages[index + 1])
+                            MessageRow(
+                                message: message, latest: false, running: false, lastInRun: last,
+                                reply: { _ in }, open: { _ in })
+                                .padding(.top, index == 0 || !ChatView.sameRun(messages[index - 1], message) ? 8 : 0)
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 10)
+                    }
+                    .defaultScrollAnchor(.bottom)
+                    .scrollDisabled(true)
+                }
+            }
+            .frame(maxHeight: .infinity)
+            .clipped()
+        }
+        .frame(width: 360, height: 520)
+        .background(Color(uiColor: .systemBackground))
+    }
+}
+
+/// An unsent message, as the chat list shows it.
+struct DraftPreview: View {
+    var text: String
+
+    var body: some View {
+        (Text("Draft: ").foregroundStyle(.red) + Text(text).foregroundStyle(.secondary))
+            .font(.subheadline)
+            .lineLimit(2)
+    }
+}
+
+/// Pushes on the phone; on wide screens, shows the route in the detail column.
+/// A chat in a list: opens it; swipe left to delete, stop, or pin, right to mark read.
+struct ChatListRow: View {
+    @Environment(AppModel.self) private var model
+    @Environment(AudioPlayback.self) private var playback
+    var topic: Topic
+    var title: String
+    var stop: (Topic) -> Void
+    @State private var deleting = false
+
+    var body: some View {
+        let pinned = model.pins.pinned(chat: topic.id)
+        RouteLink(route: .topic(topic.id)) {
+            TopicRow(topic: topic, title: title, pinned: pinned)
+        }
+        .listRowInsets(TopicRow.insets)
+        .accessibilityIdentifier("topic-\(topic.id)")
+        .swipeActions(edge: .leading) {
+            if model.state.unread(topic.id) > 0 {
+                Button {
+                    model.markRead(topic.id)
+                } label: {
+                    Label("Read", systemImage: "envelope.open")
+                }
+                .tint(.blue)
+            }
+        }
+        .swipeActions(edge: .trailing) {
+            Button { deleting = true } label: { Label("Delete", systemImage: "trash") }
+                .tint(.red)
+            if topic.state != .exited {
+                Button { stop(topic) } label: { Label("Stop", systemImage: "stop.circle") }
+                    .tint(.gray)
+            }
+            Button {
+                Haptics.select()
+                model.updatePins { $0.toggle(chat: topic.id) }
+            } label: {
+                pinned ? Label("Unpin", systemImage: "pin.slash.fill") : Label("Pin", systemImage: "pin.fill")
+            }
+            .tint(.orange)
+        }
+        .contextMenu {
+            Button { model.updatePins { $0.toggle(chat: topic.id) } } label: {
+                pinned ? Label("Unpin", systemImage: "pin.slash") : Label("Pin", systemImage: "pin")
+            }
+            QuickActions(topic: topic.id, state: topic.state)
+            if topic.state != .exited {
+                Button(role: .destructive) { stop(topic) } label: { Label("Stop Agent", systemImage: "stop.circle") }
+            }
+            Button(role: .destructive) { deleting = true } label: { Label("Delete Agent…", systemImage: "trash") }
+        } preview: {
+            ChatPreview(topic: topic.id).environment(model).environment(playback)
+        }
+        .confirmationDialog("Delete \(title)?", isPresented: $deleting, titleVisibility: .visible) {
+            Button("Ask to Delete", role: .destructive) {
+                model.send(text: "/delete", topic: topic.id)
+                // Muxscope's own Yes/No arrives in the chat.
+                model.show(.topic(topic.id))
+            }
+        } message: {
+            Text("Muxscope asks once more in the chat before ending the agent and removing this chat with all its messages.")
+        }
+    }
+}
+
+struct RouteLink<Label: View>: View {
+    @Environment(AppModel.self) private var model
+    let route: Route
+    var highlight = true
+    @ViewBuilder var label: Label
+
+    var body: some View {
+        if model.wide {
+            let selected = model.selection == route
+            Button {
+                Haptics.select()
+                model.selection = route
+            } label: {
+                label
+                    .foregroundStyle(Color.primary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .listRowBackground(
+                highlight
+                    ? (selected ? Color.app.opacity(0.18) : Color(uiColor: .secondarySystemGroupedBackground))
+                    : Color.clear)
+            .accessibilityAddTraits(selected ? .isSelected : [])
+        } else {
+            NavigationLink(value: route) { label }
+        }
+    }
+}
+
+/// A placeholder row while the first sync is on its way.
+struct SkeletonRow: View {
+    @ScaledMetric(relativeTo: .body) private var avatar: CGFloat = 44
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var dim = false
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Circle().fill(Color(uiColor: .systemFill)).frame(width: avatar, height: avatar)
+            VStack(alignment: .leading, spacing: 8) {
+                Capsule().fill(Color(uiColor: .systemFill)).frame(maxWidth: 160).frame(height: 12)
+                Capsule().fill(Color(uiColor: .secondarySystemFill)).frame(maxWidth: 220).frame(height: 10)
+            }
+        }
+        .padding(.vertical, 4)
+        .opacity(dim ? 0.5 : 1)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.8).repeatForever(), value: dim)
+        .onAppear { dim = true }
+        .accessibilityHidden(true)
+    }
+}
+
+struct ProjectHeader: View {
+    var section: TreeSection
+    var state: ChatState
+    var collapsed = false
+    /// Whether the header draws its own fold chevron.
+    var chevron = true
+    var pinned = false
+
+    var body: some View {
+        AdaptiveStack(spacing: 6) {
+            if chevron {
+                Image(systemName: "chevron.down")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(.secondary)
+                    .rotationEffect(.degrees(collapsed ? -90 : 0))
+            }
+            if pinned {
+                Image(systemName: "pin.fill").font(.caption2).foregroundStyle(.orange)
+                    .accessibilityLabel("Pinned")
+            }
+            Text(section.title)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.primary)
+                .textCase(nil)
+            Text("\(section.topics.count)")
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+            Spacer()
+            let attention = section.topics.filter(\.state.needsAttention).count
+            if attention > 0 {
+                Label("\(attention)", systemImage: "exclamationmark.circle.fill")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.orange)
+                    .accessibilityLabel("\(attention) need attention")
+            }
+        }
+        .textCase(nil)
+        .accessibilityIdentifier("project-\(section.title)")
+    }
+}
+
+struct TopicRow: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var typeSize
+    var topic: Topic
+    var title: String
+    var icon: String?
+    var colors: (Color, Color)? = nil
+    var pinned = false
+    /// Close to Telegram's rows: the avatar nearly fills the row's height.
+    static let insets = EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16)
+
+    var body: some View {
+        let latest = model.state.latest(topic.id)
+        let unread = model.state.unread(topic.id)
+        if typeSize.isAccessibilitySize {
+            // Very large text: one item per line instead of truncating side by side.
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 10) {
+                    AgentAvatar(name: title, state: topic.state, symbol: icon, colors: colors, size: 32)
+                    UnreadBadge(count: unread)
+                }
+                Text(title).font(.body.weight(unread > 0 ? .semibold : .medium))
+                if topic.state.needsAttention {
+                    StateChip(state: topic.state)
+                } else {
+                    Text(subtitle(latest)).font(.subheadline).foregroundStyle(.secondary).lineLimit(3)
+                }
+                if let latest {
+                    Text(latest.date, format: .relative(presentation: .numeric, unitsStyle: .narrow))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(.vertical, 4)
+            .accessibilityElement(children: .combine)
+            .accessibilityValue("\(topic.state.label)\(unread > 0 ? ", \(unread) unread" : "")")
+        } else {
+            compact(latest: latest, unread: unread)
+        }
+    }
+
+    func compact(latest: Message?, unread: Int) -> some View {
+        HStack(spacing: 12) {
+            AgentAvatar(name: title, state: topic.state, symbol: icon, colors: colors, size: 52)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(title)
+                        .font(.body.weight(unread > 0 ? .semibold : .medium))
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    if let latest {
+                        Text(latest.date, format: .relative(presentation: .numeric, unitsStyle: .narrow))
+                            .font(.caption)
+                            .foregroundStyle(unread > 0 ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+                    }
+                }
+                HStack(alignment: .firstTextBaseline) {
+                    if topic.state.needsAttention {
+                        StateChip(state: topic.state)
+                    } else if let draft = model.drafts[topic.id] {
+                        DraftPreview(text: draft)
+                    } else {
+                        Text(subtitle(latest))
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                    }
+                    Spacer(minLength: 4)
+                    if pinned && unread == 0 {
+                        Image(systemName: "pin.fill").font(.caption).foregroundStyle(.secondary)
+                            .accessibilityLabel("Pinned")
+                    }
+                    UnreadBadge(count: unread)
+                }
+            }
+            // Separators start under the text, like Telegram's, not under the avatar.
+            .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityValue("\(topic.state.label)\(unread > 0 ? ", \(unread) unread" : "")")
+    }
+
+    func subtitle(_ latest: Message?) -> String {
+        if topic.state.needsAttention { return topic.state.label }
+        return latest?.preview ?? topic.state.label
+    }
+}
+
+struct UnreadBadge: View {
+    var count: Int
+
+    var body: some View {
+        if count > 0 {
+            Text(count > 99 ? "99+" : "\(count)")
+                .font(.caption2.bold().monospacedDigit())
+                .foregroundStyle(.white)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
+                .background(Color.app, in: Capsule())
+                .contentTransition(.numericText())
+                .accessibilityLabel("\(count) unread")
+        }
+    }
+}
+
+struct StateBadge: View {
+    var state: AgentState
+    var icon: String?
+    var size: CGFloat = 34
+
+    var body: some View {
+        ZStack {
+            Circle().fill(state.color.opacity(0.16))
+            Image(systemName: icon ?? state.symbol)
+                .font(.system(size: size * 0.45, weight: .semibold))
+                .foregroundStyle(state.color)
+                .symbolEffect(.pulse, options: .repeating, isActive: state == .running || state == .approval)
+            if icon != nil {
+                Circle()
+                    .fill(state.color)
+                    .frame(width: size * 0.3, height: size * 0.3)
+                    .overlay(Circle().stroke(Color(uiColor: .systemBackground), lineWidth: 2))
+                    .offset(x: size * 0.36, y: size * 0.36)
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityLabel(state.label)
+    }
+}
+
+extension AgentState {
+    var color: Color {
+        switch self {
+        case .running: return .blue
+        case .idle: return .green
+        case .question: return .orange
+        case .approval: return .red
+        case .unknown: return .gray
+        case .exited: return .secondary
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .running: return "bolt.fill"
+        case .idle: return "checkmark"
+        case .question: return "questionmark"
+        case .approval: return "hand.raised.fill"
+        case .unknown: return "circle.dotted"
+        case .exited: return "stop.fill"
+        }
+    }
+}
+
+struct SearchHitRow: View {
+    @Environment(AppModel.self) private var model
+    var hit: SearchHit
+    var query: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(model.state.displayName(hit.topic)).font(.caption.weight(.semibold))
+                Spacer()
+                Text(hit.message.date, style: .date).font(.caption2).foregroundStyle(.secondary)
+            }
+            Text(highlighted).font(.subheadline).lineLimit(3)
+        }
+    }
+
+    var highlighted: AttributedString {
+        let text = hit.message.text
+        var value = AttributedString(text)
+        if let range = text.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]),
+            let start = AttributedString.Index(range.lowerBound, within: value),
+            let end = AttributedString.Index(range.upperBound, within: value)
+        {
+            value[start..<end].backgroundColor = .yellow.opacity(0.4)
+            value[start..<end].font = .subheadline.bold()
+        }
+        return value
+    }
+}
+
+/// Read-only looks at an agent; the replies open in a sheet.
+struct QuickActions: View {
+    @Environment(AppModel.self) private var model
+    var topic: String?
+    var state: AgentState
+
+    var body: some View {
+        if let topic {
+            Button { model.inspect(.status, topic: topic) } label: {
+                Label("Check Status", systemImage: "info.circle")
+            }
+            Button { model.inspect(.terminal, topic: topic) } label: {
+                Label("View Terminal", systemImage: "apple.terminal")
+            }
+        }
+    }
+}

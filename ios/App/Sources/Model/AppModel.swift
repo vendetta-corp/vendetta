@@ -1,0 +1,920 @@
+import Foundation
+import MuxscopeKit
+import Observation
+import SwiftUI
+import UserNotifications
+
+/// Where navigation can go. A nil topic is the root Muxscope chat.
+enum Route: Hashable {
+    case topic(String?)
+    /// One project with all of its agents.
+    case project(String)
+    case tasks
+    /// The tasks filed under one project.
+    case projectTasks(String)
+    case schedules
+    /// The schedules that run in one project.
+    case projectSchedules(String)
+    case schedule(String)
+    case settings
+
+    /// A compact form for scene storage and links: `topic/<id>`, `root`, `tasks`, `settings`.
+    var path: String {
+        switch self {
+        case .topic(let id?): return "topic/\(id)"
+        case .topic(nil): return "root"
+        case .project(let project): return "project/\(project)"
+        case .tasks: return "tasks"
+        case .projectTasks(let project): return "tasks/\(project)"
+        case .schedules: return "schedules"
+        case .projectSchedules(let project): return "schedules/\(project)"
+        case .schedule(let id): return "schedule/\(id)"
+        case .settings: return "settings"
+        }
+    }
+
+    init?(path: String) {
+        let parts = path.split(separator: "/", maxSplits: 1).map(String.init)
+        switch parts.first {
+        case "topic" where parts.count == 2 && !parts[1].isEmpty: self = .topic(parts[1])
+        case "root": self = .topic(nil)
+        case "project" where parts.count == 2 && !parts[1].isEmpty: self = .project(parts[1])
+        case "tasks" where parts.count == 2 && !parts[1].isEmpty: self = .projectTasks(parts[1])
+        case "tasks": self = .tasks
+        case "schedules" where parts.count == 2 && !parts[1].isEmpty: self = .projectSchedules(parts[1])
+        case "schedules": self = .schedules
+        case "schedule" where parts.count == 2 && !parts[1].isEmpty: self = .schedule(parts[1])
+        case "settings": self = .settings
+        default: return nil
+        }
+    }
+
+    /// `muxscope://topic/<id>`, `muxscope://root`, and the other routes as links.
+    init?(url: URL) {
+        guard url.scheme == "muxscope", let host = url.host() else { return nil }
+        self.init(path: ([host] + url.pathComponents.filter { $0 != "/" }).joined(separator: "/"))
+    }
+}
+
+/// An attachment prepared for upload.
+struct OutgoingAttachment: Equatable {
+    enum Kind: String { case photo, voice, document }
+    var kind: Kind
+    var mime: String
+    var data: Data
+    var fileName: String?
+    var duration: Int?
+}
+
+@MainActor
+@Observable
+final class AppModel {
+    private(set) var state = ChatState()
+    private(set) var link: LinkState = .idle
+    private(set) var server: URL?
+    private(set) var hasCredentials = false
+    /// The phone's navigation stack.
+    var path: [Route] = []
+    /// The detail shown beside the list on wide screens.
+    var selection: Route?
+    /// The list and detail sit side by side; the root view keeps this in step with the size class.
+    var wide = false {
+        didSet {
+            guard wide != oldValue else { return }
+            // Carry the open screen across the layout change.
+            if wide {
+                selection = path.last
+                path = []
+            } else {
+                path = selection.map { [$0] } ?? []
+            }
+        }
+    }
+    /// What the owner is looking at, in the active layout.
+    var current: Route? { wide ? selection : path.last }
+
+    /// A chat is on screen, which shows voice mode within its own layout.
+    var showingChat: Bool {
+        if case .topic = current { return true }
+        return false
+    }
+    var toast: Toast?
+    private(set) var tasks: TaskList?
+    private(set) var tasksLoading = false
+    private(set) var history: [HistoryEntry] = []
+    private(set) var historyError: String?
+    private(set) var projects: [ProjectSession] = []
+    /// Pinned projects and chats, kept on this device.
+    private(set) var pins: Pins = {
+        guard let data = UserDefaults.standard.object(forKey: AppModel.pinsKey) as? Data,
+            let pins = try? JSONDecoder().decode(Pins.self, from: data)
+        else { return Pins() }
+        return pins
+    }()
+    private(set) var schedules: SchedulerStatus?
+    private(set) var schedulesError: String?
+    private(set) var schedulesLoading = false
+    private(set) var lastIncoming: Message?
+    var pairingError: String?
+
+    @ObservationIgnored let blobs: BlobCache
+    let speaker = Speaker()
+    /// Hands-free conversation with one chat, while it is on.
+    private(set) var voiceMode: VoiceMode?
+    @ObservationIgnored private let factory: SocketFactory
+    @ObservationIgnored private let keychain: CredentialStore
+    @ObservationIgnored private let persistence: StatePersistence
+    @ObservationIgnored private var session: Session?
+    @ObservationIgnored private var saveTask: Task<Void, Never>?
+    @ObservationIgnored private var blobWaiters: [String: [CheckedContinuation<URL?, Never>]] = [:]
+    @ObservationIgnored private var localUploads: [String: [OutgoingAttachment]] = [:]
+    @ObservationIgnored private var pushToken: (token: String, sandbox: Bool)?
+    @ObservationIgnored private(set) var foreground = true
+    @ObservationIgnored private var requests: [String: CheckedContinuation<RequestOutcome, Never>] = [:]
+
+    struct Toast: Equatable, Identifiable {
+        let id = UUID()
+        var text: String
+        var isError = false
+    }
+
+    init(
+        factory: SocketFactory, keychain: CredentialStore, persistence: StatePersistence, blobs: BlobCache
+    ) {
+        self.factory = factory
+        self.keychain = keychain
+        self.persistence = persistence
+        self.blobs = blobs
+        state = persistence.load() ?? ChatState()
+        speaker.narrate = { [weak self] text in await self?.narrate(text) }
+        speaker.serverRewrites = { [weak self] in self?.state.narrationRewrite ?? false }
+        if let credentials = keychain.load() {
+            server = credentials.server
+            hasCredentials = true
+        }
+    }
+
+    // MARK: Connection
+
+    func start() {
+        guard session == nil, let credentials = keychain.load() else { return }
+        connect(url: credentials.server, credentials: .token(credentials.token))
+    }
+
+    func pair(_ link: PairingLink, deviceName: String) {
+        pairingError = nil
+        session.map { session in Task { await session.stop() } }
+        session = nil
+        server = link.url
+        connect(url: link.url, credentials: .pairing(code: link.code, deviceName: deviceName))
+    }
+
+    private func connect(url: URL, credentials: Credentials) {
+        let session = Session(
+            factory: factory, url: url, credentials: credentials,
+            resume: { [weak self] in
+                await MainActor.run { (self?.state.epoch ?? "", self?.state.seq ?? 0) }
+            },
+            onFrame: { [weak self] frame in await self?.handle(frame) },
+            onState: { [weak self] state in await self?.linkChanged(state) })
+        self.session = session
+        Task { await session.start() }
+    }
+
+    func reconnectNow() {
+        guard let session else {
+            start()
+            return
+        }
+        Task { await session.nudge() }
+    }
+
+    func unpair() {
+        session.map { session in Task { await session.stop() } }
+        session = nil
+        keychain.clear()
+        persistence.clear()
+        blobs.clear()
+        state = ChatState()
+        tasks = nil
+        schedules = nil
+        endVoiceMode()
+        speaker.stop()
+        drafts = [:]
+        collapsed = []
+        UserDefaults.standard.removeObject(forKey: Self.draftsKey)
+        UserDefaults.standard.removeObject(forKey: Self.collapsedKey)
+        server = nil
+        hasCredentials = false
+        link = .idle
+        path = []
+        selection = nil
+        UNUserNotificationCenter.current().setBadgeCount(0)
+    }
+
+    private func linkChanged(_ state: LinkState) {
+        link = state
+        if state != .online {
+            // Replies to fetches on the old connection will not arrive.
+            for id in Array(blobWaiters.keys) { failFetch(id) }
+            for id in Array(requests.keys) {
+                settle(id, .uncertain("The connection dropped before Muxscope replied."))
+            }
+        }
+        switch state {
+        case .online:
+            sendPresence()
+            if let pushToken { send(["type": "push_token", "token": .string(pushToken.token), "sandbox": .bool(pushToken.sandbox)]) }
+        case .refused(let code, let message):
+            if code == "pairing" || !hasCredentials {
+                pairingError = message
+                session = nil
+            } else {
+                toast = Toast(text: message, isError: true)
+            }
+        default:
+            break
+        }
+    }
+
+    private func handle(_ frame: JSON) {
+        observeInspection(frame)
+        let effects = state.apply(frame)
+        applySuppression()
+        if frame["type"] == "message", frame["message"]["from"] == "owner",
+            let client = frame["message"]["client_id"].string, let uploads = localUploads[client]
+        {
+            // Our own uploads are cached under their server IDs without a download.
+            let ids = (frame["message"]["blobs"].array ?? [frame["message"]["blob"]]).compactMap { $0["id"].string }
+            for (id, upload) in zip(ids, uploads) {
+                blobs.store(id: id, data: upload.data, mime: upload.mime)
+            }
+            localUploads[client] = nil
+        }
+        for effect in effects {
+            switch effect {
+            case .paired(let device, let token):
+                if let server {
+                    keychain.save(.init(server: server, token: token, device: device))
+                    hasCredentials = true
+                }
+            case .rejected(let code, let message):
+                if code != "unauthorized" && code != "pairing" { toast = Toast(text: message, isError: true) }
+            case .toast(let text):
+                toast = Toast(text: text)
+            case .sendFailed(_, let message):
+                toast = Toast(text: message, isError: true)
+                Haptics.error()
+            case .incoming(let message):
+                lastIncoming = message
+                voiceMode?.received(message)
+                if isViewing(message.topic) {
+                    markRead(message.topic)
+                }
+            case .blob(let id, let mime, let data, _):
+                let url = blobs.store(id: id, data: data, mime: mime)
+                blobWaiters.removeValue(forKey: id)?.forEach { $0.resume(returning: url) }
+            case .tasks(let list):
+                tasks = list
+                tasksLoading = false
+            case .requestFailed(let request, let message):
+                if request == "fetch" {
+                    // The server no longer holds this attachment.
+                    for (id, waiters) in blobWaiters where !blobs.has(id) {
+                        waiters.forEach { $0.resume(returning: nil) }
+                        blobWaiters[id] = nil
+                    }
+                } else if request == "tasks" {
+                    tasksLoading = false
+                    tasks = TaskList(available: false, message: message)
+                } else {
+                    toast = Toast(text: message, isError: true)
+                }
+            case .result(let result) where result.request.hasPrefix(Self.fetchPrefix):
+                // The server no longer holds this attachment.
+                failFetch(String(result.request.dropFirst(Self.fetchPrefix.count)))
+            case .result(let result):
+                let message = result.message ?? "Request failed"
+                settle(
+                    result.request,
+                    result.ok ? .done(result.value) : result.uncertain ? .uncertain(message) : .failed(message))
+            case .sent, .pushRegistered, .resynced:
+                break
+            }
+        }
+        if let voiceMode, let topic = voiceMode.topic, let state = state.topics[topic]?.state {
+            voiceMode.agentState(state)
+        }
+        updateBadge()
+        scheduleSave()
+    }
+
+    private func scheduleSave() {
+        saveTask?.cancel()
+        saveTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 800_000_000)
+            guard !Task.isCancelled, let self else { return }
+            self.persistence.save(self.state)
+        }
+    }
+
+    func flush() {
+        saveTask?.cancel()
+        persistence.save(state)
+    }
+
+    @discardableResult
+    private func send(_ frame: JSON) -> Task<Bool, Never> {
+        let session = session
+        return Task { await session?.send(frame) ?? false }
+    }
+
+    // MARK: Sending
+
+    var isOnline: Bool { link == .online }
+
+    func send(text: String, topic: String?, replyTo: String? = nil, attachments: [OutgoingAttachment] = []) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty || !attachments.isEmpty else { return }
+        let clientId = UUID().uuidString
+        let kind: MessageKind
+        switch (attachments.count, attachments.first?.kind) {
+        case (0, _): kind = .text
+        case (1, .photo): kind = .image
+        case (1, .voice): kind = .voice
+        case (1, .document): kind = .document
+        default: kind = .album
+        }
+        let local = attachments.enumerated().map { index, attachment in
+            let id = "local-\(clientId)-\(index)"
+            blobs.store(id: id, data: attachment.data, mime: attachment.mime)
+            return Blob(
+                id: id, mime: attachment.mime, size: attachment.data.count,
+                fileName: attachment.fileName, duration: attachment.duration)
+        }
+        state.addOutgoing(clientId: clientId, topic: topic, text: trimmed, kind: kind, blobs: local, replyTo: replyTo)
+        localUploads[clientId] = attachments.isEmpty ? nil : attachments
+        var frame: [String: JSON] = [
+            "type": "send", "client_id": .string(clientId), "topic": topic.map(JSON.string) ?? .null,
+        ]
+        if !trimmed.isEmpty { frame["text"] = .string(trimmed) }
+        if let replyTo { frame["reply_to"] = .string(replyTo) }
+        if !attachments.isEmpty {
+            frame["attachments"] = .array(
+                attachments.map { attachment in
+                    var value: [String: JSON] = [
+                        "kind": .string(attachment.kind.rawValue), "mime": .string(attachment.mime),
+                        "data": .string(attachment.data.base64EncodedString()),
+                    ]
+                    if let name = attachment.fileName { value["file_name"] = .string(name) }
+                    if let duration = attachment.duration { value["duration"] = .number(Double(duration)) }
+                    return .object(value)
+                })
+        }
+        Haptics.send()
+        let task = send(.object(frame))
+        Task { [weak self] in
+            if await task.value == false {
+                self?.failLocal(clientId: clientId, message: "Offline. Not sent.")
+            }
+        }
+        scheduleSave()
+    }
+
+    private func failLocal(clientId: String, message: String) {
+        _ = state.apply(.object(["type": "send_failed", "client_id": .string(clientId), "message": .string(message)]))
+        Haptics.error()
+    }
+
+    /// Resend a failed message as a new message; the old one is discarded.
+    func resend(_ message: Message) {
+        guard message.delivery == .failed, let client = message.clientId else { return }
+        let attachments = localUploads[client] ?? []
+        state.discard(clientId: client)
+        localUploads[client] = nil
+        send(text: message.text, topic: message.topic, replyTo: message.replyTo, attachments: attachments)
+    }
+
+    func discard(_ message: Message) {
+        guard let client = message.clientId else { return }
+        state.discard(clientId: client)
+        localUploads[client] = nil
+        scheduleSave()
+    }
+
+    func press(_ button: Choice, on message: Message) {
+        Haptics.select()
+        let frame: JSON = [
+            "type": "press", "topic": message.topic.map(JSON.string) ?? .null,
+            "message": .string(message.id), "data": .string(button.data),
+        ]
+        let task = send(frame)
+        Task { [weak self] in
+            if await task.value == false { self?.toast = Toast(text: "Offline. Choice not sent.", isError: true) }
+        }
+    }
+
+    // MARK: Inspection
+
+    /// A read-only router command whose reply the app shows in a sheet.
+    struct Inspection: Identifiable, Equatable {
+        enum Kind: Equatable {
+            case status, terminal
+
+            var command: String {
+                switch self {
+                case .status: return "/status"
+                case .terminal: return "/read"
+                }
+            }
+        }
+
+        /// One sheet per agent and kind; a refresh keeps it open.
+        var id: String { "\(kind)-\(topic ?? "")" }
+        /// This request, to ignore timeouts of earlier ones.
+        let token = UUID()
+        let kind: Kind
+        let topic: String?
+        var clientId = UUID().uuidString
+        /// The server ID of the command; its reply follows it.
+        var command: UInt64?
+        var reply: Message?
+        var failed: String?
+    }
+
+    static let terminalPrefix = "Terminal snapshot"
+    static let inspectionTimeout: UInt64 = 15_000_000_000
+    var inspection: Inspection?
+    /// Commands and terminal snapshots shown in a sheet, kept out of the chat.
+    @ObservationIgnored private var suppressed: Set<String> = []
+
+    func inspect(_ kind: Inspection.Kind, topic: String?) {
+        let request = Inspection(kind: kind, topic: topic)
+        inspection = request
+        // The request and its reply belong to the sheet, never the chat.
+        suppressed.insert(request.clientId)
+        let frame: JSON = [
+            "type": "send", "client_id": .string(request.clientId), "topic": topic.map(JSON.string) ?? .null,
+            "text": .string(kind.command),
+        ]
+        let task = send(frame)
+        Task { [weak self] in
+            if await task.value == false {
+                self?.inspectionFailed(request.token, "Offline")
+                return
+            }
+            try? await Task.sleep(nanoseconds: Self.inspectionTimeout)
+            self?.inspectionFailed(request.token, "No reply from Muxscope")
+        }
+    }
+
+    private func inspectionFailed(_ token: UUID, _ message: String) {
+        guard inspection?.token == token, inspection?.reply == nil else { return }
+        inspection?.failed = message
+    }
+
+    /// Captures the router's reply to a pending inspection.
+    private func observeInspection(_ frame: JSON) {
+        guard var request = inspection, request.reply == nil, request.failed == nil else { return }
+        switch frame["type"].string {
+        case "sent" where frame["client_id"].string == request.clientId:
+            request.command = frame["id"].id.flatMap(UInt64.init)
+        case "send_failed" where frame["client_id"].string == request.clientId:
+            request.failed = frame["message"].string ?? "Not sent"
+        case "message":
+            guard let command = request.command, let message = Message(json: frame["message"]),
+                message.from == .agent, message.topic == request.topic, message.numericId > command,
+                !message.isBlank
+            else { return }
+            if request.kind == .terminal {
+                // Only the exact snapshot reply; anything else stays an ordinary message.
+                guard message.text.hasPrefix(Self.terminalPrefix) else { return }
+            }
+            suppressed.insert(message.id)
+            request.reply = message
+        default:
+            return
+        }
+        inspection = request
+    }
+
+    private func applySuppression() {
+        guard !suppressed.isEmpty else { return }
+        let hidden = suppressed
+        let matches = { (message: Message) in
+            hidden.contains(message.id) || (message.clientId.map(hidden.contains) ?? false)
+        }
+        // Mutate only topics that hold one, so other frames do not redraw every view.
+        for key in [nil] + Array(state.topics.keys)
+        where state.messages[ChatState.key(key)]?.contains(where: matches) == true {
+            state.remove(key, where: matches)
+        }
+    }
+
+    // MARK: Collapsed messages
+
+    static let collapsedKey = "collapsed"
+    static let maxCollapsed = 1_000
+    /// Messages the owner collapsed, oldest first, kept on this device.
+    private(set) var collapsed: [String] = UserDefaults.standard.array(forKey: AppModel.collapsedKey) as? [String] ?? []
+
+    func isCollapsed(_ id: String) -> Bool { collapsed.contains(id) }
+
+    func toggleCollapsed(_ id: String) {
+        if let index = collapsed.firstIndex(of: id) {
+            collapsed.remove(at: index)
+        } else {
+            collapsed.append(id)
+            if collapsed.count > Self.maxCollapsed { collapsed.removeFirst(collapsed.count - Self.maxCollapsed) }
+        }
+        UserDefaults.standard.set(collapsed, forKey: Self.collapsedKey)
+    }
+
+    // MARK: Drafts
+
+    static let draftsKey = "drafts"
+    /// Unsent text per chat, kept on this device across navigation and relaunches.
+    private(set) var drafts: [String: String] = UserDefaults.standard.dictionary(forKey: AppModel.draftsKey) as? [String: String] ?? [:]
+
+    func draft(_ topic: String?) -> String { drafts[ChatState.key(topic)] ?? "" }
+
+    func setDraft(_ text: String, for topic: String?) {
+        let key = ChatState.key(topic)
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text
+        guard drafts[key] != value else { return }
+        drafts[key] = value
+        UserDefaults.standard.set(drafts, forKey: Self.draftsKey)
+    }
+
+    // MARK: Reading and presence
+
+    func isViewing(_ topic: String?) -> Bool {
+        guard foreground, case .topic(let open)? = current else { return false }
+        return open == topic
+    }
+
+    func markRead(_ topic: String?) {
+        guard let upto = state.markAllRead(topic) else { return }
+        send(["type": "read", "topic": topic.map(JSON.string) ?? .null, "upto": .string(String(upto))])
+        updateBadge()
+        scheduleSave()
+    }
+
+    func setForeground(_ value: Bool) {
+        foreground = value
+        sendPresence()
+        if value { reconnectNow() } else { flush() }
+    }
+
+    func sendPresence() {
+        var frame: [String: JSON] = ["type": "presence", "foreground": .bool(foreground)]
+        if case .topic(let topic)? = current {
+            frame["topic"] = topic.map(JSON.string) ?? .null
+        }
+        send(.object(frame))
+    }
+
+    private func updateBadge() {
+        UNUserNotificationCenter.current().setBadgeCount(state.totalUnread)
+    }
+
+    // MARK: Media and tasks
+
+    func blobURL(_ id: String) async -> URL? {
+        if let url = blobs.url(id) { return url }
+        guard isOnline else { return nil }
+        return await withCheckedContinuation { continuation in
+            let first = blobWaiters[id] == nil
+            blobWaiters[id, default: []].append(continuation)
+            if first {
+                // The request ID names the blob, so a refusal fails only its own fetch.
+                let task = send(["type": "fetch", "blob": .string(id), "request": .string(Self.fetchPrefix + id)])
+                Task { [weak self] in
+                    if await task.value == false {
+                        self?.failFetch(id)
+                        return
+                    }
+                    // A reply lost to a reconnect must not leave a spinner forever.
+                    try? await Task.sleep(nanoseconds: Self.fetchTimeout)
+                    self?.failFetch(id)
+                }
+            }
+        }
+    }
+
+    static let fetchTimeout: UInt64 = 20_000_000_000
+    static let fetchPrefix = "fetch:"
+
+    private func failFetch(_ id: String) {
+        blobWaiters.removeValue(forKey: id)?.forEach { $0.resume(returning: nil) }
+    }
+
+    func refreshTasks() {
+        tasksLoading = true
+        let task = send(["type": "tasks"])
+        Task { [weak self] in
+            if await task.value == false {
+                self?.tasksLoading = false
+                if self?.tasks == nil { self?.tasks = TaskList(available: false, message: "Offline") }
+            }
+        }
+    }
+
+    // MARK: Agents
+
+    static let pinsKey = "pins"
+
+    func updatePins(_ change: (inout Pins) -> Void) {
+        change(&pins)
+        if let data = try? JSONEncoder().encode(pins) { UserDefaults.standard.set(data, forKey: Self.pinsKey) }
+    }
+
+    /// Live and exited conversations, as Muxscope's activity history lists them.
+    @discardableResult
+    func refreshHistory(timeout: Double = 45) async -> Bool {
+        switch await request("agents", "history", timeout: timeout) {
+        case .done(let value):
+            history = HistoryEntry.list(value)
+            historyError = nil
+            return true
+        case .failed(let message), .uncertain(let message):
+            historyError = message
+            return false
+        }
+    }
+
+    /// Opens the chat a notification names by `muxscope://conversation/<hash>`:
+    /// the first 32 hex digits of SHA-256 over its conversation key.
+    func openConversation(_ hash: String) async {
+        let hash = hash.lowercased()
+        guard hash.count == 32, hash.allSatisfy(\.isHexDigit) else { return }
+        func chat() -> String? {
+            history.first { !$0.conversationKey.isEmpty && SHA256Hex.of($0.conversationKey).prefix(32) == hash }?.topic
+                .flatMap { state.topics[$0] != nil ? $0 : nil }
+        }
+        // History already loaded usually names it, with no round trip.
+        if let topic = chat() { return show(.topic(topic)) }
+        // A tap often wakes the app before its connection is back, so a
+        // failed request is retried; only a loaded history decides it's gone.
+        let deadline = Date().addingTimeInterval(30)
+        var loaded = false
+        while !loaded, Date() < deadline {
+            if isOnline {
+                loaded = await refreshHistory(timeout: 8)
+            }
+            if !loaded { try? await Task.sleep(nanoseconds: 500_000_000) }
+        }
+        if let topic = chat() {
+            show(.topic(topic))
+        } else if !loaded {
+            toast = .init(text: "Couldn't reach Muxscope to open that conversation", isError: true)
+        } else {
+            let known = history.contains { !$0.conversationKey.isEmpty && SHA256Hex.of($0.conversationKey).prefix(32) == hash }
+            toast = .init(text: known ? "That conversation has no chat in the app" : "That conversation is no longer in Muxscope's history", isError: true)
+        }
+    }
+
+    /// Agents and open tasks the message box can @mention. History supplies
+    /// each chat's conversation key, so agents can find it with Muxscope's tools.
+    func mentions() -> [Mention] {
+        let tree = state.tree(filter: "")
+        let entries = Dictionary(history.compactMap { entry in entry.topic.map { ($0, entry) } }, uniquingKeysWith: { first, _ in first })
+        var found: [Mention] = []
+        if let master = tree.master {
+            let entry = entries[master.id]
+            found.append(.agent(topic: master.id, name: "Master", project: nil, provider: entry?.provider, conversationKey: entry?.conversationKey))
+        }
+        for section in tree.sections {
+            for topic in section.topics {
+                let entry = entries[topic.id]
+                found.append(.agent(
+                    topic: topic.id, name: state.displayName(topic.id), project: section.title, provider: entry?.provider,
+                    conversationKey: entry?.conversationKey))
+            }
+        }
+        found += (tasks?.tasks ?? []).filter { $0.status != .done && $0.status != .canceled }.map(Mention.task)
+        return found
+    }
+
+    func refreshProjects() async {
+        if case .done(let value) = await request("agents", "projects") {
+            projects = ProjectSession.list(value)
+        }
+    }
+
+    /// Starts an agent in a project's Agents window; its chat appears once
+    /// Muxscope sees it.
+    @discardableResult
+    func startAgent(in project: ProjectSession, provider: String?) async -> Bool {
+        var args: [String: JSON] = ["project": .string(project.name), "cwd": .string(project.cwd)]
+        if let provider { args["provider"] = .string(provider) }
+        switch await request("agents", "create", .object(args), timeout: 90) {
+        case .done:
+            Haptics.success()
+            toast = Toast(text: "Starting an agent in \(project.name)")
+            return true
+        case .failed(let message):
+            Haptics.error()
+            toast = Toast(text: message, isError: true)
+        case .uncertain(let message):
+            Haptics.error()
+            toast = Toast(text: "\(message) It may have started; check the project before trying again.", isError: true)
+        }
+        return false
+    }
+
+    /// Resumes an exited conversation from history; nothing is retried.
+    @discardableResult
+    func resume(_ entry: HistoryEntry) async -> Bool {
+        switch await request("agents", "resume", ["id": .string(entry.id)], timeout: 90) {
+        case .done:
+            Haptics.success()
+            toast = Toast(text: "Resuming \(entry.title)")
+            await refreshHistory()
+            return true
+        case .failed(let message):
+            Haptics.error()
+            toast = Toast(text: message, isError: true)
+        case .uncertain(let message):
+            Haptics.error()
+            toast = Toast(text: "\(message) It may have resumed; check before trying again.", isError: true)
+        }
+        await refreshHistory()
+        return false
+    }
+
+    // MARK: Narration
+
+    /// The server's voice service reading text aloud; nil without one, or on failure.
+    func narrate(_ text: String) async -> Data? {
+        guard state.narration else { return nil }
+        guard case .done(let value) = await request(["type": "narrate", "text": .string(text)], timeout: 90),
+            let data = value["data"].string.flatMap({ Data(base64Encoded: $0) })
+        else { return nil }
+        return data
+    }
+
+    // MARK: Voice mode
+
+    func startVoiceMode(topic: String?) {
+        voiceMode?.end()
+        let mode = VoiceMode(topic: topic, model: self, speaker: speaker)
+        voiceMode = mode
+        mode.start()
+    }
+
+    func endVoiceMode() {
+        voiceMode?.end()
+        voiceMode = nil
+    }
+
+    // MARK: Requests
+
+    /// How a schedule or task request ended. `uncertain` means it reached
+    /// Muxscope and may or may not have taken effect; nothing is ever resent.
+    enum RequestOutcome: Equatable {
+        case done(JSON)
+        case failed(String)
+        case uncertain(String)
+    }
+
+    /// Sends one request and waits for its own reply.
+    func request(_ kind: String, _ action: String, _ args: JSON = .null, timeout: Double = 45) async -> RequestOutcome {
+        var frame: [String: JSON] = ["type": .string(kind), "action": .string(action)]
+        if args != .null { frame["args"] = args }
+        return await request(frame, timeout: timeout)
+    }
+
+    /// Sends a frame under a fresh request ID and waits for its own reply.
+    func request(_ fields: [String: JSON], timeout: Double = 45) async -> RequestOutcome {
+        let id = UUID().uuidString
+        var frame = fields
+        frame["request"] = .string(id)
+        return await withCheckedContinuation { continuation in
+            requests[id] = continuation
+            let sent = send(.object(frame))
+            Task { [weak self] in
+                guard await sent.value else {
+                    self?.settle(id, .failed("Offline. Nothing was sent."))
+                    return
+                }
+                try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
+                self?.settle(id, .uncertain("Muxscope did not reply in time."))
+            }
+        }
+    }
+
+    private func settle(_ id: String, _ outcome: RequestOutcome) {
+        requests.removeValue(forKey: id)?.resume(returning: outcome)
+    }
+
+    // MARK: Schedules
+
+    func refreshSchedules() {
+        schedulesLoading = true
+        Task {
+            let outcome = await request("schedule", "list")
+            schedulesLoading = false
+            switch outcome {
+            case .done(let value):
+                schedules = SchedulerStatus(json: value)
+                schedulesError = nil
+            case .failed(let message), .uncertain(let message):
+                schedulesError = message
+            }
+        }
+    }
+
+    /// A schedule change; the list is reread afterwards whatever happened.
+    @discardableResult
+    func changeSchedule(_ action: String, _ args: JSON, success: String? = nil) async -> RequestOutcome {
+        let outcome = await request("schedule", action, args, timeout: action == "run" ? 200 : 45)
+        switch outcome {
+        case .done:
+            Haptics.success()
+            if let success { toast = Toast(text: success) }
+        case .failed(let message):
+            Haptics.error()
+            toast = Toast(text: message, isError: true)
+        case .uncertain(let message):
+            Haptics.error()
+            toast = Toast(text: "\(message) Check the schedule's history before trying again.", isError: true)
+        }
+        refreshSchedules()
+        return outcome
+    }
+
+    // MARK: Queued messages
+
+    /// One change to a chat's queue; the server's `queue` event updates the view.
+    @discardableResult
+    func queue(_ action: String, topic: String, id: String? = nil, text: String? = nil, index: Int? = nil) async -> Bool {
+        var frame: [String: JSON] = ["type": "queue", "action": .string(action), "topic": .string(topic)]
+        if let id { frame["id"] = .string(id) }
+        if let text { frame["text"] = .string(text) }
+        if let index { frame["index"] = .number(Double(index)) }
+        switch await request(frame) {
+        case .done:
+            return true
+        case .failed(let message), .uncertain(let message):
+            Haptics.error()
+            toast = Toast(text: message, isError: true)
+            return false
+        }
+    }
+
+    /// Queues messages a server restart dropped again, or forgets them.
+    func restoreDropped(_ topic: String, queue again: Bool) {
+        let items = state.droppedQueues.removeValue(forKey: topic) ?? []
+        scheduleSave()
+        guard again else { return }
+        Task {
+            for item in items { await queue("add", topic: topic, text: item.text) }
+        }
+    }
+
+    // MARK: Personal tasks
+
+    /// Applies one task edit and returns the hub's result, which holds the
+    /// task's new `hash`. A conflict means the task changed elsewhere; either
+    /// way the list is reread rather than the edit retried.
+    @discardableResult
+    func changeTask(_ change: TaskChange, success: String? = nil) async -> JSON? {
+        let outcome = await request("task", "mutate", change.args)
+        var applied: JSON?
+        switch outcome {
+        case .done(let value):
+            Haptics.success()
+            applied = value
+            if let success { toast = Toast(text: success) }
+        case .failed(let message):
+            Haptics.error()
+            let conflict = message.contains("expected_hash") || message.contains("conflict")
+            toast = Toast(
+                text: conflict ? "This task changed elsewhere. Showing the latest version." : message, isError: true)
+        case .uncertain(let message):
+            Haptics.error()
+            toast = Toast(text: "\(message) The change may or may not be saved; showing the latest.", isError: true)
+        }
+        refreshTasks()
+        return applied
+    }
+
+    // MARK: Push
+
+    func registerPush(token: Data, sandbox: Bool) {
+        let hex = token.map { String(format: "%02x", $0) }.joined()
+        pushToken = (hex, sandbox)
+        if isOnline { send(["type": "push_token", "token": .string(hex), "sandbox": .bool(sandbox)]) }
+    }
+
+    func open(topic: String?) {
+        show(.topic(topic))
+    }
+
+    /// Opens a route in whichever layout is active; unknown topics are ignored.
+    func show(_ route: Route) {
+        if case .topic(let id?) = route, state.topics[id] == nil { return }
+        if wide { selection = route } else { path = [route] }
+    }
+}

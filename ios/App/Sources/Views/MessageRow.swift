@@ -1,0 +1,443 @@
+import MuxscopeKit
+import SwiftUI
+import UIKit
+
+struct MessageRow: View {
+    @Environment(AppModel.self) private var model
+    let message: Message
+    /// The message this one replies to, when it is still in the chat.
+    var target: Message?
+    var latest: Bool
+    var running: Bool
+    /// The last of a run from the same sender: it carries the tail and the time.
+    var lastInRun = true
+    var reply: (Message) -> Void
+    var open: (Message) -> Void
+    var toggle: (() -> Void)? = nil
+
+    var owner: Bool { message.from == .owner }
+
+    /// Question menus render as their own card, without a text bubble.
+    private var cardOnly: Bool { message.format == .question && QuestionCard(message: message) != nil }
+
+    var body: some View {
+        HStack(alignment: .bottom, spacing: 0) {
+            if owner { Spacer(minLength: 48) }
+            VStack(alignment: owner ? .trailing : .leading, spacing: 4) {
+                if let target {
+                    ReplyQuote(message: target)
+                }
+                if !cardOnly { bubble }
+                if !message.buttons.isEmpty {
+                    if let card = QuestionCard(message: message) {
+                        QuestionCardView(card: card, message: message)
+                    } else {
+                        ChoiceButtons(message: message)
+                    }
+                }
+                if message.replyPrompt {
+                    Button {
+                        reply(message)
+                    } label: {
+                        Label("Reply", systemImage: "arrowshape.turn.up.left.fill")
+                            .font(.subheadline.weight(.semibold))
+                    }
+                    .buttonStyle(.bordered)
+                    .accessibilityIdentifier("reply-prompt")
+                }
+                if lastInRun { footer }
+            }
+            if !owner {
+                // Beside the message being read aloud: a spinner while its
+                // voice is prepared, then a live waveform.
+                if model.speaker.isSpeaking(message.id) {
+                    Group {
+                        if model.speaker.loading {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Image(systemName: "waveform")
+                                .foregroundStyle(.tint)
+                                .symbolEffect(.variableColor.iterative, isActive: !model.speaker.paused)
+                        }
+                    }
+                    .padding(.leading, 6)
+                    .padding(.bottom, lastInRun ? 22 : 6)
+                    .transition(.scale.combined(with: .opacity))
+                    .accessibilityLabel(model.speaker.loading ? "Preparing to read aloud" : "Reading aloud")
+                }
+                Spacer(minLength: 32)
+            }
+        }
+        .contextMenu {
+            Button { reply(message) } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") }
+            if message.from == .agent, !Speakable.text(message.text).isEmpty {
+                Button { model.speaker.speak(message) } label: { Label("Listen", systemImage: "speaker.wave.2") }
+            }
+            if !message.text.isEmpty {
+                Button { open(message) } label: { Label("Open in Reader", systemImage: "doc.text.magnifyingglass") }
+                Button { UIPasteboard.general.string = message.text } label: { Label("Copy", systemImage: "doc.on.doc") }
+                // Holding a link opens this menu, so its links can be copied here.
+                let links = message.links
+                if links.count == 1, let link = links.first {
+                    Button { UIPasteboard.general.url = link } label: { Label("Copy Link", systemImage: "link") }
+                } else if links.count > 1 {
+                    Menu {
+                        ForEach(links, id: \.self) { link in
+                            Button(link.absoluteString) { UIPasteboard.general.url = link }
+                        }
+                    } label: {
+                        Label("Copy Link", systemImage: "link")
+                    }
+                }
+                ShareLink(item: message.text) { Label("Share", systemImage: "square.and.arrow.up") }
+            }
+            if message.delivery == .failed {
+                Button { model.resend(message) } label: { Label("Send again", systemImage: "arrow.clockwise") }
+                Button(role: .destructive) { model.discard(message) } label: { Label("Discard", systemImage: "trash") }
+            }
+        }
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 30)
+                .onEnded { value in
+                    if value.translation.width > 60, abs(value.translation.height) < 40 {
+                        Haptics.select()
+                        reply(message)
+                    }
+                }
+        )
+        .accessibilityIdentifier("message-\(message.id)")
+    }
+
+    @ViewBuilder
+    var bubble: some View {
+        let content = MessageContent(
+            message: message, active: latest && running, collapsed: model.isCollapsed(message.id),
+            toggle: toggle ?? { model.toggleCollapsed(message.id) })
+        if message.kind == .image || message.kind == .album, message.text.isEmpty {
+            content
+        } else if message.format == .progress {
+            content
+                .padding(12)
+                .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .strokeBorder(Color.app.opacity(latest && running ? 0.45 : 0.15), lineWidth: 1)
+                )
+        } else {
+            content
+                .padding(.horizontal, 13)
+                .padding(.vertical, 9)
+                .background(
+                    owner
+                        ? AnyShapeStyle(LinearGradient(
+                            colors: [Color.app.opacity(0.85), Color.app],
+                            startPoint: .top, endPoint: .bottom))
+                        : AnyShapeStyle(Color(uiColor: .secondarySystemBackground)),
+                    in: BubbleShape(owner: owner, tail: lastInRun)
+                )
+                .foregroundStyle(owner ? Color.white : Color.primary)
+                .tint(owner ? .white : .app)
+        }
+    }
+
+    @ViewBuilder
+    var footer: some View {
+        HStack(spacing: 4) {
+            if message.isHistory {
+                Image(systemName: "clock.arrow.circlepath")
+                    .accessibilityLabel("From the transcript")
+            }
+            if message.edited != nil && message.format != .progress { Text("edited") }
+            Text(message.date, format: .dateTime.hour().minute())
+            if owner { DeliveryMark(message: message) }
+        }
+        .font(.caption2)
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 4)
+    }
+}
+
+struct DeliveryMark: View {
+    @Environment(AppModel.self) private var model
+    let message: Message
+
+    var body: some View {
+        switch message.delivery {
+        case .sending:
+            Image(systemName: "clock").accessibilityLabel("Sending")
+        case .queued:
+            Image(systemName: "checkmark").accessibilityLabel("Sent")
+        case .delivered:
+            Image(systemName: "checkmark.circle").accessibilityLabel("Delivered")
+        case .accepted:
+            Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).accessibilityLabel("Accepted")
+        case .rejected:
+            Image(systemName: "xmark.circle.fill").foregroundStyle(.red).accessibilityLabel("Rejected")
+        case .failed:
+            Button {
+                model.resend(message)
+            } label: {
+                Label(message.error ?? "Not sent", systemImage: "exclamationmark.circle.fill")
+                    .foregroundStyle(.red)
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Sends it again")
+        case .none:
+            EmptyView()
+        }
+    }
+}
+
+struct ReplyQuote: View {
+    let message: Message
+
+    var body: some View {
+        HStack(spacing: 6) {
+            RoundedRectangle(cornerRadius: 2).fill(Color.app).frame(width: 3)
+            Text(message.preview.isEmpty ? "Message" : message.preview)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(Color(uiColor: .tertiarySystemBackground), in: RoundedRectangle(cornerRadius: 8))
+        .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+struct MessageContent: View {
+    /// Collapsed long messages show about this much; they start expanded.
+    static let excerpt = 1_200
+    static let progressExcerpt = 500
+
+    let message: Message
+    var active: Bool
+    var collapsed = false
+    /// Nil where a message cannot collapse, such as the reader and sheets.
+    var toggle: (() -> Void)?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            switch message.kind {
+            case .image, .album:
+                ImageGrid(blobs: message.blobs)
+                if !message.text.isEmpty { Text(message.text).textSelection(.enabled) }
+            case .audio, .voice:
+                if let blob = message.blobs.first { AudioBubble(blob: blob, owner: message.from == .owner) }
+                if let transcript = message.transcript, !transcript.isEmpty {
+                    VoiceTranscript(text: transcript, collapsed: collapsed, toggle: toggle)
+                }
+                if !message.text.isEmpty { Text(message.text) }
+            case .document:
+                if let blob = message.blobs.first { DocumentBubble(blob: blob) }
+                if !message.text.isEmpty { Text(message.text) }
+            case .text:
+                text
+                // Interactive pages the agent linked travel with its reply.
+                ForEach(message.blobs.filter { $0.mime == "text/html" }) { page in
+                    PageCard(blob: page, topic: message.topic)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    var text: some View {
+        switch message.format {
+        case .markdown:
+            MarkdownView(text: message.text, limit: Self.excerpt, collapsed: collapsed, toggle: toggle)
+        case .progress:
+            ProgressContent(message: message, active: active, collapsed: collapsed, toggle: toggle)
+        case .styled:
+            long { Text(styled($0, bold: message.bold)) }
+        case .question:
+            if QuestionCard(message: message) == nil {
+                long { Text($0) }
+            }
+        case .plain:
+            long { Text($0) }
+        }
+    }
+
+    /// The start of a long plain message, with a control that opens all of it.
+    @ViewBuilder
+    func long(_ content: (String) -> Text) -> some View {
+        if let toggle, message.text.count > Self.excerpt + 200 {
+            VStack(alignment: .leading, spacing: 8) {
+                content(collapsed ? String(message.text.prefix(Self.excerpt)) + "…" : message.text)
+                MoreButton(title: collapsed ? "Show more" : "Show less", expand: collapsed, action: toggle)
+            }
+        } else {
+            content(message.text)
+        }
+    }
+}
+
+/// A voice note's transcription, under its waveform.
+struct VoiceTranscript: View {
+    var text: String
+    var collapsed: Bool
+    var toggle: (() -> Void)?
+    static let excerpt = 280
+
+    var body: some View {
+        let long = toggle != nil && text.count > Self.excerpt + 60
+        VStack(alignment: .leading, spacing: 4) {
+            Text(long && collapsed ? String(text.prefix(Self.excerpt)) + "…" : text)
+                .font(.subheadline)
+                .opacity(0.9)
+            if long {
+                MoreButton(title: collapsed ? "Show more" : "Show less", expand: collapsed, action: toggle)
+            }
+        }
+        .frame(maxWidth: 260, alignment: .leading)
+        .accessibilityLabel("Transcription: \(text)")
+    }
+}
+
+/// Bold ranges are UTF-16 offsets, exactly as the server counts them.
+func styled(_ text: String, bold: [[Int]]) -> AttributedString {
+    let value = NSMutableAttributedString(string: text)
+    let length = (text as NSString).length
+    for range in bold where range.count == 2 && range[0] < range[1] && range[1] <= length {
+        value.addAttribute(
+            .font, value: UIFont.preferredFont(forTextStyle: .body).withTraits(.traitBold),
+            range: NSRange(location: range[0], length: range[1] - range[0]))
+    }
+    return (try? AttributedString(value, including: \.uiKit)) ?? AttributedString(text)
+}
+
+extension UIFont {
+    func withTraits(_ traits: UIFontDescriptor.SymbolicTraits) -> UIFont {
+        guard let descriptor = fontDescriptor.withSymbolicTraits(traits) else { return self }
+        return UIFont(descriptor: descriptor, size: 0)
+    }
+}
+
+/// Live commentary and reasoning, with the plan as a checklist.
+struct ProgressContent: View {
+    let message: Message
+    var active: Bool
+    var collapsed = false
+    var toggle: (() -> Void)?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                if active {
+                    WorkingDots()
+                    Text("Working").font(.caption.weight(.semibold))
+                } else {
+                    Image(systemName: "checkmark.circle").font(.caption.weight(.semibold))
+                    Text("Progress").font(.caption.weight(.semibold))
+                }
+            }
+            .foregroundStyle(active ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+            if !message.text.isEmpty {
+                MarkdownView(
+                    text: message.text, dimQuotes: true, limit: MessageContent.progressExcerpt, tail: true,
+                    collapsed: collapsed, toggle: toggle)
+            }
+            if let footer = message.footer {
+                if let plan = PlanSummary(footer.text) {
+                    PlanView(plan: plan)
+                } else {
+                    Text(styled(footer.text, bold: footer.bold))
+                        .font(.callout)
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color(uiColor: .tertiarySystemBackground), in: RoundedRectangle(cornerRadius: 10))
+                }
+            }
+        }
+    }
+}
+
+/// Three dots that rise in turn while an agent works.
+struct WorkingDots: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 0.12, paused: reduceMotion)) { context in
+            let phase = context.date.timeIntervalSinceReferenceDate * 3
+            HStack(spacing: 3) {
+                ForEach(0..<3) { index in
+                    Circle()
+                        .frame(width: 5, height: 5)
+                        .offset(y: reduceMotion ? 0 : -2.5 * max(0, sin(phase - Double(index) * 0.8)))
+                }
+            }
+        }
+        .frame(height: 10)
+        .accessibilityHidden(true)
+    }
+}
+
+/// A whole message, selectable, for text too long for its bubble.
+struct MessageReader: View {
+    let message: Message
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                Group {
+                    switch message.format {
+                    case .markdown, .progress:
+                        MarkdownView(text: message.text, dimQuotes: message.format == .progress)
+                    case .styled:
+                        Text(styled(message.text, bold: message.bold))
+                    case .plain, .question:
+                        Text(message.text)
+                    }
+                }
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding()
+            }
+            .navigationTitle(message.format == .progress ? "Progress" : "Message")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Done") { dismiss() }
+                }
+                ToolbarItem(placement: .primaryAction) {
+                    ShareLink(item: message.text)
+                }
+            }
+        }
+        .presentationDragIndicator(.visible)
+    }
+}
+
+/// Native buttons for confirmations and other non-question menus.
+struct ChoiceButtons: View {
+    @Environment(AppModel.self) private var model
+    let message: Message
+    @State private var pressed: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(Array(message.buttons.enumerated()), id: \.offset) { _, row in
+                HStack(spacing: 6) {
+                    ForEach(row, id: \.self) { button in
+                        let role = ChoiceRole(button)
+                        Button(role: role == .destructive ? .destructive : role == .cancel ? .cancel : nil) {
+                            pressed = button.data
+                            model.press(button, on: message)
+                        } label: {
+                            Text(button.text).frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.large)
+                        .disabled(pressed != nil)
+                        .accessibilityIdentifier("choice-\(button.text)")
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: 360)
+        .onChange(of: message.buttons) { _, _ in pressed = nil }
+    }
+}

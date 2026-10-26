@@ -1,0 +1,205 @@
+import AVFoundation
+import MuxscopeKit
+import UIKit
+import XCTest
+
+@testable import Muxscope
+
+@MainActor
+final class AppModelTests: XCTestCase {
+    var directory: URL!
+
+    override func setUp() {
+        directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    }
+
+    override func tearDown() {
+        try? FileManager.default.removeItem(at: directory)
+    }
+
+    func model(paired: Bool = true) -> AppModel {
+        AppModel(
+            factory: MockServer(),
+            keychain: MemoryCredentialStore(
+                paired ? StoredCredentials(server: URL(string: "wss://mock.invalid/v1")!, token: MockServer.token, device: "d") : nil),
+            persistence: StatePersistence(url: directory.appendingPathComponent("state.json")),
+            blobs: BlobCache(directory: directory.appendingPathComponent("blobs")))
+    }
+
+    func wait(_ timeout: TimeInterval = 5, _ check: () -> Bool) async -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if check() { return true }
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        }
+        return check()
+    }
+
+    func testConnectsAndLoadsTheTree() async {
+        let model = model()
+        model.start()
+        let online = await wait { model.isOnline }
+        XCTAssertTrue(online)
+        let tree = model.state.tree()
+        XCTAssertEqual(tree.master?.id, "t-master")
+        XCTAssertEqual(Set(tree.sections.map(\.title)), ["muxscope", "shop"])
+    }
+
+    func testSendingConfirmsDeliveryAndShowsTheReply() async {
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline }
+        model.send(text: "hello", topic: "t-running")
+        let accepted = await wait {
+            model.state.messages["t-running"]?.contains { $0.from == .owner && $0.text == "hello" && $0.delivery == .accepted } == true
+        }
+        XCTAssertTrue(accepted)
+        let replied = await wait { model.state.messages["t-running"]?.contains { $0.text == "Got it: **hello**" } == true }
+        XCTAssertTrue(replied)
+        XCTAssertEqual(model.state.messages["t-running"]?.filter { $0.text == "hello" }.count, 1)
+    }
+
+    func testOfflineSendsFailAndAreNeverRetriedAutomatically() async {
+        let model = model()
+        model.send(text: "while offline", topic: "t-running")
+        let failed = await wait { model.state.messages["t-running"]?.last?.delivery == .failed }
+        XCTAssertTrue(failed)
+        model.start()
+        _ = await wait { model.isOnline }
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertEqual(model.state.messages["t-running"]?.filter { $0.text == "while offline" }.count, 1)
+        XCTAssertEqual(model.state.messages["t-running"]?.first { $0.text == "while offline" }?.delivery, .failed)
+    }
+
+    func testPressingAChoiceSendsThatExactButton() async throws {
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline }
+        let message = try XCTUnwrap(model.state.messages["t-question"]?.first)
+        let card = try XCTUnwrap(QuestionCard(message: message))
+        model.press(card.options[0].button, on: message)
+        let answered = await wait { model.state.find("t-question", id: message.id)?.text == "Question answered" }
+        XCTAssertTrue(answered)
+        XCTAssertEqual(model.toast?.text, "Answer sent")
+        XCTAssertEqual(model.state.topics["t-question"]?.state, .running)
+    }
+
+    func testPairingStoresTheIssuedToken() async throws {
+        let model = model(paired: false)
+        XCTAssertFalse(model.hasCredentials)
+        model.pair(try XCTUnwrap(PairingLink(server: "mock.invalid", code: MockServer.code)), deviceName: "Test")
+        let paired = await wait { model.hasCredentials && model.isOnline }
+        XCTAssertTrue(paired)
+        let bad = self.model(paired: false)
+        bad.pair(try XCTUnwrap(PairingLink(server: "mock.invalid", code: "ZZZZZZZZZZZZZZZZZZZZ")), deviceName: "Test")
+        let refused = await wait { bad.pairingError != nil }
+        XCTAssertTrue(refused)
+        XCTAssertFalse(bad.hasCredentials)
+    }
+
+    func testPhotosDownloadThroughTheBlobCache() async {
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline }
+        let url = await model.blobURL("b-chart")
+        XCTAssertNotNil(url.flatMap { UIImage(contentsOfFile: $0.path) })
+        XCTAssertNotNil(model.blobs.url("b-chart"))
+    }
+
+    func testTasksLoad() async {
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline }
+        model.refreshTasks()
+        let loaded = await wait { model.tasks != nil }
+        XCTAssertTrue(loaded)
+        XCTAssertEqual(model.tasks?.items.first?.title, "Renew passport")
+        XCTAssertEqual(model.tasks?.items.first?.overdue, true)
+    }
+
+    func testUnpairClearsCredentialsAndHistory() async {
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline }
+        model.unpair()
+        XCTAssertFalse(model.hasCredentials)
+        XCTAssertTrue(model.state.topics.isEmpty)
+    }
+
+    func testHistoryPersistsAcrossLaunches() async {
+        let first = model()
+        first.start()
+        _ = await wait { first.isOnline }
+        first.flush()
+        let second = model()
+        XCTAssertEqual(second.state.messages["t-running"]?.count, first.state.messages["t-running"]?.count)
+    }
+}
+
+final class MediaTests: XCTestCase {
+    func image(_ size: CGSize) -> UIImage {
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: size, format: format).image { context in
+            for x in stride(from: 0, to: Int(size.width), by: 40) {
+                UIColor(hue: CGFloat(x) / size.width, saturation: 0.8, brightness: 0.9, alpha: 1).setFill()
+                context.fill(CGRect(x: CGFloat(x), y: 0, width: 40, height: size.height))
+            }
+        }
+    }
+
+    func testLargePhotosBecomeBoundedJPEGs() throws {
+        let photo = try PhotoPreparation.jpeg(from: image(CGSize(width: 6000, height: 4000)))
+        XCTAssertEqual(photo.mime, "image/jpeg")
+        XCTAssertLessThanOrEqual(photo.data.count, PhotoPreparation.maxBytes)
+        XCTAssertEqual(Array(photo.data.prefix(2)), [0xFF, 0xD8])
+        let decoded = try XCTUnwrap(UIImage(data: photo.data))
+        XCTAssertLessThanOrEqual(max(decoded.size.width, decoded.size.height), PhotoPreparation.maxDimension)
+    }
+
+    func testHEICIsConvertedToJPEG() throws {
+        let heic = try XCTUnwrap(image(CGSize(width: 800, height: 600)).heicData())
+        let photo = try PhotoPreparation.jpeg(from: heic)
+        XCTAssertEqual(Array(photo.data.prefix(2)), [0xFF, 0xD8])
+    }
+
+    func testVoiceSettingsProduceM4AThatTheServerAccepts() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).m4a")
+        defer { try? FileManager.default.removeItem(at: url) }
+        do {
+            let file = try AVAudioFile(forWriting: url, settings: VoiceRecorder.settings)
+            let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 1))
+            let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 24_000))
+            buffer.frameLength = 24_000
+            try file.write(from: buffer)
+        }
+        let data = try Data(contentsOf: url)
+        XCTAssertEqual(String(decoding: data[4..<8], as: UTF8.self), "ftyp")
+        XCTAssertTrue(["M4A ", "mp42", "isom"].contains(String(decoding: data[8..<12], as: UTF8.self)))
+    }
+
+    func testDocumentsKeepNameAndType() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("notes.txt")
+        try Data("hello".utf8).write(to: url)
+        let attachment = try DocumentPreparation.attachment(at: url)
+        XCTAssertEqual(attachment.kind, .document)
+        XCTAssertEqual(attachment.fileName, "notes.txt")
+        XCTAssertEqual(attachment.mime, "text/plain")
+    }
+
+    func testStyledBoldUsesUTF16Ranges() {
+        let value = styled("😀 bold", bold: [[3, 7]])
+        let bold = value.runs.filter { $0.uiKit.font?.fontDescriptor.symbolicTraits.contains(.traitBold) == true }
+        XCTAssertEqual(bold.map { String(value[$0.range].characters) }, ["bold"])
+    }
+
+    func testBlobCacheRoundTrip() {
+        let cache = BlobCache(directory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        XCTAssertNil(cache.url("b1"))
+        let url = cache.store(id: "b1", data: Data([1, 2, 3]), mime: "image/png")
+        XCTAssertEqual(url.pathExtension, "png")
+        XCTAssertEqual(cache.url("b1"), url)
+        cache.clear()
+        XCTAssertNil(cache.url("b1"))
+    }
+}

@@ -1,0 +1,246 @@
+import Foundation
+
+/// One WebSocket connection, abstracted so tests can script the server.
+public protocol SocketConnection: AnyObject, Sendable {
+    func send(_ text: String) async throws
+    func receive() async throws -> String
+    func close()
+}
+
+public protocol SocketFactory: Sendable {
+    func connect(_ url: URL) async throws -> SocketConnection
+}
+
+public enum Credentials: Equatable, Sendable {
+    case token(String)
+    case pairing(code: String, deviceName: String)
+}
+
+public enum LinkState: Equatable, Sendable {
+    case idle
+    case connecting
+    case online
+    case waiting(seconds: Double)
+    /// The server refused this device; reconnecting will not help.
+    case refused(code: String, message: String)
+}
+
+public struct SessionError: Error, Equatable {
+    public var message: String
+
+    public init(message: String) { self.message = message }
+}
+
+/// Keeps one authenticated connection alive with reconnect and resume.
+public actor Session {
+    public typealias FrameHandler = @Sendable (JSON) async -> Void
+    public typealias StateHandler = @Sendable (LinkState) async -> Void
+    public typealias ResumePoint = @Sendable () async -> (epoch: String, seq: UInt64)
+
+    let factory: SocketFactory
+    let url: URL
+    var credentials: Credentials
+    let resume: ResumePoint
+    let onFrame: FrameHandler
+    let onState: StateHandler
+    let pingInterval: Double
+    var socket: SocketConnection?
+    var task: Task<Void, Never>?
+    var backoff = Backoff()
+    var wake: CheckedContinuation<Void, Never>?
+    var sleeper = 0
+    var lastFrame = Date()
+    public private(set) var state: LinkState = .idle
+
+    public init(
+        factory: SocketFactory, url: URL, credentials: Credentials, pingInterval: Double = 25,
+        resume: @escaping ResumePoint, onFrame: @escaping FrameHandler, onState: @escaping StateHandler
+    ) {
+        self.factory = factory
+        self.url = url
+        self.credentials = credentials
+        self.pingInterval = pingInterval
+        self.resume = resume
+        self.onFrame = onFrame
+        self.onState = onState
+    }
+
+    public func start() {
+        guard task == nil else { return }
+        task = Task { await self.run() }
+    }
+
+    public func stop() {
+        task?.cancel()
+        task = nil
+        socket?.close()
+        socket = nil
+        wake?.resume()
+        wake = nil
+        Task { await self.set(.idle) }
+    }
+
+    /// Reconnect now, e.g. after the network or app came back.
+    public func nudge() {
+        backoff.reset()
+        if let wake {
+            self.wake = nil
+            wake.resume()
+        }
+    }
+
+    func set(_ state: LinkState) async {
+        guard self.state != state else { return }
+        self.state = state
+        await onState(state)
+    }
+
+    /// Send a request on the live connection; false when offline.
+    @discardableResult
+    public func send(_ frame: JSON) async -> Bool {
+        guard state == .online, let socket else { return false }
+        do {
+            try await socket.send(frame.serialized())
+            return true
+        } catch {
+            socket.close()
+            return false
+        }
+    }
+
+    func run() async {
+        while !Task.isCancelled {
+            await set(.connecting)
+            var refused = false
+            do {
+                refused = try await connectOnce()
+            } catch {}
+            socket?.close()
+            socket = nil
+            if refused || Task.isCancelled { return }
+            let delay = backoff.next()
+            await set(.waiting(seconds: delay))
+            await sleep(delay)
+        }
+    }
+
+    func sleep(_ seconds: Double) async {
+        sleeper += 1
+        let id = sleeper
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            wake = continuation
+            Task {
+                try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+                self.wakeUp(id)
+            }
+        }
+    }
+
+    func wakeUp(_ id: Int) {
+        if id == sleeper, let wake {
+            self.wake = nil
+            wake.resume()
+        }
+    }
+
+    func stale(after seconds: Double) -> Bool {
+        Date().timeIntervalSince(lastFrame) > seconds
+    }
+
+    /// Returns true when the server refused this device.
+    func connectOnce() async throws -> Bool {
+        let socket = try await factory.connect(url)
+        self.socket = socket
+        switch credentials {
+        case .pairing(let code, let name):
+            try await socket.send(JSON.object(["type": "pair", "code": .string(code), "device_name": .string(name)]).serialized())
+        case .token(let token):
+            let point = await resume()
+            try await socket.send(
+                JSON.object([
+                    "type": "hello", "token": .string(token), "epoch": .string(point.epoch),
+                    "cursor": .string(String(point.seq)),
+                ]).serialized())
+        }
+        lastFrame = Date()
+        // Each ping gets a pong; a silent link is closed so receive fails fast.
+        let pinger = Task { [pingInterval] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: UInt64(pingInterval * 1_000_000_000))
+                if Task.isCancelled { return }
+                if self.stale(after: pingInterval * 2.5) {
+                    socket.close()
+                    return
+                }
+                try? await socket.send(#"{"type":"ping"}"#)
+            }
+        }
+        defer { pinger.cancel() }
+        var authenticated = false
+        while !Task.isCancelled {
+            let text = try await socket.receive()
+            lastFrame = Date()
+            guard let frame = try? JSON.parse(text) else { continue }
+            let type = frame["type"].string
+            if type == "error", let code = frame["code"].string,
+                ["unauthorized", "pairing", "busy"].contains(code)
+            {
+                let message = frame["message"].string ?? "Refused"
+                // A busy server is temporary; a refused device is not.
+                if code == "busy" { return false }
+                await set(.refused(code: code, message: message))
+                await onFrame(frame)
+                return true
+            }
+            if type == "paired", let token = frame["token"].string {
+                credentials = .token(token)
+            }
+            if !authenticated, type == "snapshot" || type == "welcome" {
+                authenticated = true
+                backoff.reset()
+                await set(.online)
+            }
+            await onFrame(frame)
+        }
+        return false
+    }
+}
+
+#if canImport(Darwin)
+    /// URLSession WebSockets with the system's TLS validation.
+    public final class URLSessionSocketFactory: SocketFactory {
+        let session: URLSession
+
+        public init() {
+            let configuration = URLSessionConfiguration.default
+            configuration.waitsForConnectivity = false
+            configuration.timeoutIntervalForRequest = 15
+            session = URLSession(configuration: configuration)
+        }
+
+        public func connect(_ url: URL) async throws -> SocketConnection {
+            let task = session.webSocketTask(with: url)
+            task.maximumMessageSize = 48 * 1024 * 1024
+            task.resume()
+            return URLSessionSocket(task: task)
+        }
+    }
+
+    final class URLSessionSocket: SocketConnection, @unchecked Sendable {
+        let task: URLSessionWebSocketTask
+
+        init(task: URLSessionWebSocketTask) { self.task = task }
+
+        func send(_ text: String) async throws { try await task.send(.string(text)) }
+
+        func receive() async throws -> String {
+            switch try await task.receive() {
+            case .string(let text): return text
+            case .data(let data): return String(decoding: data, as: UTF8.self)
+            @unknown default: return ""
+            }
+        }
+
+        func close() { task.cancel(with: .goingAway, reason: nil) }
+    }
+#endif
