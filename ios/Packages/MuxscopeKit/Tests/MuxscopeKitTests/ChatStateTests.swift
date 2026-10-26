@@ -87,6 +87,8 @@ final class ChatStateTests: XCTestCase {
         _ = state.apply(frame(#"{"type":"message","seq":15,"message":{"id":"970","topic":"t1","from":"agent","ts":970,"text":"Deployed.","history":true}}"#))
         _ = state.apply(frame(#"{"type":"message","seq":16,"message":{"id":"980","topic":"t1","from":"agent","ts":980,"text":"Deployed.\u2029Checking again.","format":"progress"}}"#))
         XCTAssertNil(state.find("t1", id: "970"), "a progress message retires its history twins")
+        XCTAssertNotNil(state.find("t1", id: "960"))
+        XCTAssertNotNil(state.find("t1", id: "980"))
     }
 
     func testVoiceTranscriptsDecodePreviewAndSearch() {
