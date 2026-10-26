@@ -404,9 +404,19 @@ function updateLocal(state: ChatState, clientId: string, change: (m: Message) =>
   return state;
 }
 
-/** The agent's transcript records a voice note as the text it was transcribed to, so a voice note matches its transcription. */
+/** The agent's transcript records a voice note as the text it was transcribed to, and each response of a progress message on its own. */
 function sameContent(a: Message, b: Message): boolean {
-  return a.from === b.from && spoken(a) === spoken(b);
+  if (a.from !== b.from) return false;
+  const other = shown(b);
+  return shown(a).some((text) => other.includes(text));
+}
+
+function shown(message: Message): string[] {
+  if (message.format !== "progress") return [spoken(message)];
+  return message.text
+    .split("\u2029")
+    .map((part) => part.trim())
+    .filter(Boolean);
 }
 
 function spoken(message: Message): string {
