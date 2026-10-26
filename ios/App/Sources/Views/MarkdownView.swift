@@ -35,19 +35,21 @@ struct MarkdownView: View {
     func view(_ block: RenderedMarkdown.Block) -> some View {
         switch block.kind {
         case .heading(let level, let text):
-            Text(text)
-                .font(level == 1 ? .title3.bold() : level == 2 ? .headline : .subheadline.bold())
-                .padding(.top, 2)
+            RichText(
+                text,
+                font: level == 1
+                    ? TextFont(style: .title3, bold: true)
+                    : level == 2 ? TextFont(style: .headline) : TextFont(style: .subheadline, bold: true)
+            )
+            .padding(.top, 2)
         case .paragraph(let text):
-            Text(text)
+            RichText(text)
         case .code(let language, let code, let highlighted):
             CodeBlock(language: language, code: code, highlighted: highlighted)
         case .quote(let text):
             HStack(alignment: .top, spacing: 8) {
                 RoundedRectangle(cornerRadius: 1.5).fill(Color.secondary.opacity(0.5)).frame(width: 3)
-                Text(text)
-                    .font(dimQuotes ? .callout.italic() : .body)
-                    .foregroundStyle(.secondary)
+                RichText(text, font: dimQuotes ? TextFont(style: .callout, italic: true) : .body, secondary: true)
             }
         case .list(let items):
             VStack(alignment: .leading, spacing: 4) {
@@ -59,7 +61,7 @@ struct MarkdownView: View {
                         } else {
                             Text(item.marker).monospacedDigit().foregroundStyle(.secondary)
                         }
-                        Text(item.text)
+                        RichText(item.text)
                     }
                     .padding(.leading, CGFloat(item.depth) * 16)
                 }
@@ -201,6 +203,7 @@ final class RenderedMarkdown {
             value[run.range].font = .system(.callout, design: .monospaced)
             value[run.range].backgroundColor = Color(uiColor: .tertiarySystemFill)
         }
+        Linkify.apply(&value)
         return value
     }
 }

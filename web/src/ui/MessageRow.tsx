@@ -6,7 +6,7 @@ import { type Plan, questionCard } from "../kit/question";
 import { formatTime } from "../kit/time";
 import { store, useApp } from "../model/store";
 import { type MenuItem, Menu, cx, separator, useMenu } from "./common";
-import { type LinkHandler, Markdown, MoreButton, StyledText } from "./Markdown";
+import { type LinkHandler, linkified, Markdown, MoreButton, StyledText } from "./Markdown";
 import { AudioBubble, DocumentBubble, ImageGrid, PageCard } from "./Media";
 import { ChoiceButtons, QuestionCard } from "./QuestionCard";
 
@@ -131,9 +131,9 @@ export function MessageContent({ message, active, collapsed, onToggle, gallery, 
       case "styled":
         return <Long text={message.text} collapsed={collapsed} onToggle={onToggle}>{(t) => <p className="plain"><StyledText text={t} bold={message.bold} /></p>}</Long>;
       case "question":
-        return questionCard(message) ? null : <Long text={message.text} collapsed={collapsed} onToggle={onToggle}>{(t) => <p className="plain">{t}</p>}</Long>;
+        return questionCard(message) ? null : <Long text={message.text} collapsed={collapsed} onToggle={onToggle}>{(t) => <p className="plain">{linkified(t, onLink)}</p>}</Long>;
       default:
-        return <Long text={message.text} collapsed={collapsed} onToggle={onToggle}>{(t) => <p className="plain">{t}</p>}</Long>;
+        return <Long text={message.text} collapsed={collapsed} onToggle={onToggle}>{(t) => <p className="plain">{linkified(t, onLink)}</p>}</Long>;
     }
   };
   return (
@@ -143,7 +143,7 @@ export function MessageContent({ message, active, collapsed, onToggle, gallery, 
       {message.transcript && <VoiceTranscript text={message.transcript} collapsed={collapsed} onToggle={onToggle} />}
       {message.kind === "document" && message.blobs[0] && !isPage(message.blobs[0]) && <DocumentBubble blob={message.blobs[0]} />}
       {message.kind === "album" && files.map((b) => <DocumentBubble key={b.id} blob={b} />)}
-      {message.text && (message.kind === "text" ? text() : <p className="plain">{message.text}</p>)}
+      {message.text && (message.kind === "text" ? text() : <p className="plain">{linkified(message.text, onLink)}</p>)}
       {pages.map((b) => (
         <PageCard key={b.id} blob={b} topic={message.topic} />
       ))}
@@ -237,7 +237,10 @@ export const MessageRow = memo(function MessageRow({
     <div
       className={cx("message", owner ? "message--owner" : "message--agent", firstInRun && "is-first", highlighted && "is-found")}
       data-message={message.id}
-      onContextMenu={preview ? undefined : menu.fromContext}
+      onContextMenu={(event) => {
+        // A held or right-clicked link gets the browser's own menu for that link.
+        if (!preview && !(event.target as HTMLElement).closest("a[href]")) menu.fromContext(event);
+      }}
       onDoubleClick={(event) => {
         if (!preview && onReply && !(event.target as HTMLElement).closest("button, a, input, iframe, pre, .md-table")) onReply(message);
       }}

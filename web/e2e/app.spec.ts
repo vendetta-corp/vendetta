@@ -597,7 +597,11 @@ test("attaches photos by dropping or pasting files", async ({ page }) => {
 
 test("copies a link from a message's menu", async ({ page }) => {
   await open(page, "#/topic/t1");
-  await page.locator(".message--agent", { hasText: "the protocol" }).getByRole("link", { name: "the protocol" }).click({ button: "right" });
+  const message = page.locator(".message--agent", { hasText: "the protocol" });
+  // A held link keeps the browser's own menu for that link.
+  await message.getByRole("link", { name: "the protocol" }).click({ button: "right" });
+  await expect(page.getByRole("menuitem", { name: "Copy link" })).toHaveCount(0);
+  await message.locator(".bubble").click({ button: "right", position: { x: 6, y: 6 } });
   await page.getByRole("menuitem", { name: "Copy link" }).click();
   await expect(page.locator(".toast")).toHaveText("Link copied");
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("https://example.com/docs/app-protocol.md");
