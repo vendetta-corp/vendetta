@@ -5,7 +5,7 @@ import { displayName, unread } from "../kit/chatState";
 import { type Message, displayed, groupingImages, images, isStatus, sameRun, stateLabel } from "../kit/models";
 import { store, useApp, type Outgoing } from "../model/store";
 import { ApprovalBanner, ConnectionBanner, FindBar, ListenBar, QueueBar, WorkingBar } from "./Bars";
-import { Avatar, Button, type Confirmation, ConfirmDialog, Dialog, Empty, Menu, StateDot, UnreadBadge, cx, separator, useMenu } from "./common";
+import { Avatar, Button, type Confirmation, ConfirmDialog, Dialog, Empty, Menu, Spinner, StateDot, UnreadBadge, cx, separator, useMenu } from "./common";
 import { Composer, ComposerModes, prepareFiles } from "./Composer";
 import { Markdown, StyledText } from "./Markdown";
 import { ChatPhotos } from "./Media";
@@ -40,6 +40,7 @@ export function Reader({ message, onClose }: { message: Message; onClose: () => 
 export function Chat({ topic, inspector }: { topic?: string; inspector: boolean }) {
   const info = useApp((s) => (topic ? s.state.topics[topic] : undefined));
   const all = useApp((s) => s.state.messages[topic ?? ""]);
+  const awaitingHistory = useApp((s) => !!topic && s.awaitingHistory.has(topic));
   const name = useApp((s) => (info?.master ? "Master" : displayName(s.state, topic)));
   const project = useApp((s) => (info?.group ? s.state.groups[info.group]?.name : undefined));
   const unreadCount = useApp((s) => unread(s.state, topic));
@@ -275,7 +276,8 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
               Show earlier messages
             </button>
           )}
-          {!messages.length && (
+          {!messages.length && awaitingHistory && <Empty icon={<Spinner size={22} label="Loading history" />} title="Loading history" />}
+          {!messages.length && !awaitingHistory && (
             <Empty title="No messages yet">
               {topic ? "Send a prompt to start." : "Muxscope commands go here."}
             </Empty>

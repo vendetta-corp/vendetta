@@ -270,6 +270,11 @@ public struct ChatState: Codable, Equatable, Sendable {
             if message.from == .agent && isNew && !message.isBlank && !message.isHistory {
                 return [.incoming(message)]
             }
+        case "messages":
+            // A revived conversation's transcript, all at once; never incoming.
+            for item in frame["messages"].array ?? [] {
+                if let message = Message(json: item) { upsert(message) }
+            }
         case "edit":
             if let message = Message(json: frame["message"]) { upsert(message) }
         case "buttons_cleared":

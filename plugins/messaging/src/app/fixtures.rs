@@ -205,11 +205,50 @@ fn history_matching() -> Value {
     })
 }
 
+fn backfill() -> Value {
+    let chat = topic("t1", "▶ muxscope / Fix it", Some("g1"), 0);
+    let frames = vec![
+        snapshot("a", 1, vec![chat], vec![]),
+        // A revived conversation's transcript arrives as one batch.
+        event(
+            2,
+            json!({"type": "messages", "messages": [
+                history(message("301", Some("t1"), Sender::Owner, "Fix it")),
+                history(message("302", Some("t1"), Sender::Agent, "Fixed")),
+            ]}),
+        ),
+        event(
+            3,
+            json!({"type": "message", "message": message("303", Some("t1"), Sender::Agent, "Back again")}),
+        ),
+    ];
+    json!({
+        "description": "A revived chat's history arrives as one `messages` batch, in order before later live messages, and never counts as unread.",
+        "frames": frames,
+        "expect": {
+            "topics": [{"id": "t1", "title": "Fix it", "state": "running", "read": 0}],
+            "messages": {
+                "t1": [
+                    {"id": "301", "from": "owner", "text": "Fix it", "history": true},
+                    {"id": "302", "from": "agent", "text": "Fixed", "history": true},
+                    {"id": "303", "from": "agent", "text": "Back again", "history": false},
+                ],
+            },
+            "queues": {},
+            "unread": {"t1": 1},
+        },
+    })
+}
+
 #[test]
 fn client_fixtures_are_current() {
     let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/app");
     let update = std::env::var_os("UPDATE_WIRE").is_some();
-    for (name, fixture) in [("sync", sync()), ("history", history_matching())] {
+    for (name, fixture) in [
+        ("sync", sync()),
+        ("history", history_matching()),
+        ("backfill", backfill()),
+    ] {
         let path = directory.join(format!("{name}.json"));
         let expected = serde_json::to_string_pretty(&fixture).unwrap() + "\n";
         if update {

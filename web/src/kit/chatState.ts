@@ -276,6 +276,12 @@ function applyEvent(state: ChatState, f: Record<string, unknown>): [ChatState, E
       }
       return [next, []];
     }
+    case "messages": {
+      // A revived conversation's transcript, all at once; never incoming.
+      let next = state;
+      for (const message of Array.isArray(f.messages) ? (f.messages as unknown as Wire.Message[]) : []) next = upsert(next, fromWire(message));
+      return [next, []];
+    }
     case "edit":
       return [upsert(state, fromWire(f.message as unknown as Wire.Message)), []];
     case "buttons_cleared": {

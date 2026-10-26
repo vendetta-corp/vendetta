@@ -489,6 +489,38 @@ fn replies_carry_linked_pages_from_the_pages_folder_only() {
 }
 
 #[test]
+fn history_arrives_as_one_frame() {
+    let (_directory, hub, mut app) = hub();
+    let destination = topic(&mut app);
+    let (epoch, seq) = {
+        let state = hub.lock();
+        (state.epoch.clone(), state.seq)
+    };
+    let entry = |owner: bool, text: &str, key: u64| crate::HistoryEntry {
+        owner,
+        text: text.into(),
+        ts_ms: 1_700_000_000_000 + key as i64,
+        key,
+    };
+    app.show_history(
+        &destination,
+        &[entry(true, "Fix it", 1), entry(false, "Fixed", 2)],
+    )
+    .unwrap();
+    let state = hub.lock();
+    let events = state.events_after(&epoch, seq).unwrap();
+    assert_eq!(events.len(), 1);
+    let frame: Value = serde_json::from_str(&events[0]).unwrap();
+    assert_eq!(frame["type"], "messages");
+    let messages = frame["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 2);
+    assert!(messages.iter().all(|message| message["history"] == true));
+    assert_eq!(messages[1]["text"], "Fixed");
+    let topic = App::topic_key(&destination).unwrap();
+    assert_eq!(state.messages[&topic].len(), 2);
+}
+
+#[test]
 fn history_shows_owner_prompts_as_written() {
     let album = "Album member 1 caption (quoted): \"Add these in a new XDealer Todo\"\nAlbum member 2 caption (quoted): \"\"\n\n\nMessaging photo delivered as a private local image file (not a native attachment): \"/tmp/a.jpg\"\nRead it with your image/file tool. The file expires after 24 hours; native provider permissions still apply.\n\nMessaging photo delivered as a private local image file (not a native attachment): \"/tmp/b.jpg\"\nRead it with your image/file tool. The file expires after 24 hours; native provider permissions still apply.";
     assert_eq!(

@@ -46,6 +46,7 @@ Events (`type`):
   project. `state` is `running`, `idle`, `question`, `approval`, `unknown`, or `exited`.
 - `topic_deleted` `{topic}`.
 - `message` `{message}` and `edit` `{message}`: a full message replaces the old one.
+- `messages` `{messages}`: a conversation's transcript history, added at once.
 - `buttons_cleared` `{topic,id}`, `outcome` `{topic,id,outcome}` (`accepted`/`rejected`),
   `delivered` `{id}` (the router consumed owner input), `read` `{topic,upto}`.
 
@@ -72,8 +73,8 @@ The server prepares what clients show:
   given so far), and `submits_on_pick`. Picking presses the option's `data`.
 
 When the plugin first sees a conversation, it adds that conversation's recent
-prompts, in-between responses, and final replies from the agent transcript as messages with
-`history: true`. Their IDs follow their transcript time and stay the same across
+prompts, in-between responses, and final replies from the agent transcript as one `messages`
+event of messages with `history: true`. Their IDs follow their transcript time and stay the same across
 restarts. They never count as unread and never trigger a push. Each message
 carries `same`, keys of its shown content (a voice note's transcript, each
 response of a running turn); a history message that shares a key with a live
