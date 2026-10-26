@@ -659,6 +659,8 @@ fn tools() -> Vec<Value> {
                 "session_profile": session_profile,
                 "placement": {"type": "string", "enum": ["tmux", "terminal"], "default": "tmux",
                     "description": "tmux: the project's Agents window. terminal: a new [launch] terminal window"},
+                "name": {"type": "string", "minLength": 1, "maxLength": 80,
+                    "description": "Claude only: the session's display name from the start, e.g. 3 to 6 words describing the task you will send. Omitted: named from its first prompt once that turn ends"},
             }),
             &["cwd"],
             false,

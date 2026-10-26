@@ -174,6 +174,29 @@ struct Create {
     session_profile: Option<crate::session_profiles::Profile>,
     #[serde(default)]
     placement: Placement,
+    name: Option<String>,
+}
+
+/// The longest display name `create_agent` passes to Claude's `--name`.
+const MAX_AGENT_NAME: usize = 80;
+
+/// Launch arguments that give a new Claude session its display name up front.
+fn name_arguments(provider: Provider, name: Option<&str>) -> Result<Vec<&str>> {
+    let Some(name) = name else {
+        return Ok(Vec::new());
+    };
+    ensure!(
+        provider == Provider::Claude,
+        "Only Claude sessions take a name at launch"
+    );
+    ensure!(
+        !name.trim().is_empty()
+            && name.trim() == name
+            && name.chars().count() <= MAX_AGENT_NAME
+            && !name.chars().any(char::is_control),
+        "name must be 1 to {MAX_AGENT_NAME} characters on one line"
+    );
+    Ok(vec!["--name", name])
 }
 
 /// Where a new agent starts: a tmux Agents window, or a new terminal window.
@@ -1811,6 +1834,7 @@ impl Control {
                 if let Some(profile) = &args.session_profile {
                     profile.validate()?;
                 }
+                let named = name_arguments(provider, args.name.as_deref())?;
                 let cwd = Path::new(&args.cwd);
                 ensure!(
                     cwd.is_absolute() && cwd.is_dir() && !args.cwd.chars().any(char::is_control),
@@ -1826,6 +1850,7 @@ impl Control {
                         provider,
                         &args.cwd,
                         args.session_profile.as_ref(),
+                        &named,
                     )?;
                     return Ok(json!({
                         "placement":"terminal",
@@ -1845,10 +1870,10 @@ impl Control {
                 };
                 let receipt = if let Some(profile) = &args.session_profile {
                     self.host
-                        .launch_profile(provider, &args.cwd, destination, profile)?
+                        .launch_profile(provider, &args.cwd, destination, profile, &named)?
                 } else {
                     self.host
-                        .launch_agent(provider, &args.cwd, destination, &[])?
+                        .launch_agent(provider, &args.cwd, destination, &named)?
                 };
                 let target = receipt.target;
                 let (session, rest) = target.split_once(':').context("Invalid launch target")?;
@@ -2167,6 +2192,23 @@ fn empty(value: &Value) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_claude_takes_a_one_line_launch_name() {
+        assert!(name_arguments(Provider::Codex, None).unwrap().is_empty());
+        assert_eq!(
+            name_arguments(Provider::Claude, Some("Gym refund")).unwrap(),
+            ["--name", "Gym refund"]
+        );
+        assert!(name_arguments(Provider::Omp, Some("Gym refund")).is_err());
+        let long = "x".repeat(MAX_AGENT_NAME + 1);
+        for bad in ["", " padded", "two\nlines", long.as_str()] {
+            assert!(
+                name_arguments(Provider::Claude, Some(bad)).is_err(),
+                "{bad:?}"
+            );
+        }
+    }
 
     #[test]
     fn idle_activity_revision_tracks_transcript_and_exact_conversation() {

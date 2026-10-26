@@ -711,6 +711,27 @@ test('titled or concurrently typed sessions keep their names; model failure fall
   assert.equal(renames.length, 1);
 });
 
+test('a session Claude started with --name keeps it', { timeout: 2000 }, async () => {
+  const { bridge, $ } = fixture();
+  let turns = 0;
+  const renames = [];
+  $.process = { spawn: async function* () {
+    yield { stream: 'stdout', text: JSON.stringify({ v: 1, control_socket: '/private/control', named: true, identity: { provider: 'claude', pid: 123, process_start: '456', session_id: 'session' } }) + '\n' };
+  } };
+  bridge.spawn($);
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(bridge.named, 'session');
+  bridge.socket = '/private/control';
+  $.prompt.submit = async ({ text }) => { turns++; return { text }; };
+  $.session.turns = async () => turns;
+  $.model = { complete: async () => ({ isAnswered: true, text: 'Model title' }) };
+  $.command = { run: async input => { renames.push(input); return {}; } };
+  await bridge.dispatch($, { id: commandId, session_id: 'session', op: 'submit', text: 'Find gym refunds' }, bridge.socket);
+  await bridge.goalTitle($, { text: '/goal Ship', command: { name: 'goal', args: 'Ship' } }, bridge.epoch);
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.deepEqual(renames, []);
+});
+
 test('a session started with /goal is named from it; titled sessions keep their names', { timeout: 2000 }, async () => {
   const { bridge, $ } = fixture();
   let stored = { value: undefined, version: 0 };

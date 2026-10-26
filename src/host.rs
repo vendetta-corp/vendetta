@@ -94,6 +94,7 @@ pub(crate) trait Host: Send + Sync {
         cwd: &str,
         destination: LaunchDestination<'_>,
         profile: &crate::session_profiles::Profile,
+        arguments: &[&str],
     ) -> Result<LaunchReceipt>;
 
     /// Start an agent for a schedule, resuming `session_id` when given.

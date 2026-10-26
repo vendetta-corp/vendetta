@@ -27,6 +27,8 @@ export class NativeBridge {
     this.pending = null;
     this.currentTurn = null;
     this.cancellation = null;
+    // The session Claude was started with a name for; it is never retitled.
+    this.named = null;
   }
   invalidate() {
     this.epoch++;
@@ -124,6 +126,7 @@ export class NativeBridge {
           ready = true;
           line = '';
           this.socket = hello.control_socket;
+          if (hello.named === true) this.named = bootstrapSession;
           await this.publish(api);
         }
       } catch { /* Integration failures never break native input. */ }
@@ -248,10 +251,11 @@ export class NativeBridge {
     if (held.length) void api.prompt.submit({ text: held.join('\n\n'), asUser: true }).catch(() => {});
   }
   // Only a session whose sole prompt is this one is renamed, after acceptance,
-  // so titled sessions keep theirs and submission never waits on the model.
+  // so titled and launch-named sessions keep theirs and submission never waits
+  // on the model.
   async nameSession(api, text, epoch) {
     try {
-      if (await api.session.turns() !== 1) return;
+      if (await api.session.turns() !== 1 || this.named === this.session) return;
       const title = await generateTitle(api, text);
       if (title && epoch === this.epoch && await api.session.turns() === 1)
         await api.command.run({ command: 'rename', args: title });
@@ -263,6 +267,7 @@ export class NativeBridge {
     if (e.isMeta || (e.command && e.command.name !== 'goal')) return;
     try {
       const id = await api.session.id();
+      if (id === this.named) return;
       const { value, version } = await api.titled.get();
       if (value === id || !(await api.titled.set(id, version)).isSet || !e.command) return;
       const args = e.command.args.trim();

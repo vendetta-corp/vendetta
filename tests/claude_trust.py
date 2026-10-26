@@ -132,7 +132,8 @@ def main():
                                       'clientInfo': {'name': 'claude-trust', 'version': '1'}})
             request('notifications/initialized')
             result = request('tools/call', 2, {'name': 'create_agent', 'arguments': {
-                'provider': 'claude', 'cwd': str(managed), 'project': name}})['result']
+                'provider': 'claude', 'cwd': str(managed), 'project': name,
+                'name': 'Trust smoke check'}})['result']
             assert not result.get('isError'), result
             target = result['structuredContent']['target']
             mcp.stdin.close()
@@ -141,6 +142,8 @@ def main():
             wait(lambda: '❯' in screen() or DIALOG in screen(), 'Claude did not start')
             time.sleep(1)
             assert DIALOG not in screen(), screen()
+            title = lambda: tmux('display-message', '-p', '-t', target, '#{pane_title}')
+            wait(lambda: 'Trust smoke check' in title(), 'Claude did not take the launch name')
             tmux('send-keys', '-t', target, '-l', 'hello')
             tmux('send-keys', '-t', target, 'Enter')
             wait(lambda: REPLY in screen(), f'Managed Claude did not reach the model:\n{screen()}')

@@ -1017,6 +1017,7 @@ impl Tmux {
         cwd: &str,
         destination: LaunchDestination<'_>,
         profile: &crate::session_profiles::Profile,
+        extra: &[&str],
     ) -> Result<LaunchReceipt> {
         ensure!(
             provider.as_str() == profile.provider.as_str(),
@@ -1030,7 +1031,7 @@ impl Tmux {
         let token = crate::session_profiles::prepare(profile)?;
         let environment = format!("{}={token}", crate::session_profiles::MARKER);
         let mut command = Vec::with_capacity(
-            4 + policy.environment.len() + policy.arguments.len() + arguments.len(),
+            4 + policy.environment.len() + policy.arguments.len() + arguments.len() + extra.len(),
         );
         policy.append_command(
             &mut command,
@@ -1038,12 +1039,14 @@ impl Tmux {
             Some(&environment),
         );
         command.extend(arguments.iter().map(String::as_str));
+        let base_len = command.len();
+        command.extend_from_slice(extra);
         let mut receipt = self.remember_launch(
             provider.as_str(),
             cwd,
             destination,
             &command,
-            command.len(),
+            base_len,
             None,
         )?;
         receipt.launch_token = Some(token);
@@ -1727,8 +1730,9 @@ impl crate::host::Host for Tmux {
         cwd: &str,
         destination: LaunchDestination<'_>,
         profile: &crate::session_profiles::Profile,
+        arguments: &[&str],
     ) -> Result<LaunchReceipt> {
-        Tmux::launch_profile(self, provider, cwd, destination, profile)
+        Tmux::launch_profile(self, provider, cwd, destination, profile, arguments)
     }
 
     fn schedule_launch(

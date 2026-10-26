@@ -622,7 +622,7 @@ automatically, and the Claude Master Mod reconnects it while idle.
 | `send_message` | Submit a prompt to an idle, waiting, or running agent (`require_idle` to refuse running). |
 | `interrupt_agent` | Send Ctrl+C. |
 | `close_agent` | SIGTERM the exact agent once, with owner authorization. |
-| `create_agent`, `resume_agent`, `bind_session_profile` | Launch or restore managed agents, optionally with an omp/Claude profile. |
+| `create_agent`, `resume_agent`, `bind_session_profile` | Launch or restore managed agents, optionally with an omp/Claude profile; `name` titles a new Claude session from the start. |
 | `wait_for_agent` | Wait up to 30 s for a state change. |
 | `*_schedule`, `scheduler_status`, `start_scheduler`, `stop_scheduler`, `schedule_history` | Same rules as the CLI. Schedules take exact provider conversation IDs and project names, never handles. |
 
