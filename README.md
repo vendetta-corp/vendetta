@@ -1047,8 +1047,10 @@ bind = SUPER, D, exec, muxscope-dictation start
 bindr = SUPER, D, exec, muxscope-dictation stop
 ```
 
-While the overlay has focus, Enter submits and Escape cancels;
-`muxscope-dictation cancel` works from anywhere. The transcript always lands on the
+The overlay at the top of the screen never takes the keyboard or the pointer:
+typing stays where it was and clicks pass through it. Press the shortcut again to
+paste; bind `muxscope-dictation cancel` to a key to discard a recording. A failed
+session shows why and closes on its own. The transcript always lands on the
 clipboard. It is pasted only into the window that had focus when recording began,
 and not when focus changed, for multiline text, or into a blocked class. The overlay
 follows Noctalia's colors, scale, and motion. `muxscope-dictation status` shows the
