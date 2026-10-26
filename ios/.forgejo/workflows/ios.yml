@@ -1,0 +1,32 @@
+name: ios
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: [self-hosted, macos, ios, arm64]
+    timeout-minutes: 75
+    env:
+      TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      SHA: ${{ github.sha }}
+      RUN: ${{ github.run_number }}
+    steps:
+      - name: Checkout
+        timeout-minutes: 5
+        run: |
+          rm -rf src && mkdir src && cd src
+          git init -q .
+          git -c credential.helper='!f(){ echo username=ci; echo "password=$TOKEN"; }; f' \
+            fetch -q --depth 1 "https://git.example.com/$REPO.git" "$SHA"
+          git checkout -q FETCH_HEAD
+      - name: Test
+        timeout-minutes: 60
+        working-directory: src
+        run: scripts/ci.sh
+      - name: Publish logs
+        if: always()
+        timeout-minutes: 5
+        working-directory: src
+        run: scripts/publish-logs.sh

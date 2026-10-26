@@ -1,0 +1,672 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		0117E4957035ABA7C473CBAE /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 804387DE2E6BC41C101A4BE8 /* Assets.xcassets */; };
+		1064F1879AC6362F7A1F0304 /* Storage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B25F514E3E9B7F424CBCC9D /* Storage.swift */; };
+		143B8722C295D6DDB59A3B60 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 501EA88741B3CE4CC419D329 /* AppModel.swift */; };
+		1650870CEE0B307310EE69DC /* MessageRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF13CEA12F9642022B693B8C /* MessageRow.swift */; };
+		175179C3C60540C53C04F5EA /* Media.swift in Sources */ = {isa = PBXBuildFile; fileRef = 46AFF7C462168BABA2843C9E /* Media.swift */; };
+		265E789F377AFA10B201426F /* Composer.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5E51705F9DE86B6C1FFCC0E /* Composer.swift */; };
+		296A855FD57D4640C591C3CD /* ChatView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 07DA5A796A5398430F004D60 /* ChatView.swift */; };
+		3ABAB9D0C58C47AB280D9281 /* ProjectView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B296681346AA7BA5A7560838 /* ProjectView.swift */; };
+		444EDC4610AA1D2D2900127F /* HomeViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0231F6BEC21BF94DA4D8434 /* HomeViews.swift */; };
+		4EB89989D065FCDBC8F2D5B0 /* TopicListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC56923ECE9202866D0A11B2 /* TopicListView.swift */; };
+		54C76DE2E76098C26335CEE1 /* Accent.swift in Sources */ = {isa = PBXBuildFile; fileRef = EAE13AC499B1CAECEC4FE969 /* Accent.swift */; };
+		92D6983C83D0E239B66DB3B4 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 77AF0E3A3CA47F661DB315C9 /* Theme.swift */; };
+		9387C8E7F340C89774B3D035 /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8896837EDC557B6434599A82 /* RootView.swift */; };
+		A1963802716EA2B45EEA6F7E /* PageViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D00547046B8ED7E12A7F0F9 /* PageViews.swift */; };
+		A6F86ACEA11D03E96ADE0C35 /* MuxscopeApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 138E462EF23EFE3C36FBC45B /* MuxscopeApp.swift */; };
+		B7F2302DC529F3567C455641 /* TasksView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 681ADABBC0EDB12B59791424 /* TasksView.swift */; };
+		C1C53D19A4FF9DC26467EDFA /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCBB5BD7F51918AAC8BC4D0C /* SettingsView.swift */; };
+		C2A8E0E559BF54D558E7140E /* QuestionCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9F0BC58C5DA41571E5F50A1 /* QuestionCardView.swift */; };
+		CE62699015367DA8A37B4E1F /* Speech.swift in Sources */ = {isa = PBXBuildFile; fileRef = A22EA8D1B019467094777513 /* Speech.swift */; };
+		DF1A4C37C5F114170AD20BCA /* AppTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 245A99635447638EECE9CD04 /* AppTests.swift */; };
+		E09C78E0DB86E60CA290E043 /* MediaViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = E86769D60DE221BCED5C0FAB /* MediaViews.swift */; };
+		E14E7494BF96AA253CE713AC /* MuxscopeKit in Frameworks */ = {isa = PBXBuildFile; productRef = 1BA88E75BCB4E782B67F0C76 /* MuxscopeKit */; };
+		E70FBF251CDF0204A491FB18 /* MuxscopeUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E5E743493FE0D393176C193 /* MuxscopeUITests.swift */; };
+		E83A951DEA1E8E270485E6C9 /* PairingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B18BDE941713A45EFF480E3B /* PairingView.swift */; };
+		EBFED3017F0EA4ADCCC814CF /* MarkdownView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4BA27D4894FB2EB9AC2C2FD /* MarkdownView.swift */; };
+		F0ED8603FA8E0F68E7C72933 /* SchedulesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8BB234EE78110DE86A8B0099 /* SchedulesView.swift */; };
+		FD1F685640EDF9FCD20E89F4 /* UITestScenario.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10C9C5EA4F015741D8CA22F7 /* UITestScenario.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		3B02719339036D741583FDAB /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 10164AA6AF397F82C6B2B686 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 13EF62B47AFEA929FFBA4A1B;
+			remoteInfo = Muxscope;
+		};
+		94BFFED341108D2BE45DF340 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 10164AA6AF397F82C6B2B686 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 13EF62B47AFEA929FFBA4A1B;
+			remoteInfo = Muxscope;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		02CFA339E40E1728C4414280 /* Muxscope.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Muxscope.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		07DA5A796A5398430F004D60 /* ChatView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatView.swift; sourceTree = "<group>"; };
+		10C9C5EA4F015741D8CA22F7 /* UITestScenario.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UITestScenario.swift; sourceTree = "<group>"; };
+		138E462EF23EFE3C36FBC45B /* MuxscopeApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MuxscopeApp.swift; sourceTree = "<group>"; };
+		1B25F514E3E9B7F424CBCC9D /* Storage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Storage.swift; sourceTree = "<group>"; };
+		1CE1014388E726923812C9CE /* MuxscopeTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = MuxscopeTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		245A99635447638EECE9CD04 /* AppTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppTests.swift; sourceTree = "<group>"; };
+		3F35C793765A895806471AEC /* MuxscopeKit */ = {isa = PBXFileReference; lastKnownFileType = folder; name = MuxscopeKit; path = Packages/MuxscopeKit; sourceTree = SOURCE_ROOT; };
+		46AFF7C462168BABA2843C9E /* Media.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Media.swift; sourceTree = "<group>"; };
+		501EA88741B3CE4CC419D329 /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
+		681ADABBC0EDB12B59791424 /* TasksView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TasksView.swift; sourceTree = "<group>"; };
+		77AF0E3A3CA47F661DB315C9 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
+		7E5E743493FE0D393176C193 /* MuxscopeUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MuxscopeUITests.swift; sourceTree = "<group>"; };
+		804387DE2E6BC41C101A4BE8 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		8896837EDC557B6434599A82 /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
+		8BB234EE78110DE86A8B0099 /* SchedulesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SchedulesView.swift; sourceTree = "<group>"; };
+		8D00547046B8ED7E12A7F0F9 /* PageViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PageViews.swift; sourceTree = "<group>"; };
+		9C431E702A970E67C0343002 /* MuxscopeUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = MuxscopeUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		A22EA8D1B019467094777513 /* Speech.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Speech.swift; sourceTree = "<group>"; };
+		A9F0BC58C5DA41571E5F50A1 /* QuestionCardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuestionCardView.swift; sourceTree = "<group>"; };
+		B18BDE941713A45EFF480E3B /* PairingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairingView.swift; sourceTree = "<group>"; };
+		B296681346AA7BA5A7560838 /* ProjectView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectView.swift; sourceTree = "<group>"; };
+		B5E51705F9DE86B6C1FFCC0E /* Composer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Composer.swift; sourceTree = "<group>"; };
+		C4BA27D4894FB2EB9AC2C2FD /* MarkdownView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkdownView.swift; sourceTree = "<group>"; };
+		CC56923ECE9202866D0A11B2 /* TopicListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TopicListView.swift; sourceTree = "<group>"; };
+		CF13CEA12F9642022B693B8C /* MessageRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MessageRow.swift; sourceTree = "<group>"; };
+		E86769D60DE221BCED5C0FAB /* MediaViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaViews.swift; sourceTree = "<group>"; };
+		EAE13AC499B1CAECEC4FE969 /* Accent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Accent.swift; sourceTree = "<group>"; };
+		F0231F6BEC21BF94DA4D8434 /* HomeViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeViews.swift; sourceTree = "<group>"; };
+		FCBB5BD7F51918AAC8BC4D0C /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		A5B432E273695A768D878E07 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				E14E7494BF96AA253CE713AC /* MuxscopeKit in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		1DBC83A64E4C6986FCF77BE4 = {
+			isa = PBXGroup;
+			children = (
+				98786747F0BB04402C9B20CE /* App */,
+				4FB6D83EBF24F9964E40AF93 /* Packages */,
+				60CB7E882A1F09AB26E26EB2 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		44C2724A35EED96091AFC993 /* Sources */ = {
+			isa = PBXGroup;
+			children = (
+				138E462EF23EFE3C36FBC45B /* MuxscopeApp.swift */,
+				B9BDE6232B6D3ABAF2524BDE /* Model */,
+				5F1338A20E0D85CED6BBDA39 /* Views */,
+			);
+			path = Sources;
+			sourceTree = "<group>";
+		};
+		4FB6D83EBF24F9964E40AF93 /* Packages */ = {
+			isa = PBXGroup;
+			children = (
+				3F35C793765A895806471AEC /* MuxscopeKit */,
+			);
+			path = Packages;
+			sourceTree = "<group>";
+		};
+		5F1338A20E0D85CED6BBDA39 /* Views */ = {
+			isa = PBXGroup;
+			children = (
+				EAE13AC499B1CAECEC4FE969 /* Accent.swift */,
+				07DA5A796A5398430F004D60 /* ChatView.swift */,
+				B5E51705F9DE86B6C1FFCC0E /* Composer.swift */,
+				F0231F6BEC21BF94DA4D8434 /* HomeViews.swift */,
+				C4BA27D4894FB2EB9AC2C2FD /* MarkdownView.swift */,
+				E86769D60DE221BCED5C0FAB /* MediaViews.swift */,
+				CF13CEA12F9642022B693B8C /* MessageRow.swift */,
+				8D00547046B8ED7E12A7F0F9 /* PageViews.swift */,
+				B18BDE941713A45EFF480E3B /* PairingView.swift */,
+				B296681346AA7BA5A7560838 /* ProjectView.swift */,
+				A9F0BC58C5DA41571E5F50A1 /* QuestionCardView.swift */,
+				8896837EDC557B6434599A82 /* RootView.swift */,
+				8BB234EE78110DE86A8B0099 /* SchedulesView.swift */,
+				FCBB5BD7F51918AAC8BC4D0C /* SettingsView.swift */,
+				681ADABBC0EDB12B59791424 /* TasksView.swift */,
+				77AF0E3A3CA47F661DB315C9 /* Theme.swift */,
+				CC56923ECE9202866D0A11B2 /* TopicListView.swift */,
+			);
+			path = Views;
+			sourceTree = "<group>";
+		};
+		60CB7E882A1F09AB26E26EB2 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				02CFA339E40E1728C4414280 /* Muxscope.app */,
+				1CE1014388E726923812C9CE /* MuxscopeTests.xctest */,
+				9C431E702A970E67C0343002 /* MuxscopeUITests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		67E8CC0C015FDD3F0914285B /* Resources */ = {
+			isa = PBXGroup;
+			children = (
+				804387DE2E6BC41C101A4BE8 /* Assets.xcassets */,
+			);
+			path = Resources;
+			sourceTree = "<group>";
+		};
+		98786747F0BB04402C9B20CE /* App */ = {
+			isa = PBXGroup;
+			children = (
+				67E8CC0C015FDD3F0914285B /* Resources */,
+				44C2724A35EED96091AFC993 /* Sources */,
+				B6EBC7EF981E6D213193A4F7 /* Tests */,
+				CE50615BF24E7DC9DB6AF1DC /* UITests */,
+			);
+			path = App;
+			sourceTree = "<group>";
+		};
+		B6EBC7EF981E6D213193A4F7 /* Tests */ = {
+			isa = PBXGroup;
+			children = (
+				245A99635447638EECE9CD04 /* AppTests.swift */,
+			);
+			path = Tests;
+			sourceTree = "<group>";
+		};
+		B9BDE6232B6D3ABAF2524BDE /* Model */ = {
+			isa = PBXGroup;
+			children = (
+				501EA88741B3CE4CC419D329 /* AppModel.swift */,
+				46AFF7C462168BABA2843C9E /* Media.swift */,
+				A22EA8D1B019467094777513 /* Speech.swift */,
+				1B25F514E3E9B7F424CBCC9D /* Storage.swift */,
+				10C9C5EA4F015741D8CA22F7 /* UITestScenario.swift */,
+			);
+			path = Model;
+			sourceTree = "<group>";
+		};
+		CE50615BF24E7DC9DB6AF1DC /* UITests */ = {
+			isa = PBXGroup;
+			children = (
+				7E5E743493FE0D393176C193 /* MuxscopeUITests.swift */,
+			);
+			path = UITests;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		13EF62B47AFEA929FFBA4A1B /* Muxscope */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = EC60C863838110D5198F3F59 /* Build configuration list for PBXNativeTarget "Muxscope" */;
+			buildPhases = (
+				1023BFC1454E723419B9EE4C /* Sources */,
+				057C4074375ACB306AD285F6 /* Resources */,
+				A5B432E273695A768D878E07 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Muxscope;
+			packageProductDependencies = (
+				1BA88E75BCB4E782B67F0C76 /* MuxscopeKit */,
+			);
+			productName = Muxscope;
+			productReference = 02CFA339E40E1728C4414280 /* Muxscope.app */;
+			productType = "com.apple.product-type.application";
+		};
+		C24A087EF00E1729B397E354 /* MuxscopeUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = D450E63A14592CA93786EF8D /* Build configuration list for PBXNativeTarget "MuxscopeUITests" */;
+			buildPhases = (
+				72267063FC944DF846B8E12D /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				E04C9C886633E6D04075F52C /* PBXTargetDependency */,
+			);
+			name = MuxscopeUITests;
+			packageProductDependencies = (
+			);
+			productName = MuxscopeUITests;
+			productReference = 9C431E702A970E67C0343002 /* MuxscopeUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+		E4F358894C6F325CFD64452B /* MuxscopeTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = E27D603C26F4D9ADA65E118C /* Build configuration list for PBXNativeTarget "MuxscopeTests" */;
+			buildPhases = (
+				46FFEC5DF93CAE2C32060EDB /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				BC5634DA73A62455FBFA4243 /* PBXTargetDependency */,
+			);
+			name = MuxscopeTests;
+			packageProductDependencies = (
+			);
+			productName = MuxscopeTests;
+			productReference = 1CE1014388E726923812C9CE /* MuxscopeTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		10164AA6AF397F82C6B2B686 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1430;
+				TargetAttributes = {
+					13EF62B47AFEA929FFBA4A1B = {
+						ProvisioningStyle = Automatic;
+					};
+					C24A087EF00E1729B397E354 = {
+						TestTargetID = 13EF62B47AFEA929FFBA4A1B;
+					};
+				};
+			};
+			buildConfigurationList = 06BABBF296CE4798B8020B3D /* Build configuration list for PBXProject "Muxscope" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = 1DBC83A64E4C6986FCF77BE4;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				A714AC491B930126B76081AF /* XCLocalSwiftPackageReference "Packages/MuxscopeKit" */,
+			);
+			preferredProjectObjectVersion = 77;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				13EF62B47AFEA929FFBA4A1B /* Muxscope */,
+				E4F358894C6F325CFD64452B /* MuxscopeTests */,
+				C24A087EF00E1729B397E354 /* MuxscopeUITests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		057C4074375ACB306AD285F6 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				0117E4957035ABA7C473CBAE /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		1023BFC1454E723419B9EE4C /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				54C76DE2E76098C26335CEE1 /* Accent.swift in Sources */,
+				143B8722C295D6DDB59A3B60 /* AppModel.swift in Sources */,
+				296A855FD57D4640C591C3CD /* ChatView.swift in Sources */,
+				265E789F377AFA10B201426F /* Composer.swift in Sources */,
+				444EDC4610AA1D2D2900127F /* HomeViews.swift in Sources */,
+				EBFED3017F0EA4ADCCC814CF /* MarkdownView.swift in Sources */,
+				175179C3C60540C53C04F5EA /* Media.swift in Sources */,
+				E09C78E0DB86E60CA290E043 /* MediaViews.swift in Sources */,
+				1650870CEE0B307310EE69DC /* MessageRow.swift in Sources */,
+				A6F86ACEA11D03E96ADE0C35 /* MuxscopeApp.swift in Sources */,
+				A1963802716EA2B45EEA6F7E /* PageViews.swift in Sources */,
+				E83A951DEA1E8E270485E6C9 /* PairingView.swift in Sources */,
+				3ABAB9D0C58C47AB280D9281 /* ProjectView.swift in Sources */,
+				C2A8E0E559BF54D558E7140E /* QuestionCardView.swift in Sources */,
+				9387C8E7F340C89774B3D035 /* RootView.swift in Sources */,
+				F0ED8603FA8E0F68E7C72933 /* SchedulesView.swift in Sources */,
+				C1C53D19A4FF9DC26467EDFA /* SettingsView.swift in Sources */,
+				CE62699015367DA8A37B4E1F /* Speech.swift in Sources */,
+				1064F1879AC6362F7A1F0304 /* Storage.swift in Sources */,
+				B7F2302DC529F3567C455641 /* TasksView.swift in Sources */,
+				92D6983C83D0E239B66DB3B4 /* Theme.swift in Sources */,
+				4EB89989D065FCDBC8F2D5B0 /* TopicListView.swift in Sources */,
+				FD1F685640EDF9FCD20E89F4 /* UITestScenario.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		46FFEC5DF93CAE2C32060EDB /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				DF1A4C37C5F114170AD20BCA /* AppTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		72267063FC944DF846B8E12D /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				E70FBF251CDF0204A491FB18 /* MuxscopeUITests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		BC5634DA73A62455FBFA4243 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 13EF62B47AFEA929FFBA4A1B /* Muxscope */;
+			targetProxy = 94BFFED341108D2BE45DF340 /* PBXContainerItemProxy */;
+		};
+		E04C9C886633E6D04075F52C /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 13EF62B47AFEA929FFBA4A1B /* Muxscope */;
+			targetProxy = 3B02719339036D741583FDAB /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		742D4DBE3683E50EA39124E2 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = dev.gngeorgiev.muxscope.uitests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = Muxscope;
+			};
+			name = Debug;
+		};
+		A47E5A9B616219E43B1C71AC /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = dev.gngeorgiev.muxscope.tests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Muxscope.app/Muxscope";
+			};
+			name = Debug;
+		};
+		B340BD7B163DF708919B2B08 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 1.1.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		C567FB2620EC9DE38D100D90 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = dev.gngeorgiev.muxscope.uitests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = Muxscope;
+			};
+			name = Release;
+		};
+		D4A03600BEFB20061BFBFD61 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 1.1.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		D511051E8AA98769B3850ED2 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = App/Muxscope.entitlements;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CODE_SIGN_STYLE = Automatic;
+				ENABLE_PREVIEWS = YES;
+				INFOPLIST_FILE = App/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = dev.gngeorgiev.muxscope;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		D8BECD6614B49AB1FC1DF6B0 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = dev.gngeorgiev.muxscope.tests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Muxscope.app/Muxscope";
+			};
+			name = Release;
+		};
+		E934B497AA5B99ABA103D1CF /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = App/Muxscope.entitlements;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CODE_SIGN_STYLE = Automatic;
+				ENABLE_PREVIEWS = YES;
+				INFOPLIST_FILE = App/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = dev.gngeorgiev.muxscope;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		06BABBF296CE4798B8020B3D /* Build configuration list for PBXProject "Muxscope" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				D4A03600BEFB20061BFBFD61 /* Debug */,
+				B340BD7B163DF708919B2B08 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		D450E63A14592CA93786EF8D /* Build configuration list for PBXNativeTarget "MuxscopeUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				742D4DBE3683E50EA39124E2 /* Debug */,
+				C567FB2620EC9DE38D100D90 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		E27D603C26F4D9ADA65E118C /* Build configuration list for PBXNativeTarget "MuxscopeTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A47E5A9B616219E43B1C71AC /* Debug */,
+				D8BECD6614B49AB1FC1DF6B0 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		EC60C863838110D5198F3F59 /* Build configuration list for PBXNativeTarget "Muxscope" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				E934B497AA5B99ABA103D1CF /* Debug */,
+				D511051E8AA98769B3850ED2 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		A714AC491B930126B76081AF /* XCLocalSwiftPackageReference "Packages/MuxscopeKit" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/MuxscopeKit;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		1BA88E75BCB4E782B67F0C76 /* MuxscopeKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = MuxscopeKit;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = 10164AA6AF397F82C6B2B686 /* Project object */;
+}

@@ -1,0 +1,25 @@
+#!/bin/bash
+# Build an unsigned IPA for on-device signing (Feather, AltStore).
+# Usage: scripts/build-ipa.sh /absolute/path/Muxscope.ipa [build-number]
+set -euo pipefail
+OUTPUT=${1:?usage: build-ipa.sh /absolute/path/Muxscope.ipa [build-number]}
+case "$OUTPUT" in /*) ;; *) echo "IPA output must be an absolute path" >&2; exit 2 ;; esac
+BUILD=${2:-}
+cd "$(dirname "$0")/.."
+WORK=$(mktemp -d)
+trap 'rm -rf "$WORK"' EXIT
+if ! xcodebuild archive -project Muxscope.xcodeproj -scheme Muxscope -configuration Release \
+  -destination generic/platform=iOS -archivePath "$WORK/Muxscope.xcarchive" \
+  -derivedDataPath "$WORK/DerivedData" \
+  CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+  ${BUILD:+CURRENT_PROJECT_VERSION=$BUILD MARKETING_VERSION=$(cat VERSION).$BUILD} > "$WORK/archive.log" 2>&1; then
+  grep -E "error:|\*\* " "$WORK/archive.log" | tail -40 || true
+  tail -40 "$WORK/archive.log"
+  exit 1
+fi
+mkdir "$WORK/Payload"
+cp -R "$WORK/Muxscope.xcarchive/Products/Applications/Muxscope.app" "$WORK/Payload/"
+mkdir -p "$(dirname "$OUTPUT")"
+rm -f "$OUTPUT"
+(cd "$WORK" && /usr/bin/zip -qry "$OUTPUT" Payload)
+echo "built $OUTPUT"

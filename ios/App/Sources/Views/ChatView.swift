@@ -1,0 +1,842 @@
+import MuxscopeKit
+import SwiftUI
+
+struct ChatView: View {
+    @Environment(AppModel.self) private var model
+    let topic: String?
+    @State private var replyTo: Message?
+    /// How many of the newest messages are laid out; earlier ones load on request.
+    @State private var shown = ChatView.page
+    /// The message at the bottom edge of the viewport.
+    @State private var position: String?
+    static let page = 60
+    @State private var confirmStop = false
+    @State private var confirmDelete = false
+    @State private var reading: Message?
+    @State private var photos = false
+    /// Searching inside this chat: the query and which match is shown.
+    @State private var finding: String?
+    @State private var match = 0
+    /// Sends go to the queue; shared by the composer and the working line.
+    @State private var queueMode = false
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    private var info: Topic? { topic.flatMap { model.state.topics[$0] } }
+    private var messages: [Message] { model.state.messages[ChatState.key(topic)] ?? [] }
+    private var chatImages: [Blob] { messages.flatMap(\.images) }
+
+    private var atBottom: Bool {
+        position == nil || position == "bottom" || position == messages.last?.id
+    }
+
+    var body: some View {
+        let all = messages
+        let start = max(0, all.count - shown)
+        let running = info?.state == .running
+        let expanded = all[start...].flatMap(\.displayed)
+        // A finished turn's empty status says nothing; a running one shows it is working.
+        // A turn's working state and plan live in a bar above the composer, not in the list.
+        let status = running ? expanded.last(where: \.isStatus) : nil
+        let messages = Message.groupingImages(expanded.filter { !$0.isStatus })
+        let found = matches(in: messages)
+        ScrollViewReader { proxy in
+            ScrollView {
+                // Eager, not lazy: exact heights keep the bottom anchor where it belongs.
+                VStack(spacing: 2) {
+                    if start > 0 {
+                        Button {
+                            shown += Self.page
+                        } label: {
+                            Label("Show earlier messages", systemImage: "arrow.up.circle")
+                                .font(.subheadline.weight(.medium))
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .padding(.vertical, 8)
+                    }
+                    if messages.isEmpty {
+                        ContentUnavailableView(
+                            "No messages yet", systemImage: "bubble.left.and.bubble.right",
+                            description: Text("Send a prompt to start."))
+                            .padding(.top, 80)
+                    }
+                    let byId = Dictionary(messages.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+                    ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
+                        if index == 0 || !Calendar.current.isDate(messages[index - 1].date, inSameDayAs: message.date) {
+                            DayHeader(date: message.date)
+                        }
+                        let first = index == 0 || !Self.sameRun(messages[index - 1], message)
+                        let last = index == messages.count - 1 || !Self.sameRun(message, messages[index + 1])
+                        MessageRow(
+                            message: message, target: message.replyTo.flatMap { byId[$0] },
+                            latest: index == messages.count - 1, running: info?.state == .running,
+                            lastInRun: last, reply: { replyTo = $0 }, open: { reading = $0 },
+                            toggle: { toggleCollapsed(message.id, proxy) }
+                        )
+                        .padding(.top, first ? 8 : 0)
+                        .overlay {
+                            if found.indices.contains(match), found[match] == message.id {
+                                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                                    .strokeBorder(Color.app, lineWidth: 2)
+                                    .padding(.top, first ? 8 : 0)
+                                    .allowsHitTesting(false)
+                            }
+                        }
+                        .id(message.id)
+                    }
+                    Color.clear.frame(height: 1).id("bottom")
+                }
+                .scrollTargetLayout()
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+            }
+            .scrollPosition(id: $position, anchor: .bottom)
+            .defaultScrollAnchor(.bottom)
+            .onAppear { settle(proxy) }
+            .scrollDismissesKeyboard(.interactively)
+            .onChange(of: found) { _, found in
+                // A new search starts at the newest match.
+                match = max(0, found.count - 1)
+                if let newest = found.last {
+                    withAnimation(.snappy) { proxy.scrollTo(newest, anchor: .center) }
+                }
+            }
+            .onChange(of: messages.last?.id) { previous, _ in
+                // The position still names the old last message when a new one arrives.
+                let wasAtBottom = position == nil || position == "bottom" || position == previous
+                if wasAtBottom || messages.last?.from == .owner {
+                    follow(proxy)
+                }
+                if model.isViewing(topic) { model.markRead(topic) }
+            }
+            .onChange(of: messages.last?.text) { _, _ in
+                // A growing last message (live progress) keeps the bottom in view.
+                if atBottom { follow(proxy, animated: false) }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if !atBottom {
+                    JumpButton(unread: model.state.unread(topic)) {
+                        withAnimation(.snappy) { proxy.scrollTo("bottom", anchor: .bottom) }
+                    }
+                    .padding(16)
+                    .transition(.scale.combined(with: .opacity))
+                }
+            }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                VStack(spacing: 0) {
+                    if finding != nil {
+                        FindBar(
+                            query: Binding(get: { finding ?? "" }, set: { finding = $0 }),
+                            count: found.count, index: match,
+                            move: { step in
+                                guard !found.isEmpty else { return }
+                                match = (match + step + found.count) % found.count
+                                withAnimation(.snappy) { proxy.scrollTo(found[match], anchor: .center) }
+                            },
+                            done: { finding = nil })
+                    }
+                    ConnectionBanner()
+                    if let info, info.state == .approval { ApprovalBanner() }
+                }
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                VStack(spacing: 0) {
+                    if let voice = model.voiceMode, voice.topic != topic {
+                        VoicePill(voice: voice).padding(.bottom, 8)
+                    }
+                    if let current = model.speaker.current, current.topic == topic, model.voiceMode == nil {
+                        ListenBar(text: current.text)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+                    if let topic, model.state.queues[topic] != nil || model.state.droppedQueues[topic] != nil {
+                        QueueBar(topic: topic)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+                    if running {
+                        WorkingBar(plan: status?.footer) {
+                            if model.voiceMode?.topic != topic {
+                                ComposerModes(topic: topic, queueMode: $queueMode, compact: true)
+                            }
+                        }
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+                    if let voice = model.voiceMode, voice.topic == topic {
+                        VoiceModeBar(voice: voice)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    } else {
+                        Composer(topic: topic, replyTo: $replyTo, queueMode: $queueMode, showsModes: !running)
+                    }
+                }
+                .animation(.snappy, value: running)
+                .animation(.snappy, value: model.speaker.current?.id)
+                .animation(.snappy, value: model.voiceMode?.topic)
+                // The bars and message box growing must not cover the newest message.
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { _ in
+                    if atBottom { proxy.scrollTo("bottom", anchor: .bottom) }
+                }
+            }
+        }
+        .sheet(item: $reading) { MessageReader(message: $0) }
+        .sheet(isPresented: $photos) { ChatPhotos(images: chatImages) }
+        .environment(\.chatImages, chatImages)
+        .navigationTitle(model.state.displayName(topic))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                VStack(spacing: 0) {
+                    Text(model.state.displayName(topic)).font(.headline).lineLimit(1).minimumScaleFactor(0.7)
+                    if let info, !typeSize.isAccessibilitySize {
+                        HStack(spacing: 4) {
+                            Circle().fill(info.state.color).frame(width: 7, height: 7)
+                            Text(info.state.label)
+                        }
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .contentTransition(.opacity)
+                    }
+                }
+                // Like system bars, the title stops growing before accessibility sizes.
+                .dynamicTypeSize(...DynamicTypeSize.xLarge)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("chat-title")
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Button { model.startVoiceMode(topic: topic) } label: {
+                        Label("Voice Mode", systemImage: "waveform")
+                    }
+                    QuickActions(topic: topic, state: info?.state ?? .unknown)
+                    Button { photos = true } label: { Label("Photos", systemImage: "photo.on.rectangle") }
+                    Button { finding = "" } label: { Label("Search in Chat", systemImage: "magnifyingglass") }
+                    if topic == nil {
+                        Button { model.send(text: "/agents", topic: nil) } label: { Label("Agents", systemImage: "person.3") }
+                    }
+                    if topic != nil {
+                        Divider()
+                        Button(role: .destructive) { confirmStop = true } label: {
+                            Label("Stop agent", systemImage: "stop.circle")
+                        }
+                        Button(role: .destructive) { confirmDelete = true } label: {
+                            Label("Delete agent and chat…", systemImage: "trash")
+                        }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }
+                .accessibilityIdentifier("chat-actions")
+            }
+        }
+        .confirmationDialog("Stop this agent?", isPresented: $confirmStop, titleVisibility: .visible) {
+            Button("Stop agent", role: .destructive) { model.send(text: "/stop", topic: topic) }
+        } message: {
+            Text("The agent process exits; its conversation is kept and resumes with your next prompt.")
+        }
+        .confirmationDialog("Delete this agent?", isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button("Ask to delete", role: .destructive) { model.send(text: "/delete", topic: topic) }
+        } message: {
+            Text("Muxscope will ask you to confirm once more before ending the agent and removing this chat.")
+        }
+        .onAppear {
+            model.markRead(topic)
+            model.sendPresence()
+        }
+        .onDisappear { model.sendPresence() }
+        .sensoryFeedback(.impact(weight: .light), trigger: messages.last?.id)
+    }
+}
+
+extension ChatView {
+    /// Messages matching the in-chat search, oldest first.
+    func matches(in messages: [Message]) -> [String] {
+        guard let finding, finding.trimmingCharacters(in: .whitespaces).count >= 2 else { return [] }
+        return messages.filter {
+            ($0.text + "\n" + ($0.transcript ?? "")).range(of: finding, options: [.caseInsensitive, .diacriticInsensitive]) != nil
+        }
+        .map(\.id)
+    }
+
+    /// Collapsing shrinks the content under the reader; keep the message in view.
+    func toggleCollapsed(_ id: String, _ proxy: ScrollViewProxy) {
+        let collapsing = !model.isCollapsed(id)
+        model.toggleCollapsed(id)
+        guard collapsing else { return }
+        Task { @MainActor in
+            await Task.yield()
+            withAnimation(.snappy) { proxy.scrollTo(id, anchor: .center) }
+        }
+    }
+
+    /// Opens at the very end, again as rich content and the bars below finish
+    /// laying out, unless the reader has scrolled away meanwhile.
+    func settle(_ proxy: ScrollViewProxy) {
+        proxy.scrollTo("bottom", anchor: .bottom)
+        Task { @MainActor in
+            for delay: UInt64 in [100, 250, 450] {
+                try? await Task.sleep(nanoseconds: delay * 1_000_000)
+                guard atBottom else { return }
+                proxy.scrollTo("bottom", anchor: .bottom)
+            }
+        }
+    }
+
+    /// Scrolls to the end once the new content is laid out.
+    func follow(_ proxy: ScrollViewProxy, animated: Bool = true) {
+        Task { @MainActor in
+            await Task.yield()
+            if animated {
+                withAnimation(.snappy) { proxy.scrollTo("bottom", anchor: .bottom) }
+            } else {
+                proxy.scrollTo("bottom", anchor: .bottom)
+            }
+        }
+    }
+
+    /// Consecutive messages from one sender, a few minutes apart, on one day.
+    static func sameRun(_ a: Message, _ b: Message) -> Bool {
+        a.from == b.from && abs(b.ts - a.ts) < 5 * 60 * 1000
+            && Calendar.current.isDate(a.date, inSameDayAs: b.date)
+            && a.format != .progress && b.format != .progress
+    }
+}
+
+struct DayHeader: View {
+    var date: Date
+
+    var body: some View {
+        Text(date, format: .dateTime.weekday(.wide).day().month())
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            .background(.thinMaterial, in: Capsule())
+            .padding(.vertical, 8)
+    }
+}
+
+struct JumpButton: View {
+    var unread: Int
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "chevron.down")
+                .font(.body.weight(.semibold))
+                .frame(width: 44, height: 44)
+                .background(.regularMaterial, in: Circle())
+                .overlay(alignment: .topTrailing) {
+                    if unread > 0 { UnreadBadge(count: unread).offset(x: 6, y: -6) }
+                }
+                .shadow(color: .black.opacity(0.15), radius: 8, y: 2)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Jump to latest")
+    }
+}
+
+/// Approvals are human-only and happen in the provider terminal.
+struct ApprovalBanner: View {
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "hand.raised.fill")
+                .font(.title3)
+                .foregroundStyle(.red)
+                .symbolEffect(.pulse, options: .repeating)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Approval required").font(.subheadline.bold())
+                Text("Review it in the agent's terminal. The app never approves provider dialogs.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(12)
+        .background(Color.red.opacity(0.1))
+        .overlay(alignment: .bottom) { Divider() }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("approval-banner")
+        .onAppear { Haptics.attention() }
+    }
+}
+
+/// The agent's working state above the composer: one line with the plan's
+/// progress, expanding to the whole plan. The choice is remembered.
+struct WorkingBar<Accessory: View>: View {
+    var plan: Styled?
+    /// Shown on the right of the line, such as the composer's modes.
+    @ViewBuilder var accessory: Accessory
+    @AppStorage("workingBarExpanded") private var expanded = false
+
+    var body: some View {
+        let summary = plan.flatMap { PlanSummary($0.text) }
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+            Button {
+                Haptics.select()
+                withAnimation(.snappy) { expanded.toggle() }
+            } label: {
+                HStack(spacing: 8) {
+                    WorkingDots()
+                    // The words never break; the current step gives way first.
+                    Text("Working").font(.subheadline.weight(.semibold)).foregroundStyle(.tint)
+                        .fixedSize()
+                    if let summary, !summary.items.isEmpty {
+                        Text("\(summary.done)/\(summary.items.count)")
+                            .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                            .fixedSize()
+                        if let current = summary.items.first(where: { $0.status == .active })
+                            ?? summary.items.first(where: { $0.status == .pending })
+                        {
+                            Text(current.title).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                    if plan != nil {
+                        Image(systemName: "chevron.up")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .rotationEffect(.degrees(expanded ? 180 : 0))
+                    }
+                }
+                .frame(minHeight: 28)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(plan == nil)
+            .accessibilityHint(plan == nil ? "" : expanded ? "Hides the plan" : "Shows the plan")
+            .accessibilityIdentifier("working-bar")
+            accessory
+            }
+            if expanded, let plan {
+                ScrollView {
+                    if let summary {
+                        PlanView(plan: summary)
+                    } else {
+                        Text(styled(plan.text, bold: plan.bold)).font(.callout)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+                .frame(maxHeight: 260)
+                .fixedSize(horizontal: false, vertical: true)
+                .transition(.opacity.combined(with: .move(edge: .bottom)))
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(.bar)
+        .overlay(alignment: .top) { Divider() }
+    }
+}
+
+/// The response being read aloud, as a compact player: what it reads, where
+/// it is, and the controls to scrub, skip, pause, change speed, or stop.
+struct ListenBar: View {
+    @Environment(AppModel.self) private var model
+    let text: String
+    @State private var scrubbing: Double?
+
+    var body: some View {
+        let speaker = model.speaker
+        VStack(spacing: 10) {
+            HStack(spacing: 10) {
+                Image(systemName: "waveform")
+                    .font(.headline)
+                    .foregroundStyle(.white)
+                    .frame(width: 34, height: 34)
+                    .background(Color.app.gradient, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    .symbolEffect(.variableColor.iterative, isActive: !speaker.paused && !speaker.loading)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(speaker.loading ? "Preparing the voice…" : "Reading aloud").font(.subheadline.weight(.semibold))
+                    Text(text).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                Button {
+                    Haptics.select()
+                    speaker.stop()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 30, height: 30)
+                        .background(Color(uiColor: .tertiarySystemFill), in: Circle())
+                }
+                .frame(minWidth: 44, minHeight: 44)
+                .accessibilityLabel("Stop")
+            }
+            if speaker.seekable, let duration = speaker.duration {
+                VStack(spacing: 2) {
+                    Slider(
+                        value: Binding(
+                            get: { scrubbing ?? speaker.progress },
+                            set: { scrubbing = $0 }),
+                        in: 0...1,
+                        onEditingChanged: { editing in
+                            if !editing, let fraction = scrubbing {
+                                speaker.seek(to: fraction)
+                                scrubbing = nil
+                            }
+                        })
+                    HStack {
+                        Text(Self.time((scrubbing ?? speaker.progress) * duration))
+                        Spacer()
+                        Text("-" + Self.time(duration * (1 - (scrubbing ?? speaker.progress))))
+                    }
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                }
+            } else {
+                ProgressView(value: speaker.loading ? nil : speaker.progress)
+                    .tint(.app)
+            }
+            HStack(spacing: 28) {
+                Button { speaker.seekable ? speaker.skip(-15) : speaker.replay() } label: {
+                    Image(systemName: speaker.seekable ? "gobackward.15" : "backward.end.fill").font(.title3)
+                }
+                .accessibilityLabel(speaker.seekable ? "Back 15 seconds" : "From the start")
+                Button {
+                    Haptics.select()
+                    speaker.togglePause()
+                } label: {
+                    Image(systemName: speaker.paused ? "play.fill" : "pause.fill")
+                        .font(.title2)
+                        .foregroundStyle(.white)
+                        .frame(width: 52, height: 52)
+                        .background(Color.app.gradient, in: Circle())
+                        .contentTransition(.symbolEffect(.replace))
+                }
+                .disabled(speaker.loading)
+                .accessibilityLabel(speaker.paused ? "Play" : "Pause")
+                Button { speaker.skip(15) } label: {
+                    Image(systemName: "goforward.15").font(.title3)
+                }
+                .disabled(!speaker.seekable)
+                .accessibilityLabel("Forward 15 seconds")
+            }
+            .frame(maxWidth: .infinity)
+            .overlay(alignment: .trailing) {
+                Button { speaker.cycleRate() } label: {
+                    Text(String(format: "%g×", speaker.rate))
+                        .font(.caption.weight(.bold).monospacedDigit())
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
+                }
+                .frame(minWidth: 44, minHeight: 44)
+                .accessibilityLabel("Speed \(String(format: "%g", speaker.rate)) times")
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.primary)
+        }
+        .padding(14)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .shadow(color: .black.opacity(0.12), radius: 14, y: 4)
+        .padding(.horizontal, 10)
+        .padding(.bottom, 8)
+        .accessibilityIdentifier("listen-bar")
+    }
+
+    static func time(_ seconds: TimeInterval) -> String {
+        let total = Int(max(0, seconds).rounded())
+        return String(format: "%d:%02d", total / 60, total % 60)
+    }
+}
+
+/// Talking with the agent instead of typing: an orb that follows your voice,
+/// what is happening now, and controls to pause or leave.
+struct VoiceModeBar: View {
+    @Environment(AppModel.self) private var model
+    let voice: VoiceMode
+    /// Shows whom voice mode talks to, for the panel outside that chat.
+    var showsChat = false
+    @State private var drag: CGFloat = 0
+
+    var body: some View {
+        VStack(spacing: 14) {
+            Capsule().fill(Color.secondary.opacity(0.4)).frame(width: 36, height: 5)
+                .accessibilityHidden(true)
+            if showsChat {
+                Text(model.state.displayName(voice.topic)).font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+            ZStack {
+                Circle()
+                    .fill(color.opacity(0.18))
+                    .frame(width: 112, height: 112)
+                    .scaleEffect(voice.phase == .listening ? 1 + CGFloat(voice.recorder.level) * 0.35 : 1)
+                    .animation(.easeOut(duration: 0.12), value: voice.recorder.level)
+                Circle().fill(color.gradient).frame(width: 76, height: 76)
+                Image(systemName: symbol).font(.system(size: 30, weight: .semibold)).foregroundStyle(.white)
+                    .contentTransition(.symbolEffect(.replace))
+            }
+            .accessibilityElement()
+            .accessibilityLabel(status)
+            .accessibilityIdentifier("voice-orb")
+            Text(status).font(.headline)
+            Text(hint).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            if voice.phase == .listening {
+                Button {
+                    voice.sendNow()
+                } label: {
+                    Label("Send Now", systemImage: "arrow.up.circle.fill")
+                }
+                .buttonStyle(.borderedProminent)
+                .accessibilityIdentifier("voice-send")
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 8)
+        .padding(.bottom, 18)
+        .overlay(alignment: .topTrailing) {
+            Button {
+                Haptics.select()
+                model.endVoiceMode()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 32, height: 32)
+                    .background(Color(uiColor: .tertiarySystemFill), in: Circle())
+            }
+            .frame(minWidth: 44, minHeight: 44)
+            .padding(10)
+            .accessibilityLabel("End Voice Mode")
+            .accessibilityIdentifier("voice-end")
+        }
+        .background(.bar)
+        .overlay(alignment: .top) { Divider() }
+        .offset(y: max(0, drag))
+        // Swiping the panel down ends voice mode.
+        .gesture(
+            DragGesture(minimumDistance: 10)
+                .onChanged { drag = $0.translation.height }
+                .onEnded { value in
+                    if value.translation.height > 90 || value.predictedEndTranslation.height > 220 {
+                        Haptics.select()
+                        model.endVoiceMode()
+                    }
+                    withAnimation(.snappy) { drag = 0 }
+                })
+        .animation(.snappy, value: voice.phase)
+        .accessibilityAction(named: "End Voice Mode") { model.endVoiceMode() }
+    }
+
+    private var color: Color {
+        switch voice.phase {
+        case .listening: return voice.heard ? .red : .app
+        case .speaking: return .green
+        case .needsScreen: return .orange
+        default: return .gray
+        }
+    }
+
+    private var symbol: String {
+        switch voice.phase {
+        case .listening: return "mic.fill"
+        case .sending, .waiting: return "ellipsis"
+        case .speaking: return "speaker.wave.2.fill"
+        case .paused: return "mic.slash.fill"
+        case .needsScreen: return "hand.raised.fill"
+        }
+    }
+
+    private var status: String {
+        switch voice.phase {
+        case .listening: return voice.heard ? "Listening…" : "Speak now"
+        case .sending: return "Sending"
+        case .waiting: return "The agent is working"
+        case .speaking: return "The agent is speaking"
+        case .paused: return "Paused"
+        case .needsScreen: return "The agent needs you on screen"
+        }
+    }
+
+    private var hint: String {
+        switch voice.phase {
+        case .listening:
+            return voice.heard ? "Pause when you're done; it sends by itself." : "Start talking."
+        case .speaking: return "Swipe down or tap ✕ to stop."
+        case .paused: return "Allow the microphone to talk."
+        case .needsScreen: return "Answer on screen."
+        case .sending, .waiting: return "Its reply will be read aloud."
+        }
+    }
+}
+
+/// Messages waiting for the end of the agent's turn: one line that opens the queue.
+struct QueueBar: View {
+    @Environment(AppModel.self) private var model
+    let topic: String
+    @State private var open = false
+
+    var body: some View {
+        let queue = model.state.queues[topic]
+        let dropped = model.state.droppedQueues[topic]?.count ?? 0
+        Button {
+            Haptics.select()
+            open = true
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: queue?.paused == true ? "pause.circle.fill" : "clock.arrow.circlepath")
+                    .foregroundStyle(queue?.paused == true || dropped > 0 ? Color.orange : Color.app)
+                Text(summary(queue, dropped: dropped)).font(.subheadline.weight(.medium)).lineLimit(1)
+                if let next = queue?.items.first {
+                    Text(next.text).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.up").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            }
+            .frame(minHeight: 28)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .background(.bar)
+        .overlay(alignment: .top) { Divider() }
+        .accessibilityIdentifier("queue-bar")
+        .sheet(isPresented: $open) { QueueSheet(topic: topic) }
+    }
+
+    private func summary(_ queue: MessageQueue?, dropped: Int) -> String {
+        if dropped > 0 && (queue?.items.isEmpty ?? true) { return "\(dropped) queued lost in a restart" }
+        let count = queue?.items.count ?? 0
+        if queue?.paused == true { return "Queue paused · \(count)" }
+        if count == 0 { return "Sending the last queued message" }
+        return count == 1 ? "1 queued" : "\(count) queued"
+    }
+}
+
+/// The chat's queue: reorder by dragging, swipe to delete, tap to edit.
+struct QueueSheet: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let topic: String
+    @State private var editing: MessageQueue.Item?
+    @State private var draft = ""
+
+    var body: some View {
+        let queue = model.state.queues[topic]
+        let dropped = model.state.droppedQueues[topic] ?? []
+        NavigationStack {
+            List {
+                if queue?.paused == true {
+                    Section {
+                        Label("A queued message was refused, so the queue stopped.", systemImage: "pause.circle.fill")
+                            .foregroundStyle(.orange)
+                        Button("Resume Queue") { Task { await model.queue("resume", topic: topic) } }
+                    }
+                }
+                if queue?.sending != nil {
+                    Section {
+                        Label("A queued message is with the agent; the next waits for its turn to end.", systemImage: "paperplane")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    }
+                }
+                Section {
+                    ForEach(queue?.items ?? []) { item in
+                        Button {
+                            draft = item.text
+                            editing = item
+                        } label: {
+                            Text(item.text).lineLimit(4).foregroundStyle(Color.primary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                    .onMove { from, to in
+                        guard let source = from.first, let item = queue?.items[source] else { return }
+                        // The index after removing the moved item, as the server expects.
+                        let index = to > source ? to - 1 : to
+                        Task { await model.queue("move", topic: topic, id: item.id, index: index) }
+                    }
+                    .onDelete { offsets in
+                        for offset in offsets {
+                            if let item = queue?.items[offset] {
+                                Task { await model.queue("remove", topic: topic, id: item.id) }
+                            }
+                        }
+                    }
+                } header: {
+                    Text("Sent in order, each after the agent's turn ends")
+                } footer: {
+                    if (queue?.items ?? []).isEmpty { Text("Nothing is waiting.") }
+                }
+                if !dropped.isEmpty {
+                    Section {
+                        ForEach(dropped) { Text($0.text).lineLimit(3).foregroundStyle(.secondary) }
+                        Button("Queue Them Again") { model.restoreDropped(topic, queue: true) }
+                        Button("Discard", role: .destructive) { model.restoreDropped(topic, queue: false) }
+                    } header: {
+                        Text("Lost when Muxscope restarted")
+                    } footer: {
+                        Text("These were never sent.")
+                    }
+                }
+            }
+            .navigationTitle("Queue")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
+                ToolbarItem(placement: .primaryAction) { EditButton() }
+                if !(queue?.items ?? []).isEmpty {
+                    ToolbarItem(placement: .bottomBar) {
+                        Button("Clear Queue", role: .destructive) { Task { await model.queue("clear", topic: topic) } }
+                    }
+                }
+            }
+            .alert("Edit Queued Message", isPresented: Binding(get: { editing != nil }, set: { if !$0 { editing = nil } })) {
+                TextField("Message", text: $draft, axis: .vertical)
+                Button("Save") {
+                    if let item = editing {
+                        let text = draft
+                        Task { await model.queue("edit", topic: topic, id: item.id, text: text) }
+                    }
+                    editing = nil
+                }
+                Button("Cancel", role: .cancel) { editing = nil }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}
+
+/// Search within one chat: a field, how many messages match, and stepping
+/// between them.
+struct FindBar: View {
+    @Binding var query: String
+    let count: Int
+    let index: Int
+    var move: (Int) -> Void
+    var done: () -> Void
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField("Search in chat", text: $query)
+                    .focused($focused)
+                    .submitLabel(.search)
+                    .onSubmit { move(1) }
+                    .accessibilityIdentifier("chat-find")
+                if query.count >= 2 {
+                    Text(count == 0 ? "None" : "\(index + 1) of \(count)")
+                        .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            Button { move(-1) } label: { Image(systemName: "chevron.up") }
+                .disabled(count == 0)
+                .accessibilityLabel("Earlier match")
+            Button { move(1) } label: { Image(systemName: "chevron.down") }
+                .disabled(count == 0)
+                .accessibilityLabel("Later match")
+            Button("Done", action: done)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(.bar)
+        .overlay(alignment: .bottom) { Divider() }
+        .onAppear { focused = true }
+    }
+}
