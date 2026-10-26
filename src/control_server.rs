@@ -3,9 +3,10 @@
 //! behave exactly as they do for an in-process caller.
 
 use crate::{host::Host, mcp_control::Control, media::Image};
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use muxscope_protocol::{Event, Frame, Hello, PROTOCOL, Subscribe, Topic, Welcome};
+use muxscope_transcription::{Audio, Transcriber};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -106,6 +107,8 @@ struct Hub {
     watchers: Vec<SyncSender<Listing>>,
     /// The personal hub vault whose task changes are published, when enabled.
     vault: Option<PathBuf>,
+    /// The configured speech-to-text service and its provider name.
+    transcription: Option<(Arc<dyn Transcriber>, &'static str)>,
 }
 
 impl Hub {
@@ -162,6 +165,15 @@ impl Server {
     /// Publish `tasks` events when this personal hub vault's tasks or inbox change.
     pub(crate) fn watch_tasks(&self, vault: PathBuf) {
         self.hub.lock().unwrap().vault = Some(vault);
+    }
+
+    /// Offer speech to text to supervised plugins through `transcribe`.
+    pub(crate) fn serve_transcription(
+        &self,
+        transcriber: Box<dyn Transcriber>,
+        provider: &'static str,
+    ) {
+        self.hub.lock().unwrap().transcription = Some((transcriber.into(), provider));
     }
 
     /// Agent listings as they change, keeping the scan running without plugins.
@@ -330,16 +342,17 @@ fn accept_loop(
             continue;
         };
         connections.lock().unwrap().insert(key, handle);
-        let (tmux_socket, hub, connections, supervision) = (
+        let (tmux_socket, hub, connections, supervision, stop) = (
             tmux_socket.to_path_buf(),
             hub.clone(),
             connections.clone(),
             supervision.clone(),
+            stop.clone(),
         );
         if let Ok(thread) = thread::Builder::new()
             .name("control-connection".into())
             .spawn(move || {
-                let _ = serve(stream, &tmux_socket, &hub, pid, &supervision);
+                let _ = serve(stream, &tmux_socket, &hub, pid, &supervision, &stop);
                 // Close every clone so the peer sees the end of the stream.
                 if let Some(stream) = connections.lock().unwrap().remove(&key) {
                     let _ = stream.shutdown(std::net::Shutdown::Both);
@@ -390,6 +403,7 @@ fn serve(
     hub: &Arc<Mutex<Hub>>,
     peer_pid: u32,
     supervision: &Supervision,
+    stop: &AtomicBool,
 ) -> Result<()> {
     let writer: Writer = Arc::new(Mutex::new(stream.try_clone()?));
     let mut reader = BufReader::new(stream);
@@ -447,6 +461,8 @@ fn serve(
                 "subscribe" => Err(anyhow::anyhow!("Already subscribed")),
                 "send_image" => send_image(&mut control, params),
                 "report_health" => report_health(supervision.plugin(peer_pid), supervision, params),
+                "transcription" => transcription(hub, supervision.plugin(peer_pid)),
+                "transcribe" => transcribe(hub, supervision.plugin(peer_pid), params, stop),
                 _ => control.call(&method, params),
             };
             respond(&writer, id, result)?;
@@ -536,6 +552,48 @@ struct EncodedImage {
 }
 
 /// Validate the whole batch before anything reaches the agent.
+/// Whether speech to text is configured, and with which provider.
+fn transcription(hub: &Mutex<Hub>, plugin: Option<String>) -> Result<Value> {
+    plugin.context("transcription is only available to supervised plugins")?;
+    let provider = hub
+        .lock()
+        .unwrap()
+        .transcription
+        .as_ref()
+        .map(|(_, provider)| *provider);
+    Ok(json!({"available": provider.is_some(), "provider": provider}))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Transcribe {
+    /// Base64 Ogg/Opus, WAV, MP3, or M4A, up to 20 MiB and five minutes.
+    audio: String,
+}
+
+/// Transcribe one recording with the configured service. Nothing is retried,
+/// and neither the audio nor the text is kept.
+fn transcribe(
+    hub: &Mutex<Hub>,
+    plugin: Option<String>,
+    params: Value,
+    stop: &AtomicBool,
+) -> Result<Value> {
+    plugin.context("transcribe is only available to supervised plugins")?;
+    let request: Transcribe = serde_json::from_value(params)?;
+    let (transcriber, _) = hub
+        .lock()
+        .unwrap()
+        .transcription
+        .clone()
+        .context("No transcription service is configured; set [transcription]")?;
+    let bytes = STANDARD
+        .decode(request.audio)
+        .map_err(|_| anyhow!("audio must be base64"))?;
+    let text = transcriber.transcribe(Audio::from_bytes(bytes)?, stop)?;
+    Ok(json!({"text": text}))
+}
+
 fn send_image(control: &mut Control, params: Value) -> Result<Value> {
     let request: SendImage = serde_json::from_value(params)?;
     ensure!(
@@ -1059,6 +1117,56 @@ mod tests {
         );
         supervision.forget_health("messaging");
         assert_eq!(supervision.health("messaging"), None);
+    }
+
+    #[test]
+    fn supervised_plugins_transcribe_with_the_configured_service() {
+        let directory = tempfile::tempdir().unwrap();
+        let supervision = Supervision::default();
+        let server = Server::bind(
+            directory.path().join("control/test.sock"),
+            directory.path().join("no-tmux"),
+            supervision.clone(),
+        )
+        .unwrap();
+        let connect = || Client::connect(server.path(), "messaging").unwrap();
+        let mut wav = b"RIFF\0\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\xc0\x5d\0\0\x80\xbb\0\0\x02\0\x10\0data\x02\0\0\0\0\0".to_vec();
+        let size = (wav.len() - 8) as u32;
+        wav[4..8].copy_from_slice(&size.to_le_bytes());
+        let audio = json!({"audio": STANDARD.encode(&wav)});
+        assert!(connect().call("transcription", json!({})).is_err());
+        assert!(connect().call("transcribe", audio.clone()).is_err());
+        let pid = std::process::id();
+        supervision.trust("messaging", pid, crate::codex::process_start(pid));
+        assert_eq!(
+            connect().call("transcription", json!({})).unwrap(),
+            json!({"available": false, "provider": null})
+        );
+        let missing = connect().call("transcribe", audio.clone()).unwrap_err();
+        assert!(missing.to_string().contains("[transcription]"), "{missing}");
+        let settings: muxscope_transcription::Settings =
+            toml::from_str("provider = 'command'\ncommand = ['sh', '-c', 'wc -c | tr -d \" \"']")
+                .unwrap();
+        server.serve_transcription(
+            muxscope_transcription::create(&settings).unwrap(),
+            settings.provider(),
+        );
+        let client = connect();
+        assert_eq!(
+            client.call("transcription", json!({})).unwrap(),
+            json!({"available": true, "provider": "command"})
+        );
+        assert_eq!(
+            client.call("transcribe", audio).unwrap(),
+            json!({"text": wav.len().to_string()})
+        );
+        for bad in [
+            json!({"audio": "not base64!"}),
+            json!({"audio": STANDARD.encode(b"private")}),
+            json!({}),
+        ] {
+            assert!(client.call("transcribe", bad).is_err());
+        }
     }
 
     #[test]

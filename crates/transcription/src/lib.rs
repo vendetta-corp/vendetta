@@ -7,6 +7,7 @@ mod codex_lb;
 mod command;
 mod elevenlabs;
 mod http;
+mod worker;
 
 use anyhow::{Result, ensure};
 use serde::Deserialize;
@@ -16,6 +17,7 @@ use std::{
 };
 
 pub use audio::{Audio, MAX_AUDIO_BYTES, MAX_AUDIO_SECONDS};
+pub use worker::Worker;
 
 /// The longest transcript any backend may return, in UTF-8 bytes.
 pub const MAX_TEXT_BYTES: usize = 65_536;

@@ -37,6 +37,7 @@ The chooser itself needs no service, network, or credentials.
 - [Master agent and MCP](#master-agent-and-mcp)
 - [Telegram and Discord](#telegram-and-discord)
 - [iOS and web apps](#ios-and-web-apps)
+- [Transcription](#transcription)
 - [Personal Hub](#personal-hub)
 - [Configuration](#configuration)
 - [How status is detected](#how-status-is-detected)
@@ -848,20 +849,8 @@ Input is refused while the agent has a pending question or approval, is in an
 unknown state, or has been replaced by a new process. A refused message is never
 replayed later; send it again.
 
-**Voice transcription** uses your ChatGPT subscription through Codex's
-transcription endpoint, not the paid API. It requires `ffmpeg`:
-
-```toml
-[plugins.messaging.transcription]
-provider = "openai"
-token = { command = ["omp", "token", "openai-codex", "--account", "1"] }
-timeout_seconds = 60   # 1–120
-# language = "en"
-```
-
-The token command runs for each voice note, so use a helper that refreshes the
-login. Notes can be up to 20 MiB and five minutes. Audio and transcripts are never
-stored.
+**Voice transcription** uses the worker's [transcription](#transcription)
+service. Without `[transcription]`, voice notes are refused.
 
 **Read aloud** (`/transcribe`) is experimental text-to-speech of the topic's
 latest final answer, sent as `reply.wav`. It uses the subscription GPT-Live
@@ -991,6 +980,31 @@ The message types are Rust structs in `plugins/messaging/src/app_wire.rs`;
 typeshare generates `web/src/kit/wire.ts` and the iOS kit's `Wire.swift` from
 them. `fixtures/app/` holds frame sequences the server builds, with the state a
 client must reach; both clients' tests replay them.
+
+## Transcription
+
+The worker offers one speech-to-text service to its plugins. Messaging uses it
+for Telegram, Discord, app, and web voice notes. Pick a provider in
+`[transcription]`; each provider's other keys are its own:
+
+```toml
+[transcription]
+provider = "chatgpt"   # chatgpt | codex-lb | elevenlabs | command
+token = { command = ["omp", "token", "openai-codex", "--account", "1"] }
+# language = "en"      # omit for automatic detection
+# timeout_seconds = 60 # 1–300
+```
+
+| Provider | What it needs |
+|---|---|
+| `chatgpt` | `token`: a ChatGPT subscription access token (Codex's login), read for each recording. Uses Codex's dictation endpoint, never the paid API. |
+| `codex-lb` | `endpoint`, such as `http://127.0.0.1:2455/backend-api/transcribe`; optional `token` (the proxy key) and `prompt`. A remote endpoint must use HTTPS and needs a `token` and `allow_remote = true`. |
+| `elevenlabs` | `token`: an ElevenLabs API key; optional `model` (default `scribe_v2`). |
+| `command` | `command`: literal argv of a program that reads a WAV recording on stdin and prints the transcript. `MUXSCOPE_TRANSCRIPTION_LANGUAGE` carries `language`. |
+
+Recordings can be up to 20 MiB and five minutes. Formats other than 16-bit mono
+WAV are converted with `ffmpeg`. Nothing is retried, and audio and transcripts are
+never stored.
 
 ## Personal Hub
 

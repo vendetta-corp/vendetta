@@ -21,7 +21,6 @@ mod replies;
 pub mod router;
 mod speech;
 mod telegram;
-mod transcription;
 
 use muxscope_credentials::TokenSource;
 
@@ -117,7 +116,6 @@ pub struct Settings {
     pub telegram: Option<TelegramSettings>,
     pub discord: Option<DiscordSettings>,
     pub app: Option<AppSettings>,
-    pub(crate) transcription: Option<crate::transcription::Settings>,
     pub(crate) speech: Option<crate::speech::Settings>,
     /// The app's Listen voice; without it the app reads replies on the device.
     pub(crate) narration: Option<crate::narration::Settings>,
@@ -201,9 +199,6 @@ impl Settings {
 pub fn validate(settings: &Settings, master: &muxscope_protocol::Master) -> Result<()> {
     master.validate()?;
     settings.idle_timeout.validate()?;
-    if let Some(transcription) = &settings.transcription {
-        crate::transcription::validate(transcription)?;
-    }
     if let Some(narration) = &settings.narration {
         crate::narration::validate(narration)?;
     }
@@ -553,7 +548,7 @@ pub(crate) trait Transport: Send {
     }
     /// Errors are displayed to the owner: return sanitized diagnostics only,
     /// never credential URLs, file identifiers, response bodies, or audio content.
-    fn download_voice(&mut self, voice: &RemoteVoice) -> Result<crate::transcription::Audio>;
+    fn download_voice(&mut self, voice: &RemoteVoice) -> Result<muxscope_transcription::Audio>;
     fn send_image(
         &mut self,
         destination: &Destination,
@@ -695,7 +690,6 @@ impl Runtime {
             let status = health.clone();
             let directory = directory.clone();
             let control = control.clone();
-            let transcription = settings.transcription.clone();
             let speech = settings.speech.clone();
             let mut progress = settings.progress;
             if let Platform::App(config, _) = &platform {
@@ -729,8 +723,8 @@ impl Runtime {
                             client.subscribe(&[Topic::Agents, Topic::Transcripts,
                                 Topic::History, Topic::Deletions])?;
                             let backend = Backend::Client(client.clone());
-                            let transcriber = transcription.as_ref()
-                                .map(crate::transcription::create).transpose()?;
+                            let transcriber = muxscope_transcription::Worker::offered(&client, control.clone(), "messaging")?
+                                .map(|worker| Box::new(worker) as Box<dyn muxscope_transcription::Transcriber>);
                             let mut router = router::Router::open(path, backend.clone(), transport,
                                 master.project.clone(), shutdown.clone(), transcriber)?;
                             router.configure_personal_hub(personal_hub);

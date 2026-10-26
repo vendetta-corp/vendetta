@@ -342,7 +342,6 @@ def main():
             raw = self.rfile.read(int(self.headers['Content-Length']))
             if self.path == '/backend-api/transcribe':
                 assert self.headers['Authorization'] == f'Bearer {transcription_token}'
-                assert self.headers['ChatGPT-Account-Id'] == 'owned-lifecycle'
                 assert b'filename="dictation.wav"' in raw
                 assert b'RIFF' in raw and b'WAVE' in raw and len(raw) > 48000
                 transcription_requests.append(raw)
@@ -571,6 +570,11 @@ def main():
                 assert all(ids) and ids[0] != ids[1]
                 transcripts = {p: p.read_bytes() for p in (root / 'sessions').rglob('*.jsonl')}
                 assert transcripts, 'No saved OMP transcripts'
+                # The owned worker transcribes voice notes through a loopback codex-lb route.
+                with (root / 'config/muxscope/config.toml').open('a') as config:
+                    config.write('[transcription]\nprovider = "codex-lb"\n'
+                                 f'endpoint = "http://127.0.0.1:{servers[1].server_port}/backend-api/transcribe"\n'
+                                 'token = { env = "MUXSCOPE_LIFECYCLE_TRANSCRIPTION_TOKEN" }\n')
                 smoke_env = {**env, 'MUXSCOPE_LIFECYCLE_SOCKET': socket,
                              'MUXSCOPE_LIFECYCLE_IDS': json.dumps(ids),
                              'MUXSCOPE_LIFECYCLE_API': f'http://127.0.0.1:{servers[1].server_port}',

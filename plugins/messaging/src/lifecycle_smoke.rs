@@ -51,27 +51,22 @@ fn owned_router(master_project: &str) -> (PathBuf, Router) {
     .unwrap();
     let loaded = crate::config::load(None).unwrap();
     let backend = owned_backend();
-    let transcription = crate::transcription::create_for_test(
-        &crate::transcription::Settings {
-            token: Some(muxscope_credentials::TokenSource::Env {
-                env: "MUXSCOPE_LIFECYCLE_TRANSCRIPTION_TOKEN".into(),
-            }),
-            ..Default::default()
-        },
-        get("MUXSCOPE_LIFECYCLE_API")
-            .strip_prefix("http://")
-            .unwrap()
-            .parse()
-            .unwrap(),
+    // Voice notes go to the owned worker's loopback transcription service.
+    let control = PathBuf::from(get(muxscope_protocol::SOCKET_ENV));
+    let transcription = muxscope_transcription::Worker::offered(
+        &muxscope_protocol::Client::connect(&control, "messaging").unwrap(),
+        control,
+        "messaging",
     )
-    .unwrap();
+    .unwrap()
+    .expect("the owned worker offers transcription");
     let mut router = Router::open(
         state_path,
         backend,
         Box::new(transport),
         master_project.to_owned(),
         stop,
-        Some(transcription),
+        Some(Box::new(transcription)),
     )
     .unwrap();
     router.configure_sessions(loaded.master.sessions.clone());

@@ -536,6 +536,12 @@ fn run(
             if crate::personal_hub::configured(&config) {
                 server.watch_tasks(config.personal_hub.vault.clone());
             }
+            if let Some(transcription) = &config.transcription {
+                server.serve_transcription(
+                    muxscope_transcription::create(transcription)?,
+                    transcription.provider(),
+                );
+            }
             Some(server)
         }
         Err(error) if plugins_enabled => {

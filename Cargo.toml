@@ -58,6 +58,7 @@ toml.workspace = true
 tui-term.workspace = true
 muxscope-media = { path = "crates/media" }
 muxscope-protocol = { path = "crates/protocol", features = ["clap"] }
+muxscope-transcription = { path = "crates/transcription" }
 muxscope-ui-common = { path = "crates/ui-common" }
 
 [dev-dependencies]

@@ -37,7 +37,8 @@ messaging is explicitly configured.
 - `src/claude_bridge.rs`, `src/claude_install.rs`, and `integrations/claude/`: native Claude Mod, exact-root helper, installation, and guarded prompt/question/task APIs.
 - `crates/media` and `plugins/messaging/src/photo_cache.rs`: validated image bytes and private bounded input files.
 - `crates/credentials`: command/env token sources.
-- `plugins/messaging/src/transcription.rs` and `speech.rs`: transport-independent bounded audio decoding, subscription-backed transcription, and speech.
+- `crates/transcription`: portable speech-to-text: bounded audio checks and decoding, one adapter per provider (ChatGPT subscription, codex-lb, ElevenLabs, command), and `Worker`, the client plugins use. The worker serves the configured `[transcription]` to plugins as `transcribe`; messaging voice notes use it.
+- `plugins/messaging/src/speech.rs`: subscription-backed speech.
 - `src/visibility.rs`: chooser registration and Master-key forwarding over the shared visibility records.
 - `src/history.rs`: bounded lifecycle journals, deduplication, server identity, and observed fallback.
 - `src/titles.rs`: terminal titles and Codex conversation names.
@@ -120,7 +121,7 @@ messaging is explicitly configured.
   text to its original messaging destination for chat history. Never echo failed
   or uncertain submissions as sent, persist the text locally, or replay an
   uncertain echo or its already submitted prompt.
-  OpenAI transcription reuses Codex subscription auth without paid fallback;
+  ChatGPT transcription reuses Codex subscription auth without paid fallback;
   test real transcription only with owned synthetic audio.
   OMP/Codex/Claude replies use exact transcripts; other providers use explicitly untrusted
   terminal snapshots, never presented as parsed assistant replies. Baseline startup

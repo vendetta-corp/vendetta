@@ -235,20 +235,9 @@ include_reply = false # Opt in to showing the start of each final reply in finis
 # topic = "dev.example.muxscope" # The app's bundle identifier.
 # key = { command = ["pass-cli", "item", "view", "pass://SHARE_ID/ITEM_ID/note"] }
 # preview = true # Include up to 150 characters of each message.
-# Optional voice-to-text, shared across messaging transports. Requires ffmpeg.
-# Uses a configured ChatGPT subscription token source, never paid OpenAI API credentials.
 # Confirmed voice submissions echo their transcription into the originating history.
 # Replies to same-chat/topic voice notes include their transcription as context.
-# [plugins.messaging.transcription]
-# provider = "openai"
-# token = { command = ["omp", "token", "openai-codex", "--account", "1"] }
-# Or choose a refresh-capable helper; OMP is not required:
-# token = { command = ["/path/to/subscription-token-helper"] }
-# token = { env = "TRANSCRIPTION_ACCESS_TOKEN" } # Alternative; no automatic refresh.
-# Required: one explicit source, resolved for each upload. No implicit Codex auth-file lookup.
-# Literal argv, token-only stdout, 16 KiB limit; lookup shares the transcription deadline.
-# language = "en" # Omit for automatic language detection.
-# timeout_seconds = 60 # 1–120; voice notes are limited to 20 MiB and five minutes.
+# Voice notes are transcribed by the worker's [transcription] service (below).
 # Optional Telegram text-to-speech: /transcribe reads the latest fully delivered
 # OMP/Codex final as a WAV attachment, including an exact saved final after restart.
 # Uses subscription GPT-Live WebRTC, never the paid Audio API. No paid fallback.
@@ -282,6 +271,28 @@ poll_seconds = 3 # 1–3600, scan/debounce and reconcile in `muxscope schedule r
 # Personal MCP tools require configured master process ancestry. Same-user stdio
 # is not an OS security boundary; context/change tools expose project knowledge only.
 # Adapter uses literal argv, a 15-second deadline and 8 MiB request/response bounds.
+
+# Optional speech to text, offered by the worker to its plugins: messaging voice
+# notes and dictation. provider picks the adapter; the other keys are its own.
+# Nothing is retried; audio and transcripts are never stored.
+# [transcription]
+# provider = "chatgpt" # ChatGPT subscription (Codex's dictation endpoint), never the paid API
+# token = { command = ["omp", "token", "openai-codex", "--account", "1"] } # read per recording
+# language = "en" # Omit for automatic language detection.
+# timeout_seconds = 60 # 1–300
+#
+# provider = "codex-lb"
+# endpoint = "http://127.0.0.1:2455/backend-api/transcribe"
+# token = { env = "CODEX_LB_API_KEY" } # Optional proxy key; required with allow_remote.
+# prompt = "Muxscope, tmux, Hyprland" # Optional vocabulary hint.
+# allow_remote = false # A remote HTTPS proxy receives your recordings and key.
+#
+# provider = "elevenlabs"
+# token = { command = ["pass-cli", "item", "view", "pass://SHARE_ID/ITEM_ID/password"] }
+# model = "scribe_v2"
+#
+# provider = "command" # Reads one 16-bit mono WAV on stdin, prints the transcript.
+# command = ["/path/to/transcribe"] # MUXSCOPE_TRANSCRIPTION_LANGUAGE carries language.
 
 # Optional presentation plugins, supervised by the same `muxscope notify start` worker
 # and shown with `muxscope tabs start` / `muxscope hud start`. They read agents from the

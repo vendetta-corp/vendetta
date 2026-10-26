@@ -32,6 +32,7 @@ ureq.workspace = true
 muxscope-credentials = { path = "../../crates/credentials" }
 muxscope-media = { path = "../../crates/media" }
 muxscope-protocol = { path = "../../crates/protocol" }
+muxscope-transcription = { path = "../../crates/transcription" }
 
 [dev-dependencies]
 image-webp.workspace = true

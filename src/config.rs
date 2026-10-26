@@ -24,6 +24,8 @@ pub struct Config {
     pub master: muxscope_protocol::Master,
     pub plugins: std::collections::BTreeMap<String, crate::plugins::Plugin>,
     pub personal_hub: crate::personal_hub::Settings,
+    /// The speech-to-text service the worker offers its plugins.
+    pub transcription: Option<muxscope_transcription::Settings>,
     pub schedules: Schedules,
     pub(crate) harnesses: crate::harnesses::Settings,
     pub(crate) launch: crate::terminal::Settings,
@@ -242,6 +244,7 @@ impl Default for Config {
             master: muxscope_protocol::Master::default(),
             plugins: std::collections::BTreeMap::new(),
             personal_hub: crate::personal_hub::Settings::default(),
+            transcription: None,
             schedules: Schedules::default(),
             harnesses: crate::harnesses::Settings::default(),
             launch: crate::terminal::Settings::default(),
@@ -318,6 +321,9 @@ impl Config {
         config.master.validate()?;
         crate::plugins::validate(&config)?;
         crate::personal_hub::validate(&config)?;
+        if let Some(transcription) = &config.transcription {
+            transcription.validate()?;
+        }
         crate::terminal::validate(&config.launch)?;
         Ok(config)
     }
