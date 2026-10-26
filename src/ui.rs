@@ -1237,13 +1237,12 @@ impl App {
         self.schedule_manager = Some(crate::scheduling_ui::Manager::new(seed, false, socket));
     }
 
-    fn open_tasks(&mut self, calendar: bool) {
+    fn open_tasks(&mut self, socket: &std::path::Path, calendar: bool) {
         if matches!(self.hub, crate::tasks_ui::Hub::Off) {
             self.error = "Personal tasks need [personal_hub] enabled and the chooser on the Master's tmux socket.".into();
             return;
         }
-        let mut screen =
-            crate::tasks_ui::Screen::new(self.config.clone(), self.hub_refresh.clone());
+        let mut screen = crate::tasks_ui::Screen::new(socket, self.hub_refresh.clone());
         if calendar {
             screen = screen.calendar();
         }
@@ -3596,27 +3595,56 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
     let hub_config = config.clone();
     let mut hub_receiver = None;
     let mut app = App::new(config);
-    // Personal tasks belong to the Master's tmux server; other servers never read them.
-    if crate::personal_hub::configured(&hub_config)
-        && crate::personal_hub::ensure_socket(&hub_config, &tmux.socket).is_ok()
-    {
+    // Personal tasks come from the worker, reread when it reports a change. The
+    // worker serves the Master's tmux server, so other servers never read them.
+    if crate::personal_hub::configured(&hub_config) {
         let (hub_sender, hub_results) = mpsc::sync_channel(1);
         let (refresh, refresh_requests) = mpsc::sync_channel::<()>(1);
         let hub_wake = wake_sender.clone();
-        let poll = Duration::from_secs(hub_config.personal_hub.poll_seconds);
+        let socket = tmux.socket.clone();
         std::thread::spawn(move || {
+            let mut watcher: Option<crate::server::Server> = None;
             loop {
-                let result = crate::personal_hub::snapshot(&hub_config)
-                    .map_err(|error| format!("{error:#}"))
-                    .and_then(|snapshot| crate::tasks_ui::TaskList::parse(&snapshot));
+                let result = (|| {
+                    if watcher.as_ref().is_none_or(crate::server::Server::closed) {
+                        watcher = Some(crate::server::watch(
+                            &socket,
+                            &[
+                                muxscope_protocol::Topic::Tasks,
+                                muxscope_protocol::Topic::Resync,
+                            ],
+                        )?);
+                    }
+                    let watcher = watcher.as_ref().context("No worker connection")?;
+                    watcher.call("hub_projection", serde_json::json!({}))
+                })()
+                .map_err(|error| format!("{error:#}"))
+                .and_then(|snapshot| crate::tasks_ui::TaskList::parse(&snapshot));
+                let failed = result.is_err();
                 if hub_sender.send(result).is_err() {
                     break;
                 }
                 let _ = hub_wake.try_send(());
-                if let Err(mpsc::RecvTimeoutError::Disconnected) =
-                    refresh_requests.recv_timeout(poll)
-                {
-                    break;
+                // Wait for a change, an edit made here, or a slow fallback.
+                let deadline = Instant::now() + Duration::from_secs(if failed { 1 } else { 60 });
+                while Instant::now() < deadline {
+                    match refresh_requests.try_recv() {
+                        Ok(()) => break,
+                        Err(mpsc::TryRecvError::Disconnected) => return,
+                        Err(mpsc::TryRecvError::Empty) => {}
+                    }
+                    let Some(connection) = watcher.as_ref().filter(|_| !failed) else {
+                        std::thread::sleep(Duration::from_millis(200));
+                        continue;
+                    };
+                    match connection.next_event(Duration::from_millis(200)) {
+                        Ok(Some(_)) => break,
+                        Ok(None) => {}
+                        Err(_) => {
+                            watcher = None;
+                            break;
+                        }
+                    }
                 }
             }
         });
@@ -4248,8 +4276,8 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
             }
             match action {
                 Some(Action::Schedule) => app.open_schedules(&tmux.socket),
-                Some(Action::Tasks) => app.open_tasks(false),
-                Some(Action::Calendar) => app.open_tasks(true),
+                Some(Action::Tasks) => app.open_tasks(&tmux.socket, false),
+                Some(Action::Calendar) => app.open_tasks(&tmux.socket, true),
                 Some(Action::Close)
                     if app.focus == Focus::History || app.selected_entry().is_some() =>
                 {
