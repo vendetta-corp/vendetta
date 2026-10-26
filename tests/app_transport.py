@@ -173,7 +173,7 @@ def main():
             assert any(f['type'] == 'delivered' and f['id'] == sent['id'] for f in frames)
             reply = next((f for f in frames if f['type'] == 'message' and f['message']['from'] == 'agent'), None) \
                 or client.until(lambda f: f['type'] == 'message' and f['message']['from'] == 'agent', 'router reply')
-            assert reply['message']['topic'] is None
+            assert reply['message'].get('topic') is None
             assert reply['message']['text'].startswith('Live agents'), reply
             sentinel = 'app smoke private sentinel'
             client.send({'type': 'send', 'client_id': 'smoke-2', 'topic': None, 'text': sentinel})

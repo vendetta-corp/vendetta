@@ -55,10 +55,10 @@ fn topics_persist_metadata_but_not_messages() {
     let raw = fs::read_to_string(directory.path().join(TOPICS_FILE)).unwrap();
     assert!(raw.contains("muxscope / tests") && !raw.contains("secret reply"));
     let reopened = Hub::open(directory.path().to_path_buf()).unwrap();
-    let snapshot = reopened.lock().snapshot();
+    let snapshot = reopened.lock().snapshot_json();
     assert_eq!(snapshot["topics"][0]["state"], "running");
     assert!(snapshot["messages"].as_array().unwrap().is_empty());
-    assert_ne!(snapshot["epoch"], hub.lock().snapshot()["epoch"]);
+    assert_ne!(snapshot["epoch"], hub.lock().snapshot_json()["epoch"]);
 }
 
 #[test]
@@ -80,7 +80,7 @@ fn edits_after_a_restart_recreate_the_message_under_its_id() {
     )
     .unwrap();
     app.clear_keyboard(&destination, &id).unwrap();
-    let snapshot = reopened.lock().snapshot();
+    let snapshot = reopened.lock().snapshot_json();
     let messages = snapshot["messages"].as_array().unwrap();
     assert_eq!(messages.len(), 1);
     assert_eq!(messages[0]["id"], id.as_str());
@@ -108,7 +108,7 @@ fn buttons_are_normalized_and_edits_replace_them() {
         .unwrap();
     let topic = destination.thread.clone();
     assert_eq!(
-        hub.lock().message(&topic, &id).unwrap()["buttons"][0][0]["data"],
+        hub.lock().message_json(&topic, &id).unwrap()["buttons"][0][0]["data"],
         "q:a:0:pick-0:0"
     );
     app.edit(
@@ -118,9 +118,46 @@ fn buttons_are_normalized_and_edits_replace_them() {
     )
     .unwrap();
     let state = hub.lock();
-    let message = state.message(&topic, &id).unwrap();
+    let message = state.message_json(&topic, &id).unwrap();
     assert_eq!(message["text"], "done");
     assert!(message.get("buttons").is_none() && message.get("edited").is_some());
+}
+
+#[test]
+fn messages_carry_what_clients_show() {
+    let (_directory, hub, mut app) = hub();
+    let destination = topic(&mut app);
+    let topic = destination.thread.clone();
+    let id = app
+        .send_tracked(
+            &destination,
+            &rendered(json!({"text":"> thinking\n\n\u{2029}See https://a.dev/x\n\n\u{2029}Done",
+                "format":"progress","plan":{"title":"Todo","done":1,"total":2,"phases":[
+                    {"name":"Fix","items":[{"text":"a","status":"done"},{"text":"b","status":"active"}]}]}})),
+        )
+        .unwrap();
+    let message = hub.lock().message_json(&topic, &id).unwrap();
+    assert_eq!(message["text"], "");
+    assert_eq!(
+        message["responses"],
+        json!(["> thinking", "See https://a.dev/x", "Done"])
+    );
+    assert_eq!(message["links"], json!(["https://a.dev/x"]));
+    assert_eq!(message["same"].as_array().unwrap().len(), 3);
+    assert_eq!(message["plan"]["phases"][0]["items"][1]["status"], "active");
+    assert!(message.get("footer").is_none());
+    let id = app
+        .send_tracked(
+            &destination,
+            &rendered(json!({"text":"Delete it?","format":"plain","reply_markup":{"inline_keyboard":[
+                [{"text":"Yes, delete","callback_data":"x:1:yes"},{"text":"No, keep","callback_data":"x:1:no"}]]}})),
+        )
+        .unwrap();
+    let message = hub.lock().message_json(&topic, &id).unwrap();
+    assert_eq!(message["buttons"][0][0]["role"], "destructive");
+    assert_eq!(message["buttons"][0][1]["role"], "cancel");
+    let snapshot = hub.lock().snapshot_json();
+    assert_eq!(snapshot["topics"][0]["title"], "tests");
 }
 
 #[test]
@@ -282,7 +319,7 @@ fn albums_share_a_group_and_exact_member_ids() {
     assert_eq!(updates[0].text.as_deref(), Some("two files"));
     assert!(updates[1].text.is_none());
     assert_eq!(
-        state.message(&destination.thread, &id).unwrap()["kind"],
+        state.message_json(&destination.thread, &id).unwrap()["kind"],
         "album"
     );
 }
@@ -433,7 +470,7 @@ fn replies_carry_linked_pages_from_the_pages_folder_only() {
     );
     app.send(&destination, rendered.last().unwrap()).unwrap();
     let state = hub.lock();
-    let message = state.messages.values().flatten().last().unwrap().clone();
+    let message = serde_json::to_value(state.messages.values().flatten().last().unwrap()).unwrap();
     let blob = &message["blobs"][0];
     assert_eq!(blob["mime"], "text/html");
     assert_eq!(blob["file_name"], "tcp handshake");

@@ -263,6 +263,17 @@ enum TodoStatus {
 }
 
 impl TodoStatus {
+    fn plan(self) -> crate::app_wire::PlanStatus {
+        use crate::app_wire::PlanStatus;
+        match self {
+            Self::Pending => PlanStatus::Pending,
+            Self::InProgress => PlanStatus::Active,
+            Self::Done => PlanStatus::Done,
+            Self::Blocked => PlanStatus::Blocked,
+            Self::Abandoned => PlanStatus::Abandoned,
+        }
+    }
+
     fn icon(self) -> &'static str {
         match self {
             Self::Pending => "○",
@@ -318,6 +329,26 @@ impl TodoPlan {
         text.push("────────\n");
         text.push_bold(&format!("Todo — {done}/{count} done"));
         self.append_phases(&mut text);
+        text.plan = Some(crate::app_wire::Plan {
+            title: "Todo".into(),
+            done: done as u32,
+            total: count as u32,
+            phases: self
+                .phases
+                .iter()
+                .map(|phase| crate::app_wire::PlanPhase {
+                    name: phase.name.clone(),
+                    items: phase
+                        .items
+                        .iter()
+                        .map(|item| crate::app_wire::PlanItem {
+                            text: item.text.clone(),
+                            status: item.status.plan(),
+                        })
+                        .collect(),
+                })
+                .collect(),
+        });
         text
     }
 }
@@ -2426,16 +2457,22 @@ impl Router {
     }
 
     fn show_question(&mut self, key: &str, destination: &Destination) -> Result<()> {
-        let (text, markup) = self
+        let draft = self
             .questions
             .get(key)
-            .context("Question is no longer active")?
-            .render()?;
+            .context("Question is no longer active")?;
+        let (text, markup) = draft.render()?;
+        let card = if self.transport.question_cards() {
+            Some(serde_json::to_value(draft.card()?)?)
+        } else {
+            None
+        };
         let mut parts = self.transport.render(&text, Format::Question)?;
-        parts
-            .last_mut()
-            .context("Question has no visible text")?
-            .payload["reply_markup"] = markup;
+        let last = parts.last_mut().context("Question has no visible text")?;
+        last.payload["reply_markup"] = markup;
+        if let Some(card) = card {
+            last.payload["question"] = card;
+        }
         self.notice_parts(destination, &parts)
     }
 

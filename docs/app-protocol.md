@@ -2,7 +2,10 @@
 
 The `app` messaging transport serves one WebSocket endpoint, `/v1`, on a
 loopback address. A private proxy (for example `tailscale serve`) provides TLS.
-Every frame is a JSON text message. IDs are decimal strings.
+Every frame is a JSON text message. IDs are decimal strings. The message,
+topic, and other payload types are defined in
+`plugins/messaging/src/app_wire.rs`, which generates the web client's
+`web/src/kit/wire.ts` and the iOS kit's `Wire.swift`.
 
 Plain HTTP `GET` and `HEAD` requests on the same port serve the built web
 client from `[plugins.messaging.app] web` (by default
@@ -26,8 +29,10 @@ are disconnected within seconds.
 
 ## Synchronization
 
-`snapshot` carries `epoch`, `seq`, `groups`, `topics`, recent `messages`, and
-`root_read`. Every later change is an event with a strictly increasing `seq`.
+`snapshot` carries `epoch`, `seq`, `device`, `features`
+(`personal_hub`, `narration`, `narration_rewrite`), `groups`, `topics`, recent
+`messages`, `root_read`, and `queues`; `welcome` carries the same `epoch`,
+`seq`, `device`, and `features`. Every later change is an event with a strictly increasing `seq`.
 Reconnect with the last `epoch` and `seq`: the server replays missed events, or
 sends a new snapshot when the epoch changed (plugin restart) or the bounded log
 no longer reaches the cursor. Clients merge snapshots into their own history by
@@ -36,34 +41,50 @@ message ID; the server keeps messages and media in memory only.
 Events (`type`):
 
 - `group` `{group:{id,name}}`: a project.
-- `topic` `{topic:{id,name,state,group,master,read}}`: created or renamed.
-  `state` is `running`, `idle`, `question`, `approval`, `unknown`, or `exited`.
+- `topic` `{topic:{id,title,state,group,master,read,created_ms}}`: created or
+  renamed. `title` is the agent's name without status symbols, icons, or the
+  project. `state` is `running`, `idle`, `question`, `approval`, `unknown`, or `exited`.
 - `topic_deleted` `{topic}`.
 - `message` `{message}` and `edit` `{message}`: a full message replaces the old one.
 - `buttons_cleared` `{topic,id}`, `outcome` `{topic,id,outcome}` (`accepted`/`rejected`),
   `delivered` `{id}` (the router consumed owner input), `read` `{topic,upto}`.
 
-A message has `id`, `topic` (null for the root chat), `from` (`agent`/`owner`),
+A message has `id`, `topic` (absent for the root chat), `from` (`agent`/`owner`),
 `ts` (ms), `kind` (`text`, `image`, `audio`, `voice`, `document`, `album`),
 `text`, and `format` (`plain`, `markdown`, `question`, `progress`, `styled`).
-Optional fields: `bold` (UTF-16 ranges), `footer` `{text,bold}`, `buttons`
-(rows of `{text,data}`), `reply_prompt`, `reply_to`, `blob`/`blobs`
-`{id,mime,size,width?,height?,file_name?,duration?}`, `client_id`, `outcome`, `edited`,
-`transcript` (an owner voice note's confirmed transcription, added by an `edit`).
-In `progress` text, U+2029 begins each separate agent response, so a client can
-show them as separate messages.
+Optional fields: `bold` (UTF-16 ranges), `buttons` (rows of `{text,data,role?}`,
+where `role` is `destructive` or `cancel`), `reply_prompt`, `reply_to`, `blobs`
+`[{id,mime,size,width?,height?,file_name?,duration?}]`, `client_id`, `outcome`, `edited`,
+`transcript` (an owner voice note's confirmed transcription, added by an `edit`),
+and `links` (web links in the text).
+
+The server prepares what clients show:
+
+- A running turn (`progress`) carries each separate agent response in
+  `responses`, shown as its own message, then the agent's todo list as `plan`
+  `{title,done,total,phases:[{name,items:[{text,status}]}]}` or a `footer`
+  `{text,bold}`.
+- A question menu carries `question`: `step`/`steps` (absent on the review
+  page), `review`, `prompt`, `multi`, `freeform`, `options`
+  `[{number,label,detail?,recommended,selected,data}]`, `actions` (custom, note,
+  done, back, submit, and cancel buttons), `extras` (the custom answer and note
+  given so far), and `submits_on_pick`. Picking presses the option's `data`.
 
 When the plugin first sees a conversation, it adds that conversation's recent
 prompts, in-between responses, and final replies from the agent transcript as messages with
 `history: true`. Their IDs follow their transcript time and stay the same across
-restarts. They never count as unread and never trigger a push; a client may drop
-one that repeats a message it already has.
+restarts. They never count as unread and never trigger a push. Each message
+carries `same`, keys of its shown content (a voice note's transcript, each
+response of a running turn); a history message that shares a key with a live
+message is that message, so clients drop it, and a live message replaces history
+copies it shares a key with. `fixtures/app/` holds generated frame sequences
+with the state clients must reach.
 
 ## Requests
 
 | Request | Reply |
 |---|---|
-| `send {client_id, topic, text?, reply_to?, attachments?:[{kind,mime,data,file_name?,duration?}]}` | `sent {client_id,id}` or `send_failed {client_id,message}` |
+| `send {client_id, topic, text?, reply_to?, mentions?, attachments?:[{kind,mime,data,file_name?,duration?}]}` | `sent {client_id,id}` or `send_failed {client_id,message}` |
 | `press {topic, message, data}` | later `toast {text}` and router output |
 | `read {topic, upto}` | `read` event |
 | `fetch {blob, request?}` | `blob {blob,mime,data,…}`; a refusal is `error` with that `request` as `id` |
@@ -76,6 +97,11 @@ one that repeats a message it already has.
 | `narrate {request, text}` | later `narration_result {request, ok, mime?, data?, message?}` |
 | `agents {request, action, args?}` | later `agents_result` |
 | `ping` | `pong` |
+
+`mentions` lists the agent chats (`{kind:"agent", id}`) and hub tasks
+(`{kind:"task", id}`) the text names as `@Name`. The server appends a
+"Muxscope references:" block telling the agent how to find each one the text
+still names; a queued message takes `mentions` the same way.
 
 Attachments are base64. Photos must be JPEG, PNG, or WebP up to 8 MiB; voice
 notes are AAC `.m4a`, WAV, MP3, or Ogg Opus up to 5 minutes and must be sent alone;
@@ -104,7 +130,8 @@ Reusing a `mutation_id` with the same change returns the first result.
 ### Schedules
 
 `schedule` actions map to the scheduler tools of the same meaning: `list`
-(`scheduler_status`), `history`, `create`, `update`, `enable`, `disable`, `run`,
+(`scheduler_status`, each schedule with `next_run` and its cron in words as
+`description`), `history`, `create`, `update`, `enable`, `disable`, `run`,
 `delete`, and `start` (the worker). `args` are those tools' arguments. Personal
 hub reminders are neither listed nor reachable. A `history` run whose conversation has an app chat carries
 that chat as `topic`.
@@ -132,15 +159,19 @@ agent has run and stopped running again, however its turn ended. A refused messa
 
 `welcome` and `snapshot` carry `narration: true` when a voice service is
 configured (`[plugins.messaging.narration]`). `narrate` reads up to 20,000
-characters aloud and replies with base64 audio (`audio/mpeg`). Recent texts are
+characters aloud and replies with base64 audio (`audio/mpeg`). Clients send the
+reply whole; without a rewrite the server reads only its prose, leaving out
+code, tables, quotes, and tool lines. Recent texts are
 cached in memory, so replaying one does not call the service again. With
 `narration_rewrite: true`, a small model first rewrites the text for listening, so
 clients send the reply whole, Markdown included.
 
 ### Agents
 
-`agents` actions map to the agent tools: `projects` (`list_tmux_sessions`),
-`history` (`list_history`: live and exited conversations, each history entry
+`agents` actions map to the agent tools: `projects` (`list_tmux_sessions`,
+replied as `sessions:[{name,cwd}]` once each by name), `history` (`list_history`,
+replied as `entries:[{id,title,provider,project,state,updated_ms,topic?,conversation_key}]`,
+live agents first with running ones leading, then by recent activity; an entry
 with an app chat carries it as `topic`), `create` (`create_agent`), and `resume`
 (`resume_agent` with a history `id` from this server's latest `history`).
 

@@ -662,8 +662,29 @@ fn request_at(
             let worker: Option<Worker> = paths.load("worker.json")?;
             let running = worker_running(paths, worker.as_ref())?;
             let now = Utc::now();
+            // When each schedule next runs and its cron in words, for display.
+            let schedules: Vec<serde_json::Value> = paths
+                .state()?
+                .records
+                .iter()
+                .map(|record| {
+                    let mut value = serde_json::to_value(record)?;
+                    value["next_run"] = serde_json::json!(
+                        next_run(record, now)
+                            .map(|at| at.to_rfc3339_opts(SecondsFormat::Secs, true))
+                    );
+                    value["description"] = serde_json::json!(
+                        record
+                            .schedule
+                            .cron
+                            .as_deref()
+                            .and_then(crate::scheduling_ui::describe_cron)
+                    );
+                    Ok(value)
+                })
+                .collect::<Result<_>>()?;
             Ok(serde_json::json!({
-                "running": running, "worker": worker, "schedules": paths.state()?.records,
+                "running": running, "worker": worker, "schedules": schedules,
                 "now": now.to_rfc3339_opts(SecondsFormat::Secs, true),
                 "local_now": now.with_timezone(&Local).to_rfc3339_opts(SecondsFormat::Secs, false),
             }))

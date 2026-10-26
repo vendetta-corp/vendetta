@@ -27,6 +27,7 @@ serde_json.workspace = true
 sha2.workspace = true
 toml.workspace = true
 tungstenite.workspace = true
+typeshare.workspace = true
 ureq.workspace = true
 muxscope-credentials = { path = "../../crates/credentials" }
 muxscope-media = { path = "../../crates/media" }
@@ -37,3 +38,4 @@ image-webp.workspace = true
 png.workspace = true
 parking_lot.workspace = true
 tempfile.workspace = true
+typeshare-core.workspace = true
