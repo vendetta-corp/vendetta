@@ -134,10 +134,9 @@ export const register = on => {
       }
       await bridge.completeTurn(api, e, epoch);
       await bridge.flushHeld(api);
-      const settled = { epoch: bridge.epoch, generation: readiness.generation };
-      continuation.ended(api, e.reason, () => settled.epoch === bridge.epoch &&
-        settled.generation === readiness.generation && bridge.state === 'idle' &&
-        bridge.tools.size === 0 && !bridge.suspended);
+      // Any prompt, turn or tool since this completion supersedes the continuation.
+      const settled = readiness.generation;
+      continuation.ended(api, e.reason, () => settled === readiness.generation);
       return result;
     } catch (error) { bridge.state = 'unknown'; void bridge.publish(api); throw error; }
   });
