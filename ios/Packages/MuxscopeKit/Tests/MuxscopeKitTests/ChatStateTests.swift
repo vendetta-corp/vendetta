@@ -80,6 +80,13 @@ final class ChatStateTests: XCTestCase {
         XCTAssertNil(state.find("t1", id: "900"))
         _ = state.apply(frame(#"{"type":"message","seq":12,"message":{"id":"950","topic":"t1","from":"owner","ts":950,"text":"Messaging photo delivered as a private local image file (not a native attachment): x","history":true}}"#))
         XCTAssertNil(state.find("t1", id: "950"), "delivery notes never show")
+        // The transcript records each response of a live progress message on its own.
+        _ = state.apply(frame(#"{"type":"message","seq":13,"message":{"id":"960","topic":"t1","from":"agent","ts":960,"text":"Checking the list.\u2029Fix written.","format":"progress"}}"#))
+        _ = state.apply(frame(#"{"type":"message","seq":14,"message":{"id":"961","topic":"t1","from":"agent","ts":961,"text":"Fix written.","history":true}}"#))
+        XCTAssertNil(state.find("t1", id: "961"))
+        _ = state.apply(frame(#"{"type":"message","seq":15,"message":{"id":"970","topic":"t1","from":"agent","ts":970,"text":"Deployed.","history":true}}"#))
+        _ = state.apply(frame(#"{"type":"message","seq":16,"message":{"id":"980","topic":"t1","from":"agent","ts":980,"text":"Deployed.\u2029Checking again.","format":"progress"}}"#))
+        XCTAssertNil(state.find("t1", id: "970"), "a progress message retires its history twins")
     }
 
     func testVoiceTranscriptsDecodePreviewAndSearch() {

@@ -316,9 +316,18 @@ public struct ChatState: Codable, Equatable, Sendable {
     }
 
     /// The agent's transcript records a voice note as the text it was
-    /// transcribed to, so a voice note matches its transcription.
+    /// transcribed to, and each response of a progress message on its own.
     static func sameContent(_ a: Message, _ b: Message) -> Bool {
-        a.from == b.from && spoken(a) == spoken(b)
+        guard a.from == b.from else { return false }
+        let other = shown(b)
+        return shown(a).contains(where: other.contains)
+    }
+
+    static func shown(_ message: Message) -> [String] {
+        guard message.format == .progress else { return [spoken(message)] }
+        return message.text.components(separatedBy: "\u{2029}")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
     }
 
     static func spoken(_ message: Message) -> String {
