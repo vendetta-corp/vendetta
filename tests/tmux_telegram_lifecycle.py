@@ -1351,13 +1351,12 @@ def main():
                 key('Down')
                 key('x')
                 confirmation_screen = wait_for(
-                    lambda: s if 'Delete selection' in (s := screen())
+                    lambda: s if 'Enter delete' in (s := screen())
                     and f'topic {remaining_thread}' in s and ids[1] in s else None,
                     'Chooser confirmation omitted exact conversation or Telegram topic')
                 assert str(remaining_thread) in confirmation_screen
                 assert Path(f'/proc/{terminating_pid}').exists(), 'Chooser mutated before confirmation'
                 assert sum(m == 'deleteForumTopic' for m, _ in api_requests) == 1
-                key('-l', '--', 'yes')
                 key('Enter')
                 wait_for(lambda: sum(m == 'deleteForumTopic' for m, _ in api_requests) == 2,
                          'Worker did not consume confirmed chooser deletion')

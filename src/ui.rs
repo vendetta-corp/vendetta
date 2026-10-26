@@ -169,7 +169,6 @@ enum Mode {
     Rename(String),
     Kill {
         deletion: Deletion,
-        typed: String,
     },
 }
 
@@ -324,53 +323,137 @@ impl Deletion {
         })
     }
 
-    fn description(&self) -> String {
-        let mut text = format!(
-            "Delete {} local target(s) and {} conversation(s)?\nSelected live panes and their processes will close.\nAssociated Telegram topics and ALL topic messages will be deleted.\nProvider conversation files are preserved.\n",
-            self.targets.len(),
-            self.entries.len()
-        );
-        for (kind, target) in &self.targets {
-            let label = match kind {
-                Kind::Session => "session",
-                Kind::Window => "window",
-                Kind::Pane => "pane",
-            };
-            text.push_str(&format!(
-                "Local {label}: {} ({})\n",
-                target.target, target.server
-            ));
+    fn title(&self) -> String {
+        let count =
+            |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+        let mut parts = Vec::new();
+        if !self.targets.is_empty() {
+            parts.push(count(self.targets.len(), "terminal", "terminals"));
+        }
+        if !self.entries.is_empty() {
+            parts.push(count(self.entries.len(), "conversation", "conversations"));
+        }
+        format!("Delete {}?", parts.join(" and "))
+    }
+
+    /// Everything the deletion affects: each terminal, conversation, process,
+    /// and Telegram topic, then what is kept.
+    fn lines(&self, icons: &IconSet, panes: &[Pane]) -> Vec<Line<'static>> {
+        let muted = Style::default().fg(MUTED);
+        let mut lines = Vec::new();
+        if !self.targets.is_empty() {
+            lines.push(crate::dialog::heading("Closes"));
+            for (kind, target) in &self.targets {
+                // Name terminals as the tree does; exact IDs stay for the rare miss.
+                let members: Vec<&Pane> = panes
+                    .iter()
+                    .filter(|pane| {
+                        pane.server == target.server
+                            && match kind {
+                                Kind::Session => pane.session == target.target,
+                                Kind::Window => {
+                                    format!("{}:{}", pane.session, pane.window) == target.target
+                                }
+                                Kind::Pane => pane.location().target == target.target,
+                            }
+                    })
+                    .collect();
+                let (name, detail) = match (kind, members.first()) {
+                    (Kind::Session, Some(pane)) => (
+                        format!("session {}", pane.session_name),
+                        format!(
+                            "{} pane{}",
+                            members.len(),
+                            if members.len() == 1 { "" } else { "s" }
+                        ),
+                    ),
+                    (Kind::Window, Some(pane)) => (
+                        format!(
+                            "tab {}:{} {}",
+                            pane.session_name, pane.window_index, pane.window_name
+                        ),
+                        format!(
+                            "{} pane{}",
+                            members.len(),
+                            if members.len() == 1 { "" } else { "s" }
+                        ),
+                    ),
+                    (Kind::Pane, Some(pane)) => (
+                        format!(
+                            "pane {}:{}.{}",
+                            pane.session_name, pane.window_index, pane.index
+                        ),
+                        format!("{} · {}", pane.command, shorten_home(&pane.cwd)),
+                    ),
+                    (_, None) => (target.target.clone(), String::new()),
+                };
+                lines.push(Line::from(vec![
+                    Span::styled("  ✕ ", Style::default().fg(RED)),
+                    Span::styled(clean(&name), Style::default().fg(FG)),
+                    Span::styled(format!("  {}", clean(&detail)), muted),
+                ]));
+            }
+            lines.push(Line::raw(""));
+        }
+        if !self.entries.is_empty() {
+            lines.push(crate::dialog::heading("Deletes"));
         }
         for (entry, topics) in &self.entries {
-            text.push_str(&format!(
-                "\n{} {} · PID {} / {}\n{}\n",
-                entry.provider,
-                if entry.session_id.is_empty() {
-                    "(process-only)"
-                } else {
-                    &entry.session_id
-                },
-                entry.pid,
-                entry.process_start,
-                clean(&entry.title)
+            let provider = Provider::parse(&entry.provider);
+            let (glyph, color) = icons.provider(provider);
+            let title = clean(&entry.title);
+            lines.push(Line::from(vec![
+                Span::styled(format!("  {glyph} "), Style::default().fg(color)),
+                Span::styled(
+                    if title.is_empty() {
+                        entry.provider.clone()
+                    } else {
+                        title
+                    },
+                    Style::default().fg(FG).bold(),
+                ),
+            ]));
+            lines.push(Line::styled(
+                format!(
+                    "    {} · {} · PID {}",
+                    entry.provider,
+                    if entry.session_id.is_empty() {
+                        "process only"
+                    } else {
+                        &entry.session_id
+                    },
+                    entry.pid
+                ),
+                muted,
             ));
             if topics.is_empty() {
-                text.push_str("Telegram: no known associated topic\n");
+                lines.push(Line::styled("    no Telegram topic", muted));
             }
             for topic in topics {
-                text.push_str(&format!(
-                    "Telegram bot {} owner {} chat {} topic {}\n",
-                    topic.account,
-                    topic.owner,
-                    topic.destination.channel,
-                    topic.destination.thread.as_deref().unwrap_or("(none)")
-                ));
+                lines.push(Line::from(vec![
+                    Span::styled(
+                        format!(
+                            "    Telegram topic {}",
+                            topic.destination.thread.as_deref().unwrap_or("(none)")
+                        ),
+                        Style::default().fg(YELLOW),
+                    ),
+                    Span::styled(format!(" in chat {}", topic.destination.channel), muted),
+                    Span::styled(" with all its messages", Style::default().fg(YELLOW)),
+                ]));
             }
+            lines.push(Line::raw(""));
         }
-        text.push_str(
-            "\nCleanup is durable but pending while the messaging worker is unavailable.\n",
-        );
-        text
+        let mut kept = Vec::new();
+        if !self.targets.is_empty() {
+            kept.push("Processes in these terminals stop.");
+        }
+        kept.push("Conversation files stay on disk.");
+        if self.entries.iter().any(|(_, topics)| !topics.is_empty()) {
+            kept.push("Telegram cleanup finishes once the messaging worker runs.");
+        }
+        lines.push(Line::styled(kept.join(" "), muted));
+        lines
     }
 
     fn validate(&self, tmux: &Tmux) -> Result<()> {
@@ -2236,10 +2319,7 @@ impl App {
                         return;
                     }
                     self.help_scroll = 0;
-                    self.mode = Mode::Kill {
-                        deletion,
-                        typed: String::new(),
-                    };
+                    self.mode = Mode::Kill { deletion };
                 }
                 Err(error) => self.error = error.to_string(),
             }
@@ -2895,7 +2975,10 @@ impl App {
             }
             Mode::Jump { input, .. } => self.overlay(frame, "Jump", format!("Type the hint beside a visible row: {input}█\n{hint_origin}\n{hint_result} · {} opens · {} cancels", self.config.keys.label(Action::Confirm), self.config.keys.label(Action::Cancel)), 78),
             Mode::Rename(input) => self.overlay(frame, "Rename", format!("{input}█\n{} saves · {} cancels", self.config.keys.label(Action::Confirm), self.config.keys.label(Action::Cancel)), 78),
-            Mode::Kill { deletion, typed } => self.overlay(frame, "Delete selection · PgUp/PgDn scroll", format!("{}Type yes and press {}: {typed}█\n{} cancels", deletion.description(), self.config.keys.label(Action::Confirm), self.config.keys.label(Action::Cancel)), 78),
+            Mode::Kill { deletion } => {
+                let deletion = deletion.clone();
+                self.draw_deletion(frame, &deletion);
+            }
             _ => {}
         }
         // Small dialogs float over the chooser they were opened from.
@@ -2904,6 +2987,41 @@ impl App {
         } else if let Some(dialog) = &self.launch_dialog {
             dialog.draw(frame, &self.config.keys);
         }
+    }
+
+    fn draw_deletion(&mut self, frame: &mut Frame, deletion: &Deletion) {
+        let area = frame.area();
+        let width = self.overlay_width(area, 84);
+        let paragraph =
+            Paragraph::new(deletion.lines(&self.icons, &self.panes)).wrap(Wrap { trim: false });
+        let lines = paragraph.line_count(width.saturating_sub(4)) as u16;
+        let height = lines.saturating_add(5).min(area.height);
+        let inner = crate::dialog::modal_colored(frame, &deletion.title(), width, height, RED);
+        let areas = Layout::vertical([
+            Constraint::Length(1),
+            Constraint::Min(1),
+            Constraint::Length(1),
+        ])
+        .split(inner);
+        self.help_max_scroll = lines.saturating_sub(areas[1].height);
+        self.help_scroll = self.help_scroll.min(self.help_max_scroll);
+        frame.render_widget(paragraph.scroll((self.help_scroll, 0)), areas[1]);
+        let keys = &self.config.keys;
+        let mut hints = vec![
+            (keys.label(Action::Confirm), "delete"),
+            (keys.label(Action::Cancel), "cancel"),
+        ];
+        if self.help_max_scroll > 0 {
+            hints.push((
+                format!(
+                    "{}/{}",
+                    keys.label(Action::PageUp),
+                    keys.label(Action::PageDown)
+                ),
+                "scroll",
+            ));
+        }
+        frame.render_widget(Paragraph::new(crate::dialog::hints(&hints)), areas[2]);
     }
 
     fn overlay_width(&self, area: Rect, max_width: u16) -> u16 {
@@ -3017,7 +3135,7 @@ impl App {
         let h = lines
             .saturating_add(2)
             .min(area.height.saturating_sub(if compact { 0 } else { 2 }));
-        if matches!(self.mode, Mode::Help | Mode::Kill { .. }) {
+        if matches!(self.mode, Mode::Help) {
             self.help_max_scroll = lines.saturating_sub(h.saturating_sub(2));
             self.help_scroll = self.help_scroll.min(self.help_max_scroll);
         }
@@ -3031,7 +3149,7 @@ impl App {
         frame.render_widget(
             paragraph
                 .scroll((
-                    if matches!(self.mode, Mode::Help | Mode::Kill { .. }) {
+                    if matches!(self.mode, Mode::Help) {
                         self.help_scroll
                     } else {
                         0
@@ -3739,7 +3857,7 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                     }
                     continue;
                 }
-                Mode::Kill { deletion, typed } => {
+                Mode::Kill { deletion } => {
                     match action {
                         Some(Action::Cancel) => app.mode = Mode::Normal,
                         Some(Action::PageDown) => {
@@ -3749,10 +3867,7 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                         Some(Action::PageUp) => {
                             app.help_scroll = app.help_scroll.saturating_sub(10)
                         }
-                        Some(Action::Backspace) => {
-                            typed.pop();
-                        }
-                        Some(Action::Confirm) if typed == "yes" => {
+                        Some(Action::Confirm) => {
                             let deletion = deletion.clone();
                             match deletion.execute(&tmux) {
                                 Ok(()) => {
@@ -3766,15 +3881,7 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                             app.tags.clear();
                             app.mode = Mode::Normal;
                         }
-                        _ => {
-                            if let KeyCode::Char(c) = key.code
-                                && !key
-                                    .modifiers
-                                    .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
-                            {
-                                typed.push(c);
-                            }
-                        }
+                        _ => {}
                     }
                     continue;
                 }
@@ -3813,10 +3920,7 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                             match Deletion::new(&app.server, Vec::new(), &app.panes, vec![entry]) {
                                 Ok(deletion) => {
                                     app.help_scroll = 0;
-                                    app.mode = Mode::Kill {
-                                        deletion,
-                                        typed: String::new(),
-                                    };
+                                    app.mode = Mode::Kill { deletion };
                                 }
                                 Err(error) => app.error = error.to_string(),
                             }

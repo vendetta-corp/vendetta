@@ -127,7 +127,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-master-focus-") as temporary:
                 raise
             assert current(first_client).endswith(chooser), "M-A closed full-screen chooser"
             assert "Master choices" in screen(), "Master header did not expand for choosing a terminal"
-            assert "Type yes" not in screen(), "M-A did not cancel destructive confirmation"
+            assert "Enter delete" not in screen(), "M-A did not cancel destructive confirmation"
             assert tmux("has-session", "-t", "=z-custom-master") == ""
             # User navigation and periodic refresh must not snap back to Master.
             send(first_fd, b"\t")
