@@ -14,16 +14,6 @@ use serde::Deserialize;
 use crate::settings::Settings;
 
 const MAX_HYPRCTL_OUTPUT_BYTES: u64 = 1024 * 1024;
-const KEY_STATE_TIMEOUT: Duration = Duration::from_millis(200);
-// Linux KEY_MAX (767) plus the XKB keycode offset used by Hyprland.
-const ANY_KEY_PRESSED_QUERY: &str = r#"local down = false
-for code = 8, 775 do
-    if hl.is_key_down(code) then
-        down = true
-        break
-    end
-end
-print(down and "1" or "0")"#;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WindowTarget {
@@ -73,24 +63,6 @@ pub fn capture_target(config: &Settings) -> Result<WindowTarget> {
         class: active.class,
         title: active.title,
     })
-}
-
-pub fn any_key_pressed(config: &Settings) -> Result<bool> {
-    let mut command = Command::new(&config.hyprctl_command);
-    command.args(["repl", ANY_KEY_PRESSED_QUERY]);
-    let (status, output) = run_with_output(
-        &mut command,
-        command_timeout(config).min(KEY_STATE_TIMEOUT),
-        &config.hyprctl_command,
-    )?;
-    if !status.success() {
-        bail!("hyprctl could not read the pressed-key state");
-    }
-    match output.as_slice().trim_ascii() {
-        b"0" => Ok(false),
-        b"1" => Ok(true),
-        _ => bail!("hyprctl returned invalid pressed-key state"),
-    }
 }
 
 pub fn deliver(transcript: &str, target: &WindowTarget, config: &Settings) -> Result<Outcome> {
@@ -462,32 +434,6 @@ mod tests {
 
         fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
         assert!(command_exists(path.to_str().unwrap()));
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn pressed_key_probe_uses_hyprlands_global_key_state() {
-        let directory = tempdir().unwrap();
-        let helper = directory.path().join("hyprctl");
-        fs::write(
-            &helper,
-            r#"#!/bin/sh
-if [ "$1" = repl ] && printf '%s' "$2" | grep -q 'hl.is_key_down'; then
-  printf '1\n'
-  exit 0
-fi
-exit 9
-"#,
-        )
-        .unwrap();
-        fs::set_permissions(&helper, fs::Permissions::from_mode(0o700)).unwrap();
-        let config = Settings {
-            command_timeout_ms: 500,
-            hyprctl_command: helper.to_string_lossy().into_owned(),
-            ..Settings::default()
-        };
-
-        assert!(any_key_pressed(&config).unwrap());
     }
 
     #[cfg(unix)]

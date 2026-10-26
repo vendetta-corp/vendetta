@@ -1,5 +1,7 @@
-use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
+//! The recording overlay: a passive layer-shell card that never takes the
+//! keyboard or pointer. Clicks pass through it, typing stays where it was,
+//! and every ending closes it on its own.
+use std::cell::RefCell;
 use std::f64::consts::{FRAC_PI_2, PI};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -15,30 +17,18 @@ use gtk::gdk;
 use gtk::glib;
 use gtk::prelude::*;
 use gtk4 as gtk;
-use gtk4_layer_shell::{KeyboardMode, Layer, LayerShell};
+use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use muxscope_dictation::frontend::{Control, Event, Input};
 use std::sync::mpsc::Sender;
 
-use crate::delivery;
-use crate::settings::Settings;
 use crate::theme::Theme;
 
 const FRAME_INTERVAL: Duration = Duration::from_millis(33);
-const KEY_PROBE_INTERVAL: Duration = Duration::from_millis(50);
-const KEY_PROBE_MAX_RETRY_INTERVAL: Duration = Duration::from_secs(2);
-const KEYBOARD_DISABLE_GRACE_FRAMES: u64 = 2;
+/// Below the top edge and any bar: input fields, where dictation goes, are
+/// usually at the bottom.
+const TOP_MARGIN: f64 = 16.0;
 const WAVEFORM_VALUES: usize = 18;
 const THEME_RELOAD_INTERVAL: Duration = Duration::from_secs(1);
-
-#[derive(Debug)]
-pub enum OverlayEvent {
-    Session(Event),
-    /// The session wants the keyboard back for a paste; it is answered once
-    /// the overlay has handed keyboard focus off.
-    ReleaseKeyboard {
-        id: u64,
-    },
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OverlayPhase {
@@ -60,212 +50,6 @@ impl OverlayPhase {
             Self::Error => "Couldn’t transcribe",
             Self::Canceled => "Canceled",
         }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum KeyPressAction {
-    Proceed,
-    Consume,
-    Send(Control),
-}
-
-fn is_submit_key(key: gdk::Key) -> bool {
-    matches!(
-        key,
-        gdk::Key::Return | gdk::Key::KP_Enter | gdk::Key::ISO_Enter
-    )
-}
-
-fn key_press_action(key: gdk::Key, phase: OverlayPhase) -> KeyPressAction {
-    if !matches!(phase, OverlayPhase::Starting | OverlayPhase::Listening) {
-        return KeyPressAction::Proceed;
-    }
-    if key == gdk::Key::Escape {
-        return KeyPressAction::Send(Control::Cancel);
-    }
-    if phase == OverlayPhase::Listening && is_submit_key(key) {
-        return KeyPressAction::Consume;
-    }
-    KeyPressAction::Proceed
-}
-
-fn key_release_control(key: gdk::Key, phase: OverlayPhase) -> Option<Control> {
-    (phase == OverlayPhase::Listening && is_submit_key(key)).then_some(Control::Stop)
-}
-
-fn initial_keyboard_mode() -> KeyboardMode {
-    KeyboardMode::OnDemand
-}
-
-fn keyboard_modifiers_held(modifiers: gdk::ModifierType) -> bool {
-    modifiers.intersects(
-        gdk::ModifierType::SHIFT_MASK
-            | gdk::ModifierType::CONTROL_MASK
-            | gdk::ModifierType::ALT_MASK
-            | gdk::ModifierType::SUPER_MASK
-            | gdk::ModifierType::HYPER_MASK
-            | gdk::ModifierType::META_MASK,
-    )
-}
-
-fn keyboard_input_held(key_down: bool, modifiers: gdk::ModifierType) -> bool {
-    key_down || keyboard_modifiers_held(modifiers)
-}
-
-fn keyboard_mode_for_state(phase: OverlayPhase, keyboard_input_held: bool) -> KeyboardMode {
-    if keyboard_input_held {
-        return KeyboardMode::Exclusive;
-    }
-
-    match phase {
-        OverlayPhase::Starting | OverlayPhase::Listening => KeyboardMode::OnDemand,
-        OverlayPhase::Transcribing
-        | OverlayPhase::Completed
-        | OverlayPhase::Error
-        | OverlayPhase::Canceled => KeyboardMode::None,
-    }
-}
-
-fn keyboard_mode_for_handoff(
-    phase: OverlayPhase,
-    local_input_held: bool,
-    terminal_handoff_blocked: bool,
-) -> KeyboardMode {
-    if local_input_held {
-        KeyboardMode::Exclusive
-    } else if matches!(phase, OverlayPhase::Starting | OverlayPhase::Listening)
-        || terminal_handoff_blocked
-    {
-        KeyboardMode::OnDemand
-    } else {
-        KeyboardMode::None
-    }
-}
-
-fn keyboard_mode_after_local_input(
-    phase: OverlayPhase,
-    keyboard_input_held: bool,
-    current: KeyboardMode,
-) -> KeyboardMode {
-    if matches!(phase, OverlayPhase::Starting | OverlayPhase::Listening) {
-        keyboard_mode_for_state(phase, keyboard_input_held)
-    } else {
-        current
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum KeyProbeState {
-    Pending,
-    KeyDown,
-    Clear,
-    Failed,
-}
-
-struct TerminalKeyProbe {
-    state: KeyProbeState,
-    in_flight: bool,
-    consecutive_failures: u32,
-    next_at: Instant,
-}
-
-impl TerminalKeyProbe {
-    fn new(now: Instant) -> Self {
-        Self {
-            state: KeyProbeState::Pending,
-            in_flight: false,
-            consecutive_failures: 0,
-            next_at: now,
-        }
-    }
-
-    fn should_start(&self, terminal: bool, now: Instant) -> bool {
-        terminal && !self.in_flight && self.state != KeyProbeState::Clear && now >= self.next_at
-    }
-
-    fn mark_started(&mut self) {
-        self.in_flight = true;
-    }
-
-    fn mark_success(&mut self, key_down: bool, now: Instant) {
-        self.in_flight = false;
-        self.consecutive_failures = 0;
-        self.state = if key_down {
-            KeyProbeState::KeyDown
-        } else {
-            KeyProbeState::Clear
-        };
-        self.next_at = now + KEY_PROBE_INTERVAL;
-    }
-
-    fn mark_failed(&mut self, now: Instant) -> bool {
-        self.in_flight = false;
-        let first_consecutive_failure = self.consecutive_failures == 0;
-        self.consecutive_failures = self.consecutive_failures.saturating_add(1);
-        self.state = KeyProbeState::Failed;
-        let exponent = self.consecutive_failures.saturating_sub(1).min(6);
-        let retry_interval = KEY_PROBE_INTERVAL
-            .saturating_mul(1_u32 << exponent)
-            .min(KEY_PROBE_MAX_RETRY_INTERVAL);
-        self.next_at = now + retry_interval;
-        first_consecutive_failure
-    }
-
-    fn blocks_handoff(&self, terminal: bool) -> bool {
-        terminal && (self.in_flight || self.state != KeyProbeState::Clear)
-    }
-}
-
-#[derive(Default)]
-struct KeyboardDisableHandoff {
-    requested_at: Option<u64>,
-}
-
-impl KeyboardDisableHandoff {
-    fn observe_mode(&mut self, previous: KeyboardMode, desired: KeyboardMode, frame: u64) {
-        if desired != KeyboardMode::None {
-            self.requested_at = None;
-        } else if previous != KeyboardMode::None {
-            self.requested_at = Some(frame);
-        }
-    }
-
-    fn ready(&self, desired: KeyboardMode, frame: u64) -> bool {
-        desired == KeyboardMode::None
-            && self.requested_at.is_some_and(|requested| {
-                frame >= requested.saturating_add(KEYBOARD_DISABLE_GRACE_FRAMES)
-            })
-    }
-}
-
-fn acknowledge_keyboard_releases(
-    pending: &mut Vec<u64>,
-    keyboard_handoff_ready: bool,
-    controls: &Sender<Input>,
-) {
-    if !keyboard_handoff_ready {
-        return;
-    }
-
-    for id in pending.drain(..) {
-        let _ = controls.send(Input::Response {
-            id,
-            ok: true,
-            outcome: None,
-            error: None,
-        });
-    }
-}
-
-fn apply_event_and_queue_keyboard_release(
-    state: &Rc<RefCell<ViewState>>,
-    event: OverlayEvent,
-    pending: &mut Vec<u64>,
-) {
-    let release = state.borrow_mut().apply(event);
-    if let Some(id) = release {
-        pending.push(id);
     }
 }
 
@@ -359,7 +143,6 @@ struct ViewState {
     detail: String,
     waveform: Waveform,
     theme: Theme,
-    frame: u64,
     close_at: Option<Instant>,
 }
 
@@ -373,21 +156,11 @@ impl ViewState {
             detail: "Opening microphone…".into(),
             waveform: Waveform::default(),
             theme,
-            frame: 0,
             close_at: None,
         }
     }
 
-    fn apply(&mut self, event: OverlayEvent) -> Option<u64> {
-        let event = match event {
-            OverlayEvent::ReleaseKeyboard { id } => {
-                if matches!(self.phase, OverlayPhase::Starting | OverlayPhase::Listening) {
-                    self.apply(OverlayEvent::Session(Event::Transcribing));
-                }
-                return Some(id);
-            }
-            OverlayEvent::Session(event) => event,
-        };
+    fn apply(&mut self, event: Event) {
         match event {
             Event::Listening {
                 recording_ms,
@@ -398,37 +171,31 @@ impl ViewState {
                 self.recording_ms = recording_ms;
                 self.input_level = input_level;
                 self.title = OverlayPhase::Listening.title().into();
-                self.detail =
-                    message.unwrap_or_else(|| "Shortcut or Enter while focused to submit".into());
-                None
+                self.detail = message.unwrap_or_else(|| "Press the shortcut again to paste".into());
             }
             Event::Transcribing => {
                 self.phase = OverlayPhase::Transcribing;
                 self.input_level = 0;
                 self.title = OverlayPhase::Transcribing.title().into();
                 self.detail = "Finishing your transcript…".into();
-                None
             }
             Event::Completed { title, message } => {
                 self.phase = OverlayPhase::Completed;
                 self.title = title;
                 self.detail = message;
                 self.close_at = Some(Instant::now() + Duration::from_millis(480));
-                None
             }
             Event::Error { message } => {
                 self.phase = OverlayPhase::Error;
                 self.title = OverlayPhase::Error.title().into();
                 self.detail = message;
                 self.close_at = Some(Instant::now() + Duration::from_millis(2_400));
-                None
             }
             Event::Canceled => {
                 self.phase = OverlayPhase::Canceled;
                 self.title = OverlayPhase::Canceled.title().into();
                 self.detail = "Recording canceled".into();
                 self.close_at = Some(Instant::now() + Duration::from_millis(160));
-                None
             }
         }
     }
@@ -543,11 +310,10 @@ impl ScaledWidgets {
 }
 
 pub fn run(
-    events: Receiver<OverlayEvent>,
+    events: Receiver<Event>,
     controls: Sender<Input>,
     colors_path: PathBuf,
     settings_path: PathBuf,
-    delivery_config: Settings,
 ) -> Result<()> {
     gtk::init().context("could not initialize GTK")?;
     if !gtk4_layer_shell::is_supported() {
@@ -569,14 +335,25 @@ pub fn run(
     let window = gtk::Window::builder()
         .decorated(false)
         .resizable(false)
-        .focusable(true)
+        .focusable(false)
         .build();
     window.add_css_class("dictation-overlay");
     window.init_layer_shell();
     window.set_namespace(Some("muxscope-dictation"));
     window.set_layer(Layer::Overlay);
-    window.set_keyboard_mode(initial_keyboard_mode());
+    window.set_keyboard_mode(KeyboardMode::None);
     window.set_exclusive_zone(0);
+    window.set_anchor(Edge::Top, true);
+    window.set_margin(
+        Edge::Top,
+        scaled(TOP_MARGIN, state.borrow().theme.scale),
+    );
+    // An empty input region: the pointer goes to whatever is beneath.
+    window.connect_map(|window| {
+        if let Some(surface) = window.surface() {
+            surface.set_input_region(Some(&cairo::Region::create()));
+        }
+    });
 
     let outer = gtk::Box::new(gtk::Orientation::Vertical, 0);
     let card = gtk::Box::new(
@@ -621,14 +398,8 @@ pub fn run(
     let detail = gtk::Label::new(Some("Opening microphone…"));
     detail.add_css_class("dictation-detail");
     detail.set_ellipsize(gtk::pango::EllipsizeMode::End);
-    detail.set_max_width_chars(54);
-    let separator = gtk::Label::new(Some("·"));
-    separator.add_css_class("dictation-detail");
-    let escape = gtk::Label::new(Some("Esc to cancel (focused)"));
-    escape.add_css_class("dictation-key");
+    detail.set_max_width_chars(60);
     footer.append(&detail);
-    footer.append(&separator);
-    footer.append(&escape);
 
     card.append(&top);
     card.append(&waveform);
@@ -660,88 +431,6 @@ pub fn run(
         });
     }
 
-    let keyboard_mode = Rc::new(Cell::new(initial_keyboard_mode()));
-    let keys_down = Rc::new(RefCell::new(HashSet::new()));
-    let submit_keys_down = Rc::new(RefCell::new(HashSet::new()));
-    let modifiers_down = Rc::new(Cell::new(gdk::ModifierType::empty()));
-    let submission_queued = Rc::new(Cell::new(false));
-    let key_controller = gtk::EventControllerKey::new();
-    {
-        let controls = controls.clone();
-        let state = Rc::clone(&state);
-        let window = window.clone();
-        let keyboard_mode = Rc::clone(&keyboard_mode);
-        let keys_down = Rc::clone(&keys_down);
-        let submit_keys_down = Rc::clone(&submit_keys_down);
-        let modifiers_down = Rc::clone(&modifiers_down);
-        key_controller.connect_key_pressed(move |_controller, key, code, modifiers| {
-            keys_down.borrow_mut().insert(code);
-            modifiers_down.set(modifiers);
-            if keyboard_mode.replace(KeyboardMode::Exclusive) != KeyboardMode::Exclusive {
-                window.set_keyboard_mode(KeyboardMode::Exclusive);
-            }
-            match key_press_action(key, state.borrow().phase) {
-                KeyPressAction::Proceed => glib::Propagation::Proceed,
-                KeyPressAction::Consume => {
-                    submit_keys_down.borrow_mut().insert(code);
-                    glib::Propagation::Stop
-                }
-                KeyPressAction::Send(control) => {
-                    let _ = controls.send(Input::Control { control });
-                    glib::Propagation::Stop
-                }
-            }
-        });
-    }
-    {
-        let controls = controls.clone();
-        let state = Rc::clone(&state);
-        let window = window.clone();
-        let keyboard_mode = Rc::clone(&keyboard_mode);
-        let keys_down = Rc::clone(&keys_down);
-        let submit_keys_down = Rc::clone(&submit_keys_down);
-        let modifiers_down = Rc::clone(&modifiers_down);
-        let submission_queued = Rc::clone(&submission_queued);
-        key_controller.connect_key_released(move |_controller, key, code, _modifiers| {
-            keys_down.borrow_mut().remove(&code);
-            let was_submit = submit_keys_down.borrow_mut().remove(&code);
-            let phase = state.borrow().phase;
-            let submission_succeeded = was_submit
-                && !submission_queued.get()
-                && key_release_control(key, phase)
-                    .is_some_and(|control| controls.send(Input::Control { control }).is_ok());
-            if submission_succeeded {
-                submission_queued.set(true);
-            }
-            let input_held =
-                keyboard_input_held(!keys_down.borrow().is_empty(), modifiers_down.get());
-            let desired = keyboard_mode_after_local_input(phase, input_held, keyboard_mode.get());
-            if keyboard_mode.replace(desired) != desired {
-                window.set_keyboard_mode(desired);
-            }
-        });
-    }
-    {
-        let state = Rc::clone(&state);
-        let window = window.clone();
-        let keyboard_mode = Rc::clone(&keyboard_mode);
-        let keys_down = Rc::clone(&keys_down);
-        let modifiers_down = Rc::clone(&modifiers_down);
-        key_controller.connect_modifiers(move |_controller, modifiers| {
-            modifiers_down.set(modifiers);
-            let input_held = keyboard_input_held(!keys_down.borrow().is_empty(), modifiers);
-            let desired = keyboard_mode_after_local_input(
-                state.borrow().phase,
-                input_held,
-                keyboard_mode.get(),
-            );
-            if keyboard_mode.replace(desired) != desired {
-                window.set_keyboard_mode(desired);
-            }
-            glib::Propagation::Proceed
-        });
-    }
-    window.add_controller(key_controller);
     {
         let controls = controls.clone();
         window.connect_close_request(move |_window| {
@@ -752,7 +441,6 @@ pub fn run(
         });
     }
 
-    let (key_probe_results, key_probe_updates) = mpsc::channel();
     {
         let state = Rc::clone(&state);
         let window = window.clone();
@@ -760,29 +448,14 @@ pub fn run(
         let title = title.clone();
         let elapsed = elapsed.clone();
         let detail = detail.clone();
-        let separator = separator.clone();
-        let escape = escape.clone();
         let waveform = waveform.clone();
         let dot = dot.clone();
         let main_loop = main_loop.clone();
-        let keyboard_mode = Rc::clone(&keyboard_mode);
-        let keys_down = Rc::clone(&keys_down);
-        let modifiers_down = Rc::clone(&modifiers_down);
-        let key_probe_results = key_probe_results.clone();
-        let mut key_probe = TerminalKeyProbe::new(Instant::now());
-        let mut keyboard_handoff = KeyboardDisableHandoff::default();
-        let mut pending_keyboard_releases = Vec::new();
         glib::timeout_add_local(FRAME_INTERVAL, move || {
             let mut disconnected = false;
             loop {
                 match events.try_recv() {
-                    Ok(event) => {
-                        apply_event_and_queue_keyboard_release(
-                            &state,
-                            event,
-                            &mut pending_keyboard_releases,
-                        );
-                    }
+                    Ok(event) => state.borrow_mut().apply(event),
                     Err(TryRecvError::Empty) => break,
                     Err(TryRecvError::Disconnected) => {
                         disconnected = true;
@@ -798,16 +471,16 @@ pub fn run(
                     OverlayPhase::Completed | OverlayPhase::Error | OverlayPhase::Canceled
                 )
             {
-                let _ = state.apply(OverlayEvent::Session(Event::Error {
+                state.apply(Event::Error {
                     message: "The dictation session stopped unexpectedly".into(),
-                }));
+                });
             }
-            state.frame = state.frame.wrapping_add(1);
             while let Ok(theme) = theme_updates.try_recv() {
                 if theme != state.theme {
                     state.theme = theme;
                     apply_css(&provider, &state.theme);
                     scaled_widgets.apply(&state.theme);
+                    window.set_margin(Edge::Top, scaled(TOP_MARGIN, state.theme.scale));
                 }
             }
             let phase = state.phase;
@@ -818,68 +491,12 @@ pub fn run(
             title.set_text(&state.title);
             elapsed.set_text(&format_elapsed(state.recording_ms));
             detail.set_text(&state.detail);
-            let accepts_escape = matches!(
-                state.phase,
-                OverlayPhase::Starting | OverlayPhase::Listening
-            );
-            let terminal = !accepts_escape;
-            while let Ok(result) = key_probe_updates.try_recv() {
-                match result {
-                    Ok(key_down) => key_probe.mark_success(key_down, Instant::now()),
-                    Err(error) => {
-                        if key_probe.mark_failed(Instant::now()) {
-                            eprintln!("could not verify Hyprland key state; retrying: {error:#}");
-                        }
-                    }
-                }
-            }
-            if key_probe.should_start(terminal, Instant::now()) {
-                let probe_config = delivery_config.clone();
-                let results = key_probe_results.clone();
-                match thread::Builder::new()
-                    .name("dictation-key-state".into())
-                    .spawn(move || {
-                        let _ = results.send(delivery::any_key_pressed(&probe_config));
-                    }) {
-                    Ok(_) => key_probe.mark_started(),
-                    Err(error) => {
-                        if key_probe.mark_failed(Instant::now()) {
-                            eprintln!(
-                                "could not start the Hyprland key-state probe; retrying: {error}"
-                            );
-                        }
-                    }
-                }
-            }
-            let local_input_held =
-                keyboard_input_held(!keys_down.borrow().is_empty(), modifiers_down.get());
-            let terminal_handoff_blocked = key_probe.blocks_handoff(terminal);
-            let desired_keyboard_mode =
-                keyboard_mode_for_handoff(state.phase, local_input_held, terminal_handoff_blocked);
-            let previous_keyboard_mode = keyboard_mode.replace(desired_keyboard_mode);
-            keyboard_handoff.observe_mode(
-                previous_keyboard_mode,
-                desired_keyboard_mode,
-                state.frame,
-            );
-            if previous_keyboard_mode != desired_keyboard_mode {
-                window.set_keyboard_mode(desired_keyboard_mode);
-            }
-            let keyboard_handoff_ready = keyboard_handoff.ready(desired_keyboard_mode, state.frame);
-            escape.set_visible(accepts_escape);
-            separator.set_visible(escape.is_visible());
-            acknowledge_keyboard_releases(
-                &mut pending_keyboard_releases,
-                keyboard_handoff_ready,
-                &controls,
-            );
             waveform.queue_draw();
             dot.queue_draw();
 
             if state
                 .close_at
                 .is_some_and(|deadline| Instant::now() >= deadline)
-                && keyboard_handoff_ready
             {
                 window.set_visible(false);
                 main_loop.quit();
@@ -1067,6 +684,34 @@ mod tests {
     }
 
     #[test]
+    fn every_ending_closes_the_overlay_on_its_own() {
+        for ending in [
+            Event::Completed {
+                title: "Pasted".into(),
+                message: "Transcript pasted".into(),
+            },
+            Event::Error {
+                message: "No microphone signal was detected".into(),
+            },
+            Event::Canceled,
+        ] {
+            let mut state = ViewState::new(Theme::default());
+            state.apply(Event::Listening {
+                recording_ms: 10,
+                input_level: 400,
+                message: None,
+            });
+            assert!(state.close_at.is_none());
+            state.apply(ending);
+            assert!(
+                state
+                    .close_at
+                    .is_some_and(|at| at <= Instant::now() + Duration::from_secs(3))
+            );
+        }
+    }
+
+    #[test]
     fn every_phase_has_explicit_text_and_elapsed_time_is_tabular() {
         assert_eq!(OverlayPhase::Listening.title(), "Listening");
         assert_eq!(OverlayPhase::Transcribing.title(), "Transcribing");
@@ -1074,238 +719,5 @@ mod tests {
         assert_eq!(OverlayPhase::Error.title(), "Couldn’t transcribe");
         assert_eq!(format_elapsed(0), "00:00");
         assert_eq!(format_elapsed(65_432), "01:05");
-    }
-
-    #[test]
-    fn a_release_request_moves_to_transcribing_and_returns_its_id() {
-        let mut state = ViewState::new(Theme::default());
-        state.apply(OverlayEvent::Session(Event::Listening {
-            recording_ms: 10,
-            input_level: 400,
-            message: None,
-        }));
-
-        assert_eq!(
-            state.apply(OverlayEvent::ReleaseKeyboard { id: 7 }),
-            Some(7)
-        );
-        assert_eq!(state.phase, OverlayPhase::Transcribing);
-        assert_eq!(state.input_level, 0);
-    }
-
-    #[test]
-    fn enter_submits_on_release_only_while_listening_and_escape_cancels() {
-        for key in [gdk::Key::Return, gdk::Key::KP_Enter, gdk::Key::ISO_Enter] {
-            assert_eq!(
-                key_press_action(key, OverlayPhase::Listening),
-                KeyPressAction::Consume
-            );
-            assert_eq!(
-                key_release_control(key, OverlayPhase::Listening),
-                Some(Control::Stop)
-            );
-            assert_eq!(
-                key_press_action(key, OverlayPhase::Starting),
-                KeyPressAction::Proceed
-            );
-            assert_eq!(key_release_control(key, OverlayPhase::Starting), None);
-            assert_eq!(
-                key_press_action(key, OverlayPhase::Transcribing),
-                KeyPressAction::Proceed
-            );
-            assert_eq!(key_release_control(key, OverlayPhase::Transcribing), None);
-        }
-        assert_eq!(
-            key_press_action(gdk::Key::Escape, OverlayPhase::Starting),
-            KeyPressAction::Send(Control::Cancel)
-        );
-        assert_eq!(
-            key_press_action(gdk::Key::Escape, OverlayPhase::Listening),
-            KeyPressAction::Send(Control::Cancel)
-        );
-    }
-
-    #[test]
-    fn listening_keyboard_focus_can_be_released_by_clicking_another_window() {
-        assert_eq!(initial_keyboard_mode(), KeyboardMode::OnDemand);
-        assert_eq!(
-            keyboard_mode_for_state(OverlayPhase::Starting, false),
-            KeyboardMode::OnDemand
-        );
-        assert_eq!(
-            keyboard_mode_for_state(OverlayPhase::Listening, false),
-            KeyboardMode::OnDemand
-        );
-    }
-
-    #[test]
-    fn held_keyboard_input_guards_focus_across_terminal_transitions() {
-        assert_eq!(
-            key_press_action(gdk::Key::Return, OverlayPhase::Listening),
-            KeyPressAction::Consume
-        );
-        assert_eq!(
-            keyboard_mode_for_state(OverlayPhase::Listening, true),
-            KeyboardMode::Exclusive
-        );
-        assert_eq!(
-            key_release_control(gdk::Key::Return, OverlayPhase::Listening),
-            Some(Control::Stop)
-        );
-        assert_eq!(
-            keyboard_mode_for_state(OverlayPhase::Listening, true),
-            KeyboardMode::Exclusive
-        );
-        assert_eq!(
-            keyboard_mode_for_state(OverlayPhase::Transcribing, true),
-            KeyboardMode::Exclusive
-        );
-        assert_eq!(
-            keyboard_mode_for_state(OverlayPhase::Canceled, true),
-            KeyboardMode::Exclusive
-        );
-        assert_eq!(
-            keyboard_mode_for_state(OverlayPhase::Transcribing, false),
-            KeyboardMode::None
-        );
-        assert_eq!(
-            keyboard_mode_after_local_input(
-                OverlayPhase::Transcribing,
-                false,
-                KeyboardMode::Exclusive,
-            ),
-            KeyboardMode::Exclusive,
-            "the timer owns terminal handoff transitions"
-        );
-        assert!(!keyboard_input_held(false, gdk::ModifierType::empty()));
-        assert!(keyboard_input_held(true, gdk::ModifierType::empty()));
-        assert!(keyboard_input_held(false, gdk::ModifierType::ALT_MASK));
-        for phase in [
-            OverlayPhase::Transcribing,
-            OverlayPhase::Completed,
-            OverlayPhase::Error,
-            OverlayPhase::Canceled,
-        ] {
-            assert_eq!(keyboard_mode_for_state(phase, false), KeyboardMode::None);
-        }
-    }
-
-    #[test]
-    fn unresolved_global_state_blocks_handoff_without_reclaiming_focus() {
-        assert_eq!(
-            keyboard_mode_for_handoff(OverlayPhase::Transcribing, false, true),
-            KeyboardMode::OnDemand
-        );
-        assert_eq!(
-            keyboard_mode_for_handoff(OverlayPhase::Transcribing, true, true),
-            KeyboardMode::Exclusive
-        );
-        assert_eq!(
-            keyboard_mode_for_handoff(OverlayPhase::Transcribing, false, false),
-            KeyboardMode::None
-        );
-    }
-
-    #[test]
-    fn failed_and_key_down_probes_retry_until_a_clear_result() {
-        let started = Instant::now();
-        let mut probe = TerminalKeyProbe::new(started);
-
-        assert!(probe.should_start(true, started));
-        probe.mark_started();
-        assert!(probe.blocks_handoff(true));
-        assert!(probe.mark_failed(started));
-        assert!(probe.blocks_handoff(true));
-        assert!(!probe.should_start(true, started + KEY_PROBE_INTERVAL / 2));
-        assert!(probe.should_start(true, started + KEY_PROBE_INTERVAL));
-
-        probe.mark_started();
-        assert!(!probe.mark_failed(started + KEY_PROBE_INTERVAL));
-        assert!(!probe.should_start(true, started + KEY_PROBE_INTERVAL * 2));
-        assert!(probe.should_start(true, started + KEY_PROBE_INTERVAL * 3));
-        probe.mark_started();
-        probe.mark_success(true, started + KEY_PROBE_INTERVAL * 3);
-        assert!(probe.blocks_handoff(true));
-        assert!(probe.should_start(true, started + KEY_PROBE_INTERVAL * 4));
-
-        probe.mark_started();
-        probe.mark_success(false, started + KEY_PROBE_INTERVAL * 4);
-        assert!(!probe.blocks_handoff(true));
-        assert!(!probe.should_start(true, started + KEY_PROBE_INTERVAL * 5));
-
-        let mut persistently_failed = TerminalKeyProbe::new(started);
-        for _ in 0..8 {
-            persistently_failed.mark_started();
-            persistently_failed.mark_failed(started);
-        }
-        assert_eq!(
-            persistently_failed.next_at,
-            started + KEY_PROBE_MAX_RETRY_INTERVAL
-        );
-    }
-
-    #[test]
-    fn keyboard_release_ack_waits_from_the_actual_disable_transition() {
-        let (controls, released) = mpsc::channel();
-        let mut pending = vec![3];
-        let mut handoff = KeyboardDisableHandoff::default();
-
-        for frame in 7..=11 {
-            handoff.observe_mode(KeyboardMode::OnDemand, KeyboardMode::OnDemand, frame);
-            acknowledge_keyboard_releases(
-                &mut pending,
-                handoff.ready(KeyboardMode::OnDemand, frame),
-                &controls,
-            );
-        }
-        assert_eq!(pending.len(), 1);
-        assert!(released.try_recv().is_err());
-
-        handoff.observe_mode(KeyboardMode::OnDemand, KeyboardMode::None, 12);
-        acknowledge_keyboard_releases(
-            &mut pending,
-            handoff.ready(KeyboardMode::None, 12),
-            &controls,
-        );
-        assert_eq!(pending.len(), 1);
-        assert!(released.try_recv().is_err());
-
-        handoff.observe_mode(KeyboardMode::None, KeyboardMode::None, 13);
-        acknowledge_keyboard_releases(
-            &mut pending,
-            handoff.ready(KeyboardMode::None, 13),
-            &controls,
-        );
-        assert_eq!(pending.len(), 1);
-
-        handoff.observe_mode(KeyboardMode::None, KeyboardMode::None, 14);
-        acknowledge_keyboard_releases(
-            &mut pending,
-            handoff.ready(KeyboardMode::None, 14),
-            &controls,
-        );
-        assert!(pending.is_empty());
-        assert!(matches!(
-            released.try_recv(),
-            Ok(Input::Response {
-                id: 3,
-                ok: true,
-                ..
-            })
-        ));
-    }
-
-    #[test]
-    fn a_release_request_drops_its_mutable_borrow_before_queueing() {
-        let state = Rc::new(RefCell::new(ViewState::new(Theme::default())));
-        let mut pending = Vec::new();
-
-        apply_event_and_queue_keyboard_release(
-            &state,
-            OverlayEvent::ReleaseKeyboard { id: 1 },
-            &mut pending,
-        );
-
-        assert_eq!(pending, [1]);
     }
 }

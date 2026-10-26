@@ -11,7 +11,6 @@ mod theme;
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use muxscope_dictation::frontend::{Input, Intent, Outcome, Output, Request, receive, send};
-use overlay::OverlayEvent;
 use settings::Settings;
 use std::{
     io::BufReader,
@@ -32,7 +31,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Check GTK layer shell, Hyprland's key-state API, and the desktop tools.
+    /// Check GTK layer shell and the desktop tools.
     Doctor,
 }
 
@@ -72,13 +71,19 @@ fn run() -> Result<()> {
                 let mut reader = BufReader::new(std::io::stdin());
                 while let Ok(Some(output)) = receive::<Output>(&mut reader) {
                     let delivered = match output {
-                        Output::Event { event } => {
-                            events.send(OverlayEvent::Session(event)).is_ok()
-                        }
+                        Output::Event { event } => events.send(event).is_ok(),
+                        // The overlay never holds the keyboard.
                         Output::Request {
                             id,
                             request: Request::ReleaseKeyboard,
-                        } => events.send(OverlayEvent::ReleaseKeyboard { id }).is_ok(),
+                        } => controls
+                            .send(Input::Response {
+                                id,
+                                ok: true,
+                                outcome: None,
+                                error: None,
+                            })
+                            .is_ok(),
                         Output::Request {
                             id,
                             request: Request::Deliver { transcript, intent },
@@ -98,9 +103,8 @@ fn run() -> Result<()> {
     overlay::run(
         incoming,
         controls,
-        settings.colors_file.clone(),
-        settings.settings_file.clone(),
-        settings,
+        settings.colors_file,
+        settings.settings_file,
     )
 }
 
@@ -156,7 +160,6 @@ fn doctor(settings: &Settings) -> Result<()> {
             bail!("required command `{command}` was not found in PATH");
         }
     }
-    delivery::any_key_pressed(settings).context("Hyprland's pressed-key API is unavailable")?;
-    println!("GTK layer shell, Hyprland's key-state API, and the desktop tools are ready");
+    println!("GTK layer shell and the desktop tools are ready");
     Ok(())
 }
