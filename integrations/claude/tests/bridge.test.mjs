@@ -6,6 +6,7 @@ import { TaskSnapshots } from '../hooks/tasks.js';
 import { NativeBridge, ComposerReadiness } from '../hooks/bridge.js';
 import { register } from '../hooks/register.js';
 import { cleanTitle, fallbackTitle } from '../hooks/titles.js';
+import { CONTINUE } from '../hooks/continuation.js';
 
 const id = 'a'.repeat(32);
 const commandId = 'b'.repeat(32);
@@ -265,6 +266,7 @@ test('documented rejection can restore startup window but not override interveni
 async function nativeHookHarness() {
   const hooks = [];
   const timers = new Map();
+  const pauses = [];
   const states = [];
   const waiters = [];
   const ready = deferred();
@@ -275,7 +277,10 @@ async function nativeHookHarness() {
   register((event, matcher, fn) => { hooks.push({ event, matcher: fn ? matcher : null, fn: fn ?? matcher }); });
   const $ = {
     session: { id: async () => 'session', cwd: async () => '/project' },
-    clock: { every: (ms, fn) => { timers.set(ms, fn); return { cancel: () => timers.delete(ms) }; } },
+    clock: {
+      every: (ms, fn) => { timers.set(ms, fn); return { cancel: () => timers.delete(ms) }; },
+      after: (ms, fn) => { const pause = { ms, fn, live: true }; pauses.push(pause); return { cancel: () => { pause.live = false; } }; },
+    },
     process: { spawn: async function* () {
       yield { stream: 'stdout', text: JSON.stringify({ v: 1, control_socket: '/private/control', identity: { provider: 'claude', pid: 123, process_start: '456', session_id: 'session' } }) + '\n' };
       await stopped.promise;
@@ -314,7 +319,7 @@ async function nativeHookHarness() {
   await invoke('session.start', { cwd: '/project', isInteractive: true, surface: 'terminal' }, async () => ({ cwd: '/project' }));
   await ready.promise;
   return {
-    $, invoke, states, settled, store,
+    $, invoke, states, settled, store, pauses,
     poll(command) { queued = command; timers.get(250)(); },
     stateWhere(matches) {
       if (states.length && matches(states.at(-1))) return Promise.resolve(states.at(-1));
@@ -340,6 +345,56 @@ test('root API-error completion restores idle and permits the next remote prompt
     harness.poll({ id: commandId, session_id: 'session', op: 'submit', text: 'try again', require_idle: true });
     assert.equal((await harness.settled.promise).status, 'accepted');
     assert.deepEqual(received, { text: 'try again', asUser: true });
+  } finally { await harness.close(); }
+});
+
+test('turns cut by transient API errors continue a few times, then stop', { timeout: 2000 }, async () => {
+  const harness = await nativeHookHarness();
+  try {
+    const submitted = [];
+    harness.$.prompt.submit = async args => { submitted.push(args); return { text: args.text }; };
+    const live = () => harness.pauses.filter(pause => pause.live);
+    const fail = async (error, turnId, stopFirst = true) => {
+      await harness.invoke('turn.start', { turnId, text: '' }, async () => ({ turnId }));
+      const stop = () => harness.invoke('classic.StopFailure', { hook_event_name: 'StopFailure', error }, async () => ({}));
+      if (stopFirst) await stop();
+      await harness.invoke('turn.complete', { turnId, reason: 'error', isAborted: false }, async () => ({ text: '' }));
+      if (!stopFirst) await stop();
+    };
+    const fire = () => { const [pause] = live(); pause.live = false; pause.fn(); return pause.ms; };
+    const continued = () => harness.invoke('prompt.submit',
+      { text: CONTINUE, origin: { kind: 'plugin', name: 'muxscope' }, wait: false }, async () => ({ text: CONTINUE }));
+
+    await fail('server_error', 't1');
+    assert.equal(fire(), 5_000);
+    assert.deepEqual(submitted, [{ text: CONTINUE }]);
+    await continued();
+    // The turn's completion may be heard before its error kind.
+    await fail('overloaded', 't2', false);
+    assert.equal(fire(), 30_000);
+    await continued();
+    await fail('server_error', 't3');
+    assert.equal(fire(), 120_000);
+    await continued();
+    await fail('server_error', 't4');
+    assert.equal(live().length, 0);
+    assert.equal(submitted.length, 3);
+
+    // After giving up, the next error tries again; the user's own prompt cancels the pause.
+    await fail('server_error', 't5');
+    assert.equal(live().length, 1);
+    await harness.invoke('prompt.submit', { text: 'mine', origin: { kind: 'user' }, wait: false }, async () => ({ text: 'mine' }));
+    assert.equal(live().length, 0);
+
+    // Other errors do not clear on their own.
+    await fail('authentication_failed', 't6');
+    assert.equal(live().length, 0);
+
+    // Activity during the pause wins over the continuation.
+    await fail('server_error', 't7');
+    await harness.invoke('turn.start', { turnId: 't8', text: '' }, async () => ({ turnId: 't8' }));
+    fire();
+    assert.equal(submitted.length, 3);
   } finally { await harness.close(); }
 });
 

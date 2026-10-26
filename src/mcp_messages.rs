@@ -73,6 +73,12 @@ struct Cursor {
     reminder_key: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     claude_final: Option<(String, u64)>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    failures: u8,
+}
+
+fn is_zero(count: &u8) -> bool {
+    *count == 0
 }
 
 const MAX_FINAL_TEXT_BYTES: usize = 1024 * 1024;
@@ -323,7 +329,9 @@ fn scan_history(
                 ts_ms,
                 key,
             })
-        } else if providers::is_final_record(provider, &value) {
+        } else if providers::is_final_record(provider, &value)
+            && !providers::is_transient_error(provider, &value)
+        {
             let context = providers::ParseContext {
                 line_start,
                 line_hash: key,
@@ -450,6 +458,7 @@ fn deferred_cursor(
         awaiting_user_since_ms: Some(since),
         reminder_key: None,
         claude_final: None,
+        failures: 0,
     })
 }
 
@@ -627,6 +636,7 @@ pub(crate) fn read(
         awaiting_user_since_ms: scan.awaiting_user_since_ms,
         reminder_key: scan.reminder_key,
         claude_final: scan.claude_final,
+        failures: scan.failures,
     })?;
     Ok(ReadResult {
         cursor,
@@ -1123,6 +1133,7 @@ struct Scan {
     awaiting_user_since_ms: Option<i64>,
     reminder_key: Option<String>,
     claude_final: Option<(String, u64)>,
+    failures: u8,
 }
 
 fn baseline(file: &mut File, len: u64, provider: Provider) -> Result<Scan> {
@@ -1135,6 +1146,7 @@ fn baseline(file: &mut File, len: u64, provider: Provider) -> Result<Scan> {
         awaiting_user_since_ms: None,
         reminder_key: baseline_reminder(file, len, provider)?,
         claude_final: None,
+        failures: 0,
     })
 }
 
@@ -1160,6 +1172,7 @@ fn scan(
         awaiting_user_since_ms: cursor.awaiting_user_since_ms,
         reminder_key: cursor.reminder_key.clone(),
         claude_final: cursor.claude_final.clone(),
+        failures: cursor.failures,
     };
     let mut text_bytes = 0;
     let mut image_bytes = 0;
@@ -1230,6 +1243,21 @@ fn scan(
             }
             result.offset += count as u64;
             continue;
+        }
+        if let Some(value) = &value {
+            if providers::is_transient_error(provider, value) {
+                if result.failures < providers::claude::MAX_CONTINUATIONS {
+                    // The agent's turn is being continued; only the last try's error is shown.
+                    result.failures += 1;
+                    result.offset += count as u64;
+                    continue;
+                }
+                result.failures = 0;
+            } else if providers::is_user_input(provider, value)
+                || providers::is_final_record(provider, value)
+            {
+                result.failures = 0;
+            }
         }
         if let Some(value) = &value
             && providers::is_tool_result(provider, value)
@@ -1833,6 +1861,94 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn claude_transient_errors_wait_for_the_last_continuation() {
+        let dir = tempfile::tempdir().unwrap();
+        let (path, mut file) = claude_file(dir.path());
+        let error = |id: &str| {
+            let mut record = claude_record(
+                dir.path(),
+                id,
+                "assistant",
+                "stop_sequence",
+                json!([{"type":"text","text":format!("API Error: {id}")}]),
+            );
+            record["isApiErrorMessage"] = json!(true);
+            record["error"] = json!("server_error");
+            record["message"]["model"] = json!("<synthetic>");
+            record
+        };
+        let continuation = |id: &str| {
+            let mut record = claude_record(dir.path(), id, "user", "", json!("Continue"));
+            record["origin"] = json!({"kind":"plugin","name":"muxscope"});
+            record
+        };
+        let answer = |id: &str| {
+            claude_record(
+                dir.path(),
+                id,
+                "assistant",
+                "end_turn",
+                json!([{"type":"text","text":id}]),
+            )
+        };
+        // The continued turn stays open for progress until its answer.
+        assert!(matches!(
+            providers::turn_event(Provider::Claude, &error("e0"), 0),
+            providers::TurnEvent::None
+        ));
+        let base = read("claude", CLAUDE_SESSION, "conversation", Some(&path), None).unwrap();
+        let mut cursor = base.cursor;
+        let mut texts = |records: Vec<Value>| {
+            for record in records {
+                writeln!(file, "{record}").unwrap();
+            }
+            let result = read(
+                "claude",
+                CLAUDE_SESSION,
+                "conversation",
+                Some(&path),
+                Some(&cursor),
+            )
+            .unwrap();
+            cursor = result.cursor;
+            result
+                .messages
+                .into_iter()
+                .map(|message| message.text)
+                .collect::<Vec<_>>()
+        };
+        // Errors the mod continues past stay hidden, across cursors.
+        assert!(texts(vec![error("e1"), continuation("c1")]).is_empty());
+        assert_eq!(
+            texts(vec![error("e2"), continuation("c2"), answer("done")]),
+            ["done"]
+        );
+        // The count restarts after an answer; the error after the last try is shown.
+        let records = vec![
+            error("e3"),
+            continuation("c3"),
+            error("e4"),
+            continuation("c4"),
+            error("e5"),
+            continuation("c5"),
+            error("e6"),
+        ];
+        assert_eq!(texts(records), ["API Error: e6"]);
+        // The owner's own prompt restarts it too.
+        let prompt = claude_record(dir.path(), "owner", "user", "", json!("again"));
+        assert!(texts(vec![error("e7"), prompt, error("e8")]).is_empty());
+
+        let history = history("claude", CLAUDE_SESSION, Some(&path), 50, false)
+            .unwrap()
+            .unwrap();
+        let texts = history
+            .iter()
+            .map(|entry| entry.text.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(texts, ["PRIVATE_INPUT", "done", "again"]);
     }
 
     #[test]

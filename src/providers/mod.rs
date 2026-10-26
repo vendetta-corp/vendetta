@@ -318,6 +318,11 @@ pub(crate) fn is_user_input(provider: Provider, value: &Value) -> bool {
     }
 }
 
+/// An API error the agent's turn may be continued past; shown only after the last try.
+pub(crate) fn is_transient_error(provider: Provider, value: &Value) -> bool {
+    provider == Provider::Claude && claude::transient_error(value)
+}
+
 /// The content of the user record that may carry a scheduled-reminder key.
 pub(crate) fn reminder_content(provider: Provider, value: &Value) -> Option<&Value> {
     match provider {
