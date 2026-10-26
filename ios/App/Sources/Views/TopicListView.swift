@@ -3,6 +3,8 @@ import SwiftUI
 
 struct TopicListView: View {
     @Environment(AppModel.self) private var model
+    // A context menu preview does not inherit the environment.
+    @Environment(AudioPlayback.self) private var playback
     @State private var query = ""
     @State private var scope = SearchScope.all
     @AppStorage("homeTab") private var tab = HomeTab.chats
@@ -101,7 +103,7 @@ struct TopicListView: View {
                 .contextMenu {
                     QuickActions(topic: master.id, state: master.state)
                 } preview: {
-                    ChatPreview(topic: master.id).environment(model)
+                    ChatPreview(topic: master.id).environment(model).environment(playback)
                 }
                 .listRowBackground(
                     LinearGradient(
@@ -420,6 +422,7 @@ struct DraftPreview: View {
 /// A chat in a list: opens it; swipe left to delete, stop, or pin, right to mark read.
 struct ChatListRow: View {
     @Environment(AppModel.self) private var model
+    @Environment(AudioPlayback.self) private var playback
     var topic: Topic
     var title: String
     var stop: (Topic) -> Void
@@ -467,7 +470,7 @@ struct ChatListRow: View {
             }
             Button(role: .destructive) { deleting = true } label: { Label("Delete Agent…", systemImage: "trash") }
         } preview: {
-            ChatPreview(topic: topic.id).environment(model)
+            ChatPreview(topic: topic.id).environment(model).environment(playback)
         }
         .confirmationDialog("Delete \(title)?", isPresented: $deleting, titleVisibility: .visible) {
             Button("Ask to Delete", role: .destructive) {
