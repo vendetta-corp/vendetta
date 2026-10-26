@@ -218,7 +218,7 @@ stay live and searchable. `?` shows the legend.
 | + / - / Space | Expand all / collapse all / toggle branch |
 | O / r | Cycle sort / reverse |
 | t / T / Ctrl+t | Tag row / tag visible / clear tags |
-| x / X | Close selected / tagged (type `yes`); on an exited row, delete it from history |
+| x / X | Close selected / tagged after a confirmation listing everything affected; on an exited row, delete it from history |
 | R | Rename session, tab, or pane title |
 | b | Open tmux's native chooser |
 | Alt+Shift+A | Select the Master agent |

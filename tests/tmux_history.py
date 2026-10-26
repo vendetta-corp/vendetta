@@ -385,8 +385,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
             return location[1]
 
         def confirm_deletion():
-            wait_for(lambda: "Delete selection" in screen(), "missing explicit deletion confirmation")
-            text("yes")
+            wait_for(lambda: "Enter delete" in screen(), "missing explicit deletion confirmation")
             key("Enter")
 
         def lifecycle_key(kind, *values):
@@ -477,7 +476,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         key("g")
         key("x")
         assert current() == live_before and pane_ids() == panes_before
-        wait_for(lambda: "Type yes" in screen(), "tree x lost its close confirmation")
+        wait_for(lambda: "Enter delete" in screen(), "tree x lost its close confirmation")
         key("Escape")
         key("q")
         print("PASS configurable x, live history guards, and preserved tree close confirmation")
@@ -915,11 +914,18 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         assert {owned, sibling, replacement} <= pane_ids(), "stale confirmation killed a selected or replacement pane"
         assert not any(item["entry"]["session_id"].startswith("local-deletion-") for item in deletion_receipts())
         tmux("kill-pane", "-t", replacement)
-        # Refresh selection and explicitly accept the same tagged scope anew.
+        # Refresh selection and explicitly accept the same tagged scope anew,
+        # once the chooser has seen the replacement close.
         key("Home")
         key("t")
-        key("X")
-        wait_for(lambda: "topic 779" in screen(), "fresh tagged confirmation did not load")
+        for _ in range(40):
+            key("X")
+            shown = wait_for(lambda: s if "topic 779" in (s := screen()) else None,
+                             "fresh tagged confirmation did not load")
+            if shown.count("✕ ") == 2:
+                break
+            key("Escape")
+            time.sleep(0.25)
         confirm_deletion()
         wait_for(lambda: not ({owned, sibling} & pane_ids()), "confirmed tagged session did not close")
         assert survivors <= pane_ids(), "tagged deletion removed unselected panes"

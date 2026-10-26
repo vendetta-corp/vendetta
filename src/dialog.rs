@@ -34,6 +34,17 @@ pub fn provider_name(provider: muxscope_protocol::Provider) -> &'static str {
 /// Draws a bordered modal of at most `width` × `height` centered in the screen
 /// and returns its padded inner area. Small terminals get the whole screen.
 pub fn modal(frame: &mut Frame, title: &str, width: u16, height: u16) -> Rect {
+    modal_colored(frame, title, width, height, BLUE)
+}
+
+/// A modal whose frame and title use `color`, such as red for destructive questions.
+pub fn modal_colored(
+    frame: &mut Frame,
+    title: &str,
+    width: u16,
+    height: u16,
+    color: Color,
+) -> Rect {
     let area = frame.area();
     let width = width.min(area.width);
     let height = height.min(area.height);
@@ -46,10 +57,10 @@ pub fn modal(frame: &mut Frame, title: &str, width: u16, height: u16) -> Rect {
     frame.render_widget(Clear, rect);
     let block = Block::bordered()
         .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(BLUE))
+        .border_style(Style::default().fg(color))
         .title(Line::styled(
             format!(" {title} "),
-            Style::default().fg(BLUE).bold(),
+            Style::default().fg(color).bold(),
         ))
         .style(Style::default().bg(BG).fg(FG));
     let inner = block.inner(rect);

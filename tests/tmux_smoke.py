@@ -325,7 +325,7 @@ jump_digits = '1234567890'
         key("Right")
         assert "editor" in screen()
         key("x")
-        assert "Type yes" in screen()
+        assert "Enter delete" in screen()
         key("Escape")
         assert tmux("has-session", "-t", "alpha") == ""
         key("q")
