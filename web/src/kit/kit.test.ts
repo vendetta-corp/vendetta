@@ -112,6 +112,13 @@ describe("chat state", () => {
     expect(preview(chat.find(state, "t1", "300")!)).toBe("Voice: Fix the cache");
     expect(chat.search(state, "cache").map((h) => h.message.id)).toEqual(["300"]);
     expect(chat.search(state, "cache", { topic: "t3" })).toEqual([]);
+    // The agent's transcript records the voice note as its transcription: one bubble, not two.
+    state = step(state, { type: "message", seq: 8, message: { id: "400", topic: "t1", from: "owner", ts: 4001, text: "Fix the cache ", history: true } });
+    expect(chat.find(state, "t1", "400")).toBeUndefined();
+    state = step(state, { type: "message", seq: 9, message: { id: "500", topic: "t1", from: "owner", ts: 5000, text: "Ship it", history: true } });
+    state = step(state, { type: "edit", seq: 10, message: { id: "310", topic: "t1", from: "owner", ts: 4990, kind: "voice", text: "", blob: { id: "b2", mime: "audio/mp4", size: 3 }, transcript: "Ship it" } });
+    expect(chat.find(state, "t1", "500")).toBeUndefined();
+    expect(chat.find(state, "t1", "310")).toBeDefined();
   });
 
   it("drops provider terminal markers from titles", () => {
