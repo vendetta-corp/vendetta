@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Control an owned agent in a plain terminal, with no tmux server running."""
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -9,6 +10,8 @@ import subprocess
 import sys
 import tempfile
 import time
+
+import owned_worker
 
 
 BINARY = Path(__file__).resolve().parents[1] / 'target/release/muxscope'
@@ -138,6 +141,7 @@ def main():
         launcher.write_text(LAUNCHER)
         pid = None
         rpc = None
+        stack = contextlib.ExitStack()
         try:
             subprocess.run([sys.executable, str(launcher), str(hooks), str(ready), str(received)],
                            cwd=workdir, env=env, check=True, timeout=10)
@@ -164,7 +168,12 @@ def main():
             print('PASS terminal input, capture, and interrupt reject without a host')
 
             # The chooser renders in an owned tmux used only as a screen; its
-            # own --socket names a server that is not running.
+            # own --socket names a server that is not running. It lists agents
+            # through an owned worker for that socket, which starts no server.
+            worker_config = temp / 'worker.toml'
+            # The worker launches with the same settings as the chooser, as one config does.
+            worker_config.write_text(config.read_text() + f'[master]\nsocket = {socket!r}\n')
+            stack.enter_context(owned_worker.worker(BINARY, socket, worker_config, env, temp / 'worker.log'))
             screen = ['tmux', '-S', str(temp / 'screen.sock')]
             subprocess.run([*screen, '-f', '/dev/null', 'new-session', '-d', '-x', '160', '-y', '40', '-e',
                             f'XDG_STATE_HOME={state}', '-e', f'PATH={env["PATH"]}',
@@ -186,7 +195,7 @@ def main():
             wait_for(lambda: 'plain-project · new terminal window' in capture(),
                      'new-agent dialog did not target a terminal:\n' + capture())
             subprocess.run([*screen, 'send-keys', '-t', '=0:', 'Enter'], env=env, check=True)
-            wait_for(lambda: 'Launch now?' in capture(), 'launch review missing:\n' + capture())
+            wait_for(lambda: 'Launch this agent?' in capture(), 'launch review missing:\n' + capture())
             subprocess.run([*screen, 'send-keys', '-t', '=0:', 'Enter'], env=env, check=True)
             record = json.loads(wait_for(lambda: terminal_log.exists() and terminal_log.read_text(),
                                          'chooser launch did not start a terminal:\n' + capture()))
@@ -217,6 +226,7 @@ def main():
             pid = None
             print('PASS close_agent stops the exact process without a host')
         finally:
+            stack.close()
             if rpc is not None:
                 rpc.close()
             if pid is not None:

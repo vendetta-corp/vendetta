@@ -340,6 +340,9 @@ Claude launch changes also run `python3 tests/claude_trust.py`, which launches r
 Claude Code into fresh folders with an isolated config and synthetic loopback model.
 Tab label changes also run `python3 tests/tmux_tabs.py`, which checks the rendered
 status bar on isolated servers without requiring a desktop.
+Chooser tests run an owned worker (`tests/owned_worker.py`) on their isolated
+state, since the chooser gets agents and history and acts through it; give the
+worker a config whose `[master] socket` names the test's server.
 The tests use isolated servers. For a live integration check, install the current
 binary, then run `python3 tests/tmux_live.py`; add `--kitty` for graphics checks.
 The live popup binding launches the installed binary even when the test's

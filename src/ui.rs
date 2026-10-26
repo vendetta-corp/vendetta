@@ -1,5 +1,5 @@
 use crate::{
-    codex::{Discovered, Monitor, State},
+    codex::{Discovered, State},
     config::{Config, Expand, Focus, Sort, View},
     graphics::{IconRenderer, LargeIcon},
     icons::{Icon, IconSet},
@@ -2856,7 +2856,7 @@ impl App {
                 let legend = format!("Displayed hints {hint_action} a row; {} opens it.\n{hint_origin}.\nPreview terminal input inspects agents without leaving the project.\nOpening an agent switches to its exact tmux target; return with tmux switch-client -l.\nMouse: click selects; wheel scrolls the list or preview.\n\n{} green: running   {} yellow: waiting   {} red: approval\n{} blue: idle       {} gray: unknown\n{} purple: Codex    {} teal: pi (omp)\n{} peach: Claude    {} white: OpenCode\n{} blue: Gemini     {} green: Aider\n\n{} or {} returns.", self.config.keys.label(Action::Confirm),
                 self.icons.get(Icon::Running), self.icons.get(Icon::Input), self.icons.get(Icon::Approval), self.icons.get(Icon::Idle), self.icons.get(Icon::Unknown), self.icons.provider(Provider::Codex).0, self.icons.provider(Provider::Omp).0, self.icons.provider(Provider::Claude).0, self.icons.provider(Provider::OpenCode).0, self.icons.provider(Provider::Gemini).0, self.icons.provider(Provider::Aider).0, self.config.keys.label(Action::Help), self.config.keys.label(Action::Cancel));
                 let help = self.help_text(frame.area(), &legend);
-                self.overlay(frame, "Keys", help, 112);
+                self.overlay(frame, "Keys", help, 140);
             }
             Mode::Jump { input, .. } => self.overlay(frame, "Jump", format!("Type the hint beside a visible row: {input}█\n{hint_origin}\n{hint_result} · {} opens · {} cancels", self.config.keys.label(Action::Confirm), self.config.keys.label(Action::Cancel)), 78),
             Mode::Rename(input) => self.overlay(frame, "Rename", format!("{input}█\n{} saves · {} cancels", self.config.keys.label(Action::Confirm), self.config.keys.label(Action::Cancel)), 78),
@@ -2924,7 +2924,7 @@ impl App {
 
     /// Shortcuts grouped by purpose, in two columns when there is room, then the legend.
     fn help_text(&self, area: Rect, legend: &str) -> Text<'static> {
-        let inner = usize::from(self.overlay_width(area, 112).saturating_sub(4));
+        let inner = usize::from(self.overlay_width(area, 140).saturating_sub(4));
         let sections = self.config.keys.sections();
         let key_width = sections
             .iter()
@@ -3070,6 +3070,30 @@ impl std::task::Wake for UiWake {
     fn wake(self: std::sync::Arc<Self>) {
         let _ = self.0.try_send(());
     }
+}
+
+/// Puts each agent the worker listed into the tmux panes that show it, and
+/// returns those outside every pane.
+fn place_agents(panes: &mut [Pane], listed: &[serde_json::Value]) -> Vec<Discovered> {
+    let mut unplaced = Vec::new();
+    for value in listed {
+        let Ok(agent) = serde_json::from_value::<crate::codex::Agent>(value.clone()) else {
+            continue;
+        };
+        let pane = value["pane"].as_str().unwrap_or_default();
+        if pane.is_empty() {
+            unplaced.push(Discovered::listed(agent));
+            continue;
+        }
+        let server = value["server_key"].as_str().unwrap_or_default();
+        for target in panes
+            .iter_mut()
+            .filter(|target| target.id == pane && target.server == server)
+        {
+            target.agents.push(agent.clone());
+        }
+    }
+    unplaced
 }
 
 /// Schedules, the worker's state, and recent runs, as the worker sees them.
@@ -3249,8 +3273,57 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
     let worker_tmux = tmux.clone();
     let history_config = config.history.clone();
     std::thread::spawn(move || {
-        let mut monitor = Monitor::default();
+        // tmux gives the pane tree for navigation; the worker gives the agents
+        // in it and their history, reread when it reports a change.
+        let mut watcher: Option<crate::server::Server> = None;
+        let mut listed: Vec<serde_json::Value> = Vec::new();
+        let mut history = Vec::new();
+        let mut read_at: Option<Instant> = None;
         loop {
+            let worker = (|| -> Result<()> {
+                if watcher.as_ref().is_none_or(crate::server::Server::closed) {
+                    watcher = Some(crate::server::watch(
+                        &worker_tmux.socket,
+                        &[
+                            muxscope_protocol::Topic::Agents,
+                            muxscope_protocol::Topic::History,
+                            muxscope_protocol::Topic::Resync,
+                        ],
+                    )?);
+                    read_at = None;
+                }
+                let connection = watcher.as_ref().context("No worker connection")?;
+                let mut changed = false;
+                while connection.next_event(Duration::ZERO)?.is_some() {
+                    changed = true;
+                }
+                if changed || read_at.is_none_or(|at| at.elapsed() >= Duration::from_secs(10)) {
+                    let agents = connection.call("list_agents", serde_json::json!({}))?;
+                    let entries = connection.call(
+                        "list_history",
+                        serde_json::json!({"limit": history_config.max_entries}),
+                    )?;
+                    listed = agents["agents"].as_array().cloned().unwrap_or_default();
+                    history = entries["entries"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|value| {
+                            let mut entry: crate::history::Entry =
+                                serde_json::from_value(value.clone()).ok()?;
+                            // Whether it exited is the worker's observation, not stored.
+                            entry.exited = value["exited"] == true;
+                            Some(entry)
+                        })
+                        .collect();
+                    read_at = Some(Instant::now());
+                }
+                Ok(())
+            })();
+            if worker.is_err() {
+                // Keep the last agents and history; the header names the problem.
+                watcher = None;
+            }
             let server = worker_tmux.server_key().unwrap_or_default();
             let result = worker_tmux
                 .panes()
@@ -3260,11 +3333,8 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                         !server.is_empty() && server == current,
                         "The tmux server changed while refreshing; waiting for a fresh snapshot."
                     );
-                    let unplaced = monitor.refresh(&mut panes);
-                    worker_tmux.observe_master_start(&server, &panes);
-                    let history =
-                        crate::history::refresh(&panes, &unplaced, history_config.max_entries);
-                    Ok((panes, unplaced, history, server))
+                    let unplaced = place_agents(&mut panes, &listed);
+                    Ok((panes, unplaced, history.clone(), server))
                 })
                 .map_err(|e| e.to_string());
             let schedules_observed_at = Instant::now();

@@ -7,6 +7,8 @@ import subprocess
 import tempfile
 import time
 
+import owned_worker
+
 BINARY = Path(__file__).resolve().parents[1] / 'target/release/muxscope'
 SERVER = f'muxscope-providers-{os.getpid()}'
 ENV = {**os.environ, 'TERM': 'xterm-256color'}
@@ -43,7 +45,7 @@ while True:
 ''')
     providers = ('codex', 'omp', 'claude', 'opencode', 'gemini', 'aider')
     panes = {}
-    tab_command = worker = None
+    tab_command = worker = listing = None
     try:
         for provider in providers:
             args = ('-f', '/dev/null', 'new-session', '-d', '-s', 'providers', '-x', '160', '-y', '45') if not panes else ('new-window', '-d', '-t', 'providers:')
@@ -104,6 +106,11 @@ while True:
         tmux('kill-pane', '-t', ordinary_pane)
         print('PASS runtime entry point detection and prompt-argument false-positive exclusion')
 
+        # The chooser lists agents through an owned worker for this server.
+        chooser_worker = temp / 'chooser-worker.toml'
+        chooser_worker.write_text(f'[master]\nsocket = "{socket}"\n')
+        listing = owned_worker.worker(BINARY, socket, chooser_worker, ENV, temp / 'chooser-worker.log')
+        listing.__enter__()
         chooser = tmux('new-window', '-d', '-t', 'providers:', '-n', 'chooser', '-P', '-F', '#{pane_id}', *base)
 
         def screen():
@@ -118,6 +125,8 @@ while True:
         print('PASS provider filter cycle in rendered tree and history')
         tmux('send-keys', '-t', chooser, 'q')
         wait_for(lambda: chooser not in tmux('list-panes', '-a', '-F', '#{pane_id}').splitlines(), 'chooser did not close')
+        listing.__exit__(None, None, None)
+        listing = None
 
         with config.open('a') as handle:
             handle.write(f'[master]\nsocket = "{socket}"\n[plugins.tabs]\n')
@@ -134,6 +143,8 @@ while True:
         wait_for(lambda: not tmux('display-message', '-p', '-t', panes['claude'], '#{@muxscope-tab-label}'), 'stale Claude tab label')
         print('PASS all new provider tab badges and closed-process cleanup')
     finally:
+        if listing:
+            listing.__exit__(None, None, None)
         if tab_command:
             subprocess.run([*tab_command, 'stop'], env=ENV, capture_output=True, timeout=5)
         if worker:

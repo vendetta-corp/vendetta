@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Actual M-A routing to the Master agent on an isolated server with two attached clients."""
+import contextlib
 import fcntl
 import os
 from pathlib import Path
@@ -11,6 +12,8 @@ import subprocess
 import tempfile
 import termios
 import time
+
+import owned_worker
 
 ROOT = Path(__file__).resolve().parents[1]
 BINARY = ROOT / "target/release/muxscope"
@@ -74,6 +77,7 @@ def send(fd, value):
     drain()
 
 
+stack = contextlib.ExitStack()
 with tempfile.TemporaryDirectory(prefix="muxscope-master-focus-") as temporary:
     temp = Path(temporary)
     # Keep history and runtime files independent of the user's chooser state.
@@ -94,6 +98,10 @@ with tempfile.TemporaryDirectory(prefix="muxscope-master-focus-") as temporary:
         target = tmux("new-window", "-d", "-t", "=z-custom-master:", "-n", "Master agent",
                       "-P", "-F", "#{pane_id}", f"python3 {shlex.quote(str(agent))}")
         socket = tmux("display-message", "-p", "#{socket_path}")
+        # The chooser finds agents through an owned worker serving this server.
+        worker_config = temp / "worker.toml"
+        worker_config.write_text(f'[master]\nproject = "z-custom-master"\nsocket = {socket!r}\n')
+        stack.enter_context(owned_worker.worker(BINARY, socket, worker_config, ENV, temp / "worker.log"))
         first_fd, first_client, wire = attach("alpha")
         _, second_client, _ = attach("other-client")
         other_before = current(second_client)
@@ -234,6 +242,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-master-focus-") as temporary:
         assert current(first_client) == before and current(second_client) == other_before
         print("PASS absent Master fails without launch or client mutation")
     finally:
+        stack.close()
         subprocess.run(["tmux", "-L", SERVER, "kill-server"], env=ENV, capture_output=True)
         for fd, slave, process, _ in clients:
             process.wait(timeout=5)
