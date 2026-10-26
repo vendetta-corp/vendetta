@@ -132,7 +132,7 @@ struct ScheduleRow: View {
 
     @ViewBuilder
     private var details: some View {
-        if let next = schedule.nextRun(after: Date()) {
+        if let next = schedule.nextRun {
             Label(ScheduleText.when(next), systemImage: "clock").foregroundStyle(.secondary)
         }
         if let outcome = schedule.lastOutcome {
@@ -156,7 +156,7 @@ enum ScheduleText {
     static func timing(_ schedule: Schedule) -> String {
         if let cron = schedule.cron {
             let zone = schedule.timezone.map { " (\($0))" } ?? " (UTC)"
-            return (Cron.describe(cron) ?? "Cron \(cron)") + zone
+            return (schedule.description ?? "Cron \(cron)") + zone
         }
         if let once = schedule.once { return "Once, \(when(once))" }
         return schedule.at ?? ""
@@ -296,7 +296,7 @@ struct ScheduleDetailView: View {
             Section("When") {
                 InfoRow("Timing", ScheduleText.timing(schedule))
                 if let cron = schedule.cron { InfoRow("Cron", cron, monospaced: true) }
-                if let next = schedule.nextRun(after: Date()) {
+                if let next = schedule.nextRun {
                     InfoRow("Next Run", ScheduleText.when(next))
                 } else if schedule.consumed {
                     InfoRow("Next Run", "Already ran")
@@ -463,6 +463,8 @@ struct ScheduleEditor: View {
     @State private var tmuxSession = ""
     @State private var prompt = ""
     @State private var saving = false
+    /// The scheduler's reading of the draft's cron and zone.
+    @State private var preview: Result<TimingPreview, AppModel.PreviewProblem>?
 
     /// While recovery is needed, only timing and prompt may change.
     private var pinned: Bool { original?.recoveryNeeded == true }
@@ -488,6 +490,7 @@ struct ScheduleEditor: View {
                         .accessibilityIdentifier("schedule-prompt")
                 }
             }
+            .task(id: "\(once) \(builtCron) \(timezone)") { await checkTiming() }
             .navigationTitle(original == nil ? "New Schedule" : "Edit Schedule")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -544,7 +547,7 @@ struct ScheduleEditor: View {
         } footer: {
             if let problem = timingProblem {
                 Text(problem).foregroundStyle(.red)
-            } else if let next = draft.nextRun(after: Date()), !once {
+            } else if !once, case .success(let preview) = preview, let next = preview.next {
                 Text("Next run: \(ScheduleText.when(next)). Missed runs while the scheduler is stopped are skipped.")
             } else if once {
                 Text("Runs once. If the scheduler is stopped then, it runs once when it starts.")
@@ -649,10 +652,23 @@ struct ScheduleEditor: View {
 
     private var timingProblem: String? {
         if once { return nil }
-        if Cron(builtCron) == nil { return "Use five numeric fields: minute hour day month weekday." }
-        let zone = timezone.trimmingCharacters(in: .whitespaces)
-        if !zone.isEmpty && TimeZone(identifier: zone) == nil { return "Unknown time zone." }
+        if case .failure(let problem) = preview { return problem.message }
         return nil
+    }
+
+    /// Asks the scheduler about the draft's cron and zone as they are typed.
+    private func checkTiming() async {
+        guard !once else {
+            preview = nil
+            return
+        }
+        try? await Task.sleep(for: .milliseconds(250))
+        guard !Task.isCancelled else { return }
+        var args: [String: JSON] = ["cron": .string(builtCron)]
+        let zone = timezone.trimmingCharacters(in: .whitespaces)
+        if !zone.isEmpty { args["timezone"] = .string(zone) }
+        let result = await model.previewSchedule(.object(args))
+        if !Task.isCancelled { preview = result }
     }
 
     private var problem: String? {

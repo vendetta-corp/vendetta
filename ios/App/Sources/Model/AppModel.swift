@@ -147,7 +147,6 @@ final class AppModel {
         self.blobs = blobs
         state = persistence.load() ?? ChatState()
         speaker.narrate = { [weak self] text in await self?.narrate(text) }
-        speaker.serverRewrites = { [weak self] in self?.state.narrationRewrite ?? false }
         if let credentials = keychain.load() {
             server = credentials.server
             hasCredentials = true
@@ -333,7 +332,9 @@ final class AppModel {
 
     var isOnline: Bool { link == .online }
 
-    func send(text: String, topic: String?, replyTo: String? = nil, attachments: [OutgoingAttachment] = []) {
+    func send(
+        text: String, topic: String?, replyTo: String? = nil, attachments: [OutgoingAttachment] = [], mentions: JSON = []
+    ) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty || !attachments.isEmpty else { return }
         let clientId = UUID().uuidString
@@ -358,6 +359,7 @@ final class AppModel {
             "type": "send", "client_id": .string(clientId), "topic": topic.map(JSON.string) ?? .null,
         ]
         if !trimmed.isEmpty { frame["text"] = .string(trimmed) }
+        if mentions != [] { frame["mentions"] = mentions }
         if let replyTo { frame["reply_to"] = .string(replyTo) }
         if !attachments.isEmpty {
             frame["attachments"] = .array(
@@ -675,21 +677,20 @@ final class AppModel {
     }
 
     /// Agents and open tasks the message box can @mention. History supplies
-    /// each chat's conversation key, so agents can find it with Muxscope's tools.
+    /// each chat's provider.
     func mentions() -> [Mention] {
         let tree = state.tree(filter: "")
         let entries = Dictionary(history.compactMap { entry in entry.topic.map { ($0, entry) } }, uniquingKeysWith: { first, _ in first })
         var found: [Mention] = []
         if let master = tree.master {
             let entry = entries[master.id]
-            found.append(.agent(topic: master.id, name: "Master", project: nil, provider: entry?.provider, conversationKey: entry?.conversationKey))
+            found.append(.agent(topic: master.id, name: "Master", project: nil, provider: entry?.provider))
         }
         for section in tree.sections {
             for topic in section.topics {
                 let entry = entries[topic.id]
-                found.append(.agent(
-                    topic: topic.id, name: state.displayName(topic.id), project: section.title, provider: entry?.provider,
-                    conversationKey: entry?.conversationKey))
+                found.append(
+                    .agent(topic: topic.id, name: state.displayName(topic.id), project: section.title, provider: entry?.provider))
             }
         }
         found += (tasks?.tasks ?? []).filter { $0.status != .done && $0.status != .canceled }.map(Mention.task)
@@ -827,6 +828,19 @@ final class AppModel {
 
     /// A schedule change; the list is reread afterwards whatever happened.
     @discardableResult
+    /// Checks a draft's timing with the scheduler: its next run and cron in
+    /// words, or why it is invalid.
+    func previewSchedule(_ args: JSON) async -> Result<TimingPreview, PreviewProblem> {
+        switch await request("schedule", "preview", args, timeout: 10) {
+        case .done(let value): return .success(TimingPreview(json: value))
+        case .failed(let message), .uncertain(let message): return .failure(PreviewProblem(message: message))
+        }
+    }
+
+    struct PreviewProblem: Error, Equatable {
+        var message: String
+    }
+
     func changeSchedule(_ action: String, _ args: JSON, success: String? = nil) async -> RequestOutcome {
         let outcome = await request("schedule", action, args, timeout: action == "run" ? 200 : 45)
         switch outcome {
@@ -848,10 +862,13 @@ final class AppModel {
 
     /// One change to a chat's queue; the server's `queue` event updates the view.
     @discardableResult
-    func queue(_ action: String, topic: String, id: String? = nil, text: String? = nil, index: Int? = nil) async -> Bool {
+    func queue(
+        _ action: String, topic: String, id: String? = nil, text: String? = nil, index: Int? = nil, mentions: JSON = []
+    ) async -> Bool {
         var frame: [String: JSON] = ["type": "queue", "action": .string(action), "topic": .string(topic)]
         if let id { frame["id"] = .string(id) }
         if let text { frame["text"] = .string(text) }
+        if mentions != [] { frame["mentions"] = mentions }
         if let index { frame["index"] = .number(Double(index)) }
         switch await request(frame) {
         case .done:

@@ -64,6 +64,10 @@ public struct Schedule: Equatable, Sendable, Identifiable {
     /// A one-time schedule that already ran (or started to) never runs again
     /// unless its time is changed.
     public var consumed: Bool
+    /// When it next runs by itself, as the scheduler sees it.
+    public var nextRun: Date?
+    /// Its cron in words, for common patterns.
+    public var description: String?
 
     public init(
         id: String, cron: String? = nil, at: String? = nil, timezone: String? = nil, provider: String? = nil,
@@ -105,21 +109,11 @@ public struct Schedule: Equatable, Sendable, Identifiable {
                     occurrence: outcome["occurrence"].string ?? "")
             },
             consumed: schedule["at"].string != nil && record["last_claimed_at"].string == schedule["at"].string)
+        nextRun = record["next_run"].string.flatMap(HubTime.parse)
+        description = record["description"].string
     }
 
     public var once: Date? { at.flatMap(HubTime.parse) }
-
-    /// The next automatic run, if any.
-    public func nextRun(after now: Date) -> Date? {
-        guard enabled, !recoveryNeeded else { return nil }
-        if let cron {
-            let zone = timezone.flatMap { TimeZone(identifier: $0) } ?? TimeZone(identifier: "UTC")!
-            return Cron(cron)?.next(after: now, in: zone)
-        }
-        guard !consumed, let once else { return nil }
-        // An overdue one-off runs once when the worker next evaluates it.
-        return once
-    }
 
     /// The arguments for `create` and `update`, which replace every field.
     public var config: JSON {
@@ -197,125 +191,13 @@ public struct ScheduleRun: Equatable, Sendable, Identifiable {
     }
 }
 
-/// The scheduler's numeric five-field cron: `*`, lists, ranges, and steps.
-/// When both day fields are restricted, either may match; a field starting
-/// with `*` counts as unrestricted, as in Vixie cron and the scheduler.
-public struct Cron: Equatable, Sendable {
-    struct Field: Equatable, Sendable {
-        var values: Set<Int>
-        var wildcard: Bool
+/// A draft's timing as the scheduler reads it: its next run and cron in words.
+public struct TimingPreview: Equatable, Sendable {
+    public var next: Date?
+    public var description: String?
 
-        init?(_ text: String, _ min: Int, _ max: Int, sunday: Bool = false) {
-            guard !text.isEmpty else { return nil }
-            values = []
-            for item in text.split(separator: ",", omittingEmptySubsequences: false) {
-                let parts = item.split(separator: "/", omittingEmptySubsequences: false)
-                guard parts.count <= 2 else { return nil }
-                let step = parts.count == 2 ? Field.number(parts[1]) : 1
-                guard let step, step > 0, step <= max - min + 1 else { return nil }
-                let range = parts[0]
-                let first: Int
-                let last: Int
-                if range == "*" {
-                    (first, last) = (min, max)
-                } else if let dash = range.firstIndex(of: "-") {
-                    guard let a = Field.number(range[..<dash]), let b = Field.number(range[range.index(after: dash)...])
-                    else { return nil }
-                    (first, last) = (a, b)
-                } else {
-                    guard let a = Field.number(range) else { return nil }
-                    (first, last) = (a, parts.count == 2 ? max : a)
-                }
-                guard first >= min, last <= max, first <= last else { return nil }
-                for value in stride(from: first, through: last, by: step) {
-                    values.insert(sunday && value == 7 ? 0 : value)
-                }
-            }
-            wildcard = text.hasPrefix("*")
-        }
-
-        static func number(_ text: Substring) -> Int? {
-            guard !text.isEmpty, text.allSatisfy(\.isASCII), text.allSatisfy(\.isNumber) else { return nil }
-            return Int(text)
-        }
-    }
-
-    let minute: Field
-    let hour: Field
-    let day: Field
-    let month: Field
-    let weekday: Field
-
-    public init?(_ text: String) {
-        let fields = text.split(whereSeparator: \.isWhitespace).map(String.init)
-        guard fields.count == 5, let minute = Field(fields[0], 0, 59), let hour = Field(fields[1], 0, 23),
-            let day = Field(fields[2], 1, 31), let month = Field(fields[3], 1, 12),
-            let weekday = Field(fields[4], 0, 7, sunday: true)
-        else { return nil }
-        (self.minute, self.hour, self.day, self.month, self.weekday) = (minute, hour, day, month, weekday)
-    }
-
-    func matchesDay(day: Int, weekday: Int) -> Bool {
-        let dom = self.day.values.contains(day)
-        let dow = self.weekday.values.contains(weekday)
-        return self.day.wildcard || self.weekday.wildcard ? dom && dow : dom || dow
-    }
-
-    /// The first run strictly after `now`, in local wall time of `zone`.
-    /// A wall time skipped by a daylight-saving jump runs just after the gap.
-    public func next(after now: Date, in zone: TimeZone) -> Date? {
-        let calendar = Calendar.gregorian(zone)
-        guard var dayStart = calendar.dateInterval(of: .day, for: now)?.start else { return nil }
-        // Leap-day schedules can wait years.
-        for _ in 0..<(366 * 8) {
-            let parts = calendar.dateComponents([.year, .month, .day, .weekday], from: dayStart)
-            if let month = parts.month, let day = parts.day, let weekday = parts.weekday,
-                self.month.values.contains(month), matchesDay(day: day, weekday: weekday - 1)
-            {
-                for hour in hour.values.sorted() {
-                    for minute in minute.values.sorted() {
-                        var wall = parts
-                        wall.hour = hour
-                        wall.minute = minute
-                        wall.weekday = nil
-                        if let date = calendar.date(from: wall), date > now { return date }
-                    }
-                }
-            }
-            guard let next = calendar.date(byAdding: .day, value: 1, to: dayStart) else { return nil }
-            dayStart = next
-        }
-        return nil
-    }
-
-    /// Plain words for common patterns; nil for anything else.
-    public static func describe(_ text: String) -> String? {
-        guard Cron(text) != nil else { return nil }
-        let f = text.split(whereSeparator: \.isWhitespace).map(String.init)
-        guard let minute = Int(f[0]) else {
-            if f[0] == "*" && f[1...].allSatisfy({ $0 == "*" }) { return "Every minute" }
-            if f[0].hasPrefix("*/"), f[1...].allSatisfy({ $0 == "*" }) { return "Every \(f[0].dropFirst(2)) minutes" }
-            return nil
-        }
-        if f[1] == "*" && f[2] == "*" && f[3] == "*" && f[4] == "*" {
-            return String(format: "Every hour at :%02d", minute)
-        }
-        guard let hour = Int(f[1]), f[3] == "*" else { return nil }
-        let time = String(format: "%02d:%02d", hour, minute)
-        switch (f[2], f[4]) {
-        case ("*", "*"): return "Every day at \(time)"
-        case ("*", "1-5"): return "Weekdays at \(time)"
-        case ("*", "0,6"), ("*", "6,0"), ("*", "6-7"): return "Weekends at \(time)"
-        case ("*", let days):
-            let names = Calendar.gregorian(.current).weekdaySymbols
-            let list = days.split(separator: ",").compactMap { Int($0) }
-            guard !list.isEmpty, list.count == days.split(separator: ",").count, list.allSatisfy({ (0...7).contains($0) })
-            else { return nil }
-            return "Every " + list.map { names[$0 % 7] }.joined(separator: ", ") + " at \(time)"
-        case (let day, "*"):
-            guard let day = Int(day) else { return nil }
-            return "Monthly on day \(day) at \(time)"
-        default: return nil
-        }
+    public init(json: JSON) {
+        next = json["next_run"].string.flatMap(HubTime.parse)
+        description = json["description"].string
     }
 }

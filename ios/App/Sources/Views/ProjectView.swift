@@ -28,12 +28,12 @@ struct ProjectView: View {
             .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
             if !live.isEmpty {
                 Section("Agents · \(live.count)") {
-                    ForEach(live) { ChatListRow(topic: $0, title: $0.title(in: project)) { stopping = $0 } }
+                    ForEach(live) { ChatListRow(topic: $0, title: $0.title) { stopping = $0 } }
                 }
             }
             if !exited.isEmpty {
                 Section("Exited · \(exited.count)") {
-                    ForEach(exited) { ChatListRow(topic: $0, title: $0.title(in: project)) { stopping = $0 } }
+                    ForEach(exited) { ChatListRow(topic: $0, title: $0.title) { stopping = $0 } }
                 }
             }
             if !resumable.isEmpty {

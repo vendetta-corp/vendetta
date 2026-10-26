@@ -35,7 +35,6 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
     /// Asks the server to read text aloud; nil when it has no voice service.
     @ObservationIgnored var narrate: ((String) async -> Data?)?
     /// The server rewrites replies for listening and wants them whole.
-    @ObservationIgnored var serverRewrites: () -> Bool = { false }
     @ObservationIgnored private let synthesizer = AVSpeechSynthesizer()
     @ObservationIgnored private var player: AVAudioPlayer?
     @ObservationIgnored private var timer: Timer?
@@ -61,12 +60,11 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
     /// Reads a message's response, without code, tables, or markup.
     @discardableResult
     func speak(_ message: Message) -> Bool {
-        let text = Speakable.text(message.text)
+        let text = message.spokenText
         guard !text.isEmpty else { return false }
-        // A rewriting server reads the reply whole, tables included; the
-        // phone's voice gets the cleaned-up text.
-        let whole = message.text.replacingOccurrences(of: "\u{2029}", with: "\n\n")
-        speak(id: message.id, topic: message.topic, text: text, server: serverRewrites() ? whole : text)
+        // The server reads the reply whole, or only its prose; the phone's voice reads the prose.
+        let whole = message.responses.map { $0.joined(separator: "\n\n") } ?? message.text
+        speak(id: message.id, topic: message.topic, text: text, server: whole)
         return true
     }
 

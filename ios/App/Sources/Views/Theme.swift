@@ -146,47 +146,9 @@ struct BubbleShape: Shape {
     }
 }
 
-/// The router's plan footer ("Todo — 1/3 done", then ✓ ▶ ○ items) as data.
-struct PlanSummary: Equatable {
-    enum Status: Equatable { case done, active, pending }
-
-    struct Item: Equatable, Identifiable {
-        var id: Int
-        var title: String
-        var status: Status
-    }
-
-    var title: String
-    var items: [Item]
-
-    var done: Int { items.filter { $0.status == .done }.count }
-
-    init?(_ text: String) {
-        var title: String?
-        var items: [Item] = []
-        for raw in text.split(whereSeparator: \.isNewline) {
-            let line = raw.trimmingCharacters(in: .whitespaces)
-            // Rules drawn with box or dash characters separate the plan from the text above.
-            if line.isEmpty || line.allSatisfy({ "─—–-_━=".contains($0) }) { continue }
-            let markers: [(String, Status)] = [("✓", .done), ("✔", .done), ("▶", .active), ("►", .active), ("○", .pending), ("◦", .pending), ("•", .pending)]
-            if let (marker, status) = markers.first(where: { line.hasPrefix($0.0) }) {
-                let item = line.dropFirst(marker.count).trimmingCharacters(in: .whitespaces)
-                items.append(Item(id: items.count, title: item, status: status))
-            } else if title == nil && items.isEmpty {
-                title = line
-            } else {
-                return nil
-            }
-        }
-        guard !items.isEmpty else { return nil }
-        self.title = title.map { $0.components(separatedBy: " — ").first ?? $0 } ?? "Plan"
-        self.items = items
-    }
-}
-
-/// A native checklist with progress for the plan footer.
+/// A native checklist with progress for the agent's todo list.
 struct PlanView: View {
-    var plan: PlanSummary
+    var plan: WirePlan
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -194,27 +156,35 @@ struct PlanView: View {
                 Label(plan.title, systemImage: "list.bullet.clipboard")
                     .font(.footnote.weight(.semibold))
                 Spacer()
-                Text("\(plan.done)/\(plan.items.count)")
+                Text("\(plan.done)/\(plan.total)")
                     .font(.footnote.monospacedDigit())
                     .foregroundStyle(.secondary)
             }
-            ProgressView(value: Double(plan.done), total: Double(max(plan.items.count, 1)))
+            ProgressView(value: Double(plan.done), total: Double(max(plan.total, 1)))
                 .tint(.green)
-            VStack(alignment: .leading, spacing: 6) {
-                ForEach(plan.items) { item in
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Group {
-                            switch item.status {
-                            case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-                            case .active: Image(systemName: "circle.dotted.circle.fill").foregroundStyle(.blue)
-                            case .pending: Image(systemName: "circle").foregroundStyle(.tertiary)
+            ForEach(Array(plan.phases.enumerated()), id: \.offset) { _, phase in
+                VStack(alignment: .leading, spacing: 6) {
+                    if plan.phases.count > 1 {
+                        Text(phase.name).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    }
+                    ForEach(Array(phase.items.enumerated()), id: \.offset) { _, item in
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Group {
+                                switch item.status {
+                                case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                                case .active: Image(systemName: "circle.dotted.circle.fill").foregroundStyle(.blue)
+                                case .pending: Image(systemName: "circle").foregroundStyle(.tertiary)
+                                case .blocked: Image(systemName: "exclamationmark.circle").foregroundStyle(.orange)
+                                case .abandoned: Image(systemName: "minus.circle").foregroundStyle(.tertiary)
+                                }
                             }
+                            .font(.footnote)
+                            let finished = item.status == .done || item.status == .abandoned
+                            Text(item.text)
+                                .font(.subheadline)
+                                .foregroundStyle(finished ? .secondary : .primary)
+                                .strikethrough(finished, color: .secondary)
                         }
-                        .font(.footnote)
-                        Text(item.title)
-                            .font(.subheadline)
-                            .foregroundStyle(item.status == .done ? .secondary : .primary)
-                            .strikethrough(item.status == .done, color: .secondary)
                     }
                 }
             }

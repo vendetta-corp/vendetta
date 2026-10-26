@@ -153,7 +153,7 @@ struct ChatView: View {
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
                     if running {
-                        WorkingBar(plan: status?.footer) {
+                        WorkingBar(status: status) {
                             if model.voiceMode?.topic != topic {
                                 ComposerModes(topic: topic, queueMode: $queueMode, compact: true)
                             }
@@ -361,13 +361,17 @@ struct ApprovalBanner: View {
 /// The agent's working state above the composer: one line with the plan's
 /// progress, expanding to the whole plan. The choice is remembered.
 struct WorkingBar<Accessory: View>: View {
-    var plan: Styled?
+    /// The running turn's status message, with its plan or footer.
+    var status: Message?
     /// Shown on the right of the line, such as the composer's modes.
     @ViewBuilder var accessory: Accessory
     @AppStorage("workingBarExpanded") private var expanded = false
 
     var body: some View {
-        let summary = plan.flatMap { PlanSummary($0.text) }
+        let summary = status?.plan
+        let footer = status?.footer
+        let plan = summary != nil || footer != nil ? status : nil
+        let items = summary?.phases.flatMap(\.items) ?? []
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
             Button {
@@ -379,14 +383,14 @@ struct WorkingBar<Accessory: View>: View {
                     // The words never break; the current step gives way first.
                     Text("Working").font(.subheadline.weight(.semibold)).foregroundStyle(.tint)
                         .fixedSize()
-                    if let summary, !summary.items.isEmpty {
-                        Text("\(summary.done)/\(summary.items.count)")
+                    if let summary, summary.total > 0 {
+                        Text("\(summary.done)/\(summary.total)")
                             .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
                             .fixedSize()
-                        if let current = summary.items.first(where: { $0.status == .active })
-                            ?? summary.items.first(where: { $0.status == .pending })
+                        if let current = items.first(where: { $0.status == .active })
+                            ?? items.first(where: { $0.status == .pending })
                         {
-                            Text(current.title).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                            Text(current.text).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                         }
                     }
                     Spacer(minLength: 0)
@@ -406,12 +410,12 @@ struct WorkingBar<Accessory: View>: View {
             .accessibilityIdentifier("working-bar")
             accessory
             }
-            if expanded, let plan {
+            if expanded, plan != nil {
                 ScrollView {
                     if let summary {
                         PlanView(plan: summary)
-                    } else {
-                        Text(styled(plan.text, bold: plan.bold)).font(.callout)
+                    } else if let footer {
+                        Text(styled(footer.text, bold: footer.bold)).font(.callout)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }

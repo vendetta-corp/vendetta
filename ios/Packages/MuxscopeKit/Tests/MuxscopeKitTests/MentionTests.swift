@@ -11,10 +11,8 @@ final class MentionTests: XCTestCase {
         XCTAssertNil(Mention.typing(in: "no mention"))
     }
 
-    func testInsertingAndExpandingReferences() {
-        let agent = Mention.agent(
-            topic: "t1", name: "Refactor", project: "xdealer", provider: "claude",
-            conversationKey: "muxscope:conversation:v1/6:claude/3:abc")
+    func testInsertingAndListingReferences() {
+        let agent = Mention.agent(topic: "t1", name: "Refactor", project: "xdealer", provider: "claude")
         let task = Mention.task(PersonalTask(id: "task_1", hash: "h", title: "Check leads", projectIds: ["xdealer"]))
         XCTAssertEqual(agent.detail, "xdealer · Claude")
         XCTAssertTrue(agent.matches("REF"))
@@ -24,10 +22,8 @@ final class MentionTests: XCTestCase {
         text = task.inserted(into: text + "about @che")
         XCTAssertEqual(text, "ask @Refactor about @Check leads ")
         XCTAssertEqual(
-            Mention.expand(text, mentions: [agent, task, agent]),
-            text + "\n\nMuxscope references:\n"
-                + "- @Refactor: Muxscope agent in project xdealer (claude), conversation_key muxscope:conversation:v1/6:claude/3:abc\n"
-                + "- @Check leads: personal hub task task_1 in project xdealer")
-        XCTAssertEqual(Mention.expand("ask nobody", mentions: [agent]), "ask nobody", "a removed mention adds nothing")
+            Mention.references(text, mentions: [agent, task, agent]),
+            [["kind": "agent", "id": "t1"], ["kind": "task", "id": "task_1"]])
+        XCTAssertEqual(Mention.references("ask nobody", mentions: [agent]), [], "a removed mention adds nothing")
     }
 }
