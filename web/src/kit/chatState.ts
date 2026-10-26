@@ -404,8 +404,13 @@ function updateLocal(state: ChatState, clientId: string, change: (m: Message) =>
   return state;
 }
 
+/** The agent's transcript records a voice note as the text it was transcribed to, so a voice note matches its transcription. */
 function sameContent(a: Message, b: Message): boolean {
-  return a.from === b.from && a.text.trim() === b.text.trim();
+  return a.from === b.from && spoken(a) === spoken(b);
+}
+
+function spoken(message: Message): string {
+  return (message.kind === "voice" ? (message.transcript ?? message.text) : message.text).trim();
 }
 
 function sortKey(message: Message): number {
