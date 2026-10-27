@@ -45,7 +45,7 @@ def drain():
 
 
 def screen():
-    return tmux("capture-pane", "-p", "-t", chooser)
+    return tmux("capture-pane", "-p", "-t", chooser).replace("\u00a0", " ")
 
 
 def key(*keys):

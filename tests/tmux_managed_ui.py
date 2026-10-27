@@ -63,7 +63,7 @@ def main():
             return subprocess.check_output(['tmux', '-S', socket, *args], env=env, text=True).strip()
 
         def screen():
-            return tmux('capture-pane', '-p', '-t', chooser)
+            return tmux('capture-pane', '-p', '-t', chooser).replace('\u00a0', ' ')
 
         def wait(check, description):
             deadline = time.monotonic() + 12

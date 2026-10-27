@@ -131,7 +131,7 @@ min_width = 60
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
         def screen():
-            return kitty('get-text', '--match', 'id:' + window)
+            return kitty('get-text', '--match', 'id:' + window).replace('\u00a0', ' ')
 
         def key(*keys, alternate=None):
             for value in keys:
