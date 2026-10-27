@@ -39,10 +39,43 @@ def physical_tmux(receipt):
 
 def cleanup_servers(socket, env):
     observed = OBSERVED_SERVERS.pop(socket, set())
+    panes = subprocess.run(['tmux', '-S', socket, 'list-panes', '-a', '-F', '#{pane_pid}'], env=env,
+                           capture_output=True, text=True, timeout=10).stdout.split()
+    processes = descendants(int(pid) for pid in panes if pid.isdigit())
     subprocess.run(['tmux', '-S', socket, 'kill-server'], env=env,
                    capture_output=True, timeout=10)
+    # Exiting agents still record their exit in the owned state directory;
+    # let them finish before the test removes it.
+    deadline = time.monotonic() + 10
+    while any(alive(pid) for pid in processes) and time.monotonic() < deadline:
+        time.sleep(0.05)
     assert all(server.rsplit(',', 3)[0] == socket for server in observed), \
         'Managed launch escaped the owned native server (unowned servers were not touched)'
+
+
+def descendants(roots):
+    """Every live process under `roots`, the roots included."""
+    children = {}
+    for stat in Path('/proc').glob('[0-9]*/stat'):
+        try:
+            parent = int(stat.read_text().rsplit(')', 1)[1].split()[1])
+        except (OSError, ValueError, IndexError):
+            continue
+        children.setdefault(parent, []).append(int(stat.parent.name))
+    found, pending = set(), list(roots)
+    while pending:
+        pid = pending.pop()
+        if pid not in found:
+            found.add(pid)
+            pending.extend(children.get(pid, []))
+    return found
+
+
+def alive(pid):
+    try:
+        return Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[0] != 'Z'
+    except (OSError, IndexError):
+        return False
 
 
 def assert_native_launch(launch, provider, arguments, *, native_args=None, native_env=None,
