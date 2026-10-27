@@ -1,7 +1,7 @@
 // One message in a chat: its bubble, media, question card, and actions.
 import { AlertCircle, Link, Loader2, Check, CheckCheck, CircleCheck, CircleX, Clock, Copy, CornerUpLeft, History, MoreHorizontal, RotateCw, ScrollText, Trash2, Volume2 } from "lucide-react";
 import { memo } from "react";
-import { type Blob, type Message, images, spoken } from "../kit/models";
+import { type Blob, type Message, images, isFinal, spoken } from "../kit/models";
 import { type Plan, questionCard } from "../kit/question";
 import { formatTime } from "../kit/time";
 import { store, useApp } from "../model/store";
@@ -229,7 +229,7 @@ export const MessageRow = memo(function MessageRow({
     bubble = imagesOnly ? (
       <div className="bubble bubble--bare">{content}</div>
     ) : (
-      <div className={cx("bubble", owner ? "bubble--owner" : "bubble--agent", message.format === "progress" && "bubble--progress", lastInRun && "has-tail", !firstInRun && "is-cont", highlighted && "is-found")}>{content}</div>
+      <div className={cx("bubble", owner ? "bubble--owner" : "bubble--agent", message.format === "progress" && "bubble--progress", isFinal(message) && "bubble--final", lastInRun && "has-tail", !firstInRun && "is-cont", highlighted && "is-found")}>{content}</div>
     );
   }
 

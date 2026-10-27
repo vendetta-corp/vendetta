@@ -147,6 +147,8 @@ export class AppStore {
   collapsedProjects: string[] = readLocal("collapsedProjects", []);
   /** Chats of exited agents show in the list too; searching always finds them. */
   showExited: boolean = readLocal("showExited", false);
+  /** What agents write between a prompt and the final reply folds into one row, in every chat. */
+  foldResponses: boolean = readLocal("foldResponses", false);
   pins: Pins = readLocal("pins", { projects: [], chats: [] });
   notificationsEnabled: boolean = readLocal("notifications", false);
   appearance: "system" | "light" | "dark" = readLocal("appearance", "system");
@@ -614,6 +616,12 @@ export class AppStore {
   setShowExited(value: boolean) {
     this.showExited = value;
     writeLocal("showExited", value);
+    this.changed();
+  }
+
+  setFoldResponses(value: boolean) {
+    this.foldResponses = value;
+    writeLocal("foldResponses", value);
     this.changed();
   }
 

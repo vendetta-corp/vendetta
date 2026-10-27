@@ -154,6 +154,8 @@ export interface Message {
   same?: string[];
   /** What it reads aloud: the prose of its text, or of each response. */
   spoken?: string[];
+  /** One response of a running turn, as `displayed` shows it. */
+  step?: boolean;
 }
 
 export function fromWire(message: Wire.Message): Message {
@@ -228,9 +230,49 @@ export function displayed(message: Message): Message[] {
     footer: undefined,
     buttons: [],
     spoken: message.spoken?.[index] ? [message.spoken[index]] : undefined,
+    step: true,
   }));
   shown.push({ ...message, text: "", responses: undefined, spoken: undefined });
   return shown;
+}
+
+/** Shown between a prompt and its final reply: a turn's response or live progress. */
+export function isInBetween(message: Message): boolean {
+  return message.step === true || (message.format === "progress" && !!message.text);
+}
+
+/** The agent's final reply, the one that notifies; only finals are Markdown. */
+export function isFinal(message: Message): boolean {
+  return message.from === "agent" && message.format === "markdown" && !message.step;
+}
+
+/** A chat row: one message, or a run of in-between responses shown folded. */
+export type ChatRow = { id: string; message: Message } | { id: string; responses: Message[] };
+
+/** Runs of in-between responses fold into one row; everything else stays a message. */
+export function foldingResponses(messages: Message[]): ChatRow[] {
+  const rows: ChatRow[] = [];
+  for (const message of messages) {
+    const last = rows[rows.length - 1];
+    if (!isInBetween(message)) rows.push({ id: message.id, message });
+    else if (last && "responses" in last) last.responses.push(message);
+    else rows.push({ id: `responses-${message.id}`, responses: [message] });
+  }
+  return rows;
+}
+
+/** The messages a row shows, oldest first. */
+export function rowMessages(row: ChatRow): Message[] {
+  return "responses" in row ? row.responses : [row.message];
+}
+
+/** The newest line a message says, as plain text: what a working agent is on. */
+export function latestLine(message: Message): string {
+  const text = message.responses?.length ? message.responses[message.responses.length - 1] : message.text;
+  // Quoted reasoning counts too, without its quote marks.
+  const lines = text.split(/\r?\n/).map((line) => line.replace(/^[> ]+/, ""));
+  const line = [...lines].reverse().find((line) => line) ?? "";
+  return line.replaceAll("**", "").replaceAll("`", "").trim();
 }
 
 /** The prose a message reads aloud, if any. */
