@@ -2,6 +2,7 @@
 //! recent, and a count of their states for the header.
 use gtk::{glib, prelude::*};
 use gtk4 as gtk;
+use muxscope_hyprland_ui::panel;
 use muxscope_protocol::{AgentInfo, Provider, State};
 use muxscope_ui_common::{icons::IconSet, rank::ranked};
 use ratatui::style::Color;
@@ -114,9 +115,7 @@ pub fn widget(row: &Row, icons: &IconSet, open: impl Fn(String) + 'static) -> gt
         line.append(&label);
     }
     let title = gtk::Label::new(Some(&row.title));
-    title.set_hexpand(true);
-    title.set_xalign(0.0);
-    title.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    panel::fill(&title);
     line.append(&title);
     let place = gtk::Label::new(Some(&row.place));
     place.add_css_class("panel-muted");

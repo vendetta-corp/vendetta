@@ -155,9 +155,7 @@ fn widget(task: &Task, (when, due): &(String, Due), theme: &Theme) -> gtk::Box {
         "{urgency}{}",
         glib::markup_escape_text(&task.title)
     ));
-    title.set_hexpand(true);
-    title.set_xalign(0.0);
-    title.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    panel::fill(&title);
     line.append(&title);
     if !when.is_empty() {
         let label = gtk::Label::new(None);
@@ -294,6 +292,7 @@ fn serve(explicit: Option<&Path>) -> Result<()> {
                     label.add_css_class("panel-error");
                     label.set_xalign(0.0);
                     label.set_wrap(true);
+                    label.set_max_width_chars(40);
                     panel.body.append(&label);
                 }
             }
