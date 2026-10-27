@@ -96,7 +96,7 @@ fn resume_store() -> Result<PathBuf> {
     let meta = fs::symlink_metadata(&dir)?;
     ensure!(
         meta.is_dir()
-            && meta.uid() == fs::metadata("/proc/self")?.uid()
+            && meta.uid() == muxscope_protocol::process::uid()
             && meta.mode() & 0o077 == 0,
         "Launch journal must be private and owned"
     );
@@ -120,7 +120,7 @@ fn save_launch_value(path: &Path, value: &impl Serialize) -> Result<()> {
         .create(true)
         .truncate(true)
         .mode(0o600)
-        .custom_flags(0x20000 | 0x800)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(&temporary)?;
     serde_json::to_writer(&mut file, value)?;
     file.sync_all()?;
@@ -132,7 +132,7 @@ fn save_launch_value(path: &Path, value: &impl Serialize) -> Result<()> {
 fn read_private_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<Option<T>> {
     let file = match fs::OpenOptions::new()
         .read(true)
-        .custom_flags(0x20000 | 0x800)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(path)
     {
         Ok(file) => file,
@@ -142,7 +142,7 @@ fn read_private_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<Opti
     let meta = file.metadata()?;
     ensure!(
         meta.is_file()
-            && meta.uid() == fs::metadata("/proc/self")?.uid()
+            && meta.uid() == muxscope_protocol::process::uid()
             && meta.mode() & 0o077 == 0
             && meta.len() <= 1024 * 1024,
         "Invalid private launch snapshot"
@@ -200,12 +200,12 @@ impl ResumeGuard {
             .create(true)
             .truncate(false)
             .mode(0o600)
-            .custom_flags(0x20000 | 0x800)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
             .open(dir.join(format!("{key}.lock")))?;
         let meta = lock.metadata()?;
         ensure!(
             meta.is_file()
-                && meta.uid() == fs::metadata("/proc/self")?.uid()
+                && meta.uid() == muxscope_protocol::process::uid()
                 && meta.mode() & 0o077 == 0,
             "Invalid private resume lock"
         );
@@ -810,7 +810,7 @@ mod tests {
     #[test]
     fn resume_fence_serializes_launches_and_retains_unknown_outcomes() {
         let dir = tempfile::tempdir().unwrap();
-        let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap();
+        let boot = muxscope_protocol::process::boot_id();
         let server = format!("/tmp/test,1,1,{}", boot.trim());
         let first = ResumeGuard::at(dir.path(), "thread").unwrap();
         assert!(ResumeGuard::at(dir.path(), "thread").is_err());

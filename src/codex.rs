@@ -5,9 +5,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     collections::{HashMap, HashSet},
-    fs::{self, File},
+    fs::File,
     io::{BufRead, BufReader, Read, Seek, SeekFrom},
-    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
 };
 
@@ -208,39 +207,17 @@ use muxscope_protocol::INTERNAL_ENV;
 
 /// Whether a process carries [`INTERNAL_ENV`]=1, inherited by its children.
 fn internal(pid: u32) -> bool {
-    use std::io::Read;
     let marker = format!("{INTERNAL_ENV}=1");
-    let mut environ = Vec::new();
     // Bounded: an environment larger than this is not ours.
-    fs::File::open(format!("/proc/{pid}/environ"))
-        .and_then(|file| file.take(256 * 1024).read_to_end(&mut environ))
-        .is_ok()
-        && environ
+    muxscope_protocol::process::environment(pid).is_some_and(|environment| {
+        environment
             .split(|byte| *byte == 0)
             .any(|entry| entry == marker.as_bytes())
+    })
 }
 
 pub fn processes() -> HashMap<u32, (u32, String)> {
-    let Ok(entries) = fs::read_dir("/proc") else {
-        return HashMap::new();
-    };
-    entries
-        .flatten()
-        .filter_map(|entry| {
-            let pid = entry.file_name().to_str()?.parse().ok()?;
-            let stat = fs::read_to_string(entry.path().join("stat")).ok()?;
-            Some((pid, parse_stat(&stat)?))
-        })
-        .collect()
-}
-
-/// `pid (comm) state ppid ...`. Processes may retitle comm with spaces (such
-/// as `omp daemon broker`); the first word names the program.
-fn parse_stat(stat: &str) -> Option<(u32, String)> {
-    let (head, tail) = stat.rsplit_once(')')?;
-    let (_, comm) = head.split_once('(')?;
-    let parent = tail.split_whitespace().nth(1)?.parse().ok()?;
-    Some((parent, comm.split_whitespace().next()?.to_owned()))
+    muxscope_protocol::process::table()
 }
 
 pub fn ancestor(mut pid: u32, processes: &HashMap<u32, (u32, String)>, name: &str) -> Option<u32> {
@@ -294,13 +271,6 @@ impl Discovered {
             conversation_title: None,
         }
     }
-}
-
-/// Fields after the command name in `/proc/<pid>/stat`.
-fn stat_fields(pid: u32) -> Option<Vec<String>> {
-    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    let (_, tail) = stat.rsplit_once(')')?;
-    Some(tail.split_whitespace().map(String::from).collect())
 }
 
 fn ancestry(pid: u32, processes: &HashMap<u32, (u32, String)>) -> Vec<u32> {
@@ -384,7 +354,7 @@ impl Monitor {
     /// Every agent process, including those another agent started.
     fn all_agents(&mut self) -> Vec<Discovered> {
         let processes = processes();
-        let uid = fs::metadata("/proc/self").map(|m| m.uid()).ok();
+        let uid = Some(muxscope_protocol::process::uid());
         let hooks = crate::hooks::load();
         let default_index = std::env::var_os("CODEX_HOME")
             .map(PathBuf::from)
@@ -399,7 +369,7 @@ impl Monitor {
             if Provider::parse(name).is_none() && !is_runtime(name) && !hooks.contains_key(&pid) {
                 continue;
             }
-            if uid.is_none() || fs::metadata(format!("/proc/{pid}")).map(|m| m.uid()).ok() != uid {
+            if uid.is_none() || muxscope_protocol::process::owner(pid) != uid {
                 continue;
             }
             if internal(pid) {
@@ -410,7 +380,7 @@ impl Monitor {
                 continue;
             }
             let command_line = if is_runtime(name) || name == "omp" {
-                fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default()
+                muxscope_protocol::process::command_line(pid).unwrap_or_default()
             } else {
                 Vec::new()
             };
@@ -441,13 +411,8 @@ impl Monitor {
             }
             let mut best: Option<(String, Signal)> = None;
             let mut index_path = default_index.clone();
-            if provider == Provider::Codex
-                && let Ok(fds) = fs::read_dir(format!("/proc/{pid}/fd"))
-            {
-                for fd in fds.flatten() {
-                    let Ok(path) = fs::read_link(fd.path()) else {
-                        continue;
-                    };
+            if provider == Provider::Codex {
+                for path in muxscope_protocol::process::open_files(pid) {
                     if !path
                         .file_name()
                         .is_some_and(|s| s.to_string_lossy().starts_with("rollout-"))
@@ -509,17 +474,20 @@ impl Monitor {
                     titles.get(&session_id).map(String::from)
                 })
                 .flatten();
-            let cwd = fs::read_link(format!("/proc/{pid}/cwd"))
-                .ok()
+            let cwd = muxscope_protocol::process::cwd(pid)
                 .and_then(|path| path.to_str().map(String::from))
                 .unwrap_or_default();
-            let terminal =
-                stat_fields(pid).is_some_and(|fields| fields.get(4).is_some_and(|tty| tty != "0"));
+            let terminal = muxscope_protocol::process::terminal(pid);
             let title = conversation_title.clone().unwrap_or_else(|| project(&cwd));
             let ancestry = ancestry(pid, &processes);
             let multiplexed = ancestry
                 .iter()
-                .any(|pid| processes.get(pid).is_some_and(|(_, name)| name == "tmux:"));
+                // Linux names tmux's server `tmux: server`; macOS keeps `tmux`.
+                .any(|pid| {
+                    processes
+                        .get(pid)
+                        .is_some_and(|(_, name)| matches!(name.as_str(), "tmux:" | "tmux"))
+                });
             discovered.push(Discovered {
                 agent: Agent {
                     provider,
@@ -549,6 +517,7 @@ impl Monitor {
 mod tests {
     use super::*;
     use serde_json::json;
+    use std::fs;
 
     #[test]
     fn processes_marked_internal_are_recognized_by_their_environment() {
@@ -570,12 +539,7 @@ mod tests {
     }
 
     #[test]
-    fn process_names_are_their_first_word() {
-        assert_eq!(
-            parse_stat("42 (omp daemon (x)) S 7 42 42 0 -1"),
-            Some((7, "omp".into()))
-        );
-        assert_eq!(parse_stat("42 (codex) S"), None);
+    fn every_process_is_listed_with_its_parent() {
         let all = processes();
         let me = all.get(&std::process::id()).unwrap();
         assert_eq!(me.0, std::os::unix::process::parent_id());
@@ -598,12 +562,16 @@ mod tests {
         let program = dir.path().join("claude");
         fs::copy("/bin/sleep", &program).unwrap();
         // A new session has no controlling terminal, like a headless agent.
-        let mut child = std::process::Command::new("setsid")
-            .arg(&program)
-            .arg("30")
-            .current_dir(dir.path())
-            .spawn()
-            .unwrap();
+        let mut command = std::process::Command::new(&program);
+        command.arg("30").current_dir(dir.path());
+        // SAFETY: setsid takes no arguments and allocates nothing.
+        unsafe {
+            std::os::unix::process::CommandExt::pre_exec(&mut command, || {
+                libc::setsid();
+                Ok(())
+            });
+        }
+        let mut child = command.spawn().unwrap();
         let pid = child.id();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         let found = loop {

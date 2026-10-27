@@ -12,7 +12,6 @@ use serde_json::{Value, json};
 use std::{
     collections::HashMap,
     fs, io,
-    os::fd::{AsRawFd, FromRawFd, OwnedFd},
     path::{Path, PathBuf},
     sync::Arc,
     thread,
@@ -437,7 +436,7 @@ impl Control {
             start: codex::process_start(agent.pid),
             provider: agent.provider,
             session_id: agent.session_id.clone(),
-            executable: fs::read_link(format!("/proc/{}/exe", agent.pid)).unwrap_or_default(),
+            executable: muxscope_protocol::process::executable(agent.pid).unwrap_or_default(),
         }
     }
 
@@ -615,15 +614,9 @@ impl Control {
             ancestry_complete,
             "Cannot establish control process ancestry"
         );
-        let stat = fs::read_to_string(format!("/proc/{}/stat", agent.pid))?;
-        let fields: Vec<_> = stat
-            .rsplit_once(')')
-            .context("Invalid process stat")?
-            .1
-            .split_whitespace()
-            .collect();
         ensure!(
-            fields.len() > 5 && fields[2] == fields[5] && fields[4] != "0",
+            muxscope_protocol::process::foreground(agent.pid)
+                .context("The agent's process is gone")?,
             InputBlockReason::NotForeground
         );
         Ok((pane, agent))
@@ -1047,10 +1040,10 @@ impl Control {
                 }
                 // Agents constantly start short-lived children. One that exited
                 // since the process listing cannot be an untracked live agent.
-                let command = match fs::read(format!("/proc/{pid}/cmdline")) {
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-                    result => result
-                        .context("A pane process is unreadable during scheduling discovery")?,
+                let command = match muxscope_protocol::process::command_line(pid) {
+                    Some(command) => command,
+                    None if !muxscope_protocol::process::alive(pid) => continue,
+                    None => bail!("A pane process is unreadable during scheduling discovery"),
                 };
                 if let Some(provider) = crate::providers::detect::process_provider(name, &command) {
                     ensure!(
@@ -2101,86 +2094,31 @@ fn activity_len(provider: Provider, path: &Path, len: u64) -> Result<u64> {
     Ok(start + end as u64)
 }
 
-struct AgentProcess(OwnedFd);
+struct AgentProcess(muxscope_protocol::process::Pinned);
 
 impl AgentProcess {
     fn pin(pid: u32) -> io::Result<Self> {
-        unsafe extern "C" {
-            fn pidfd_open(pid: i32, flags: u32) -> i32;
-        }
-        let pid = i32::try_from(pid).map_err(io::Error::other)?;
-        // pidfd_open atomically sets CLOEXEC and never signals the target.
-        let fd = unsafe { pidfd_open(pid, 0) };
-        if fd < 0 {
-            return Err(io::Error::last_os_error());
-        }
-        // This newly opened descriptor has one owner on every return path.
-        Ok(Self(unsafe { OwnedFd::from_raw_fd(fd) }))
+        muxscope_protocol::process::Pinned::pin(pid).map(Self)
     }
 
     fn terminate(&self) -> Result<()> {
-        unsafe extern "C" {
-            fn pidfd_send_signal(
-                pidfd: i32,
-                signal: i32,
-                info: *const std::ffi::c_void,
-                flags: u32,
-            ) -> i32;
-        }
-        // SIGTERM targets only the pinned PID, never the terminal's process
-        // group. Do not retry even if the syscall reports an interrupted call.
-        if unsafe { pidfd_send_signal(self.0.as_raw_fd(), 15, std::ptr::null(), 0) } < 0 {
-            return Err(io::Error::last_os_error())
-                .context("Agent termination failed; outcome is uncertain, do not retry");
-        }
-        Ok(())
+        // SIGTERM targets only the pinned process, never the terminal's
+        // process group. Do not retry even if the call reports an interruption.
+        self.0
+            .terminate()
+            .context("Agent termination failed; outcome is uncertain, do not retry")
     }
 
     fn wait_for_exit(&self, timeout: Duration) -> Result<()> {
-        #[repr(C)]
-        struct PollFd {
-            fd: i32,
-            events: i16,
-            revents: i16,
-        }
-        unsafe extern "C" {
-            fn poll(fds: *mut PollFd, count: std::ffi::c_ulong, timeout: i32) -> i32;
-        }
-        let deadline = Instant::now() + timeout;
-        let mut fd = PollFd {
-            fd: self.0.as_raw_fd(),
-            events: 1, // POLLIN: the pinned process has exited.
-            revents: 0,
-        };
-        loop {
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            ensure!(
-                !remaining.is_zero(),
-                "Agent exit was not confirmed before the deadline; outcome is uncertain, do not retry"
-            );
-            let milliseconds = remaining.as_millis().max(1).min(i32::MAX as u128) as i32;
-            let result = unsafe { poll(&mut fd, 1, milliseconds) };
-            if result < 0 {
-                let error = io::Error::last_os_error();
-                if error.kind() == io::ErrorKind::Interrupted {
-                    continue;
-                }
-                return Err(error).context(
-                    "Agent exit could not be observed; outcome is uncertain, do not retry",
-                );
-            }
-            if result > 0 {
-                ensure!(
-                    fd.revents & (8 | 32) == 0, // POLLERR | POLLNVAL
-                    "Agent exit could not be observed; outcome is uncertain, do not retry"
-                );
-                // POLLHUP also confirms exit when the process was reaped.
-                if fd.revents & (1 | 16) != 0 {
-                    return Ok(());
-                }
-                bail!("Unexpected agent exit observation; outcome is uncertain, do not retry");
-            }
-        }
+        let exited = self
+            .0
+            .wait(timeout)
+            .context("Agent exit could not be observed; outcome is uncertain, do not retry")?;
+        ensure!(
+            exited,
+            "Agent exit was not confirmed before the deadline; outcome is uncertain, do not retry"
+        );
+        Ok(())
     }
 }
 

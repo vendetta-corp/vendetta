@@ -106,7 +106,8 @@ impl Executable {
     pub(crate) fn current() -> io::Result<Self> {
         let path = std::env::current_exe()?;
         // Inspect the running inode, not a replacement racing startup at path.
-        let metadata = fs::metadata("/proc/self/exe")?;
+        let metadata = muxscope_protocol::process::program(std::process::id())
+            .ok_or_else(|| io::Error::other("The running program is unknown"))?;
         Ok(Self {
             path,
             dev: metadata.dev(),

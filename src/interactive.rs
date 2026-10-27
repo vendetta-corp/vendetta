@@ -531,9 +531,7 @@ impl Client {
 }
 
 fn secure_socket(directory: &Path, socket: &Path) -> Result<Option<fs::Metadata>> {
-    let owner = fs::metadata("/proc/self")
-        .map_err(|_| anyhow!("Cannot determine native socket owner"))?
-        .uid();
+    let owner = muxscope_protocol::process::uid();
     let mut ancestor = PathBuf::new();
     for component in directory.components() {
         ancestor.push(component);
@@ -639,61 +637,16 @@ pub(crate) fn connect(path: &Path, _: Instant) -> io::Result<UnixStream> {
     UnixStream::connect(path)
 }
 
-#[cfg(target_os = "linux")]
 fn verify_peer(stream: &UnixStream, identity: &Identity, owner: u32) -> Result<()> {
-    use std::os::fd::AsRawFd;
-    #[repr(C)]
-    struct Credentials {
-        pid: i32,
-        uid: u32,
-        gid: u32,
-    }
-    unsafe extern "C" {
-        fn getsockopt(
-            fd: i32,
-            level: i32,
-            option: i32,
-            value: *mut std::ffi::c_void,
-            length: *mut u32,
-        ) -> i32;
-    }
-    let mut credentials = Credentials {
-        pid: 0,
-        uid: 0,
-        gid: 0,
-    };
-    let mut length = std::mem::size_of::<Credentials>() as u32;
-    // Linux SO_PEERCRED is available on connected AF_UNIX streams. The kernel writes
-    // at most the supplied buffer length; no peer-controlled pointer is dereferenced.
-    let result = unsafe {
-        getsockopt(
-            stream.as_raw_fd(),
-            1,
-            17,
-            (&mut credentials as *mut Credentials).cast(),
-            &mut length,
-        )
-    };
+    let (pid, uid) = muxscope_protocol::process::peer(stream)?;
     ensure!(
-        result == 0
-            && length as usize == std::mem::size_of::<Credentials>()
-            && credentials.pid > 0
-            && (credentials.pid as u32 == identity.pid && identity.provider != Provider::Claude
-                || identity.provider == Provider::Claude
-                    && crate::claude_bridge::verify_helper(
-                        credentials.pid as u32,
-                        identity.pid,
-                        &identity.process_start
-                    )
+        (pid == identity.pid && identity.provider != Provider::Claude
+            || identity.provider == Provider::Claude
+                && crate::claude_bridge::verify_helper(pid, identity.pid, &identity.process_start)
                     .is_ok())
-            && credentials.uid == owner,
+            && uid == owner,
         "Native socket peer identity does not match"
     );
-    Ok(())
-}
-
-#[cfg(not(target_os = "linux"))]
-fn verify_peer(_: &UnixStream, _: &Identity, _: u32) -> Result<()> {
     Ok(())
 }
 
@@ -1243,7 +1196,7 @@ mod tests {
     fn verifies_kernel_peer_pid_and_owner() {
         let fixture = Fixture::new();
         let (stream, _other) = UnixStream::pair().unwrap();
-        let owner = fs::metadata("/proc/self").unwrap().uid();
+        let owner = muxscope_protocol::process::uid();
         assert!(verify_peer(&stream, &fixture.client.identity, owner).is_ok());
         assert!(verify_peer(&stream, &fixture.client.identity, owner.wrapping_add(1)).is_err());
         let mut identity = fixture.client.identity;

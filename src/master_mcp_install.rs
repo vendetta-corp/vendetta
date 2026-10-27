@@ -3,17 +3,14 @@ use serde_json::Value;
 use std::{
     fs::{self, File, Metadata, OpenOptions},
     io::{Read, Write},
-    os::{
-        fd::AsRawFd,
-        unix::fs::{MetadataExt, OpenOptionsExt},
-    },
+    os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
 };
 
 const SOURCE_COMMAND: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/target/release/muxscope");
-const NOFOLLOW: i32 = 0x20000;
-const NONBLOCK: i32 = 0x800;
-const DIRECTORY: i32 = 0x10000;
+const NOFOLLOW: i32 = libc::O_NOFOLLOW;
+const NONBLOCK: i32 = libc::O_NONBLOCK;
+const DIRECTORY: i32 = libc::O_DIRECTORY;
 
 pub fn install_provider(
     provider: crate::session_profiles::Provider,
@@ -77,13 +74,13 @@ fn create_claude_config(path: &Path, raw: &[u8]) -> Result<()> {
         .open(parent)?;
     let metadata = dir.metadata()?;
     ensure!(
-        metadata.uid() == fs::metadata("/proc/self")?.uid() && metadata.mode() & 0o077 == 0,
+        metadata.uid() == muxscope_protocol::process::uid() && metadata.mode() & 0o077 == 0,
         "Claude MCP directory must be private and owned"
     );
-    let anchored = PathBuf::from(format!("/proc/self/fd/{}", dir.as_raw_fd()));
+    let anchored = muxscope_protocol::process::anchored(&dir)?;
     let target = anchored.join(path.file_name().context("Missing Claude MCP filename")?);
-    let nonce = fs::read_to_string("/proc/sys/kernel/random/uuid")?;
-    let temporary = anchored.join(format!(".claude-mcp-{}.tmp", nonce.trim()));
+    let nonce = muxscope_protocol::process::uuid()?;
+    let temporary = anchored.join(format!(".claude-mcp-{nonce}.tmp"));
     let mut file = OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -171,13 +168,13 @@ fn install_at(path: &Path, executable: &Path) -> Result<bool> {
         .read(true)
         .custom_flags(NOFOLLOW | DIRECTORY)
         .open(parent)?;
-    let owner = fs::metadata("/proc/self")?.uid();
+    let owner = muxscope_protocol::process::uid();
     let dir_metadata = directory.metadata()?;
     ensure!(
         dir_metadata.uid() == owner && dir_metadata.mode() & 0o022 == 0,
         "Master MCP directory must be owned by this user and not writable by others"
     );
-    let anchored = PathBuf::from(format!("/proc/self/fd/{}", directory.as_raw_fd()));
+    let anchored = muxscope_protocol::process::anchored(&directory)?;
     let target = anchored.join(
         path.file_name()
             .context("Master MCP path has no filename")?,
@@ -216,9 +213,9 @@ fn install_at(path: &Path, executable: &Path) -> Result<bool> {
         "Refusing to change an unrecognized Master MCP command"
     );
     *command = Value::String(installed.to_owned());
-    let nonce = fs::read_to_string("/proc/sys/kernel/random/uuid")?;
-    let backup = anchored.join(format!("mcp.json.muxscope-{}.bak", nonce.trim()));
-    let temporary = anchored.join(format!(".mcp.muxscope-{}.tmp", nonce.trim()));
+    let nonce = muxscope_protocol::process::uuid()?;
+    let backup = anchored.join(format!("mcp.json.muxscope-{nonce}.bak"));
+    let temporary = anchored.join(format!(".mcp.muxscope-{nonce}.tmp"));
     let mut output = OpenOptions::new()
         .write(true)
         .create_new(true)

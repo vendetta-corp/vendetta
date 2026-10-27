@@ -6,6 +6,7 @@ description = "Speech-to-text backends shared by the Muxscope worker and dictati
 license = "AGPL-3.0-only"
 
 [dependencies]
+libc.workspace = true
 anyhow.workspace = true
 base64.workspace = true
 serde.workspace = true

@@ -176,12 +176,9 @@ impl Drop for Worker {
 }
 
 fn nonblocking(fd: i32) -> Result<()> {
-    unsafe extern "C" {
-        fn fcntl(fd: i32, command: i32, ...) -> i32;
-    }
-    let flags = unsafe { fcntl(fd, 3) };
+    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
     ensure!(
-        flags >= 0 && unsafe { fcntl(fd, 4, flags | 0x800) } >= 0,
+        flags >= 0 && unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } >= 0,
         "Could not bound speech worker pipes"
     );
     Ok(())
@@ -208,35 +205,20 @@ fn run_helper(
     let parent = std::process::id() as i32;
     unsafe {
         command.pre_exec(move || {
-            #[repr(C)]
-            struct Limit {
-                current: u64,
-                maximum: u64,
-            }
-            unsafe extern "C" {
-                fn prctl(option: i32, arg2: usize, arg3: usize, arg4: usize, arg5: usize) -> i32;
-                fn getppid() -> i32;
-                fn setrlimit(resource: i32, limit: *const Limit) -> i32;
-            }
-            // Linux: disable core dumps and cap the entire decoder process at
-            // 1 GiB, including third-party RTP/SDP/library allocations.
-            if prctl(1, 9, 0, 0, 0) != 0
-                || getppid() != parent
-                || setrlimit(
-                    4,
-                    &Limit {
-                        current: 0,
-                        maximum: 0,
-                    },
-                ) != 0
-                || setrlimit(
-                    9,
-                    &Limit {
-                        current: 1024 * 1024 * 1024,
-                        maximum: 1024 * 1024 * 1024,
-                    },
-                ) != 0
+            let limit = |value| libc::rlimit {
+                rlim_cur: value,
+                rlim_max: value,
+            };
+            // Disable core dumps. On Linux, also end with this worker and cap
+            // the entire decoder process at 1 GiB, including third-party
+            // RTP/SDP/library allocations; macOS has neither.
+            #[cfg(target_os = "linux")]
+            if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0
+                || libc::setrlimit(libc::RLIMIT_AS, &limit(1024 * 1024 * 1024)) != 0
             {
+                return Err(std::io::Error::other("Could not isolate speech worker"));
+            }
+            if libc::getppid() != parent || libc::setrlimit(libc::RLIMIT_CORE, &limit(0)) != 0 {
                 return Err(std::io::Error::other("Could not isolate speech worker"));
             }
             Ok(())

@@ -160,17 +160,12 @@ struct Host {
 }
 
 fn uid() -> u32 {
-    fs::metadata("/proc/self")
-        .map(|m| m.uid())
-        .unwrap_or(u32::MAX)
+    muxscope_protocol::process::uid()
 }
 fn parent(pid: u32) -> Result<u32> {
-    let stat = fs::read_to_string(format!("/proc/{pid}/stat"))?;
-    stat.rsplit_once(')')
-        .and_then(|(_, tail)| tail.split_whitespace().nth(1))
-        .context("Missing process parent")?
-        .parse()
-        .context("Invalid process parent")
+    muxscope_protocol::process::info(pid)
+        .map(|(parent, _)| parent)
+        .context("Missing process parent")
 }
 fn root_valid(pid: u32, start: &str) -> Result<()> {
     ensure!(
@@ -178,13 +173,13 @@ fn root_valid(pid: u32, start: &str) -> Result<()> {
         "Stale Claude root"
     );
     ensure!(
-        fs::metadata(format!("/proc/{pid}"))?.uid() == uid(),
+        muxscope_protocol::process::owner(pid) == Some(uid()),
         "Claude owner mismatch"
     );
-    let name = fs::read_to_string(format!("/proc/{pid}/comm"))?;
-    let args = fs::read(format!("/proc/{pid}/cmdline"))?;
+    let (_, name) = muxscope_protocol::process::info(pid).context("Missing Claude root")?;
+    let args = muxscope_protocol::process::command_line(pid).context("Missing Claude arguments")?;
     ensure!(
-        crate::providers::detect::process_provider(name.trim(), &args)
+        crate::providers::detect::process_provider(&name, &args)
             == Some(muxscope_protocol::Provider::Claude),
         "Not a Claude root"
     );
@@ -206,17 +201,19 @@ pub(crate) fn verify_helper(helper: u32, root: u32, start: &str) -> Result<()> {
         "Invalid Claude helper parent"
     );
     ensure!(
-        fs::metadata(format!("/proc/{helper}"))?.uid() == uid(),
+        muxscope_protocol::process::owner(helper) == Some(uid()),
         "Helper owner mismatch"
     );
-    let ours = fs::metadata("/proc/self/exe")?;
-    let theirs = fs::metadata(format!("/proc/{helper}/exe"))?;
+    let ours = muxscope_protocol::process::program(std::process::id())
+        .context("Missing own executable")?;
+    let theirs =
+        muxscope_protocol::process::program(helper).context("Missing helper executable")?;
+    let path = |pid| muxscope_protocol::process::executable(pid).context("Missing executable path");
     // Reinstalling replaces the binary at the same path; long-lived workers and
     // restarted helpers then run different inodes of the same installation.
     ensure!(
         (ours.dev() == theirs.dev() && ours.ino() == theirs.ino())
-            || installation(&fs::read_link("/proc/self/exe")?)
-                == installation(&fs::read_link(format!("/proc/{helper}/exe"))?),
+            || installation(&path(std::process::id())?) == installation(&path(helper)?),
         "Helper executable mismatch"
     );
     ensure!(
@@ -286,41 +283,7 @@ pub(crate) fn record_fresh(path: &Path, hook: &HookState) -> Option<bool> {
 }
 
 fn peer(stream: &UnixStream) -> Result<(u32, u32)> {
-    #[repr(C)]
-    struct Cred {
-        pid: i32,
-        uid: u32,
-        gid: u32,
-    }
-    unsafe extern "C" {
-        fn getsockopt(
-            fd: i32,
-            level: i32,
-            option: i32,
-            value: *mut std::ffi::c_void,
-            length: *mut u32,
-        ) -> i32;
-    }
-    let mut value = Cred {
-        pid: 0,
-        uid: 0,
-        gid: 0,
-    };
-    let mut length = std::mem::size_of::<Cred>() as u32;
-    let status = unsafe {
-        getsockopt(
-            stream.as_raw_fd(),
-            1,
-            17,
-            (&mut value as *mut Cred).cast(),
-            &mut length,
-        )
-    };
-    ensure!(
-        status == 0 && length as usize == std::mem::size_of::<Cred>() && value.pid > 0,
-        "Missing peer identity"
-    );
-    Ok((value.pid as u32, value.uid))
+    muxscope_protocol::process::peer(stream).context("Missing peer identity")
 }
 fn valid_session(session: &str) -> bool {
     !session.is_empty() && session.len() <= 4096 && !session.chars().any(char::is_control)
@@ -380,25 +343,15 @@ fn lifetime_gone(pid: u32, start: &str) -> Result<bool> {
         pid > 1 && !start.is_empty() && start.bytes().all(|byte| byte.is_ascii_digit()),
         "Invalid helper lifetime"
     );
-    match fs::read_to_string(format!("/proc/{pid}/stat")) {
-        Ok(stat) => {
-            let tail = stat
-                .rsplit_once(')')
-                .map(|(_, tail)| tail)
-                .context("Unknown helper lifetime")?;
-            let mut fields = tail.split_whitespace();
-            let state = fields.next().context("Unknown helper state")?;
-            let actual = fields
-                .nth(18)
-                .filter(|value| {
-                    !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit())
-                })
-                .context("Unknown helper lifetime")?;
-            Ok(actual != start || matches!(state, "Z" | "X"))
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(true),
-        Err(error) => Err(error.into()),
+    let actual = muxscope_protocol::process::process_start(pid);
+    if actual.is_empty() {
+        ensure!(
+            !muxscope_protocol::process::alive(pid),
+            "Unknown helper lifetime"
+        );
+        return Ok(true);
     }
+    Ok(actual != start || muxscope_protocol::process::zombie(pid))
 }
 
 fn reclaim_socket(path: &Path, root: u32, root_start: &str) -> Result<()> {
@@ -418,10 +371,10 @@ fn reclaim_owned_socket(
         Err(error) => return Err(error.into()),
     };
     let provenance = path.with_extension("owner");
-    // Linux O_NOFOLLOW | O_NONBLOCK: never follow a replacement symlink or block on a FIFO.
+    // Never follow a replacement symlink or block on a FIFO.
     let file = match fs::OpenOptions::new()
         .read(true)
-        .custom_flags(0x20000 | 0x800)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(&provenance)
     {
         Ok(file) => file,
@@ -1195,7 +1148,7 @@ pub(crate) fn run() -> Result<()> {
     };
     host.persist()?;
     // A session named at launch keeps its name; the mod never retitles it.
-    let named = fs::read(format!("/proc/{root}/cmdline")).is_ok_and(|args| named(&args));
+    let named = muxscope_protocol::process::command_line(root).is_some_and(|args| named(&args));
     println!(
         "{}",
         json!({"v":1,"control_socket":control.path,"identity":host.identity,"named":named})

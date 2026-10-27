@@ -329,8 +329,8 @@ impl Tmux {
             .context("Missing tmux preview metadata")?;
         let fields: Vec<_> = metadata.split('\x1f').collect();
         anyhow::ensure!(fields.len() == 6, "Invalid tmux preview metadata");
-        if std::fs::read_link("/proc/self/fd/0")
-            .is_ok_and(|path| path.to_string_lossy() == fields[5])
+        if muxscope_protocol::process::descriptor(std::process::id(), 0)
+            .is_some_and(|path| path.to_string_lossy() == fields[5])
         {
             bail!(
                 "This pane is running Muxscope.\nSelect another session, tab, or pane to preview it."

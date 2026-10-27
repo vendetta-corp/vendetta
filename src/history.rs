@@ -228,8 +228,7 @@ impl Entry {
 pub(crate) fn process_exited(pid: u32, start: &str) -> bool {
     let current = crate::codex::process_start(pid);
     if current.is_empty() {
-        fs::metadata(format!("/proc/{pid}"))
-            .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+        !muxscope_protocol::process::alive(pid)
     } else {
         !start.is_empty() && current != start
     }
@@ -517,8 +516,7 @@ fn reclaim(path: &Path) {
     };
     let current = crate::codex::process_start(pid);
     let dead = if current.is_empty() {
-        fs::metadata(format!("/proc/{pid}"))
-            .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+        !muxscope_protocol::process::alive(pid)
     } else {
         current != start
     };
@@ -877,9 +875,9 @@ pub(crate) fn live_entries(panes: &[Pane], unplaced: &[Discovered]) -> Vec<Entry
             process_start,
             session_id: agent.session_id.clone(),
             session_profile_id,
-            cwd: fs::read_link(format!("/proc/{}/cwd", agent.pid))
+            cwd: muxscope_protocol::process::cwd(agent.pid)
                 .map(|path| path.to_string_lossy().into_owned())
-                .unwrap_or_else(|_| agent.cwd.clone()),
+                .unwrap_or_else(|| agent.cwd.clone()),
             session_file: String::new(),
             exited: false,
             state: agent.state,

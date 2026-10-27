@@ -1926,6 +1926,7 @@ dependencies = [
  "crossterm",
  "flate2",
  "futures-core",
+ "libc",
  "muxscope-media",
  "muxscope-protocol",
  "muxscope-tmux",
@@ -1946,6 +1947,7 @@ name = "muxscope-credentials"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "libc",
  "serde",
  "serde_json",
  "tempfile",
@@ -2002,6 +2004,7 @@ dependencies = [
  "chrono-tz",
  "clap",
  "gtk4",
+ "libc",
  "muxscope-hyprland-ui",
  "muxscope-protocol",
  "muxscope-ui-common",
@@ -2051,6 +2054,8 @@ dependencies = [
  "base64 0.23.1",
  "image-webp",
  "imagesize",
+ "libc",
+ "muxscope-protocol",
  "percent-encoding",
  "png",
  "pulldown-cmark",
@@ -2068,6 +2073,7 @@ dependencies = [
  "clap",
  "image-webp",
  "imagesize",
+ "libc",
  "muxscope-credentials",
  "muxscope-media",
  "muxscope-protocol",
@@ -2093,6 +2099,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
+ "libc",
  "serde",
  "serde_json",
  "tempfile",
@@ -2117,6 +2124,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "crossterm",
+ "libc",
  "muxscope-protocol",
  "serde",
  "serde_json",
@@ -2129,6 +2137,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
+ "libc",
  "muxscope-credentials",
  "muxscope-protocol",
  "serde",
@@ -2143,6 +2152,7 @@ name = "muxscope-ui-common"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "libc",
  "muxscope-protocol",
  "ratatui",
  "serde",

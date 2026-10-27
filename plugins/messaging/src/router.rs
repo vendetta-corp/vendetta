@@ -34,9 +34,9 @@ const MAX_QUESTION_MENUS: usize = 128;
 const RENAME_RECHECK: Duration = Duration::from_secs(30);
 // Helper handoffs and tool starts report Unknown for under a second.
 const UNKNOWN_GRACE: Duration = Duration::from_secs(10);
-// Linux flags, matching the notification worker's no-follow state handling.
-const NOFOLLOW: i32 = 0x20000;
-const NONBLOCK: i32 = 0x800;
+// Matching the notification worker's no-follow state handling.
+const NOFOLLOW: i32 = libc::O_NOFOLLOW;
+const NONBLOCK: i32 = libc::O_NONBLOCK;
 #[path = "album.rs"]
 mod album;
 #[path = "commands.rs"]
@@ -605,7 +605,7 @@ impl StateFile {
         ensure!(
             meta.is_file()
                 && meta.nlink() == 1
-                && meta.uid() == fs::metadata("/proc/self")?.uid()
+                && meta.uid() == muxscope_protocol::process::uid()
                 && meta.mode() & 0o077 == 0
                 && meta.len() <= MAX_STATE_BYTES,
             "Messaging state must be a private, owned, bounded regular file"
@@ -687,7 +687,7 @@ fn private_directory(path: &Path) -> Result<()> {
     ensure!(
         meta.is_dir()
             && !meta.file_type().is_symlink()
-            && meta.uid() == fs::metadata("/proc/self")?.uid()
+            && meta.uid() == muxscope_protocol::process::uid()
             && meta.mode() & 0o077 == 0,
         "Messaging state directory must be private and owned by you, not a symlink"
     );
@@ -12348,7 +12348,7 @@ mod tests {
 
     #[test]
     fn exited_input_process_recovers_without_replay_or_manual_checkpoint_cleanup() {
-        let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap();
+        let boot = muxscope_protocol::process::boot_id();
         let server = format!("/tmp/recovery.sock,1,1,{}", boot.trim());
         let old_key = muxscope_protocol::process_key(&server, "omp", 41, "1");
         let new_key = muxscope_protocol::process_key(&server, "omp", 42, "2");
@@ -12413,7 +12413,7 @@ mod tests {
     #[test]
     fn process_replacement_never_retires_shutdown_delivery_or_interrupt_uncertainty() {
         let pid = std::process::id();
-        let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap();
+        let boot = muxscope_protocol::process::boot_id();
         let server = format!("/tmp/recovery.sock,1,1,{}", boot.trim());
         let previous = muxscope_protocol::process_key(&server, "omp", pid, "1");
         let current = muxscope_protocol::process_key(&server, "omp", pid, "2");
@@ -16398,7 +16398,7 @@ mod tests {
     #[test]
     fn observed_exact_resume_recovers_after_restart_without_replaying_input() {
         let pid = std::process::id();
-        let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap();
+        let boot = muxscope_protocol::process::boot_id();
         let server = format!("/tmp/resume-recovery.sock,1,1,{}", boot.trim());
         let current = muxscope_protocol::process_key(&server, "omp", pid, "2");
         for guard in [
@@ -16766,7 +16766,7 @@ mod tests {
         assert_eq!(state_path.parent().unwrap().canonicalize().unwrap(), owned);
         let metadata = fs::symlink_metadata(&owned).unwrap();
         assert_eq!(metadata.mode() & 0o777, 0o700);
-        assert_eq!(metadata.uid(), fs::metadata("/proc/self").unwrap().uid());
+        assert_eq!(metadata.uid(), muxscope_protocol::process::uid());
         let socket_metadata = fs::symlink_metadata(&socket).unwrap();
         assert!(!socket_metadata.file_type().is_symlink());
         assert_eq!(socket_metadata.uid(), metadata.uid());

@@ -63,7 +63,7 @@ pub(crate) fn lock() -> Result<Lock> {
         .mode(0o700)
         .create(&dir)?;
     let metadata = fs::symlink_metadata(&dir)?;
-    let uid = fs::metadata("/proc/self")?.uid();
+    let uid = muxscope_protocol::process::uid();
     ensure!(
         metadata.is_dir() && metadata.uid() == uid && metadata.mode() & 0o077 == 0,
         "Managed storage lock directory must be private and owned"
@@ -73,7 +73,7 @@ pub(crate) fn lock() -> Result<Lock> {
         .write(true)
         .create(true)
         .mode(0o600)
-        .custom_flags(0x20000 | 0x800)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(dir.join("launch.lock"))?;
     let metadata = file.metadata()?;
     ensure!(
@@ -99,9 +99,7 @@ fn id(value: &str, prefix: char) -> bool {
         .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 pub(crate) fn nonce() -> Result<String> {
-    Ok(fs::read_to_string("/proc/sys/kernel/random/uuid")?
-        .trim()
-        .to_owned())
+    muxscope_protocol::process::uuid()
 }
 
 pub fn canonical_socket(socket: &Path) -> Result<PathBuf> {
@@ -155,7 +153,7 @@ fn launch_environment(
     let _remove = Remove(path.clone());
     let mut stream = OpenOptions::new()
         .read(true)
-        .custom_flags(0x20000 | 0x800) // O_NOFOLLOW | O_NONBLOCK
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(&path)?;
     let metadata = stream.metadata()?;
     ensure!(

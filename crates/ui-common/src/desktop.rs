@@ -168,13 +168,7 @@ pub fn descendant(mut pid: u32, ancestor: u32) -> bool {
         if pid == ancestor {
             return true;
         }
-        let Ok(stat) = fs::read_to_string(format!("/proc/{pid}/stat")) else {
-            return false;
-        };
-        let parent = stat
-            .rsplit_once(')')
-            .and_then(|(_, tail)| tail.split_whitespace().nth(1))
-            .and_then(|s| s.parse::<u32>().ok());
+        let parent = crate::process::info(pid).map(|(parent, _)| parent);
         let Some(parent) = parent.filter(|parent| *parent > 0 && *parent != pid) else {
             return false;
         };

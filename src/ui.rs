@@ -3207,17 +3207,7 @@ fn chooser_ancestor(pid: u32) -> bool {
         if current == pid {
             return true;
         }
-        let Some(parent) = std::fs::read_to_string(format!("/proc/{current}/stat"))
-            .ok()
-            .and_then(|stat| {
-                stat.rsplit_once(')')?
-                    .1
-                    .split_whitespace()
-                    .nth(1)?
-                    .parse()
-                    .ok()
-            })
-        else {
+        let Some((parent, _)) = muxscope_protocol::process::info(current) else {
             return false;
         };
         if parent == 0 || parent == current {

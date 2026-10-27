@@ -103,11 +103,8 @@ fn load_command(
     unsafe {
         use std::os::unix::process::CommandExt;
         command.pre_exec(move || {
-            unsafe extern "C" {
-                fn prctl(option: i32, arg2: usize, arg3: usize, arg4: usize, arg5: usize) -> i32;
-                fn getppid() -> i32;
-            }
-            if prctl(1, 9, 0, 0, 0) != 0 || getppid() != parent {
+            if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 || libc::getppid() != parent
+            {
                 return Err(std::io::Error::other("Credential worker exited"));
             }
             Ok(())
@@ -124,17 +121,10 @@ fn load_command(
             .ok_or_else(|| anyhow!("Credential output unavailable"))?;
         // Nonblocking pipe reads avoid both output-buffer deadlocks and leaked
         // reader threads when a credential command stalls or inherits a pipe.
-        unsafe extern "C" {
-            fn fcntl(fd: i32, command: i32, ...) -> i32;
-        }
-        #[cfg(target_os = "linux")]
-        const NONBLOCK: i32 = 0x800;
-        #[cfg(not(target_os = "linux"))]
-        const NONBLOCK: i32 = 0x4;
         let fd = stdout.as_raw_fd();
-        let flags = unsafe { fcntl(fd, 3) };
+        let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
         ensure!(
-            flags >= 0 && unsafe { fcntl(fd, 4, flags | NONBLOCK) } >= 0,
+            flags >= 0 && unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } >= 0,
             "Could not bound credential output"
         );
         let mut buffer = [0; 4096];
@@ -336,7 +326,7 @@ mod tests {
         assert!(Instant::now() >= deadline);
         assert!(started.elapsed() < Duration::from_secs(3));
         let pid = fs::read_to_string(&pid_file).unwrap();
-        assert!(!Path::new(&format!("/proc/{pid}")).exists());
+        assert!(unsafe { libc::kill(pid.trim().parse().unwrap(), 0) } != 0);
     }
 
     #[test]
@@ -382,7 +372,7 @@ mod tests {
             assert!(started.elapsed() < Duration::from_secs(6));
         });
         let pid = fs::read_to_string(&pid_file).unwrap();
-        assert!(!Path::new(&format!("/proc/{pid}")).exists());
+        assert!(unsafe { libc::kill(pid.trim().parse().unwrap(), 0) } != 0);
         fs::remove_file(&pid_file).unwrap();
         stop.store(false, Ordering::Relaxed);
         let source = script(
@@ -395,7 +385,7 @@ mod tests {
         assert!(started.elapsed() >= CREDENTIAL_TIMEOUT);
         assert!(started.elapsed() < CREDENTIAL_TIMEOUT + Duration::from_secs(3));
         let pid = fs::read_to_string(&pid_file).unwrap();
-        assert!(!Path::new(&format!("/proc/{pid}")).exists());
+        assert!(unsafe { libc::kill(pid.trim().parse().unwrap(), 0) } != 0);
         fs::remove_file(&pid_file).unwrap();
         stop.store(true, Ordering::Relaxed);
         assert!(source.load(&stop).is_err());

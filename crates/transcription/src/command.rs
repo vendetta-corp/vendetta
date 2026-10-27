@@ -175,17 +175,10 @@ fn exit_with_parent(command: &mut std::process::Command) {
 }
 
 fn nonblocking(pipe: &impl AsRawFd) -> Result<()> {
-    #[cfg(target_os = "linux")]
-    const NONBLOCK: i32 = 0x800;
-    #[cfg(not(target_os = "linux"))]
-    const NONBLOCK: i32 = 0x4;
-    unsafe extern "C" {
-        fn fcntl(fd: i32, command: i32, ...) -> i32;
-    }
     let fd = pipe.as_raw_fd();
-    let flags = unsafe { fcntl(fd, 3) };
+    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
     ensure!(
-        flags >= 0 && unsafe { fcntl(fd, 4, flags | NONBLOCK) } >= 0,
+        flags >= 0 && unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } >= 0,
         "Could not bound the transcription command's output"
     );
     Ok(())

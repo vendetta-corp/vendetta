@@ -2,7 +2,7 @@ use crate::codex::process_start;
 use anyhow::{Context, Result, ensure};
 use muxscope_tmux::Tmux;
 use muxscope_ui_common::visibility::{Record, live_records};
-use std::{fs, path::PathBuf};
+use std::path::PathBuf;
 
 pub use muxscope_ui_common::visibility::Chooser;
 
@@ -48,8 +48,8 @@ fn still_on_tty(record: &Record, tty: &str) -> bool {
     !record.start.is_empty()
         && process_start(record.pid) == record.start
         && record.tty == std::path::Path::new(tty)
-        && fs::read_link(format!("/proc/{}/fd/0", record.pid))
-            .is_ok_and(|current| current == record.tty)
+        && muxscope_protocol::process::descriptor(record.pid, 0)
+            .is_some_and(|current| current == record.tty)
 }
 
 /// Route the physical shortcut only to the invoking client's active registered
@@ -74,6 +74,7 @@ pub fn forward_master(tmux: &Tmux, client: &str) -> Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     fn current_record(tty: PathBuf) -> Record {
         let pid = std::process::id();
@@ -113,7 +114,7 @@ mod tests {
 
     #[test]
     fn master_forwarding_revalidates_process_lifetime_and_stdin() {
-        let tty = fs::read_link("/proc/self/fd/0").unwrap();
+        let tty = muxscope_protocol::process::descriptor(std::process::id(), 0).unwrap();
         let mut record = current_record(tty.clone());
         let tty = tty.to_str().unwrap();
         assert!(still_on_tty(&record, tty));
@@ -130,7 +131,7 @@ mod tests {
     #[test]
     fn master_forwarding_ignores_stale_and_corrupt_registry_records() {
         let directory = tempfile::tempdir().unwrap();
-        let tty = fs::read_link("/proc/self/fd/0").unwrap();
+        let tty = muxscope_protocol::process::descriptor(std::process::id(), 0).unwrap();
         let mut record = current_record(tty.clone());
         fs::write(
             directory.path().join("live.json"),

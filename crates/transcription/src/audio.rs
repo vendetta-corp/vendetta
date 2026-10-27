@@ -328,8 +328,6 @@ fn normalize(audio: Audio, stop: &AtomicBool, deadline: Instant) -> Result<Vec<u
         process::{Command, Stdio},
         thread,
     };
-    // Linux O_NONBLOCK, matching the other bounded subprocess readers.
-    const NONBLOCK: i32 = 0x800;
     const STOP_INTERVAL: Duration = Duration::from_millis(10);
     crate::check_running(stop, deadline)?;
     let demuxer = match audio.format {
@@ -444,13 +442,10 @@ fn normalize(audio: Audio, stop: &AtomicBool, deadline: Instant) -> Result<Vec<u
         .stdout
         .take()
         .ok_or_else(|| anyhow!("Audio decoder output unavailable"))?;
-    unsafe extern "C" {
-        fn fcntl(fd: i32, command: i32, ...) -> i32;
-    }
     let fd = stdout.as_raw_fd();
-    let flags = unsafe { fcntl(fd, 3) };
+    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
     ensure!(
-        flags >= 0 && unsafe { fcntl(fd, 4, flags | NONBLOCK) } >= 0,
+        flags >= 0 && unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } >= 0,
         "Could not bound audio decoder output"
     );
     let mut wav = vec![0; 44];

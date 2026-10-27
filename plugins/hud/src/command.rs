@@ -141,13 +141,12 @@ fn spawn(name: &str, argv: &[String]) -> Result<Child> {
         .stderr(Stdio::inherit())
         .process_group(0);
     // SAFETY: prctl takes plain integers; the closure allocates nothing.
+    // macOS has no such signal; there the HUD ends the program as it stops.
+    #[cfg(target_os = "linux")]
     unsafe {
         command.pre_exec(|| {
-            unsafe extern "C" {
-                fn prctl(option: i32, argument: u64, ...) -> i32;
-            }
-            // PR_SET_PDEATHSIG: the program ends with the HUD, however it ends.
-            prctl(1, 15);
+            // The program ends with the HUD, however it ends.
+            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
             Ok(())
         });
     }
@@ -243,10 +242,8 @@ mod tests {
             .unwrap();
         drop(runner);
         let deadline = Instant::now() + Duration::from_secs(5);
-        while std::path::Path::new(&format!("/proc/{pid}")).exists()
-            && std::fs::read_to_string(format!("/proc/{pid}/stat"))
-                .is_ok_and(|stat| !stat.contains(") Z "))
-        {
+        let pid = pid as u32;
+        while muxscope_protocol::process::alive(pid) && !muxscope_protocol::process::zombie(pid) {
             assert!(Instant::now() < deadline, "the program outlived its runner");
             thread::sleep(Duration::from_millis(20));
         }
