@@ -520,6 +520,11 @@ fn focus_desktop(pid: u32) -> Result<()> {
     Ok(())
 }
 
+/// `text` in `columns`, ending in an ellipsis when cut.
+fn fit(text: &str, columns: u16) -> String {
+    crate::dialog::head(text, usize::from(columns))
+}
+
 fn shorten_home(path: &str) -> String {
     std::env::var("HOME")
         .ok()
@@ -1233,7 +1238,10 @@ impl App {
                 spans.push(Span::styled(format!("{age:>3} "), MUTED));
                 label.push_str(&detail);
             }
-            spans.push(Span::raw(clean(&label)));
+            let room = rect
+                .width
+                .saturating_sub(Line::from(spans.clone()).width() as u16);
+            spans.push(Span::raw(fit(&clean(&label), room)));
             frame.render_widget(Paragraph::new(Line::from(spans)).style(style), rect);
         }
         if self.history_rows.is_empty() {
@@ -2597,7 +2605,7 @@ impl App {
             );
             if row.key.starts_with("cron:") || row.key.ends_with(PAST_SCHEDULES) {
                 frame.render_widget(
-                    Paragraph::new(clean(label)).style(style.fg(
+                    Paragraph::new(fit(&clean(label), available)).style(style.fg(
                         if row.key.ends_with(PAST_SCHEDULES) {
                             MUTED
                         } else {
@@ -2613,17 +2621,18 @@ impl App {
                     .icons
                     .provider(Provider::parse(&self.history[archive].provider));
                 frame.render_widget(
-                    Paragraph::new(format!("{provider} {} (exited)", clean(label)))
-                        .style(style.fg(MUTED)),
+                    Paragraph::new(fit(
+                        &format!("{provider} {} (exited)", clean(label)),
+                        available,
+                    ))
+                    .style(style.fg(MUTED)),
                     Rect::new(rect.x + (rect.width - available), rect.y, available, 1),
                 );
                 continue;
             }
             if state.is_some() {
-                let label = Span::styled(
-                    clean(label),
-                    if row.kind == Kind::Session { BLUE } else { FG },
-                );
+                let color = if row.kind == Kind::Session { BLUE } else { FG };
+                let label = clean(label);
                 let badges = summary(
                     row,
                     &self.panes,
@@ -2640,7 +2649,8 @@ impl App {
                     let name_width = available.saturating_sub(badge_width + 1);
                     let x = rect.x + rect.width - available;
                     frame.render_widget(
-                        Paragraph::new(Line::from(label)).style(style),
+                        Paragraph::new(Line::from(Span::styled(fit(&label, name_width), color)))
+                            .style(style),
                         Rect::new(x, rect.y, name_width, 1),
                     );
                     frame.render_widget(
@@ -2649,16 +2659,17 @@ impl App {
                     );
                     continue;
                 }
+                let room = available.saturating_sub(badges.width() as u16);
                 let mut badges = badges.spans;
                 let spans = if row.kind == Kind::Session {
-                    let mut spans = vec![label, Span::raw("  ")];
+                    let mut spans = vec![Span::styled(label, color), Span::raw("  ")];
                     spans.append(&mut badges);
                     spans.extend(tasks.map(|tasks| tasks.style(Style::default().fg(MUTED))));
                     spans
                 } else {
                     // Reserve the start of every agent row for provider and state.
                     // Long titles can truncate; the badges must stay visible.
-                    badges.push(label);
+                    badges.push(Span::styled(fit(&label, room), color));
                     badges
                 };
                 frame.render_widget(
@@ -2669,7 +2680,7 @@ impl App {
             }
             let label_rect = Rect::new(rect.x + (rect.width - available), rect.y, label_width, 1);
             frame.render_widget(
-                Paragraph::new(clean(label)).style(style.fg(if p.is_none() {
+                Paragraph::new(fit(&clean(label), label_width)).style(style.fg(if p.is_none() {
                     MUTED
                 } else if row.kind == Kind::Session {
                     BLUE
