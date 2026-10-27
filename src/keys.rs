@@ -22,6 +22,7 @@ actions! {
     Confirm: "Open selection / restore exited session / confirm input" => ["Enter"],
     Cancel: "Cancel / clear search and filters" => ["Esc"],
     Backspace: "Delete the previous input character" => ["Backspace"],
+    ClearInput: "Clear the search or name being typed" => ["Ctrl+u"],
     NextProject: "Next project (session)" => ["Tab"],
     PreviousProject: "Previous project (session)" => ["Shift+Tab"],
     PageDown: "Page down" => ["PageDown"],
@@ -307,7 +308,7 @@ impl Keys {
             };
             !matches!(
                 seen.get(&binding),
-                Some(Action::Abort | Action::Cancel | Action::Backspace)
+                Some(Action::Abort | Action::Cancel | Action::Backspace | Action::ClearInput)
             )
         });
         self.prefixes = self.alphabet.chars().filter(|c| !reserved(*c)).collect();
@@ -402,7 +403,10 @@ impl Keys {
                     Native,
                 ],
             ),
-            ("General", &[Cancel, Backspace, Help, Quit, Abort]),
+            (
+                "General",
+                &[Cancel, Backspace, ClearInput, Help, Quit, Abort],
+            ),
         ];
         SECTIONS
             .iter()
