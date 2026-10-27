@@ -3,6 +3,7 @@
 //! shows the recording in a layer-shell overlay that follows Noctalia's theme,
 //! and copies and pastes the transcript. Nothing else in Muxscope knows about
 //! Hyprland.
+mod cancel;
 mod delivery;
 mod overlay;
 mod settings;
@@ -107,12 +108,7 @@ fn run() -> Result<()> {
                 }
             })?;
     }
-    overlay::run(
-        incoming,
-        controls,
-        settings.colors_file,
-        settings.settings_file,
-    )
+    overlay::run(incoming, controls, &settings)
 }
 
 /// Copy, and paste when allowed, beside the overlay, which keeps animating.

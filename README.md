@@ -1096,6 +1096,9 @@ command = ["muxscope-dictation-hyprland"]
 # paste_modifiers = "CTRL SHIFT"   # for terminals; default "CTRL"
 # blocked_window_classes = ["org.keepassxc.KeePassXC"]
 # allow_multiline_paste = false
+# width_px = 234                   # the overlay's width, 120–1200
+# opacity = 1.0                    # 0.1–1
+# cancel_key = "Escape"            # a Hyprland key; "" for none
 
 # [plugins.dictation.recording]
 # device = "pipewire:alsa_input.usb-Mic"   # from `muxscope-dictation devices`
@@ -1118,8 +1121,10 @@ bindr = SUPER, D, exec, muxscope-dictation stop
 
 The overlay in the top-right corner never takes the keyboard or the pointer:
 typing stays where it was and clicks pass through it. It says where the transcript
-will go. Press the shortcut again to finish; bind `muxscope-dictation cancel` to a
-key to discard a recording. A failed session shows why and closes on its own. A
+will go. Press the shortcut again to finish, or Escape to discard the recording:
+while the overlay shows, Hyprland binds `cancel_key` to `muxscope-dictation
+cancel`, and the key does nothing else meanwhile. A failed session shows why and
+closes on its own. A
 paste goes only into the window that had focus when recording began, and not when
 focus changed, for multiline text, or into a blocked class. The overlay follows
 Noctalia's colors, scale, and motion. `muxscope-dictation status` shows the

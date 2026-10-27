@@ -29,6 +29,13 @@ pub struct Settings {
     /// Noctalia's palette and settings, followed live while the overlay shows.
     pub colors_file: PathBuf,
     pub settings_file: PathBuf,
+    /// The overlay's width, in Noctalia-scaled pixels; the rest follows it.
+    pub width_px: u32,
+    /// How opaque the overlay is, from 0.1 to 1.
+    pub opacity: f64,
+    /// A Hyprland key, such as "Escape", that cancels while the overlay
+    /// shows; empty for none.
+    pub cancel_key: String,
 }
 
 impl Default for Settings {
@@ -46,6 +53,9 @@ impl Default for Settings {
             wl_copy_command: "wl-copy".into(),
             colors_file,
             settings_file,
+            width_px: 234,
+            opacity: 1.0,
+            cancel_key: "Escape".into(),
         }
     }
 }
@@ -99,6 +109,17 @@ impl Settings {
                 bail!("{name} must name a program");
             }
         }
+        if !(120..=1_200).contains(&self.width_px) {
+            bail!("width_px must be between 120 and 1200");
+        }
+        if !(0.1..=1.0).contains(&self.opacity) {
+            bail!("opacity must be between 0.1 and 1");
+        }
+        if !crate::cancel::valid_key(&self.cancel_key) {
+            bail!(
+                "cancel_key must be a Hyprland key such as \"Escape\" or \"SUPER + C\", or empty"
+            );
+        }
         for (name, path) in [
             ("colors_file", &self.colors_file),
             ("settings_file", &self.settings_file),
@@ -140,6 +161,9 @@ mod tests {
             r#"{"command_timeout_ms":5}"#,
             r#"{"paste_delay_ms":5000}"#,
             r#"{"blocked_window_classes":[""]}"#,
+            r#"{"width_px":40}"#,
+            r#"{"opacity":0}"#,
+            r#"{"cancel_key":"Escape\") os.execute(\"x"}"#,
             r#"{"unknown":1}"#,
         ] {
             assert!(parse(bad).is_err(), "{bad}");

@@ -17,6 +17,8 @@ use std::{
 
 /// The frontend's own settings, as JSON.
 pub const SETTINGS_ENV: &str = "MUXSCOPE_DICTATION_SETTINGS";
+/// This plugin's executable, which a frontend runs to cancel from a key.
+const PLUGIN_ENV: &str = "MUXSCOPE_DICTATION_PLUGIN";
 /// Time for a frontend to show how the session ended and close.
 const FINISH: Duration = Duration::from_secs(5);
 
@@ -75,6 +77,14 @@ impl Process {
             process.env_clear().envs(environment);
         }
         process.env(SETTINGS_ENV, serde_json::to_string(settings)?);
+        if let Ok(executable) = std::env::current_exe() {
+            // A replaced binary's link carries a suffix that is not its path.
+            let executable = executable.to_string_lossy();
+            process.env(
+                PLUGIN_ENV,
+                executable.strip_suffix(" (deleted)").unwrap_or(&executable),
+            );
+        }
         let mut child = process
             .spawn()
             .with_context(|| format!("Start the dictation frontend {}", command[0]))?;
