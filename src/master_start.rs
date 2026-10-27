@@ -320,6 +320,7 @@ fn absolute(path: &Path) -> Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::host::Host;
 
     fn directory() -> PathBuf {
         let nonce = fs::read_to_string("/proc/sys/kernel/random/uuid").unwrap();
@@ -509,7 +510,7 @@ mod tests {
     fn rejected_master_launch_is_atomic_and_unknown_launch_never_replays() {
         let dir = directory();
         let guard = Guard::at(dir.clone()).unwrap();
-        let tmux = crate::tmux::Tmux {
+        let tmux = muxscope_tmux::Tmux {
             socket: dir.join("absent.sock"),
         };
         let cwd = dir.to_str().unwrap();
@@ -524,7 +525,7 @@ mod tests {
                     &guard,
                     "configured-master",
                     cwd,
-                    crate::tmux::LaunchDestination::New { name },
+                    crate::host::LaunchDestination::New { name },
                     &command,
                 )
                 .is_err()
@@ -539,7 +540,7 @@ mod tests {
                 &guard,
                 "configured-master",
                 cwd,
-                crate::tmux::LaunchDestination::New {
+                crate::host::LaunchDestination::New {
                     name: "configured-master"
                 },
                 &["omp"],

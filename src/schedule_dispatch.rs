@@ -6,7 +6,6 @@ use crate::{
     host::{Host, LaunchDestination, LaunchReceipt, TerminalRef},
     mcp_control::Control,
     scheduling::Schedule,
-    tmux,
 };
 use anyhow::{Context, Result, bail, ensure};
 use muxscope_protocol::Provider;
@@ -121,7 +120,7 @@ fn hub_schedule(master: &Value, project: &str) -> Result<Schedule> {
         Provider::parse(provider).filter(|p| crate::providers::supports_transcripts(*p));
     let session_file = if let Some(kind) = transcript {
         Some(
-            tmux::resolve_session_file(
+            crate::providers::resolve_session_file(
                 kind,
                 session_id,
                 master["session_file"].as_str().map(Path::new),
@@ -271,7 +270,7 @@ fn saved_session(schedule: &Schedule) -> Result<Option<std::path::PathBuf>> {
             schedule.provider
         );
     };
-    let path = tmux::resolve_session_file(
+    let path = crate::providers::resolve_session_file(
         provider,
         id,
         schedule.session_file.as_deref().map(Path::new),

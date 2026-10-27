@@ -1,6 +1,19 @@
 use ratatui::{layout::Rect, style::Style};
 use tui_term::{vt100, widget::Screen};
 
+/// A pane's screen, captured for the preview.
+pub fn capture(tmux: &muxscope_tmux::Tmux, pane: &str) -> anyhow::Result<Preview> {
+    let screen = tmux.screen(pane)?;
+    Ok(Preview::new(
+        &screen.text,
+        screen.width,
+        screen.height,
+        screen.cursor_x,
+        screen.cursor_y,
+        screen.cursor_visible,
+    ))
+}
+
 pub struct Preview {
     parser: vt100::Parser,
 }

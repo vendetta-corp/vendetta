@@ -1,9 +1,8 @@
-use crate::{
-    codex::process_start,
-    tmux::{Pane, Tmux},
-};
+//! Typed input pinned to one pane's exact process.
+use crate::{Pane, TerminalRef, Tmux};
 use anyhow::{Result, ensure};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use muxscope_protocol::process::process_start;
 use std::{
     io::Write,
     process::Stdio,
@@ -12,13 +11,13 @@ use std::{
 
 pub struct Target {
     pane: String,
-    location: crate::tmux::TerminalRef,
+    location: TerminalRef,
     pid: u32,
     start: String,
 }
 
 impl Target {
-    pub fn new(pane: &Pane) -> Result<Self> {
+    pub fn new<A>(pane: &Pane<A>) -> Result<Self> {
         let start = process_start(pane.pid);
         ensure!(
             !pane.dead && !start.is_empty(),
@@ -38,7 +37,7 @@ impl Target {
         })
     }
 
-    pub fn matches(&self, pane: &Pane) -> bool {
+    pub fn matches<A>(&self, pane: &Pane<A>) -> bool {
         pane.server == self.location.server
             && pane.id == self.pane
             && pane.pid == self.pid

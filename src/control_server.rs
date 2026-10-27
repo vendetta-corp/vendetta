@@ -486,7 +486,7 @@ fn chooser_peer(pid: u32, tmux_socket: &Path) -> bool {
     if start.is_empty() {
         return false;
     }
-    let tmux = crate::tmux::Tmux {
+    let tmux = muxscope_tmux::Tmux {
         socket: tmux_socket.to_path_buf(),
     };
     let Ok(directory) = crate::visibility::runtime_file(&tmux, "display.choosers") else {
@@ -908,7 +908,7 @@ fn transcript_path(
 ) -> Option<PathBuf> {
     let (server, _, pid, start) = crate::mcp_control::process_identity(process_key)?;
     crate::history::session_file(server, provider.as_str(), pid, start, session_id).or_else(|| {
-        crate::tmux::resolve_session_file(provider, session_id, None)
+        crate::providers::resolve_session_file(provider, session_id, None)
             .ok()
             .flatten()
     })

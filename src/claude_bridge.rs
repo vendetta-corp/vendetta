@@ -115,7 +115,7 @@ struct Queued {
 }
 impl Queued {
     fn new(session_id: &str) -> Option<Self> {
-        let path = crate::tmux::resolve_session_file(
+        let path = crate::providers::resolve_session_file(
             muxscope_protocol::Provider::Claude,
             session_id,
             None,

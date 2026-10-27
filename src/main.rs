@@ -12,17 +12,17 @@ mod hooks;
 mod host;
 mod hud_kitty;
 pub(crate) use muxscope_ui_common::icons;
-mod input;
 mod interactive;
 mod keys;
+mod launch;
 mod launch_ui;
 mod lifecycle;
-mod managed;
 mod master_mcp_install;
 mod master_start;
 mod mcp;
 mod mcp_control;
 mod mcp_messages;
+mod navigation;
 use muxscope_media as media;
 mod notifications;
 mod personal_hub;
@@ -39,7 +39,6 @@ mod tabs;
 mod tasks_ui;
 mod terminal;
 mod titles;
-mod tmux;
 mod ui;
 mod visibility;
 
@@ -178,9 +177,10 @@ fn main() -> Result<()> {
     if let Some(Action::Notify { command }) = cli.command {
         return notifications::command(cli.config, command);
     }
-    let tmux = tmux::Tmux::new(cli.socket)?;
+    let tmux = muxscope_tmux::Tmux::new(cli.socket)?;
     match cli.command {
-        Some(Action::Popup) => tmux.popup(
+        Some(Action::Popup) => navigation::popup(
+            &tmux,
             cli.client.as_deref().context("popup requires --client")?,
             cli.config.as_deref(),
             cli.focus,
@@ -200,10 +200,12 @@ fn main() -> Result<()> {
             {
                 return Ok(());
             }
-            tmux.focus_master(client.as_deref(), &config.master.project)
+            navigation::focus_master(&tmux, client.as_deref(), &config.master.project)
         }
-        Some(Action::LastAgent) => tmux.focus_previous_agent(cli.client.as_deref()),
-        Some(Action::AgentFocus { pane }) => tmux.focus_agent(cli.client.as_deref(), &pane),
+        Some(Action::LastAgent) => navigation::focus_previous_agent(&tmux, cli.client.as_deref()),
+        Some(Action::AgentFocus { pane }) => {
+            navigation::focus_agent(&tmux, cli.client.as_deref(), &pane)
+        }
         Some(Action::MasterStart) => {
             anyhow::ensure!(
                 master_start::project(&tmux.socket)? == Some(config.master.project.as_str()),

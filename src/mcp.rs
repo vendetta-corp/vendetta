@@ -7,7 +7,8 @@ use std::os::fd::{AsFd, AsRawFd};
 use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 
-use crate::{mcp_control::Control, tmux::Tmux};
+use crate::mcp_control::Control;
+use muxscope_tmux::Tmux;
 
 const MAX_REQUEST_BYTES: usize = 1024 * 1024;
 const LATEST_VERSION: &str = "2025-11-25";

@@ -1,7 +1,7 @@
 use crate::{
     codex::{Discovered, State, ranked_agents},
     hooks::HookState,
-    tmux::Pane,
+    host::Pane,
 };
 use anyhow::{Result, ensure};
 use muxscope_protocol::Provider;
@@ -195,7 +195,8 @@ impl Entry {
             return;
         }
         let hint = (!self.session_file.is_empty()).then(|| Path::new(&self.session_file));
-        let Ok(Some(path)) = crate::tmux::resolve_session_file(provider, &self.session_id, hint)
+        let Ok(Some(path)) =
+            crate::providers::resolve_session_file(provider, &self.session_id, hint)
         else {
             return;
         };
@@ -231,40 +232,23 @@ pub(crate) fn process_exited(pid: u32, start: &str) -> bool {
 
 use muxscope_ui_common::process::boot_id;
 
-pub(crate) fn server_parts(server: &str) -> Option<(&str, u32, &str, Option<&str>)> {
-    let (prefix, last) = server.rsplit_once(',')?;
-    let (prefix, start, boot) = if last.parse::<u64>().is_ok() {
-        (prefix, last, None)
-    } else {
-        let (prefix, start) = prefix.rsplit_once(',')?;
-        (prefix, start, Some(last))
-    };
-    start.parse::<u64>().ok()?;
-    let (socket, pid) = prefix.rsplit_once(',')?;
-    (!socket.is_empty()).then_some((socket, pid.parse().ok()?, start, boot))
-}
-
 /// Archives share a socket namespace, not the lifetime-specific tmux IDs in it.
 pub fn same_server(left: &str, right: &str) -> bool {
     !left.is_empty() && server_namespace(left) == server_namespace(right)
-}
-
-pub(crate) fn server_namespace(server: &str) -> &str {
-    server_parts(server).map_or(server, |(socket, ..)| socket)
 }
 
 pub fn directory() -> PathBuf {
     crate::hooks::directory().join("history")
 }
 
-pub use muxscope_ui_common::process::server_identity;
+pub(crate) use muxscope_tmux::{server_identity, server_namespace, server_parts};
 
 pub fn record_hook(signal: &HookState) -> Result<()> {
     if boot_id().is_empty() {
         return Ok(());
     }
     // Inside a host, the hook also records where the agent is shown.
-    let (server, tmux_session, pane) = crate::tmux::hook_placement().unwrap_or_default();
+    let (server, tmux_session, pane) = muxscope_tmux::hook_placement().unwrap_or_default();
     let cwd = std::env::current_dir()
         .map(|path| path.to_string_lossy().into_owned())
         .unwrap_or_default();
@@ -297,7 +281,21 @@ pub fn record_hook(signal: &HookState) -> Result<()> {
         title: String::new(),
         tab: String::new(),
     };
-    crate::tmux::label_hook_pane(&mut entry);
+    // A delayed hook may belong to a previous process or conversation in its
+    // pane. Take the pane's project, tab, and ownership, never its OSC title.
+    if let Some(pane) = muxscope_tmux::hook_pane(
+        &entry.server,
+        &entry.tmux_session,
+        &entry.pane,
+        entry.pid,
+        &entry.process_start,
+    ) {
+        entry.project = pane.project;
+        entry.tab = pane.tab;
+        if let Some(managed) = pane.managed {
+            entry.managed = managed;
+        }
+    }
     append(&directory(), "hook", &entry)?;
     if let Some(token) = &entry.session_profile_id
         && !entry.session_id.is_empty()

@@ -3,9 +3,10 @@
 //! carries it out only if it is unchanged, so nothing unconfirmed is touched.
 use crate::{
     codex::Monitor,
-    tmux::{Pane, TerminalRef, Tmux},
+    host::{Pane, TerminalRef},
 };
 use anyhow::Result;
+use muxscope_tmux::Tmux;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,

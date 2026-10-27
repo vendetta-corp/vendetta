@@ -1,7 +1,8 @@
 //! Native project agent panes. A gate preserves the root PID across exec so
 //! provenance is installed before providers or their hooks can run.
-use crate::tmux::{LaunchDestination, LaunchReceipt, Tmux};
+use crate::{LaunchDestination, LaunchReceipt, Tmux, server_identity, server_parts};
 use anyhow::{Context, Result, ensure};
+use muxscope_protocol::process::process_start;
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File, OpenOptions},
@@ -9,7 +10,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub(crate) const WINDOW_OPTION: &str = "@muxscope_agents";
+pub const WINDOW_OPTION: &str = "@muxscope_agents";
 const METADATA: &str = "@muxscope_launch";
 
 #[derive(Serialize, Deserialize)]
@@ -44,7 +45,7 @@ pub(crate) fn project(owner: &str, metadata: &str, pid: u32) -> Option<String> {
     if metadata.is_empty() || !valid_owner(owner) {
         return None;
     }
-    project_at(owner, metadata, pid, &crate::codex::process_start(pid))
+    project_at(owner, metadata, pid, &process_start(pid))
 }
 
 // A single permanent filesystem lock also serializes aliases of the same socket
@@ -56,7 +57,7 @@ impl Drop for Lock {
     }
 }
 pub(crate) fn lock() -> Result<Lock> {
-    let dir = crate::hooks::directory().join("managed-storage");
+    let dir = muxscope_protocol::state_directory().join("managed-storage");
     fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
@@ -86,7 +87,7 @@ pub(crate) fn lock() -> Result<Lock> {
 pub(crate) fn quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
-pub(crate) fn queue(args: &[&str]) -> String {
+pub fn queue(args: &[&str]) -> String {
     args.iter()
         .map(|arg| quote(arg))
         .collect::<Vec<_>>()
@@ -103,7 +104,7 @@ pub(crate) fn nonce() -> Result<String> {
         .to_owned())
 }
 
-pub(crate) fn canonical_socket(socket: &Path) -> Result<PathBuf> {
+pub fn canonical_socket(socket: &Path) -> Result<PathBuf> {
     let absolute;
     let socket = if socket.is_absolute() {
         socket
@@ -134,7 +135,7 @@ fn launch_environment(
         return global_environment(public);
     }
     let server = public.server_key()?;
-    let root = crate::hooks::directory().join("managed-storage");
+    let root = muxscope_protocol::state_directory().join("managed-storage");
     // launch holds lock(), which creates and validates this private handoff directory.
     let path = root.join(format!("env-{}", nonce()?));
     let name = std::ffi::CString::new(path.as_os_str().as_bytes())?;
@@ -469,17 +470,13 @@ pub(crate) fn launch(
             "Selected public server changed"
         );
         ensure!(
-            tmux.raw_panes()?
+            tmux.raw_panes::<()>()?
                 .iter()
                 .any(|pane| pane.session == *session_id),
             "Selected project disappeared"
         );
     }
     ensure!(!command.is_empty(), "Missing agent command");
-    // Muxscope launches are explicit; don't stop new projects at Claude's trust dialog.
-    if crate::providers::claude::launches(command) {
-        let _ = crate::providers::claude::trust_workspace(Path::new(cwd));
-    }
     let environment = launch_environment(tmux, destination)?;
     let current = if tmux.server_running()? {
         Some(tmux.server_key()?)
@@ -581,8 +578,7 @@ pub(crate) fn launch(
     let mut launch = tmux.command();
     launch.env_clear().envs(environment);
     if let Some(server) = &current {
-        let (_, pid, _, _) =
-            crate::history::server_parts(server).context("Invalid public server identity")?;
+        let (_, pid, _, _) = server_parts(server).context("Invalid public server identity")?;
         launch
             .args(["if-shell", "-F", &format!("#{{==:#{{pid}},{pid}}}")])
             .arg(queue_os(&args));
@@ -624,9 +620,9 @@ pub(crate) fn launch(
         id(session, '$') && id(window, '@') && id(pane, '%'),
         "Invalid managed target; do not replay"
     );
-    let server_key = crate::history::server_identity(fields[1]);
-    let (_, server_pid, start, boot) = crate::history::server_parts(&server_key)
-        .context("Missing launch server identity; do not replay")?;
+    let server_key = server_identity(fields[1]);
+    let (_, server_pid, start, boot) =
+        server_parts(&server_key).context("Missing launch server identity; do not replay")?;
     ensure!(
         !start.is_empty()
             && boot.is_some()
@@ -636,7 +632,7 @@ pub(crate) fn launch(
         "Managed launch server changed; do not replay"
     );
     let pid: u32 = fields[2].parse()?;
-    let start = crate::codex::process_start(pid);
+    let start = process_start(pid);
     ensure!(
         !start.is_empty(),
         "Managed root process unavailable; gate remains closed; do not replay"

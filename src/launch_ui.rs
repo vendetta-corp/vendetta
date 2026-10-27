@@ -1,11 +1,12 @@
 use crate::{
     dialog,
+    host::LaunchReceipt,
     keys::{Action, Keys},
     session_profiles::Profile,
-    tmux::{LaunchReceipt, Tmux},
 };
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use muxscope_protocol::Provider;
+use muxscope_tmux::Tmux;
 use ratatui::{prelude::*, widgets::Paragraph};
 use std::sync::mpsc;
 

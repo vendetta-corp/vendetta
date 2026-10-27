@@ -13,7 +13,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::{providers, tmux};
+use crate::providers;
 use muxscope_protocol::Provider;
 pub(crate) use muxscope_protocol::{
     FinalReference, MAX_CURSOR_BYTES, MAX_MESSAGE_ID_BYTES, MAX_PROGRESS_TEXT_BYTES, MessageImage,
@@ -246,7 +246,7 @@ pub(crate) fn history(
         "Transcript requires an exact session ID"
     );
     let limit = limit.clamp(1, MAX_HISTORY_ENTRIES);
-    let Some(path) = tmux::resolve_session_file(provider, session_id, hint)? else {
+    let Some(path) = crate::providers::resolve_session_file(provider, session_id, hint)? else {
         return Ok(Some(Vec::new()));
     };
     let mut file = File::open(&path).context("Exact transcript is temporarily unavailable")?;
@@ -509,12 +509,14 @@ pub(crate) fn read(
     let initial_deferred_baseline = (providers::defers_baseline(provider) && supplied.is_none())
         .then(|| chrono::Utc::now().timestamp_millis());
     let source = (|| -> Result<_> {
-        let path = tmux::resolve_session_file(provider, session_id, hint)?.ok_or_else(|| {
-            std::io::Error::new(
-                std::io::ErrorKind::NotFound,
-                "Exact transcript is temporarily unavailable",
-            )
-        })?;
+        let path = crate::providers::resolve_session_file(provider, session_id, hint)?.ok_or_else(
+            || {
+                std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    "Exact transcript is temporarily unavailable",
+                )
+            },
+        )?;
         let file = File::open(&path).context("Exact transcript is temporarily unavailable")?;
         Ok((path, file))
     })();
@@ -703,7 +705,7 @@ pub(crate) fn read_progress(
         "Exact progress identity required"
     );
     let previous = supplied_cursor.map(decode_progress_cursor).transpose()?;
-    let path = tmux::resolve_session_file(provider, session_id, hint)?
+    let path = crate::providers::resolve_session_file(provider, session_id, hint)?
         .context("Exact transcript is temporarily unavailable")?;
     let mut file = OpenOptions::new()
         .read(true)

@@ -2,10 +2,10 @@ use crate::{
     codex::{Discovered, State},
     config::{Config, Expand, Focus, Sort, View},
     graphics::{IconRenderer, LargeIcon},
+    host::{Pane, TerminalRef},
     icons::{Icon, IconSet},
     keys::Action,
     preview::{Preview, Scroll},
-    tmux::{Pane, TerminalRef, Tmux},
 };
 use anyhow::{Context, Result};
 use crossterm::{
@@ -13,6 +13,7 @@ use crossterm::{
     execute,
 };
 use muxscope_protocol::Provider;
+use muxscope_tmux::Tmux;
 use ratatui::{
     prelude::*,
     widgets::{Block, Borders, Clear, Paragraph, Wrap},
@@ -122,7 +123,7 @@ fn archive_location(
             pane.managed_project.is_none()
                 && pane.window_index == index
                 && !pane.dead
-                && (!pane.agents.is_empty() || !crate::tmux::is_shell(&pane.command))
+                && (!pane.agents.is_empty() || !muxscope_tmux::is_shell(&pane.command))
         })
     {
         return None;
@@ -373,7 +374,7 @@ struct App {
     config: Config,
     error: String,
     preview: Option<Preview>,
-    interaction: Option<crate::input::Target>,
+    interaction: Option<muxscope_tmux::input::Target>,
     preview_error: String,
     preview_scroll: Scroll,
     preview_area: Rect,
@@ -830,7 +831,7 @@ impl App {
                         tab: String::new(),
                     })
                 })?;
-            tmux.open_project(&entry)
+            crate::navigation::open_project(tmux, &entry)
                 .map(|target| TerminalRef::new(self.server.clone(), target))
         } else {
             return self.selected_target();
@@ -3573,7 +3574,7 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                 }
                 match pane
                     .tmux()
-                    .and_then(|physical| physical.preview(&pane.target))
+                    .and_then(|physical| crate::preview::capture(&physical, &pane.target))
                 {
                     Ok(preview) => {
                         app.preview = Some(preview);
@@ -4066,9 +4067,10 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                     if let Some(pane) = app.selected_pane().cloned() {
                         match pane
                             .tmux()
-                            .and_then(|physical| physical.preview(&pane.id))
+                            .and_then(|physical| crate::preview::capture(&physical, &pane.id))
                             .and_then(|preview| {
-                                crate::input::Target::new(&pane).map(|target| (target, preview))
+                                muxscope_tmux::input::Target::new(&pane)
+                                    .map(|target| (target, preview))
                             }) {
                             Ok((target, preview)) => {
                                 app.interaction = Some(target);
@@ -4377,7 +4379,7 @@ mod tests {
             vec!["%1", "%2"]
         );
     }
-    use crate::tmux::tests::panes;
+    use crate::host::tests::panes;
 
     #[test]
     fn master_first_in_every_sort_preserves_navigation() {
