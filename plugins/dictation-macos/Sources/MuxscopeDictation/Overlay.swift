@@ -6,7 +6,8 @@
     static let frameInterval: TimeInterval = 0.033
   }
 
-  private struct OverlayPalette {
+  /// The dictation's colors, which the HUD's cards share.
+  struct OverlayPalette {
     let primary = NSColor(hex: 0xFFF59B)
     let error = NSColor(hex: 0xFD4663)
     let surface = NSColor(hex: 0x070722)
@@ -163,6 +164,10 @@
       }
     }
     var palette = OverlayPalette(increaseContrast: false)
+    /// How opaque the card's background is; its text stays solid.
+    var opacity: CGFloat = 1 {
+      didSet { needsDisplay = true }
+    }
     var onKeyboardEvent: ((OverlayKeyboardEvent, OverlayKeyboardKey) -> Void)?
 
     override var isFlipped: Bool {
@@ -276,11 +281,11 @@
 
       NSGraphicsContext.saveGraphicsState()
       let shadow = NSShadow()
-      shadow.shadowColor = palette.shadow.withAlphaComponent(0.85)
+      shadow.shadowColor = palette.shadow.withAlphaComponent(0.85 * opacity)
       shadow.shadowBlurRadius = 22 * scale
       shadow.shadowOffset = NSSize(width: 2 * scale, height: -3 * scale)
       shadow.set()
-      palette.surface.setFill()
+      palette.surface.withAlphaComponent(opacity).setFill()
       path.fill()
       NSGraphicsContext.restoreGraphicsState()
 
@@ -551,6 +556,21 @@
 
     func closeImmediately() {
       close()
+    }
+
+    /// The card's height on screen; the window has room around it.
+    var cardHeight: CGFloat {
+      panel.frame.height - 2 * 26 * root.scale
+    }
+
+    /// Put the card's top-right corner at `corner`, as the HUD's first card,
+    /// with the HUD's opacity.
+    func place(cardTopRight corner: NSPoint, opacity: Double) {
+      let margin = 26 * root.scale
+      var frame = panel.frame
+      frame.origin = NSPoint(x: corner.x + margin - frame.width, y: corner.y + margin - frame.height)
+      panel.setFrame(frame, display: true)
+      root.opacity = CGFloat(opacity)
     }
 
     private var animationEnabled: Bool {

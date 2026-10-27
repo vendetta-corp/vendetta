@@ -9,12 +9,17 @@
 mod agents;
 mod command;
 mod config;
+// On macOS the app draws its own dictations.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 mod dictation;
 #[cfg(target_os = "linux")]
 mod hyprland;
 #[cfg(target_os = "macos")]
 mod macos;
 mod open;
+// Serves the macOS app; tested everywhere.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod renderer;
 mod section;
 mod sources;
 mod tasks;

@@ -1,6 +1,6 @@
 //! What a section shows, whichever section it is: built-in sections build
 //! one, and a command section prints it as a JSON line. A card draws it.
-use serde::{Deserialize, Deserializer, de::Error as _};
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as _};
 
 const MAX_ROWS: usize = 50;
 const MAX_ICONS: usize = 4;
@@ -9,7 +9,7 @@ const MAX_TEXT: usize = 300;
 const MAX_ARGUMENTS: usize = 64;
 const MAX_ARGUMENT: usize = 4096;
 
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Section {
     pub title: String,
@@ -26,7 +26,7 @@ pub struct Section {
     pub error: String,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Row {
     /// Glyphs before the text, each in a narrow column of its own.
@@ -37,13 +37,14 @@ pub struct Row {
     pub tooltip: String,
     /// What a click runs: an argv, never a shell line.
     pub command: Vec<String>,
-    /// The tmux pane whose agent a click opens; built-in sections only.
-    #[serde(skip)]
+    /// The tmux pane whose agent a click opens; built-in sections only, so a
+    /// program never sets it.
+    #[serde(skip_deserializing)]
     pub agent: Option<String>,
 }
 
 /// Text in one color, or spans of several.
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(untagged)]
 pub enum Text {
     Plain(String),
@@ -68,6 +69,8 @@ impl From<String> for Text {
     }
 }
 
+// Drawn here on Hyprland; the macOS app draws its own.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 impl Text {
     pub fn spans(&self) -> Vec<Span> {
         match self {
@@ -93,7 +96,7 @@ impl Text {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Span {
     pub text: String,
@@ -144,6 +147,21 @@ impl Color {
                     .then(|| u32::from_str_radix(hex, 16).ok().map(Self::hex))
                     .flatten()
             }
+        }
+    }
+}
+
+/// As a section names it: `#rrggbb`, or the role.
+impl Serialize for Color {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Rgb(red, green, blue) => {
+                serializer.serialize_str(&format!("#{red:02x}{green:02x}{blue:02x}"))
+            }
+            Self::Primary => serializer.serialize_str("primary"),
+            Self::Text => serializer.serialize_str("text"),
+            Self::Muted => serializer.serialize_str("muted"),
+            Self::Error => serializer.serialize_str("error"),
         }
     }
 }
