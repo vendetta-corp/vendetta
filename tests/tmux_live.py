@@ -17,6 +17,8 @@ import termios
 import time
 import zlib
 
+import owned_worker
+
 BOOT = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
 
 parser = argparse.ArgumentParser(description=__doc__)
@@ -258,32 +260,40 @@ for count in range(900):
         older_entry = {**history_entry, "updated_ms": history_entry["updated_ms"] - 1000,
                        "state": "running", "detail": "Working"}
         (history_dir / "fixture.json").write_text(json.dumps([older_entry, history_entry]))
-        chooser = tmux("new-window", "-P", "-F", "#{pane_id}", "-t", SESSION + ":", "-n", "history-chooser",
-                       "env", "XDG_STATE_HOME=" + str(history_state), str(BINARY), "--socket", SOCKET, "--client", client_name)
-        tmux("switch-client", "-c", client_name, "-t", chooser)
-        wait_for(lambda: "Activity history" in screen() and "History live fixture" in screen(), "live history fixture missing")
-        key("g")
-        key("Home")
-        # Other observed agents may be newer; search isolates our recorded request.
-        key("/")
-        tmux("send-keys", "-t", chooser, "-l", "--", "History live fixture")
-        key("Enter")
-        wait_for(lambda: re.search(r"Activity history\s+1/1", screen()), "live history did not dedupe the agent's events")
-        key("0")
-        assert current() == chooser, "history hint opened before confirmation"
-        wait_for(lambda: "ANSI COLOR FIXTURE 界" in screen(), "live history preview did not follow selection")
-        tmux("resize-window", "-t", chooser, "-x", "40", "-y", "24")
-        wait_for(lambda: "Sessions" in screen() and "History" in screen() and "MUXSCOPE" not in screen(), "live compact layout missing")
-        assert "Preview" not in screen() and "/History live fixture" in screen()
-        key("g")
-        key("g")
-        key("0")
-        assert current() == chooser, "compact history hint opened before confirmation"
-        tmux("resize-window", "-t", chooser, "-x", str(width), "-y", str(height))
-        wait_for(lambda: "MUXSCOPE" in screen() and "ANSI COLOR FIXTURE 界" in screen(), "live resize lost history selection or preview")
-        key("Enter")
-        wait_for(lambda: current() == fixture, "live history opened the wrong pane")
-        print("PASS live history focus, search, jump confirmation, compact resizing, terminal preview, and exact target")
+        # The chooser reads history through a worker: an owned one on the same
+        # temporary state, watching this server. It has no plugins and sends
+        # no notifications.
+        history_config = Path(temp) / "history-worker.toml"
+        history_config.write_text(f"[master]\nsocket = {json.dumps(SOCKET)}\n")
+        history_env = {**os.environ, "XDG_STATE_HOME": str(history_state)}
+        history_env.pop("MUXSCOPE_CONFIG", None)
+        with owned_worker.worker(BINARY, SOCKET, history_config, history_env, Path(temp) / "history-worker.log"):
+            chooser = tmux("new-window", "-P", "-F", "#{pane_id}", "-t", SESSION + ":", "-n", "history-chooser",
+                           "env", "XDG_STATE_HOME=" + str(history_state), str(BINARY), "--socket", SOCKET, "--client", client_name)
+            tmux("switch-client", "-c", client_name, "-t", chooser)
+            wait_for(lambda: "Activity history" in screen() and "History live fixture" in screen(), "live history fixture missing")
+            key("g")
+            key("Home")
+            # Other observed agents may be newer; search isolates our recorded request.
+            key("/")
+            tmux("send-keys", "-t", chooser, "-l", "--", "History live fixture")
+            key("Enter")
+            wait_for(lambda: re.search(r"Activity history\s+1/1", screen()), "live history did not dedupe the agent's events")
+            key("0")
+            assert current() == chooser, "history hint opened before confirmation"
+            wait_for(lambda: "ANSI COLOR FIXTURE 界" in screen(), "live history preview did not follow selection")
+            tmux("resize-window", "-t", chooser, "-x", "40", "-y", "24")
+            wait_for(lambda: "Sessions" in screen() and "History" in screen() and "MUXSCOPE" not in screen(), "live compact layout missing")
+            assert "Preview" not in screen() and "/History live fixture" in screen()
+            key("g")
+            key("g")
+            key("0")
+            assert current() == chooser, "compact history hint opened before confirmation"
+            tmux("resize-window", "-t", chooser, "-x", str(width), "-y", str(height))
+            wait_for(lambda: "MUXSCOPE" in screen() and "ANSI COLOR FIXTURE 界" in screen(), "live resize lost history selection or preview")
+            key("Enter")
+            wait_for(lambda: current() == fixture, "live history opened the wrong pane")
+            print("PASS live history focus, search, jump confirmation, compact resizing, terminal preview, and exact target")
 
         # Keep all direct-jump targets visible for the 18-row alphabet test.
         jump_config = Path(temp) / "jump-config.toml"
@@ -341,9 +351,13 @@ for count in range(900):
         wait_for(lambda: b"MUXSCOPE" in wire, "installed Alt+s popup failed")
         if args.kitty:
             wait_for(lambda: len(image_ids()) == 2, "popup swallowed a provider icon transmission")
+        wire.clear()
         raw(b"\x1b")
         # tmux can redraw only "LL" over "AGENTS", so raw bytes need not contain
         # "ALL". Navigating to the non-agent fixture below verifies filter clearing.
+        # Wait for it before typing: Escape and "/" in one read are Alt+/, and the
+        # search would then arrive as commands.
+        wait_for(lambda: b"LL" in wire, "popup Escape did not show every session")
         raw(b"/" + f"{SESSION} {fixture}".encode())
         raw(b"\r")
         wait_for(lambda: b"ANSI COLOR FIXTURE" in wire, "popup fixture preview missing")
@@ -367,7 +381,9 @@ for count in range(900):
         raw(b"\x1bd")
         wait_for(lambda: b"MUXSCOPE" in wire and b"Activity history" in wire, "installed Alt+d popup failed")
         raw(b"g")  # History starts focused; switch to the tree for our non-agent fixture.
+        wire.clear()
         raw(b"\x1b")
+        wait_for(lambda: b"LL" in wire, "Alt+d Escape did not show every session")
         raw(b"/" + f"{SESSION} {fixture}".encode())
         raw(b"\r")
         wait_for(lambda: b"ANSI COLOR FIXTURE" in wire, "Alt+d did not start with history focus")
