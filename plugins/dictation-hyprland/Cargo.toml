@@ -2,7 +2,7 @@
 name = "muxscope-dictation-hyprland"
 version = "0.1.0"
 edition = "2024"
-description = "Hyprland frontend for Muxscope dictation: overlay, focus capture, and paste"
+description = "Hyprland frontend for Muxscope dictation: focus capture, the cancel key, and paste"
 license = "AGPL-3.0-only"
 
 [[bin]]
@@ -12,8 +12,6 @@ path = "src/main.rs"
 [dependencies]
 anyhow.workspace = true
 clap.workspace = true
-gtk4.workspace = true
-gtk4-layer-shell.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 muxscope-dictation = { path = "../../crates/dictation" }

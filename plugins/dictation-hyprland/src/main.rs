@@ -1,21 +1,21 @@
 //! The Hyprland dictation frontend. The `muxscope-dictation` plugin starts it
 //! for each session: it captures the focused window and reports its process,
-//! shows the recording in a layer-shell overlay that follows Noctalia's theme,
-//! and copies and pastes the transcript. Nothing else in Muxscope knows about
-//! Hyprland.
+//! binds the cancel key while the session records or transcribes, and copies
+//! and pastes the transcript. The HUD shows the session. Nothing else in
+//! Muxscope knows about Hyprland.
 mod cancel;
 mod delivery;
-mod overlay;
 mod settings;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
+use cancel::Cancel;
 use clap::{Parser, Subcommand};
 use muxscope_dictation::frontend::{Input, Intent, Outcome, Output, Request, receive, send};
 use settings::Settings;
 use std::{
     io::BufReader,
     sync::mpsc::{self, Sender},
-    thread,
+    thread::{self, JoinHandle},
 };
 
 #[derive(Parser)]
@@ -31,7 +31,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Check GTK layer shell and the desktop tools.
+    /// Check the desktop tools.
     Doctor,
 }
 
@@ -48,7 +48,7 @@ fn run() -> Result<()> {
     if let Some(Command::Doctor) = cli.command {
         return doctor(&settings);
     }
-    // Before the overlay appears.
+    // Before the session starts recording.
     let target = delivery::capture_target(&settings).ok();
     let (controls, outgoing) = mpsc::channel::<Input>();
     // The session submits to the agent shown in this window, if there is one.
@@ -59,7 +59,7 @@ fn run() -> Result<()> {
     {
         controls.send(Input::Focus { pid })?;
     }
-    thread::Builder::new()
+    let writer = thread::Builder::new()
         .name("dictation-output".into())
         .spawn(move || {
             let mut stdout = std::io::stdout();
@@ -69,49 +69,57 @@ fn run() -> Result<()> {
                 }
             }
         })?;
-    let (events, incoming) = mpsc::channel();
-    {
-        let (controls, settings) = (controls.clone(), settings.clone());
-        // At the end of the session's lines, dropping `events` tells the overlay.
-        thread::Builder::new()
-            .name("dictation-input".into())
-            .spawn(move || {
-                let mut reader = BufReader::new(std::io::stdin());
-                while let Ok(Some(output)) = receive::<Output>(&mut reader) {
-                    let delivered = match output {
-                        Output::Event { event } => events.send(event).is_ok(),
-                        // The overlay never holds the keyboard.
-                        Output::Request {
-                            id,
-                            request: Request::ReleaseKeyboard,
-                        } => controls
-                            .send(Input::Response {
-                                id,
-                                ok: true,
-                                outcome: None,
-                                error: None,
-                            })
-                            .is_ok(),
-                        Output::Request {
-                            id,
-                            request: Request::Deliver { transcript, intent },
-                        } => {
-                            deliver(id, transcript, intent, target.clone(), &settings, &controls);
-                            true
-                        }
-                        // The final event already set the overlay's closing time.
-                        Output::Finished { .. } => true,
-                    };
-                    if !delivered {
-                        return;
-                    }
+    // Until the session ends; Hyprland drops the bind should this process die.
+    let mut cancel = (!settings.cancel_key.is_empty())
+        .then(|| Cancel::bind(&settings.cancel_key))
+        .and_then(|bound| {
+            bound
+                .inspect_err(|error| eprintln!("muxscope-dictation-hyprland: {error:#}"))
+                .ok()
+        });
+    let mut deliveries = Vec::new();
+    let mut reader = BufReader::new(std::io::stdin());
+    while let Ok(Some(output)) = receive::<Output>(&mut reader) {
+        match output {
+            Output::Event { event } => {
+                if event.ended() {
+                    cancel.take();
                 }
-            })?;
+            }
+            // Nothing here holds the keyboard.
+            Output::Request {
+                id,
+                request: Request::ReleaseKeyboard,
+            } => controls.send(Input::Response {
+                id,
+                ok: true,
+                outcome: None,
+                error: None,
+            })?,
+            Output::Request {
+                id,
+                request: Request::Deliver { transcript, intent },
+            } => deliveries.extend(deliver(
+                id,
+                transcript,
+                intent,
+                target.clone(),
+                &settings,
+                &controls,
+            )),
+            Output::Finished { .. } => break,
+        }
     }
-    overlay::run(incoming, controls, &settings)
+    drop(cancel);
+    for delivery in deliveries {
+        let _ = delivery.join();
+    }
+    drop(controls);
+    let _ = writer.join();
+    Ok(())
 }
 
-/// Copy, and paste when allowed, beside the overlay, which keeps animating.
+/// Copy, and paste when allowed, while the session's lines keep coming.
 fn deliver(
     id: u64,
     transcript: String,
@@ -119,7 +127,7 @@ fn deliver(
     target: Option<delivery::WindowTarget>,
     settings: &Settings,
     controls: &Sender<Input>,
-) {
+) -> Option<JoinHandle<()>> {
     let (settings, controls) = (settings.clone(), controls.clone());
     let worker = thread::Builder::new()
         .name("dictation-delivery".into())
@@ -148,21 +156,17 @@ fn deliver(
                 },
             });
         });
-    if let Err(error) = worker {
-        eprintln!("muxscope-dictation-hyprland: could not deliver: {error}");
-    }
+    worker
+        .inspect_err(|error| eprintln!("muxscope-dictation-hyprland: could not deliver: {error}"))
+        .ok()
 }
 
 fn doctor(settings: &Settings) -> Result<()> {
-    gtk4::init().context("GTK could not connect to the Wayland display")?;
-    if !gtk4_layer_shell::is_supported() {
-        bail!("gtk4-layer-shell is not supported by this compositor");
-    }
     for command in [&settings.hyprctl_command, &settings.wl_copy_command] {
         if !delivery::command_exists(command) {
             bail!("required command `{command}` was not found in PATH");
         }
     }
-    println!("GTK layer shell and the desktop tools are ready");
+    println!("The desktop tools are ready");
     Ok(())
 }

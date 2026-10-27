@@ -57,7 +57,7 @@ impl Router {
                         .retain(|_, (process, _)| *process != process_key);
                 }
                 Event::History | Event::Deletions => self.observed.deletions_settled = false,
-                Event::Tasks => {}
+                Event::Tasks | Event::Dictation => {}
             }
         }
     }

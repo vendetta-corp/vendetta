@@ -9,6 +9,7 @@ license = "AGPL-3.0-only"
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+muxscope-protocol = { path = "../protocol" }
 muxscope-transcription = { path = "../transcription" }
 
 [target.'cfg(target_os = "linux")'.dependencies]

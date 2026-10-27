@@ -434,7 +434,8 @@ runs.
 Cards stack in the top-right corner of the focused monitor, over every window, in
 Noctalia's colors. Each card is a section: **agents**, running first,
 your [Personal Hub](#personal-hub) **to-dos**, overdue first, and anything a
-program of yours prints. The HUD never
+program of yours prints. While you [dictate](#dictation), the recording shows in a
+card above them all. The HUD never
 takes the keyboard, and clicks outside the cards reach the windows beneath. Click
 an agent to open it in the most recently focused terminal showing Muxscope's tmux.
 **−** minimizes a card to its header. Drag a card by its header to put it anywhere;
@@ -1076,9 +1077,9 @@ in the window you were in, submitted as a prompt. A window without an agent gets
 it pasted. Either way it is also on the clipboard. The `dictation` plugin records
 the microphone, transcribes through the worker's [transcription](#transcription),
 and submits through the worker with the same input checks as messaging; a desktop
-frontend shows the recording, copies, and pastes. Muxscope ships a Hyprland
-frontend, and [a macOS app](plugins/dictation-macos/README.md) that transcribes
-on the Mac and always pastes.
+frontend copies and pastes. Muxscope ships a Hyprland frontend, and
+[a macOS app](plugins/dictation-macos/README.md) that transcribes on the Mac and
+always pastes.
 
 The agent is the one in the active pane of the terminal's tmux client, or running
 in the terminal directly, as recording starts. When several panes or agents could
@@ -1087,9 +1088,9 @@ Master instead, whatever has focus.
 
 ### Hyprland
 
-The frontend needs GTK 4, gtk4-layer-shell, `hyprctl`, and `wl-copy`;
-`./install.sh` builds `muxscope-dictation-hyprland` when GTK layer shell is
-installed. Enable the plugin, then restart the worker:
+The frontend needs `hyprctl` and `wl-copy`, and the recording shows in the
+[desktop HUD](#desktop-hud-hyprland), with its settings; `./install.sh` builds
+both when GTK layer shell is installed. Enable the plugin, then restart the worker:
 
 ```toml
 [plugins.dictation]
@@ -1100,8 +1101,6 @@ command = ["muxscope-dictation-hyprland"]
 # paste_modifiers = "CTRL SHIFT"   # for terminals; default "CTRL"
 # blocked_window_classes = ["org.keepassxc.KeePassXC"]
 # allow_multiline_paste = false
-# width_px = 234                   # the overlay's width, 120–1200
-# opacity = 0.75                   # the overlay's background, 0–1
 # cancel_key = "Escape"            # a Hyprland key; "" for none
 
 # [plugins.dictation.recording]
@@ -1123,16 +1122,14 @@ bind = SUPER, D, exec, muxscope-dictation start
 bindr = SUPER, D, exec, muxscope-dictation stop
 ```
 
-The overlay in the top-right corner never takes the keyboard or the pointer:
-typing stays where it was and clicks pass through it. It says where the transcript
-will go. Press the shortcut again to finish, or Escape to discard the recording:
-while the overlay shows, Hyprland binds `cancel_key` to `muxscope-dictation
-cancel`, and the key does nothing else meanwhile. A failed session shows why and
-closes on its own. A
-paste goes only into the window that had focus when recording began, and not when
-focus changed, for multiline text, or into a blocked class. The overlay follows
-Noctalia's colors, scale, and motion. `muxscope-dictation status` shows the
-plugin's state; `muxscope-dictation-hyprland doctor` checks the desktop.
+The HUD's dictation card, first in its stack, shows the recording and where the
+transcript will go; typing stays where it was. Press the shortcut again to finish,
+or Escape to discard the recording: while it records or transcribes, Hyprland
+binds `cancel_key` to `muxscope-dictation cancel`, and the key does nothing else
+meanwhile. A failed session shows why, and the card leaves on its own. A paste
+goes only into the window that had focus when recording began, and not when focus
+changed, for multiline text, or into a blocked class. `muxscope-dictation status`
+shows the plugin's state; `muxscope-dictation-hyprland doctor` checks the desktop.
 
 ### Other desktops
 
@@ -1140,7 +1137,9 @@ A frontend is any program `[plugins.dictation.frontend] command` names. The plug
 starts it for each session with the shortcut's environment and talks JSON lines
 over its stdin and stdout, described in
 [crates/dictation/src/frontend.rs](crates/dictation/src/frontend.rs); the table's
-other keys reach it as JSON in `MUXSCOPE_DICTATION_SETTINGS`.
+other keys reach it as JSON in `MUXSCOPE_DICTATION_SETTINGS`. A display, such as
+the HUD, follows the worker's `dictation` events instead; see
+[docs/protocol.md](docs/protocol.md).
 
 ## Personal Hub
 

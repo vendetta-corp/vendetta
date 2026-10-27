@@ -3,7 +3,8 @@
 
 The worker supervises `muxscope-hud-hyprland`, with the agents, to-do, and a
 command section, on an owned state and runtime directory, tmux server, harmless
-fixture agents, a scripted Personal Hub, and a scripted section program. The HUD appears on the current
+fixture agents, a scripted Personal Hub, a scripted section program, and a
+scripted plugin that reports a dictation. The HUD appears on the current
 Hyprland desktop without taking the keyboard; the test reads its layer geometry
 from Hyprland and never changes focus. A HUD already on the desktop, such as
 the user's, is told apart by address. A card's dragged place is checked
@@ -66,6 +67,37 @@ print(json.dumps({'icon': '◆', 'summary': [{'text': f'{rows} jobs', 'color': '
                             'detail': 'passed', 'command': ['true']} for n in range(rows)]}), flush=True)
 '''
 
+# A supervised plugin that reports the dictation its state file names, as the
+# dictation plugin does, with a moving level while it listens.
+DICTATION = r'''
+import json, os, pathlib, select, socket, sys
+state = pathlib.Path(sys.argv[1])
+connection = socket.socket(socket.AF_UNIX)
+connection.connect(os.environ['MUXSCOPE_CONTROL_SOCKET'])
+stream = connection.makefile('rw')
+calls = 0
+def call(method, params):
+    global calls
+    calls += 1
+    stream.write(json.dumps({'type': 'request', 'id': calls, 'method': method, 'params': params}) + '\n')
+    stream.flush()
+    frame = json.loads(stream.readline())
+    assert frame.get('error') is None, frame
+call('hello', {'plugin': 'dictation', 'protocol': 1})
+reported, recording = None, 0
+# The worker's pipe on stdin ends with the worker.
+while not select.select([sys.stdin], [], [], 0.1)[0] or sys.stdin.read(1):
+    phase = state.read_text().strip() if state.exists() else ''
+    if phase == 'listening':
+        recording += 100
+        call('report_dictation', {'state': {'phase': 'listening', 'recording_ms': recording,
+                                            'input_level': (recording // 100 * 137) % 900,
+                                            'message': None}})
+    elif phase and phase != reported:
+        call('report_dictation', {'state': {'phase': phase}})
+    reported = phase
+'''
+
 TASKS = [
     {'id': '1', 'hash': 'a', 'title': 'Send the invoice', 'status': 'open', 'priority': 'urgent',
      'deadline': {'date': '2020-01-02', 'zone': 'UTC'}, 'project_ids': []},
@@ -103,16 +135,16 @@ def layers(namespace):
 NAMES = ('agents', 'todo', 'builds')
 
 
-def settled(before):
-    """The HUD's cards by layer address, once all three held their place and
-    size for half a second; a remap briefly shows more."""
+def settled(before, count=len(NAMES)):
+    """The HUD's cards by layer address, once all `count` held their place
+    and size for half a second; a remap briefly shows more."""
     def now():
         return {address: layer for address, layer in layers(HUD).items() if address not in before}
     first = now()
     time.sleep(0.5)
     second = now()
     keys = ('monitor', 'x', 'y', 'w', 'h')
-    if len(second) == len(NAMES) and first.keys() == second.keys() and all(
+    if len(second) == count and first.keys() == second.keys() and all(
             first[address][key] == second[address][key] for address in second for key in keys):
         return second
     return None
@@ -124,7 +156,8 @@ class Owned:
         runtime = os.environ.get('XDG_RUNTIME_DIR', f'/run/user/{os.getuid()}')
         display = os.environ.get('WAYLAND_DISPLAY', '')
         assert display and Path(runtime, display).exists(), 'Run inside a Hyprland session'
-        for name in ('state/muxscope', 'config/muxscope', 'cache', 'vault', 'snapshots', 'section'):
+        for name in ('state/muxscope', 'config/muxscope', 'cache', 'vault', 'snapshots', 'section',
+                     'dictation'):
             (root / name).mkdir(parents=True, mode=0o700)
         # The desktop's sockets, reached from an owned runtime directory that
         # keeps the worker's control socket and the panels' state apart. Its
@@ -137,6 +170,7 @@ class Owned:
         Path(f'{hub}.tasks.json').write_text(json.dumps(TASKS))
         (root / 'section.py').write_text(SECTION)
         (root / 'section/rows').write_text('1')
+        (root / 'dictation.py').write_text(DICTATION)
         self.config = root / 'config/muxscope/config.toml'
         self.config.write_text(f'''
 icons = "text"
@@ -158,6 +192,9 @@ type = "command"
 name = "builds"
 command = ["python3", {json.dumps(str(root / 'section.py'))}, {json.dumps(str(root / 'section'))}]
 interval_seconds = 1
+
+[plugins.fake-dictation]
+command = ["python3", {json.dumps(str(root / 'dictation.py'))}, {json.dumps(str(root / 'dictation/phase'))}]
 ''')
         (root / 'agent.py').write_text(AGENT)
         self.env = {**os.environ, 'XDG_STATE_HOME': str(root / 'state'),
@@ -292,6 +329,29 @@ def smoke(owned, binary):
         wait_for(lambda: cards(lambda now: (now['todo']['x'], now['todo']['y']) == (full['todo']['x'], full['todo']['y'])),
                  'Reset did not return the card to the stack')
         print('PASS a card keeps its saved place on screen, and reset stacks it again')
+
+        # A dictation shows first, above the others, only while it runs.
+        phase = owned.root / 'dictation/phase'
+        phase.write_text('listening')
+        shown = wait_for(lambda: settled(before, len(NAMES) + 1),
+                         report('The dictation card did not appear'))
+        top = min(shown.values(), key=lambda layer: layer['y'])
+        assert top['address'] not in address.values(), (top, address)
+        assert 0 <= top['y'] - usable <= 24, (top, monitor)
+        assert 0 <= right - (top['x'] + top['w']) <= 24, (top, monitor)
+        assert shown[address['agents']]['y'] >= top['y'] + top['h'] - 48, (shown, top)
+        assert shown[address['agents']]['y'] > full['agents']['y'], 'The dictation did not push the cards down'
+        picture = owned.root / 'snapshots' / f'{HUD}.dictation.png'
+        wait_for(lambda: picture.exists() and picture.stat().st_size > 1000,
+                 'The HUD did not save a picture of the dictation card')
+        phase.write_text('transcribing')
+        time.sleep(1)
+        assert settled(before, len(NAMES) + 1), 'The dictation card left while transcribing'
+        phase.write_text('canceled')
+        back = wait_for(lambda: cards(lambda now: now['agents']['y'] == full['agents']['y']),
+                        report('The dictation card stayed after the dictation ended'))
+        assert top['address'] not in layers(HUD), 'The dictation layer stayed mapped'
+        print('PASS a running dictation shows above the cards, and leaves when it ends')
 
         for card in NAMES:
             picture = owned.root / 'snapshots' / f'{HUD}.{card}.png'

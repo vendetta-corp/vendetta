@@ -53,6 +53,8 @@ pub enum Event {
     Deletions,
     /// The personal hub's tasks or captures changed.
     Tasks,
+    /// A dictation session started, changed, or ended.
+    Dictation,
     /// Events were dropped for this subscriber; reread everything.
     Resync,
 }
@@ -65,6 +67,7 @@ impl Event {
             Self::History => Topic::History,
             Self::Deletions => Topic::Deletions,
             Self::Tasks => Topic::Tasks,
+            Self::Dictation => Topic::Dictation,
             Self::Resync => Topic::Resync,
         }
     }
@@ -78,6 +81,7 @@ pub enum Topic {
     History,
     Deletions,
     Tasks,
+    Dictation,
     Resync,
 }
 

@@ -41,25 +41,8 @@ pub enum Outcome {
     TargetUnavailable,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(tag = "phase", rename_all = "snake_case")]
-pub enum Event {
-    Listening {
-        recording_ms: u64,
-        /// The microphone's perceptual level, 0–1000.
-        input_level: u16,
-        message: Option<String>,
-    },
-    Transcribing,
-    Completed {
-        title: String,
-        message: String,
-    },
-    Error {
-        message: String,
-    },
-    Canceled,
-}
+/// What the session shows, as the worker also offers it to displays.
+pub use muxscope_protocol::Dictation as Event;
 
 // No Debug: a delivery carries the transcript.
 #[derive(Deserialize, Serialize)]

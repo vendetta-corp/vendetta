@@ -145,9 +145,19 @@ pub struct Card {
     placed: Option<String>,
     applied: Option<(u64, bool)>,
     input: Option<[i32; 4]>,
+    hidden: bool,
 }
 
 impl Card {
+    /// Show or hide the whole card; the cards below take a hidden one's place.
+    pub fn set_hidden(&mut self, hidden: bool) {
+        if self.hidden != hidden {
+            self.hidden = hidden;
+            self.window.set_visible(!hidden);
+            self.input = None;
+        }
+    }
+
     pub fn minimized(&self) -> bool {
         minimized(&self.key)
     }
@@ -299,6 +309,7 @@ impl Panel {
             placed,
             applied: None,
             input: None,
+            hidden: false,
         });
         self.cards.last().expect("a card was just added")
     }
@@ -326,7 +337,7 @@ impl Panel {
         let edge = (theme.px(EDGE).round() as i32 - room).max(0);
         let gap = theme.px(GAP).round() as i32;
         let mut stacked = edge;
-        for card in &mut self.cards {
+        for card in self.cards.iter_mut().filter(|card| !card.hidden) {
             let minimized = card.minimized();
             let applied = (theme.scale.to_bits(), minimized);
             if card.applied != Some(applied) {
@@ -375,14 +386,14 @@ impl Panel {
                 card.show_at(position);
             }
         }
-        for card in &mut self.cards {
+        for card in self.cards.iter_mut().filter(|card| !card.hidden) {
             card.limit_pointer();
         }
         if let Some((directory, last)) = &mut self.snapshots
             && last.elapsed() >= Duration::from_millis(500)
         {
             *last = Instant::now();
-            for card in &self.cards {
+            for card in self.cards.iter().filter(|card| !card.hidden) {
                 let path = directory.join(format!("{}.{}.png", self.namespace, card.id));
                 if let Err(error) = snapshot(&card.window, &card.frame, &path) {
                     eprintln!("{}: snapshot: {error:#}", self.namespace);
@@ -531,7 +542,12 @@ pub fn run(
     provider.load_from_string(&(self::css(&current, font_size, opacity) + css));
     let main_loop = glib::MainLoop::new(None, false);
     let failure = Rc::new(RefCell::new(None));
-    let windows: Vec<gtk::Window> = panel.cards.iter().map(|card| card.window.clone()).collect();
+    let windows: Vec<gtk::Window> = panel
+        .cards
+        .iter()
+        .filter(|card| !card.hidden)
+        .map(|card| card.window.clone())
+        .collect();
     {
         let (main_loop, failure) = (main_loop.clone(), failure.clone());
         glib::timeout_add_local(TICK, move || {

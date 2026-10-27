@@ -5,7 +5,7 @@
 use crate::{host::Host, mcp_control::Control, media::Image};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use muxscope_protocol::{Event, Frame, Hello, PROTOCOL, Subscribe, Topic, Welcome};
+use muxscope_protocol::{Dictation, Event, Frame, Hello, PROTOCOL, Subscribe, Topic, Welcome};
 use muxscope_transcription::{Audio, Transcriber};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -21,7 +21,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::{self, Receiver, SyncSender, TrySendError},
     },
     thread::{self, JoinHandle},
@@ -29,6 +29,8 @@ use std::{
 };
 
 const QUEUE: usize = 256;
+/// Numbers each connection, so the one that reported a dictation owns it.
+static CONNECTIONS: AtomicU64 = AtomicU64::new(0);
 const HEALTH_STATES: [&str; 3] = ["starting", "running", "unavailable"];
 /// Files are stat'ed every tick. Agent discovery queries tmux and walks /proc,
 /// so it runs on a slower cadence, or at once when a status record changes.
@@ -109,6 +111,8 @@ struct Hub {
     vault: Option<PathBuf>,
     /// The configured speech-to-text service and its provider name.
     transcription: Option<(Arc<dyn Transcriber>, &'static str)>,
+    /// The latest dictation, the connection that reported it, and when.
+    dictation: Option<(u64, Dictation, Instant)>,
 }
 
 impl Hub {
@@ -446,6 +450,7 @@ fn serve(
         })
         .peer(peer_pid);
     let mut subscription: Option<(u64, JoinHandle<()>)> = None;
+    let connection = CONNECTIONS.fetch_add(1, Ordering::Relaxed);
     let result = (|| -> Result<()> {
         while let Some(frame) = muxscope_protocol::read_frame(&mut reader)? {
             let Frame::Request { id, method, params } = frame else {
@@ -463,6 +468,10 @@ fn serve(
                 "report_health" => report_health(supervision.plugin(peer_pid), supervision, params),
                 "transcription" => transcription(hub, supervision.plugin(peer_pid)),
                 "transcribe" => transcribe(hub, supervision.plugin(peer_pid), params, stop),
+                "report_dictation" => {
+                    report_dictation(hub, supervision.plugin(peer_pid), connection, params)
+                }
+                "dictation_state" => Ok(dictation_state(hub)),
                 _ => control.call(&method, params),
             };
             respond(&writer, id, result)?;
@@ -473,6 +482,16 @@ fn serve(
         // Dropping the queue sender ends the event writer.
         hub.lock().unwrap().subscribers.remove(&key);
         let _ = thread.join();
+    }
+    // A dictation outlives no plugin that reported it.
+    let mut hub = hub.lock().unwrap();
+    if hub
+        .dictation
+        .as_ref()
+        .is_some_and(|(owner, _, _)| *owner == connection)
+    {
+        hub.dictation = None;
+        hub.publish(&Event::Dictation);
     }
     result
 }
@@ -562,6 +581,46 @@ fn transcription(hub: &Mutex<Hub>, plugin: Option<String>) -> Result<Value> {
         .as_ref()
         .map(|(_, provider)| *provider);
     Ok(json!({"available": provider.is_some(), "provider": provider}))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DictationReport {
+    state: Option<Dictation>,
+}
+
+/// Only a supervised plugin reports a dictation, which its connection owns
+/// until it reports another or ends. An ending stays until then, so a display
+/// that reads late still sees it; `null` says there is none.
+fn report_dictation(
+    hub: &Mutex<Hub>,
+    plugin: Option<String>,
+    connection: u64,
+    params: Value,
+) -> Result<Value> {
+    plugin.context("report_dictation is only available to supervised plugins")?;
+    let report: DictationReport = serde_json::from_value(params)?;
+    ensure!(
+        report.state.as_ref().is_none_or(Dictation::valid),
+        "The dictation report is out of bounds"
+    );
+    let mut hub = hub.lock().unwrap();
+    hub.dictation = report
+        .state
+        .map(|state| (connection, state, Instant::now()));
+    hub.publish(&Event::Dictation);
+    Ok(json!({}))
+}
+
+/// The latest dictation and how long ago it was reported.
+fn dictation_state(hub: &Mutex<Hub>) -> Value {
+    match &hub.lock().unwrap().dictation {
+        Some((_, state, at)) => json!({
+            "state": state,
+            "age_ms": u64::try_from(at.elapsed().as_millis()).unwrap_or(u64::MAX),
+        }),
+        None => json!({"state": null, "age_ms": 0}),
+    }
 }
 
 #[derive(Deserialize)]
@@ -1167,6 +1226,60 @@ mod tests {
         ] {
             assert!(client.call("transcribe", bad).is_err());
         }
+    }
+
+    #[test]
+    fn a_supervised_plugin_reports_the_dictation_any_display_reads() {
+        let directory = tempfile::tempdir().unwrap();
+        let supervision = Supervision::default();
+        let server = Server::bind(
+            directory.path().join("control/test.sock"),
+            directory.path().join("no-tmux"),
+            supervision.clone(),
+        )
+        .unwrap();
+        let connect = |name| Client::connect(server.path(), name).unwrap();
+        let listening = json!({"state": {"phase": "listening", "recording_ms": 900, "input_level": 400, "message": null}});
+        assert!(
+            connect("dictation")
+                .call("report_dictation", listening.clone())
+                .is_err()
+        );
+        let display = connect("hud");
+        display.subscribe(&[Topic::Dictation]).unwrap();
+        assert_eq!(
+            display.call("dictation_state", json!({})).unwrap(),
+            json!({"state": null, "age_ms": 0})
+        );
+        let pid = std::process::id();
+        supervision.trust("dictation", pid, crate::codex::process_start(pid));
+        let plugin = connect("dictation");
+        plugin.call("report_dictation", listening.clone()).unwrap();
+        assert_eq!(
+            display.next_event(Duration::from_secs(5)).unwrap(),
+            Some(Event::Dictation)
+        );
+        let read = display.call("dictation_state", json!({})).unwrap();
+        assert_eq!(read["state"], listening["state"]);
+        assert!(read["age_ms"].as_u64().unwrap() < 5_000);
+        for bad in [
+            json!({"state": {"phase": "listening", "recording_ms": 1, "input_level": 1001, "message": null}}),
+            json!({"state": {"phase": "error", "message": "x".repeat(2000)}}),
+            json!({"state": {"phase": "unknown"}}),
+            json!({"state": null, "other": 1}),
+        ] {
+            assert!(plugin.call("report_dictation", bad).is_err());
+        }
+        // The dictation ends with the plugin that reported it.
+        drop(plugin);
+        assert_eq!(
+            display.next_event(Duration::from_secs(5)).unwrap(),
+            Some(Event::Dictation)
+        );
+        assert_eq!(
+            display.call("dictation_state", json!({})).unwrap(),
+            json!({"state": null, "age_ms": 0})
+        );
     }
 
     #[test]

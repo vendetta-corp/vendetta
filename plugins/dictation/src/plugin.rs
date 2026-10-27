@@ -9,7 +9,8 @@ use crate::{
 };
 use anyhow::{Context, Result, bail, ensure};
 use muxscope_dictation::{
-    Ended, Message, Paste, Phase, Recipient, Session, Status, frontend::Control,
+    Ended, Message, Paste, Phase, Recipient, Session, Status,
+    frontend::{Control, Event, Output},
     recorder::Microphone,
 };
 use muxscope_protocol::Client;
@@ -34,6 +35,8 @@ use std::{
 };
 
 const TICK: Duration = Duration::from_millis(50);
+/// A display's report never holds up the session for longer.
+const REPORT: Duration = Duration::from_millis(250);
 
 struct Shared {
     recording: muxscope_dictation::Recording,
@@ -262,7 +265,12 @@ fn session(
         recorder: &mut recorder,
         transcriber: shared.transcriber.clone(),
         recipient: recipient.as_mut(),
-        output: &mut |line| process.send(line),
+        output: &mut |line| {
+            if let Output::Event { event } = &line {
+                report(&shared.client, event);
+            }
+            process.send(line)
+        },
         inputs: &inputs,
         status,
     }
@@ -271,4 +279,15 @@ fn session(
     release();
     process.finish();
     ended
+}
+
+/// Tell the worker what the session shows, for displays such as the HUD; the
+/// ending stays, and a display shows it as long as it likes. Only a display
+/// depends on it, so a failed report is let go.
+fn report(client: &Client, event: &Event) {
+    let _ = client.call_timeout(
+        "report_dictation",
+        serde_json::json!({ "state": event }),
+        REPORT,
+    );
 }
