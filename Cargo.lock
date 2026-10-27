@@ -1971,6 +1971,7 @@ dependencies = [
  "gtk4",
  "gtk4-layer-shell",
  "muxscope-dictation",
+ "muxscope-hyprland-ui",
  "serde",
  "serde_json",
  "tempfile",
@@ -2007,6 +2008,18 @@ dependencies = [
  "serde_json",
  "tempfile",
  "toml 0.9.12+spec-1.1.0",
+]
+
+[[package]]
+name = "muxscope-hyprland-ui"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "gtk4",
+ "gtk4-layer-shell",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

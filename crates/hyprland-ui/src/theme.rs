@@ -1,10 +1,32 @@
-use std::path::Path;
+//! Noctalia's palette and general settings, followed live.
+use std::{
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, Receiver},
+    },
+    thread,
+    time::{Duration, Instant},
+};
 
+use anyhow::{Context, Result};
 use serde::Deserialize;
 
 use crate::safe_file;
 
 const MAX_THEME_FILE_BYTES: u64 = 1024 * 1024;
+const RELOAD_INTERVAL: Duration = Duration::from_secs(1);
+
+/// Noctalia's colors and settings files.
+pub fn noctalia_files() -> (PathBuf, PathBuf) {
+    let noctalia = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
+        .unwrap_or_else(|| PathBuf::from(".config"))
+        .join("noctalia");
+    (noctalia.join("colors.json"), noctalia.join("settings.json"))
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HexColor {
@@ -14,6 +36,10 @@ pub struct HexColor {
 }
 
 impl HexColor {
+    pub const fn new(red: u8, green: u8, blue: u8) -> Self {
+        Self { red, green, blue }
+    }
+
     fn parse(value: &str) -> Option<Self> {
         let value = value.strip_prefix('#')?;
         if value.len() != 6 || !value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
@@ -94,70 +120,62 @@ impl Theme {
         theme
     }
 
-    pub fn css(&self) -> String {
-        let px = |value: f64| value * self.scale;
-        let shadow = if self.shadows {
-            format!(
-                "box-shadow: {}px {}px {}px alpha({}, 0.85);",
-                px(self.shadow_offset_x),
-                px(self.shadow_offset_y),
-                px(22.0),
-                self.shadow.css(),
-            )
-        } else {
-            String::new()
-        };
+    /// The card shadow, empty when Noctalia turns shadows off.
+    pub fn shadow_css(&self) -> String {
+        if !self.shadows {
+            return String::new();
+        }
         format!(
-            "
-            window.dictation-overlay {{
-                background: transparent;
-                color: {on_surface};
-            }}
-            .dictation-card {{
-                background-color: {surface};
-                border: {border}px solid {outline};
-                border-radius: {radius}px;
-                padding: {padding_top}px {padding_horizontal}px {padding_bottom}px;
-                {shadow}
-            }}
-            .dictation-title {{
-                color: {on_surface};
-                font-size: {title_size}px;
-                font-weight: 600;
-            }}
-            .dictation-elapsed {{
-                color: {on_surface};
-                font-family: monospace;
-                font-size: {elapsed_size}px;
-                font-weight: 600;
-                font-feature-settings: \"tnum\";
-            }}
-            .dictation-detail {{
-                color: {on_surface_variant};
-                font-size: {detail_size}px;
-            }}
-            .dictation-key {{
-                color: {primary};
-                font-size: {detail_size}px;
-                font-weight: 600;
-            }}
-            ",
-            on_surface = self.on_surface.css(),
-            surface = self.surface.css(),
-            outline = self.outline.css(),
-            radius = self.radius,
-            border = px(2.0),
-            padding_top = px(22.0),
-            padding_horizontal = px(26.0),
-            padding_bottom = px(18.0),
-            shadow = shadow,
-            on_surface_variant = self.on_surface_variant.css(),
-            primary = self.primary.css(),
-            title_size = px(17.0),
-            elapsed_size = px(15.0),
-            detail_size = px(13.0),
+            "box-shadow: {}px {}px {}px alpha({}, 0.85);",
+            self.px(self.shadow_offset_x),
+            self.px(self.shadow_offset_y),
+            self.px(22.0),
+            self.shadow.css(),
         )
     }
+
+    /// A length scaled like the rest of Noctalia.
+    pub fn px(&self, value: f64) -> f64 {
+        value * self.scale
+    }
+}
+
+/// Stops following the theme when dropped.
+pub struct Watch {
+    running: Arc<AtomicBool>,
+}
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        self.running.store(false, Ordering::Release);
+    }
+}
+
+/// The theme now, then again whenever Noctalia's files change it.
+pub fn watch(colors_path: PathBuf, settings_path: PathBuf) -> Result<(Receiver<Theme>, Watch)> {
+    let (updates, receiver) = mpsc::channel();
+    let running = Arc::new(AtomicBool::new(true));
+    let thread_running = Arc::clone(&running);
+    thread::Builder::new()
+        .name("noctalia-theme".into())
+        .spawn(move || {
+            let mut previous = None;
+            while thread_running.load(Ordering::Acquire) {
+                let theme = Theme::load(&colors_path, &settings_path);
+                if previous.as_ref() != Some(&theme) {
+                    if updates.send(theme.clone()).is_err() {
+                        return;
+                    }
+                    previous = Some(theme);
+                }
+                let deadline = Instant::now() + RELOAD_INTERVAL;
+                while thread_running.load(Ordering::Acquire) && Instant::now() < deadline {
+                    thread::sleep(Duration::from_millis(50));
+                }
+            }
+        })
+        .context("could not start the Noctalia theme loader")?;
+    Ok((receiver, Watch { running }))
 }
 
 impl Default for Theme {
@@ -332,7 +350,7 @@ mod tests {
         assert!(!theme.shadows);
         assert_eq!(theme.shadow_offset_x, -2.0);
         assert_eq!(theme.shadow_offset_y, 2.0);
-        assert!(!theme.css().contains("box-shadow"));
+        assert!(theme.shadow_css().is_empty());
     }
 
     #[test]
@@ -344,14 +362,13 @@ mod tests {
             ..Theme::default()
         };
 
-        assert!(
-            theme
-                .css()
-                .contains("box-shadow: -3px 3px 33px alpha(#070722, 0.85);")
+        assert_eq!(
+            theme.shadow_css(),
+            "box-shadow: -3px 3px 33px alpha(#070722, 0.85);"
         );
 
         theme.shadows = false;
-        assert!(!theme.css().contains("box-shadow"));
+        assert!(theme.shadow_css().is_empty());
     }
 
     #[test]
