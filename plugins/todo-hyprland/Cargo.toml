@@ -1,0 +1,26 @@
+[package]
+name = "muxscope-todo-hyprland"
+version = "0.1.0"
+edition = "2024"
+description = "Hyprland to-do panel plugin for Muxscope: Personal Hub tasks below the agent panel"
+license = "AGPL-3.0-only"
+
+[[bin]]
+name = "muxscope-todo-hyprland"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+chrono.workspace = true
+chrono-tz.workspace = true
+clap.workspace = true
+gtk4.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+muxscope-hyprland-ui = { path = "../../crates/hyprland-ui" }
+muxscope-protocol = { path = "../../crates/protocol" }
+muxscope-ui-common = { path = "../../crates/ui-common" }
+
+[dev-dependencies]
+tempfile.workspace = true

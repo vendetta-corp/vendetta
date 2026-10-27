@@ -40,7 +40,10 @@ messaging is explicitly configured.
 - `crates/transcription`: portable speech-to-text: bounded audio checks and decoding, one adapter per provider (ChatGPT subscription, codex-lb, ElevenLabs, command), and `Worker`, the client plugins use. The worker serves the configured `[transcription]` to plugins as `transcribe`; messaging voice notes use it.
 - `plugins/messaging/src/speech.rs`: subscription-backed speech.
 - `crates/dictation`: desktop-neutral dictation: the CPAL microphone, one session's state machine, and the JSON-line protocol to a desktop frontend.
-- `plugins/dictation-hyprland`: the Hyprland frontend: focus capture and its process, the passive top-right GTK layer-shell overlay (never takes keyboard or pointer) with Noctalia's theme, and `hyprctl`/`wl-copy` delivery. The only code that knows Hyprland.
+- `plugins/dictation-hyprland`: the Hyprland frontend: focus capture and its process, the passive top-right GTK layer-shell overlay (never takes keyboard or pointer), and `hyprctl`/`wl-copy` delivery.
+- `crates/hyprland-ui`: what the Hyprland frontends share: Noctalia's theme, Hyprland's request socket, and `panel`, the top-right layer-shell card that follows the focused monitor, stacks below another panel, and minimizes to its header.
+- `plugins/hud-hyprland`: the `muxscope-hud-hyprland` plugin: live agents in a panel over every window; a click opens the agent through `muxscope agent-focus` in the most recently focused terminal showing the worker's tmux.
+- `plugins/todo-hyprland`: the `muxscope-todo-hyprland` plugin: the Personal Hub's unfinished tasks from `hub_projection`, in a panel below the agents.
 - `plugins/dictation-macos`: the macOS menu-bar frontend (Swift): hotkeys, overlay, Accessibility paste; each dictation runs the bundled `muxscope-dictation session` with its own `dictation.toml`. `.forgejo/workflows/dictation-macos.yml` tests and builds it on the Mac runner.
 - `plugins/dictation`: the `muxscope-dictation` plugin: the trigger socket a shortcut's `muxscope-dictation toggle` reaches, one session at a time with a frontend process, transcription through the worker, `agent.rs` picking the focused terminal's agent (or Master) and submitting with `send_message`, and `session` (stdio, own transcription, always pastes) for frontends that start it.
 - `src/visibility.rs`: chooser registration and Master-key forwarding over the shared visibility records.
@@ -268,6 +271,12 @@ messaging is explicitly configured.
   Resolve stale Hyprland instance/display variables on startup and pass the live
   connection to HUD subprocesses. Preserve shell/tmux environments; do not guess
   between multiple desktops without a matching signature or display.
+- The Hyprland panels never take the keyboard and take the pointer only over
+  their cards. They are views: a click opens an agent through the exact-pane
+  `agent-focus` path and never sends it input; the to-do panel never edits
+  tasks and shows nothing from an incomplete hub snapshot. Minimizing is a file
+  under the runtime directory, so a key can flip it. Test them without changing
+  the user's focus.
 - Tab labels are opt-in through `muxscope tabs start`, independent of the HUD or
   desktop. Publish only the owned per-window `@muxscope-tab-label`; preserve names,
   automatic renaming, layouts, bindings, and theme formats. Clear labels when
@@ -352,6 +361,10 @@ uses Kitty's configured mappings and key encoder in an owned background tab,
 including Num Lock/Caps Lock arrows and Alt+Shift+S. Load `integrations/kitty.conf`
 first. Injecting encoded bytes alone does not verify the terminal's key handling.
 HUD changes also run `python3 tests/tmux_hud.py`.
+Hyprland panel changes also run `python3 tests/hyprland_panels.py` in a Hyprland
+session: an owned worker supervises both panels with fixture agents and a scripted
+hub, and the test reads their layers without changing focus. `--snapshots DIR`
+keeps pictures of the cards, which `MUXSCOPE_PANEL_SNAPSHOTS` saves.
 Claude launch changes also run `python3 tests/claude_trust.py`, which launches real
 Claude Code into fresh folders with an isolated config and synthetic loopback model.
 Claude Mod turn-lifecycle changes also run `python3 tests/claude_continue.py`, which
