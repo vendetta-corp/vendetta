@@ -267,6 +267,8 @@ fn serve(explicit: Option<&Path>) -> Result<()> {
         level: loaded.hud.layer,
         monitor: loaded.hud.monitor.clone(),
         width: loaded.hud.width_px,
+        opacity: loaded.hud.opacity,
+        font_size: loaded.hud.font_size,
     })?;
     let mut sources = Vec::new();
     let mut sections = Vec::new();

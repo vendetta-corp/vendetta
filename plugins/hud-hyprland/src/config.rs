@@ -20,6 +20,10 @@ pub struct Hud {
     #[serde(rename = "command")]
     _command: Option<Vec<String>>,
     pub width_px: u32,
+    /// How opaque the cards are, from 0.1 to 1.
+    pub opacity: f64,
+    /// The rows' text size in pixels, before Noctalia's scale.
+    pub font_size: f64,
     /// A connector name such as "DP-2"; the focused monitor otherwise.
     pub monitor: Option<String>,
     pub layer: Level,
@@ -32,6 +36,8 @@ impl Default for Hud {
             _enabled: None,
             _command: None,
             width_px: 380,
+            opacity: 1.0,
+            font_size: 13.0,
             monitor: None,
             layer: Level::Top,
             sections: vec![Section::Agents(Agents::default())],
@@ -131,6 +137,14 @@ pub fn load(explicit: Option<&Path>) -> Result<Loaded> {
         "plugins.hud-hyprland.width_px must be 200..1200"
     );
     ensure!(
+        (0.1..=1.0).contains(&hud.opacity),
+        "plugins.hud-hyprland.opacity must be 0.1..1"
+    );
+    ensure!(
+        (6.0..=36.0).contains(&hud.font_size),
+        "plugins.hud-hyprland.font_size must be 6..36"
+    );
+    ensure!(
         hud.monitor
             .as_deref()
             .is_none_or(|monitor| !monitor.trim().is_empty()),
@@ -208,7 +222,7 @@ mod tests {
         std::fs::write(
             &path,
             "icons = 'text'\n[master]\nsocket = '/tmp/tmux.sock'\n\
-             [plugins.hud-hyprland]\nmonitor = 'DP-2'\nlayer = 'overlay'\n\
+             [plugins.hud-hyprland]\nmonitor = 'DP-2'\nlayer = 'overlay'\nopacity = 0.8\nfont_size = 15\n\
              [[plugins.hud-hyprland.sections]]\ntype = 'todo'\nmax = 4\n\
              [[plugins.hud-hyprland.sections]]\ntype = 'agents'\n\
              [[plugins.hud-hyprland.sections]]\ntype = 'command'\nname = 'ci'\n\
@@ -231,6 +245,7 @@ mod tests {
         );
         assert_eq!(loaded.hud.monitor.as_deref(), Some("DP-2"));
         assert_eq!(loaded.hud.layer, Level::Overlay);
+        assert_eq!((loaded.hud.opacity, loaded.hud.font_size), (0.8, 15.0));
         assert_eq!(loaded.icons, Icons::Text);
         std::fs::write(&path, "[plugins.hud-hyprland]\n").unwrap();
         assert_eq!(
@@ -241,6 +256,8 @@ mod tests {
             "[plugins.hud-hyprland]\nwidth_px = 50\n",
             "[plugins.hud-hyprland]\nmonitor = ' '\n",
             "[plugins.hud-hyprland]\nlayer = 'bottom'\n",
+            "[plugins.hud-hyprland]\nopacity = 0\n",
+            "[plugins.hud-hyprland]\nfont_size = 80\n",
             "[plugins.hud-hyprland]\nsections = []\n",
             "[[plugins.hud-hyprland.sections]]\ntype = 'agents'\n[[plugins.hud-hyprland.sections]]\ntype = 'agents'\n",
             "[[plugins.hud-hyprland.sections]]\ntype = 'agents'\nmax = 0\n",
