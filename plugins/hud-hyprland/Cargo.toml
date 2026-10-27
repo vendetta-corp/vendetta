@@ -1,0 +1,25 @@
+[package]
+name = "muxscope-hud-hyprland"
+version = "0.1.0"
+edition = "2024"
+description = "Hyprland agent panel plugin for Muxscope: visible over every window"
+license = "AGPL-3.0-only"
+
+[[bin]]
+name = "muxscope-hud-hyprland"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+gtk4.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+ratatui.workspace = true
+toml.workspace = true
+muxscope-hyprland-ui = { path = "../../crates/hyprland-ui" }
+muxscope-protocol = { path = "../../crates/protocol" }
+muxscope-ui-common = { path = "../../crates/ui-common" }
+
+[dev-dependencies]
+tempfile.workspace = true
