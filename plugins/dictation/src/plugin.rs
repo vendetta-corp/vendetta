@@ -256,10 +256,7 @@ fn session(
             return Err(error);
         }
     };
-    let mut recorder = Microphone::new(
-        shared.recording.device.clone(),
-        Duration::from_secs(shared.recording.max_seconds),
-    );
+    let mut recorder = Microphone::new(shared.recording.device.clone());
     let ended = Session {
         recording: &shared.recording,
         recorder: &mut recorder,

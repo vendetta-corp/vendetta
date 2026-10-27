@@ -143,7 +143,7 @@ mod tests {
         for bad in [
             "[plugins.dictation]\ndelivery = 'type'\n",
             "[plugins.dictation]\ndevice = 'x'\n",
-            "[plugins.dictation.recording]\nmax_seconds = 301\n",
+            "[plugins.dictation.recording]\nmax_seconds = 7201\n",
             "[plugins.dictation.frontend]\ncommand = []\n",
         ] {
             std::fs::write(&path, bad).unwrap();

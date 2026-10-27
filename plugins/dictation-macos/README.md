@@ -62,7 +62,7 @@ token = { command = ["/usr/local/bin/omp", "token", "openai-codex", "--account",
 
 [recording]
 # device = "MacBook Pro Microphone"
-# max_seconds = 120   # 1–300
+# max_seconds = 1800  # up to 7200
 ```
 
 Each dictation reads the file afresh. The app starts with a minimal `PATH`, so name

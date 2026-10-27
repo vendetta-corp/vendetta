@@ -9,4 +9,4 @@ token = { command = ["/usr/local/bin/omp", "token", "openai-codex", "--account",
 
 # [recording]
 # device = "MacBook Pro Microphone"   # from `muxscope-dictation devices`
-# max_seconds = 120                   # 1–300
+# max_seconds = 1800                  # up to 7200

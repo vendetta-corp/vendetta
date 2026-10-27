@@ -1,11 +1,13 @@
 //! The microphone, through CPAL: native PipeWire on Linux and CoreAudio on
 //! macOS. Samples stay in memory, are downmixed to mono 16-bit PCM, and come
-//! back as one WAV recording; nothing is written to disk.
+//! back as WAV segments, each one transcription's worth, while recording goes
+//! on; nothing is written to disk.
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{
     Device, FromSample, Sample, SampleFormat, SizedSample, Stream, SupportedStreamConfigRange,
 };
+use muxscope_transcription::{MAX_AUDIO_BYTES, MAX_AUDIO_SECONDS};
 use serde::Serialize;
 use std::{
     sync::{
@@ -21,13 +23,21 @@ const PREFERRED_RATE: u32 = 24_000;
 const MIN_DURATION: Duration = Duration::from_millis(350);
 /// RMS amplitude below which a 20 ms window is silence.
 const SILENCE_THRESHOLD: i16 = 32;
+/// Room between a segment's limit and what its buffer holds.
+const SEGMENT_MARGIN: Duration = Duration::from_secs(10);
 
 /// A source of one recording at a time.
 pub trait Recorder: Send {
     /// Open the microphone and start recording; returns the device's name.
     fn start(&mut self) -> Result<String>;
-    /// Stop and return the recording as a 16-bit mono WAV.
-    fn stop(&mut self) -> Result<Vec<u8>>;
+    /// What was recorded since the last segment, as a 16-bit mono WAV, while
+    /// recording goes on; `None` when it holds no speech.
+    fn segment(&mut self) -> Result<Option<Vec<u8>>>;
+    /// The longest a segment may grow before it is taken: one transcription's
+    /// worth at the microphone's rate.
+    fn segment_limit(&self) -> Duration;
+    /// Stop and return the rest of the recording, as [`Recorder::segment`].
+    fn stop(&mut self) -> Result<Option<Vec<u8>>>;
     /// Stop and discard the recording.
     fn cancel(&mut self);
     /// The current perceptual input level, 0–1000.
@@ -68,7 +78,6 @@ pub fn devices() -> Result<Vec<InputDevice>> {
 
 pub struct Microphone {
     device: Option<String>,
-    max_duration: Duration,
     level: Arc<AtomicU16>,
     capture: Option<Capture>,
 }
@@ -79,6 +88,15 @@ struct Capture {
     failed: Arc<AtomicBool>,
     started: Instant,
     rate: u32,
+    /// The samples a segment's buffer holds.
+    maximum: usize,
+}
+
+/// One transcription's worth at `rate`: the services' time limit, or their
+/// size limit for 16-bit mono WAV.
+fn hold(rate: u32) -> Duration {
+    let fit = (MAX_AUDIO_BYTES as u64 - 44) / (2 * u64::from(rate.max(1)));
+    Duration::from_secs(u64::from(MAX_AUDIO_SECONDS).min(fit))
 }
 
 #[derive(Clone)]
@@ -90,10 +108,9 @@ struct Buffers {
 
 impl Microphone {
     /// `device` names a microphone by ID or name; `None` is the default input.
-    pub fn new(device: Option<String>, max_duration: Duration) -> Self {
+    pub fn new(device: Option<String>) -> Self {
         Self {
             device,
-            max_duration,
             level: Arc::new(AtomicU16::new(0)),
             capture: None,
         }
@@ -127,7 +144,7 @@ impl Recorder for Microphone {
         let config = supported.config();
         let rate = config.sample_rate;
         let channels = usize::from(config.channels);
-        let maximum = maximum_samples(rate, self.max_duration)?;
+        let maximum = maximum_samples(rate, hold(rate))?;
         let mut buffer = Vec::new();
         buffer
             .try_reserve_exact(maximum)
@@ -170,11 +187,44 @@ impl Recorder for Microphone {
             failed: buffers.failed,
             started: Instant::now(),
             rate,
+            maximum,
         });
         Ok(name)
     }
 
-    fn stop(&mut self) -> Result<Vec<u8>> {
+    fn segment(&mut self) -> Result<Option<Vec<u8>>> {
+        let capture = self
+            .capture
+            .as_ref()
+            .ok_or_else(|| anyhow!("No recording is active"))?;
+        ensure!(
+            !capture.failed.load(Ordering::Acquire),
+            "The microphone stream stopped unexpectedly"
+        );
+        // The next segment's buffer, made here rather than as samples arrive.
+        let mut fresh = Vec::new();
+        fresh
+            .try_reserve_exact(capture.maximum)
+            .map_err(|_| anyhow!("The recording is too large"))?;
+        let samples = std::mem::replace(
+            &mut *capture
+                .samples
+                .lock()
+                .map_err(|_| anyhow!("The microphone stream stopped unexpectedly"))?,
+            fresh,
+        );
+        speech(&samples, capture.rate)
+    }
+
+    fn segment_limit(&self) -> Duration {
+        let rate = self
+            .capture
+            .as_ref()
+            .map_or(PREFERRED_RATE, |capture| capture.rate);
+        hold(rate).saturating_sub(SEGMENT_MARGIN)
+    }
+
+    fn stop(&mut self) -> Result<Option<Vec<u8>>> {
         let capture = self
             .capture
             .take()
@@ -195,11 +245,7 @@ impl Recorder for Microphone {
             duration >= MIN_DURATION,
             "The shortcut was released too quickly"
         );
-        ensure!(
-            audible(&samples, capture.rate, SILENCE_THRESHOLD),
-            "No microphone signal was detected"
-        );
-        wav(&samples, capture.rate)
+        speech(&samples, capture.rate)
     }
 
     fn cancel(&mut self) {
@@ -325,6 +371,15 @@ fn maximum_samples(rate: u32, duration: Duration) -> Result<usize> {
         .and_then(|value| value.checked_add(NANOS - 1))
         .ok_or_else(|| anyhow!("The recording is too large"))?;
     usize::try_from(scaled / NANOS).map_err(|_| anyhow!("The recording is too large"))
+}
+
+/// `samples` as a WAV, unless they hold no speech.
+fn speech(samples: &[i16], rate: u32) -> Result<Option<Vec<u8>>> {
+    if audible(samples, rate, SILENCE_THRESHOLD) {
+        wav(samples, rate).map(Some)
+    } else {
+        Ok(None)
+    }
 }
 
 /// Speech needs three consecutive 20 ms windows above the threshold; one
