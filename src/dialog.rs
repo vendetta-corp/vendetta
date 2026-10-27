@@ -123,6 +123,21 @@ pub fn head(text: &str, columns: usize) -> String {
     out
 }
 
+/// A path in `columns`: the home folder as `~`, and when still too wide, its
+/// end, which names the place.
+pub fn short_path(path: &str, columns: usize) -> String {
+    let home = std::env::var("HOME").ok().and_then(|home| {
+        path.strip_prefix(&home)
+            .filter(|rest| rest.is_empty() || rest.starts_with('/'))
+            .map(|rest| format!("~{rest}"))
+    });
+    let path = home.as_deref().unwrap_or(path);
+    if width(path) <= columns {
+        return path.to_owned();
+    }
+    format!("…{}", tail(path, columns.saturating_sub(1)))
+}
+
 /// Newlines and tabs shown literally on one line.
 pub fn one_line(value: &str) -> std::borrow::Cow<'_, str> {
     if !value.contains(['\n', '\t']) {
@@ -143,6 +158,8 @@ pub enum Value<'a> {
 pub struct Field<'a> {
     pub label: &'a str,
     pub value: Value<'a>,
+    /// A path: shown by its end, which names the place, when too wide.
+    pub path: bool,
 }
 
 impl<'a> Field<'a> {
@@ -150,19 +167,25 @@ impl<'a> Field<'a> {
         Self {
             label,
             value: Value::Text(value),
+            path: false,
         }
     }
     pub fn choice(label: &'a str, value: &'a str) -> Self {
         Self {
             label,
             value: Value::Choice(value),
+            path: false,
         }
     }
     pub fn fixed(label: &'a str, value: &'a str) -> Self {
         Self {
             label,
             value: Value::Fixed(value),
+            path: false,
         }
+    }
+    pub fn path(self) -> Self {
+        Self { path: true, ..self }
     }
 }
 
@@ -202,7 +225,11 @@ pub fn fields(
                     ]
                 }
                 Value::Text(text) | Value::Fixed(text) => vec![Span::styled(
-                    head(&one_line(text), available),
+                    if field.path {
+                        short_path(&one_line(text), available)
+                    } else {
+                        head(&one_line(text), available)
+                    },
                     Style::default().fg(if matches!(field.value, Value::Fixed(_)) {
                         MUTED
                     } else {
@@ -473,6 +500,21 @@ pub fn confirm(frame: &mut Frame, keys: &Keys, title: &str, text: &str, scroll: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_long_path_keeps_its_end() {
+        assert_eq!(short_path("/srv/x", 12), "/srv/x");
+        assert_eq!(
+            short_path("/srv/a/very/long/path/to/project", 12),
+            "…/to/project"
+        );
+        let home = std::env::var("HOME").unwrap();
+        assert_eq!(
+            short_path(&format!("{home}/projects/x"), 40),
+            "~/projects/x"
+        );
+        assert_eq!(short_path(&format!("{home}x/y"), 80), format!("{home}x/y"));
+    }
 
     #[test]
     fn text_fits_by_columns_and_keeps_the_cursor_end() {

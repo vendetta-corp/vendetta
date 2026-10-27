@@ -147,7 +147,7 @@ impl Dialog {
     pub fn draw(&self, frame: &mut Frame, keys: &Keys) {
         let fields = [
             dialog::Field::text("Name", &self.name),
-            dialog::Field::text("Folder", &self.cwd),
+            dialog::Field::text("Folder", &self.cwd).path(),
         ];
         let editing = !self.confirming && !self.dispatched;
         let title = if self.confirming {

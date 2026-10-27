@@ -1232,12 +1232,17 @@ impl Manager {
             .iter()
             .map(|i| {
                 let label = FIELDS[*i];
-                if self.locked(*i) {
+                let field = if self.locked(*i) {
                     dialog::Field::fixed(label, &names[*i])
                 } else if Self::choice(*i) {
                     dialog::Field::choice(label, &names[*i])
                 } else {
                     dialog::Field::text(label, &names[*i])
+                };
+                if matches!(label, "Folder" | "Session file") {
+                    field.path()
+                } else {
+                    field
                 }
             })
             .collect();
