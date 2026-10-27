@@ -353,6 +353,8 @@ test("renders an interactive page offline and fills the composer from it", async
   await open(page, "#/topic/t2");
   const frame = page.frameLocator(".page-card iframe");
   await expect(page.locator(".page-card__title")).toHaveText("HUD anchor options");
+  // The page shows once it has said how tall it is.
+  await expect(page.locator(".page-card iframe")).toBeVisible();
   await frame.getByRole("button", { name: "Top right" }).click();
   await expect(page.getByLabel("Message", { exact: true })).toHaveValue("Use the top right anchor");
   await expect(page.locator(".toast")).toHaveText("The page’s reply is in the message box");
