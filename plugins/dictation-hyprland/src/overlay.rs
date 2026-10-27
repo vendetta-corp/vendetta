@@ -1,9 +1,9 @@
 //! The recording overlay: a passive layer-shell card that never takes the
 //! keyboard or pointer. Clicks pass through it, typing stays where it was,
-//! and every ending closes it on its own.
+//! and every ending closes it on its own. While it records or transcribes, a
+//! Hyprland bind on the cancel key discards the recording.
 use std::cell::RefCell;
 use std::f64::consts::{FRAC_PI_2, PI};
-use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
@@ -20,11 +20,15 @@ use std::sync::mpsc::Sender;
 
 use muxscope_hyprland_ui::theme::{self, Theme};
 
+use crate::{cancel::Cancel, settings::Settings};
+
 const FRAME_INTERVAL: Duration = Duration::from_millis(33);
 /// In the top-right corner, below any bar, clear of the input fields and
 /// prompts dictation goes to.
 const EDGE_MARGIN: f64 = 16.0;
 const WAVEFORM_VALUES: usize = 18;
+/// The card's width in the design every dimension is drawn at.
+const DESIGN_WIDTH: f64 = 468.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OverlayPhase {
@@ -226,7 +230,9 @@ struct Geometry {
 }
 
 impl Geometry {
-    fn for_scale(scale: f64) -> Self {
+    /// At Noctalia's `scale`, for a card `size` times the design's.
+    fn new(scale: f64, size: f64) -> Self {
+        let scale = scale * size;
         Self {
             margin: scaled(26.0, scale),
             card_spacing: scaled(16.0, scale),
@@ -245,8 +251,8 @@ impl Geometry {
 }
 
 impl ScaledWidgets {
-    fn apply(&self, theme: &Theme) {
-        let geometry = Geometry::for_scale(theme.scale);
+    fn apply(&self, theme: &Theme, size: f64) {
+        let geometry = Geometry::new(theme.scale, size);
         self.outer.set_margin_top(geometry.margin);
         self.outer.set_margin_bottom(geometry.margin);
         self.outer.set_margin_start(geometry.margin);
@@ -266,23 +272,22 @@ impl ScaledWidgets {
     }
 }
 
-pub fn run(
-    events: Receiver<Event>,
-    controls: Sender<Input>,
-    colors_path: PathBuf,
-    settings_path: PathBuf,
-) -> Result<()> {
+pub fn run(events: Receiver<Event>, controls: Sender<Input>, settings: &Settings) -> Result<()> {
     gtk::init().context("could not initialize GTK")?;
     if !gtk4_layer_shell::is_supported() {
         bail!("gtk4-layer-shell is not supported by this Wayland compositor");
     }
 
-    let (theme_updates, _theme_watch) = theme::watch(colors_path, settings_path)?;
+    let size = f64::from(settings.width_px) / DESIGN_WIDTH;
+    let (theme_updates, _theme_watch) =
+        theme::watch(settings.colors_file.clone(), settings.settings_file.clone())?;
     let state = Rc::new(RefCell::new(ViewState::new(Theme::default())));
+    // The cancel key, from when the overlay shows until the session ends.
+    let cancel: Rc<RefCell<Option<Cancel>>> = Rc::default();
     let main_loop = glib::MainLoop::new(None, false);
     let provider = gtk::CssProvider::new();
     let display = gdk::Display::default().context("no Wayland display is available")?;
-    apply_css(&provider, &state.borrow().theme);
+    apply_css(&provider, &state.borrow().theme, size);
     gtk::style_context_add_provider_for_display(
         &display,
         &provider,
@@ -317,6 +322,7 @@ pub fn run(
         scaled(16.0, state.borrow().theme.scale),
     );
     card.add_css_class("dictation-card");
+    card.set_opacity(settings.opacity);
     let top = gtk::Box::new(
         gtk::Orientation::Horizontal,
         scaled(10.0, state.borrow().theme.scale),
@@ -372,7 +378,7 @@ pub fn run(
         dot: dot.clone(),
         waveform: waveform.clone(),
     };
-    scaled_widgets.apply(&state.borrow().theme);
+    scaled_widgets.apply(&state.borrow().theme, size);
 
     {
         let state = Rc::clone(&state);
@@ -407,6 +413,7 @@ pub fn run(
         let waveform = waveform.clone();
         let dot = dot.clone();
         let main_loop = main_loop.clone();
+        let cancel = Rc::clone(&cancel);
         glib::timeout_add_local(FRAME_INTERVAL, move || {
             let mut disconnected = false;
             loop {
@@ -434,14 +441,20 @@ pub fn run(
             while let Ok(theme) = theme_updates.try_recv() {
                 if theme != state.theme {
                     state.theme = theme;
-                    apply_css(&provider, &state.theme);
-                    scaled_widgets.apply(&state.theme);
+                    apply_css(&provider, &state.theme, size);
+                    scaled_widgets.apply(&state.theme, size);
                     for edge in [Edge::Top, Edge::Right] {
                         window.set_margin(edge, scaled(EDGE_MARGIN, state.theme.scale));
                     }
                 }
             }
             let phase = state.phase;
+            if matches!(
+                phase,
+                OverlayPhase::Completed | OverlayPhase::Error | OverlayPhase::Canceled
+            ) {
+                cancel.borrow_mut().take();
+            }
             let input_level = state.input_level;
             let animation_ms = state.theme.animation_ms;
             state.waveform.tick(phase, input_level, animation_ms);
@@ -465,15 +478,27 @@ pub fn run(
     }
 
     window.present();
+    if !settings.cancel_key.is_empty() {
+        match Cancel::bind(&settings.cancel_key) {
+            Ok(bound) => *cancel.borrow_mut() = Some(bound),
+            Err(error) => eprintln!("muxscope-dictation-hyprland: {error:#}"),
+        }
+    }
     main_loop.run();
+    cancel.borrow_mut().take();
     Ok(())
 }
 
-fn apply_css(provider: &gtk::CssProvider, theme: &Theme) {
-    provider.load_from_string(&css(theme));
+fn apply_css(provider: &gtk::CssProvider, theme: &Theme, size: f64) {
+    provider.load_from_string(&css(theme, size));
 }
 
-fn css(theme: &Theme) -> String {
+/// Text shrinks less than the card, so a small one stays readable.
+fn css(theme: &Theme, size: f64) -> String {
+    let (box_px, text_px) = (
+        |value: f64| theme.px(value * size),
+        |value: f64| theme.px(value * size.sqrt()),
+    );
     format!(
         "
         window.dictation-overlay {{
@@ -512,17 +537,17 @@ fn css(theme: &Theme) -> String {
         on_surface = theme.on_surface.css(),
         surface = theme.surface.css(),
         outline = theme.outline.css(),
-        radius = theme.radius,
-        border = theme.px(2.0),
-        padding_top = theme.px(22.0),
-        padding_horizontal = theme.px(26.0),
-        padding_bottom = theme.px(18.0),
+        radius = theme.radius * size,
+        border = box_px(2.0).max(1.0),
+        padding_top = box_px(22.0),
+        padding_horizontal = box_px(26.0),
+        padding_bottom = box_px(18.0),
         shadow = theme.shadow_css(),
         on_surface_variant = theme.on_surface_variant.css(),
         primary = theme.primary.css(),
-        title_size = theme.px(17.0),
-        elapsed_size = theme.px(15.0),
-        detail_size = theme.px(13.0),
+        title_size = text_px(17.0),
+        elapsed_size = text_px(15.0),
+        detail_size = text_px(13.0),
     )
 }
 
@@ -675,8 +700,9 @@ mod tests {
 
     #[test]
     fn every_widget_dimension_tracks_live_noctalia_scale() {
+        assert_eq!(Geometry::new(3.0, 0.5), Geometry::new(1.5, 1.0));
         assert_eq!(
-            Geometry::for_scale(1.5),
+            Geometry::new(1.5, 1.0),
             Geometry {
                 margin: 39,
                 card_spacing: 24,

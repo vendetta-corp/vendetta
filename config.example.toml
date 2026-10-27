@@ -309,6 +309,9 @@ poll_seconds = 3 # 1–3600, scan/debounce and reconcile in `muxscope schedule r
 # command_timeout_ms = 2000
 # colors_file = "~/.config/noctalia/colors.json" # Followed live.
 # settings_file = "~/.config/noctalia/settings.json"
+# width_px = 234 # The overlay's width, 120–1200; the rest follows it.
+# opacity = 1.0 # 0.1–1
+# cancel_key = "Escape" # A Hyprland key bound to cancel while the overlay shows; "" for none.
 # [plugins.dictation.recording]
 # device = "pipewire:input_default" # From `muxscope-dictation devices`; default input otherwise.
 # max_seconds = 120 # 1–300; recording stops and is transcribed at this length.

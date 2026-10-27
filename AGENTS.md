@@ -42,7 +42,7 @@ messaging is explicitly configured.
 - `crates/transcription`: portable speech-to-text: bounded audio checks and decoding, one adapter per provider (ChatGPT subscription, codex-lb, ElevenLabs, command), and `Worker`, the client plugins use. The worker serves the configured `[transcription]` to plugins as `transcribe`; messaging voice notes use it.
 - `plugins/messaging/src/speech.rs`: subscription-backed speech.
 - `crates/dictation`: desktop-neutral dictation: the CPAL microphone, one session's state machine, and the JSON-line protocol to a desktop frontend.
-- `plugins/dictation-hyprland`: the Hyprland frontend: focus capture and its process, the passive top-right GTK layer-shell overlay (never takes keyboard or pointer), and `hyprctl`/`wl-copy` delivery.
+- `plugins/dictation-hyprland`: the Hyprland frontend: focus capture and its process, the passive top-right GTK layer-shell overlay (never takes keyboard or pointer), the cancel key it binds in Hyprland's Lua while it shows (`cancel.rs`), and `hyprctl`/`wl-copy` delivery.
 - `crates/hyprland-ui`: what the Hyprland frontends share: Noctalia's theme, Hyprland's request socket, and `panel`, cards on their own layer-shell surfaces that follow the focused monitor, stacked top-right until dragged by their header; each card minimizes to its header.
 - `plugins/hud-hyprland`: the `muxscope-hud-hyprland` plugin: a column of sections over every window. `section.rs` is the desktop-neutral model every section builds and `card.rs` draws; `agents.rs` and `todo.rs` (with `tasks.rs`) are the built-ins, and `command.rs` runs a program that prints its own sections as JSON lines (`docs/hud-sections.md`). An agent click opens it through `muxscope agent-focus` in the most recently focused terminal showing the worker's tmux.
 - `plugins/dictation-macos`: the macOS menu-bar frontend (Swift): hotkeys, overlay, Accessibility paste; each dictation runs the bundled `muxscope-dictation session` with its own `dictation.toml`. `.forgejo/workflows/dictation-macos.yml` tests and builds it on the Mac runner.
@@ -312,7 +312,9 @@ messaging is explicitly configured.
   starts (the active pane of its tmux client, or one running in it directly), or the unique
   Master with `--master`, through `send_message` and its input guards. Ambiguity
   or no agent pastes; a rejected or missing agent leaves the text on the clipboard.
-  Never retry an uncertain submission or paste after one.
+  Never retry an uncertain submission or paste after one. The Hyprland overlay's
+  cancel key is a Hyprland bind only while it records or transcribes; a keepalive
+  holds it, so Hyprland drops it if the frontend dies.
 - The worker, scheduler, and plugins exit on any panic, including in background
   threads, and when a main loop's heartbeat stays quiet past its limit, so their
   supervisor restarts them; never leave a half-dead or hung process running.
