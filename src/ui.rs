@@ -696,6 +696,15 @@ impl App {
         self.rebuild();
     }
 
+    /// Clear the search and the needs-you filter, and return to the
+    /// configured view.
+    fn clear_filters(&mut self) {
+        self.query.clear();
+        self.agent_filter = self.config.view;
+        self.attention_only = false;
+        self.rebuild();
+    }
+
     /// The project and folder a new agent starts in from the selection: its
     /// history entry, pane, agent, or schedule, else those of the project it
     /// is under, such as past schedules'.
@@ -4132,12 +4141,7 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                 Some(Action::PreviewRight) => app.preview_scroll.shift(0, 5),
                 Some(Action::PreviewFollow) => app.preview_scroll = Scroll::default(),
                 Some(Action::Quit) => return Ok(None),
-                Some(Action::Cancel) => {
-                    app.query.clear();
-                    app.agent_filter = View::All;
-                    app.attention_only = false;
-                    app.rebuild();
-                }
+                Some(Action::Cancel) => app.clear_filters(),
                 Some(Action::Down) => app.move_by(1),
                 Some(Action::Up) => app.move_by(-1),
                 Some(Action::PageDown) => app.move_by(app.active_position().1 as isize),
@@ -4450,6 +4454,18 @@ mod tests {
                 assert_eq!(app.rows[app.selected].key, navigated);
             }
         }
+    }
+
+    #[test]
+    fn escape_returns_to_the_configured_view() {
+        let mut app = App::new(Config::default());
+        app.panes = panes();
+        app.query = "x".into();
+        app.attention_only = true;
+        app.agent_filter = View::Codex;
+        app.clear_filters();
+        assert!(app.query.is_empty() && !app.attention_only);
+        assert!(app.agent_filter == Config::default().view);
     }
 
     #[test]
