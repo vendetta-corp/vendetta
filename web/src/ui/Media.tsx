@@ -345,7 +345,7 @@ const PAGE_POLICY = "default-src 'none'; script-src 'unsafe-inline'; style-src '
  * The shim offers the `muxscope` handler the skill uses, and reports the height.
  */
 function pageDocument(html: string, token: string): string {
-  const head = `<meta http-equiv="Content-Security-Policy" content="${PAGE_POLICY}"><script>(function(){var t=${JSON.stringify(token)};function post(m){parent.postMessage({muxscopePage:t,payload:m},"*")}window.webkit=window.webkit||{};window.webkit.messageHandlers=window.webkit.messageHandlers||{};window.webkit.messageHandlers.muxscope={postMessage:function(m){post({kind:"message",message:m})}};function size(){post({kind:"height",height:Math.ceil(document.documentElement.scrollHeight)})}document.addEventListener("click",function(e){var a=e.target&&e.target.closest&&e.target.closest("a[href]");if(a&&a.getAttribute("href").charAt(0)!=="#")e.preventDefault()},true);document.addEventListener("submit",function(e){e.preventDefault()},true);addEventListener("load",function(){size();new ResizeObserver(size).observe(document.documentElement)})})();</script>`;
+  const head = `<meta http-equiv="Content-Security-Policy" content="${PAGE_POLICY}"><script>(function(){var t=${JSON.stringify(token)};function post(m){parent.postMessage({muxscopePage:t,payload:m},"*")}window.webkit=window.webkit||{};window.webkit.messageHandlers=window.webkit.messageHandlers||{};window.webkit.messageHandlers.muxscope={postMessage:function(m){post({kind:"message",message:m})}};function size(){post({kind:"height",height:Math.ceil(document.documentElement.getBoundingClientRect().height)})}document.addEventListener("click",function(e){var a=e.target&&e.target.closest&&e.target.closest("a[href]");if(a&&a.getAttribute("href").charAt(0)!=="#")e.preventDefault()},true);document.addEventListener("submit",function(e){e.preventDefault()},true);addEventListener("load",function(){size();new ResizeObserver(size).observe(document.documentElement)})})();</script>`;
   if (/<head[^>]*>/i.test(html)) return html.replace(/<head[^>]*>/i, (m) => m + head);
   if (/<html[^>]*>/i.test(html)) return html.replace(/<html[^>]*>/i, (m) => `${m}<head>${head}</head>`);
   return `<!doctype html><html><head>${head}</head><body>${html}</body></html>`;
@@ -360,13 +360,18 @@ function pageTitle(html: string, fallback: string): string {
 function PageFrame({ html, topic, full, mode, onReply }: { html: string; topic?: string; full?: boolean; mode: "light" | "dark"; onReply?: () => void }) {
   const ref = useRef<HTMLIFrameElement>(null);
   const token = useMemo(() => crypto.randomUUID(), []);
-  const [height, setHeight] = useState(360);
+  // Hidden until the page says how tall it is, so it never jumps once shown.
+  const [height, setHeight] = useState<number>();
   const srcDoc = useMemo(() => pageDocument(html, token), [html, token]);
+  useEffect(() => {
+    const fallback = setTimeout(() => setHeight((known) => known ?? 360), 1500);
+    return () => clearTimeout(fallback);
+  }, []);
   useEffect(() => {
     const listen = (event: MessageEvent) => {
       if (event.source !== ref.current?.contentWindow || event.data?.muxscopePage !== token) return;
       const payload = event.data.payload;
-      if (payload?.kind === "height") setHeight(Math.max(120, Math.min(Number(payload.height) || 360, 20_000)));
+      if (payload?.kind === "height" && Number(payload.height) > 0) setHeight(Math.max(120, Math.min(Number(payload.height), 20_000)));
       else if (payload?.kind === "message" && typeof payload.message?.reply === "string") {
         // The page's answer goes into the message box; the owner still sends it.
         store.insertIntoComposer(topic, payload.message.reply);
@@ -385,7 +390,7 @@ function PageFrame({ html, topic, full, mode, onReply }: { html: string; topic?:
       sandbox="allow-scripts allow-modals"
       referrerPolicy="no-referrer"
       srcDoc={srcDoc}
-      style={{ height: full ? undefined : Math.min(height, 520), colorScheme: mode }}
+      style={{ height: full ? undefined : Math.min(height ?? 360, 520), visibility: height === undefined ? "hidden" : undefined, colorScheme: mode }}
     />
   );
 }
