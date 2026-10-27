@@ -206,7 +206,13 @@ def main():
                 with (state_dir / 'state.lock').open('r+b') as lock:
                     fcntl.flock(lock, fcntl.LOCK_EX)
                     response = rpc.receive(rpc.send('tools/call', {'name': 'scheduler_status'}), timeout=2)
-                    assert response['result']['structuredContent']['schedules'] == [record_from_disk(state_file)]
+                    schedules = response['result']['structuredContent']['schedules']
+                    # Status adds when each schedule next runs and its cron in words.
+                    assert [{key: value for key, value in schedule.items()
+                             if key not in ('next_run', 'description')}
+                            for schedule in schedules] == [record_from_disk(state_file)]
+                    assert schedules[0]['next_run'] is None, schedules  # disabled
+                    assert 'description' in schedules[0], schedules
                     fcntl.flock(lock, fcntl.LOCK_UN)
 
                 # A corrupt atomic snapshot is rejected, never overwritten or repaired implicitly.
