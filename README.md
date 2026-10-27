@@ -920,6 +920,10 @@ read-aloud replies, photos and pages, a message queue for after the agent's
 turn, tasks, schedules, and search. Both talk to the messaging plugin over one
 private WebSocket, the same one for every client.
 
+Final replies are outlined. Settings can collapse what agents write between your
+prompt and their final reply into one row, which still shows the newest line
+while the agent works.
+
 <p align="center">
   <img src="docs/images/ios-list.png" width="260" alt="iOS chat list with Master, projects, and agent states">
   <img src="docs/images/ios-chat.png" width="260" alt="iOS chat with an agent's responses, its plan in the working bar, and a queue">
