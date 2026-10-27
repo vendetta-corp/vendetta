@@ -8,6 +8,7 @@ struct SettingsView: View {
     @State private var notifications: UNAuthorizationStatus = .notDetermined
     @AppStorage(Appearance.key) private var appearance = Appearance.system
     @AppStorage(ChatView.foldKey) private var foldResponses = false
+    @AppStorage(TopicListView.projectLimitKey) private var projectLimit = 5
 
     var body: some View {
         Form {
@@ -50,6 +51,14 @@ struct SettingsView: View {
                 Text("Buttons, links, your message bubbles, and highlights.")
             }
             Section {
+                Picker(selection: $projectLimit) {
+                    ForEach(TopicListView.projectLimits, id: \.self) { limit in
+                        Text(limit == 0 ? "All" : "\(limit)").tag(limit)
+                    }
+                } label: {
+                    SettingsLabel("Agents per Project", symbol: "rectangle.stack", color: .orange)
+                }
+                .accessibilityIdentifier("project-limit")
                 Toggle(isOn: $foldResponses) {
                     SettingsLabel("Collapse In-Between Responses", symbol: "rectangle.compress.vertical", color: .teal)
                 }
@@ -57,7 +66,7 @@ struct SettingsView: View {
             } header: {
                 Text("Chats")
             } footer: {
-                Text("What agents write between your prompt and their final reply folds into one row that still shows what they are working on. Final replies are outlined.")
+                Text("Each project lists this many agents before See all. What agents write between your prompt and their final reply folds into one row that still shows what they are working on; final replies are outlined.")
             }
             Section {
                 switch notifications {

@@ -118,6 +118,9 @@ type Listener = () => void;
 let toastSeq = 0;
 let inspectionSeq = 0;
 
+/** The choices for how many chats a project lists before "See all"; 0 lists them all. */
+export const PROJECT_LIMITS = [1, 2, 3, 5, 8, 10, 15, 20, 0];
+
 export class AppStore {
   state: chat.ChatState = chat.emptyState();
   link: LinkState = { kind: "idle" };
@@ -149,6 +152,8 @@ export class AppStore {
   showExited: boolean = readLocal("showExited", false);
   /** What agents write between a prompt and the final reply folds into one row, in every chat. */
   foldResponses: boolean = readLocal("foldResponses", false);
+  /** Chats a project lists before "See all"; 0 lists them all. */
+  projectLimit: number = readLocal("projectLimit", 5);
   pins: Pins = readLocal("pins", { projects: [], chats: [] });
   notificationsEnabled: boolean = readLocal("notifications", false);
   appearance: "system" | "light" | "dark" = readLocal("appearance", "system");
@@ -616,6 +621,12 @@ export class AppStore {
   setShowExited(value: boolean) {
     this.showExited = value;
     writeLocal("showExited", value);
+    this.changed();
+  }
+
+  setProjectLimit(value: number) {
+    this.projectLimit = value;
+    writeLocal("projectLimit", value);
     this.changed();
   }
 

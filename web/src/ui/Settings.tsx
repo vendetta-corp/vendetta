@@ -1,8 +1,8 @@
 // Settings and pairing.
-import { Bell, BellOff, Check, FoldVertical, Link2, Palette, Monitor, Moon, RotateCw, Server, Sun, Unlink } from "lucide-react";
+import { Bell, BellOff, Check, FoldVertical, Layers, Link2, Palette, Monitor, Moon, RotateCw, Server, Sun, Unlink } from "lucide-react";
 import { useEffect, useState } from "react";
 import { pairing, parsePairingLink, sameOriginServer } from "../kit/support";
-import { store, useApp } from "../model/store";
+import { PROJECT_LIMITS, store, useApp } from "../model/store";
 import { Button, type Confirmation, ConfirmDialog, Segmented, Spinner, Switch, cx } from "./common";
 
 function deviceName(): string {
@@ -142,6 +142,7 @@ export function Settings() {
   const device = useApp((s) => s.state.device);
   const appearance = useApp((s) => s.appearance);
   const foldResponses = useApp((s) => s.foldResponses);
+  const projectLimit = useApp((s) => s.projectLimit);
   const notifications = useApp((s) => s.notificationsEnabled);
   const narration = useApp((s) => s.state.narration);
   const [confirm, setConfirm] = useState<Confirmation>();
@@ -204,6 +205,20 @@ export function Settings() {
           </section>
           <section className="panel">
             <h2>chats</h2>
+            <div className="setting">
+              <Layers size={18} aria-hidden />
+              <div className="setting__text">
+                <strong>Agents per project</strong>
+                <span className="small muted">Each project lists this many agents before See all.</span>
+              </div>
+              <select className="setting__select" value={projectLimit} onChange={(e) => store.setProjectLimit(Number(e.target.value))} aria-label="Agents per project">
+                {PROJECT_LIMITS.map((limit) => (
+                  <option key={limit} value={limit}>
+                    {limit === 0 ? "All" : limit}
+                  </option>
+                ))}
+              </select>
+            </div>
             <div className="setting">
               <FoldVertical size={18} aria-hidden />
               <div className="setting__text">

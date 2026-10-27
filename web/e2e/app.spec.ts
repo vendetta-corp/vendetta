@@ -543,6 +543,21 @@ test("opens a project with all its agents from its header", async ({ page }) => 
   await expect(group.locator(".row")).toHaveCount(0);
 });
 
+test("limits how many agents each project lists, from Settings", async ({ page }) => {
+  await open(page, "#/settings");
+  await fetch(`${MOCK}/topics?group=g-shop&n=4`);
+  const group = page.locator(".sidebar .group", { hasText: "acme-art.shop" });
+  await expect(group.locator(".row")).toHaveCount(5);
+  await page.getByLabel("Agents per project").selectOption("2");
+  await expect(group.locator(".row")).toHaveCount(2);
+  await expect(group.getByRole("link", { name: "See all 6 agents" })).toBeVisible();
+  await page.reload();
+  await expect(group.locator(".row")).toHaveCount(2);
+  await page.getByLabel("Agents per project").selectOption("All");
+  await expect(group.locator(".row")).toHaveCount(6);
+  await expect(group.getByRole("link", { name: /See all/ })).toHaveCount(0);
+});
+
 test("recolors the app from Settings and keeps the choice", async ({ page }) => {
   await open(page, "#/settings");
   const accent = () => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--color-accent").trim());

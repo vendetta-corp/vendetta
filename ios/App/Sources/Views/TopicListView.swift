@@ -17,8 +17,10 @@ struct TopicListView: View {
     /// Chats of exited agents show too; searching always finds them.
     @AppStorage(TopicListView.showExitedKey) private var showExited = false
     static let showExitedKey = "showExited"
-    /// Chats a project shows here before "See all".
-    static let projectLimit = 5
+    /// Chats a project shows here before "See all"; 0 shows them all.
+    @AppStorage(TopicListView.projectLimitKey) private var projectLimit = 5
+    static let projectLimitKey = "projectLimit"
+    static let projectLimits = [1, 2, 3, 5, 8, 10, 15, 20, 0]
 
     struct NewAgentTarget: Identifiable {
         var project: String?
@@ -114,7 +116,7 @@ struct TopicListView: View {
                 let folded = query.isEmpty && collapsed.contains(section.title)
                 Section {
                     if !folded {
-                        let limit = searching ? section.topics.count : Self.projectLimit
+                        let limit = searching || projectLimit <= 0 ? section.topics.count : projectLimit
                         ForEach(section.topics.prefix(limit)) { topic in
                             chatRow(topic, in: section)
                         }
