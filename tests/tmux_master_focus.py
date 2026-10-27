@@ -231,6 +231,24 @@ with tempfile.TemporaryDirectory(prefix="muxscope-master-focus-") as temporary:
         assert result.returncode == 0 and not result.stderr, result.stderr
         print("PASS M-D toggles the exact client between recent live agents")
 
+        # agent-focus opens the exact pane's live agent on the named client alone.
+        tmux("switch-client", "-c", first_client, "-t", "=alpha")
+        shell = current(first_client).split(":", 1)[1]
+        result = subprocess.run([str(BINARY), "--socket", socket, "--config", str(config),
+                                 "agent-focus", target, "--client", first_client],
+                                env=ENV, text=True, capture_output=True, timeout=10)
+        assert result.returncode == 0 and not result.stderr, result.stderr
+        assert current(first_client) == f"z-custom-master:{target}"
+        assert current(second_client) == other_before, "agent-focus moved the unrelated client"
+        tmux("switch-client", "-c", first_client, "-t", "=alpha")
+        for pane, error in [(shell, "No live agent"), ("alpha", "by its ID")]:
+            result = subprocess.run([str(BINARY), "--socket", socket, "--config", str(config),
+                                     "agent-focus", pane, "--client", first_client],
+                                    env=ENV, text=True, capture_output=True, timeout=10)
+            assert result.returncode != 0 and error in result.stderr, result.stderr
+            assert current(first_client) == f"alpha:{shell}", "a refused agent-focus moved the client"
+        print("PASS agent-focus opens only a live agent's exact pane on the named client")
+
         # An absent configured Master fails without creating sessions or moving clients.
         config.write_text(config.read_text().replace("z-custom-master", "missing-master"))
         before_sessions = tmux("list-sessions", "-F", "#{session_id}")

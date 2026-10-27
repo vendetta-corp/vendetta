@@ -657,6 +657,20 @@ impl Tmux {
         self.open(client, &target)
     }
 
+    /// Open the live agent in exactly `pane`; a pane without one is refused.
+    pub fn focus_agent(&self, client: Option<&str>, pane: &str) -> Result<()> {
+        ensure!(exact_id(pane, '%'), "Name a pane by its ID, such as %12");
+        let mut panes = self.panes()?;
+        crate::codex::Monitor::default().refresh(&mut panes);
+        let target = panes
+            .iter()
+            .find(|candidate| {
+                !candidate.dead && candidate.id == pane && !candidate.agents.is_empty()
+            })
+            .with_context(|| format!("No live agent runs in pane {pane}"))?;
+        self.open(client, &target.location())
+    }
+
     /// Open the most recently focused live agent other than the client's pane.
     pub fn focus_previous_agent(&self, client: Option<&str>) -> Result<()> {
         let client = self.navigation_client(client)?;
