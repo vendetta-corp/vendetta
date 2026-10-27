@@ -33,7 +33,7 @@ pub type Snapshot = Result<Value, String>;
 /// The hub's tasks, reread on each change on a thread of their own. A lost
 /// worker connection ends the feed, and with it the plugin.
 pub fn feed() -> Result<Receiver<Result<Snapshot, String>>> {
-    let client = Client::connect(&control_socket()?, "hud-hyprland")?;
+    let client = Client::connect(&control_socket()?, "hud")?;
     client.subscribe(&[Topic::Tasks, Topic::Resync])?;
     let (sender, receiver) = mpsc::channel();
     thread::Builder::new()

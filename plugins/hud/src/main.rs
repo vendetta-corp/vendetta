@@ -1,0 +1,136 @@
+//! The HUD. Started by the notification worker as `[plugins.hud]`, it shows
+//! its sections as cards over every window, stacked in the top-right corner
+//! in the configured order: the built-in agents and to-do sections, and any
+//! program's own. A running dictation shows above them all. Each card
+//! minimizes to its header, from its button or `muxscope-hud toggle
+//! [SECTION]`, and keeps the place its header is dragged to until a double
+//! click or `reset` stacks it again. The same settings serve each desktop;
+//! `platform` picks which desktop's HUD runs when `auto` guesses wrong.
+mod agents;
+mod command;
+mod config;
+mod dictation;
+#[cfg(target_os = "linux")]
+mod hyprland;
+#[cfg(target_os = "macos")]
+mod macos;
+mod open;
+mod section;
+mod sources;
+mod tasks;
+mod todo;
+
+use anyhow::{Result, bail, ensure};
+use clap::{Parser, Subcommand};
+use config::Platform;
+use muxscope_ui_common::cards;
+use std::path::{Path, PathBuf};
+
+/// The layers' name, and the start of each card's minimized state and place.
+const NAMESPACE: &str = "muxscope-hud";
+
+#[derive(Parser)]
+#[command(
+    name = "muxscope-hud",
+    version,
+    about = "The Muxscope HUD; started by the notification worker"
+)]
+struct Cli {
+    /// Config file; defaults to $MUXSCOPE_CONFIG, then the Muxscope config path.
+    #[arg(long, global = true)]
+    config: Option<PathBuf>,
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Minimize a section to its header, or every section.
+    Minimize { section: Option<String> },
+    /// Show a section's rows again, or every section's.
+    Restore { section: Option<String> },
+    /// Minimize or restore a section; with none, minimize every section
+    /// unless all are minimized already.
+    Toggle { section: Option<String> },
+    /// Return a dragged section to the corner's stack, or every section.
+    Reset { section: Option<String> },
+}
+
+fn main() {
+    if let Err(error) = run() {
+        eprintln!("muxscope-hud: {error:#}");
+        std::process::exit(1);
+    }
+}
+
+fn run() -> Result<()> {
+    let cli = Cli::parse();
+    match cli.command {
+        None => serve(cli.config.as_deref()),
+        Some(command) => card_command(cli.config.as_deref(), command),
+    }
+}
+
+fn card_command(explicit: Option<&Path>, command: Command) -> Result<()> {
+    let loaded = config::load(explicit)?;
+    let ids: Vec<&str> = std::iter::once(dictation::ID)
+        .chain(loaded.hud.sections.iter().map(|s| s.id()))
+        .collect();
+    let (section, wanted) = match &command {
+        Command::Minimize { section } => (section, Some(true)),
+        Command::Restore { section } => (section, Some(false)),
+        Command::Toggle { section } | Command::Reset { section } => (section, None),
+    };
+    let chosen = match section {
+        Some(name) => {
+            ensure!(
+                ids.contains(&name.as_str()),
+                "The HUD has no section {name}; it has {}",
+                ids.join(", ")
+            );
+            vec![name.as_str()]
+        }
+        None => ids,
+    };
+    let keys: Vec<String> = chosen.iter().map(|id| cards::key(NAMESPACE, id)).collect();
+    if let Command::Reset { .. } = command {
+        for key in &keys {
+            cards::set_position(key, None)?;
+        }
+        return Ok(());
+    }
+    let minimized = wanted.unwrap_or_else(|| !keys.iter().all(|key| cards::minimized(key)));
+    for key in &keys {
+        cards::set_minimized(key, minimized)?;
+    }
+    Ok(())
+}
+
+fn serve(explicit: Option<&Path>) -> Result<()> {
+    muxscope_protocol::exit_on_panic();
+    let loaded = config::load(explicit)?;
+    match resolve(loaded.hud.platform)? {
+        #[cfg(target_os = "linux")]
+        Platform::Hyprland => hyprland::serve(loaded),
+        #[cfg(target_os = "macos")]
+        Platform::Macos => macos::serve(loaded),
+        platform => bail!("This build of muxscope-hud has no {platform:?} HUD"),
+    }
+}
+
+/// The desktop whose HUD runs: the configured one, or the one found here.
+fn resolve(platform: Platform) -> Result<Platform> {
+    if platform != Platform::Auto {
+        return Ok(platform);
+    }
+    #[cfg(target_os = "macos")]
+    return Ok(Platform::Macos);
+    #[cfg(target_os = "linux")]
+    if hyprland::running() {
+        return Ok(Platform::Hyprland);
+    }
+    #[allow(unreachable_code)]
+    {
+        bail!("No HUD runs on this desktop; set plugins.hud.platform")
+    }
+}

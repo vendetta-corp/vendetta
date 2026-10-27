@@ -1994,7 +1994,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "muxscope-hud-hyprland"
+name = "muxscope-hud"
 version = "0.1.0"
 dependencies = [
  "anyhow",
@@ -2037,6 +2037,7 @@ dependencies = [
  "gtk4",
  "gtk4-layer-shell",
  "muxscope-protocol",
+ "muxscope-ui-common",
  "serde",
  "serde_json",
  "tempfile",

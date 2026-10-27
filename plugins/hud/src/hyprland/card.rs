@@ -1,24 +1,19 @@
 //! Drawing a section into its card.
-use crate::section::{Color, Row, Section, Text};
+use crate::{
+    open::{Click, Clicks},
+    section::{Color, Row, Section, Text},
+};
 use gtk::{glib, prelude::*};
 use gtk4 as gtk;
 use muxscope_hyprland_ui::{
     panel::{self, Card},
     theme::Theme,
 };
-use std::sync::mpsc::Sender;
 
 pub const CSS: &str = "
     .section-glyph { min-width: 1.3em; }
     .section-detail { margin-left: 6px; }
 ";
-
-/// What a row's click asks for.
-pub enum Click {
-    /// Open the agent in this tmux pane.
-    Agent(String),
-    Command(Vec<String>),
-}
 
 fn color(color: Color, theme: &Theme) -> String {
     match color {
@@ -52,9 +47,6 @@ fn label(text: &Text, theme: &Theme) -> gtk::Label {
     label.set_markup(&markup(text, theme));
     label
 }
-
-/// Clicks go out with the index of the card they came from.
-pub type Clicks = Sender<(usize, Click)>;
 
 pub fn show(card: &Card, index: usize, section: &Section, theme: &Theme, clicks: &Clicks) {
     card.header.icon.set_text(&section.icon);

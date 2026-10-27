@@ -429,7 +429,7 @@ The panel needs `kitten panel` on a local Hyprland desktop. If you run several
 desktops, set `HYPRLAND_INSTANCE_SIGNATURE` to pick one. Settings reload while it
 runs.
 
-### Desktop HUD (Hyprland)
+### Desktop HUD
 
 Cards stack in the top-right corner of the focused monitor, over every window, in
 Noctalia's colors. Each card is a section: **agents**, running first,
@@ -443,7 +443,8 @@ it stays there across restarts, and a double click on the header returns it to t
 stack.
 
 ```toml
-[plugins.hud-hyprland]
+[plugins.hud]
+# platform = "auto"  # "hyprland" or "macos" when auto picks wrong
 # width_px = 380     # 200–1200
 # font_size = 15     # rows' text, 6–36; titles and notes follow it
 # opacity = 0.75     # the cards' background, 0–1; text stays solid
@@ -451,15 +452,15 @@ stack.
 # layer = "top"      # "overlay" also covers fullscreen windows
 
 # Sections, top to bottom; the default is agents alone.
-[[plugins.hud-hyprland.sections]]
+[[plugins.hud.sections]]
 type = "agents"
 # max = 8            # rows, 1–50
 
-[[plugins.hud-hyprland.sections]]
+[[plugins.hud.sections]]
 type = "todo"        # needs [personal_hub]
 # max = 10
 
-[[plugins.hud-hyprland.sections]]
+[[plugins.hud.sections]]
 type = "command"     # your own; see docs/hud-sections.md
 name = "disk"
 command = ["/home/you/bin/disk-hud"]
@@ -475,8 +476,8 @@ the worker after enabling it. The to-do section lists unfinished tasks that are 
 snoozed and refreshes when the hub changes. To minimize from a key:
 
 ```ini
-bind = SUPER, A, exec, muxscope-hud-hyprland toggle          # every section
-bind = SUPER SHIFT, A, exec, muxscope-hud-hyprland toggle todo
+bind = SUPER, A, exec, muxscope-hud toggle          # every section
+bind = SUPER SHIFT, A, exec, muxscope-hud toggle todo
 ```
 
 `minimize` and `restore` take a section too, and `reset [SECTION]` returns
@@ -1089,7 +1090,7 @@ Master instead, whatever has focus.
 ### Hyprland
 
 The frontend needs `hyprctl` and `wl-copy`, and the recording shows in the
-[desktop HUD](#desktop-hud-hyprland), with its settings; `./install.sh` builds
+[desktop HUD](#desktop-hud), with its settings; `./install.sh` builds
 both when GTK layer shell is installed. Enable the plugin, then restart the worker:
 
 ```toml
@@ -1170,7 +1171,7 @@ How it works:
 - Every Master message on Telegram lists your active tasks under **To-dos**.
 - In the chooser, **`p`** opens your tasks and **`C`** their calendar; project headers show how many are
   open. See [Tasks in the chooser](#tasks-in-the-chooser).
-- On Hyprland, the [HUD's to-do section](#desktop-hud-hyprland) keeps them on screen.
+- On Hyprland, the [HUD's to-do section](#desktop-hud) keeps them on screen.
 - Only the Master can use the hub's task tools (`hub_snapshot`, `hub_mutate`,
   `hub_resolve`, …).
 - A task's text never authorizes calls, messages, or doing the task.

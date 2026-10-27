@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Hyprland HUD smoke: the real plugin under an owned worker.
 
-The worker supervises `muxscope-hud-hyprland`, with the agents, to-do, and a
+The worker supervises `muxscope-hud`, with the agents, to-do, and a
 command section, on an owned state and runtime directory, tmux server, harmless
 fixture agents, a scripted Personal Hub, a scripted section program, and a
 scripted plugin that reports a dictation. The HUD appears on the current
@@ -183,11 +183,11 @@ enabled = true
 executable = {json.dumps(str(hub))}
 vault = {json.dumps(str(root / 'vault'))}
 
-[[plugins.hud-hyprland.sections]]
+[[plugins.hud.sections]]
 type = "agents"
-[[plugins.hud-hyprland.sections]]
+[[plugins.hud.sections]]
 type = "todo"
-[[plugins.hud-hyprland.sections]]
+[[plugins.hud.sections]]
 type = "command"
 name = "builds"
 command = ["python3", {json.dumps(str(root / 'section.py'))}, {json.dumps(str(root / 'section'))}]
@@ -239,7 +239,7 @@ def smoke(owned, binary):
     assert any(monitor['dpmsStatus'] for monitor in hyprctl('monitors')), \
         'Every monitor is asleep, so the HUD cannot redraw; wake one and run this again'
     before = set(layers(HUD))
-    hud_cli = binary.with_name('muxscope-hud-hyprland')
+    hud_cli = binary.with_name('muxscope-hud')
     run = lambda *arguments: subprocess.run([str(hud_cli), *arguments], env=owned.env, check=True)
     owned.agent('first')
     with owned_worker.worker(binary, owned.socket, owned.config, owned.env, owned.root / 'worker.log'):
@@ -369,7 +369,7 @@ def main():
     parser.add_argument('--snapshots', type=Path, help='Keep the pictures of the HUD\'s cards here')
     args = parser.parse_args()
     binary = args.binary.resolve()
-    assert binary.with_name('muxscope-hud-hyprland').exists(), 'Build muxscope-hud-hyprland first'
+    assert binary.with_name('muxscope-hud').exists(), 'Build muxscope-hud first'
     with tempfile.TemporaryDirectory(prefix='muxscope-panels-') as directory, \
             tempfile.TemporaryDirectory(prefix='mxp-', dir='/tmp') as runtime:
         owned = Owned(Path(directory), Path(runtime))
