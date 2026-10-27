@@ -31,7 +31,8 @@ pub struct Settings {
     pub settings_file: PathBuf,
     /// The overlay's width, in Noctalia-scaled pixels; the rest follows it.
     pub width_px: u32,
-    /// How opaque the overlay is, from 0.1 to 1.
+    /// How opaque the overlay's background is, from 0 to 1; its text and
+    /// waveform stay solid.
     pub opacity: f64,
     /// A Hyprland key, such as "Escape", that cancels while the overlay
     /// shows; empty for none.
@@ -54,7 +55,7 @@ impl Default for Settings {
             colors_file,
             settings_file,
             width_px: 234,
-            opacity: 1.0,
+            opacity: 0.75,
             cancel_key: "Escape".into(),
         }
     }
@@ -112,8 +113,8 @@ impl Settings {
         if !(120..=1_200).contains(&self.width_px) {
             bail!("width_px must be between 120 and 1200");
         }
-        if !(0.1..=1.0).contains(&self.opacity) {
-            bail!("opacity must be between 0.1 and 1");
+        if !(0.0..=1.0).contains(&self.opacity) {
+            bail!("opacity must be between 0 and 1");
         }
         if !crate::cancel::valid_key(&self.cancel_key) {
             bail!(
@@ -162,7 +163,7 @@ mod tests {
             r#"{"paste_delay_ms":5000}"#,
             r#"{"blocked_window_classes":[""]}"#,
             r#"{"width_px":40}"#,
-            r#"{"opacity":0}"#,
+            r#"{"opacity":1.5}"#,
             r#"{"cancel_key":"Escape\") os.execute(\"x"}"#,
             r#"{"unknown":1}"#,
         ] {

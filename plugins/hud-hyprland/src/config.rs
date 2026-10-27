@@ -20,7 +20,7 @@ pub struct Hud {
     #[serde(rename = "command")]
     _command: Option<Vec<String>>,
     pub width_px: u32,
-    /// How opaque the cards are, from 0.1 to 1.
+    /// How opaque the cards' background is, from 0 to 1.
     pub opacity: f64,
     /// The rows' text size in pixels, before Noctalia's scale.
     pub font_size: f64,
@@ -36,7 +36,7 @@ impl Default for Hud {
             _enabled: None,
             _command: None,
             width_px: 380,
-            opacity: 1.0,
+            opacity: 0.75,
             font_size: 13.0,
             monitor: None,
             layer: Level::Top,
@@ -137,8 +137,8 @@ pub fn load(explicit: Option<&Path>) -> Result<Loaded> {
         "plugins.hud-hyprland.width_px must be 200..1200"
     );
     ensure!(
-        (0.1..=1.0).contains(&hud.opacity),
-        "plugins.hud-hyprland.opacity must be 0.1..1"
+        (0.0..=1.0).contains(&hud.opacity),
+        "plugins.hud-hyprland.opacity must be 0..1"
     );
     ensure!(
         (6.0..=36.0).contains(&hud.font_size),
@@ -256,7 +256,7 @@ mod tests {
             "[plugins.hud-hyprland]\nwidth_px = 50\n",
             "[plugins.hud-hyprland]\nmonitor = ' '\n",
             "[plugins.hud-hyprland]\nlayer = 'bottom'\n",
-            "[plugins.hud-hyprland]\nopacity = 0\n",
+            "[plugins.hud-hyprland]\nopacity = 1.5\n",
             "[plugins.hud-hyprland]\nfont_size = 80\n",
             "[plugins.hud-hyprland]\nsections = []\n",
             "[[plugins.hud-hyprland.sections]]\ntype = 'agents'\n[[plugins.hud-hyprland.sections]]\ntype = 'agents'\n",

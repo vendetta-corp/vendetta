@@ -56,6 +56,11 @@ impl HexColor {
         format!("#{:02x}{:02x}{:02x}", self.red, self.green, self.blue)
     }
 
+    /// The color with `alpha` of it covering what is beneath.
+    pub fn css_alpha(self, alpha: f64) -> String {
+        format!("rgba({}, {}, {}, {alpha})", self.red, self.green, self.blue)
+    }
+
     #[cfg(test)]
     pub fn rgb(self) -> (u8, u8, u8) {
         (self.red, self.green, self.blue)
@@ -120,17 +125,18 @@ impl Theme {
         theme
     }
 
-    /// The card shadow, empty when Noctalia turns shadows off.
-    pub fn shadow_css(&self) -> String {
+    /// The shadow of a card whose background is `opacity` opaque, empty
+    /// when Noctalia turns shadows off.
+    pub fn shadow_css(&self, opacity: f64) -> String {
         if !self.shadows {
             return String::new();
         }
         format!(
-            "box-shadow: {}px {}px {}px alpha({}, 0.85);",
+            "box-shadow: {}px {}px {}px {};",
             self.px(self.shadow_offset_x),
             self.px(self.shadow_offset_y),
             self.px(22.0),
-            self.shadow.css(),
+            self.shadow.css_alpha(0.85 * opacity),
         )
     }
 
@@ -350,7 +356,7 @@ mod tests {
         assert!(!theme.shadows);
         assert_eq!(theme.shadow_offset_x, -2.0);
         assert_eq!(theme.shadow_offset_y, 2.0);
-        assert!(theme.shadow_css().is_empty());
+        assert!(theme.shadow_css(1.0).is_empty());
     }
 
     #[test]
@@ -363,12 +369,13 @@ mod tests {
         };
 
         assert_eq!(
-            theme.shadow_css(),
-            "box-shadow: -3px 3px 33px alpha(#070722, 0.85);"
+            theme.shadow_css(1.0),
+            "box-shadow: -3px 3px 33px rgba(7, 7, 34, 0.85);"
         );
+        assert!(theme.shadow_css(0.5).ends_with("rgba(7, 7, 34, 0.425);"));
 
         theme.shadows = false;
-        assert!(theme.shadow_css().is_empty());
+        assert!(theme.shadow_css(1.0).is_empty());
     }
 
     #[test]
