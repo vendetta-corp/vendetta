@@ -59,6 +59,7 @@ export const register = on => {
   });
   on('session.end', async ($, e, next) => {
     const api = nativeApi($);
+    if (e.reason === 'clear') bridge.cleared(e.sessionId);
     readiness.clear();
     continuation.reset();
     bridge.suspended = true;

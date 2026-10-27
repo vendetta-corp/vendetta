@@ -787,6 +787,43 @@ test('a session Claude started with --name keeps it', { timeout: 2000 }, async (
   assert.deepEqual(renames, []);
 });
 
+test('the first prompt after /clear renames the session unless it was launch-named', { timeout: 2000 }, async () => {
+  const { bridge, $ } = fixture();
+  let session = 'first';
+  let stored = { value: 'first', version: 1 };
+  const renames = [];
+  $.session.id = async () => session;
+  $.titled = {
+    get: async () => stored,
+    set: async (value, version) => version === stored.version ? (stored = { value, version: version + 1 }, { isSet: true }) : { isSet: false },
+  };
+  $.model = { complete: async ({ prompt }) => ({ isAnswered: true, text: `${prompt.split(' ')[1]} repair` }) };
+  $.command = { run: async input => { renames.push(input); return {}; } };
+  const typed = text => ({ text, origin: { kind: 'composer' } });
+  const clear = async next => { bridge.cleared(session); session = next; await bridge.refresh($); };
+
+  // Claude keeps the ended conversation's name through /clear.
+  await clear('second');
+  await bridge.goalTitle($, { ...typed('/effort high'), command: { name: 'effort', args: 'high' } }, bridge.epoch);
+  await bridge.goalTitle($, typed('my noctalia shell failed'), bridge.epoch);
+  assert.deepEqual(renames, [{ command: 'rename', args: 'noctalia repair' }]);
+  await bridge.goalTitle($, typed('and another thing'), bridge.epoch);
+  assert.equal(renames.length, 1);
+
+  // Muxscope's own first prompt is named after acceptance, not here.
+  await clear('third');
+  await bridge.goalTitle($, { text: 'Run the job', origin: { kind: 'plugin', name: 'muxscope', asUser: true } }, bridge.epoch);
+  await bridge.goalTitle($, typed('a later typed prompt'), bridge.epoch);
+  assert.equal(renames.length, 1);
+
+  // A launch name passes to the conversation after the /clear.
+  bridge.named = session;
+  await clear('fourth');
+  assert.equal(bridge.named, 'fourth');
+  await bridge.goalTitle($, typed('my noctalia shell failed'), bridge.epoch);
+  assert.equal(renames.length, 1);
+});
+
 test('a session started with /goal is named from it; titled sessions keep their names', { timeout: 2000 }, async () => {
   const { bridge, $ } = fixture();
   let stored = { value: undefined, version: 0 };
