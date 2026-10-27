@@ -123,8 +123,9 @@ Codex and Claude hooks use the new binary on their next event.
 `install.sh` works the same on macOS 13 or newer, with tmux from Homebrew. There,
 launchd runs the notification worker and the scheduler from login, as
 `dev.muxscope.notify` and `dev.muxscope.schedule` in `~/Library/LaunchAgents`,
-with the `PATH` you install from. Desktop notifications go to Notification
-Center. The Kitty and Hyprland pieces are Linux-only.
+with the `PATH` you install from. Its sockets live in `~/.local/state`, as macOS
+has no `XDG_RUNTIME_DIR`. Desktop notifications go to Notification Center. The
+Kitty and Hyprland pieces are Linux-only.
 
 ## tmux setup
 

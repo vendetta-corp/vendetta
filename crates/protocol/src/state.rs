@@ -11,14 +11,19 @@ use std::{
 // State files must never follow a symlink supplied by another process.
 const NOFOLLOW: i32 = libc::O_NOFOLLOW;
 
-/// The user's private directory for sockets and other files that end with the
-/// session: `$XDG_RUNTIME_DIR`, or on macOS, which has none, the user's own
-/// temporary directory.
+/// The user's private directory for sockets and other files of the session:
+/// `$XDG_RUNTIME_DIR`. macOS has none, and its temporary directory is long
+/// for a socket's path and cleaned; there it is the state root,
+/// `$XDG_STATE_HOME` or `~/.local/state`.
 pub fn runtime_directory() -> Option<PathBuf> {
     env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
-        .or_else(|| cfg!(target_os = "macos").then(env::temp_dir))
+        .or_else(|| {
+            cfg!(target_os = "macos")
+                .then(|| state_directory().parent().map(PathBuf::from))
+                .flatten()
+        })
 }
 
 /// Muxscope's per-user state root: `$XDG_STATE_HOME/muxscope`, else

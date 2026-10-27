@@ -490,7 +490,7 @@ mod tests {
 
     #[test]
     fn trust_marks_only_the_root_and_keeps_everything_else() {
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::test_support::tempdir().unwrap();
         let config = directory.path().join(".claude.json");
         fs::write(&config, r#"{"other":1,"projects":{"/a":{"x":2}}}"#).unwrap();
         fs::set_permissions(&config, fs::Permissions::from_mode(0o600)).unwrap();

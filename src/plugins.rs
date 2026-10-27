@@ -405,7 +405,7 @@ mod tests {
 
     #[test]
     fn a_plugin_is_trusted_by_pid_and_start_time_and_receives_its_environment() {
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::test_support::tempdir().unwrap();
         let record = directory.path().join("record");
         let config = supervised_config(
             directory.path(),
@@ -441,7 +441,7 @@ mod tests {
 
     #[test]
     fn an_exited_plugin_is_unavailable_and_restarts_with_backoff() {
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::test_support::tempdir().unwrap();
         let runs = directory.path().join("runs");
         let config =
             supervised_config(directory.path(), &format!("echo run >> {}", runs.display()));
@@ -465,7 +465,7 @@ mod tests {
 
     #[test]
     fn a_plugin_that_cannot_be_executed_never_registers() {
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::test_support::tempdir().unwrap();
         let config = load(&format!(
             "[master]\nsocket = '{}'\n[plugins.fake]\ncommand = ['{}']\n",
             directory.path().join("tmux.sock").display(),

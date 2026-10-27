@@ -939,7 +939,7 @@ mod tests {
     use muxscope_protocol::Client;
 
     fn server() -> (tempfile::TempDir, Server) {
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::test_support::tempdir().unwrap();
         let control = directory.path().join("control");
         let server = Server::bind(
             control.join("test.sock"),
@@ -952,7 +952,7 @@ mod tests {
 
     #[test]
     fn heartbeats_do_not_count_as_status_changes() {
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::test_support::tempdir().unwrap();
         let path = directory.path().join("claude-native-1-1-2-2.json");
         let write = |state: &str, heartbeat: i64| {
             fs::write(
@@ -1092,7 +1092,7 @@ mod tests {
 
     #[test]
     fn only_registered_live_processes_are_supervised_and_report_health() {
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::test_support::tempdir().unwrap();
         let supervision = Supervision::default();
         let server = Server::bind(
             directory.path().join("control/test.sock"),
@@ -1140,7 +1140,7 @@ mod tests {
 
     #[test]
     fn supervised_plugins_transcribe_with_the_configured_service() {
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::test_support::tempdir().unwrap();
         let supervision = Supervision::default();
         let server = Server::bind(
             directory.path().join("control/test.sock"),
@@ -1190,7 +1190,7 @@ mod tests {
 
     #[test]
     fn a_supervised_plugin_reports_the_dictation_any_display_reads() {
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::test_support::tempdir().unwrap();
         let supervision = Supervision::default();
         let server = Server::bind(
             directory.path().join("control/test.sock"),

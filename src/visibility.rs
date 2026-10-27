@@ -130,7 +130,7 @@ mod tests {
 
     #[test]
     fn master_forwarding_ignores_stale_and_corrupt_registry_records() {
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::test_support::tempdir().unwrap();
         let tty = muxscope_protocol::process::descriptor(std::process::id(), 0).unwrap();
         let mut record = current_record(tty.clone());
         fs::write(

@@ -1251,7 +1251,7 @@ mod tests {
     }
     #[test]
     fn heartbeats_keep_the_activity_time_until_the_state_changes() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let mut host = host();
         host.hook = dir.path().join("claude-native.json");
         let read = |host: &Host| -> HookState {

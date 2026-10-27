@@ -546,7 +546,7 @@ mod tests {
     }
     #[test]
     fn projects_are_git_roots_or_directories() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let nested = dir.path().join("repo/src/deep");
         fs::create_dir_all(&nested).unwrap();
         fs::create_dir(dir.path().join("repo/.git")).unwrap();
@@ -558,7 +558,7 @@ mod tests {
 
     #[test]
     fn agents_are_discovered_before_any_pane_places_them() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let program = dir.path().join("claude");
         fs::copy("/bin/sleep", &program).unwrap();
         // A new session has no controlling terminal, like a headless agent.

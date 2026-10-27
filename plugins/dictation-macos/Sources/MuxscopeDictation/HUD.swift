@@ -141,7 +141,7 @@
       connection = HUDConnection(
         path: HUDSocket.path(
           environment: ProcessInfo.processInfo.environment,
-          temporary: NSTemporaryDirectory()
+          home: NSHomeDirectory()
         )
       )
       connection.onMessage = { [weak self] message in self?.receive(message) }

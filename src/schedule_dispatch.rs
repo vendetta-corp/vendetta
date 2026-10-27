@@ -523,7 +523,7 @@ mod tests {
 
     #[test]
     fn claude_existing_schedule_validates_identity_and_metadata_cwd() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let id = "977e0895-9d0d-429f-976b-2241cf573f0a";
         let path = dir.path().join(format!("{id}.jsonl"));
         let record = json!({"type":"user","sessionId":id,"isSidechain":false,"cwd":dir.path()});
@@ -586,7 +586,7 @@ mod tests {
 
     #[test]
     fn hub_resume_binding_uses_exact_header_cwd_not_live_pane_cwd() {
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::test_support::tempdir().unwrap();
         let launch_cwd = directory.path().join("original");
         let pane_cwd = directory.path().join("later-pane-cwd");
         std::fs::create_dir(&launch_cwd).unwrap();
@@ -622,7 +622,7 @@ mod tests {
 
     #[test]
     fn hub_binding_rejects_mismatched_saved_conversation() {
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::test_support::tempdir().unwrap();
         let saved = directory.path().join("wrong.jsonl");
         std::fs::write(
             &saved,
@@ -674,7 +674,7 @@ mod tests {
 
     #[test]
     fn wrong_saved_header_is_rejected_before_tmux_creation() {
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::test_support::tempdir().unwrap();
         let saved = directory.path().join("saved.jsonl");
         std::fs::write(
             &saved,
