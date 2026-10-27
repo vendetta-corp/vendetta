@@ -2116,13 +2116,21 @@ impl App {
         self.help_scroll = self.help_scroll.min(self.help_max_scroll);
         frame.render_widget(paragraph.scroll((self.help_scroll, 0)), areas[1]);
         let keys = &self.config.keys;
-        frame.render_widget(
-            Paragraph::new(crate::dialog::hints(&[
-                (keys.label(Action::Confirm), "stop"),
-                (keys.label(Action::Cancel), "cancel"),
-            ])),
-            areas[2],
-        );
+        let mut hints = vec![
+            (keys.label(Action::Confirm), "stop"),
+            (keys.label(Action::Cancel), "cancel"),
+        ];
+        if self.help_max_scroll > 0 {
+            hints.push((
+                format!(
+                    "{}/{}",
+                    keys.label(Action::PageUp),
+                    keys.label(Action::PageDown)
+                ),
+                "scroll",
+            ));
+        }
+        frame.render_widget(Paragraph::new(crate::dialog::hints(&hints)), areas[2]);
     }
 
     fn kill_mode(&mut self, tagged: bool) {
@@ -3096,7 +3104,32 @@ impl App {
             w,
             h,
         );
+        // Help longer than the screen says how far it has been read.
+        let position = (matches!(self.mode, Mode::Help) && self.help_max_scroll > 0).then(|| {
+            let shown = (self.help_scroll + h.saturating_sub(2)).min(lines);
+            let more = if self.help_scroll < self.help_max_scroll {
+                format!("{} more · ", self.config.keys.label(Action::Down))
+            } else {
+                String::new()
+            };
+            Line::styled(
+                format!(" {more}{shown}/{lines} "),
+                Style::default().fg(MUTED),
+            )
+            .right_aligned()
+        });
         frame.render_widget(Clear, rect);
+        let mut block = Block::bordered()
+            .border_type(ratatui::widgets::BorderType::Rounded)
+            .padding(ratatui::widgets::Padding::horizontal(1))
+            .title(Line::styled(
+                format!(" {title} "),
+                Style::default().fg(BLUE).bold(),
+            ))
+            .border_style(Style::default().fg(BLUE));
+        if let Some(position) = position {
+            block = block.title_bottom(position);
+        }
         frame.render_widget(
             paragraph
                 .scroll((
@@ -3107,16 +3140,7 @@ impl App {
                     },
                     0,
                 ))
-                .block(
-                    Block::bordered()
-                        .border_type(ratatui::widgets::BorderType::Rounded)
-                        .padding(ratatui::widgets::Padding::horizontal(1))
-                        .title(Line::styled(
-                            format!(" {title} "),
-                            Style::default().fg(BLUE).bold(),
-                        ))
-                        .border_style(Style::default().fg(BLUE)),
-                )
+                .block(block)
                 .style(Style::default().fg(FG).bg(BG))
                 .wrap(Wrap { trim: false }),
             rect,
