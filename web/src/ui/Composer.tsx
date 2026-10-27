@@ -6,7 +6,7 @@ import type { Message } from "../kit/models";
 import { clock } from "../kit/time";
 import { Recorder } from "../model/recorder";
 import { type Outgoing, store, useApp } from "../model/store";
-import { Button, Menu, cx, mod, useMenu } from "./common";
+import { Button, Dialog, Menu, cx, mod, useMenu } from "./common";
 import { ReplyQuote } from "./MessageRow";
 
 const MAX_PHOTO = 8 * 1024 * 1024;
@@ -286,6 +286,71 @@ function RecordingBar({ recorder, cancelling }: { recorder: Recorder; cancelling
         </span>
       )}
     </div>
+  );
+}
+
+/**
+ * Records a voice note for a chat from the list, without opening it: recording
+ * starts at once, Send sends it, and Delete or closing drops it.
+ */
+export function QuickVoiceNote({ topic, title, onClose }: { topic: string; title: string; onClose: () => void }) {
+  const recorderRef = useRef<Recorder>(null);
+  if (!recorderRef.current) {
+    recorderRef.current = new Recorder();
+    recorderRef.current.onChange = () => store.changed();
+  }
+  const recorder = recorderRef.current;
+  const recording = useApp(() => recorder.active);
+  const elapsed = useApp(() => recorder.elapsed);
+  const levels = useApp(() => recorder.levels);
+  const limit = useApp(() => recorder.limitReached);
+  const send = useCallback(() => {
+    const note = recorder.finish();
+    onClose();
+    if (!note) return store.showToast("Too short to send.", true);
+    // A note that fails waits in the chat, ready to send again.
+    if (store.isOnline) store.showToast(`Voice note sent to ${title}`);
+    else store.showToast(`Offline: the voice note waits unsent in ${title}.`, true);
+    store.sendVoice(topic, note);
+  }, [recorder, onClose, title, topic]);
+  useEffect(() => {
+    let open = true;
+    recorder.start().then((ok) => {
+      if (ok || !open) return;
+      store.showToast("Microphone access is needed for voice notes.", true);
+      onClose();
+    });
+    return () => {
+      open = false;
+      recorder.finish(true);
+    };
+  }, [recorder, onClose]);
+  useEffect(() => {
+    if (limit) send();
+  }, [limit, send]);
+  return (
+    <Dialog
+      title="voice note"
+      onClose={onClose}
+      className="quick-voice"
+      footer={
+        <>
+          <Button variant="secondary" label="Delete" icon={<Trash2 size={15} />} onClick={onClose} />
+          <Button variant="primary" label="Send" icon={<ArrowUp size={15} />} onClick={send} disabled={!recording} />
+        </>
+      }
+    >
+      <p className="muted small quick-voice__to">{title}</p>
+      <div className="recording" role="status" aria-label="Recording">
+        <span className="recording__dot" aria-hidden />
+        <span className="recording__time num">{clock(elapsed)}</span>
+        <span className="recording__wave" aria-hidden>
+          {levels.map((l, i) => (
+            <span key={i} style={{ height: `${Math.max(10, l * 100)}%`, opacity: 0.35 + (0.65 * i) / levels.length }} />
+          ))}
+        </span>
+      </div>
+    </Dialog>
   );
 }
 

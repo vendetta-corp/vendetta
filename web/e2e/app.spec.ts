@@ -152,6 +152,27 @@ test("records a voice note by holding, and gets its transcription", async ({ pag
   await expect(page.locator(".message--owner .transcript")).toContainText("transcribed");
 });
 
+test("sends a voice note to a chat from the list without opening it", async ({ page }) => {
+  await open(page);
+  await row(page, "Checkout copy").hover();
+  await page.getByRole("button", { name: "Voice note to Checkout copy" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("status", { name: "Recording" })).toBeVisible();
+  await dialog.getByRole("button", { name: "Delete" }).click();
+  await expect(dialog).toHaveCount(0);
+  await row(page, "Checkout copy").hover();
+  await page.getByRole("button", { name: "Voice note to Checkout copy" }).click();
+  await expect(dialog.getByRole("button", { name: "Send" })).toBeEnabled();
+  await page.waitForTimeout(1200);
+  await dialog.getByRole("button", { name: "Send" }).click();
+  await expect(page.getByText("Voice note sent to Checkout copy")).toBeVisible();
+  expect(page.url()).not.toContain("#/topic/");
+  await row(page, "Checkout copy").click();
+  const sent = page.locator(".message--owner").last();
+  await expect(sent.locator(".audio")).toBeVisible();
+  await expect(sent.locator(".transcript")).toContainText("transcribed");
+});
+
 test("locks a recording by sliding up, then sends it", async ({ page }) => {
   await open(page, "#/topic/t5");
   const mic = page.getByRole("button", { name: "Record a voice message" });

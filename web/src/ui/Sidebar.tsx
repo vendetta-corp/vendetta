@@ -1,7 +1,7 @@
 // The home list: Master, projects and their agents, history, search, and the
 // new-agent and pin dialogs.
-import { AudioLines, CalendarClock, Eye, EyeOff, Layers, CalendarDays, ChevronDown, ChevronUp, Clock, Folder, Info, ListChecks, MailOpen, MoreHorizontal, Pin, PinOff, Play, Plus, Search, Settings, SquarePen, SquareTerminal, StopCircle, Trash2, X } from "lucide-react";
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { AudioLines, CalendarClock, Eye, EyeOff, Layers, CalendarDays, ChevronDown, ChevronUp, Clock, Folder, Info, ListChecks, MailOpen, Mic, MoreHorizontal, Pin, PinOff, Play, Plus, Search, Settings, SquarePen, SquareTerminal, StopCircle, Trash2, X } from "lucide-react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as chat from "../kit/chatState";
 import { type Topic, needsAttention, preview, stateLabel } from "../kit/models";
 import { type HistoryEntry, type SearchScope, LAUNCHABLE_PROVIDERS, arrange, historyMatches } from "../kit/support";
@@ -10,6 +10,7 @@ import { relative } from "../kit/time";
 import { readLocal, writeLocal } from "../model/storage";
 import { routePath, store, useApp, useVersion } from "../model/store";
 import { Avatar, Button, type Confirmation, ConfirmDialog, Dialog, Empty, Menu, type MenuItem, Segmented, SkeletonRows, Spinner, StateDot, UnreadBadge, cx, mod, separator, useMenu } from "./common";
+import { QuickVoiceNote } from "./Composer";
 import { MessageRow } from "./MessageRow";
 
 type Tab = "chats" | "history";
@@ -101,7 +102,10 @@ export const TopicRow = memo(function TopicRow({
   const count = useApp((s) => chat.unread(s.state, topic.id));
   const draft = useApp((s) => s.drafts[topic.id]);
   const menu = useMenu();
+  /** Recording a voice note for this chat, without opening it. */
+  const [recording, setRecording] = useState(false);
   const items: MenuItem[] = [
+    { label: "Send voice note", icon: <Mic size={15} />, onSelect: () => setRecording(true) },
     { label: pinned ? "Unpin" : "Pin", icon: pinned ? <PinOff size={15} /> : <Pin size={15} />, onSelect: () => store.pinChat(topic.id, !pinned) },
     ...(count ? [{ label: "Mark as read", icon: <MailOpen size={15} />, onSelect: () => store.markRead(topic.id) }] : []),
     separator,
@@ -112,6 +116,7 @@ export const TopicRow = memo(function TopicRow({
     ...(topic.state !== "exited" ? [{ label: "Stop agent", icon: <StopCircle size={15} />, danger: true, onSelect: () => onConfirm(stopConfirmation(topic)) }] : []),
     ...(topic.master ? [] : [{ label: "Delete agent and chat", icon: <Trash2 size={15} />, danger: true, onSelect: () => onConfirm(deleteConfirmation(topic)) }]),
   ];
+  const closeRecording = useCallback(() => setRecording(false), []);
   const subtitle = needsAttention(topic.state) ? undefined : draft ? undefined : latest ? preview(latest) : stateLabel[topic.state];
   return (
     <div className={cx("row", selected && "is-selected", count > 0 && "is-unread", topic.master && "row--master")} onContextMenu={menu.fromContext}>
@@ -140,10 +145,14 @@ export const TopicRow = memo(function TopicRow({
           </span>
         </span>
       </a>
+      <button type="button" className="row__voice icon-button" onClick={() => setRecording(true)} aria-label={`Voice note to ${title}`} title="Send a voice note">
+        <Mic size={16} />
+      </button>
       <button type="button" className="row__more icon-button" onClick={menu.fromButton} aria-label={`Actions for ${title}`} aria-haspopup="menu">
         <MoreHorizontal size={16} />
       </button>
       {menu.at && <Menu items={items} at={menu.at} onClose={menu.close} side={<ChatPreview topic={topic.id} />} />}
+      {recording && <QuickVoiceNote topic={topic.id} title={title} onClose={closeRecording} />}
     </div>
   );
 });

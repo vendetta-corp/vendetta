@@ -42,9 +42,19 @@ export class Recorder {
   private started = 0;
   private timer?: ReturnType<typeof setInterval>;
   private peak = 0;
+  private starting?: Promise<boolean>;
+  /** A finish arrived while starting; the start stops instead of recording. */
+  private abandoned = false;
 
-  async start(): Promise<boolean> {
-    if (this.active) return true;
+  /** False when the microphone is unavailable or permission is denied. */
+  start(): Promise<boolean> {
+    if (this.active) return Promise.resolve(true);
+    this.abandoned = false;
+    this.starting ??= this.open().finally(() => (this.starting = undefined));
+    return this.starting;
+  }
+
+  private async open(): Promise<boolean> {
     try {
       this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
     } catch {
@@ -55,6 +65,11 @@ export class Recorder {
     const url = URL.createObjectURL(new Blob([WORKLET], { type: "application/javascript" }));
     await this.context.audioWorklet.addModule(url);
     URL.revokeObjectURL(url);
+    if (this.abandoned) {
+      this.stream.getTracks().forEach((t) => t.stop());
+      this.context.close().catch(() => {});
+      return true;
+    }
     const source = this.context.createMediaStreamSource(this.stream);
     this.node = new AudioWorkletNode(this.context, "muxscope-tap");
     this.chunks = [];
@@ -89,7 +104,11 @@ export class Recorder {
 
   /** Stops recording; returns the note unless cancelled or too short. */
   finish(cancel = false): VoiceNote | undefined {
-    if (!this.active) return undefined;
+    if (!this.active) {
+      if (this.starting) this.abandoned = true;
+      this.locked = false;
+      return undefined;
+    }
     const elapsed = (performance.now() - this.started) / 1000;
     clearInterval(this.timer);
     this.node?.disconnect();
