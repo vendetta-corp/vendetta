@@ -716,6 +716,31 @@ impl App {
         self.rebuild();
     }
 
+    /// What renaming the selected row renames, and its name now, which the
+    /// rename starts from.
+    fn rename_subject(&self) -> Option<(String, String)> {
+        let row = self.rows.get(self.selected)?;
+        row.rename_target(&self.panes)?;
+        let pane = self.panes.get(row.pane?)?;
+        Some(match row.kind {
+            Kind::Session => (
+                format!("session {}", pane.session_name),
+                pane.session_name.clone(),
+            ),
+            Kind::Window => (
+                format!("tab {}:{}", pane.session_name, pane.window_index),
+                pane.window_name.clone(),
+            ),
+            Kind::Pane => (
+                format!(
+                    "pane {}:{}.{} title",
+                    pane.session_name, pane.window_index, pane.index
+                ),
+                pane.title.clone(),
+            ),
+        })
+    }
+
     /// Clear the search and the needs-you filter, and return to the
     /// configured view.
     fn clear_filters(&mut self) {
@@ -2943,7 +2968,10 @@ impl App {
                 self.overlay(frame, "Keys", help, 140);
             }
             Mode::Jump { input, .. } => self.overlay(frame, "Jump", format!("Type the hint beside a visible row: {input}█\n{hint_origin}\n{hint_result} · {} opens · {} cancels", self.config.keys.label(Action::Confirm), self.config.keys.label(Action::Cancel)), 78),
-            Mode::Rename(input) => self.overlay(frame, "Rename", format!("{input}█\n{} saves · {} cancels", self.config.keys.label(Action::Confirm), self.config.keys.label(Action::Cancel)), 78),
+            Mode::Rename(input) => {
+                let title = self.rename_subject().map_or_else(|| "Rename".to_owned(), |(subject, _)| format!("Rename {subject}"));
+                self.overlay(frame, &title, format!("{input}█\n{} saves · {} clears · {} cancels", self.config.keys.label(Action::Confirm), self.config.keys.label(Action::ClearInput), self.config.keys.label(Action::Cancel)), 78)
+            }
             Mode::Kill { deletion } => {
                 let deletion = deletion.clone();
                 self.draw_deletion(frame, &deletion);
@@ -3910,6 +3938,10 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                         Some(Action::Backspace) => {
                             app.query.pop();
                         }
+                        Some(Action::ClearInput) => {
+                            app.query.clear();
+                            app.rebuild();
+                        }
 
                         Some(Action::Down)
                             if !matches!(key.code, KeyCode::Char(_))
@@ -4002,6 +4034,7 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                         Some(Action::Backspace) => {
                             input.pop();
                         }
+                        Some(Action::ClearInput) => input.clear(),
                         Some(Action::Confirm) if !input.trim().is_empty() => {
                             if let Some(row) = app.rows.get(app.selected)
                                 && let Some(target) = row.rename_target(&app.panes)
@@ -4298,13 +4331,8 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                 Some(Action::CloseTagged) => app.kill_mode(true),
                 Some(Action::Stop) => app.stop_mode(),
                 Some(Action::Rename) => {
-                    if app
-                        .rows
-                        .get(app.selected)
-                        .and_then(|row| row.rename_target(&app.panes))
-                        .is_some()
-                    {
-                        app.mode = Mode::Rename(String::new());
+                    if let Some((_, current)) = app.rename_subject() {
+                        app.mode = Mode::Rename(current);
                     } else {
                         app.error = "Cannot rename a managed project or a shared window; select an exact pane.".into();
                     }

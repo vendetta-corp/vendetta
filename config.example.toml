@@ -416,6 +416,7 @@ reverse = ["r"]
 tag = ["t"]
 tag_all = ["T"]
 clear_tags = ["Ctrl+t"]
+clear_input = ["Ctrl+u"] # clear the search or name being typed
 close = ["x"]
 close_tagged = ["X"]
 rename = ["R"]
