@@ -1,7 +1,7 @@
-//! A panel in the top-right corner of a monitor: a layer-shell card that
-//! never takes the keyboard and takes the pointer only over the card. It
-//! stays on a configured monitor or follows the focused one, and can stack
-//! below another panel. Minimizing keeps only its header.
+//! A panel in the top-right corner of a monitor: a column of cards on a
+//! layer that never takes the keyboard and takes the pointer only over the
+//! cards. It stays on a configured monitor or follows the focused one. Each
+//! card minimizes to its header.
 use crate::{
     hyprland,
     theme::{self, Theme},
@@ -16,25 +16,25 @@ use std::{
     fs,
     io::ErrorKind,
     os::unix::fs::DirBuilderExt,
-    path::PathBuf,
+    path::{Path, PathBuf},
     rc::Rc,
     sync::mpsc::{self, Receiver, Sender},
     thread,
     time::{Duration, Instant},
 };
 
-/// How often the monitor and the panel above are checked.
+/// How often the focused monitor is checked.
 const POLL: Duration = Duration::from_millis(250);
 /// How often a panel's loop runs.
 const TICK: Duration = Duration::from_millis(100);
-/// A directory where panels save a picture of their card, for tests and
+/// A directory where panels save a picture of their cards, for tests and
 /// for checking a panel's look when no screen shows it.
 const SNAPSHOTS: &str = "MUXSCOPE_PANEL_SNAPSHOTS";
-/// From the screen's edges and any bar to the card.
+/// From the screen's edges and any bar to the cards.
 const EDGE: f64 = 16.0;
-/// Between stacked cards.
+/// Between cards.
 const GAP: f64 = 10.0;
-/// Transparent room around the card for its shadow.
+/// Transparent room around the cards for their shadows.
 const ROOM: f64 = 14.0;
 
 /// The layer-shell layer: `top` stays under fullscreen windows, `overlay`
@@ -57,40 +57,48 @@ pub fn init() -> Result<()> {
     Ok(())
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Spot {
-    monitor: String,
-    /// The bottom of the panel above, from the top of the monitor's free area.
-    below: Option<i32>,
-}
-
-/// Where a panel goes and what its header says.
+/// Where a panel goes.
 pub struct Options {
-    /// Names the layer, so another panel can stack below it.
+    /// Names the layer, and with a card's ID its minimized state.
     pub namespace: &'static str,
-    pub icon: &'static str,
-    pub title: &'static str,
     pub level: Level,
     /// A connector name such as "DP-2"; the focused monitor otherwise.
     pub monitor: Option<String>,
-    /// The namespace of the panel this one goes under.
-    pub below: Option<&'static str>,
-    /// The card's width, in Noctalia-scaled pixels, while not minimized.
+    /// The cards' width, in Noctalia-scaled pixels, while not minimized.
     pub width: u32,
+}
+
+/// One card: a header that stays, and a body that minimizing hides.
+pub struct Card {
+    pub header: Header,
+    pub body: gtk::Box,
+    frame: gtk::Box,
+    key: String,
+}
+
+impl Card {
+    pub fn minimized(&self) -> bool {
+        minimized(&self.key)
+    }
+
+    /// Empty the body for new content.
+    pub fn clear(&self) {
+        while let Some(child) = self.body.first_child() {
+            self.body.remove(&child);
+        }
+    }
 }
 
 pub struct Panel {
     pub window: gtk::Window,
-    pub header: Header,
-    /// The content below the header, hidden while minimized.
-    pub body: gtk::Box,
-    card: gtk::Box,
+    pub cards: Vec<Card>,
+    column: gtk::Box,
     namespace: &'static str,
     width: u32,
-    spots: Receiver<Spot>,
-    spot: Option<Spot>,
-    applied: Option<(Option<Spot>, u64, bool)>,
-    input: Option<[i32; 4]>,
+    monitors: Receiver<String>,
+    monitor: Option<String>,
+    applied: Option<(Option<String>, u64, Vec<bool>)>,
+    input: Vec<[i32; 4]>,
     snapshots: Option<(PathBuf, Instant)>,
 }
 
@@ -98,11 +106,8 @@ impl Panel {
     pub fn new(options: Options) -> Result<Self> {
         let Options {
             namespace,
-            icon,
-            title,
             level,
             monitor,
-            below,
             width,
         } = options;
         let window = gtk::Window::builder()
@@ -121,90 +126,91 @@ impl Panel {
         window.set_exclusive_zone(0);
         window.set_anchor(Edge::Top, true);
         window.set_anchor(Edge::Right, true);
-        let card = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        card.add_css_class("panel-card");
-        window.set_child(Some(&card));
-        let header = Header::new(icon, title);
-        header.toggle.connect_clicked(move |_| {
-            if let Err(error) = set_minimized(namespace, !minimized(namespace)) {
-                eprintln!("{namespace}: {error:#}");
-            }
-        });
-        let body = gtk::Box::new(gtk::Orientation::Vertical, 2);
-        body.add_css_class("panel-body");
-        card.append(&header.row);
-        card.append(&body);
-        let below = below.map(str::to_owned);
-        let (sender, spots) = mpsc::channel();
+        let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        window.set_child(Some(&column));
+        let (sender, monitors) = mpsc::channel();
         thread::Builder::new()
             .name("panel-placement".into())
-            .spawn(move || follow(monitor, below, sender))
+            .spawn(move || follow(monitor, sender))
             .context("could not start following the monitors")?;
         Ok(Self {
             window,
-            header,
-            body,
-            card,
+            cards: Vec::new(),
+            column,
             namespace,
             width,
-            spots,
-            spot: None,
+            monitors,
+            monitor: None,
             applied: None,
-            input: None,
+            input: Vec::new(),
             snapshots: std::env::var_os(SNAPSHOTS)
                 .map(|directory| (PathBuf::from(directory), Instant::now())),
         })
     }
 
-    pub fn minimized(&self) -> bool {
-        minimized(self.namespace)
-    }
-
-    /// Empty the body for new content.
-    pub fn clear(&self) {
-        while let Some(child) = self.body.first_child() {
-            self.body.remove(&child);
+    /// Add a card below the others; `id` keeps its minimized state.
+    pub fn add(&mut self, id: &str, icon: &str, title: &str) -> &Card {
+        let frame = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        frame.add_css_class("panel-card");
+        // A minimized card shrinks toward the right edge.
+        frame.set_halign(gtk::Align::End);
+        let header = Header::new(icon, title);
+        let key = minimized_key(self.namespace, id);
+        {
+            let key = key.clone();
+            header.toggle.connect_clicked(move |_| {
+                if let Err(error) = set_minimized(&key, !minimized(&key)) {
+                    eprintln!("{key}: {error:#}");
+                }
+            });
         }
+        let body = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        body.add_css_class("panel-body");
+        frame.append(&header.row);
+        frame.append(&body);
+        self.column.append(&frame);
+        self.cards.push(Card {
+            header,
+            body,
+            frame,
+            key,
+        });
+        self.cards.last().expect("a card was just added")
     }
 
-    /// Follow the theme's scale, the monitor, the panel above, and the
-    /// minimized state, and keep the pointer only over the card.
+    /// Follow the theme's scale, the monitor, and each card's minimized
+    /// state, and keep the pointer only over the cards.
     fn tick(&mut self, theme: &Theme) {
-        while let Ok(spot) = self.spots.try_recv() {
-            self.spot = Some(spot);
+        while let Ok(monitor) = self.monitors.try_recv() {
+            self.monitor = Some(monitor);
         }
-        let minimized = self.minimized();
-        let applied = (self.spot.clone(), theme.scale.to_bits(), minimized);
+        let minimized: Vec<bool> = self.cards.iter().map(Card::minimized).collect();
+        let applied = (self.monitor.clone(), theme.scale.to_bits(), minimized);
         if self.applied.as_ref() != Some(&applied) {
-            self.body.set_visible(!minimized);
-            self.header.show_minimized(minimized);
+            let previous = self.applied.take().and_then(|(monitor, _, _)| monitor);
             let width = (f64::from(self.width) * theme.scale).round() as i32;
-            self.card
-                .set_size_request(if minimized { -1 } else { width }, -1);
-            let previous = self.applied.take().and_then(|(spot, _, _)| spot);
+            for (card, minimized) in self.cards.iter().zip(&applied.2) {
+                card.body.set_visible(!minimized);
+                card.header.show_minimized(*minimized);
+                card.frame
+                    .set_size_request(if *minimized { -1 } else { width }, -1);
+            }
             let room = theme.px(ROOM).round() as i32;
+            self.column.set_spacing(theme.px(GAP).round() as i32);
             for set in [
                 gtk::Widget::set_margin_top,
                 gtk::Widget::set_margin_bottom,
                 gtk::Widget::set_margin_start,
                 gtk::Widget::set_margin_end,
             ] {
-                set(self.card.upcast_ref(), room);
+                set(self.column.upcast_ref(), room);
             }
-            let edge = theme.px(EDGE).round() as i32 - room;
-            let gap = theme.px(GAP).round() as i32;
-            let top = self
-                .spot
-                .as_ref()
-                .and_then(|spot| spot.below)
-                .map_or(edge, |bottom| bottom - 2 * room + gap);
-            self.window.set_margin(Edge::Top, top.max(0));
-            self.window.set_margin(Edge::Right, edge.max(0));
-            if let Some(spot) = &self.spot
-                && previous
-                    .as_ref()
-                    .is_none_or(|old| old.monitor != spot.monitor)
-                && let Some(monitor) = monitor(&spot.monitor)
+            let edge = (theme.px(EDGE).round() as i32 - room).max(0);
+            self.window.set_margin(Edge::Top, edge);
+            self.window.set_margin(Edge::Right, edge);
+            if let Some(name) = &self.monitor
+                && previous.as_ref() != Some(name)
+                && let Some(monitor) = monitor(name)
             {
                 self.window.set_monitor(Some(&monitor));
             }
@@ -216,43 +222,48 @@ impl Panel {
         {
             *last = Instant::now();
             let path = directory.join(format!("{}.png", self.namespace));
-            if let Err(error) = snapshot(&self.window, &self.card, &path) {
+            if let Err(error) = snapshot(&self.window, &self.column, &path) {
                 eprintln!("{}: snapshot: {error:#}", self.namespace);
             }
         }
     }
 
-    /// The transparent room around the card lets clicks through.
+    /// The room around and between the cards lets clicks through.
     fn limit_pointer(&mut self) {
-        let (Some(surface), Some(bounds)) = (
-            self.window.surface(),
-            self.card.compute_bounds(&self.window),
-        ) else {
+        let Some(surface) = self.window.surface() else {
             return;
         };
-        let area = [
-            bounds.x().round() as i32,
-            bounds.y().round() as i32,
-            bounds.width().round() as i32,
-            bounds.height().round() as i32,
-        ];
-        if self.input != Some(area) {
-            let [x, y, width, height] = area;
-            surface.set_input_region(Some(&cairo::Region::create_rectangle(
-                &cairo::RectangleInt::new(x, y, width, height),
-            )));
-            self.input = Some(area);
+        let areas: Vec<[i32; 4]> = self
+            .cards
+            .iter()
+            .filter_map(|card| card.frame.compute_bounds(&self.window))
+            .map(|bounds| {
+                [
+                    bounds.x().round() as i32,
+                    bounds.y().round() as i32,
+                    bounds.width().round() as i32,
+                    bounds.height().round() as i32,
+                ]
+            })
+            .collect();
+        if self.input != areas {
+            let rectangles: Vec<_> = areas
+                .iter()
+                .map(|[x, y, width, height]| cairo::RectangleInt::new(*x, *y, *width, *height))
+                .collect();
+            surface.set_input_region(Some(&cairo::Region::create_rectangles(&rectangles)));
+            self.input = areas;
         }
     }
 }
 
-/// The card as the screen would show it, saved as a PNG.
-fn snapshot(window: &gtk::Window, card: &gtk::Box, path: &std::path::Path) -> Result<()> {
-    let (width, height) = (card.width(), card.height());
+/// The cards as the screen would show them, saved as a PNG.
+fn snapshot(window: &gtk::Window, column: &gtk::Box, path: &Path) -> Result<()> {
+    let (width, height) = (column.width(), column.height());
     if width <= 0 || height <= 0 {
         return Ok(());
     }
-    let paintable = gtk::WidgetPaintable::new(Some(card));
+    let paintable = gtk::WidgetPaintable::new(Some(column));
     let snapshot = gtk::Snapshot::new();
     paintable.snapshot(&snapshot, f64::from(width), f64::from(height));
     // Nothing yet before the first frame.
@@ -271,7 +282,7 @@ fn snapshot(window: &gtk::Window, card: &gtk::Box, path: &std::path::Path) -> Re
 
 /// Run a panel until `tick` ends it: `Ok(false)` quietly, an error with
 /// that error. Every tick follows Noctalia's theme, styled with the shared
-/// rules and then `css`, and places the panel; `tick` updates its content.
+/// rules and then `css`, and places the panel; `tick` updates its cards.
 pub fn run(
     mut panel: Panel,
     css: &'static str,
@@ -325,63 +336,51 @@ fn monitor(name: &str) -> Option<gdk::Monitor> {
         .find(|monitor| monitor.connector().as_deref() == Some(name))
 }
 
-fn follow(configured: Option<String>, below: Option<String>, spots: Sender<Spot>) {
+fn follow(configured: Option<String>, monitors: Sender<String>) {
     let mut last = None;
     loop {
-        if let Ok(spot) = locate(configured.as_deref(), below.as_deref())
-            && last.as_ref() != Some(&spot)
+        if let Ok(monitor) = locate(configured.as_deref())
+            && last.as_ref() != Some(&monitor)
         {
-            if spots.send(spot.clone()).is_err() {
+            if monitors.send(monitor.clone()).is_err() {
                 return;
             }
-            last = Some(spot);
+            last = Some(monitor);
         }
         thread::sleep(POLL);
     }
 }
 
 /// The configured monitor while it is connected, else the focused one.
-fn locate(configured: Option<&str>, below: Option<&str>) -> Result<Spot> {
+fn locate(configured: Option<&str>) -> Result<String> {
     let monitors: Vec<hyprland::Monitor> = hyprland::query("monitors")?;
-    let monitor = configured
+    configured
         .and_then(|name| monitors.iter().find(|monitor| monitor.name == name))
         .or_else(|| monitors.iter().find(|monitor| monitor.focused))
-        .context("No monitor has focus")?;
-    let below = match below {
-        Some(namespace) => hyprland::layers()?
-            .get(&monitor.name)
-            .and_then(|layers| {
-                layers
-                    .iter()
-                    .filter(|layer| layer.namespace == namespace)
-                    .map(|layer| layer.y + layer.h)
-                    .max()
-            })
-            .map(|bottom| bottom - monitor.y - monitor.reserved[1]),
-        None => None,
-    };
-    Ok(Spot {
-        monitor: monitor.name.clone(),
-        below,
-    })
+        .map(|monitor| monitor.name.clone())
+        .context("No monitor has focus")
 }
 
-/// A panel is minimized while this file exists, so a keybinding's command
-/// can flip it as well as the panel's own button.
-fn minimized_file(namespace: &str) -> PathBuf {
+/// A card is minimized while this file's key exists, so a keybinding's
+/// command can flip it as well as the card's own button.
+pub fn minimized_key(namespace: &str, id: &str) -> String {
+    format!("{namespace}.{id}")
+}
+
+fn minimized_file(key: &str) -> PathBuf {
     std::env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir)
         .join("muxscope/panels")
-        .join(format!("{namespace}.minimized"))
+        .join(format!("{key}.minimized"))
 }
 
-pub fn minimized(namespace: &str) -> bool {
-    minimized_file(namespace).exists()
+pub fn minimized(key: &str) -> bool {
+    minimized_file(key).exists()
 }
 
-pub fn set_minimized(namespace: &str, minimized: bool) -> Result<()> {
-    let file = minimized_file(namespace);
+pub fn set_minimized(key: &str, minimized: bool) -> Result<()> {
+    let file = minimized_file(key);
     if minimized {
         if let Some(directory) = file.parent() {
             fs::DirBuilder::new()
@@ -398,10 +397,12 @@ pub fn set_minimized(namespace: &str, minimized: bool) -> Result<()> {
     Ok(())
 }
 
-/// A panel's header: an icon, its title, a one-line summary, and the button
-/// that minimizes the panel to this header or restores it.
+/// A card's header: an icon, its title, a one-line summary, and the button
+/// that minimizes the card to this header or restores it.
 pub struct Header {
     pub row: gtk::Box,
+    pub icon: gtk::Label,
+    pub title: gtk::Label,
     pub summary: gtk::Label,
     pub toggle: gtk::Button,
 }
@@ -414,12 +415,14 @@ impl Header {
         icon.add_css_class("panel-icon");
         let title = gtk::Label::new(Some(title));
         title.add_css_class("panel-title");
+        title.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        title.set_max_width_chars(24);
         let summary = gtk::Label::new(None);
         summary.add_css_class("panel-summary");
         summary.set_hexpand(true);
         summary.set_xalign(1.0);
         summary.set_ellipsize(gtk::pango::EllipsizeMode::End);
-        // A layer surface takes its content's natural width; a long notice
+        // A layer surface takes its content's natural width; a long summary
         // must not widen the panel.
         summary.set_max_width_chars(40);
         let toggle = gtk::Button::with_label("−");
@@ -432,6 +435,8 @@ impl Header {
         row.append(&toggle);
         Self {
             row,
+            icon,
+            title,
             summary,
             toggle,
         }
@@ -545,13 +550,13 @@ mod tests {
 
     #[test]
     fn minimizing_is_a_file_a_command_can_flip() {
-        let namespace = format!("muxscope-test-{}", std::process::id());
-        assert!(!minimized(&namespace));
-        set_minimized(&namespace, true).unwrap();
-        assert!(minimized(&namespace));
-        set_minimized(&namespace, false).unwrap();
-        set_minimized(&namespace, false).unwrap();
-        assert!(!minimized(&namespace));
+        let key = minimized_key(&format!("muxscope-test-{}", std::process::id()), "agents");
+        assert!(!minimized(&key));
+        set_minimized(&key, true).unwrap();
+        assert!(minimized(&key));
+        set_minimized(&key, false).unwrap();
+        set_minimized(&key, false).unwrap();
+        assert!(!minimized(&key));
     }
 
     #[test]

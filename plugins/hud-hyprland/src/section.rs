@@ -1,0 +1,265 @@
+//! What a section shows, whichever section it is: built-in sections build
+//! one, and a command section prints it as a JSON line. A card draws it.
+use serde::{Deserialize, Deserializer, de::Error as _};
+
+const MAX_ROWS: usize = 50;
+const MAX_ICONS: usize = 4;
+const MAX_SPANS: usize = 16;
+const MAX_TEXT: usize = 300;
+const MAX_ARGUMENTS: usize = 64;
+const MAX_ARGUMENT: usize = 4096;
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Section {
+    pub title: String,
+    /// A glyph before the title.
+    pub icon: String,
+    /// One line at the right of the header, shown while minimized too.
+    pub summary: Text,
+    pub rows: Vec<Row>,
+    /// Shown when there are no rows.
+    pub empty: String,
+    /// Shown under the rows, such as "+3 more".
+    pub footer: Text,
+    /// Shown instead of the rows.
+    pub error: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Row {
+    /// Glyphs before the text, each in a narrow column of its own.
+    pub icons: Vec<Span>,
+    pub text: Text,
+    /// At the right, such as a time or a place.
+    pub detail: Text,
+    pub tooltip: String,
+    /// What a click runs: an argv, never a shell line.
+    pub command: Vec<String>,
+    /// The tmux pane whose agent a click opens; built-in sections only.
+    #[serde(skip)]
+    pub agent: Option<String>,
+}
+
+/// Text in one color, or spans of several.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(untagged)]
+pub enum Text {
+    Plain(String),
+    Spans(Vec<Span>),
+}
+
+impl Default for Text {
+    fn default() -> Self {
+        Self::Plain(String::new())
+    }
+}
+
+impl From<&str> for Text {
+    fn from(text: &str) -> Self {
+        Self::Plain(text.into())
+    }
+}
+
+impl From<String> for Text {
+    fn from(text: String) -> Self {
+        Self::Plain(text)
+    }
+}
+
+impl Text {
+    pub fn spans(&self) -> Vec<Span> {
+        match self {
+            Self::Plain(text) => vec![Span {
+                text: text.clone(),
+                color: None,
+            }],
+            Self::Spans(spans) => spans.clone(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.spans().iter().all(|span| span.text.is_empty())
+    }
+
+    fn clean(self) -> Self {
+        match self {
+            Self::Plain(text) => Self::Plain(line(&text, MAX_TEXT)),
+            Self::Spans(spans) => {
+                Self::Spans(spans.into_iter().take(MAX_SPANS).map(Span::clean).collect())
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Span {
+    pub text: String,
+    #[serde(default)]
+    pub color: Option<Color>,
+}
+
+impl Span {
+    pub fn new(text: impl Into<String>, color: Color) -> Self {
+        Self {
+            text: text.into(),
+            color: Some(color),
+        }
+    }
+
+    fn clean(self) -> Self {
+        Self {
+            text: line(&self.text, MAX_TEXT),
+            ..self
+        }
+    }
+}
+
+/// `#rrggbb`, or a role that follows the theme.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Color {
+    Rgb(u8, u8, u8),
+    Primary,
+    Text,
+    Muted,
+    Error,
+}
+
+impl Color {
+    pub const fn hex(value: u32) -> Self {
+        Self::Rgb((value >> 16) as u8, (value >> 8) as u8, value as u8)
+    }
+
+    fn parse(value: &str) -> Option<Self> {
+        match value {
+            "primary" => Some(Self::Primary),
+            "text" => Some(Self::Text),
+            "muted" => Some(Self::Muted),
+            "error" => Some(Self::Error),
+            _ => {
+                let hex = value.strip_prefix('#')?;
+                (hex.len() == 6 && hex.bytes().all(|byte| byte.is_ascii_hexdigit()))
+                    .then(|| u32::from_str_radix(hex, 16).ok().map(Self::hex))
+                    .flatten()
+            }
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for Color {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = String::deserialize(deserializer)?;
+        Self::parse(&value).ok_or_else(|| {
+            D::Error::custom(format!(
+                "{value:?} is not #rrggbb, primary, text, muted, or error"
+            ))
+        })
+    }
+}
+
+/// One printable line, bounded.
+fn line(value: &str, max: usize) -> String {
+    value
+        .chars()
+        .filter(|ch| !ch.is_control())
+        .take(max)
+        .collect()
+}
+
+impl Section {
+    /// Bounded and printable, as a card can show it.
+    pub fn clean(self) -> Self {
+        Self {
+            title: line(&self.title, 80),
+            icon: line(&self.icon, 8),
+            summary: self.summary.clean(),
+            rows: self
+                .rows
+                .into_iter()
+                .take(MAX_ROWS)
+                .map(Row::clean)
+                .collect(),
+            empty: line(&self.empty, MAX_TEXT),
+            footer: self.footer.clean(),
+            error: line(&self.error, 1000),
+        }
+    }
+}
+
+impl Row {
+    fn clean(self) -> Self {
+        let command = if self.command.len() <= MAX_ARGUMENTS
+            && self
+                .command
+                .first()
+                .is_some_and(|program| !program.is_empty())
+            && self
+                .command
+                .iter()
+                .all(|argument| argument.len() <= MAX_ARGUMENT && !argument.contains('\0'))
+        {
+            self.command
+        } else {
+            Vec::new()
+        };
+        Self {
+            icons: self
+                .icons
+                .into_iter()
+                .take(MAX_ICONS)
+                .map(Span::clean)
+                .collect(),
+            text: self.text.clean(),
+            detail: self.detail.clean(),
+            tooltip: self
+                .tooltip
+                .chars()
+                .filter(|ch| *ch == '\n' || !ch.is_control())
+                .take(1000)
+                .collect(),
+            command,
+            agent: self.agent,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn json_sections_parse_and_are_bounded() {
+        let section: Section = serde_json::from_str(
+            r##"{"title": "CI\u0007", "summary": [{"text": "1 failing", "color": "error"}],
+                "rows": [{"icons": [{"text": "", "color": "#f38ba8"}], "text": "main",
+                          "detail": "3m", "command": ["xdg-open", "https://example.com"]},
+                         {"text": "no click", "command": [""]}]}"##,
+        )
+        .unwrap();
+        let section = section.clean();
+        assert_eq!(section.title, "CI");
+        assert_eq!(
+            section.summary,
+            Text::Spans(vec![Span::new("1 failing", Color::Error)])
+        );
+        assert_eq!(section.rows[0].icons[0].color, Some(Color::hex(0xf38ba8)));
+        assert_eq!(section.rows[0].command, ["xdg-open", "https://example.com"]);
+        assert!(section.rows[1].command.is_empty());
+        assert_eq!(section.rows[0].agent, None);
+        for bad in [
+            r#"{"rows": [{"text": "x", "color": "red"}]}"#,
+            r#"{"summary": [{"text": "x", "color": "red"}]}"#,
+            r#"{"title": "x", "unknown": 1}"#,
+            r#"{"rows": [{"agent": "%1"}]}"#,
+        ] {
+            assert!(serde_json::from_str::<Section>(bad).is_err(), "{bad}");
+        }
+        let long = Section {
+            rows: vec![Row::default(); 80],
+            ..Section::default()
+        };
+        assert_eq!(long.clean().rows.len(), MAX_ROWS);
+    }
+}

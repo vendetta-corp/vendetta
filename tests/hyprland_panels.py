@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Hyprland panel smoke: the real panel plugins under an owned worker.
+"""Hyprland HUD smoke: the real plugin under an owned worker.
 
-The worker supervises `muxscope-hud-hyprland` and `muxscope-todo-hyprland` on
-an owned state and runtime directory, tmux server, harmless fixture agents, and
-a scripted Personal Hub. The panels appear on the current Hyprland desktop
-without taking the keyboard; the test reads their layer geometry from Hyprland
-and never changes focus. Layers already on the desktop, such as the user's own
-panels, are told apart by address. Each panel also saves a picture of its card,
-kept with --snapshots.
+The worker supervises `muxscope-hud-hyprland`, with the agents and to-do
+sections, on an owned state and runtime directory, tmux server, harmless
+fixture agents, and a scripted Personal Hub. The HUD appears on the current
+Hyprland desktop without taking the keyboard; the test reads its layer geometry
+from Hyprland and never changes focus. A HUD already on the desktop, such as
+the user's, is told apart by address. The HUD also saves a picture of its
+cards, kept with --snapshots.
 
 Run: python3 tests/hyprland_panels.py [--binary target/release/muxscope] [--snapshots DIR]
 """
@@ -25,7 +25,6 @@ import owned_worker
 
 ROOT = Path(__file__).resolve().parents[1]
 HUD = 'muxscope-hud'
-TODO = 'muxscope-todo'
 
 # A harmless idle "codex" whose status record says idle.
 AGENT = r'''
@@ -131,8 +130,10 @@ enabled = true
 executable = {json.dumps(str(hub))}
 vault = {json.dumps(str(root / 'vault'))}
 
-[plugins.hud-hyprland]
-[plugins.todo-hyprland]
+[[plugins.hud-hyprland.sections]]
+type = "agents"
+[[plugins.hud-hyprland.sections]]
+type = "todo"
 ''')
         (root / 'agent.py').write_text(AGENT)
         self.env = {**os.environ, 'XDG_STATE_HOME': str(root / 'state'),
@@ -170,14 +171,12 @@ vault = {json.dumps(str(root / 'vault'))}
 
 
 def smoke(owned, binary):
-    before = {HUD: set(layers(HUD)), TODO: set(layers(TODO))}
-    # Another HUD on the desktop, such as the user's, can also hold the to-do panel down.
-    alone = not before[HUD]
+    before = set(layers(HUD))
     hud_cli = binary.with_name('muxscope-hud-hyprland')
     owned.agent('first')
     with owned_worker.worker(binary, owned.socket, owned.config, owned.env, owned.root / 'worker.log'):
         report = lambda message: lambda: f'{message}\n{(owned.root / "worker.log").read_text()[-3000:]}'
-        hud = wait_for(lambda: settled(HUD, before[HUD]), report('The HUD did not map a layer'))
+        hud = wait_for(lambda: settled(HUD, before), report('The HUD did not map a layer'))
         monitor = next(m for m in hyprctl('monitors') if m['name'] == hud['monitor'])
         right = monitor['x'] + monitor['width'] / monitor['scale']
         assert 0 <= right - (hud['x'] + hud['w']) <= 24, (hud, monitor)
@@ -186,64 +185,54 @@ def smoke(owned, binary):
         print('PASS the HUD maps a top-right layer below any bar')
 
         wait_for(lambda: owned.agents(binary) == {'first'}, 'The worker did not list the fixture agent')
-        one = wait_for(lambda: settled(HUD, before[HUD]), report('The HUD did not settle'))
+        one = wait_for(lambda: settled(HUD, before), report('The HUD did not settle'))
         owned.agent('second')
         wait_for(lambda: owned.agents(binary) == {'first', 'second'}, 'The worker did not list the second agent')
-        two = wait_for(lambda: (layer := settled(HUD, before[HUD])) and layer['h'] > one['h'] and layer,
+        two = wait_for(lambda: (layer := settled(HUD, before)) and layer['h'] > one['h'] and layer,
                        report(f'The HUD did not grow for a second agent from {one}'))
-        print('PASS the HUD lists the worker\'s agents and follows changes')
+        # Two cards: three rows of agents and to-dos at the least.
+        assert two['h'] > 200, two
+        print('PASS the agents and to-do sections fill one column and follow the worker')
 
-        todo = wait_for(lambda: (layer := settled(TODO, before[TODO]))
-                        and layer['monitor'] == two['monitor'] and layer['y'] > two['y'] and layer,
-                        report('The to-do panel did not map below the HUD'))
-        assert abs((todo['x'] + todo['w']) - (two['x'] + two['w'])) <= 2, (todo, two)
-        # The cards' transparent shadow room may overlap; the cards themselves do not.
-        bottom = two['y'] + two['h']
-        assert bottom - 40 <= todo['y'] <= bottom + 24 or not alone, (todo, two)
-        assert todo['h'] > 100, 'The to-do panel shows no tasks'
-        assert two['w'] == todo['w'], (two, todo)
-        print('PASS the to-do panel lists the hub\'s tasks under the HUD, right-aligned')
-
-        # A long title ellipsizes instead of widening the panel.
+        # A long title ellipsizes instead of widening the HUD.
         subprocess.run(owned.tmux + ['select-pane', '-t', 'first', '-T', 'A very long agent title ' * 8],
                        env=owned.env, check=True)
         time.sleep(1.5)
-        wide = wait_for(lambda: settled(HUD, before[HUD]), 'The HUD did not settle after the title changed')
-        assert wide['w'] == two['w'], (wide, two)
+        wide = wait_for(lambda: settled(HUD, before), 'The HUD did not settle after the title changed')
+        assert (wide['w'], wide['h']) == (two['w'], two['h']), (wide, two)
         print('PASS long titles keep the configured width')
 
-        subprocess.run([str(hud_cli), 'minimize'], env=owned.env, check=True)
-        small = wait_for(lambda: (layer := settled(HUD, before[HUD])) and layer['h'] < one['h'] and layer,
-                         'Minimizing did not shrink the HUD to its header')
-        assert small['w'] < two['w'], 'A minimized HUD kept its full width'
-        if alone:
-            wait_for(lambda: (layer := settled(TODO, before[TODO])) and layer['y'] < todo['y'],
-                     'The to-do panel did not move up under the minimized HUD')
+        subprocess.run([str(hud_cli), 'minimize', 'agents'], env=owned.env, check=True)
+        agents_small = wait_for(lambda: (layer := settled(HUD, before)) and layer['h'] < two['h'] and layer,
+                                'Minimizing the agents did not shrink their card')
+        assert agents_small['w'] == two['w'], 'The to-do card lost its width'
         subprocess.run([str(hud_cli), 'toggle'], env=owned.env, check=True)
-        wait_for(lambda: (layer := settled(HUD, before[HUD])) and layer['h'] == two['h'],
-                 'Restoring did not bring the agents back')
-        if alone:
-            wait_for(lambda: (layer := settled(TODO, before[TODO])) and layer['y'] == todo['y'],
-                     'The to-do panel did not move back down')
-        print('PASS minimize, restore, and toggle from a command, with the to-do panel following')
+        small = wait_for(lambda: (layer := settled(HUD, before)) and layer['h'] < agents_small['h'] and layer,
+                         'Toggling did not minimize every section')
+        assert small['w'] < two['w'], 'Minimized cards kept their full width'
+        subprocess.run([str(hud_cli), 'toggle'], env=owned.env, check=True)
+        wait_for(lambda: (layer := settled(HUD, before)) and (layer['w'], layer['h']) == (two['w'], two['h']),
+                 'Toggling again did not restore every section')
+        refused = subprocess.run([str(hud_cli), 'minimize', 'weather'], env=owned.env,
+                                 capture_output=True, text=True)
+        assert refused.returncode != 0 and 'agents, todo' in refused.stderr, refused.stderr
+        print('PASS each section minimizes, and toggle flips them all')
 
-        pictures = [owned.root / 'snapshots' / f'{name}.png' for name in (HUD, TODO)]
-        wait_for(lambda: all(picture.exists() and picture.stat().st_size > 1000 for picture in pictures),
-                 'The panels did not save pictures of their cards')
+        picture = owned.root / 'snapshots' / f'{HUD}.png'
+        wait_for(lambda: picture.exists() and picture.stat().st_size > 1000,
+                 'The HUD did not save a picture of its cards')
         time.sleep(1)
-    for namespace in (HUD, TODO):
-        wait_for(lambda: mine(namespace, before[namespace]) is None, f'{namespace} stayed after the worker stopped')
-    print('PASS the panels close with the worker')
+    wait_for(lambda: mine(HUD, before) is None, 'The HUD stayed after the worker stopped')
+    print('PASS the HUD closes with the worker')
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--binary', type=Path, default=ROOT / 'target/release/muxscope')
-    parser.add_argument('--snapshots', type=Path, help='Keep the panels\' pictures here')
+    parser.add_argument('--snapshots', type=Path, help='Keep the HUD\'s picture here')
     args = parser.parse_args()
     binary = args.binary.resolve()
-    for plugin in ('muxscope-hud-hyprland', 'muxscope-todo-hyprland'):
-        assert binary.with_name(plugin).exists(), f'Build {plugin} first'
+    assert binary.with_name('muxscope-hud-hyprland').exists(), 'Build muxscope-hud-hyprland first'
     with tempfile.TemporaryDirectory(prefix='muxscope-panels-') as directory, \
             tempfile.TemporaryDirectory(prefix='mxp-', dir='/tmp') as runtime:
         owned = Owned(Path(directory), Path(runtime))
@@ -256,7 +245,7 @@ def main():
         finally:
             # Before the directory, and the server's socket, are removed.
             subprocess.run(owned.tmux + ['kill-server'], capture_output=True)
-    print('hyprland panel smoke passed')
+    print('hyprland HUD smoke passed')
 
 
 if __name__ == '__main__':

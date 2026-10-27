@@ -333,16 +333,16 @@ poll_seconds = 3 # 1–3600, scan/debounce and reconcile in `muxscope schedule r
 # min_height = 24
 #
 # [plugins.hud-hyprland]
-# Optional GTK card over every window on Hyprland; clicking an agent opens it.
-# max_agents = 8
+# Optional column of cards over every window on Hyprland; clicking an agent opens it.
 # width_px = 380
 # monitor = "DP-2" # The focused monitor when unset.
 # layer = "top" # "overlay" also covers fullscreen windows.
-#
-# [plugins.todo-hyprland]
-# Optional Personal Hub tasks below it; needs [personal_hub].
-# max_tasks = 10
-# width_px = 380
+# [[plugins.hud-hyprland.sections]] # Top to bottom; agents alone by default.
+# type = "agents"
+# max = 8
+# [[plugins.hud-hyprland.sections]]
+# type = "todo" # Personal Hub tasks; needs [personal_hub].
+# max = 10
 
 [compact]
 # auto: compact below either threshold; always or never overrides size detection.

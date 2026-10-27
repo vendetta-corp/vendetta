@@ -2,7 +2,6 @@
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, de::DeserializeOwned};
 use std::{
-    collections::BTreeMap,
     fs,
     io::{Read, Write},
     os::unix::net::UnixStream,
@@ -120,27 +119,6 @@ pub struct Window {
     pub focus_history: i64,
 }
 
-#[derive(Clone, Debug, Deserialize)]
-pub struct Layer {
-    pub y: i32,
-    pub h: i32,
-    pub namespace: String,
-}
-
-#[derive(Deserialize)]
-struct Levels {
-    levels: BTreeMap<String, Vec<Layer>>,
-}
-
-/// Every layer surface, by monitor name.
-pub fn layers() -> Result<BTreeMap<String, Vec<Layer>>> {
-    let monitors: BTreeMap<String, Levels> = query("layers")?;
-    Ok(monitors
-        .into_iter()
-        .map(|(monitor, levels)| (monitor, levels.levels.into_values().flatten().collect()))
-        .collect())
-}
-
 /// A window address safe to name in a dispatcher expression.
 pub fn valid_address(value: &str) -> bool {
     value.strip_prefix("0x").is_some_and(|hex| {
@@ -159,11 +137,6 @@ mod tests {
         )
         .unwrap();
         assert_eq!(monitors[0].reserved[1], 36);
-        let layers: BTreeMap<String, Levels> = serde_json::from_str(
-            r#"{"DP-2":{"levels":{"0":[],"3":[{"address":"0x1","x":7140,"y":52,"w":524,"h":276,"namespace":"muxscope-hud","pid":-1}]}}}"#,
-        )
-        .unwrap();
-        assert_eq!(layers["DP-2"].levels["3"][0].h, 276);
         assert!(valid_address("0x55ad39459e30"));
         assert!(!valid_address("0x1\" }) os.execute(\"x\")"));
         assert!(!valid_address("55ad"));

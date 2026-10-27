@@ -95,7 +95,7 @@ main() {
     # The Hyprland dictation frontend and panels need GTK 4 and gtk4-layer-shell.
     if pkg-config --exists gtk4 gtk4-layer-shell-0 2>/dev/null; then
         local hyprland
-        for hyprland in dictation-hyprland hud-hyprland todo-hyprland; do
+        for hyprland in dictation-hyprland hud-hyprland; do
             cargo build --release --locked -p "muxscope-$hyprland"
             install_binary "target/release/muxscope-$hyprland" "$HOME/.local/bin/muxscope-$hyprland"
         done
