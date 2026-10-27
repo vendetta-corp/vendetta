@@ -248,7 +248,7 @@ impl Dialog {
             } else {
                 dialog::Field::text("Project", &self.project)
             },
-            dialog::Field::text("Folder", &self.cwd),
+            dialog::Field::text("Folder", &self.cwd).path(),
             dialog::Field::choice("Profile", profile),
         ];
         let editing = !self.confirming && !self.dispatched;
