@@ -40,7 +40,7 @@ tempfile = "3"
 name = "muxscope"
 version = "0.1.0"
 edition = "2024"
-description = "A tmux chooser with live Codex and omp agent status"
+description = "An agent chooser for tmux with live Codex, omp, Claude Code, OpenCode, Gemini, and Aider status"
 repository = "https://git.example.com/gngeorgiev/muxscope"
 license = "AGPL-3.0-only"
 
