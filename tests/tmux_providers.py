@@ -114,7 +114,7 @@ while True:
         chooser = tmux('new-window', '-d', '-t', 'providers:', '-n', 'chooser', '-P', '-F', '#{pane_id}', *base)
 
         def screen():
-            return tmux('capture-pane', '-p', '-t', chooser)
+            return tmux('capture-pane', '-p', '-t', chooser).replace('\u00a0', ' ')
 
         wait_for(lambda: all(f'{provider}-task' in screen() for provider in providers), 'provider titles missing from chooser')
         print('Rendered chooser:\n' + screen())

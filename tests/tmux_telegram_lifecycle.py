@@ -1342,7 +1342,7 @@ def main():
                         except OSError:
                             break
                     return subprocess.check_output(
-                        tmux + ['capture-pane', '-p', '-t', chooser], env=env, text=True)
+                        tmux + ['capture-pane', '-p', '-t', chooser], env=env, text=True).replace('\u00a0', ' ')
 
                 def key(*keys):
                     subprocess.run(tmux + ['send-keys', '-t', chooser, *keys], env=env, check=True)

@@ -2833,27 +2833,27 @@ impl App {
                 self.preview_return_keys()
             )
         } else if !self.tags.is_empty() {
-            format!(
-                "{} tagged  {} tag/untag  {} close tagged  {} stop tagged  {} clear tags  {} help",
-                self.tags.len(),
-                self.config.keys.label(Action::Tag),
-                self.config.keys.label(Action::CloseTagged),
-                self.config.keys.label(Action::Stop),
-                self.config.keys.label(Action::ClearTags),
-                self.config.keys.label(Action::Help),
-            )
+            let keys = &self.config.keys;
+            crate::dialog::hint_text([
+                (self.tags.len().to_string(), "tagged"),
+                (keys.label(Action::Tag), "tag/untag"),
+                (keys.label(Action::CloseTagged), "close tagged"),
+                (keys.label(Action::Stop), "stop tagged"),
+                (keys.label(Action::ClearTags), "clear tags"),
+                (keys.label(Action::Help), "help"),
+            ])
         } else if self.selected_entry().is_some_and(|entry| entry.exited) {
-            format!(
-                "{} new session  {} restore  {} delete history  {} schedule  {} tree/history  {} help",
-                self.config.keys.label(Action::NewSession),
-                self.config.keys.label(Action::Confirm),
-                self.config.keys.label(Action::Close),
-                self.config.keys.label(Action::Schedule),
-                self.config.keys.label(Action::FocusHistory),
-                self.config.keys.label(Action::Help),
-            )
+            let keys = &self.config.keys;
+            crate::dialog::hint_text([
+                (keys.label(Action::NewSession), "new session"),
+                (keys.label(Action::Confirm), "restore"),
+                (keys.label(Action::Close), "delete history"),
+                (keys.label(Action::Schedule), "schedule"),
+                (keys.label(Action::FocusHistory), "tree/history"),
+                (keys.label(Action::Help), "help"),
+            ])
         } else {
-            [
+            let hints = [
                 (Action::NewSession, "new session"),
                 (Action::NewAgent, "new agent"),
                 (Action::Schedule, "schedule"),
@@ -2877,9 +2877,8 @@ impl App {
                 !matches!(action, Action::Tasks | Action::Calendar)
                     || !matches!(self.hub, crate::tasks_ui::Hub::Off)
             })
-            .map(|(action, label)| format!("{} {label}", self.config.keys.label(action)))
-            .collect::<Vec<_>>()
-            .join("  ")
+            .map(|(action, label)| (self.config.keys.label(action), label));
+            crate::dialog::hint_text(hints)
         };
         frame.render_widget(
             Paragraph::new(footer)

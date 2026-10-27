@@ -42,7 +42,7 @@ def main():
             return json.loads(subprocess.check_output([str(binary), '--socket', socket, 'schedule', *values], env=env, text=True))
 
         def screen():
-            return tmux('capture-pane', '-p', '-t', chooser)
+            return tmux('capture-pane', '-p', '-t', chooser).replace('\u00a0', ' ')
 
         def wait(check, description):
             deadline = time.monotonic() + 8

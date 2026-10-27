@@ -45,7 +45,7 @@ def drain():
 
 def screen():
     drain()
-    return tmux('capture-pane', '-p', '-t', chooser)
+    return tmux('capture-pane', '-p', '-t', chooser).replace('\u00a0', ' ')
 
 
 def wait_for(predicate, message):

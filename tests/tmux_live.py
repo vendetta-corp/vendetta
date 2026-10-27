@@ -64,7 +64,7 @@ def wait_for(fn, description, timeout=12):
 
 
 def screen(ansi=False):
-    return tmux("capture-pane", *(["-e"] if ansi else []), "-p", "-t", chooser)
+    return tmux("capture-pane", *(["-e"] if ansi else []), "-p", "-t", chooser).replace("\u00a0", " ")
 
 
 def key(*keys):

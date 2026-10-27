@@ -48,7 +48,7 @@ def main():
                                            env=env, text=True).strip()
 
         def screen():
-            return tmux('capture-pane', '-p', '-t', chooser) if chooser else ''
+            return tmux('capture-pane', '-p', '-t', chooser).replace('\u00a0', ' ') if chooser else ''
 
         def drain():
             for _, master, _, _ in clients:

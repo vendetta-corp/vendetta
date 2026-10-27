@@ -114,7 +114,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-master-focus-") as temporary:
         chooser = tmux("new-window", "-P", "-F", "#{pane_id}", "-t", "alpha:", command)
         tmux("switch-client", "-c", first_client, "-t", chooser)
         def screen():
-            return tmux("capture-pane", "-p", "-t", chooser)
+            return tmux("capture-pane", "-p", "-t", chooser).replace("\u00a0", " ")
         def selected(name):
             return any(line.startswith("│›") and name in line for line in screen().splitlines())
         def master_selected():

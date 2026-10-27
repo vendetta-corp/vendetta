@@ -242,11 +242,25 @@ pub fn hints(items: &[(String, &str)]) -> Line<'static> {
         }
         spans.push(Span::styled(key.clone(), Style::default().fg(BLUE).bold()));
         spans.push(Span::styled(
-            format!(" {label}"),
+            format!("{NBSP}{}", label.replace(' ', NBSP)),
             Style::default().fg(MUTED),
         ));
     }
     Line::from(spans)
+}
+
+/// Wrapping never parts a key from its label.
+const NBSP: &str = "\u{a0}";
+
+/// Key hints as plain text, each key with its label, kept together when the
+/// line wraps.
+pub fn hint_text<'a>(items: impl IntoIterator<Item = (String, &'a str)>) -> String {
+    items
+        .into_iter()
+        .filter(|(key, _)| !key.is_empty())
+        .map(|(key, label)| format!("{key} {label}").replace(' ', NBSP))
+        .collect::<Vec<_>>()
+        .join("  ")
 }
 
 /// Hints for configured actions.
