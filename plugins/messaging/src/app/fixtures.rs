@@ -44,6 +44,15 @@ fn history(mut message: Message) -> Message {
     message
 }
 
+/// Transcript text between steps, as the server sends it back.
+fn response(id: &str, topic: Option<&str>, text: &str) -> Message {
+    let mut message = message(id, topic, Sender::Agent, "");
+    message.format = TextFormat::Progress;
+    message.responses = vec![text.into()];
+    message.derive();
+    history(message)
+}
+
 fn snapshot(epoch: &str, seq: u64, topics: Vec<wire::Topic>, messages: Vec<Message>) -> Value {
     wire::frame(
         "snapshot",
@@ -175,8 +184,8 @@ fn history_matching() -> Value {
             vec![
                 history(message("150", Some("t1"), Sender::Agent, "Earlier answer")),
                 history(message("151", Some("t1"), Sender::Owner, "check the logs")),
-                history(message("152", Some("t1"), Sender::Agent, "First look")),
-                history(message("153", Some("t1"), Sender::Agent, "Then a fix")),
+                response("152", Some("t1"), "First look"),
+                response("153", Some("t1"), "Then a fix"),
                 history(message("154", Some("t1"), Sender::Agent, "Done")),
             ],
         ),

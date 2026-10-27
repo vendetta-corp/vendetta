@@ -1612,7 +1612,11 @@ impl Transport for App {
                 Kind::Text,
                 text,
             );
-            if !entry.owner {
+            if entry.response {
+                // Text between steps shows as a turn's response, like live progress.
+                message.format = TextFormat::Progress;
+                message.responses = vec![std::mem::take(&mut message.text)];
+            } else if !entry.owner {
                 message.format = TextFormat::Markdown;
             }
             message.history = true;
