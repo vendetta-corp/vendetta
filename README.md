@@ -444,7 +444,7 @@ stack.
 ```toml
 [plugins.hud-hyprland]
 # width_px = 380     # 200–1200
-# font_size = 13     # rows' text, 6–36; titles and notes keep their proportion
+# font_size = 15     # rows' text, 6–36; titles and notes follow it
 # opacity = 0.75     # the cards' background, 0–1; text stays solid
 # monitor = "DP-2"   # default: the focused monitor
 # layer = "top"      # "overlay" also covers fullscreen windows
