@@ -2011,6 +2011,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "muxscope-hud-hyprland"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "gtk4",
+ "muxscope-hyprland-ui",
+ "muxscope-protocol",
+ "muxscope-ui-common",
+ "ratatui",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml 0.9.12+spec-1.1.0",
+]
+
+[[package]]
 name = "muxscope-hyprland-ui"
 version = "0.1.0"
 dependencies = [

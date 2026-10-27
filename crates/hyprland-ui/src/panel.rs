@@ -2,24 +2,34 @@
 //! never takes the keyboard and takes the pointer only over the card. It
 //! stays on a configured monitor or follows the focused one, and can stack
 //! below another panel. Minimizing keeps only its header.
-use crate::{hyprland, theme::Theme};
+use crate::{
+    hyprland,
+    theme::{self, Theme},
+};
 use anyhow::{Context, Result};
-use gtk::{cairo, gdk, prelude::*};
+use gtk::{cairo, gdk, glib, prelude::*};
 use gtk4 as gtk;
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use serde::Deserialize;
 use std::{
+    cell::RefCell,
     fs,
     io::ErrorKind,
     os::unix::fs::DirBuilderExt,
     path::PathBuf,
+    rc::Rc,
     sync::mpsc::{self, Receiver, Sender},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// How often the monitor and the panel above are checked.
 const POLL: Duration = Duration::from_millis(250);
+/// How often a panel's loop runs.
+const TICK: Duration = Duration::from_millis(100);
+/// A directory where panels save a picture of their card, for tests and
+/// for checking a panel's look when no screen shows it.
+const SNAPSHOTS: &str = "MUXSCOPE_PANEL_SNAPSHOTS";
 /// From the screen's edges and any bar to the card.
 const EDGE: f64 = 16.0;
 /// Between stacked cards.
@@ -37,6 +47,16 @@ pub enum Level {
     Overlay,
 }
 
+/// Connect GTK to the desktop, which must support layer-shell panels.
+pub fn init() -> Result<()> {
+    gtk::init().context("GTK could not connect to the Wayland display")?;
+    anyhow::ensure!(
+        gtk4_layer_shell::is_supported(),
+        "This compositor does not support layer-shell panels"
+    );
+    Ok(())
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Spot {
     monitor: String,
@@ -44,24 +64,47 @@ struct Spot {
     below: Option<i32>,
 }
 
+/// Where a panel goes and what its header says.
+pub struct Options {
+    /// Names the layer, so another panel can stack below it.
+    pub namespace: &'static str,
+    pub icon: &'static str,
+    pub title: &'static str,
+    pub level: Level,
+    /// A connector name such as "DP-2"; the focused monitor otherwise.
+    pub monitor: Option<String>,
+    /// The namespace of the panel this one goes under.
+    pub below: Option<&'static str>,
+    /// The card's width, in Noctalia-scaled pixels, while not minimized.
+    pub width: u32,
+}
+
 pub struct Panel {
     pub window: gtk::Window,
-    /// Holds the panel's content.
-    pub card: gtk::Box,
+    pub header: Header,
+    /// The content below the header, hidden while minimized.
+    pub body: gtk::Box,
+    card: gtk::Box,
+    namespace: &'static str,
+    width: u32,
     spots: Receiver<Spot>,
     spot: Option<Spot>,
-    applied: Option<(Option<Spot>, u64)>,
+    applied: Option<(Option<Spot>, u64, bool)>,
     input: Option<[i32; 4]>,
+    snapshots: Option<(PathBuf, Instant)>,
 }
 
 impl Panel {
-    /// `namespace` names the layer, so another panel can stack below it.
-    pub fn new(
-        namespace: &str,
-        level: Level,
-        monitor: Option<String>,
-        below: Option<String>,
-    ) -> Result<Self> {
+    pub fn new(options: Options) -> Result<Self> {
+        let Options {
+            namespace,
+            icon,
+            title,
+            level,
+            monitor,
+            below,
+            width,
+        } = options;
         let window = gtk::Window::builder()
             .decorated(false)
             .resizable(false)
@@ -81,6 +124,17 @@ impl Panel {
         let card = gtk::Box::new(gtk::Orientation::Vertical, 0);
         card.add_css_class("panel-card");
         window.set_child(Some(&card));
+        let header = Header::new(icon, title);
+        header.toggle.connect_clicked(move |_| {
+            if let Err(error) = set_minimized(namespace, !minimized(namespace)) {
+                eprintln!("{namespace}: {error:#}");
+            }
+        });
+        let body = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        body.add_css_class("panel-body");
+        card.append(&header.row);
+        card.append(&body);
+        let below = below.map(str::to_owned);
         let (sender, spots) = mpsc::channel();
         thread::Builder::new()
             .name("panel-placement".into())
@@ -88,23 +142,46 @@ impl Panel {
             .context("could not start following the monitors")?;
         Ok(Self {
             window,
+            header,
+            body,
             card,
+            namespace,
+            width,
             spots,
             spot: None,
             applied: None,
             input: None,
+            snapshots: std::env::var_os(SNAPSHOTS)
+                .map(|directory| (PathBuf::from(directory), Instant::now())),
         })
     }
 
-    /// Follow the theme's scale, the monitor, and the panel above, and keep
-    /// the pointer only over the card. Call it on each tick of the loop.
-    pub fn tick(&mut self, theme: &Theme) {
+    pub fn minimized(&self) -> bool {
+        minimized(self.namespace)
+    }
+
+    /// Empty the body for new content.
+    pub fn clear(&self) {
+        while let Some(child) = self.body.first_child() {
+            self.body.remove(&child);
+        }
+    }
+
+    /// Follow the theme's scale, the monitor, the panel above, and the
+    /// minimized state, and keep the pointer only over the card.
+    fn tick(&mut self, theme: &Theme) {
         while let Ok(spot) = self.spots.try_recv() {
             self.spot = Some(spot);
         }
-        let applied = (self.spot.clone(), theme.scale.to_bits());
+        let minimized = self.minimized();
+        let applied = (self.spot.clone(), theme.scale.to_bits(), minimized);
         if self.applied.as_ref() != Some(&applied) {
-            let previous = self.applied.take().and_then(|(spot, _)| spot);
+            self.body.set_visible(!minimized);
+            self.header.show_minimized(minimized);
+            let width = (f64::from(self.width) * theme.scale).round() as i32;
+            self.card
+                .set_size_request(if minimized { -1 } else { width }, -1);
+            let previous = self.applied.take().and_then(|(spot, _, _)| spot);
             let room = theme.px(ROOM).round() as i32;
             for set in [
                 gtk::Widget::set_margin_top,
@@ -134,6 +211,15 @@ impl Panel {
             self.applied = Some(applied);
         }
         self.limit_pointer();
+        if let Some((directory, last)) = &mut self.snapshots
+            && last.elapsed() >= Duration::from_millis(500)
+        {
+            *last = Instant::now();
+            let path = directory.join(format!("{}.png", self.namespace));
+            if let Err(error) = snapshot(&self.window, &self.card, &path) {
+                eprintln!("{}: snapshot: {error:#}", self.namespace);
+            }
+        }
     }
 
     /// The transparent room around the card lets clicks through.
@@ -157,6 +243,78 @@ impl Panel {
             )));
             self.input = Some(area);
         }
+    }
+}
+
+/// The card as the screen would show it, saved as a PNG.
+fn snapshot(window: &gtk::Window, card: &gtk::Box, path: &std::path::Path) -> Result<()> {
+    let (width, height) = (card.width(), card.height());
+    if width <= 0 || height <= 0 {
+        return Ok(());
+    }
+    let paintable = gtk::WidgetPaintable::new(Some(card));
+    let snapshot = gtk::Snapshot::new();
+    paintable.snapshot(&snapshot, f64::from(width), f64::from(height));
+    // Nothing yet before the first frame.
+    let Some(node) = snapshot.to_node() else {
+        return Ok(());
+    };
+    let renderer = window.renderer().context("the panel has no renderer")?;
+    let partial = path.with_extension("png.partial");
+    renderer
+        .render_texture(&node, None)
+        .save_to_png(&partial)
+        .context("could not save the picture")?;
+    fs::rename(partial, path)?;
+    Ok(())
+}
+
+/// Run a panel until `tick` ends it: `Ok(false)` quietly, an error with
+/// that error. Every tick follows Noctalia's theme, styled with the shared
+/// rules and then `css`, and places the panel; `tick` updates its content.
+pub fn run(
+    mut panel: Panel,
+    css: &'static str,
+    mut tick: impl FnMut(&mut Panel, &Theme) -> Result<bool> + 'static,
+) -> Result<()> {
+    let (colors, settings) = theme::noctalia_files();
+    let (themes, _watch) = theme::watch(colors, settings)?;
+    let provider = gtk::CssProvider::new();
+    gtk::style_context_add_provider_for_display(
+        &gdk::Display::default().context("no Wayland display is available")?,
+        &provider,
+        gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+    );
+    let mut current = Theme::default();
+    provider.load_from_string(&(self::css(&current) + css));
+    let main_loop = glib::MainLoop::new(None, false);
+    let failure = Rc::new(RefCell::new(None));
+    let window = panel.window.clone();
+    {
+        let (main_loop, failure) = (main_loop.clone(), failure.clone());
+        glib::timeout_add_local(TICK, move || {
+            while let Ok(theme) = themes.try_recv() {
+                provider.load_from_string(&(self::css(&theme) + css));
+                current = theme;
+            }
+            match tick(&mut panel, &current) {
+                Ok(true) => {
+                    panel.tick(&current);
+                    glib::ControlFlow::Continue
+                }
+                ended => {
+                    *failure.borrow_mut() = ended.err();
+                    main_loop.quit();
+                    glib::ControlFlow::Break
+                }
+            }
+        });
+    }
+    window.present();
+    main_loop.run();
+    match failure.take() {
+        Some(error) => Err(error),
+        None => Ok(()),
     }
 }
 
