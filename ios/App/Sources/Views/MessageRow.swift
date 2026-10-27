@@ -135,6 +135,12 @@ struct MessageRow: View {
                         : AnyShapeStyle(Color(uiColor: .secondarySystemBackground)),
                     in: BubbleShape(owner: owner, tail: lastInRun)
                 )
+                .overlay {
+                    // The final reply, the one that notifies, matters most.
+                    if message.isFinal {
+                        BubbleShape(owner: false, tail: lastInRun).stroke(Color.app, lineWidth: 1.5)
+                    }
+                }
                 .foregroundStyle(owner ? Color.white : Color.primary)
                 .tint(owner ? .white : .app)
                 .environment(\.messageInk, owner ? MessageInk(text: .white, link: .white) : MessageInk())

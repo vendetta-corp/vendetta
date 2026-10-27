@@ -117,6 +117,27 @@ final class ParsingTests: XCTestCase {
         XCTAssertEqual(plain.displayed, [plain])
     }
 
+    func testInBetweenResponsesFoldAroundFinals() {
+        var progress = Message(id: "2", topic: "t", from: .agent, ts: 0, text: "", format: .progress)
+        progress.responses = ["First look", "Then a fix"]
+        let live = Message(id: "5", topic: "t", from: .agent, ts: 0, text: "Reading", format: .progress)
+        let messages = [
+            Message(id: "1", topic: "t", from: .owner, ts: 0, text: "Fix it"),
+        ] + progress.displayed.filter { !$0.isStatus } + [
+            Message(id: "3", topic: "t", from: .agent, ts: 0, text: "Fixed", format: .markdown),
+            Message(id: "4", topic: "t", from: .agent, ts: 0, text: "Exited", format: .styled),
+            live,
+        ]
+        XCTAssertEqual(messages.map(\.isFinal), [false, false, false, true, false, false])
+        XCTAssertEqual(messages.map(\.isInBetween), [false, true, true, false, false, true])
+        let rows = Message.foldingResponses(messages)
+        XCTAssertEqual(rows.map(\.id), ["1", "responses-2~0", "3", "4", "responses-5"])
+        XCTAssertEqual(rows[1].messages.map(\.text), ["First look", "Then a fix"])
+        var thinking = live
+        thinking.text = "Reading the **logs**\n\n> Checking `cache` keys\n>\n"
+        XCTAssertEqual(thinking.latestLine, "Checking cache keys")
+    }
+
     func testUnterminatedFenceStillRenders() {
         XCTAssertEqual(Markdown.blocks("```\ncode"), [.code(language: nil, text: "code")])
     }

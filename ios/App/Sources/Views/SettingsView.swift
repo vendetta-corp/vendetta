@@ -7,6 +7,7 @@ struct SettingsView: View {
     @State private var confirmUnpair = false
     @State private var notifications: UNAuthorizationStatus = .notDetermined
     @AppStorage(Appearance.key) private var appearance = Appearance.system
+    @AppStorage(ChatView.foldKey) private var foldResponses = false
 
     var body: some View {
         Form {
@@ -47,6 +48,16 @@ struct SettingsView: View {
                 Text("Color")
             } footer: {
                 Text("Buttons, links, your message bubbles, and highlights.")
+            }
+            Section {
+                Toggle(isOn: $foldResponses) {
+                    SettingsLabel("Collapse In-Between Responses", symbol: "rectangle.compress.vertical", color: .teal)
+                }
+                .accessibilityIdentifier("fold-responses")
+            } header: {
+                Text("Chats")
+            } footer: {
+                Text("What agents write between your prompt and their final reply folds into one row that still shows what they are working on. Final replies are outlined.")
             }
             Section {
                 switch notifications {
