@@ -1096,6 +1096,10 @@ frontend copies and pastes. Muxscope ships a Hyprland frontend, and
 [a macOS app](plugins/dictation-macos/README.md) that transcribes on the Mac and
 always pastes.
 
+A recording can run for half an hour (`max_seconds`). Past a few minutes it is
+transcribed in parts, each ending at a pause, while you keep talking, so the text
+is ready soon after you stop.
+
 The agent is the one in the active pane of the terminal's tmux client, or running
 in the terminal directly, as recording starts. When several panes or agents could
 be it, the transcript is pasted. `muxscope-dictation toggle --master` sends to
@@ -1120,7 +1124,7 @@ command = ["muxscope-dictation-hyprland"]
 
 # [plugins.dictation.recording]
 # device = "pipewire:alsa_input.usb-Mic"   # from `muxscope-dictation devices`
-# max_seconds = 120                        # 1–300
+# max_seconds = 1800                       # up to 7200
 ```
 
 Bind a key in Hyprland, for toggling:

@@ -1,6 +1,7 @@
 //! One dictation: record until stopped, take back the frontend's keyboard,
 //! transcribe, and submit the text to the picked agent or have the frontend
-//! paste it. Controls arrive from the trigger and the frontend alike, at any
+//! paste it. A long recording is transcribed in segments, cut at pauses,
+//! while it goes on. Controls arrive from the trigger and the frontend alike, at any
 //! point, including while the microphone is still opening.
 use crate::{
     Recording,
@@ -27,6 +28,8 @@ const TICK: Duration = Duration::from_millis(33);
 const RELEASE: Duration = Duration::from_millis(500);
 /// Copying and pasting run desktop tools with their own short deadlines.
 const DELIVER: Duration = Duration::from_secs(15);
+/// An input level below this is a pause, where a segment can end.
+const QUIET: u16 = 60;
 
 /// What reaches a running session.
 pub enum Message {
@@ -138,6 +141,8 @@ impl Session<'_> {
         }
         let started = Instant::now();
         let limit = Duration::from_secs(self.recording.max_seconds);
+        let mut segments = Segments::start(self.transcriber.clone())?;
+        let mut segment_started = started;
         loop {
             let elapsed = started.elapsed();
             let status = Status {
@@ -158,6 +163,21 @@ impl Session<'_> {
             if elapsed >= limit {
                 break;
             }
+            // Each transcription stays within the services' limits: past three
+            // quarters of a segment it ends at a pause, else at its limit.
+            let held = segment_started.elapsed();
+            let most = self.recorder.segment_limit();
+            if held >= most || held >= most * 3 / 4 && self.recorder.level() < QUIET {
+                match self.recorder.segment() {
+                    Ok(Some(wav)) => segments.push(wav),
+                    Ok(None) => {}
+                    Err(error) => return self.fail(format!("{error:#}")),
+                }
+                segment_started = Instant::now();
+            }
+            if let Err(error) = segments.collect() {
+                return self.fail(format!("Transcription failed: {error:#}"));
+            }
             match self.inputs.recv_timeout(TICK.min(limit - elapsed)) {
                 Ok(Message::Control(Control::Stop | Control::Toggle)) => break,
                 Ok(Message::Control(Control::Cancel)) => return self.canceled(),
@@ -169,58 +189,38 @@ impl Session<'_> {
                 }
             }
         }
-        let wav = match self.recorder.stop() {
-            Ok(wav) => wav,
+        match self.recorder.stop() {
+            Ok(Some(wav)) => segments.push(wav),
+            Ok(None) => {}
             Err(error) => return self.fail(format!("{error:#}")),
-        };
+        }
+        if segments.pushed == 0 {
+            return self.fail("No microphone signal was detected".into());
+        }
         *self.status.lock().unwrap() = Status {
             phase: Phase::Transcribing,
             ..Status::default()
         };
         self.emit(Event::Transcribing)?;
-        // Transcription starts at once; the keyboard decides only where the text goes.
-        let stop = Arc::new(AtomicBool::new(false));
-        let (done, transcript) = mpsc::channel();
-        {
-            let (transcriber, stop) = (self.transcriber.clone(), stop.clone());
-            thread::Builder::new()
-                .name("dictation-transcription".into())
-                .spawn(move || {
-                    let text = Audio::from_bytes(wav)
-                        .and_then(|audio| transcriber.transcribe(audio, &stop));
-                    let _ = done.send(text);
-                })?;
-        }
+        // Transcription goes on; the keyboard decides only where the text goes.
         let intent = match self.request(Request::ReleaseKeyboard, RELEASE, true) {
             Ok(Reply::Answer { ok: true, .. }) => Intent::CapturedTarget,
             Ok(Reply::Answer { .. } | Reply::TimedOut) => Intent::ClipboardOnly,
-            Ok(Reply::Canceled) => {
-                stop.store(true, Ordering::Release);
-                return self.canceled();
-            }
-            Err(error) => {
-                stop.store(true, Ordering::Release);
-                return Err(error);
-            }
+            Ok(Reply::Canceled) => return self.canceled(),
+            Err(error) => return Err(error),
         };
         let text = loop {
-            match transcript.recv_timeout(TICK) {
-                Ok(text) => break text,
-                Err(RecvTimeoutError::Timeout) => match self.inputs.try_recv() {
-                    Ok(Message::Control(Control::Cancel)) => {
-                        stop.store(true, Ordering::Release);
-                        return self.canceled();
-                    }
+            match segments.wait(TICK) {
+                Ok(Some(text)) => break Ok(text),
+                Ok(None) => match self.inputs.try_recv() {
+                    Ok(Message::Control(Control::Cancel)) => return self.canceled(),
                     Ok(Message::Closed) => {
-                        stop.store(true, Ordering::Release);
                         bail!("The dictation frontend closed while transcribing");
                     }
                     Ok(Message::Focus(pid)) => self.recipient.focused(pid),
                     _ => {}
                 },
-                Err(RecvTimeoutError::Disconnected) => {
-                    return self.fail("The transcription stopped unexpectedly".into());
-                }
+                Err(error) => break Err(error),
             }
         };
         let text = match text {
@@ -343,6 +343,94 @@ impl Session<'_> {
     }
 }
 
+/// A recording's segments, transcribed one after another on a thread of
+/// their own while the recording goes on. Dropping them stops the work.
+struct Segments {
+    queue: Option<mpsc::Sender<Vec<u8>>>,
+    results: Receiver<Result<String>>,
+    stop: Arc<AtomicBool>,
+    pushed: usize,
+    texts: Vec<String>,
+}
+
+impl Segments {
+    fn start(transcriber: Arc<dyn Transcriber>) -> Result<Self> {
+        let (queue, segments) = mpsc::channel::<Vec<u8>>();
+        let (done, results) = mpsc::channel();
+        let stop = Arc::new(AtomicBool::new(false));
+        {
+            let stop = stop.clone();
+            thread::Builder::new()
+                .name("dictation-transcription".into())
+                .spawn(move || {
+                    for wav in segments {
+                        let text = Audio::from_bytes(wav)
+                            .and_then(|audio| transcriber.transcribe(audio, &stop));
+                        let failed = text.is_err();
+                        if done.send(text).is_err() || failed {
+                            return;
+                        }
+                    }
+                })?;
+        }
+        Ok(Self {
+            queue: Some(queue),
+            results,
+            stop,
+            pushed: 0,
+            texts: Vec::new(),
+        })
+    }
+
+    fn push(&mut self, wav: Vec<u8>) {
+        if let Some(queue) = &self.queue
+            && queue.send(wav).is_ok()
+        {
+            self.pushed += 1;
+        }
+    }
+
+    /// Keep the texts done so far; the first failure ends the recording.
+    fn collect(&mut self) -> Result<()> {
+        while let Ok(text) = self.results.try_recv() {
+            self.texts.push(text?);
+        }
+        Ok(())
+    }
+
+    /// No more segments come: the whole text once every segment is done,
+    /// `None` while some still are.
+    fn wait(&mut self, timeout: Duration) -> Result<Option<String>> {
+        self.queue = None;
+        if self.texts.len() < self.pushed {
+            match self.results.recv_timeout(timeout) {
+                Ok(text) => self.texts.push(text?),
+                Err(RecvTimeoutError::Timeout) => return Ok(None),
+                Err(RecvTimeoutError::Disconnected) => {
+                    bail!("The transcription stopped unexpectedly")
+                }
+            }
+        }
+        if self.texts.len() < self.pushed {
+            return Ok(None);
+        }
+        Ok(Some(
+            self.texts
+                .iter()
+                .map(|text| text.trim())
+                .filter(|text| !text.is_empty())
+                .collect::<Vec<_>>()
+                .join(" "),
+        ))
+    }
+}
+
+impl Drop for Segments {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+    }
+}
+
 fn millis(duration: Duration) -> u64 {
     duration.as_millis().try_into().unwrap_or(u64::MAX)
 }
@@ -383,6 +471,8 @@ mod tests {
     struct FakeRecorder {
         started: bool,
         fail_stop: Option<&'static str>,
+        segment_limit: Duration,
+        segments: usize,
     }
 
     impl Recorder for FakeRecorder {
@@ -390,11 +480,18 @@ mod tests {
             self.started = true;
             Ok("fake".into())
         }
-        fn stop(&mut self) -> Result<Vec<u8>> {
+        fn segment(&mut self) -> Result<Option<Vec<u8>>> {
+            self.segments += 1;
+            crate::recorder::wav(&[1_000; 2_400], 24_000).map(Some)
+        }
+        fn segment_limit(&self) -> Duration {
+            self.segment_limit
+        }
+        fn stop(&mut self) -> Result<Option<Vec<u8>>> {
             self.started = false;
             match self.fail_stop {
                 Some(error) => Err(anyhow!(error)),
-                None => crate::recorder::wav(&[1_000; 2_400], 24_000),
+                None => crate::recorder::wav(&[1_000; 2_400], 24_000).map(Some),
             }
         }
         fn cancel(&mut self) {
@@ -446,6 +543,27 @@ mod tests {
         fail_stop: Option<&'static str>,
         controls: Vec<(Duration, Control)>,
     ) -> (Result<Ended>, Vec<serde_json::Value>) {
+        let (ended, lines, _) = run_with(
+            recipient,
+            respond,
+            Arc::new(transcriber),
+            Duration::from_secs(3_600),
+            fail_stop,
+            controls,
+        );
+        (ended, lines)
+    }
+
+    /// A session whose recorder cuts a segment every `segment_limit`; also
+    /// how many segments it cut.
+    fn run_with(
+        recipient: &mut dyn Recipient,
+        respond: fn(&Request) -> Option<Message>,
+        transcriber: Arc<dyn Transcriber>,
+        segment_limit: Duration,
+        fail_stop: Option<&'static str>,
+        controls: Vec<(Duration, Control)>,
+    ) -> (Result<Ended>, Vec<serde_json::Value>, usize) {
         let (messages, inputs) = mpsc::channel();
         // A frontend reports focus as it starts.
         messages.send(Message::Focus(4242)).unwrap();
@@ -477,12 +595,14 @@ mod tests {
         let mut recorder = FakeRecorder {
             started: false,
             fail_stop,
+            segment_limit,
+            segments: 0,
         };
         let status = Mutex::new(Status::default());
         let ended = Session {
             recording: &recording,
             recorder: &mut recorder,
-            transcriber: Arc::new(transcriber),
+            transcriber,
             recipient,
             output: &mut output,
             inputs: &inputs,
@@ -491,7 +611,61 @@ mod tests {
         .run();
         assert_eq!(*status.lock().unwrap(), Status::default());
         assert!(!recorder.started);
-        (ended, frontend.lines)
+        (ended, frontend.lines, recorder.segments)
+    }
+
+    /// Each call's text says which segment it was.
+    struct Numbered(std::sync::atomic::AtomicUsize);
+
+    impl Transcriber for Numbered {
+        fn transcribe(&self, _audio: Audio, _stop: &AtomicBool) -> Result<String> {
+            Ok(format!(
+                " part {} ",
+                self.0.fetch_add(1, Ordering::SeqCst) + 1
+            ))
+        }
+    }
+
+    #[test]
+    fn a_long_recording_goes_in_segments_joined_in_order() {
+        let (ended, lines, segments) = run_with(
+            &mut Paste,
+            answer,
+            Arc::new(Numbered(0.into())),
+            Duration::from_millis(120),
+            None,
+            vec![(Duration::from_millis(600), Control::Toggle)],
+        );
+        assert_eq!(ended.unwrap(), Ended::Delivered(Outcome::Pasted));
+        assert!(segments >= 2, "{segments} segments");
+        let deliver = lines
+            .iter()
+            .find(|line| line["request"]["kind"] == "deliver")
+            .unwrap();
+        // The rest of the recording, at its stop, is the last part.
+        let expected: Vec<_> = (1..=segments + 1).map(|n| format!("part {n}")).collect();
+        assert_eq!(deliver["request"]["transcript"], expected.join(" "));
+    }
+
+    #[test]
+    fn a_failed_segment_ends_the_recording_at_once() {
+        let started = Instant::now();
+        let (ended, _, _) = run_with(
+            &mut Paste,
+            answer,
+            Arc::new(FakeTranscriber {
+                text: Err("offline"),
+                delay: Duration::ZERO,
+            }),
+            Duration::from_millis(50),
+            None,
+            vec![(Duration::from_secs(10), Control::Toggle)],
+        );
+        assert_eq!(
+            ended.unwrap(),
+            Ended::Failed("Transcription failed: offline".into())
+        );
+        assert!(started.elapsed() < Duration::from_secs(5));
     }
 
     fn answer(request: &Request) -> Option<Message> {

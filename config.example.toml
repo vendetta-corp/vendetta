@@ -310,7 +310,7 @@ poll_seconds = 3 # 1–3600, scan/debounce and reconcile in `muxscope schedule r
 # cancel_key = "Escape" # A Hyprland key bound to cancel while recording or transcribing; "" for none.
 # [plugins.dictation.recording]
 # device = "pipewire:input_default" # From `muxscope-dictation devices`; default input otherwise.
-# max_seconds = 120 # 1–300; recording stops and is transcribed at this length.
+# max_seconds = 1800 # Up to 7200; recording stops and is transcribed at this length.
 
 # Optional presentation plugins, supervised by the same `muxscope notify start` worker
 # and shown with `muxscope tabs start` / `muxscope hud-kitty start`. They read agents from the

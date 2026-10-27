@@ -17,7 +17,6 @@ use std::{
     io::BufReader,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, mpsc},
-    time::Duration,
 };
 
 #[derive(Parser)]
@@ -114,10 +113,7 @@ fn standalone(path: &Path) -> Result<()> {
     let (messages, inputs) = mpsc::channel();
     frontend::read(BufReader::new(std::io::stdin()), messages)?;
     let mut stdout = frontend::Stdout::new();
-    let mut recorder = Microphone::new(
-        config.recording.device.clone(),
-        Duration::from_secs(config.recording.max_seconds),
-    );
+    let mut recorder = Microphone::new(config.recording.device.clone());
     let status = Mutex::new(Status::default());
     Session {
         recording: &config.recording,

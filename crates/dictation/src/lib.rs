@@ -11,8 +11,9 @@ use serde::Deserialize;
 
 pub use session::{Ended, Message, Paste, Phase, Recipient, Session, Status};
 
-/// The longest recording the transcription services accept.
-pub const MAX_SECONDS: u64 = muxscope_transcription::MAX_AUDIO_SECONDS as u64;
+/// The longest recording: past what one transcription takes, it goes in
+/// segments, so this only stops one left running by mistake.
+pub const MAX_SECONDS: u64 = 2 * 60 * 60;
 
 #[derive(Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -28,7 +29,7 @@ impl Default for Recording {
     fn default() -> Self {
         Self {
             device: None,
-            max_seconds: 120,
+            max_seconds: 30 * 60,
         }
     }
 }
