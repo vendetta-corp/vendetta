@@ -91,11 +91,18 @@ def main():
             return set(tmux('list-sessions', '-F', '#{session_id}\x1f#{session_name}').splitlines())
 
         def panes():
-            # The chooser's cwd disappears when it exits; compare durable pane
-            # identity and membership, and check the new shell's cwd separately.
-            return set(tmux('list-panes', '-a', '-F',
+            # The chooser's cwd disappears when it exits, and tmux 3.8 drops a
+            # dead pane's pid; compare durable pane identity and membership, and
+            # check the new shell's cwd separately.
+            rows = set()
+            for row in tmux('list-panes', '-a', '-F',
                             '#{session_id}\x1f#{session_name}\x1f#{window_id}\x1f#{pane_id}'
-                            '\x1f#{pane_pid}').splitlines())
+                            '\x1f#{pane_pid}').splitlines():
+                fields = row.split('\x1f')
+                if fields[3] == chooser:
+                    fields[4] = ''
+                rows.add('\x1f'.join(fields))
+            return rows
 
         def snapshot():
             return sessions(), panes()
