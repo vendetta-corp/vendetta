@@ -1958,6 +1958,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "cpal",
+ "muxscope-protocol",
  "muxscope-transcription",
  "serde",
  "serde_json",
@@ -1969,8 +1970,6 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
- "gtk4",
- "gtk4-layer-shell",
  "muxscope-dictation",
  "muxscope-hyprland-ui",
  "serde",

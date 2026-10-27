@@ -3,6 +3,7 @@
 mod agent;
 mod client;
 mod config;
+mod dictation;
 mod keys;
 mod master;
 mod messages;
@@ -23,6 +24,7 @@ pub use agent::{AgentInfo, Placement, State};
 pub const INTERNAL_ENV: &str = "MUXSCOPE_INTERNAL";
 pub use client::{Client, Uncertain, uncertain};
 pub use config::{CONFIG_ENV, config_path};
+pub use dictation::{Dictation, MAX_DICTATION_TEXT};
 pub use keys::{conversation_key, process_identity, process_key, serialized_key};
 pub use master::{
     Deletion, DeletionState, Destination, Master, MasterStart, TopicRef, default_tmux_socket,

@@ -1,14 +1,16 @@
 //! The Hyprland HUD. Started by the notification worker as
 //! `[plugins.hud-hyprland]`, it shows its sections as cards over every window
 //! of the focused monitor, stacked in the top-right corner in the configured
-//! order: the built-in agents and to-do sections, and any program's own. Each
-//! card minimizes to its header, from its button or
-//! `muxscope-hud-hyprland toggle [SECTION]`, and keeps the place its header
-//! is dragged to until a double click or `reset` stacks it again.
+//! order: the built-in agents and to-do sections, and any program's own. A
+//! running dictation shows above them all. Each card minimizes to its header,
+//! from its button or `muxscope-hud-hyprland toggle [SECTION]`, and keeps the
+//! place its header is dragged to until a double click or `reset` stacks it
+//! again.
 mod agents;
 mod card;
 mod command;
 mod config;
+mod dictation;
 mod open;
 mod section;
 mod tasks;
@@ -85,7 +87,9 @@ fn run() -> Result<()> {
 
 fn card_command(explicit: Option<&Path>, command: Command) -> Result<()> {
     let loaded = config::load(explicit)?;
-    let ids: Vec<&str> = loaded.hud.sections.iter().map(|s| s.id()).collect();
+    let ids: Vec<&str> = std::iter::once(dictation::ID)
+        .chain(loaded.hud.sections.iter().map(|s| s.id()))
+        .collect();
     let (section, wanted) = match &command {
         Command::Minimize { section } => (section, Some(true)),
         Command::Restore { section } => (section, Some(false)),
@@ -271,6 +275,8 @@ fn serve(explicit: Option<&Path>) -> Result<()> {
         opacity: loaded.hud.opacity,
         font_size: loaded.hud.font_size,
     })?;
+    panel.add(dictation::ID, icons.get(dictation::ICON), dictation::TITLE);
+    let mut display = dictation::Display::new(&mut panel.cards[0], &icons)?;
     let mut sources = Vec::new();
     let mut sections = Vec::new();
     for configured in &loaded.hud.sections {
@@ -289,6 +295,7 @@ fn serve(explicit: Option<&Path>) -> Result<()> {
         if terminating() {
             return Ok(false);
         }
+        display.poll(&mut panel.cards[0], theme)?;
         for (source, section) in sources.iter_mut().zip(&mut sections) {
             if let Some(next) = source.poll(&icons)? {
                 *section = next.clean();
@@ -299,7 +306,7 @@ fn serve(explicit: Option<&Path>) -> Result<()> {
                 *notice = Some((error, Instant::now()));
             }
         }
-        for (index, card) in panel.cards.iter().enumerate() {
+        for (index, card) in panel.cards[1..].iter().enumerate() {
             let mut section = sections[index].clone();
             if let Some((error, at)) = &notices[index]
                 && at.elapsed() < NOTICE

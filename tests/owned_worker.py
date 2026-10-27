@@ -6,8 +6,18 @@ environment must isolate XDG_STATE_HOME, which also names the control socket,
 and the config's `[master] socket` must name the owned tmux server.
 """
 import contextlib
+import os
+from pathlib import Path
 import subprocess
 import time
+
+
+def control_socket(env):
+    """The control socket the core names for `env`'s state directory."""
+    value = 0xcbf29ce484222325
+    for byte in os.fsencode(str(Path(env['XDG_STATE_HOME']) / 'muxscope')):
+        value = ((value ^ byte) * 0x100000001b3) & 0xFFFFFFFFFFFFFFFF
+    return Path(env['XDG_RUNTIME_DIR']) / 'muxscope/control' / f'{value:016x}.sock'
 
 
 @contextlib.contextmanager

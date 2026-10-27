@@ -20,6 +20,7 @@ import os
 from pathlib import Path
 import pty
 import shlex
+import socket
 import struct
 import subprocess
 import sys
@@ -243,6 +244,43 @@ marker = "owned"
                         f'{worker.read_text()[-2000:] if worker.exists() else ""}')
 
 
+class Display(threading.Thread):
+    """A display on the owned worker's control socket, as the HUD is: the
+    phase of each dictation it rereads after a `dictation` event."""
+
+    def __init__(self, env):
+        super().__init__(daemon=True)
+        connection = socket.socket(socket.AF_UNIX)
+        connection.connect(str(owned_worker.control_socket(env)))
+        self.stream = connection.makefile('rw')
+        self.phases = []
+        self.next = 0
+        for method, params in (('hello', {'plugin': 'dictation-test', 'protocol': 1}),
+                               ('subscribe', {'topics': ['dictation']})):
+            self.request(method, params)
+            while (frame := json.loads(self.stream.readline()))['type'] != 'response':
+                pass
+            assert frame.get('error') is None, frame
+        self.start()
+
+    def request(self, method, params):
+        self.next += 1
+        self.stream.write(json.dumps({'type': 'request', 'id': self.next, 'method': method,
+                                      'params': params}) + '\n')
+        self.stream.flush()
+
+    def run(self):
+        for line in self.stream:
+            frame = json.loads(line)
+            if frame['type'] == 'event':
+                self.request('dictation_state', {})
+            elif frame['type'] == 'response':
+                state = frame['result']['state']
+                phase = state and state['phase']
+                if not self.phases or self.phases[-1] != phase:
+                    self.phases.append(phase)
+
+
 def dictate(owned, sink, *arguments, env=None):
     """One recording of the tone, started with `arguments`; its frontend lines."""
     start = len(owned.lines())
@@ -274,6 +312,7 @@ def smoke(owned, binary, sink, work, master, focus):
         assert refused.returncode == 1 and 'No dictation is running' in refused.stderr, refused.stderr
         print('PASS the worker supervises the plugin; status and refusals need no session')
 
+        display = Display(owned.env)
         start = len(owned.lines())
         owned.cli('toggle')
         wait_for(lambda: 'listening' in owned.phases(start), owned.report('The session did not listen'))
@@ -299,6 +338,13 @@ def smoke(owned, binary, sink, work, master, focus):
         assert work.read_bytes() == master.read_bytes() == b''
         print('PASS toggle records the owned microphone, transcribes through the worker, and '
               'pastes when no agent has focus')
+        # The ending stays with the worker for displays that read it late.
+        wait_for(lambda: display.phases[-1:] == ['completed'],
+                 lambda: f'The display did not see the session end: {display.phases}')
+        # A display rereads after each change, so a short phase may pass unseen.
+        assert display.phases in (['listening', 'transcribing', 'completed'],
+                                  ['listening', 'completed']), display.phases
+        print('PASS the worker offers each change of the session to displays')
 
         wait_for(lambda: {agent['project'] for agent in owned.agents(binary)} >= {'work', MASTER},
                  'The worker did not list the fixture agents')
@@ -334,6 +380,8 @@ def smoke(owned, binary, sink, work, master, focus):
         owned.cli('cancel')
         wait_for(lambda: 'finished' in owned.phases(start), owned.report('The canceled session did not finish'))
         assert [p for p in owned.phases(start) if p != 'listening'] == ['canceled', 'finished']
+        wait_for(lambda: display.phases[-1:] == ['canceled'],
+                 lambda: f'The display did not see the cancel: {display.phases}')
         print('PASS cancel discards the recording without transcribing or delivering')
 
     owned.configure('paste')
