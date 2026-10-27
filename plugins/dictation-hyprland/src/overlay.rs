@@ -5,10 +5,7 @@ use std::cell::RefCell;
 use std::f64::consts::{FRAC_PI_2, PI};
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, TryRecvError};
-use std::thread;
+use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
@@ -21,14 +18,13 @@ use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use muxscope_dictation::frontend::{Control, Event, Input};
 use std::sync::mpsc::Sender;
 
-use crate::theme::Theme;
+use muxscope_hyprland_ui::theme::{self, Theme};
 
 const FRAME_INTERVAL: Duration = Duration::from_millis(33);
 /// In the top-right corner, below any bar, clear of the input fields and
 /// prompts dictation goes to.
 const EDGE_MARGIN: f64 = 16.0;
 const WAVEFORM_VALUES: usize = 18;
-const THEME_RELOAD_INTERVAL: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OverlayPhase {
@@ -201,45 +197,6 @@ impl ViewState {
     }
 }
 
-struct ThemeWatch {
-    running: Arc<AtomicBool>,
-}
-
-impl Drop for ThemeWatch {
-    fn drop(&mut self) {
-        self.running.store(false, Ordering::Release);
-    }
-}
-
-fn watch_theme(
-    colors_path: PathBuf,
-    settings_path: PathBuf,
-) -> Result<(Receiver<Theme>, ThemeWatch)> {
-    let (updates, receiver) = mpsc::channel();
-    let running = Arc::new(AtomicBool::new(true));
-    let thread_running = Arc::clone(&running);
-    thread::Builder::new()
-        .name("dictation-theme".into())
-        .spawn(move || {
-            let mut previous = None;
-            while thread_running.load(Ordering::Acquire) {
-                let theme = Theme::load(&colors_path, &settings_path);
-                if previous.as_ref() != Some(&theme) {
-                    if updates.send(theme.clone()).is_err() {
-                        return;
-                    }
-                    previous = Some(theme);
-                }
-                let deadline = Instant::now() + THEME_RELOAD_INTERVAL;
-                while thread_running.load(Ordering::Acquire) && Instant::now() < deadline {
-                    thread::sleep(Duration::from_millis(50));
-                }
-            }
-        })
-        .context("could not start the Noctalia theme loader")?;
-    Ok((receiver, ThemeWatch { running }))
-}
-
 #[derive(Clone)]
 struct ScaledWidgets {
     window: gtk::Window,
@@ -320,7 +277,7 @@ pub fn run(
         bail!("gtk4-layer-shell is not supported by this Wayland compositor");
     }
 
-    let (theme_updates, _theme_watch) = watch_theme(colors_path, settings_path)?;
+    let (theme_updates, _theme_watch) = theme::watch(colors_path, settings_path)?;
     let state = Rc::new(RefCell::new(ViewState::new(Theme::default())));
     let main_loop = glib::MainLoop::new(None, false);
     let provider = gtk::CssProvider::new();
@@ -513,7 +470,60 @@ pub fn run(
 }
 
 fn apply_css(provider: &gtk::CssProvider, theme: &Theme) {
-    provider.load_from_string(&theme.css());
+    provider.load_from_string(&css(theme));
+}
+
+fn css(theme: &Theme) -> String {
+    format!(
+        "
+        window.dictation-overlay {{
+            background: transparent;
+            color: {on_surface};
+        }}
+        .dictation-card {{
+            background-color: {surface};
+            border: {border}px solid {outline};
+            border-radius: {radius}px;
+            padding: {padding_top}px {padding_horizontal}px {padding_bottom}px;
+            {shadow}
+        }}
+        .dictation-title {{
+            color: {on_surface};
+            font-size: {title_size}px;
+            font-weight: 600;
+        }}
+        .dictation-elapsed {{
+            color: {on_surface};
+            font-family: monospace;
+            font-size: {elapsed_size}px;
+            font-weight: 600;
+            font-feature-settings: \"tnum\";
+        }}
+        .dictation-detail {{
+            color: {on_surface_variant};
+            font-size: {detail_size}px;
+        }}
+        .dictation-key {{
+            color: {primary};
+            font-size: {detail_size}px;
+            font-weight: 600;
+        }}
+        ",
+        on_surface = theme.on_surface.css(),
+        surface = theme.surface.css(),
+        outline = theme.outline.css(),
+        radius = theme.radius,
+        border = theme.px(2.0),
+        padding_top = theme.px(22.0),
+        padding_horizontal = theme.px(26.0),
+        padding_bottom = theme.px(18.0),
+        shadow = theme.shadow_css(),
+        on_surface_variant = theme.on_surface_variant.css(),
+        primary = theme.primary.css(),
+        title_size = theme.px(17.0),
+        elapsed_size = theme.px(15.0),
+        detail_size = theme.px(13.0),
+    )
 }
 
 fn draw_status_dot(context: &cairo::Context, width: i32, height: i32, state: &ViewState) {

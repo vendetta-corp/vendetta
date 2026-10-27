@@ -33,11 +33,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        let noctalia = std::env::var_os("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
-            .unwrap_or_else(|| PathBuf::from(".config"))
-            .join("noctalia");
+        let (colors_file, settings_file) = muxscope_hyprland_ui::theme::noctalia_files();
         Self {
             require_same_window: true,
             allow_multiline_paste: false,
@@ -48,8 +44,8 @@ impl Default for Settings {
             paste_key: "V".into(),
             hyprctl_command: "hyprctl".into(),
             wl_copy_command: "wl-copy".into(),
-            colors_file: noctalia.join("colors.json"),
-            settings_file: noctalia.join("settings.json"),
+            colors_file,
+            settings_file,
         }
     }
 }

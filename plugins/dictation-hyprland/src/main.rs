@@ -5,9 +5,7 @@
 //! Hyprland.
 mod delivery;
 mod overlay;
-mod safe_file;
 mod settings;
-mod theme;
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
