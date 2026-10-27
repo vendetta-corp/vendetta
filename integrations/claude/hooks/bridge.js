@@ -29,6 +29,15 @@ export class NativeBridge {
     this.cancellation = null;
     // The session Claude was started with a name for; it is never retitled.
     this.named = null;
+    // A /clear goes on under a new id with the ended conversation's name: a
+    // launch name passes to the new id, any other is replaced from its first
+    // prompt.
+    this.namedNext = false;
+    this.retitle = false;
+  }
+  cleared(id) {
+    if (this.named === id) this.namedNext = true;
+    else this.retitle = true;
   }
   invalidate() {
     this.epoch++;
@@ -51,7 +60,11 @@ export class NativeBridge {
       const [id, cwd] = await Promise.all([api.session.id(), api.session.cwd()]);
       if (epoch !== this.epoch) throw new Error('Native session changed');
       if (typeof id !== 'string' || !id || typeof cwd !== 'string' || !cwd.startsWith('/')) throw new Error('Invalid native session');
-      if (id !== this.session) { this.invalidate(); this.session = id; }
+      if (id !== this.session) {
+        this.invalidate();
+        this.session = id;
+        if (this.namedNext) { this.named = id; this.namedNext = false; }
+      }
       this.cwd = cwd;
     })();
     try { await this.refreshing; } finally { this.refreshing = null; }
@@ -262,17 +275,23 @@ export class NativeBridge {
     } catch { /* Integration failures never break native input. */ }
   }
   // Claude titles a session from its first ordinary prompt, but never from
-  // /goal. A session whose first model prompt is a goal is named from it.
+  // /goal, nor after a /clear, which keeps the ended conversation's name. A
+  // session whose first model prompt is a goal is named from it, and so is one
+  // whose first prompt follows a /clear; Muxscope's own prompts are named
+  // after acceptance instead.
   async goalTitle(api, e, epoch) {
     if (e.isMeta || (e.command && e.command.name !== 'goal')) return;
     try {
       const id = await api.session.id();
       if (id === this.named) return;
       const { value, version } = await api.titled.get();
-      if (value === id || !(await api.titled.set(id, version)).isSet || !e.command) return;
-      const args = e.command.args.trim();
-      if (!args) return;
-      const title = await generateTitle(api, args);
+      if (value === id || !(await api.titled.set(id, version)).isSet) return;
+      const retitle = this.retitle;
+      this.retitle = false;
+      const text = e.command ? e.command.args.trim()
+        : retitle && e.origin?.kind !== 'plugin' ? e.text.trim() : '';
+      if (!text) return;
+      const title = await generateTitle(api, text);
       if (title && epoch === this.epoch) await api.command.run({ command: 'rename', args: title });
     } catch { /* Integration failures never break native input. */ }
   }
