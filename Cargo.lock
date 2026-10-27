@@ -1994,13 +1994,15 @@ dependencies = [
 ]
 
 [[package]]
-name = "muxscope-hud"
+name = "muxscope-hud-hyprland"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "chrono",
+ "chrono-tz",
  "clap",
- "crossterm",
+ "gtk4",
+ "muxscope-hyprland-ui",
  "muxscope-protocol",
  "muxscope-ui-common",
  "ratatui",
@@ -2011,15 +2013,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "muxscope-hud-hyprland"
+name = "muxscope-hud-kitty"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "chrono",
- "chrono-tz",
  "clap",
- "gtk4",
- "muxscope-hyprland-ui",
+ "crossterm",
  "muxscope-protocol",
  "muxscope-ui-common",
  "ratatui",

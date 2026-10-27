@@ -56,7 +56,7 @@ bash install.sh
 ```
 
 `install.sh` builds `muxscope` and its plugins (`muxscope-messaging`,
-`muxscope-hud`, `muxscope-tabs`) into `~/.local/bin` and creates
+`muxscope-hud-kitty`, `muxscope-tabs`) into `~/.local/bin` and creates
 `~/.config/muxscope/config.toml` if it is absent. It also installs every provider
 integration, keeps your existing settings, and backs up any file it replaces. Put
 `~/.local/bin` on your `PATH`.
@@ -394,7 +394,7 @@ directory to clear history.
 These are plugins of the notification worker (`muxscope notify start`). They follow
 the tmux server in `[master] socket`, or tmux's default server.
 
-### Floating panel (Kitty on Hyprland)
+### Kitty HUD (Hyprland)
 
 A small non-focusable panel in the top-right corner of your active terminal lists
 running agents first, then recent ones. It hides while the chooser is open, when
@@ -402,7 +402,7 @@ you switch apps, or when the terminal is too small. Your tmux layout and status 
 are untouched.
 
 ```toml
-[plugins.hud]
+[plugins.hud-kitty]
 enabled = true
 max_agents = 5   # 1–20
 width_px = 640   # 160–1600
@@ -413,14 +413,14 @@ min_height = 24
 ```
 
 ```sh
-muxscope hud start   # also: stop, toggle
+muxscope hud-kitty start   # also: stop, toggle
 ```
 
 To start it automatically, add these hooks. Slot 100 keeps other hooks intact.
 
 ```tmux
-set-hook -g session-created[100] { run-shell -b '"$HOME/.local/bin/muxscope" --socket #{q:socket_path} hud start' }
-set-hook -g client-attached[100] { run-shell -b '"$HOME/.local/bin/muxscope" --socket #{q:socket_path} hud start' }
+set-hook -g session-created[100] { run-shell -b '"$HOME/.local/bin/muxscope" --socket #{q:socket_path} hud-kitty start' }
+set-hook -g client-attached[100] { run-shell -b '"$HOME/.local/bin/muxscope" --socket #{q:socket_path} hud-kitty start' }
 ```
 
 The panel needs `kitten panel` on a local Hyprland desktop. If you run several

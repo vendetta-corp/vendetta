@@ -320,7 +320,7 @@ impl Panel {
                     "--layer=overlay",
                     "--focus-policy=not-allowed",
                     "--exclusive-zone=-1",
-                    "--app-id=muxscope-hud",
+                    "--app-id=muxscope-hud-kitty",
                 ])
                 .arg(format!("--output-name={}", geometry.output))
                 .arg(format!("--listen-on=unix:{}", self.socket.display()))

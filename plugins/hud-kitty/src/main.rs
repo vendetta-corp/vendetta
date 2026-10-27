@@ -19,14 +19,14 @@ use std::{
 };
 use view::{Display, Row};
 
-/// Toggled by `muxscope hud start|stop|toggle`.
-const ENABLED: &str = "@muxscope-hud-enabled";
+/// Toggled by `muxscope hud-kitty start|stop|toggle`.
+const ENABLED: &str = "@muxscope-hud-kitty-enabled";
 const TICK: Duration = Duration::from_millis(200);
 const CONTROL: Duration = Duration::from_secs(1);
 
 #[derive(Parser)]
 #[command(
-    name = "muxscope-hud",
+    name = "muxscope-hud-kitty",
     version,
     about = "Desktop agent panel for Muxscope; started by the notification worker"
 )]
@@ -114,7 +114,7 @@ impl Active {
         })
     }
 
-    /// The desktop that `muxscope hud start` recorded from a local terminal;
+    /// The desktop that `muxscope hud-kitty start` recorded from a local terminal;
     /// otherwise the one this process's own environment resolves.
     fn connection(&mut self) -> Result<Connection> {
         if self.connection_read.elapsed() >= CONTROL {
@@ -178,7 +178,7 @@ fn serve(explicit: Option<&Path>) -> Result<()> {
     watch_termination()?;
     let mut loaded = config::load(explicit)?;
     let tmux = Tmux::new(&loaded.socket);
-    let mut feed = Feed::connect("hud")?;
+    let mut feed = Feed::connect("hud-kitty")?;
     let mut active: Option<Active> = None;
     let mut checked = Instant::now() - CONTROL;
     let heartbeat = muxscope_protocol::Heartbeat::new("HUD", Duration::from_secs(120));

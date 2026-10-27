@@ -10,7 +10,7 @@ mod harnesses;
 mod history;
 mod hooks;
 mod host;
-mod hud;
+mod hud_kitty;
 pub(crate) use muxscope_ui_common::icons;
 mod input;
 mod interactive;
@@ -87,10 +87,10 @@ enum Action {
         #[command(subcommand)]
         command: Box<scheduling::Command>,
     },
-    /// Control the floating top-right agent panel (Kitty/Hyprland).
-    Hud {
+    /// Control the top-right agent panel in Kitty on Hyprland.
+    HudKitty {
         #[command(subcommand)]
-        command: hud::Command,
+        command: hud_kitty::Command,
     },
     /// Supply live agent labels for tmux's tab bar.
     Tabs {
@@ -225,7 +225,7 @@ fn main() -> Result<()> {
             println!("{}", receipt);
             Ok(())
         }
-        Some(Action::Hud { command }) => hud::command(tmux, cli.config, command),
+        Some(Action::HudKitty { command }) => hud_kitty::command(tmux, cli.config, command),
         Some(Action::Tabs { command }) => tabs::command(tmux, cli.config, command),
         _ => {
             let mut config = config;

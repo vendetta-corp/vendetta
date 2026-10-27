@@ -93,8 +93,8 @@ enabled = true
 [plugins.messaging.telegram]
 owner_id = 42
 token = { env = "TEST_TOKEN" }
-[plugins.hud]
-command = ["hud"]
+[plugins.hud-kitty]
+command = ["hud-kitty"]
 [personal_hub]
 enabled = true
 vault = "/tmp/vault"

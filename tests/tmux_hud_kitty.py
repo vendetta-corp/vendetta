@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Rectangular HUD: real tmux/agent fixtures with an isolated desktop adapter."""
+"""Kitty HUD: real tmux/agent fixtures with an isolated desktop adapter."""
 import fcntl
 import json
 import os
@@ -18,8 +18,8 @@ import threading
 import time
 
 BINARY = Path(__file__).resolve().parents[1] / 'target/release/muxscope'
-PLUGIN = BINARY.with_name('muxscope-hud')
-SERVER = f'codex-tui-muxscope-hud-{os.getpid()}'
+PLUGIN = BINARY.with_name('muxscope-hud-kitty')
+SERVER = f'codex-tui-muxscope-hud-kitty-{os.getpid()}'
 ENV = {**os.environ, 'TERM': 'xterm-256color'}
 ENV.pop('TMUX', None)
 ENV.pop('TMUX_PANE', None)
@@ -57,7 +57,7 @@ def process_start(pid):
     return Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[19]
 
 
-with tempfile.TemporaryDirectory(prefix='muxscope-hud-') as temporary:
+with tempfile.TemporaryDirectory(prefix='muxscope-hud-kitty-') as temporary:
     temp = Path(temporary)
     ENV.update(XDG_STATE_HOME=str(temp / 'state'), XDG_RUNTIME_DIR=str(temp / 'runtime'),
                MUXSCOPE_TEST_DESKTOP=str(temp), WAYLAND_DISPLAY='test-only', HYPRLAND_INSTANCE_SIGNATURE='test-only')
@@ -112,7 +112,7 @@ if sys.argv[1] == 'panel':
     config.write_text('')
 
     def write_config(hud=''):
-        config.write_text(f'icons = "text"\n[master]\nsocket = "{socket}"\n[plugins.hud]\n{hud}')
+        config.write_text(f'icons = "text"\n[master]\nsocket = "{socket}"\n[plugins.hud-kitty]\n{hud}')
     fixture = temp / 'agent.py'
     fixture.write_text('''import ctypes, select, sys
 ctypes.CDLL(None).prctl(15, b"codex", 0, 0, 0)
@@ -165,7 +165,7 @@ while True:
             stdin=slave, stdout=slave, stderr=slave, preexec_fn=controlling_terminal)
         client_name = wait_for(lambda: tmux('list-clients', '-F', '#{client_name}'), 'no client')
         socket = tmux('display-message', '-p', '#{socket_path}')
-        command = [str(BINARY), '--socket', socket, '--config', str(config), 'hud']
+        command = [str(BINARY), '--socket', socket, '--config', str(config), 'hud-kitty']
         notify = [str(BINARY), '--socket', socket, '--config', str(config), 'notify']
         write_config()
         tmux('set-option', '-g', 'status-right', 'KEEP #{session_name} ')
@@ -173,9 +173,9 @@ while True:
         tmux('set-option', '-g', 'status-position', 'bottom')
         original_options = options()
         before = tmux('display-message', '-p', '-t', first, '#{pane_width}x#{pane_height}:#{pane_active}')
-        tmux('set-option', '-g', '@muxscope-hud-enabled', '1')
+        tmux('set-option', '-g', '@muxscope-hud-kitty-enabled', '1')
         worker_binary = temp / 'muxscope'
-        plugin_binary = temp / 'muxscope-hud'
+        plugin_binary = temp / 'muxscope-hud-kitty'
         shutil.copy2(BINARY, worker_binary)
         shutil.copy2(PLUGIN, plugin_binary)
         worker_command = [str(worker_binary), *notify[1:]]
@@ -191,11 +191,11 @@ while True:
         def plugin_pid():
             for task in Path(f'/proc/{worker.pid}/task').glob('*/children'):
                 for child in task.read_text().split():
-                    if b'muxscope-hud' in Path(f'/proc/{child}/cmdline').read_bytes():
+                    if b'muxscope-hud-kitty' in Path(f'/proc/{child}/cmdline').read_bytes():
                         return int(child)
 
         worker = start_worker()
-        wait_for(lambda: 'plugins: hud=running' in subprocess.run([*notify, 'status'], env=ENV, capture_output=True, text=True).stdout, 'HUD plugin did not start')
+        wait_for(lambda: 'plugins: hud-kitty=running' in subprocess.run([*notify, 'status'], env=ENV, capture_output=True, text=True).stdout, 'HUD plugin did not start')
         wait_for(lambda: len(summary()) == 3 and panels(), 'rectangle missing')
         assert [r['label'].split(' ', 1)[1] for r in summary()] == ['Recent running', 'Older running', 'Newest waiting'], summary()
         assert all(r['provider'] == 'codex' for r in summary())
@@ -227,7 +227,7 @@ while True:
         # Replacing the installed binary must not break a long-lived worker's
         # next panel launch. Exercise the exact executable passed to Kitty.
         plugin = plugin_pid()
-        replacement = temp / 'muxscope-hud.new'
+        replacement = temp / 'muxscope-hud-kitty.new'
         shutil.copy2(PLUGIN, replacement)
         replacement.replace(plugin_binary)
         assert os.readlink(f'/proc/{plugin}/exe').endswith(' (deleted)')
@@ -376,7 +376,7 @@ while True:
         print('PASS zoom preservation, unchanged status options, panel/renderer cleanup')
         # An enabled flag or leftover lock file is not a running monitor.
         stop_worker(worker)
-        tmux('set-option', '-g', '@muxscope-hud-enabled', '1')
+        tmux('set-option', '-g', '@muxscope-hud-kitty-enabled', '1')
         stopped = subprocess.run([*command, 'start'], env=remote, capture_output=True, text=True)
         assert stopped.returncode != 0, 'stopped HUD incorrectly accepted headless startup'
         assert not panels() and not data.exists()
@@ -394,7 +394,7 @@ while True:
         print('Panel commands:', commands('panel'))
         raise
     finally:
-        subprocess.run(['tmux', '-L', SERVER, 'set-option', '-g', '@muxscope-hud-enabled', '0'], env=ENV, capture_output=True, timeout=5)
+        subprocess.run(['tmux', '-L', SERVER, 'set-option', '-g', '@muxscope-hud-kitty-enabled', '0'], env=ENV, capture_output=True, timeout=5)
         if worker:
             subprocess.run([*notify, 'stop'], env=ENV, capture_output=True, timeout=45)
             worker.wait(timeout=10)
