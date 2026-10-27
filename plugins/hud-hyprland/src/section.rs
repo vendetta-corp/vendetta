@@ -256,6 +256,15 @@ mod tests {
         ] {
             assert!(serde_json::from_str::<Section>(bad).is_err(), "{bad}");
         }
+        // The documented example is a section.
+        let documented = include_str!("../../../docs/hud-sections.md");
+        let example = documented
+            .split("```json\n")
+            .nth(1)
+            .and_then(|rest| rest.split("```").next())
+            .unwrap();
+        let example: Section = serde_json::from_str(example).unwrap();
+        assert_eq!(example.rows[0].command[0], "xdg-open");
         let long = Section {
             rows: vec![Row::default(); 80],
             ..Section::default()

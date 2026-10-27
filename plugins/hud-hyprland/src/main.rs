@@ -1,10 +1,12 @@
 //! The Hyprland HUD. Started by the notification worker as
 //! `[plugins.hud-hyprland]`, it shows a column of sections in the top-right
 //! corner of the focused monitor, over every window, in the configured order:
-//! the built-in agents and to-do sections. Each card minimizes to its header,
-//! from its button or `muxscope-hud-hyprland toggle [SECTION]`.
+//! the built-in agents and to-do sections, and any program's own. Each card
+//! minimizes to its header, from its button or
+//! `muxscope-hud-hyprland toggle [SECTION]`.
 mod agents;
 mod card;
+mod command;
 mod config;
 mod open;
 mod section;
@@ -121,6 +123,11 @@ enum Source {
         snapshot: Option<todo::Snapshot>,
         built: Option<Instant>,
     },
+    Command {
+        name: String,
+        runner: command::Runner,
+        last: Section,
+    },
 }
 
 /// Everything waiting on `feed`: the newest value, if any arrived.
@@ -150,18 +157,28 @@ impl Source {
                 snapshot: None,
                 built: None,
             },
+            config::Section::Command(configured) => Self::Command {
+                name: configured.name.clone(),
+                runner: command::Runner::start(
+                    &configured.name,
+                    &configured.command,
+                    Duration::from_secs(configured.interval_seconds),
+                )?,
+                last: Section::default(),
+            },
         })
     }
 
     /// What the card shows before the first content.
     fn waiting(&self, icons: &IconSet) -> Section {
         let (title, icon) = match self {
-            Self::Agents { .. } => (agents::TITLE, agents::ICON),
-            Self::Todo { .. } => (todo::TITLE, todo::ICON),
+            Self::Agents { .. } => (agents::TITLE, icons.get(agents::ICON)),
+            Self::Todo { .. } => (todo::TITLE, icons.get(todo::ICON)),
+            Self::Command { name, .. } => (name.as_str(), ""),
         };
         Section {
             title: title.into(),
-            icon: icons.get(icon).into(),
+            icon: icon.into(),
             empty: "Loading…".into(),
             ..Section::default()
         }
@@ -198,6 +215,34 @@ impl Source {
                 *built = Some(Instant::now());
                 Ok(Some(todo::section(current, *max, Utc::now(), icons)))
             }
+            Self::Command { name, runner, last } => Ok(runner.poll().map(|printed| {
+                match printed {
+                    Ok(section) => {
+                        // A program may leave the title to the configured name.
+                        let section = Section {
+                            title: if section.title.is_empty() {
+                                name.clone()
+                            } else {
+                                section.title
+                            },
+                            ..section
+                        };
+                        *last = section.clone();
+                        section
+                    }
+                    // Keep the header the program last printed.
+                    Err(error) => Section {
+                        title: if last.title.is_empty() {
+                            name.clone()
+                        } else {
+                            last.title.clone()
+                        },
+                        icon: last.icon.clone(),
+                        error,
+                        ..Section::default()
+                    },
+                }
+            })),
         }
     }
 }

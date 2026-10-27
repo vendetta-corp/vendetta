@@ -42,7 +42,7 @@ messaging is explicitly configured.
 - `crates/dictation`: desktop-neutral dictation: the CPAL microphone, one session's state machine, and the JSON-line protocol to a desktop frontend.
 - `plugins/dictation-hyprland`: the Hyprland frontend: focus capture and its process, the passive top-right GTK layer-shell overlay (never takes keyboard or pointer), and `hyprctl`/`wl-copy` delivery.
 - `crates/hyprland-ui`: what the Hyprland frontends share: Noctalia's theme, Hyprland's request socket, and `panel`, the top-right layer-shell column of cards that follows the focused monitor; each card minimizes to its header.
-- `plugins/hud-hyprland`: the `muxscope-hud-hyprland` plugin: a column of sections over every window. `section.rs` is the desktop-neutral model every section builds and `card.rs` draws; `agents.rs` and `todo.rs` (with `tasks.rs`) are the built-ins. An agent click opens it through `muxscope agent-focus` in the most recently focused terminal showing the worker's tmux.
+- `plugins/hud-hyprland`: the `muxscope-hud-hyprland` plugin: a column of sections over every window. `section.rs` is the desktop-neutral model every section builds and `card.rs` draws; `agents.rs` and `todo.rs` (with `tasks.rs`) are the built-ins, and `command.rs` runs a program that prints its own sections as JSON lines (`docs/hud-sections.md`). An agent click opens it through `muxscope agent-focus` in the most recently focused terminal showing the worker's tmux.
 - `plugins/dictation-macos`: the macOS menu-bar frontend (Swift): hotkeys, overlay, Accessibility paste; each dictation runs the bundled `muxscope-dictation session` with its own `dictation.toml`. `.forgejo/workflows/dictation-macos.yml` tests and builds it on the Mac runner.
 - `plugins/dictation`: the `muxscope-dictation` plugin: the trigger socket a shortcut's `muxscope-dictation toggle` reaches, one session at a time with a frontend process, transcription through the worker, `agent.rs` picking the focused terminal's agent (or Master) and submitting with `send_message`, and `session` (stdio, own transcription, always pastes) for frontends that start it.
 - `src/visibility.rs`: chooser registration and Master-key forwarding over the shared visibility records.
@@ -273,7 +273,9 @@ messaging is explicitly configured.
 - The Hyprland HUD never takes the keyboard and takes the pointer only over its
   cards. It is a view: an agent click opens it through the exact-pane
   `agent-focus` path and never sends it input; the to-do section never edits
-  tasks and shows nothing from an incomplete hub snapshot. Each card's minimized
+  tasks and shows nothing from an incomplete hub snapshot. Command sections are
+  drawn as literal text, never markup; a row's click runs its argv without a
+  shell, and section programs end with the HUD. Each card's minimized
   state is a file under the runtime directory, so a key can flip it. Test it
   without changing the user's focus.
 - Tab labels are opt-in through `muxscope tabs start`, independent of the HUD or

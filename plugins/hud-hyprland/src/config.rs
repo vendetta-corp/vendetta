@@ -44,6 +44,7 @@ impl Default for Hud {
 pub enum Section {
     Agents(Agents),
     Todo(Todo),
+    Command(Command),
 }
 
 impl Section {
@@ -52,6 +53,7 @@ impl Section {
         match self {
             Self::Agents(_) => "agents",
             Self::Todo(_) => "todo",
+            Self::Command(command) => &command.name,
         }
     }
 }
@@ -79,6 +81,23 @@ impl Default for Todo {
     fn default() -> Self {
         Self { max: 10 }
     }
+}
+
+/// A program that prints its section as JSON lines; see docs/hud-sections.md.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Command {
+    /// Names the card, for `toggle` and the program's MUXSCOPE_HUD_SECTION.
+    pub name: String,
+    /// An argv, never a shell line.
+    pub command: Vec<String>,
+    /// How long after the program exits it runs again.
+    #[serde(default = "interval")]
+    pub interval_seconds: u64,
+}
+
+fn interval() -> u64 {
+    30
 }
 
 #[derive(Default, Deserialize)]
@@ -131,6 +150,34 @@ pub fn load(explicit: Option<&Path>) -> Result<Loaded> {
         let max = match section {
             Section::Agents(agents) => agents.max,
             Section::Todo(todo) => todo.max,
+            Section::Command(command) => {
+                ensure!(
+                    !command.name.is_empty()
+                        && command.name.len() <= 32
+                        && command.name.bytes().all(|byte| {
+                            byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-'
+                        }),
+                    "plugins.hud-hyprland command section names are lowercase letters, digits, and hyphens"
+                );
+                ensure!(
+                    command
+                        .command
+                        .first()
+                        .is_some_and(|program| !program.is_empty())
+                        && command
+                            .command
+                            .iter()
+                            .all(|argument| !argument.contains('\0')),
+                    "plugins.hud-hyprland section {} needs a command argv",
+                    command.name
+                );
+                ensure!(
+                    (1..=86_400).contains(&command.interval_seconds),
+                    "plugins.hud-hyprland section {} must run every 1 to 86400 seconds",
+                    command.name
+                );
+                continue;
+            }
         };
         ensure!(
             (1..=50).contains(&max),
@@ -164,6 +211,8 @@ mod tests {
              [plugins.hud-hyprland]\nmonitor = 'DP-2'\nlayer = 'overlay'\n\
              [[plugins.hud-hyprland.sections]]\ntype = 'todo'\nmax = 4\n\
              [[plugins.hud-hyprland.sections]]\ntype = 'agents'\n\
+             [[plugins.hud-hyprland.sections]]\ntype = 'command'\nname = 'ci'\n\
+             command = ['/bin/ci-hud', '--short']\n\
              [plugins.hud]\nmax_agents = 3\n",
         )
         .unwrap();
@@ -172,7 +221,12 @@ mod tests {
             loaded.hud.sections,
             [
                 Section::Todo(Todo { max: 4 }),
-                Section::Agents(Agents { max: 8 })
+                Section::Agents(Agents { max: 8 }),
+                Section::Command(Command {
+                    name: "ci".into(),
+                    command: vec!["/bin/ci-hud".into(), "--short".into()],
+                    interval_seconds: 30,
+                })
             ]
         );
         assert_eq!(loaded.hud.monitor.as_deref(), Some("DP-2"));
@@ -192,6 +246,12 @@ mod tests {
             "[[plugins.hud-hyprland.sections]]\ntype = 'agents'\nmax = 0\n",
             "[[plugins.hud-hyprland.sections]]\ntype = 'agents'\nlimit = 3\n",
             "[[plugins.hud-hyprland.sections]]\ntype = 'weather'\n",
+            "[[plugins.hud-hyprland.sections]]\ntype = 'command'\nname = 'CI'\ncommand = ['x']\n",
+            "[[plugins.hud-hyprland.sections]]\ntype = 'command'\nname = 'agents'\ncommand = ['x']\n\
+             [[plugins.hud-hyprland.sections]]\ntype = 'agents'\n",
+            "[[plugins.hud-hyprland.sections]]\ntype = 'command'\nname = 'ci'\ncommand = []\n",
+            "[[plugins.hud-hyprland.sections]]\ntype = 'command'\nname = 'ci'\ncommand = ['x']\ninterval_seconds = 0\n",
+            "[[plugins.hud-hyprland.sections]]\ntype = 'command'\nname = 'ci'\ncommand = ['x']\nmax = 3\n",
         ] {
             std::fs::write(&path, bad).unwrap();
             assert!(load(Some(&path)).is_err(), "{bad}");

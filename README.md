@@ -431,7 +431,8 @@ runs.
 
 A column of cards stays in the top-right corner of the focused monitor, over every
 window, in Noctalia's colors. Each card is a section: **agents**, running first,
-and your [Personal Hub](#personal-hub) **to-dos**, overdue first. The HUD never
+your [Personal Hub](#personal-hub) **to-dos**, overdue first, and anything a
+program of yours prints. The HUD never
 takes the keyboard, and clicks outside the cards reach the windows beneath. Click
 an agent to open it in the most recently focused terminal showing Muxscope's tmux.
 **−** minimizes a card to its header.
@@ -450,7 +451,17 @@ type = "agents"
 [[plugins.hud-hyprland.sections]]
 type = "todo"        # needs [personal_hub]
 # max = 10
+
+[[plugins.hud-hyprland.sections]]
+type = "command"     # your own; see docs/hud-sections.md
+name = "disk"
+command = ["/home/you/bin/disk-hud"]
+interval_seconds = 60
 ```
+
+A command section's program prints its section as JSON lines: a title, a summary,
+and rows with icons, colors, and a command to run on click. See
+[docs/hud-sections.md](docs/hud-sections.md).
 
 `./install.sh` builds it when GTK 4 and gtk4-layer-shell are installed; restart
 the worker after enabling it. The to-do section lists unfinished tasks that are not
