@@ -547,6 +547,86 @@ struct RecordingBar: View {
     }
 }
 
+/// Records a voice note for a chat from the list, without opening it:
+/// recording starts at once, Send sends it, and Delete or swiping away drops it.
+struct QuickVoiceNote: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let topic: String
+    let title: String
+    @State private var recorder = VoiceRecorder()
+
+    var body: some View {
+        VStack(spacing: 18) {
+            VStack(spacing: 2) {
+                Text("Voice Note").font(.headline)
+                Text(title).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+            }
+            HStack(spacing: 10) {
+                Circle().fill(.red).frame(width: 8, height: 8)
+                    .opacity(recorder.phase == .recording && Int(recorder.elapsed * 2) % 2 == 0 ? 1 : 0.35)
+                Text(Duration.seconds(recorder.elapsed), format: .time(pattern: .minuteSecond))
+                    .font(.body.monospacedDigit())
+                Waveform(levels: recorder.levels, tint: .app)
+                    .frame(maxWidth: .infinity)
+            }
+            .padding(.horizontal, 14)
+            .frame(minHeight: 48)
+            .background(Color(uiColor: .secondarySystemBackground), in: Capsule())
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("Recording")
+            HStack(spacing: 48) {
+                Button(role: .destructive) {
+                    _ = recorder.finish(cancel: true)
+                    dismiss()
+                } label: {
+                    Image(systemName: "trash")
+                        .font(.title3)
+                        .foregroundStyle(.red)
+                        .frame(width: 56, height: 56)
+                        .background(Color(uiColor: .secondarySystemBackground), in: Circle())
+                }
+                .accessibilityLabel("Delete recording")
+                Button(action: send) {
+                    Image(systemName: "arrow.up")
+                        .font(.title2.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 64, height: 64)
+                        .background(Color.app, in: Circle())
+                }
+                .disabled(recorder.phase != .recording)
+                .accessibilityLabel("Send voice note")
+                .accessibilityIdentifier("send-quick-voice")
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(20)
+        .task {
+            if await !recorder.start() {
+                model.toast = .init(text: "Microphone access is needed for voice notes.", isError: true)
+                dismiss()
+            }
+        }
+        .onChange(of: recorder.limitReached) { _, reached in
+            if reached { send() }
+        }
+        .onDisappear { _ = recorder.finish(cancel: true) }
+    }
+
+    private func send() {
+        defer { dismiss() }
+        guard let note = recorder.finish() else {
+            model.toast = .init(text: "Too short to send.", isError: true)
+            return
+        }
+        // A note that fails waits in the chat, ready to send again.
+        model.toast = model.isOnline
+            ? .init(text: "Voice note sent to \(title)")
+            : .init(text: "Offline: the voice note waits unsent in \(title).", isError: true)
+        model.send(text: "", topic: topic, attachments: [note])
+    }
+}
+
 /// The recent input levels as bars, newest on the right.
 /// "‹ Slide to cancel", with a chevron that keeps pointing the way.
 struct SlideToCancel: View {
