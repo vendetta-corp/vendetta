@@ -350,6 +350,26 @@ mod tests {
 
     use super::*;
 
+    /// An executable script, written by another process: had this one held
+    /// it open, a test forking meanwhile could keep it busy when it runs.
+    #[cfg(unix)]
+    fn executable(path: &std::path::Path, body: &str) {
+        use std::io::Write;
+        let mut writer = Command::new("sh")
+            .args(["-c", "cat > \"$1\" && chmod 700 \"$1\"", "sh"])
+            .arg(path)
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        writer
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(body.as_bytes())
+            .unwrap();
+        assert!(writer.wait().unwrap().success());
+    }
+
     #[test]
     fn focus_change_falls_back_to_clipboard() {
         let captured = WindowTarget::new("0xabc");
@@ -449,7 +469,7 @@ mod tests {
     fn current_window_lookup_is_optional_and_fails_clipboard_only() {
         let directory = tempdir().unwrap();
         let helper = directory.path().join("desktop-helper");
-        fs::write(
+        executable(
             &helper,
             r#"#!/bin/sh
 case "$1" in
@@ -459,14 +479,12 @@ case "$1" in
   *) exit 10 ;;
 esac
 "#,
-        )
-        .unwrap();
-        fs::set_permissions(&helper, fs::Permissions::from_mode(0o700)).unwrap();
+        );
         let helper = helper.to_string_lossy().into_owned();
         let mut config = Settings {
             require_same_window: false,
             paste_delay_ms: 0,
-            command_timeout_ms: 500,
+            command_timeout_ms: 5_000,
             hyprctl_command: helper.clone(),
             wl_copy_command: helper,
             ..Settings::default()
@@ -515,8 +533,7 @@ esac
     fn descendant_cannot_hold_clipboard_input_past_the_deadline() {
         let directory = tempdir().unwrap();
         let helper = directory.path().join("clipboard-helper");
-        fs::write(&helper, "#!/bin/sh\nexec 3<&0\n(sleep 5) <&3 &\nexit 0\n").unwrap();
-        fs::set_permissions(&helper, fs::Permissions::from_mode(0o700)).unwrap();
+        executable(&helper, "#!/bin/sh\nexec 3<&0\n(sleep 5) <&3 &\nexit 0\n");
         let config = Settings {
             wl_copy_command: helper.to_string_lossy().into_owned(),
             command_timeout_ms: 50,

@@ -807,6 +807,24 @@ mod tests {
         assert!(crate::providers::recover_metadata(&mut entry).is_err());
     }
 
+    /// A lock just released can stay held for a moment by a child another
+    /// test forked meanwhile, until that child execs.
+    fn reacquire(dir: &Path, key: &str) -> ResumeGuard {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            match ResumeGuard::at(dir, key) {
+                Ok(guard) => return guard,
+                Err(error)
+                    if format!("{error:#}").contains("already in progress")
+                        && std::time::Instant::now() < deadline =>
+                {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                Err(error) => panic!("{error:#}"),
+            }
+        }
+    }
+
     #[test]
     fn resume_fence_serializes_launches_and_retains_unknown_outcomes() {
         let dir = tempfile::tempdir().unwrap();
@@ -844,7 +862,7 @@ mod tests {
             },
         )
         .unwrap();
-        let recovered = ResumeGuard::at(dir.path(), "thread").unwrap();
+        let recovered = reacquire(dir.path(), "thread");
         recovered.claim().unwrap();
         drop(recovered);
         assert!(ResumeGuard::at(dir.path(), "thread").is_err());
