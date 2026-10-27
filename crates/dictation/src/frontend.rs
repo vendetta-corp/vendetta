@@ -1,6 +1,8 @@
 //! The line protocol between a session and its desktop frontend: one JSON
 //! object per line each way. The session sends events and requests and ends
-//! with `finished`; the frontend sends controls and answers each request.
+//! with `finished`; the frontend sends controls, answers each request, and
+//! may say which process had focus as recording began, so the session can
+//! submit the transcript to the agent running there instead of pasting it.
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::io::{BufRead, Read, Write};
@@ -95,6 +97,11 @@ pub enum Input {
     Control {
         control: Control,
     },
+    /// The process of the window that had focus as recording began; sent
+    /// once, at the start.
+    Focus {
+        pid: u32,
+    },
     Response {
         id: u64,
         ok: bool,
@@ -169,10 +176,16 @@ mod tests {
             )
         );
         let mut input = Cursor::new(concat!(
+            r#"{"type":"focus","pid":4242}"#,
+            "\n",
             r#"{"type":"control","control":"cancel"}"#,
             "\n",
             r#"{"type":"response","id":2,"ok":true,"outcome":"focus_changed"}"#,
             "\n"
+        ));
+        assert!(matches!(
+            receive(&mut input).unwrap(),
+            Some(Input::Focus { pid: 4242 })
         ));
         assert!(matches!(
             receive(&mut input).unwrap(),

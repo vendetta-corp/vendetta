@@ -1,8 +1,10 @@
 //! Push-to-talk dictation. Started by the notification worker as
 //! `[plugins.dictation]`, it records when a shortcut runs
 //! `muxscope-dictation toggle`, shows the session through a desktop frontend,
-//! and transcribes through the worker. `session` runs one dictation over
-//! stdin and stdout with its own transcription, for frontends that start it.
+//! transcribes through the worker, and submits the transcript to an agent or
+//! has the frontend paste it. `session` runs one dictation over stdin and
+//! stdout with its own transcription, for frontends that start it.
+mod agent;
 mod config;
 mod frontend;
 mod plugin;
@@ -10,7 +12,7 @@ mod trigger;
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
-use muxscope_dictation::{Session, Status, frontend::Control, recorder::Microphone};
+use muxscope_dictation::{Paste, Session, Status, frontend::Control, recorder::Microphone};
 use std::{
     io::BufReader,
     path::{Path, PathBuf},
@@ -35,9 +37,17 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Start recording, or stop and transcribe the running recording.
-    Toggle,
+    Toggle {
+        /// Send a recording this starts to Master, whatever has focus.
+        #[arg(long)]
+        master: bool,
+    },
     /// Start recording (hold to talk: bind `stop` to the key's release).
-    Start,
+    Start {
+        /// Send the recording to Master, whatever has focus.
+        #[arg(long)]
+        master: bool,
+    },
     /// Stop and transcribe the running recording.
     Stop,
     /// Discard the running recording.
@@ -60,19 +70,20 @@ fn main() {
 
 fn run() -> Result<()> {
     let cli = Cli::parse();
-    let control = |control| {
+    let control = |control, master| {
         trigger::call(&trigger::Request::Control {
             control,
             environment: trigger::environment(),
+            master,
         })
         .map(|_| ())
     };
     match cli.command {
         None => plugin::serve(cli.config.as_deref()),
-        Some(Command::Toggle) => control(Control::Toggle),
-        Some(Command::Start) => control(Control::Start),
-        Some(Command::Stop) => control(Control::Stop),
-        Some(Command::Cancel) => control(Control::Cancel),
+        Some(Command::Toggle { master }) => control(Control::Toggle, master),
+        Some(Command::Start { master }) => control(Control::Start, master),
+        Some(Command::Stop) => control(Control::Stop, false),
+        Some(Command::Cancel) => control(Control::Cancel, false),
         Some(Command::Status) => {
             let reply = trigger::call(&trigger::Request::Status)?;
             println!(
@@ -112,6 +123,7 @@ fn standalone(path: &Path) -> Result<()> {
         recording: &config.recording,
         recorder: &mut recorder,
         transcriber,
+        recipient: &mut Paste,
         output: &mut |line| stdout.send(line),
         inputs: &inputs,
         status: &status,

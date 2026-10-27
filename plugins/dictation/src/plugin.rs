@@ -1,14 +1,16 @@
 //! The resident plugin: it answers shortcuts on the trigger socket and runs
 //! one session at a time, each with its own frontend process, transcribing
-//! through the worker.
+//! and reaching agents through the worker.
 use crate::{
-    config::{Dictation, Frontend},
+    agent::Target,
+    config::{Delivery, Dictation, Frontend},
     frontend::Process,
     trigger::{self, Reply, Request},
 };
 use anyhow::{Context, Result, bail, ensure};
 use muxscope_dictation::{
-    Ended, Message, Phase, Session, Status, frontend::Control, recorder::Microphone,
+    Ended, Message, Paste, Phase, Recipient, Session, Status, frontend::Control,
+    recorder::Microphone,
 };
 use muxscope_protocol::Client;
 use muxscope_transcription::{Audio, Transcriber, Worker};
@@ -36,6 +38,11 @@ const TICK: Duration = Duration::from_millis(50);
 struct Shared {
     recording: muxscope_dictation::Recording,
     frontend: Frontend,
+    delivery: Delivery,
+    master: String,
+    /// Lists agents and submits to them; an agent's ID is valid only on the
+    /// connection that listed it.
+    client: Arc<Client>,
     transcriber: Arc<dyn Transcriber>,
     configured: bool,
 }
@@ -62,11 +69,14 @@ pub fn serve(explicit: Option<&Path>) -> Result<()> {
         "Set [plugins.dictation.frontend] command, such as [\"muxscope-dictation-hyprland\"]",
     )?;
     let control = control_socket()?;
-    let client = Client::connect(&control, "dictation")?;
+    let client = Arc::new(Client::connect(&control, "dictation")?);
     let worker = Worker::offered(&client, control.clone(), "dictation")?;
     let shared = Arc::new(Shared {
         recording: config.recording,
         frontend,
+        delivery: config.delivery,
+        master: config.master,
+        client: client.clone(),
         configured: worker.is_some(),
         transcriber: match worker {
             Some(worker) => Arc::new(worker),
@@ -131,7 +141,7 @@ fn handle(request: Request, shared: &Arc<Shared>, active: &Arc<Mutex<Option<Acti
         ok: true,
         ..Reply::default()
     };
-    let (control, environment) = match request {
+    let (control, environment, master) = match request {
         Request::Status => {
             return Reply {
                 ok: true,
@@ -148,7 +158,8 @@ fn handle(request: Request, shared: &Arc<Shared>, active: &Arc<Mutex<Option<Acti
         Request::Control {
             control,
             environment,
-        } => (control, environment),
+            master,
+        } => (control, environment, master),
     };
     if let Some(running) = current.as_ref() {
         let transcribing = running.status.lock().unwrap().phase == Phase::Transcribing;
@@ -188,7 +199,23 @@ fn handle(request: Request, shared: &Arc<Shared>, active: &Arc<Mutex<Option<Acti
                         *active = None;
                     }
                 };
-                match session(&shared, &environment, messages, inputs, &status, release) {
+                let recipient: Box<dyn Recipient> = match (master, shared.delivery) {
+                    (true, _) => {
+                        Box::new(Target::master(shared.client.clone(), shared.master.clone()))
+                    }
+                    (false, Delivery::Agent) => Box::new(Target::focused(shared.client.clone())),
+                    (false, Delivery::Paste) => Box::new(Paste),
+                };
+                let ended = session(
+                    &shared,
+                    &environment,
+                    recipient,
+                    messages,
+                    inputs,
+                    &status,
+                    release,
+                );
+                match ended {
                     Ok(Ended::Failed(message)) => eprintln!("Dictation failed: {message}"),
                     Err(error) => eprintln!("Dictation stopped: {error:#}"),
                     Ok(_) => {}
@@ -207,6 +234,7 @@ fn handle(request: Request, shared: &Arc<Shared>, active: &Arc<Mutex<Option<Acti
 fn session(
     shared: &Shared,
     environment: &BTreeMap<String, String>,
+    mut recipient: Box<dyn Recipient>,
     messages: Sender<Message>,
     inputs: mpsc::Receiver<Message>,
     status: &Mutex<Status>,
@@ -233,6 +261,7 @@ fn session(
         recording: &shared.recording,
         recorder: &mut recorder,
         transcriber: shared.transcriber.clone(),
+        recipient: recipient.as_mut(),
         output: &mut |line| process.send(line),
         inputs: &inputs,
         status,

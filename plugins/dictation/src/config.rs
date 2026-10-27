@@ -1,5 +1,6 @@
-//! The plugin's `[plugins.dictation]` table in the shared config, and the
-//! standalone file a session reads when it transcribes by itself.
+//! The plugin's `[plugins.dictation]` table and the core's Master project in
+//! the shared config, and the standalone file a session reads when it
+//! transcribes by itself.
 use anyhow::{Context, Result, ensure};
 use muxscope_dictation::Recording;
 use muxscope_ui_common::plugin::load_config;
@@ -14,10 +15,25 @@ pub struct Dictation {
     _enabled: Option<bool>,
     #[serde(rename = "command")]
     _command: Option<Vec<String>>,
+    pub delivery: Delivery,
     pub recording: Recording,
     pub frontend: Option<Frontend>,
+    /// `[master] project`, for `--master`.
+    #[serde(skip)]
+    pub master: String,
 }
 
+/// Where a transcript goes. Either way it is also copied to the clipboard.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Delivery {
+    /// Submitted as a prompt to the agent shown in the window that had focus
+    /// as recording began, or pasted when that window shows no agent.
+    #[default]
+    Agent,
+    /// Pasted into the window that had focus.
+    Paste,
+}
 /// The desktop frontend started for each session. Keys besides `command`
 /// are the frontend's own settings, passed to it as JSON.
 #[derive(Deserialize)]
@@ -31,6 +47,14 @@ pub struct Frontend {
 #[serde(default)]
 struct File {
     plugins: Plugins,
+    master: Master,
+}
+
+/// The core validates the rest of `[master]`.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Master {
+    project: String,
 }
 
 #[derive(Default, Deserialize)]
@@ -44,7 +68,8 @@ struct Plugins {
 impl Dictation {
     pub fn load(explicit: Option<&Path>) -> Result<Self> {
         let file: File = load_config(explicit)?;
-        let dictation = file.plugins.dictation;
+        let mut dictation = file.plugins.dictation;
+        dictation.master = file.master.project;
         dictation
             .recording
             .validate()
@@ -97,17 +122,26 @@ mod tests {
         let path = directory.path().join("config.toml");
         std::fs::write(
             &path,
-            "[plugins.dictation]\n[plugins.dictation.recording]\nmax_seconds = 60\n\
+            "[master]\nproject = 'muxscope-master'\nsocket = '/tmp/x'\n\
+             [plugins.dictation]\n[plugins.dictation.recording]\nmax_seconds = 60\n\
              [plugins.dictation.frontend]\ncommand = ['muxscope-dictation-hyprland']\n\
              paste_delay_ms = 20\n[plugins.hud]\nmax_agents = 3\n",
         )
         .unwrap();
         let loaded = Dictation::load(Some(&path)).unwrap();
         assert_eq!(loaded.recording.max_seconds, 60);
+        assert_eq!(loaded.delivery, Delivery::Agent);
+        assert_eq!(loaded.master, "muxscope-master");
         let frontend = loaded.frontend.unwrap();
         assert_eq!(frontend.command, ["muxscope-dictation-hyprland"]);
         assert_eq!(frontend.settings["paste_delay_ms"].as_integer(), Some(20));
+        std::fs::write(&path, "[plugins.dictation]\ndelivery = 'paste'\n").unwrap();
+        assert_eq!(
+            Dictation::load(Some(&path)).unwrap().delivery,
+            Delivery::Paste
+        );
         for bad in [
+            "[plugins.dictation]\ndelivery = 'type'\n",
             "[plugins.dictation]\ndevice = 'x'\n",
             "[plugins.dictation.recording]\nmax_seconds = 301\n",
             "[plugins.dictation.frontend]\ncommand = []\n",

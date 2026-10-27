@@ -20,6 +20,8 @@ pub struct WindowTarget {
     address: String,
     class: String,
     title: String,
+    /// The window's process; 0 when Hyprland does not know it.
+    pub pid: u32,
 }
 
 impl WindowTarget {
@@ -29,6 +31,7 @@ impl WindowTarget {
             address: address.into(),
             class: String::new(),
             title: String::new(),
+            pid: 0,
         }
     }
 }
@@ -40,6 +43,8 @@ struct ActiveWindow {
     class: String,
     #[serde(default)]
     title: String,
+    #[serde(default)]
+    pid: i64,
 }
 
 pub fn capture_target(config: &Settings) -> Result<WindowTarget> {
@@ -62,6 +67,7 @@ pub fn capture_target(config: &Settings) -> Result<WindowTarget> {
         address: active.address,
         class: active.class,
         title: active.title,
+        pid: u32::try_from(active.pid).unwrap_or(0),
     })
 }
 
@@ -396,6 +402,7 @@ mod tests {
             address: "0xabc".into(),
             class: "editor".into(),
             title: "one.txt".into(),
+            pid: 42,
         };
         let current = WindowTarget {
             title: "two.txt".into(),
@@ -414,6 +421,7 @@ mod tests {
             address: "0xabc".into(),
             class: "PasswordManager".into(),
             title: "Vault".into(),
+            pid: 42,
         };
         let config = Settings {
             blocked_window_classes: vec!["passwordmanager".into()],

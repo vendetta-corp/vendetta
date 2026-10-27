@@ -23,6 +23,8 @@ pub enum Request {
     Control {
         control: Control,
         environment: BTreeMap<String, String>,
+        /// A recording this starts goes to Master.
+        master: bool,
     },
     Status,
 }

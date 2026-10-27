@@ -1,7 +1,8 @@
 //! The Hyprland dictation frontend. The `muxscope-dictation` plugin starts it
-//! for each session: it captures the focused window, shows the recording in a
-//! layer-shell overlay that follows Noctalia's theme, and copies and pastes the
-//! transcript. Nothing else in Muxscope knows about Hyprland.
+//! for each session: it captures the focused window and reports its process,
+//! shows the recording in a layer-shell overlay that follows Noctalia's theme,
+//! and copies and pastes the transcript. Nothing else in Muxscope knows about
+//! Hyprland.
 mod delivery;
 mod overlay;
 mod safe_file;
@@ -48,9 +49,17 @@ fn run() -> Result<()> {
     if let Some(Command::Doctor) = cli.command {
         return doctor(&settings);
     }
-    // Before the overlay appears and can take focus.
+    // Before the overlay appears.
     let target = delivery::capture_target(&settings).ok();
     let (controls, outgoing) = mpsc::channel::<Input>();
+    // The session submits to the agent shown in this window, if there is one.
+    if let Some(pid) = target
+        .as_ref()
+        .map(|target| target.pid)
+        .filter(|pid| *pid > 0)
+    {
+        controls.send(Input::Focus { pid })?;
+    }
     thread::Builder::new()
         .name("dictation-output".into())
         .spawn(move || {

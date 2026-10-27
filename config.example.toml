@@ -295,8 +295,10 @@ poll_seconds = 3 # 1–3600, scan/debounce and reconcile in `muxscope schedule r
 # command = ["/path/to/transcribe"] # MUXSCOPE_TRANSCRIPTION_LANGUAGE carries language.
 
 # Optional push-to-talk dictation: a shortcut runs `muxscope-dictation toggle` (or
-# start/stop for hold-to-talk); the frontend shows the recording and pastes the
-# transcript, which comes from [transcription] above.
+# start/stop for hold-to-talk; `--master` sends to Master); the frontend shows the
+# recording. The transcript comes from [transcription] above and is always copied.
+# [plugins.dictation]
+# delivery = "agent" # Prompt the focused terminal's agent, else paste; "paste" always pastes.
 # [plugins.dictation.frontend]
 # command = ["muxscope-dictation-hyprland"]
 # paste_modifiers = "CTRL" # "CTRL SHIFT" for terminals
