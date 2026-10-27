@@ -429,6 +429,8 @@ struct ChatListRow: View {
     var title: String
     var stop: (Topic) -> Void
     @State private var deleting = false
+    /// Recording a voice note for this chat, without opening it.
+    @State private var recording = false
 
     var body: some View {
         let pinned = model.pins.pinned(chat: topic.id)
@@ -461,8 +463,16 @@ struct ChatListRow: View {
                 pinned ? Label("Unpin", systemImage: "pin.slash.fill") : Label("Pin", systemImage: "pin.fill")
             }
             .tint(.orange)
+            Button {
+                Haptics.select()
+                recording = true
+            } label: {
+                Label("Voice Note", systemImage: "mic.fill")
+            }
+            .tint(.app)
         }
         .contextMenu {
+            Button { recording = true } label: { Label("Send Voice Note", systemImage: "mic") }
             Button { model.updatePins { $0.toggle(chat: topic.id) } } label: {
                 pinned ? Label("Unpin", systemImage: "pin.slash") : Label("Pin", systemImage: "pin")
             }
@@ -482,6 +492,12 @@ struct ChatListRow: View {
             }
         } message: {
             Text("Muxscope asks once more in the chat before ending the agent and removing this chat with all its messages.")
+        }
+        .sheet(isPresented: $recording) {
+            QuickVoiceNote(topic: topic.id, title: title)
+                .environment(model)
+                .presentationDetents([.height(250)])
+                .presentationDragIndicator(.visible)
         }
     }
 }
