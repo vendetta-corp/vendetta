@@ -6,10 +6,15 @@ import Foundation
 /// carries them out, so the app never runs a click itself.
 public enum HUDSocket {
   /// `muxscope/hud/renderer.sock` in the runtime directory the worker uses:
-  /// `XDG_RUNTIME_DIR`, else the user's own temporary directory.
-  public static func path(environment: [String: String], temporary: String) -> String {
-    let runtime = environment["XDG_RUNTIME_DIR"].flatMap { $0.hasPrefix("/") ? $0 : nil }
-    return URL(fileURLWithPath: runtime ?? temporary, isDirectory: true)
+  /// `XDG_RUNTIME_DIR`, else the state root, `XDG_STATE_HOME` or
+  /// `~/.local/state`.
+  public static func path(environment: [String: String], home: String) -> String {
+    let absolute = { (name: String) in environment[name].flatMap { $0.hasPrefix("/") ? $0 : nil } }
+    let runtime =
+      absolute("XDG_RUNTIME_DIR") ?? absolute("XDG_STATE_HOME")
+      ?? URL(fileURLWithPath: home, isDirectory: true)
+        .appendingPathComponent(".local/state", isDirectory: true).path
+    return URL(fileURLWithPath: runtime, isDirectory: true)
       .appendingPathComponent("muxscope/hud/renderer.sock", isDirectory: false)
       .path
   }

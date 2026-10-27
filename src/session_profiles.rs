@@ -397,7 +397,7 @@ mod tests {
 
     #[test]
     fn claude_snapshot_preserves_flags_and_rejects_provider_and_capability_changes() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let root = dir.path().join("private");
         let p = Profile {
             provider: Provider::Claude,
@@ -457,7 +457,7 @@ mod tests {
 
     #[test]
     fn snapshot_binding_is_exact_immutable_and_survives_reopen() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let root = dir.path().join("private");
         let p = profile();
         let token = {
@@ -485,7 +485,7 @@ mod tests {
 
     #[test]
     fn launch_guard_rejects_replacements_before_binding() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let root = dir.path().join("private");
         let mut store = Store::open(&root).unwrap();
         let p = profile();
@@ -532,7 +532,7 @@ mod tests {
     #[test]
     fn corrupt_or_public_metadata_never_becomes_default() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let root = dir.path().join("private");
         {
             Store::open(&root).unwrap().prepare(&profile()).unwrap();

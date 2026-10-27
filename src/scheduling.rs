@@ -2171,7 +2171,7 @@ mod tests {
     }
 
     fn setup() -> (tempfile::TempDir, Paths) {
-        let root = tempfile::tempdir().unwrap();
+        let root = crate::test_support::tempdir().unwrap();
         let paths = Paths::at(root.path().join("schedules")).unwrap();
         let schedule = Schedule {
             id: "test".into(),
@@ -3026,7 +3026,7 @@ mod tests {
 
     #[test]
     fn socket_normalization_handles_missing_socket_and_symlink_parent() {
-        let root = tempfile::tempdir().unwrap();
+        let root = crate::test_support::tempdir().unwrap();
         fs::create_dir(root.path().join("real")).unwrap();
         std::os::unix::fs::symlink(root.path().join("real"), root.path().join("alias")).unwrap();
         assert_eq!(

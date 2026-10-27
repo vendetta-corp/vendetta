@@ -527,7 +527,7 @@ mod tests {
     use super::*;
     #[test]
     fn dead_native_bridge_cannot_recover_readiness_from_observer_records() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let mut record = HookState {
             provider: "claude".into(),
             pid: std::process::id(),
@@ -565,7 +565,7 @@ mod tests {
 
     #[test]
     fn loading_reclaims_dead_records_but_preserves_live_and_unknown_files() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let live = HookState {
             provider: "codex".into(),
             pid: std::process::id(),

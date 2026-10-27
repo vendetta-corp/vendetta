@@ -147,7 +147,7 @@ pub(crate) mod tests {
 
     #[test]
     fn claude_metadata_skips_native_prefix_and_rejects_untrusted_roots() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let path = dir.path().join(format!("{CLAUDE_ID}.jsonl"));
         let root = claude_record(dir.path());
         let prefix = format!(
@@ -208,7 +208,7 @@ pub(crate) mod tests {
 
     #[test]
     fn claude_discovery_requires_exact_root_filename_and_unambiguous_identity() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let project = dir.path().join("encoded-project");
         let subagents = project.join(CLAUDE_ID).join("subagents");
         fs::create_dir_all(&subagents).unwrap();
@@ -266,7 +266,7 @@ pub(crate) mod tests {
 
     #[test]
     fn unsafe_resume_values_are_rejected_without_a_shell_fallback() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let mut entry = exited_entry(dir.path());
         for id in [
             "",
@@ -289,7 +289,7 @@ pub(crate) mod tests {
 
     #[test]
     fn stale_exited_flag_cannot_resume_a_live_process() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let mut entry = exited_entry(dir.path());
         entry.pid = std::process::id();
         entry.process_start = crate::codex::process_start(entry.pid);
@@ -303,7 +303,7 @@ pub(crate) mod tests {
 
     #[test]
     fn omp_uses_the_exact_saved_file_and_never_falls_back_from_a_missing_file() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let session = dir.path().join("literal ; 'session'.jsonl");
         std::fs::write(&session, b"").unwrap();
         let mut entry = exited_entry(dir.path());
@@ -331,7 +331,7 @@ pub(crate) mod tests {
 
     #[test]
     fn recovery_reads_exact_omp_header_after_title_slot_not_messages() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let session = dir.path().join("literal session.jsonl");
         let header = serde_json::json!({"type": "session", "id": "thread-123", "cwd": dir.path()});
         fs::write(&session, format!("{{\"type\":\"title\",\"title\":\"Not an identity\"}}\n{header}\nnot a JSON message\n")).unwrap();
@@ -355,7 +355,7 @@ pub(crate) mod tests {
 
     #[test]
     fn session_header_requires_a_complete_record_on_the_opened_file() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let path = dir.path().join("original.jsonl");
         let exact = serde_json::json!({"type":"session","id":"exact","cwd":dir.path()});
         fs::write(&path, exact.to_string()).unwrap();
@@ -381,7 +381,7 @@ pub(crate) mod tests {
 
     #[test]
     fn recovery_requires_exact_header_identity_and_rejects_ambiguous_copies() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let root = dir.path().join("sessions/2026/09/13");
         fs::create_dir_all(&root).unwrap();
         let candidate = root.join("rollout-time-thread-123.jsonl");

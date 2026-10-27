@@ -767,7 +767,7 @@ mod tests {
     impl Fixture {
         fn new() -> Self {
             // No process-wide environment mutation: concurrent tests retain their HOME.
-            let directory = tempfile::Builder::new().prefix("mi-").tempdir().unwrap();
+            let directory = crate::test_support::tempdir().unwrap();
             fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o700)).unwrap();
             let root = directory.path().join("interactive");
             fs::create_dir(&root).unwrap();

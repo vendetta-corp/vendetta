@@ -94,12 +94,16 @@ final class HUDProtocolTests: XCTestCase {
 
   func testTheSocketIsWhereTheWorkerPutsIt() {
     XCTAssertEqual(
-      HUDSocket.path(environment: ["XDG_RUNTIME_DIR": "/run/user/501"], temporary: "/var/folders/x/T/"),
+      HUDSocket.path(environment: ["XDG_RUNTIME_DIR": "/run/user/501"], home: "/Users/a"),
       "/run/user/501/muxscope/hud/renderer.sock"
     )
     XCTAssertEqual(
-      HUDSocket.path(environment: [:], temporary: "/var/folders/x/T/"),
-      "/var/folders/x/T/muxscope/hud/renderer.sock"
+      HUDSocket.path(environment: ["XDG_STATE_HOME": "/Users/a/state"], home: "/Users/a"),
+      "/Users/a/state/muxscope/hud/renderer.sock"
+    )
+    XCTAssertEqual(
+      HUDSocket.path(environment: [:], home: "/Users/a"),
+      "/Users/a/.local/state/muxscope/hud/renderer.sock"
     )
   }
 }

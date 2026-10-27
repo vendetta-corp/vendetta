@@ -280,7 +280,7 @@ mod tests {
 
     #[test]
     fn claude_explicit_config_is_private_and_never_overwrites() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
         let path = dir.path().join("native.json");
         let raw = br#"{"mcpServers":{"muxscope":{"type":"stdio","command":"/fixture/muxscope","args":["mcp"]}}}"#;
@@ -308,7 +308,7 @@ mod tests {
 
     #[test]
     fn preservation_private_backup_and_inode_idempotence() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let path = dir.path().join("mcp.json");
         let mut expected = fixture(json!(SOURCE_COMMAND));
         let raw = serde_json::to_vec(&expected).unwrap();
@@ -339,7 +339,7 @@ mod tests {
 
     #[test]
     fn refuses_foreign_malformed_and_symlink_without_truncation() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let path = dir.path().join("mcp.json");
         let installed = Path::new("/fixture/bin/muxscope");
         for raw in [
@@ -368,7 +368,7 @@ mod tests {
 
     #[test]
     fn refuses_linked_or_writable_configuration() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let path = dir.path().join("mcp.json");
         let raw = serde_json::to_vec(&fixture(json!(SOURCE_COMMAND))).unwrap();
         fs::write(&path, &raw).unwrap();
@@ -391,7 +391,7 @@ mod tests {
 
     #[test]
     fn missing_profile_is_not_created() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         assert!(
             !install_at(
                 &dir.path().join("absent/agent/mcp.json"),

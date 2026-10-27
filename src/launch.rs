@@ -763,7 +763,7 @@ mod tests {
 
     #[test]
     fn claude_restore_requires_matching_persisted_metadata() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let path = dir.path().join(format!("{CLAUDE_ID}.jsonl"));
         fs::write(&path, format!("{}\n", claude_record(dir.path()))).unwrap();
         let mut entry = exited_entry(dir.path());
@@ -827,7 +827,7 @@ mod tests {
 
     #[test]
     fn resume_fence_serializes_launches_and_retains_unknown_outcomes() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let boot = muxscope_protocol::process::boot_id();
         let server = format!("/tmp/test,1,1,{}", boot.trim());
         let first = ResumeGuard::at(dir.path(), "thread").unwrap();
@@ -870,7 +870,7 @@ mod tests {
 
     #[test]
     fn rejected_launch_does_not_consume_resume() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let guard = ResumeGuard::at(dir.path(), "thread").unwrap();
         let tmux = Tmux {
             socket: dir.path().join("unused.sock"),
@@ -935,7 +935,7 @@ mod tests {
 
     #[test]
     fn saved_launch_rejects_corruption_symlinks_and_conversation_changes() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let path = dir.path().join("launch.json");
         let mut entry = exited_entry(dir.path());
         let saved = SavedLaunch {

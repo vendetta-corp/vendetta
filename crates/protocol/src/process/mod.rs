@@ -192,6 +192,8 @@ mod tests {
         assert!(!boot_id().is_empty());
         assert_eq!(owner(pid), Some(uid()));
         assert!(alive(pid));
+        // Pids no process can have, as tests use for gone processes.
+        assert!(!alive(u32::MAX) && !alive(u32::MAX - 2) && process_start(u32::MAX).is_empty());
         let (parent, _) = info(pid).unwrap();
         assert_eq!(table().get(&pid).map(|(parent, _)| *parent), Some(parent));
         assert_eq!(cwd(pid), std::env::current_dir().ok());

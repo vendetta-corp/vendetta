@@ -1689,7 +1689,7 @@ mod tests {
 
     #[test]
     fn history_lists_prompts_and_finals_without_tool_text_or_wrappers() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let (path, mut file) = claude_file(dir.path());
         let records = [
             claude_record(
@@ -1778,7 +1778,7 @@ mod tests {
 
     #[test]
     fn codex_history_uses_the_prompt_event_once() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
         write!(file, "{}", codex_header("hist", dir.path())).unwrap();
         writeln!(
@@ -1817,7 +1817,7 @@ mod tests {
 
     #[test]
     fn claude_native_finals_fragment_reference_and_resume_without_replay() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let (path, mut file) = claude_file(dir.path());
         let old = claude_record(
             dir.path(),
@@ -1916,7 +1916,7 @@ mod tests {
 
     #[test]
     fn claude_transient_errors_are_hidden_only_when_continued() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let (path, mut file) = claude_file(dir.path());
         let error = |id: &str, fresh: bool| {
             let mut record = claude_record(
@@ -2006,7 +2006,7 @@ mod tests {
 
     #[test]
     fn claude_filters_private_records_and_accepts_only_native_final_images() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let (path, mut file) = claude_file(dir.path());
         let base = read("claude", CLAUDE_SESSION, "c", Some(&path), None).unwrap();
         for stop in ["tool_use", "", "error", "pause_turn"] {
@@ -2103,7 +2103,7 @@ mod tests {
 
     #[test]
     fn claude_tool_previews_exclude_user_images_text_and_final_references() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let (path, mut file) = claude_file(dir.path());
         let base = read("claude", CLAUDE_SESSION, "c", Some(&path), None).unwrap();
         let image = json!({"type":"image","source":{"type":"base64",
@@ -2189,7 +2189,7 @@ mod tests {
 
     #[test]
     fn claude_deferred_baseline_requires_fresh_real_root_user() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let path = dir.path().join(format!("{CLAUDE_SESSION}.jsonl"));
         let initial = read("claude", CLAUDE_SESSION, "c", Some(&path), None).unwrap();
         assert!(initial.supported && initial.messages.is_empty() && !initial.reset);
@@ -2279,7 +2279,7 @@ mod tests {
     fn claude_progress_is_opt_in_and_tracks_real_user_and_final_boundaries() {
         for commentary in [false, true] {
             for reasoning in [false, true] {
-                let dir = tempfile::tempdir().unwrap();
+                let dir = crate::test_support::tempdir().unwrap();
                 let (path, mut file) = claude_file(dir.path());
                 let selected = ProgressContent {
                     commentary,
@@ -2396,7 +2396,7 @@ mod tests {
 
     #[test]
     fn claude_replacement_resets_and_invalidates_exact_final_reference() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let (path, mut file) = claude_file(dir.path());
         let base = read("claude", CLAUDE_SESSION, "c", Some(&path), None).unwrap();
         writeln!(
@@ -2445,7 +2445,7 @@ mod tests {
 
     #[test]
     fn claude_large_history_is_incremental_and_reread_is_exact() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let (path, mut file) = claude_file(dir.path());
         let padding = json!({"type":"queue-operation","sessionId":CLAUDE_SESSION,
             "content":"x".repeat(1024 * 1024)})
@@ -2493,7 +2493,7 @@ mod tests {
 
     #[test]
     fn reminder_input_correlation_survives_baseline_and_resets_on_next_user() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
         writeln!(
             file,
@@ -2556,7 +2556,7 @@ mod tests {
 
     #[test]
     fn reminder_correlation_does_not_cross_malformed_or_synthetic_input() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
         write!(file, "{}", omp_header("hub-malformed", dir.path())).unwrap();
         let base = read(
@@ -2585,7 +2585,7 @@ mod tests {
 
     #[test]
     fn reminder_correlation_survives_fragmented_final_until_last_page() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
         write!(file, "{}", omp_header("hub-fragment", dir.path())).unwrap();
         let base = read(
@@ -2629,7 +2629,7 @@ mod tests {
 
     #[test]
     fn omp_session_without_a_transcript_yet_reads_a_deferred_baseline() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let path = dir.path().join("new-session.jsonl");
         let initial = read("omp", "new-session", "conversation", Some(&path), None).unwrap();
         assert!(initial.supported && initial.messages.is_empty() && initial.path.is_none());
@@ -2643,7 +2643,7 @@ mod tests {
 
     #[test]
     fn deferred_input_baseline_exports_only_replies_after_a_new_real_user() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let path = dir.path().join("new-session.jsonl");
         let cursor = prepare_input("omp", "new-session", "conversation", Some(&path)).unwrap();
         let since = decode_cursor(&cursor)
@@ -2754,7 +2754,7 @@ mod tests {
 
     #[test]
     fn deferred_input_baseline_never_accepts_a_different_or_invalid_transcript() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let path = dir.path().join("new-session.jsonl");
         let cursor = prepare_input("omp", "new-session", "conversation", Some(&path)).unwrap();
         fs::write(&path, omp_header("other-session", dir.path())).unwrap();
@@ -2801,7 +2801,7 @@ mod tests {
 
     #[test]
     fn final_reference_multipart_restart_and_exact_identity() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         for provider in ["omp", "codex"] {
             let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
             let header = if provider == "omp" {
@@ -2900,7 +2900,7 @@ mod tests {
 
     #[test]
     fn final_reference_omp_rewrite_and_missing_image_blob() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let path = dir.path().join("session.jsonl");
         let header = omp_header("rewrite-final", dir.path());
         fs::write(&path, &header).unwrap();
@@ -2949,7 +2949,7 @@ mod tests {
 
     #[test]
     fn final_reference_large_transcript_and_newer_partial_append() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         for provider in ["omp", "codex"] {
             let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
             let header = if provider == "omp" {
@@ -3018,7 +3018,7 @@ mod tests {
 
     #[test]
     fn final_reference_rejects_oversized_full_text_without_partial_reference() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
         write!(file, "{}", omp_header("too-long", dir.path())).unwrap();
         let mut cursor = read("omp", "too-long", "conversation", Some(file.path()), None)
@@ -3086,7 +3086,7 @@ mod tests {
         for provider in ["omp", "codex"] {
             for commentary in [false, true] {
                 for reasoning in [false, true] {
-                    let dir = tempfile::tempdir().unwrap();
+                    let dir = crate::test_support::tempdir().unwrap();
                     let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
                     if provider == "omp" {
                         write!(
@@ -3246,7 +3246,7 @@ mod tests {
     #[test]
     fn progress_omp_completed_reasoning_precedes_close_without_final_text_or_strays() {
         for stop in ["stop", "length"] {
-            let dir = tempfile::tempdir().unwrap();
+            let dir = crate::test_support::tempdir().unwrap();
             let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
             write!(
                 file,
@@ -3355,7 +3355,7 @@ mod tests {
             tool_calls: true,
             separate_responses: false,
         };
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
         write!(
             file,
@@ -3430,7 +3430,7 @@ mod tests {
 
     #[test]
     fn progress_marks_each_separate_response_when_asked() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
         write!(
             file,
@@ -3482,7 +3482,7 @@ mod tests {
 
     #[test]
     fn progress_disabled_content_consumes_records_before_enabling() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
         write!(
             file,
@@ -3580,7 +3580,7 @@ mod tests {
 
     #[test]
     fn progress_omp_replacement_header_alone_never_proves_continuity() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let path = dir.path().join("session.jsonl");
         let header = omp_header("header-only", dir.path());
         fs::write(&path, &header).unwrap();
@@ -3646,7 +3646,7 @@ mod tests {
     #[test]
     fn progress_omp_rewrite_requires_unique_consumed_record_continuity() {
         for ambiguous in [false, true] {
-            let dir = tempfile::tempdir().unwrap();
+            let dir = crate::test_support::tempdir().unwrap();
             let path = dir.path().join("session.jsonl");
             let header = omp_header("rewrite", dir.path());
             let first = omp_message(
@@ -3742,7 +3742,7 @@ mod tests {
 
     #[test]
     fn progress_new_run_recovers_latest_commentary_from_late_transcript() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
         write!(
             file,
@@ -3812,7 +3812,7 @@ mod tests {
 
     #[test]
     fn progress_continues_through_omp_tool_only_steps_without_exporting_payloads() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
         write!(
             file,
@@ -3937,7 +3937,7 @@ mod tests {
 
     #[test]
     fn progress_codex_excludes_function_activity_arguments_and_output() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
         write!(file, "{}", codex_header("tool-progress", dir.path())).unwrap();
         writeln!(
@@ -4021,7 +4021,7 @@ mod tests {
 
     #[test]
     fn progress_omp_exports_only_proven_commentary_and_keeps_finals_independent() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
         write!(
             file,
@@ -4131,7 +4131,7 @@ mod tests {
 
     #[test]
     fn progress_baseline_does_not_replay_partial_records_and_new_partials_wait() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
         let historical = progress_comment("Historical partial");
         write!(
@@ -4216,7 +4216,7 @@ mod tests {
 
     #[test]
     fn progress_user_and_steering_boundaries_drop_previous_reply_text() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
         write!(
             file,
@@ -4289,7 +4289,7 @@ mod tests {
 
     #[test]
     fn progress_codex_uses_explicit_turns_and_never_reasoning_or_event_duplicates() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
         write!(file, "{}", codex_header("codex-progress", dir.path())).unwrap();
         writeln!(
@@ -4408,7 +4408,7 @@ mod tests {
 
     #[test]
     fn progress_replacement_truncation_and_session_change_rebaseline_without_replay() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let path = dir.path().join("progress.jsonl");
         fs::write(
             &path,
@@ -4521,7 +4521,7 @@ mod tests {
 
     #[test]
     fn progress_bounds_unicode_tail_and_fails_closed_without_turn_metadata() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
         write!(file, "{}", omp_header("bounded-progress", dir.path())).unwrap();
         let base = read_progress(
@@ -4604,7 +4604,7 @@ mod tests {
 
     #[test]
     fn progress_read_errors_do_not_consume_final_messages() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
         write!(file, "{}", omp_header("independent-progress", dir.path())).unwrap();
         let base = read(
@@ -4655,7 +4655,7 @@ mod tests {
 
     #[test]
     fn progress_large_backlog_resets_to_recent_turn_without_replaying() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
         write!(
             file,
@@ -4727,7 +4727,7 @@ mod tests {
 
     #[test]
     fn progress_malformed_record_cannot_hide_a_turn_boundary() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
         write!(
             file,
@@ -4808,7 +4808,7 @@ mod tests {
     }
 
     fn managed_image_session() -> (tempfile::TempDir, PathBuf, PathBuf) {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let cwd = dir.path().to_str().unwrap();
         let project = format!(
             "--{}--",
@@ -4828,7 +4828,7 @@ mod tests {
 
     #[test]
     fn final_inline_image_only_advances_once_and_private_images_are_never_resolved() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
         write!(file, "{}", omp_header("images", dir.path())).unwrap();
         let base = read("omp", "images", "conversation", Some(file.path()), None).unwrap();
@@ -4886,7 +4886,7 @@ mod tests {
 
     #[test]
     fn images_read_back_from_owner_uploads_are_recognized_by_their_call() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let notifications = dir.path().join("notifications");
         let media = notifications.join("messaging-app-native-owner.media");
         fs::create_dir_all(&media).unwrap();
@@ -5067,7 +5067,7 @@ mod tests {
 
     #[test]
     fn image_attaches_only_to_last_text_fragment_and_reset_never_replays_it() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
         let header = omp_header("images", dir.path());
         write!(file, "{header}").unwrap();
@@ -5240,7 +5240,7 @@ mod tests {
 
     #[test]
     fn invalid_images_fail_boundedly_and_leave_cursor_recoverable() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
         let header = omp_header("images", dir.path());
         write!(file, "{header}").unwrap();
@@ -5362,7 +5362,7 @@ mod tests {
 
     #[test]
     fn codex_final_references_preserve_whole_markdown_and_skip_private_sources() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
         write!(file, "{}", codex_header("refs", dir.path())).unwrap();
         let private = "![private](local://../private.png)";
@@ -5454,7 +5454,7 @@ mod tests {
 
     #[test]
     fn partial_json_waits_for_a_complete_newline() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
         write!(file, "{}", omp_header("omp-partial", dir.path())).unwrap();
         let baseline = read(
@@ -5491,7 +5491,7 @@ mod tests {
 
     #[test]
     fn wrong_header_and_cursor_conversation_are_rejected() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
         std::fs::write(file.path(), omp_header("exact", dir.path())).unwrap();
         assert!(read("omp", "different", "conversation", Some(file.path()), None).is_err());
@@ -5522,7 +5522,7 @@ mod tests {
 
     #[test]
     fn filters_non_final_and_private_content_for_both_providers() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let mut omp = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
         write!(omp, "{}", omp_header("omp-filter", dir.path())).unwrap();
         let base = read("omp", "omp-filter", "conversation", Some(omp.path()), None).unwrap();
@@ -5622,7 +5622,7 @@ mod tests {
 
     #[test]
     fn oversized_provider_ids_use_bounded_stable_fallbacks() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let oversized_id = "x".repeat(MAX_MESSAGE_ID_BYTES + 1);
         for provider in ["omp", "codex"] {
             let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
@@ -5672,7 +5672,7 @@ mod tests {
 
     #[test]
     fn bounded_continuation_advances_without_replaying_messages() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
         write!(file, "{}", omp_header("omp-bounded", dir.path())).unwrap();
         let mut cursor = read(
@@ -5726,7 +5726,7 @@ mod tests {
 
     #[test]
     fn truncation_resets_to_current_complete_end_without_replay() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
         let header = omp_header("omp-reset", dir.path());
         write!(file, "{}", header).unwrap();
@@ -5784,7 +5784,7 @@ mod tests {
 
     #[test]
     fn long_unicode_replies_paginate_losslessly_with_stable_distinct_ids() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
         write!(file, "{}", omp_header("long", dir.path())).unwrap();
         let base = read("omp", "long", "conversation", Some(file.path()), None).unwrap();
@@ -5848,7 +5848,7 @@ mod tests {
 
     #[test]
     fn a_record_larger_than_scan_budget_does_not_stall_following_replies() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
         write!(file, "{}", omp_header("large", dir.path())).unwrap();
         let base = read("omp", "large", "conversation", Some(file.path()), None).unwrap();
@@ -5891,7 +5891,7 @@ mod tests {
 
     #[test]
     fn oversized_records_and_cursors_fail_explicitly_without_advancing() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
         write!(file, "{}", omp_header("bounds", dir.path())).unwrap();
         let base = read("omp", "bounds", "conversation", Some(file.path()), None).unwrap();
@@ -5953,7 +5953,7 @@ mod tests {
 
     #[test]
     fn replacement_and_in_place_rewrite_reset_without_replaying_history() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let path = dir.path().join("exact.jsonl");
         let header = omp_header("reset", dir.path());
         let old = omp_message(Some("old"), "stop", json!([{"type":"text","text":"old"}]));
@@ -5997,7 +5997,7 @@ mod tests {
 
     #[test]
     fn rewriting_pending_long_reply_never_joins_unrelated_fragments() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
         let header = omp_header("parts", dir.path());
         write!(file, "{header}").unwrap();
@@ -6040,7 +6040,7 @@ mod tests {
 
     #[test]
     fn baseline_skips_old_replies_but_retains_an_incomplete_final_record() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
         let old = omp_message(Some("old"), "stop", json!([{"type":"text","text":"old"}]));
         let pending = omp_message(None, "stop", json!([{"type":"text","text":"pending"}]));

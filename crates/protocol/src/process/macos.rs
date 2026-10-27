@@ -231,8 +231,15 @@ pub fn owner(pid: u32) -> Option<u32> {
 }
 
 pub fn alive(pid: u32) -> bool {
+    // A pid past pid_t would name a process group, or every process.
+    let Ok(pid) = libc::pid_t::try_from(pid) else {
+        return false;
+    };
+    if pid <= 0 {
+        return false;
+    }
     // SAFETY: signal 0 only checks that the process exists.
-    let signaled = unsafe { libc::kill(pid as c_int, 0) } == 0;
+    let signaled = unsafe { libc::kill(pid, 0) } == 0;
     signaled || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
 

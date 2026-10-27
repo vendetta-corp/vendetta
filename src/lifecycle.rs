@@ -380,7 +380,7 @@ mod tests {
 
     #[test]
     fn changed_binding_rejects_entire_confirmation_before_creating_intent() {
-        let root = tempfile::tempdir().unwrap();
+        let root = crate::test_support::tempdir().unwrap();
         let directory = root.path().join("notifications");
         let entry = entry();
         checkpoint(&directory, &entry, "10");
@@ -392,7 +392,7 @@ mod tests {
 
     #[test]
     fn exact_keys_exclude_replacements_and_other_conversations() {
-        let root = tempfile::tempdir().unwrap();
+        let root = crate::test_support::tempdir().unwrap();
         let entry = entry();
         checkpoint(root.path(), &entry, "10");
         assert_eq!(
@@ -412,7 +412,7 @@ mod tests {
 
     #[test]
     fn private_resume_preserves_conversation_but_not_old_deletion_authority() {
-        let root = tempfile::tempdir().unwrap();
+        let root = crate::test_support::tempdir().unwrap();
         let original = entry();
         checkpoint(root.path(), &original, "10");
         let confirmed = topics(root.path(), &original).unwrap();
@@ -432,7 +432,7 @@ mod tests {
 
     #[test]
     fn accepted_deletion_survives_chooser_exit_and_uncertain_delivery_is_not_replayable() {
-        let root = tempfile::tempdir().unwrap();
+        let root = crate::test_support::tempdir().unwrap();
         let directory = root.path().join("notifications");
         let entry = entry();
         checkpoint(&directory, &entry, "10");
@@ -452,7 +452,7 @@ mod tests {
 
     #[test]
     fn recovery_never_deletes_a_live_process_history() {
-        let root = tempfile::tempdir().unwrap();
+        let root = crate::test_support::tempdir().unwrap();
         let directory = root.path().join("notifications");
         let mut entry = entry();
         entry.pid = std::process::id();

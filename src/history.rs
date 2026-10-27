@@ -926,7 +926,7 @@ mod tests {
 
     #[test]
     fn agents_outside_tmux_are_live_history_entries() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let pid = std::process::id();
         let found = Discovered::outside_tmux(crate::codex::Agent {
             provider: Provider::Codex,
@@ -949,7 +949,7 @@ mod tests {
 
     #[test]
     fn history_lock_release_does_not_wait_for_inherited_descriptors() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let file = fs::File::open(dir.path()).unwrap();
         file.lock().unwrap();
         let inherited = file.try_clone().unwrap();
@@ -994,7 +994,7 @@ mod tests {
             other.fill_metadata(&owned);
             assert!(!other.managed, "ownership crossed {field}");
         }
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let mut initial = owned.clone();
         initial.managed = false;
         append(dir.path(), "observed", &initial).unwrap();
@@ -1014,7 +1014,7 @@ mod tests {
 
     #[test]
     fn idle_stop_checkpoint_survives_stale_activity_and_refuses_deleted_history() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let mut saved = entry();
         saved.updated_ms = 1;
         saved.session_file = "/tmp/exact-transcript.jsonl".into();
@@ -1037,7 +1037,7 @@ mod tests {
 
     #[test]
     fn claude_history_recovers_root_cwd_without_adopting_foreign_metadata() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let mut saved = entry();
         saved.provider = "claude".into();
         saved.session_id = "977e0895-9d0d-429f-976b-2241cf573f0a".into();
@@ -1075,7 +1075,7 @@ mod tests {
 
     #[test]
     fn archive_titles_recover_exact_conversations_without_mutating_transcripts_or_journals() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let mut first = entry();
         first.provider = "omp".into();
         first.session_id = "first".into();
@@ -1116,7 +1116,7 @@ mod tests {
 
     #[test]
     fn shared_file_never_merges_distinct_ids_but_reboot_incarnations_deduplicate() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let mut first = entry();
         first.provider = "omp".into();
         first.session_id = "first".into();
@@ -1155,7 +1155,7 @@ mod tests {
 
     #[test]
     fn reused_live_pane_does_not_supply_a_conversation_title() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let mut old = entry();
         old.provider = "omp".into();
         old.session_file = transcript(dir.path(), &old.session_id, "Old conversation");
@@ -1231,7 +1231,7 @@ mod tests {
     }
     #[test]
     fn expiry_preserves_live_recent_and_locked_journals() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let old = std::time::SystemTime::now()
             - std::time::Duration::from_millis(MAX_AGE_MS as u64 + 60_000);
         let write = |name: &str, aged: bool| {
@@ -1301,7 +1301,7 @@ mod tests {
 
     #[test]
     fn transcript_hint_requires_exact_observed_process_and_session() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let mut exact = entry();
         exact.provider = "omp".into();
         exact.session_file = dir
@@ -1371,7 +1371,7 @@ mod tests {
     }
     #[test]
     fn explicit_activity_overrides_legacy_text_and_preserves_repeated_attention() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let mut event = entry();
         event.state = State::Input;
         event.detail = "Turn complete · ready for you".into();
@@ -1413,7 +1413,7 @@ mod tests {
     }
     #[test]
     fn journals_persist_transitions_without_tool_spam_and_separate_servers() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let mut e = entry();
         assert!(append(dir.path(), "hook", &e).unwrap());
         e.detail = "Tool: exec_command".into();
@@ -1433,7 +1433,7 @@ mod tests {
     }
     #[test]
     fn journals_bound_retention_and_ignore_damaged_files() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let mut e = entry();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         for i in 0..300 {
@@ -1462,7 +1462,7 @@ mod tests {
 
     #[test]
     fn restart_and_reboot_archives_keep_identity_despite_reused_process_ticks() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let current = entry();
         let mut archived = current.clone();
         archived.pid = std::process::id();
@@ -1515,7 +1515,7 @@ mod tests {
 
     #[test]
     fn restored_live_conversation_replaces_legacy_archive_and_keeps_resume_file() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let current = entry();
         let mut archived = current.clone();
         archived.boot = "retired-boot".into();
@@ -1578,7 +1578,7 @@ mod tests {
 
     #[test]
     fn sparse_hook_metadata_survives_process_and_conversation_deduplication() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let mut original = entry();
         original.server = "/tmp/socket,123,99".into();
         original.cwd = dir.path().to_string_lossy().into_owned();
@@ -1624,7 +1624,7 @@ mod tests {
 
     #[test]
     fn live_filtered_processes_are_not_archived_but_reused_pids_are() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let mut current = entry();
         current.pid = std::process::id();
         current.process_start = crate::codex::process_start(current.pid);
@@ -1646,7 +1646,7 @@ mod tests {
     #[test]
     fn an_exited_claude_session_without_a_transcript_is_not_archived() {
         use crate::providers::sessions::tests::{CLAUDE_ID, claude_record};
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let transcript = dir.path().join(format!("{CLAUDE_ID}.jsonl"));
         fs::write(&transcript, format!("{}\n", claude_record(dir.path()))).unwrap();
         let mut written = entry();
@@ -1668,7 +1668,7 @@ mod tests {
 
     #[test]
     fn deletion_tombstones_prevent_late_writers_and_older_process_resurrection() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let transcript = dir.path().join("conversation.jsonl");
         fs::write(&transcript, b"private conversation").unwrap();
         let mut previous = entry();

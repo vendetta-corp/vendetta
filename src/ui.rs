@@ -5778,7 +5778,7 @@ mod tests {
     fn agents_outside_tmux_join_their_project_and_never_target_a_pane() {
         let mut app = App::new(Config::default());
         app.panes = tracked_panes();
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let cwd = dir.path().join("project");
         std::fs::create_dir_all(cwd.join(".git")).unwrap();
         let other = dir.path().join("elsewhere");

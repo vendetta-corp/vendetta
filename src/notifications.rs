@@ -1525,7 +1525,7 @@ mod tests {
 
     #[test]
     fn changed_journals_preserve_every_new_attention_transition() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let journal = dir.path().join("hook-codex-42-100.json");
         let mut entries = vec![entry(Some(Activity::Completed), 999)];
         fs::write(&journal, serde_json::to_vec(&entries).unwrap()).unwrap();

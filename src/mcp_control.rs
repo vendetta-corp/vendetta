@@ -2153,7 +2153,7 @@ mod tests {
 
     #[test]
     fn idle_activity_revision_tracks_transcript_and_exact_conversation() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let path = dir.path().join("transcript.jsonl");
         fs::write(&path, b"session\n").unwrap();
         let mut identity = Identity {
@@ -2193,7 +2193,7 @@ mod tests {
 
     #[test]
     fn idle_claude_bookkeeping_records_are_not_activity() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let path = dir.path().join("transcript.jsonl");
         let turn = "{\"type\":\"assistant\",\"timestamp\":\"2026-10-22T08:06:13Z\"}\n";
         fs::write(&path, turn).unwrap();
@@ -2223,7 +2223,7 @@ mod tests {
     }
 
     fn plugin_control(supervised: bool) -> (tempfile::TempDir, Control) {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let host = crate::host::open(Some(dir.path().join("no-tmux"))).unwrap();
         (dir, Control::new(host).supervised(move || supervised))
     }

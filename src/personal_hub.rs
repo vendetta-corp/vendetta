@@ -402,7 +402,7 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     fn executable_fixture(body: &str) -> (tempfile::TempDir, Config) {
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::test_support::tempdir().unwrap();
         let executable = directory.path().join("hub adapter");
         std::fs::write(
             &executable,

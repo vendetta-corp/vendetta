@@ -951,7 +951,7 @@ mod tests {
     #[test]
     fn upgrade_ignores_missing_empty_nonexecutable_and_directory_replacements() {
         use std::os::unix::fs::PermissionsExt;
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::test_support::tempdir().unwrap();
         let executable = executable_fixture(&directory.path().join("muxscope"));
         assert!(!executable.replaced());
         let _old = File::open(&executable.path).unwrap();
@@ -973,7 +973,7 @@ mod tests {
     #[test]
     fn upgrade_before_initialization_ends_without_a_resumable_session() {
         use std::os::unix::net::UnixStream;
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::test_support::tempdir().unwrap();
         let executable = executable_fixture(&directory.path().join("muxscope"));
         replace_executable(&executable);
         // Production poll wakes for a replacement without input or EOF.
@@ -995,7 +995,7 @@ mod tests {
     fn upgrade_completes_partial_and_buffered_requests_before_resuming() {
         use std::os::unix::net::UnixStream;
         use std::time::Duration;
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::test_support::tempdir().unwrap();
         let executable = executable_fixture(&directory.path().join("muxscope"));
         let replacement = Executable {
             path: executable.path.clone(),

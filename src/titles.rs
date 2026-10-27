@@ -114,7 +114,7 @@ mod tests {
 
     #[test]
     fn codex_titles_require_matching_header_and_use_exact_index_identity() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_support::tempdir().unwrap();
         let sessions = dir.path().join("sessions");
         std::fs::create_dir(&sessions).unwrap();
         let path = sessions.join("rollout-first.jsonl");
