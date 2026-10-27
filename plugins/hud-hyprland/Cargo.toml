@@ -2,7 +2,7 @@
 name = "muxscope-hud-hyprland"
 version = "0.1.0"
 edition = "2024"
-description = "Hyprland agent panel plugin for Muxscope: visible over every window"
+description = "Hyprland HUD plugin for Muxscope: a column of sections over every window"
 license = "AGPL-3.0-only"
 
 [[bin]]
@@ -11,6 +11,8 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow.workspace = true
+chrono.workspace = true
+chrono-tz.workspace = true
 clap.workspace = true
 gtk4.workspace = true
 serde.workspace = true

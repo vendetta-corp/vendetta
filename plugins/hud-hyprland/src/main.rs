@@ -1,41 +1,48 @@
-//! The Hyprland agent panel. Started by the notification worker as
-//! `[plugins.hud-hyprland]`, it shows the live agents in a card in the
-//! top-right corner of the focused monitor, over every window. Clicking a row
-//! opens its agent; the header's button, or `muxscope-hud-hyprland toggle`,
-//! minimizes the card to its header.
+//! The Hyprland HUD. Started by the notification worker as
+//! `[plugins.hud-hyprland]`, it shows a column of sections in the top-right
+//! corner of the focused monitor, over every window, in the configured order:
+//! the built-in agents and to-do sections. Each card minimizes to its header,
+//! from its button or `muxscope-hud-hyprland toggle [SECTION]`.
+mod agents;
+mod card;
 mod config;
 mod open;
-mod view;
+mod section;
+mod tasks;
+mod todo;
 
-use anyhow::{Result, anyhow, ensure};
+use anyhow::{Result, bail, ensure};
+use chrono::Utc;
 use clap::{Parser, Subcommand};
-use gtk::{glib, prelude::*};
-use gtk4 as gtk;
-use muxscope_hyprland_ui::panel::{self, Options, Panel};
+use muxscope_hyprland_ui::{
+    panel::{self, Options, Panel},
+    theme::Theme,
+};
 use muxscope_protocol::{AgentInfo, Heartbeat};
 use muxscope_ui_common::{
-    icons::{Icon, IconSet},
-    plugin::{Feed, terminating, watch_termination},
+    icons::IconSet,
+    plugin::{terminating, watch_termination},
 };
+use section::{Color, Section, Span, Text};
 use std::{
     path::{Path, PathBuf},
-    sync::mpsc::{self, Receiver, Sender, TryRecvError},
-    thread,
+    sync::mpsc::{Receiver, TryRecvError},
     time::{Duration, Instant},
 };
 
-/// The layer's name; the to-do panel stacks below it.
+/// The layer's name, and the start of each card's minimized state.
 const NAMESPACE: &str = "muxscope-hud";
-const FEED: Duration = Duration::from_millis(200);
-/// How long a failed open stays in the header.
+/// How long a failed click stays in its card's header.
 const NOTICE: Duration = Duration::from_secs(5);
+/// Dates read "today" and snoozes end without a change in the hub.
+const RECOUNT: Duration = Duration::from_secs(30);
 const WATCHDOG: Duration = Duration::from_secs(120);
 
 #[derive(Parser)]
 #[command(
     name = "muxscope-hud-hyprland",
     version,
-    about = "Hyprland agent panel for Muxscope; started by the notification worker"
+    about = "Hyprland HUD for Muxscope; started by the notification worker"
 )]
 struct Cli {
     /// Config file; defaults to $MUXSCOPE_CONFIG, then the Muxscope config path.
@@ -47,12 +54,13 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Minimize the panel to its header.
-    Minimize,
-    /// Show the panel's agents again.
-    Restore,
-    /// Minimize or restore the panel.
-    Toggle,
+    /// Minimize a section to its header, or every section.
+    Minimize { section: Option<String> },
+    /// Show a section's rows again, or every section's.
+    Restore { section: Option<String> },
+    /// Minimize or restore a section; with none, minimize every section
+    /// unless all are minimized already.
+    Toggle { section: Option<String> },
 }
 
 fn main() {
@@ -66,64 +74,132 @@ fn run() -> Result<()> {
     let cli = Cli::parse();
     match cli.command {
         None => serve(cli.config.as_deref()),
-        Some(Command::Minimize) => panel::set_minimized(NAMESPACE, true),
-        Some(Command::Restore) => panel::set_minimized(NAMESPACE, false),
-        Some(Command::Toggle) => panel::set_minimized(NAMESPACE, !panel::minimized(NAMESPACE)),
+        Some(command) => minimize(cli.config.as_deref(), command),
     }
 }
 
-type Agents = Result<Vec<AgentInfo>, String>;
-
-/// The worker's agents, reread on each change on a thread of their own.
-fn feed() -> Result<Receiver<Agents>> {
-    let mut feed = Feed::connect("hud-hyprland")?;
-    let (sender, receiver) = mpsc::channel();
-    thread::Builder::new()
-        .name("hud-feed".into())
-        .spawn(move || {
-            let heartbeat = Heartbeat::new("HUD feed", WATCHDOG);
-            let result = (|| -> Result<()> {
-                loop {
-                    heartbeat.beat();
-                    feed.wait(FEED)?;
-                    ensure!(!feed.closed(), "Control connection closed");
-                    if feed.dirty() {
-                        match feed.agents() {
-                            Ok(agents) => {
-                                if sender.send(Ok(agents)).is_err() {
-                                    return Ok(());
-                                }
-                            }
-                            Err(error) => eprintln!("muxscope-hud-hyprland: {error:#}"),
-                        }
-                    }
-                }
-            })();
-            if let Err(error) = result {
-                let _ = sender.send(Err(format!("{error:#}")));
-            }
-        })?;
-    Ok(receiver)
+fn minimize(explicit: Option<&Path>, command: Command) -> Result<()> {
+    let loaded = config::load(explicit)?;
+    let ids: Vec<&str> = loaded.hud.sections.iter().map(|s| s.id()).collect();
+    let (section, wanted) = match &command {
+        Command::Minimize { section } => (section, Some(true)),
+        Command::Restore { section } => (section, Some(false)),
+        Command::Toggle { section } => (section, None),
+    };
+    let chosen = match section {
+        Some(name) => {
+            ensure!(
+                ids.contains(&name.as_str()),
+                "The HUD has no section {name}; it has {}",
+                ids.join(", ")
+            );
+            vec![name.as_str()]
+        }
+        None => ids,
+    };
+    let keys: Vec<String> = chosen
+        .iter()
+        .map(|id| panel::minimized_key(NAMESPACE, id))
+        .collect();
+    let minimized = wanted.unwrap_or_else(|| !keys.iter().all(|key| panel::minimized(key)));
+    for key in &keys {
+        panel::set_minimized(key, minimized)?;
+    }
+    Ok(())
 }
 
-/// Opens agents off the GTK thread; failures come back for the header.
-fn opener(socket: PathBuf) -> Result<(Sender<String>, Receiver<String>)> {
-    let (opens, panes) = mpsc::channel::<String>();
-    let (failures, failed) = mpsc::channel();
-    thread::Builder::new()
-        .name("hud-open".into())
-        .spawn(move || {
-            for pane in panes {
-                if let Err(error) = open::open(&socket, &pane) {
-                    let error = format!("{error:#}");
-                    eprintln!("muxscope-hud-hyprland: could not open {pane}: {error}");
-                    if failures.send(error).is_err() {
-                        return;
-                    }
-                }
+/// Where a section's content comes from.
+enum Source {
+    Agents {
+        max: usize,
+        feed: Receiver<agents::Agents>,
+        agents: Option<Vec<AgentInfo>>,
+    },
+    Todo {
+        max: usize,
+        feed: Receiver<Result<todo::Snapshot, String>>,
+        snapshot: Option<todo::Snapshot>,
+        built: Option<Instant>,
+    },
+}
+
+/// Everything waiting on `feed`: the newest value, if any arrived.
+fn newest<T>(feed: &Receiver<Result<T, String>>, name: &str) -> Result<Option<T>> {
+    let mut newest = None;
+    loop {
+        match feed.try_recv() {
+            Ok(Ok(value)) => newest = Some(value),
+            Ok(Err(error)) => bail!(error),
+            Err(TryRecvError::Empty) => return Ok(newest),
+            Err(TryRecvError::Disconnected) => bail!("The {name} feed stopped"),
+        }
+    }
+}
+
+impl Source {
+    fn new(section: &config::Section) -> Result<Self> {
+        Ok(match section {
+            config::Section::Agents(agents) => Self::Agents {
+                max: agents.max,
+                feed: agents::feed()?,
+                agents: None,
+            },
+            config::Section::Todo(todo) => Self::Todo {
+                max: todo.max,
+                feed: todo::feed()?,
+                snapshot: None,
+                built: None,
+            },
+        })
+    }
+
+    /// What the card shows before the first content.
+    fn waiting(&self, icons: &IconSet) -> Section {
+        let (title, icon) = match self {
+            Self::Agents { .. } => (agents::TITLE, agents::ICON),
+            Self::Todo { .. } => (todo::TITLE, todo::ICON),
+        };
+        Section {
+            title: title.into(),
+            icon: icons.get(icon).into(),
+            empty: "Loading…".into(),
+            ..Section::default()
+        }
+    }
+
+    /// A new section when there is news; an error ends the plugin.
+    fn poll(&mut self, icons: &IconSet) -> Result<Option<Section>> {
+        match self {
+            Self::Agents { max, feed, agents } => {
+                let Some(next) = newest(feed, "agent")? else {
+                    return Ok(None);
+                };
+                let section = agents::section(&next, *max, icons);
+                *agents = Some(next);
+                Ok(Some(section))
             }
-        })?;
-    Ok((opens, failed))
+            Self::Todo {
+                max,
+                feed,
+                snapshot,
+                built,
+            } => {
+                let next = newest(feed, "to-do")?;
+                let changed = next.is_some();
+                if let Some(next) = next {
+                    *snapshot = Some(next);
+                }
+                let Some(current) = snapshot else {
+                    return Ok(None);
+                };
+                if !changed && built.is_some_and(|at| at.elapsed() < RECOUNT) {
+                    return Ok(None);
+                }
+                *built = Some(Instant::now());
+                Ok(Some(todo::section(current, *max, Utc::now(), icons)))
+            }
+        }
+    }
 }
 
 fn serve(explicit: Option<&Path>) -> Result<()> {
@@ -131,68 +207,55 @@ fn serve(explicit: Option<&Path>) -> Result<()> {
     watch_termination()?;
     let loaded = config::load(explicit)?;
     panel::init()?;
-    let agents = feed()?;
-    let (opens, failed) = opener(loaded.socket.clone())?;
     let icons = IconSet::detect(loaded.icons);
-    let panel = Panel::new(Options {
+    let mut panel = Panel::new(Options {
         namespace: NAMESPACE,
-        icon: icons.get(Icon::Active),
-        title: "Agents",
         level: loaded.hud.layer,
         monitor: loaded.hud.monitor.clone(),
-        below: None,
         width: loaded.hud.width_px,
     })?;
-    let max_agents = loaded.hud.max_agents;
+    let mut sources = Vec::new();
+    let mut sections = Vec::new();
+    for configured in &loaded.hud.sections {
+        let source = Source::new(configured)?;
+        let waiting = source.waiting(&icons);
+        panel.add(configured.id(), &waiting.icon, &waiting.title);
+        sections.push(waiting);
+        sources.push(source);
+    }
+    let (clicks, failed) = open::clicks(loaded.socket.clone())?;
     let heartbeat = Heartbeat::new("HUD panel", WATCHDOG);
-    let mut current: Vec<AgentInfo> = Vec::new();
-    let mut notice: Option<(String, Instant)> = None;
-    let mut shown: Option<Vec<view::Row>> = None;
-    let mut summary = String::new();
-    panel::run(panel, view::CSS, move |panel, theme| {
+    let mut notices: Vec<Option<(String, Instant)>> = vec![None; sections.len()];
+    let mut shown: Vec<Option<(Section, Theme)>> = vec![None; sections.len()];
+    panel::run(panel, card::CSS, move |panel, theme| {
         heartbeat.beat();
         if terminating() {
             return Ok(false);
         }
-        loop {
-            match agents.try_recv() {
-                Ok(Ok(agents)) => current = agents,
-                Ok(Err(error)) => return Err(anyhow!(error)),
-                Err(TryRecvError::Empty) => break,
-                Err(TryRecvError::Disconnected) => return Err(anyhow!("The agent feed stopped")),
+        for (source, section) in sources.iter_mut().zip(&mut sections) {
+            if let Some(next) = source.poll(&icons)? {
+                *section = next.clean();
             }
         }
-        while let Ok(error) = failed.try_recv() {
-            notice = Some((error, Instant::now()));
-        }
-        let next = match &notice {
-            Some((error, at)) if at.elapsed() < NOTICE => format!(
-                "<span foreground=\"{}\">{}</span>",
-                theme.error.css(),
-                glib::markup_escape_text(error)
-            ),
-            _ => view::summary(&current, &icons),
-        };
-        if next != summary {
-            panel.header.summary.set_markup(&next);
-            summary = next;
-        }
-        let rows = view::rows(&current, max_agents);
-        if shown.as_ref() != Some(&rows) {
-            panel.clear();
-            if rows.is_empty() {
-                let empty = gtk::Label::new(Some("No agents are running"));
-                empty.add_css_class("panel-muted");
-                empty.set_xalign(0.0);
-                panel.body.append(&empty);
+        while let Ok((index, error)) = failed.try_recv() {
+            if let Some(notice) = notices.get_mut(index) {
+                *notice = Some((error, Instant::now()));
             }
-            for row in &rows {
-                let opens = opens.clone();
-                panel.body.append(&view::widget(row, &icons, move |pane| {
-                    let _ = opens.send(pane);
-                }));
+        }
+        for (index, card) in panel.cards.iter().enumerate() {
+            let mut section = sections[index].clone();
+            if let Some((error, at)) = &notices[index]
+                && at.elapsed() < NOTICE
+            {
+                section.summary = Text::Spans(vec![Span::new(error.clone(), Color::Error)]);
             }
-            shown = Some(rows);
+            if shown[index]
+                .as_ref()
+                .is_none_or(|(old, styled)| *old != section || styled != theme)
+            {
+                card::show(card, index, &section, theme, &clicks);
+                shown[index] = Some((section, theme.clone()));
+            }
         }
         Ok(true)
     })

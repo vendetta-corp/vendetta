@@ -1,0 +1,203 @@
+//! The built-in agents section: the worker's live agents, running first and
+//! then most recent, with a count of their states. A click opens one.
+use crate::section::{Color, Row, Section, Span, Text};
+use anyhow::{Result, ensure};
+use muxscope_protocol::{AgentInfo, Heartbeat, State};
+use muxscope_ui_common::{
+    icons::{Icon, IconSet},
+    plugin::Feed,
+    rank::ranked,
+};
+use ratatui::style::Color as Terminal;
+use std::{
+    sync::mpsc::{self, Receiver},
+    thread,
+    time::Duration,
+};
+
+pub const TITLE: &str = "Agents";
+pub const ICON: Icon = Icon::Active;
+const FEED: Duration = Duration::from_millis(200);
+const WATCHDOG: Duration = Duration::from_secs(120);
+
+/// The chooser's state colors.
+const STATES: [(State, Color); 5] = [
+    (State::Running, Color::hex(0xa6e3a1)),
+    (State::Input, Color::hex(0xf9e2af)),
+    (State::Approval, Color::hex(0xf38ba8)),
+    (State::Idle, Color::hex(0x89b4fa)),
+    (State::Unknown, Color::hex(0x7f849c)),
+];
+
+pub type Agents = Result<Vec<AgentInfo>, String>;
+
+/// The worker's agents, reread on each change on a thread of their own. A
+/// lost worker connection ends the feed, and with it the plugin.
+pub fn feed() -> Result<Receiver<Agents>> {
+    let mut feed = Feed::connect("hud-hyprland")?;
+    let (sender, receiver) = mpsc::channel();
+    thread::Builder::new()
+        .name("hud-agents".into())
+        .spawn(move || {
+            let heartbeat = Heartbeat::new("HUD agents", WATCHDOG);
+            let result = (|| -> Result<()> {
+                loop {
+                    heartbeat.beat();
+                    feed.wait(FEED)?;
+                    ensure!(!feed.closed(), "Control connection closed");
+                    if feed.dirty() {
+                        match feed.agents() {
+                            Ok(agents) => {
+                                if sender.send(Ok(agents)).is_err() {
+                                    return Ok(());
+                                }
+                            }
+                            Err(error) => eprintln!("muxscope-hud-hyprland: {error:#}"),
+                        }
+                    }
+                }
+            })();
+            if let Err(error) = result {
+                let _ = sender.send(Err(format!("{error:#}")));
+            }
+        })?;
+    Ok(receiver)
+}
+
+fn state_color(state: State) -> Color {
+    STATES
+        .iter()
+        .find(|(candidate, _)| *candidate == state)
+        .map_or(Color::Muted, |(_, color)| *color)
+}
+
+fn terminal_color(color: Terminal) -> Color {
+    match color {
+        Terminal::Rgb(red, green, blue) => Color::Rgb(red, green, blue),
+        _ => Color::Text,
+    }
+}
+
+pub fn section(agents: &[AgentInfo], max: usize, icons: &IconSet) -> Section {
+    let mut summary = Vec::new();
+    for (state, color) in STATES {
+        let count = agents.iter().filter(|agent| agent.state == state).count();
+        if count > 0 {
+            if !summary.is_empty() {
+                summary.push(Span {
+                    text: "   ".into(),
+                    color: None,
+                });
+            }
+            summary.push(Span::new(icons.state(state), color));
+            summary.push(Span {
+                text: format!(" {count}"),
+                color: None,
+            });
+        }
+    }
+    let rows = ranked(agents, max)
+        .iter()
+        .map(|item| {
+            let agent = item.agent;
+            let (glyph, color) = icons.provider(agent.provider);
+            let title = if agent.title.trim().is_empty() {
+                &item.placement.window_name
+            } else {
+                &agent.title
+            };
+            let place = if agent.pane.is_empty() {
+                item.placement.project.clone()
+            } else {
+                format!("{}:{}", item.placement.project, item.placement.window_index)
+            };
+            Row {
+                icons: vec![
+                    Span::new(glyph, terminal_color(color)),
+                    Span::new(icons.state(agent.state), state_color(agent.state)),
+                ],
+                text: Text::from(title.trim()),
+                detail: place.into(),
+                tooltip: if agent.pane.is_empty() {
+                    String::new()
+                } else {
+                    "Open this agent".into()
+                },
+                agent: (!agent.pane.is_empty()).then(|| agent.pane.clone()),
+                ..Row::default()
+            }
+        })
+        .collect();
+    Section {
+        title: TITLE.into(),
+        icon: icons.get(ICON).into(),
+        summary: if summary.is_empty() {
+            "none running".into()
+        } else {
+            Text::Spans(summary)
+        },
+        rows,
+        empty: "No agents are running".into(),
+        ..Section::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use muxscope_protocol::{Placement, Provider};
+    use muxscope_ui_common::icons::Icons;
+
+    fn agent(pid: u32, state: State, title: &str) -> AgentInfo {
+        AgentInfo {
+            provider: Provider::Claude,
+            title: title.into(),
+            state,
+            pid,
+            process_key: String::new(),
+            project: "muxscope".into(),
+            pane: format!("%{pid}"),
+            window: format!("@{pid}"),
+            updated_ms: i64::from(pid),
+            tmux_session_id: "$1".into(),
+            managed: true,
+            pane_index: 0,
+            window_index: 0,
+            window_name: "Agents".into(),
+            sessions: vec![Placement {
+                tmux_session_id: "$1".into(),
+                project: "muxscope".into(),
+                window_index: 0,
+                window_name: "Agents".into(),
+            }],
+        }
+    }
+
+    #[test]
+    fn running_agents_lead_and_open_on_click() {
+        let icons = IconSet::detect(Icons::Text);
+        let agents = vec![
+            agent(1, State::Idle, "Older idle"),
+            agent(2, State::Running, ""),
+            agent(3, State::Input, "Asks"),
+        ];
+        let section = section(&agents, 2, &icons);
+        assert_eq!(section.rows.len(), 2);
+        assert_eq!(section.rows[0].text, Text::from("Agents"));
+        assert_eq!(section.rows[0].detail, Text::from("muxscope:0"));
+        assert_eq!(section.rows[0].agent.as_deref(), Some("%2"));
+        assert_eq!(
+            section.rows[0].icons[1],
+            Span::new("▶", Color::hex(0xa6e3a1))
+        );
+        let Text::Spans(summary) = &section.summary else {
+            panic!("a summary of states");
+        };
+        let text: String = summary.iter().map(|span| span.text.as_str()).collect();
+        assert_eq!(text, "▶ 1   ? 1   ○ 1");
+        assert_eq!(
+            super::section(&[], 5, &icons).summary,
+            Text::from("none running")
+        );
+    }
+}

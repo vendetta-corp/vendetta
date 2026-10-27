@@ -1,11 +1,15 @@
 //! The plugin reads the shared `config.toml`: the chooser's `icons`, the
-//! shared `[master]` socket, and its own `[plugins.hud-hyprland]` table.
+//! shared `[master]` socket, and its own `[plugins.hud-hyprland]` table with
+//! its sections, top to bottom.
 use anyhow::{Result, ensure};
 use muxscope_hyprland_ui::panel::Level;
 use muxscope_protocol::Master;
 use muxscope_ui_common::{icons::Icons, plugin::load_config};
 use serde::Deserialize;
-use std::path::{Path, PathBuf};
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+};
 
 #[derive(Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -15,11 +19,11 @@ pub struct Hud {
     _enabled: Option<bool>,
     #[serde(rename = "command")]
     _command: Option<Vec<String>>,
-    pub max_agents: usize,
     pub width_px: u32,
     /// A connector name such as "DP-2"; the focused monitor otherwise.
     pub monitor: Option<String>,
     pub layer: Level,
+    pub sections: Vec<Section>,
 }
 
 impl Default for Hud {
@@ -27,11 +31,53 @@ impl Default for Hud {
         Self {
             _enabled: None,
             _command: None,
-            max_agents: 8,
             width_px: 380,
             monitor: None,
             layer: Level::Top,
+            sections: vec![Section::Agents(Agents::default())],
         }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Section {
+    Agents(Agents),
+    Todo(Todo),
+}
+
+impl Section {
+    /// Names the card for minimizing.
+    pub fn id(&self) -> &str {
+        match self {
+            Self::Agents(_) => "agents",
+            Self::Todo(_) => "todo",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct Agents {
+    pub max: usize,
+}
+
+impl Default for Agents {
+    fn default() -> Self {
+        Self { max: 8 }
+    }
+}
+
+/// The Personal Hub's tasks; needs `[personal_hub]`.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct Todo {
+    pub max: usize,
+}
+
+impl Default for Todo {
+    fn default() -> Self {
+        Self { max: 10 }
     }
 }
 
@@ -62,10 +108,6 @@ pub fn load(explicit: Option<&Path>) -> Result<Loaded> {
     let file: File = load_config(explicit)?;
     let hud = file.plugins.hud;
     ensure!(
-        (1..=30).contains(&hud.max_agents),
-        "plugins.hud-hyprland.max_agents must be 1..30"
-    );
-    ensure!(
         (200..=1200).contains(&hud.width_px),
         "plugins.hud-hyprland.width_px must be 200..1200"
     );
@@ -75,6 +117,27 @@ pub fn load(explicit: Option<&Path>) -> Result<Loaded> {
             .is_none_or(|monitor| !monitor.trim().is_empty()),
         "plugins.hud-hyprland.monitor must name a monitor"
     );
+    ensure!(
+        (1..=20).contains(&hud.sections.len()),
+        "plugins.hud-hyprland needs 1 to 20 sections"
+    );
+    let mut ids = HashSet::new();
+    for section in &hud.sections {
+        ensure!(
+            ids.insert(section.id()),
+            "plugins.hud-hyprland has two sections named {}",
+            section.id()
+        );
+        let max = match section {
+            Section::Agents(agents) => agents.max,
+            Section::Todo(todo) => todo.max,
+        };
+        ensure!(
+            (1..=50).contains(&max),
+            "plugins.hud-hyprland section {} must show 1 to 50 rows",
+            section.id()
+        );
+    }
     let socket = file.master.tmux_socket();
     ensure!(
         socket.is_absolute(),
@@ -92,27 +155,43 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_table_is_the_plugins_own() {
+    fn sections_come_in_order_and_once() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("config.toml");
         std::fs::write(
             &path,
             "icons = 'text'\n[master]\nsocket = '/tmp/tmux.sock'\n\
-             [plugins.hud-hyprland]\nmax_agents = 4\nmonitor = 'DP-2'\nlayer = 'overlay'\n\
+             [plugins.hud-hyprland]\nmonitor = 'DP-2'\nlayer = 'overlay'\n\
+             [[plugins.hud-hyprland.sections]]\ntype = 'todo'\nmax = 4\n\
+             [[plugins.hud-hyprland.sections]]\ntype = 'agents'\n\
              [plugins.hud]\nmax_agents = 3\n",
         )
         .unwrap();
         let loaded = load(Some(&path)).unwrap();
-        assert_eq!(loaded.hud.max_agents, 4);
+        assert_eq!(
+            loaded.hud.sections,
+            [
+                Section::Todo(Todo { max: 4 }),
+                Section::Agents(Agents { max: 8 })
+            ]
+        );
         assert_eq!(loaded.hud.monitor.as_deref(), Some("DP-2"));
         assert_eq!(loaded.hud.layer, Level::Overlay);
         assert_eq!(loaded.icons, Icons::Text);
+        std::fs::write(&path, "[plugins.hud-hyprland]\n").unwrap();
+        assert_eq!(
+            load(Some(&path)).unwrap().hud.sections,
+            [Section::Agents(Agents::default())]
+        );
         for bad in [
-            "[plugins.hud-hyprland]\nmax_agents = 0\n",
             "[plugins.hud-hyprland]\nwidth_px = 50\n",
             "[plugins.hud-hyprland]\nmonitor = ' '\n",
             "[plugins.hud-hyprland]\nlayer = 'bottom'\n",
-            "[plugins.hud-hyprland]\nfont_size = 12\n",
+            "[plugins.hud-hyprland]\nsections = []\n",
+            "[[plugins.hud-hyprland.sections]]\ntype = 'agents'\n[[plugins.hud-hyprland.sections]]\ntype = 'agents'\n",
+            "[[plugins.hud-hyprland.sections]]\ntype = 'agents'\nmax = 0\n",
+            "[[plugins.hud-hyprland.sections]]\ntype = 'agents'\nlimit = 3\n",
+            "[[plugins.hud-hyprland.sections]]\ntype = 'weather'\n",
         ] {
             std::fs::write(&path, bad).unwrap();
             assert!(load(Some(&path)).is_err(), "{bad}");
