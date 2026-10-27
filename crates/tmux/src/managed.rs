@@ -399,9 +399,49 @@ fn queue_os(args: &[std::ffi::OsString]) -> std::ffi::OsString {
 // largest available leaf, not the selected/zoomed pane repeatedly. Keeping at
 // least three rows per pane leaves room for configured pane-border status.
 fn split_target(layout: &str) -> Option<(String, &'static str)> {
-    let (_, layout) = layout.split_once(',')?;
     let mut best = None;
     let mut area = 0u64;
+    for (pane, width, height) in panes(layout)? {
+        let direction = if width >= 7 && (width >= height.saturating_mul(2) || height < 7) {
+            "-h"
+        } else if height >= 7 {
+            "-v"
+        } else {
+            continue;
+        };
+        let size = u64::from(width) * u64::from(height);
+        if size > area {
+            area = size;
+            best = Some((pane, direction));
+        }
+    }
+    best
+}
+
+/// Each pane's ID, width, and height in a `window_layout`, in layout order:
+/// tmux 3.8's JSON, or the older `checksum,WxH,x,y{...}` form.
+fn panes(layout: &str) -> Option<Vec<(String, u32, u32)>> {
+    let mut panes = Vec::new();
+    if layout.starts_with('{') {
+        let layout: serde_json::Value = serde_json::from_str(layout).ok()?;
+        let mut pending = vec![layout.get("L")?];
+        while let Some(node) = pending.pop() {
+            if let Some(children) = node.get("c").and_then(serde_json::Value::as_array) {
+                pending.extend(children.iter().rev());
+                continue;
+            }
+            let pane = node.get("I").and_then(serde_json::Value::as_str);
+            let size = |key| node.get(key)?.as_u64()?.try_into().ok();
+            if node.get("t").and_then(serde_json::Value::as_str) == Some("p")
+                && let (Some(pane), Some(width), Some(height)) = (pane, size("w"), size("h"))
+                && id(pane, '%')
+            {
+                panes.push((pane.to_owned(), width, height));
+            }
+        }
+        return Some(panes);
+    }
+    let (_, layout) = layout.split_once(',')?;
     for group in layout.split(['{', '}', '[', ']']) {
         let fields: Vec<_> = group.split(',').collect();
         for (index, field) in fields.iter().enumerate() {
@@ -417,21 +457,10 @@ fn split_target(layout: &str) -> Option<(String, &'static str)> {
             if pane.is_empty() || !pane.bytes().all(|byte| byte.is_ascii_digit()) {
                 continue;
             }
-            let direction = if width >= 7 && (width >= height.saturating_mul(2) || height < 7) {
-                "-h"
-            } else if height >= 7 {
-                "-v"
-            } else {
-                continue;
-            };
-            let size = u64::from(width) * u64::from(height);
-            if size > area {
-                area = size;
-                best = Some((format!("%{pane}"), direction));
-            }
+            panes.push((format!("%{pane}"), width, height));
         }
     }
-    best
+    Some(panes)
 }
 
 pub(crate) fn launch(
@@ -841,6 +870,23 @@ mod tests {
             split_target("abcd,80x24,0,0{39x24,0,0[39x11,0,0,1,39x12,0,12,3],40x24,40,0,2}"),
             Some(("%2".into(), "-v"))
         );
+        // tmux 3.8 describes the same geometry as JSON, zoomed or not.
+        assert_eq!(
+            split_target(
+                r#"{"V":2,"L":{"t":"p","w":80,"h":24,"x":0,"y":0,"a":true,"i":0,"I":"%7"}}"#
+            ),
+            Some(("%7".into(), "-h"))
+        );
+        assert_eq!(
+            split_target(
+                r#"{"V":2,"L":{"t":"h","w":80,"h":24,"x":0,"y":0,"c":[
+                    {"t":"v","w":39,"h":24,"x":0,"y":0,"c":[
+                        {"t":"p","w":39,"h":11,"x":0,"y":0,"i":0,"I":"%1"},
+                        {"t":"p","w":39,"h":12,"x":0,"y":12,"i":1,"I":"%3"}]},
+                    {"t":"p","w":40,"h":24,"x":40,"y":0,"a":true,"i":2,"I":"%2"}]}}"#
+            ),
+            Some(("%2".into(), "-v"))
+        );
     }
 
     #[test]
@@ -848,6 +894,15 @@ mod tests {
         assert_eq!(split_target("abcd,6x6,0,0,1"), None);
         assert_eq!(split_target("invalid"), None);
         assert_eq!(split_target("abcd,80x24,0,0"), None);
+        assert_eq!(
+            split_target(r#"{"V":2,"L":{"t":"p","w":6,"h":6,"x":0,"y":0,"I":"%1"}}"#),
+            None
+        );
+        assert_eq!(
+            split_target(r#"{"V":2,"L":{"t":"p","w":80,"h":24,"I":"1"}}"#),
+            None
+        );
+        assert_eq!(split_target("{not json"), None);
     }
 
     #[test]
