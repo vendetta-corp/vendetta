@@ -279,6 +279,7 @@ pub fn run(events: Receiver<Event>, controls: Sender<Input>, settings: &Settings
     }
 
     let size = f64::from(settings.width_px) / DESIGN_WIDTH;
+    let opacity = settings.opacity;
     let (theme_updates, _theme_watch) =
         theme::watch(settings.colors_file.clone(), settings.settings_file.clone())?;
     let state = Rc::new(RefCell::new(ViewState::new(Theme::default())));
@@ -287,7 +288,7 @@ pub fn run(events: Receiver<Event>, controls: Sender<Input>, settings: &Settings
     let main_loop = glib::MainLoop::new(None, false);
     let provider = gtk::CssProvider::new();
     let display = gdk::Display::default().context("no Wayland display is available")?;
-    apply_css(&provider, &state.borrow().theme, size);
+    apply_css(&provider, &state.borrow().theme, size, opacity);
     gtk::style_context_add_provider_for_display(
         &display,
         &provider,
@@ -322,7 +323,6 @@ pub fn run(events: Receiver<Event>, controls: Sender<Input>, settings: &Settings
         scaled(16.0, state.borrow().theme.scale),
     );
     card.add_css_class("dictation-card");
-    card.set_opacity(settings.opacity);
     let top = gtk::Box::new(
         gtk::Orientation::Horizontal,
         scaled(10.0, state.borrow().theme.scale),
@@ -441,7 +441,7 @@ pub fn run(events: Receiver<Event>, controls: Sender<Input>, settings: &Settings
             while let Ok(theme) = theme_updates.try_recv() {
                 if theme != state.theme {
                     state.theme = theme;
-                    apply_css(&provider, &state.theme, size);
+                    apply_css(&provider, &state.theme, size, opacity);
                     scaled_widgets.apply(&state.theme, size);
                     for edge in [Edge::Top, Edge::Right] {
                         window.set_margin(edge, scaled(EDGE_MARGIN, state.theme.scale));
@@ -489,12 +489,12 @@ pub fn run(events: Receiver<Event>, controls: Sender<Input>, settings: &Settings
     Ok(())
 }
 
-fn apply_css(provider: &gtk::CssProvider, theme: &Theme, size: f64) {
-    provider.load_from_string(&css(theme, size));
+fn apply_css(provider: &gtk::CssProvider, theme: &Theme, size: f64, opacity: f64) {
+    provider.load_from_string(&css(theme, size, opacity));
 }
 
 /// Text shrinks less than the card, so a small one stays readable.
-fn css(theme: &Theme, size: f64) -> String {
+fn css(theme: &Theme, size: f64, opacity: f64) -> String {
     let (box_px, text_px) = (
         |value: f64| theme.px(value * size),
         |value: f64| theme.px(value * size.sqrt()),
@@ -535,14 +535,14 @@ fn css(theme: &Theme, size: f64) -> String {
         }}
         ",
         on_surface = theme.on_surface.css(),
-        surface = theme.surface.css(),
+        surface = theme.surface.css_alpha(opacity),
         outline = theme.outline.css(),
         radius = theme.radius * size,
         border = box_px(2.0).max(1.0),
         padding_top = box_px(22.0),
         padding_horizontal = box_px(26.0),
         padding_bottom = box_px(18.0),
-        shadow = theme.shadow_css(),
+        shadow = theme.shadow_css(opacity),
         on_surface_variant = theme.on_surface_variant.css(),
         primary = theme.primary.css(),
         title_size = text_px(17.0),

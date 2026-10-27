@@ -79,7 +79,8 @@ pub struct Options {
     pub monitor: Option<String>,
     /// The cards' width, in Noctalia-scaled pixels, while not minimized.
     pub width: u32,
-    /// How opaque the cards are, from 0.1 to 1.
+    /// How opaque the cards' background is, from 0 to 1; their text stays
+    /// solid.
     pub opacity: f64,
     /// The rows' text size, in Noctalia-scaled pixels; titles and notes keep
     /// their proportion to it.
@@ -268,7 +269,6 @@ impl Panel {
         });
         let frame = gtk::Box::new(gtk::Orientation::Vertical, 0);
         frame.add_css_class("panel-card");
-        frame.set_opacity(self.opacity);
         // A minimized card shrinks toward the right edge.
         frame.set_halign(gtk::Align::End);
         let header = Header::new(icon, title);
@@ -526,9 +526,9 @@ pub fn run(
         &provider,
         gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
     );
-    let font_size = panel.font_size;
+    let (font_size, opacity) = (panel.font_size, panel.opacity);
     let mut current = Theme::default();
-    provider.load_from_string(&(self::css(&current, font_size) + css));
+    provider.load_from_string(&(self::css(&current, font_size, opacity) + css));
     let main_loop = glib::MainLoop::new(None, false);
     let failure = Rc::new(RefCell::new(None));
     let windows: Vec<gtk::Window> = panel.cards.iter().map(|card| card.window.clone()).collect();
@@ -536,7 +536,7 @@ pub fn run(
         let (main_loop, failure) = (main_loop.clone(), failure.clone());
         glib::timeout_add_local(TICK, move || {
             while let Ok(theme) = themes.try_recv() {
-                provider.load_from_string(&(self::css(&theme, font_size) + css));
+                provider.load_from_string(&(self::css(&theme, font_size, opacity) + css));
                 current = theme;
             }
             match tick(&mut panel, &current) {
@@ -749,8 +749,9 @@ pub fn fill(label: &gtk::Label) {
 }
 
 /// The look every panel shares, with rows' text `font_size` pixels before
-/// Noctalia's scale; each panel adds its own rules after it.
-pub fn css(theme: &Theme, font_size: f64) -> String {
+/// Noctalia's scale over a background `opacity` opaque; each panel adds its
+/// own rules after it.
+pub fn css(theme: &Theme, font_size: f64, opacity: f64) -> String {
     let font = |size: f64| theme.px(font_size * size / 13.0);
     format!(
         "
@@ -816,12 +817,12 @@ pub fn css(theme: &Theme, font_size: f64) -> String {
         ",
         on_surface = theme.on_surface.css(),
         on_surface_variant = theme.on_surface_variant.css(),
-        surface = theme.surface.css(),
+        surface = theme.surface.css_alpha(opacity),
         surface_variant = theme.surface_variant.css(),
         outline = theme.outline.css(),
         primary = theme.primary.css(),
         error = theme.error.css(),
-        shadow = theme.shadow_css(),
+        shadow = theme.shadow_css(opacity),
         border = theme.px(1.5),
         radius = theme.radius * 0.7,
         padding_vertical = theme.px(10.0),
@@ -886,11 +887,15 @@ mod tests {
             shadows: false,
             ..Theme::default()
         };
-        let css = css(&theme, 13.0);
+        let css = css(&theme, 13.0, 1.0);
         assert!(css.contains("font-size: 27px"));
-        assert!(!css.contains("alpha("));
+        assert!(!css.contains(&theme.shadow.css_alpha(0.85)));
+        // Only the background lets what is beneath show.
+        let surface = theme.surface.rgb();
+        let see_through = format!("rgba({}, {}, {}, 0.5)", surface.0, surface.1, surface.2);
+        assert!(super::css(&theme, 13.0, 0.5).contains(&see_through));
         // Every size follows the rows' text.
-        let larger = super::css(&theme, 26.0);
+        let larger = super::css(&theme, 26.0, 1.0);
         assert!(larger.contains("font-size: 54px") && larger.contains("font-size: 52px"));
     }
 }
